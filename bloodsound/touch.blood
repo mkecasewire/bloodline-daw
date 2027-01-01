@@ -15,8 +15,7 @@ fn Family.free_note(i: Family, key: u8, channel: u8) -> NoteRef {
     for distance in 0..=12i32 {
         for sign in [1i32, -1i32] {
             let candidate = key.to_i32() + distance * sign
-            if candidate < 0 || candidate > 127 { continue }
-            if distance > 0 && physical && (candidate < 21 || candidate > 108) { continue }
+            if candidate.to_f64() < i.low || candidate.to_f64() > i.high { continue }
             let note = NoteRef { key: candidate.to_u8(), channel }
             if !i.held.any({ h => h.on && h.note.key == note.key && (physical || h.note.channel == channel) }) { return note }
         }

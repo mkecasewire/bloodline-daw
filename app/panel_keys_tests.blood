@@ -150,3 +150,59 @@ test "the host keeps whether the keys show" {
     let h = open_surface(1280.0, 720.0, false)
     assert !app_panel_keys(h, 2) && app_panel_keys(h, 1) && app_panel_keys(h, 9) && !app_panel_keys(h, 0) && !app_panel_keys(0, 1)
 }
+
+test "computer A sounds on every instrument in each blood-sound family" {
+    for kind in catalog.INSTRUMENTS {
+        let count = if kind == catalog.BS_DRUMS { catalog.BS_KITS.len() } else { catalog.bloodsound_count(kind) }
+        if count == 0 { continue }
+        let .Some(i) = synth.Instrument.new(kind, 48000.0) else { assert false; return }
+        let x = session.new_device(1, kind)
+        for voice in 0..count {
+            x.params[0] = voice.to_f64()
+            let first = best_c(sounds(x), 18, 60)
+            assert i.set(catalog.BS_INSTRUMENT, voice.to_f64())
+            assert i.live_note(first.to_u32(), 0.8)
+            let heard = false
+            for _ in 0..60 {
+                let (l, r) = ([0.0f32; 256], [0.0f32; 256])
+                assert i.render(mut l, mut r, [], [])
+                for k in 0..256u64 { if l[k].abs() + r[k].abs() > 0.00001 { heard = true; break } }
+                if heard { break }
+            }
+            if !heard { let _ = dbg("Silent family $kind, voice $voice at $first") }
+            assert heard
+            i.silence()
+        }
+    }
+}
+
+test "Piccolo starts at C5 with grey keys below and keeps the computer octave until another voice" {
+    let h = open_surface(1280.0, 720.0, false)
+    let .Some(s) = std.hot.try_box_take<State>(h) else { assert false; return }
+    let track = s.model.song.add_track("Wind") ?? 0
+    let id = s.model.song.set_instrument(track, catalog.BS_WOODWINDS) ?? 0
+    assert s.model.song.set_device_param(id, 0, 1.0)
+    s.model.track = .Some(track)
+    s.model.dock = .Some(Dock { track, device: id, instrument: true })
+    assert s.model.first_key() == 72
+    s.model.on_panel_keys(.Octave { up: false })
+    assert s.model.first_key() == 60
+    let .Some(x) = s.model.song.device(id) else { assert false; return }
+    let has = sounds(x)
+    for k in 0..72u64 { assert !has[k] }
+    assert has[72] && has[108] && !has[109]
+    std.hot.box_put<State>(h, move s)
+    assert app_live_octave(h) == 5
+    assert app_face_open(h, id, 980.0, 540.0, false) && app_face_front(h, 1)
+    let layout = app_face_layout(h)
+    assert ((layout >> 49) & 127) == 60 && (layout & 4095) == 0 && (layout & 4096) != 0
+    assert app_face_close(h)
+    assert app_live_keys(h, 4, 0.8) && app_live_octave(h) == -2
+    assert app_live_note(h, 60, true)
+    let .Some(after) = std.hot.try_box_take<State>(h) else { assert false; return }
+    assert after.model.notice == "Piccolo plays from C5 to C8."
+    assert after.model.song.set_device_param(id, 0, 0.0)
+    std.hot.box_put<State>(h, move after)
+    assert app_live_octave(h) == 4
+    assert close_surface(h)
+}

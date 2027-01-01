@@ -181,8 +181,9 @@ and [Drums](drums.md) about the drum machine, the drum [synth](words.md#synthesi
 ## Try the sound with the keys below
 
 Two octaves of keys are below every instrument. Press one to hear the instrument, or drag along them. They
-show the notes that sound, also those of the song. **Lower** and **Higher** move them by an octave. On drums and
-on SF2 or SFZ instruments the keys without a sound are grey.
+show the notes that sound, also those of the song. They start where the most keys sound. Grey keys are silent.
+**Lower** and **Higher** shift only these drawn keys by an octave. Blue marks below the keys show the notes
+you can play on the [computer keyboard](playing.md). Use **Z** and **X** to shift those notes.
 
 **Hide** beside them takes them away, and **Keyboard** at the top of the panel brings them back. In a narrow window without that button, press
 **Ctrl+K** and search for **Keys below the instrument on or off**. They hide by themselves where the window is too low.
