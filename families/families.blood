@@ -1,0 +1,29 @@
+/// What `synth` calls in `families.wasm`. See "Loaded when a song uses them" in docs/architecture.md.
+namespace families
+
+/// Makes a family of `catalog`, or returns 0. It allocates and takes up to a quarter of a second.
+@export("family_open")
+pub fn family_open(kind: u32, rate: f32) -> u64 {
+    let .Some(f) = bloodsound.Family.new(kind, rate) else { return 0 }
+    std.hot.box_new<bloodsound.Family>(move f)
+}
+
+/// Frees it.
+@export("family_close")
+pub fn family_close(h: u64) -> bool { std.hot.try_box_drop<bloodsound.Family>(h) }
+
+/// Everything but sound; see `bloodsound.Family.ask`.
+@export("family_ask")
+pub fn family_ask(h: u64, what: u32, a: f64, b: f64, c: f64) -> f64 {
+    let .Some(f) = std.hot.try_box_take<bloodsound.Family>(h) else { return 0.0 }
+    defer { std.hot.box_put<bloodsound.Family>(h, move f) }
+    f.ask(what, a, b, c)
+}
+
+/// Writes the next frames. False for an unknown one or buffers that do not fit.
+@export("family_render")
+pub fn family_render(h: u64, mut left: [f32], mut right: [f32]) -> bool {
+    let .Some(f) = std.hot.try_box_take<bloodsound.Family>(h) else { return false }
+    defer { std.hot.box_put<bloodsound.Family>(h, move f) }
+    f.render(mut left, mut right)
+}

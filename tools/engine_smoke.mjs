@@ -2,13 +2,12 @@
 // Usage: node tools/engine_smoke.mjs
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { instantiate } from '../web/wasm.js'
 
 const RATE = 48000
 const BLOCK = 128
 const wasm = await readFile(new URL('../dist/engine.wasm', import.meta.url))
-const { instance } = await WebAssembly.instantiate(wasm, {})
-const x = instance.exports
-x.__wasm_call_ctors?.()
+const x = instantiate(await WebAssembly.compile(wasm))
 
 /** Allocates in wasm memory; the second argument of `blood_alloc` is the alignment. */
 function alloc(bytes) {

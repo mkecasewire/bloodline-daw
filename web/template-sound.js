@@ -89,6 +89,8 @@ function createLine(context, onEnd) {
  */
 export function createTemplateSound({ ui, hidden, context, loadEngine, ended, report, start = () => new Worker(new URL('./template-worker.js', import.meta.url), { type: 'module' }) }) {
   let worker = null
+  // The bytes of the engine that it has.
+  let sent
   let line = null
   // Counts what was asked for, so that late pieces of an earlier template are left out.
   let turn = 0
@@ -103,6 +105,7 @@ export function createTemplateSound({ ui, hidden, context, loadEngine, ended, re
     stop()
     worker?.terminate()
     worker = null
+    sent = null
     ended()
     report(`This template could not be played: ${error.message}.`)
   }
@@ -116,8 +119,7 @@ export function createTemplateSound({ ui, hidden, context, loadEngine, ended, re
       try {
         const { exports } = ui()
         const song = hidden((app) => readTemplate(exports, app, place))
-        // The worker needs the bytes only once.
-        const wasm = worker ? undefined : await loadEngine()
+        const wasm = await loadEngine(song.plan)
         if (mine !== turn) return
         if (!worker) {
           worker = start()
@@ -133,7 +135,8 @@ export function createTemplateSound({ ui, hidden, context, loadEngine, ended, re
         line = createLine(output, () => {
           if (mine === turn) ended()
         })
-        worker.postMessage({ wasm, turn, song, rate: output.sampleRate })
+        worker.postMessage({ wasm: wasm === sent ? undefined : wasm, turn, song, rate: output.sampleRate })
+        sent = wasm
       } catch (error) {
         if (error instanceof WebAssembly.RuntimeError) throw error
         if (mine === turn) fail(error)

@@ -1,0 +1,6 @@
+/// The instruments of blood-sound beside the engine, for songs that use them. Builds `families.wasm`.
+Package {
+    name: "families"
+    deps: [Dep { name: "bloodsound", caps: [] }]
+    ffi: Ffi { symbols: ["family_*"] }
+}

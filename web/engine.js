@@ -1,4 +1,5 @@
 // One instance of engine.wasm. Used by the audio thread and, for exports, by the page.
+import { createFamilies, usesFamilies } from './families.js'
 import { CHUNK, alloc, instantiate, lend } from './wasm.js'
 
 const MAX_BLOCK = 4096
@@ -16,7 +17,8 @@ export class Engine {
   #outletRight = this.left
 
   constructor(module, rate) {
-    const x = instantiate(module)
+    this.families = createFamilies(module)
+    const x = instantiate(module, this.families)
     this.x = x
     this.handle = x.bl_open(rate)
     if (!this.handle) throw Error(`The audio engine does not support ${rate} Hz`)
@@ -50,8 +52,9 @@ export class Engine {
     right.set(new Float32Array(this.x.memory.buffer, this.outletPtr + 4 * MAX_BLOCK, length))
   }
 
-  /** Returns 0, or the engine's error code. */
-  plan(words) {
+  /** Returns 0, or the engine's error code. With `late`, instruments that are not loaded yet are silent; an export never leaves them out. */
+  plan(words, late = false) {
+    if (!late && usesFamilies(words) && !this.families.ready()) throw Error('The instruments of blood-sound have not been loaded.')
     return lend(this.x, [words], (ptr, length) => this.x.bl_plan(this.handle, ptr, length))
   }
 

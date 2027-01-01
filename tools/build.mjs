@@ -6,8 +6,11 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, wri
 import { delimiter, join, posix, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { buildKey, keepBuild, takeBuild } from './saved_builds.mjs'
+import { linkCall } from './wasm_link.mjs'
 
-export const PACKAGES = ['engine', 'app', 'lab', 'listen', 'edits', 'master', 'play', 'process', 'repair', 'spectro', 'advice', 'stretch', 'tune', 'beats', 'reference', 'align', 'ride', 'voice', 'mp3', 'sections', 'alike', 'unmix']
+export const PACKAGES = ['engine', 'app', 'lab', 'listen', 'edits', 'master', 'play', 'process', 'repair', 'spectro', 'advice', 'stretch', 'tune', 'beats', 'reference', 'align', 'ride', 'voice', 'mp3', 'sections', 'alike', 'unmix', 'families']
+// What only some songs need. Browsers fetch it when one does, and keep it from then on.
+const LATE = ['families.wasm']
 const root = fileURLToPath(new URL('..', import.meta.url))
 
 function stop(message) {
@@ -271,7 +274,7 @@ export function collectSite(folder) {
   // Include the worker itself so changes to its update logic also get a new cache.
   const worker = readFileSync(join(web, 'sw.js'), 'utf8')
   const version = hash(worker).update(JSON.stringify(files)).digest('hex')
-  writeFileSync(join(dist, 'sw.js'), `const build = ${JSON.stringify({ version, files })}\n${worker}`)
+  writeFileSync(join(dist, 'sw.js'), `const build = ${JSON.stringify({ version, files, late: LATE })}\n${worker}`)
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
@@ -296,12 +299,15 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       continue
     }
     // `--opt s` makes the app a fifth smaller, but 20 to 40% slower at drawing: see docs/speed.md.
-    const opt = name === 'app' || name === 'engine' ? ['--release', '--opt', '2'] : []
+    const opt = name === 'app' || name === 'engine' || name === 'families' ? ['--release', '--opt', '2'] : []
+    // linkCall finds its function by name and then drops the names.
+    if (name === 'engine') opt.push('--symbols')
     const args = ['build', name, '--cdylib', '--target', 'wasm32-unknown-unknown', ...opt, '-o', out]
     const { error, status } = spawnSync('blood', args, { cwd: root, env, stdio: 'inherit' })
     if (error?.code === 'ENOENT') stop('blood was not found on PATH. Install Blood 0.0.28.')
     if (error) stop(`blood could not be started: ${error.message}`)
     if (status !== 0) stop(`Building ${name} failed.`)
+    if (name === 'engine') writeFileSync(join(root, out), linkCall(readFileSync(join(root, out)), 'synth.beside', 'family_ask'))
     console.log(`${out}: ${Math.round(statSync(join(root, out)).size / 1024)} KB`)
     // Not if somebody changed the code meanwhile.
     if (key) attempt(() => { if (buildKey(root, name, compilers(env)) === key) keepBuild(saved, name, key, readFileSync(join(root, out))) })

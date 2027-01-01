@@ -120,7 +120,7 @@ class Player extends AudioWorkletProcessor {
     const { x, handle } = this.engine
     switch (message.type) {
       case 'plan': {
-        const code = this.engine.plan(message.words)
+        const code = this.engine.plan(message.words, true)
         if (code === 11) this.port.postMessage({ type: 'refused', code, serial: message.serial })
         else if (code) this.port.postMessage({ type: 'refused', code })
         else if (message.waitForRooms) this.roomWait = message.serial
@@ -128,6 +128,13 @@ class Player extends AudioWorkletProcessor {
         if (this.looped || x.bl_loops(handle, 0, 0)) this.quiet = false
         return
       }
+      case 'families':
+        // On the side: compiling takes many times as long as a block.
+        WebAssembly.compile(message.wasm).then((module) => {
+          this.engine.families.use(module)
+          this.port.postMessage({ type: 'families' })
+        }).catch((error) => this.port.postMessage({ type: 'families', error: String(error?.message ?? error) }))
+        return
       case 'roomsReady':
         if (this.roomWait === message.serial) this.roomWait = undefined
         return

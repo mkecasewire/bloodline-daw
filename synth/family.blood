@@ -1,0 +1,80 @@
+/// A family of blood-sound for `Instrument`. In the browser it runs in `families.wasm`, a module of its own beside the engine, because
+/// its tables and code are larger than half the engine. Everywhere else, so in tests, it is linked as usual.
+namespace synth
+
+priv struct Family {
+    /// Its number in the other module, or 0.
+    far: f64 = 0.0
+    /// Empty in the browser.
+    near: Vec<bloodsound.Family> = []
+    sounding: bool = false
+}
+
+priv struct Nobody { asked: f64 }
+
+/// The way to the other module: `tools/wasm_link.mjs` makes this function of `engine.wasm` call the import `family_ask` instead. Without
+/// that it answers 0, as when the module has not been loaded. `far` is never a box. The compiler cannot know it, so it keeps every call
+/// and every argument.
+@inline(never)
+priv fn beside(far: f64, what: u32, a: f64, b: f64, c: f64) -> f64 {
+    let at = far.to_bits()
+    let .Some(x) = std.hot.try_box_take<Nobody>(at) else { return 0.0 }
+    x.asked += what.to_f64() + a + b + c
+    let answer = x.asked
+    std.hot.box_put<Nobody>(at, move x)
+    answer
+}
+
+priv fn Family.new(kind: u32, rate: f32) -> Option<Family> {
+    if std.os.target() is .Wasm { return .Some(Family { far: beside(0.0, bloodsound.ASK_OPEN, kind.to_f64(), rate.to_f64(), 0.0) }) }
+    let .Some(f) = bloodsound.Family.new(kind, rate) else { return .None }
+    .Some(Family { near: [move f] })
+}
+
+/// Whether it is silent because the other module is not there.
+priv fn Family.missing(f: Family) -> bool { f.far == 0.0 && f.near.is_empty() }
+
+/// Frees what it has in the other module, which does not hear when this one is dropped.
+priv fn Family.let_go(mut f: Family) {
+    if f.far != 0.0 { let _ = f.raw(bloodsound.ASK_CLOSE, 0.0, 0.0, 0.0) }
+    f.far = 0.0
+    f.near.clear()
+    f.sounding = false
+}
+
+priv fn Family.raw(mut f: Family, what: u32, a: f64, b: f64, c: f64) -> f64 {
+    if std.os.target() is .Wasm { return if f.far == 0.0 { 0.0 } else { beside(f.far, what, a, b, c) } }
+    for x in mut f.near { return x.ask(what, a, b, c) }
+    0.0
+}
+
+/// Calls the function `what` of `bloodsound.Family.ask`. False if it refuses.
+priv fn Family.ask(mut f: Family, what: u32, a: f64, b: f64, c: f64) -> bool {
+    let ok = f.raw(what, a, b, c) != 0.0
+    f.sounding = f.raw(bloodsound.ASK_ACTIVE, 0.0, 0.0, 0.0) == 1.0
+    ok
+}
+
+/// Adds its next frames to a mix, because a family writes over its output.
+priv fn Family.add(mut f: Family, mut left: [f32], mut right: [f32]) {
+    if std.os.target() is .Wasm {
+        // At most `MAX_BLOCK` frames, as `web/families.js` has room for.
+        if f.raw(bloodsound.ASK_RENDER, left.len().to_f64(), 0.0, 0.0) == 1.0 {
+            for k in 0..left.len() {
+                left[k] += f.raw(bloodsound.ASK_LEFT, k.to_f64(), 0.0, 0.0).to_f32()
+                right[k] += f.raw(bloodsound.ASK_RIGHT, k.to_f64(), 0.0, 0.0).to_f32()
+            }
+        }
+    } else {
+        let a = [0.0f32; 256]
+        let b = [0.0f32; 256]
+        let at = 0u64
+        while at < left.len() && !f.missing() {
+            let n = std.num.min(left.len() - at, a.len())
+            for x in mut f.near { let _ = x.render(mut a[..n], mut b[..n]) }
+            for k in 0..n { left[at + k] += a[k]; right[at + k] += b[k] }
+            at += n
+        }
+    }
+    f.sounding = f.raw(bloodsound.ASK_ACTIVE, 0.0, 0.0, 0.0) == 1.0
+}

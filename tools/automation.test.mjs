@@ -2,15 +2,14 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
+import { instantiate } from '../web/wasm.js'
 
 const RATE = 48000, BLOCK = 128, CTRL = 1, Z = 122
 // Where the buttons above the tracks and the first track's volume are.
 const AUTOMATION = [1280, 82], WRITE = [1408, 82], SLIDER = [1319, 152]
 
 async function open(name) {
-  const { instance } = await WebAssembly.instantiate(await readFile(new URL(`../dist/${name}.wasm`, import.meta.url)), {})
-  const x = instance.exports
-  x.__wasm_call_ctors?.()
+  const x = instantiate(await WebAssembly.compile(await readFile(new URL(`../dist/${name}.wasm`, import.meta.url))))
   const lend = (data, use) => {
     if (!data.length) return { result: use(0, 0), after: data }
     const ptr = x.blood_alloc(data.byteLength, 16) >>> 0

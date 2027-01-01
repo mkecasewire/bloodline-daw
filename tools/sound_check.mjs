@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
+import { wholeEngine } from './whole_engine.mjs'
 
 // Track and clip overrides are fields in the saved project. At 120 bpm a beat is half a second.
 // Live cases play 256 worklet blocks. Change or seek halfway, also a boundary for blocks of 4096.
@@ -277,7 +278,7 @@ async function build(root) {
   const load = (file) => import(pathToFileURL(join(root, 'web', file)))
   const compile = async (file) => WebAssembly.compile(await readFile(join(root, 'dist', file)))
   const [app, engine, wasm, { Engine }, wav] = await Promise.all([
-    compile('app.wasm'), compile('engine.wasm'), load('wasm.js'), load('engine.js'), load('wav.js'),
+    compile('app.wasm'), WebAssembly.compile(wholeEngine(join(root, 'dist'))), load('wasm.js'), load('engine.js'), load('wav.js'),
   ])
   return { app, engine, wasm, Engine, wav }
 }

@@ -10,7 +10,7 @@ import { readScore } from './score.js'
 import { available, encode } from './encode.js'
 import { createAtRest } from './at-rest.js'
 import { pluginCopies } from './plugin-sounds.js'
-import { convert, createAudio, LAUNCH_GRIDS, LAUNCHES, loadEngine, SHED } from './audio.js'
+import { convert, createAudio, LAUNCH_GRIDS, LAUNCHES, loadEngine, needed, SHED } from './audio.js'
 import { createGapLog } from './load.js'
 import { createComparison } from './load-worker.js'
 import { connectBeats } from './beats.js'
@@ -3572,7 +3572,7 @@ function readPlan(material = 0, name = 'app_plan') {
   if (appFailed) return new Float64Array(0)
   const { exports, handle } = ui
   try {
-    return pull(exports, Float64Array, (ptr, length) => exports[name](handle, material, ptr, length))
+    return needed(pull(exports, Float64Array, (ptr, length) => exports[name](handle, material, ptr, length)))
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) onAppError(error)
     throw error
@@ -5779,7 +5779,7 @@ async function findTempo({ rate, channels, frames = channels[0].length, read }) 
 
 /** Starts a worker for one question and returns its answer. */
 async function renderPart(job, transfer) {
-  return ask(new URL('./render-worker.js', import.meta.url), { ...job, wasm: await loadEngine() }, transfer)
+  return ask(new URL('./render-worker.js', import.meta.url), { ...job, wasm: await loadEngine(job.plan) }, transfer)
 }
 
 function giveSounds(name, json) {

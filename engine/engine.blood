@@ -522,6 +522,10 @@ priv fn Engine.sweep_units(mut e: Engine) {
         e.next.slots.clear()
         e.next.players.clear()
     }
+    for slot in 0..e.players.len() {
+        if e.current.players.contains(slot) || e.old.players.contains(slot) || e.next.players.contains(slot) { continue }
+        e.players[slot].instrument.let_go()
+    }
     sweep(mut e.units, mut e.current.slots, mut e.old.slots, mut e.next.slots)
     sweep(mut e.players, mut e.current.players, mut e.old.players, mut e.next.players)
 }

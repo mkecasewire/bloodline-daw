@@ -1,0 +1,163 @@
+// The instruments of blood-sound come in a file of their own, only for songs that have one. Needs dist/engine.wasm and dist/families.wasm.
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { test } from 'node:test'
+import { createAudio, loadEngine } from './audio.js'
+import { Engine } from './engine.js'
+import { withFamilies } from './families.js'
+import { renderMix } from './wav.js'
+
+const RATE = 48000
+const BLOCK = 128
+const ORGANS = 148
+const files = { 'engine.wasm': await readFile(new URL('../dist/engine.wasm', import.meta.url)), 'families.wasm': await readFile(new URL('../dist/families.wasm', import.meta.url)) }
+const bytes = ({ buffer, byteOffset, length }) => buffer.slice(byteOffset, byteOffset + length)
+const both = withFamilies(bytes(files['engine.wasm']), bytes(files['families.wasm']))
+const settle = (done) => new Promise((resolve, reject) => {
+  const end = Date.now() + 20000
+  const look = () => done() ? resolve() : Date.now() > end ? reject(Error('It took too long')) : setTimeout(look, 5)
+  look()
+})
+
+const posted = []
+let Player
+globalThis.sampleRate = RATE
+globalThis.currentFrame = 0
+globalThis.AudioWorkletProcessor = class {
+  port = { postMessage: (message) => posted.push(message) }
+}
+globalThis.registerProcessor = (name, type) => { Player = type }
+await import('./worklet.js')
+
+/** Four seconds of sample 5 on the right side and, with `settings` of an organ, a long note on the left. */
+function song(settings) {
+  const head = [2, 120, 4, 0, 0, 0, 0, 1, 2, settings ? 1 : 0, settings?.length ?? 0, 0, 0, 1, 1, 1, settings ? 1 : 0, 0, 0, 0]
+  return Float64Array.from([
+    ...head, 1, 1, 0, 1, 0, 2, 2, 0, 1, 1, 0, 2,
+    ...(settings ? [10, 0, 1, ORGANS, settings.length, 0, ...settings] : []),
+    1, 5, 0, 0, 4, 1, 0, 0, 1,
+    settings ? 1 : 0, 0, ...(settings ? [0, 4, 60, 0.8] : []),
+  ])
+}
+
+// How many settings the organs have grows with new ones.
+const ORGAN = Array.from({ length: 64 }, (_, i) => [0, 0.5, ...Array(i).fill(0)])
+  .find((settings) => new Engine(new WebAssembly.Module(both), RATE).plan(song(settings)) === 0)
+
+const loudest = (data) => data.reduce((most, x) => Math.max(most, Math.abs(x)), 0)
+const sample = new Float32Array(4 * RATE).fill(0.25)
+
+test('a song that plays goes on while its first instrument of blood-sound loads, which then sounds too', async () => {
+  const player = new Player({ processorOptions: { wasm: files['engine.wasm'] } })
+  const send = (data) => player.port.onmessage({ data })
+  const render = (blocks) => {
+    const sides = [0, 1].map(() => new Float32Array(blocks * BLOCK))
+    for (let i = 0; i < blocks; i++) {
+      const out = [new Float32Array(BLOCK), new Float32Array(BLOCK)]
+      player.process([[]], [out])
+      sides.forEach((side, k) => side.set(out[k], i * BLOCK))
+    }
+    return sides
+  }
+  send({ type: 'begin', id: 5, channels: 1, frames: sample.length })
+  send({ type: 'write', id: 5, at: 0, parts: [sample] })
+  send({ type: 'plan', words: song() })
+  send({ type: 'play', at: 0, seq: 1 })
+  assert.equal(render(100)[1].at(-1), 0.25)
+  send({ type: 'plan', words: song(ORGAN) })
+  const [organ, rest] = render(200)
+  assert.equal(loudest(organ), 0)
+  assert.ok(rest.every((x) => Math.abs(x - 0.25) < 1e-6), 'the other track has no gap')
+  send({ type: 'families', wasm: files['families.wasm'] })
+  await settle(() => posted.some(({ type }) => type === 'families'))
+  assert.deepEqual(posted.filter(({ type }) => type === 'families' || type === 'refused' || type === 'failed'), [{ type: 'families' }])
+  send({ type: 'plan', words: song(ORGAN) })
+  const [heard, still] = render(200)
+  assert.ok(loudest(heard) > 0.01)
+  assert.ok(still.every((x) => Math.abs(x - 0.25) < 1e-6), 'the other track has no gap')
+})
+
+test('an export never leaves them out, and is the same each time', async () => {
+  const silent = new Engine(new WebAssembly.Module(files['engine.wasm']), RATE)
+  assert.throws(() => silent.plan(song(ORGAN)), /not been loaded/)
+  assert.equal(silent.plan(song()), 0)
+  const mixes = []
+  for (let i = 0; i < 2; i++) {
+    const engine = new Engine(new WebAssembly.Module(both), RATE)
+    engine.begin(5, 1, sample.length)
+    const { blocks } = await renderMix(engine, song(ORGAN), RATE, { startSec: 0, endSec: 1, ringOut: false })
+    mixes.push(blocks.map(([left]) => left.slice()))
+  }
+  assert.ok(Math.max(...mixes[0].map(loudest)) > 0.01)
+  assert.deepEqual(mixes[0], mixes[1])
+})
+
+test('only a song with one of them asks for their file, and until it is there the page says that it loads', async (t) => {
+  const asked = []
+  const sent = []
+  let arrive
+  let port
+  const stubs = {
+    document: { hidden: false },
+    fetch: async (url) => {
+      const name = new URL(url).pathname.split('/').pop()
+      asked.push(name)
+      if (name === 'families.wasm') await new Promise((resolve) => (arrive = resolve))
+      return { ok: true, arrayBuffer: async () => bytes(files[name]) }
+    },
+    AudioContext: class extends EventTarget {
+      sampleRate = RATE
+      state = 'running'
+      destination = {}
+      audioWorklet = { addModule: async () => {} }
+      async resume() {}
+      createGain() { return { connect() {}, disconnect() {} } }
+    },
+    AudioWorkletNode: class {
+      constructor(_, name) {
+        this.port = { postMessage: (message) => {
+          if (name === 'bloodline-engine') sent.push(message.type)
+          if (message.type === 'begin' || message.type === 'write') queueMicrotask(() => this.port.onmessage({ data: { type: 'answer', ok: true } }))
+        } }
+        if (name === 'bloodline-engine') port = this.port
+      }
+      connect() {}
+      disconnect() {}
+    },
+  }
+  for (const [name, value] of Object.entries(stubs)) {
+    const before = Object.getOwnPropertyDescriptor(globalThis, name)
+    Object.defineProperty(globalThis, name, { value, configurable: true, writable: true })
+    t.after(() => before ? Object.defineProperty(globalThis, name, before) : delete globalThis[name])
+  }
+  let plan = song()
+  const audio = createAudio({
+    store: { sample: async () => ({ rate: RATE, channels: [sample] }) }, readPlan: () => plan.slice(),
+    onState() {}, onSound() {}, onPreview() {}, onLoading() {}, onEngineError: assert.fail, report: assert.fail,
+  })
+  const named = () => audio.loading(0).filter(({ key }) => key === 'families')
+  audio.planChanged()
+  await settle(() => sent.includes('plan'))
+  const plain = await loadEngine(plan)
+  assert.equal(plain.byteLength, files['engine.wasm'].length)
+  assert.deepEqual([asked, named()], [['engine.wasm'], []])
+
+  plan = song(ORGAN)
+  audio.planChanged()
+  await settle(() => arrive)
+  assert.equal(named().length, 1)
+  let whole
+  const render = loadEngine(plan).then((got) => (whole = got))
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(whole, undefined, 'an export waits')
+  const plans = sent.filter((type) => type === 'plan').length
+  arrive()
+  await settle(() => sent.includes('families'))
+  assert.equal(named().length, 1)
+  port.onmessage({ data: { type: 'families' } })
+  await settle(() => sent.filter((type) => type === 'plan').length > plans)
+  assert.equal(named().length, 0)
+  await render
+  assert.ok(new Engine(await WebAssembly.compile(whole), RATE).families.ready())
+  assert.deepEqual(asked, ['engine.wasm', 'families.wasm'])
+})

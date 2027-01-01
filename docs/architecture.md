@@ -64,6 +64,7 @@ Two WebAssembly modules, both Blood, both with zero host imports. JavaScript is 
 | `tune/` | Blood package, builds `tune.wasm` | correcting the pitch of one voice, with `stretch/` |
 | `listen/` | Blood package for clip analysis in a worker | key, chords, notes, loops and separated parts |
 | `lab/` | Blood package, builds `lab.wasm` | notes and step grids turned into audio for Ideas and Drum steps |
+| `families/` | Blood package, builds `families.wasm` | the instruments of blood-sound, for songs that use them |
 | `granular/` | pure Blood package | granular cloud instrument |
 | `notefx/` | Blood package, used by the note editor and in front of instruments | arpeggios, chords, echoes and other effects on notes |
 | `ride/` | Blood package, builds `ride.wasm`, also used by the app | the loudness of a voice over time, its phrases, and the level lines that even them out |
@@ -658,8 +659,37 @@ A synth without a panel of its own has the plain one with all its settings.
 - **Families.** Seven kinds from 142 on hold 63 instruments, one of which is chosen by the setting `BS_INSTRUMENT`; 149 is for the drum kits.
   `catalog/bloodsound.blood` has the lists, one file for each family has its settings. Their order is saved in songs.
 - **Settings** go from -1 to 1 with 0 for "as it was made", so one setting fits every instrument of a family.
-- **The app never depends on the package `bloodsound`**, only on `catalog`: the tables take megabytes.
+- **The app never depends on the package `bloodsound`**, only on `catalog`: the tables take megabytes. The engine gets them apart; see below.
 - **Building** an instrument takes up to a quarter of a second, and up to 12 MB for a harp. It must never happen while a block is made.
+
+#### Loaded when a song uses them
+
+The instruments are in `families.wasm`, built from `families/`, which only songs with one of them load. Measured on Blood 0.0.28:
+
+| | code | gzipped | tables | gzipped |
+|---|---|---|---|---|
+| `engine.wasm` without blood-sound | 3.7 MB | 1.38 MB | 0.4 MB | 0.10 MB |
+| what blood-sound adds | 1.5 MB | 0.52 MB | 3.8 MB | 2.01 MB |
+
+So the tables alone in a file would still add 0.5 MB of code to the engine for everybody. A second build of the whole engine would have
+to take over the recordings, tails and held notes of a song that plays, and would load all code twice. A module of its own beside the
+engine has neither fault, and its 5 MB of memory exist only where it is used.
+
+- **The line between the two** is `synth/family.blood`. In a browser it calls four imported functions (`family_open`, `family_close`,
+  `family_ask`, `family_render`), which `web/families.js` passes to the other module. Everywhere else `bloodsound` is linked as usual, so
+  the tests of `synth` and `engine` play the real instruments: `std.os.target()` decides, and the compiler leaves out the other side.
+  All but the sound goes through `bloodsound.Family.ask`, so a new function of a family is one more `ASK_` number there. Each module
+  has its own memory, so `family_render` copies the sound.
+- **Giving back.** Dropping a value tells nobody, so `Instrument.let_go` frees what an instrument has in the other module. Call it
+  before an instrument is dropped or replaced.
+- **While it is not there,** `Instrument.missing` is true and the instrument silent. `web/audio.js` looks at the plans it sends. The first
+  with one of the kinds fetches the file, and the worklet compiles it on the side. Then `sender.whole()` sends a whole plan, for which the
+  engine makes the missing instruments. Meanwhile "the instruments" are among the things that a song loads; see [Play waits](#play-waits).
+- **Exports and workers** get `loadEngine(plan)`: the bytes of both modules in one, with the second in a section that browsers skip
+  (`withFamilies`). Whoever makes an engine of these bytes has the instruments. `Engine.plan` throws where they are missing, so that no
+  file is made without them. For an engine that exists already there is `prepareEngine`.
+- **Without a network.** The service worker does not store the file on the first visit but on its first use, and takes it along into the next
+  version (`LATE` in `tools/build.mjs`). The installed programs have the whole site.
 
 ### Effects on notes
 
@@ -4726,7 +4756,8 @@ until another click. A take blocks the switch until its audio is stored.
 
 The build follows the imports of `web/main.js` (`scriptsOf` in `tools/build.mjs`) and announces every script of the first picture in the
 page. A panel, an import or an export that the first picture does not need belongs behind `late` or `tool` from `web/late.js`, which load it with
-the first call. The service worker stores all files on the first visit, so these work offline too. The page holds the hashes of the
+the first call. The service worker stores all files on the first visit, so these work offline too, but for the
+[instruments of blood-sound](#loaded-when-a-song-uses-them). The page holds the hashes of the
 scripts that come later, so it never runs one of a newer version. What needs data of a browser event, such as dropped files, has to
 take it before it waits for a script.
 
