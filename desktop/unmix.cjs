@@ -4,6 +4,8 @@ const { createHash } = require('node:crypto')
 const { createReadStream, existsSync } = require('node:fs')
 const fs = require('node:fs/promises')
 const { join } = require('node:path')
+const { probe, matches, reference } = require('./unmix-probe.cjs')
+const runtime = require('onnxruntime-node/package.json').version
 
 /** One fixed state of the files, by Hugging Face's own list of sizes and SHA-256. Without a sum nothing is fetched. */
 const MODEL = {
@@ -24,6 +26,9 @@ const WAYS = { win32: ['dml', 'cpu'], darwin: ['coreml', 'cpu'], linux: ['webgpu
 const NO_MEMORY = new Set([9, 137, 0xc0000017, 0xe0000008])
 // The model fills some gigabytes. Between the pieces of a song there is no pause as long as this.
 const IDLE = 60_000
+// Bump when the provider options or the reference check change.
+const SETTINGS = 1
+const CARD_LIMIT = 120_000
 
 class Refused extends Error {}
 
@@ -43,9 +48,14 @@ async function sumOf(path, signal) {
 }
 
 /** `get` is a `fetch`, `launch` starts the process that calculates, `tell` hears each new state. */
-function createUnmix({ folder, model = MODEL, get, launch, tell, ways = WAYS[process.platform], idle = IDLE }) {
+function createUnmix({
+  folder, model = MODEL, get, launch, tell, ways = WAYS[process.platform], idle = IDLE,
+  cardLimit = CARD_LIMIT, expected = reference, makeProbe = probe,
+}) {
   const pathOf = (file) => join(folder, file.name)
   const memo = join(folder, 'way.txt')
+  const sum = createHash('sha256').update(model.files.map(file => file.sha256).join(':')).digest('hex')
+  const record = way => JSON.stringify({ way, runtime, sum, settings: expected ? SETTINGS : 0 })
   // The files that were whole when this program last read them.
   let sure = false
   let download, piece, worker, timer
@@ -167,17 +177,29 @@ function createUnmix({ folder, model = MODEL, get, launch, tell, ways = WAYS[pro
   async function calculate(way, mel, spectrum, signal) {
     if (worker?.way !== way) await end()
     if (signal.aborted) return {}
-    if (!worker) begin(way)
+    if (!worker) {
+      try { begin(way) } catch {
+        await end()
+        return { error: 'broken' }
+      }
+    }
     const mine = worker
+    let deadline
+    const abort = () => mine.settle({})
     const answer = await new Promise((resolve) => {
       mine.settle = resolve
-      signal.addEventListener('abort', () => end().then(() => resolve({})), { once: true })
+      signal.addEventListener('abort', abort, { once: true })
+      // This also covers opening the sessions on the first piece. A slow processor has no deadline.
+      if (way !== 'cpu') deadline = setTimeout(() => resolve({}), cardLimit)
       mine.child.postMessage({ mel, spectrum })
+    }).catch(() => ({})).finally(() => {
+      clearTimeout(deadline)
+      signal.removeEventListener('abort', abort)
     })
-    if (answer.masks instanceof Float32Array && answer.masks.length === MASKS) return answer
+    if (!signal.aborted && answer?.masks instanceof Float32Array && answer.masks.length === MASKS) return answer
     // After an error the process may hold broken things or much memory.
     await end()
-    return { error: answer.error === 'memory' ? 'memory' : 'broken' }
+    return { error: answer?.error === 'memory' ? 'memory' : 'broken' }
   }
 
   /** The files can have changed on the disk since they were fetched, so each start of the program reads them once. */
@@ -196,13 +218,27 @@ function createUnmix({ folder, model = MODEL, get, launch, tell, ways = WAYS[pro
   async function answerPiece(mel, spectrum, signal) {
     try {
       if (!await whole(signal)) return 'broken'
-      const known = await fs.readFile(memo, 'utf8').catch(() => '')
+      const saved = await fs.readFile(memo, 'utf8').catch(() => '')
+      // A build without CPU reference data must not trust or cache a card decision.
+      const candidates = expected ? ways : ['cpu']
+      const known = candidates.find(way => record(way) === saved)
       let error
-      for (const way of ways.slice(Math.max(0, ways.indexOf(known)))) {
+      for (const way of candidates.slice(Math.max(0, candidates.indexOf(known)))) {
+        if (way !== 'cpu' && way !== known) {
+          // A provider can return plausible, finite numbers while putting drums into the bass.
+          const sample = await makeProbe().catch(() => null)
+          if (!sample) continue
+          const check = await calculate(way, sample.mel, sample.spectrum, signal)
+          if (signal.aborted) return 'stopped'
+          if (!check.masks || !matches(check.masks, expected)) {
+            await end()
+            continue
+          }
+        }
         const answer = await calculate(way, mel, spectrum, signal)
         if (signal.aborted) return 'stopped'
         if (answer.masks) {
-          if (way !== known) await fs.writeFile(memo, way).catch(() => {})
+          if (way !== known) await fs.writeFile(memo, record(way)).catch(() => {})
           return answer.masks
         }
         error = answer.error

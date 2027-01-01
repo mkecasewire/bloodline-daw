@@ -348,6 +348,8 @@ jobs:
           # Without a name an installed copy would take an update from anybody, and with another name it would refuse ours.
           node desktop/windows/check-publisher.cjs "$folder\resources\app-update.yml"
           if ($LASTEXITCODE) { throw 'The updater has the wrong publisher' }
+          node desktop/windows/check-contents.cjs "$folder\resources"
+          if ($LASTEXITCODE) { throw 'Something is missing in the installed program' }
           $app = Start-Process "$folder\Bloodline.exe" -PassThru
           $until = (Get-Date).AddMinutes(1)
           while (!$app.HasExited -and $app.MainWindowHandle -eq [IntPtr]::Zero -and (Get-Date) -lt $until) {
