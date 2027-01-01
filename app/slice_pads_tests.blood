@@ -118,3 +118,41 @@ test "slice pads replay a boosted hit twice as loud as the same hit at unity" {
     r.key(CTRL, 122.0)
     assert r.m.song.save() == before
 }
+
+test "slice pads replay Tape at half speed and leave stretched recordings audible" {
+    let r = Rig.new()
+    let ids = r.m.song.slice_clip(second(r), [
+        session.Slice { inside: 0.0, start: 8.0 },
+        session.Slice { inside: 0.5, start: 9.0 },
+        session.Slice { inside: 1.0, start: 10.0 }
+    ])
+    assert ids.len() == 3
+    for id in ids { assert r.m.song.set_clip_tempo(id, 120.0) }
+    assert r.m.song.set_clip_mode(ids[0], session.STRETCH_TAPE)
+    assert r.m.song.set_clip_mode(ids[1], session.STRETCH_TAPE)
+    assert r.m.song.set_bpm(60.0)
+    let before = r.m.song.save()
+    r.m.picked = ids.clone()
+    r.m.menu = .Lane { x: 400.0, y: 200.0 }
+    r.redraw()
+    r.press_button("Put on drum pads…")
+    r.press_button("New drum machine")
+    r.press_button("Play it as before")
+    r.press_button("Pad 1")
+    let d = player(r, 1)
+    let track = r.m.song.project().tracks[1].id
+    let beats = [c.id for c in r.m.song.project().clips if c.track == track]
+    assert beats.len() == 1
+    let hits = r.m.song.clip_notes(beats[0]) ?? []
+    assert hits.len() == 2
+    for i in 0..2u64 {
+        let base = i.to_u32() * catalog.PAD_PARAMS
+        assert close(heard_at(d, base + DRUM_PAD_PITCH), -12.0)
+        assert heard_at(d, base + DRUM_PAD_LENGTH) == 0.25
+        assert hits[i].start == i.to_f64() && hits[i].length == 1.0
+        assert r.m.song.clip(ids[i]) is .Some(c) && c.mute.is_some()
+    }
+    assert r.m.song.clip(ids[2]) is .Some(c) && c.mute.is_none() && r.m.notice.contains("Skipped 1")
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}

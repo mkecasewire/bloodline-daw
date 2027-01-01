@@ -38,6 +38,11 @@ priv fn first_pad_panel(mut v: ui.View<Msg>, m: Model, track: u32, x: f64, y: f6
     }
 }
 
+// A pad can change speed like Tape, but cannot follow a moving tempo or use a cached stretch as its recording.
+priv fn pad_can_replay(c: session.Clip, bpm: session.Tempo) -> bool {
+    !c.bends(bpm) && (c.stretch_mode == session.STRETCH_TAPE || (c.speed(bpm) == 1.0 && c.pitch == 0.0))
+}
+
 priv fn put_on_pads(mut m: Model, first: u32) {
     let x = std.mem.replace(mut m.clip_sound.pads, PadChoices {})
     let .Some(to) = x.track else { return }
@@ -48,11 +53,14 @@ priv fn put_on_pads(mut m: Model, first: u32) {
         if m.song.clip(c.id) is .Some(now) && now == c { m.song.slice_clip(c.id, x.cuts) } else { [] }
     } else { picked_audio_clips(m) }
     let clips = [c.clone() for c in m.song.project().clips if ids.contains(c.id)]
+    let selected = clips.len()
+    if x.play { clips.retain { c => pad_can_replay(c, m.bpm()) } }
+    let skipped = selected - clips.len()
     clips.sort_by({ a, b => a.start.cmp(b.start) })
     let count = std.num.min(clips.len(), pads.len())
     if count == 0 {
         m.song.cancel()
-        m.notice = "Could not put these clips on the pads."
+        m.notice = if skipped > 0 { "Pads cannot replay these stretches. The clips are unchanged." } else { "Could not put these clips on the pads." }
         return
     }
     let track = if to == 0 { track_below(mut m, clips[0], "Drums") ?? 0 } else { to }
@@ -70,6 +78,7 @@ priv fn put_on_pads(mut m: Model, first: u32) {
     let left = clips.len() - count
     m.notice = if count == 1 { "1 clip on pad ${first + 1}." } else { "$count clips on drum pads." }
     if left > 0 { m.notice = "${m.notice} $left left without a pad." }
+    if skipped > 0 { m.notice = "${m.notice} Skipped $skipped with stretching that pads cannot replay." }
 }
 
 priv fn fill_slice_pads(mut m: Model, device: u32, track: u32, clips: [session.Clip], pads: [u32], play: bool) -> bool {
@@ -81,6 +90,11 @@ priv fn fill_slice_pads(mut m: Model, device: u32, track: u32, clips: [session.C
         let pad = pads[i]
         if !fill_pad(mut m, c.id, device, pad) { return false }
         if !play { continue }
+        // Tape ignores the saved pitch. Its playback speed sets both pitch and duration.
+        if c.stretch_mode == session.STRETCH_TAPE {
+            let pitch = 12.0 * std.f64.log2(c.speed(m.bpm()))
+            if !m.song.set_device_param(device, pad * catalog.PAD_PARAMS + DRUM_PAD_PITCH, pitch) { return false }
+        }
         // Pad Level stops at unity. Give the recording any boost above that in dB.
         let level = std.f64.min(c.gain, 1.0)
         if !m.song.set_device_param(device, pad * catalog.PAD_PARAMS + DRUM_PAD_LEVEL, level) { return false }
