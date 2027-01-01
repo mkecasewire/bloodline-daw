@@ -16,3 +16,11 @@ test "everyday noises are clean, repeatable and meet in silence" {
     }
     assert count == 41
 }
+
+test "boundary noise ramps fit even the shortest tap" {
+    for n in 0..10u64 {
+        let side = Vec.filled(n, 0.5f32)
+        assert settle_noise(mut side, 8) < 0.00001
+        for x in side { assert x.abs() < 0.00001 }
+    }
+}

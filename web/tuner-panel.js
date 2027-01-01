@@ -1,4 +1,4 @@
-import { wording } from './desktop.js'
+import { openMicrophone, wording } from './desktop.js'
 import { createTuner, nearestString, tunings } from './tuner.js'
 
 const validReference = hz => Number.isFinite(hz) && hz >= 400 && hz <= 480
@@ -192,7 +192,7 @@ export function listen(context, onReading, onError, { singing = false, deviceId,
     try {
       const devices = globalThis.navigator?.mediaDevices
       if (!devices?.getUserMedia) return fail(wording('Use HTTPS or localhost in a browser with microphone support.', 'Check microphone access in your privacy settings.'))
-      const stream = await devices.getUserMedia({
+      const stream = await openMicrophone(devices, {
         audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false,
           ...(deviceId && { deviceId: { exact: deviceId } }), ...(singing && { latency: { ideal: 0 } }) },
       })

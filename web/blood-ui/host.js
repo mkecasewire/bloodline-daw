@@ -1665,11 +1665,16 @@ export async function start(opts = {}) {
       if (tornDown || ui.dead || e.defaultPrevented || e.isComposing) return
       const inside = inSurface(e.target)
       const code = shortcutCode(e, shortcuts)
-      if (!inside && !isRootTarget(e.target) && shortcuts.get(`${modBits(e)}:${code}`) !== 2) return
-      if (!code || (isTextTarget(e.target) && !(e.target.hasList && e.key === 'ArrowDown' && !modBits(e)) && !worksWhileTyping(code, modBits(e), accessOverlay.contains(e.target), shortcuts))) return
+      if (!code) return
+      const mods = modBits(e)
+      const reach = shortcuts.get(`${mods}:${code}`)
+      // Bloodline: even a page-wide command can be lost when the old song is replaced.
+      if (reach !== undefined && opts.deferShortcut?.(e, () => send(ev.key, mods, code))) return
+      if (!inside && !isRootTarget(e.target) && reach !== 2) return
+      if (isTextTarget(e.target) && !(e.target.hasList && e.key === 'ArrowDown' && !mods) && !worksWhileTyping(code, mods, accessOverlay.contains(e.target), shortcuts)) return
       e.preventDefault()
       e.stopPropagation()
-      if (!e.repeat || (e.key !== ' ' && !shortcuts.has(`${modBits(e)}:${code}`)) || REPEATS.has(code)) send(ev.key, modBits(e), code)
+      if (!e.repeat || (e.key !== ' ' && reach === undefined) || REPEATS.has(code)) send(ev.key, mods, code)
     }, { capture: true })
     // Firefox would still click a focused button when Space is released.
     listen(window, 'keyup', e => {

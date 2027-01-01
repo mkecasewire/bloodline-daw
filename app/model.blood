@@ -1226,6 +1226,8 @@ pub fn Model.reset_view(mut m: Model) {
     m.dropped = .None
     m.drums = DrumView {}
     m.kits = FolderKits { turn: m.kits.turn }
+    m.vst.stands.checking = false
+    m.vst.stands.missing = 0
     m.recorded = Recorded {}
     m.song_files = SongFiles {}
     m.run_on = .None

@@ -55,7 +55,7 @@ function loadModule(file, name) {
   return modules.get(file)
 }
 
-function loadFamilies() {
+export function loadFamilies() {
   const first = !modules.has('./families.wasm')
   const bytes = loadModule('./families.wasm', 'The instruments of blood-sound')
   // On the first visit the page is older than what keeps its files for the time without a network. Asked again, that keeps this one.

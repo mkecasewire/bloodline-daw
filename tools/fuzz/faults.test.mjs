@@ -21,7 +21,9 @@ test('faults built into copies of the code are found, made smaller and repeated'
   const engine = join(folder, 'engine.wasm')
   // Keep non-finite samples through both the scalar and four-sample mixing paths.
   buildCopy('engine', engine, [
-    ['engine/engine.blood', 'if std.f32.is_finite(data[i]) { data[i] } else { 0.0 }', 'data[i]'],
+    // bl_sample_write copies a contiguous slice. Only paged writes still clean data[i] individually.
+    ['engine/engine.blood', 'clean(mut to[from..from + data.len()])', ''],
+    ...['l', 'r'].map(side => ['engine/engine.blood', `std.simd.f32x4.select(std.simd.f32x4.abs(${side}) <= max, ${side}, zero)`, side]),
     ['engine/routing.blood', 'if std.f32.is_finite(x) { x } else { 0.0 }', 'x'],
     ['engine/routing.blood', 'let x = std.simd.f32x4.select(std.simd.f32x4.abs(scaled) <= max, scaled, zero)\n        let sum', 'let x = scaled\n        let sum'],
     ['engine/routing.blood', 'let x = std.simd.f32x4.select(std.simd.f32x4.abs(scaled) <= max, scaled, zero)\n        std.simd.f32x4.store_slice(x', 'let x = scaled\n        std.simd.f32x4.store_slice(x'],
@@ -35,19 +37,21 @@ test('faults built into copies of the code are found, made smaller and repeated'
   const closed = join(folder, 'closed.wasm')
   // Says that it closed a handle that was closed before.
   buildCopy('engine', closed, [['engine/exports.blood', '{ std.hot.try_box_drop<convert.Dither>(handle) }', '{ std.hot.try_box_drop<convert.Dither>(handle) || true }']])
-  for (const [name, files, expected, most] of [
+  for (const [name, files, expected, most, label = name] of [
     ['midi', { readers }, /^read_midi: trap/, 100],
     ['wave', { readers }, /^read_wave: takes more than 2 seconds/, 200],
-    ['engine', { engine }, /not finite/, 300],
-    ['engine', { engine: encoder }, /^bl_flac_write: trap/, 100],
-    ['engine', { engine: closed }, /^bl_dither_close: takes a handle that is not open/, 50],
+    ['engine', { engine }, /not finite/, 300, 'engine non-finite audio'],
+    ['engine', { engine: encoder }, /^bl_flac_write: trap/, 100, 'engine finished FLAC encoder'],
+    ['engine', { engine: closed }, /^bl_dither_close: takes a handle that is not open/, 50, 'engine closed dither handle'],
   ]) {
-    const { failures } = await fuzz(name, { seed: 1, seconds: 60, files, stop: true })
-    assert.equal(failures.length, 1, name)
-    const [{ failure, file, bytes }] = failures
-    assert.match(failure, expected)
-    assert.ok(bytes.length <= most, `${name}: still ${bytes.length} bytes`)
-    assert.equal((await repeat(file, files)).failure, failure)
-    assert.equal((await repeat(file)).failure, undefined, 'the real code has the fault too')
+    for (const seed of [1, 2]) await t.test(`${label}, seed ${seed}`, async () => {
+      const { failures } = await fuzz(name, { seed, seconds: 60, files, stop: true })
+      assert.equal(failures.length, 1, name)
+      const [{ failure, file, bytes }] = failures
+      assert.match(failure, expected)
+      assert.ok(bytes.length <= most, `${name}: still ${bytes.length} bytes`)
+      assert.equal((await repeat(file, files)).failure, failure)
+      assert.equal((await repeat(file)).failure, undefined, 'the real code has the fault too')
+    })
   }
 })

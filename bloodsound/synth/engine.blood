@@ -246,7 +246,7 @@ priv fn en_resolve_lift(patch: Patch) -> u32 {
 /// (more than `MOD_ROUTES` entries), or active modulation routes targeting an unknown parameter.
 pub fn Engine.try_new(move patch: Patch) -> Engine fails { SoundError } {
     let err = ""
-    let eng = en_build(move patch, mut err)
+    let eng = en_build(move patch, mut err, false)
     if !err.is_empty() { fail sound_err(err) }
     eng
 }
@@ -256,17 +256,18 @@ pub fn Engine.try_new(move patch: Patch) -> Engine fails { SoundError } {
 /// use [[Engine.try_new]] for untrusted recipes.
 pub fn Engine.new(move patch: Patch) -> Engine {
     let err = ""
-    let eng = en_build(move patch, mut err)
+    let eng = en_build(move patch, mut err, false)
     assert err.is_empty()
     eng
 }
 
-priv fn en_build(move patch: Patch, mut err: str) -> Engine {
+priv fn en_build(move patch: Patch, mut err: str, template: bool) -> Engine {
     let p = move patch
     let meta = p.meta()
     let lift = en_resolve_lift(p)
     let is_one_body = p.plan is .OneBody(_)
-    let n_voices = Poly.needed_voices(p.plan)
+    // A waiting track clones one prepared voice per step. Do not build and discard the rest.
+    let n_voices = if template { 1u64 } else { Poly.needed_voices(p.plan) }
     let base_hz = p.resonator.base_hz()
     let voices: Vec<Coupled<AnyExciter, AnyResonator, AnyPickup>> = Vec.with_capacity(n_voices)
 
@@ -292,6 +293,7 @@ priv fn en_build(move patch: Patch, mut err: str) -> Engine {
     }
 
     let poly = Poly.new(p.plan, move voices)
+    if template { poly.slots = Vec.filled(Poly.needed_voices(p.plan), PoSlot {}) }
     poly.set_steal(p.steal)
     poly.set_tuning_hz(p.tuning_hz)
     poly.set_variance(p.var_cents, p.var_db)

@@ -48,6 +48,8 @@ pub struct Family {
     priv live: BsTouch = BsTouch {}
     priv sustain: f32 = 0.0
     priv trim: f32 = 1.0
+    priv harp: bool = false
+    priv strings_gain: f32 = 0.0
     priv low: f64 = 0.0
     priv high: f64 = 127.0
     priv level: f32 = 0.5
@@ -109,6 +111,8 @@ priv fn bind_player(mut i: Family, index: u64, entry: catalog.Bloodsound, move p
     // The patch and acoustic piano allocators keep their own limit.
     i.key_limit = if player.patch.is_empty() && player.jazz.is_empty() && player.modal.is_empty()
         && player.felt.is_empty() && player.waveguide.is_empty() { bs_key_limit(entry.id) } else { 0 }
+    i.harp = entry.id == "concert_harp" || entry.id == "folk_harp"
+    i.strings_gain = 0.0
     i.threshold = bs_played_out(entry.id)
     i.player = [move player]
     i.chosen = index
@@ -240,6 +244,7 @@ priv fn Family.clear(mut i: Family) {
     i.asleep = true
     i.at = QUANTUM
     i.now = i.level
+    i.strings_gain = 0.0
     i.quiet = 0
     i.fade = 1.0
 }
@@ -247,6 +252,7 @@ priv fn Family.clear(mut i: Family) {
 // Makes the next step of the player.
 priv fn Family.advance(mut i: Family) {
     for p in mut i.player { let _ = p.render(mut i.step.l, mut i.step.r) }
+    if i.harp && !i.asleep { balance_harp(mut i) }
     i.at = 0
 }
 
@@ -292,6 +298,8 @@ pub fn Family.render(mut i: Family, mut left: [f32], mut right: [f32]) -> bool {
         if i.fade < 1.0 { i.fade = std.f32.max(i.fade - fall, 0.0) }
         // At the usual level of a half only the instrument trim applies.
         let trim = if i.kind == catalog.BS_PLUCKED { plucked_trim(i.trim, left[k], right[k]) } else { i.trim }
+        // Multiplying a broken sample by zero would still leave NaN.
+        if trim == 0.0 { left[k] = 0.0; right[k] = 0.0 }
         let gain = 2.0 * trim * i.now * i.fade
         left[k] *= gain
         right[k] *= gain

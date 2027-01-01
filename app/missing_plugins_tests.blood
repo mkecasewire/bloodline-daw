@@ -112,3 +112,31 @@ test "an original that is installed later is offered again" {
     r.click_on(0, "Use the original again")
     assert lost_names(r.m).len() == 3 && r.m.song.device(ids[0]) is .Some(d) && d.on
 }
+
+test "plugin opening waits for the last scan and offers the missing list once" {
+    let (song, _) = lost_song()
+    let r = Rig.new()
+    assert r.m.set_companion(13, 0, "") && r.m.load(song.m.song.save())
+    r.redraw()
+    assert r.controls("Missing plugins…").is_empty()
+    assert r.m.set_plugins(std.bytes.of_str(HERE)) && r.m.set_companion(12, 4, "")
+    r.redraw()
+    assert painted_text(r).contains("4 plugins are unavailable.")
+    r.click_on(0, "Missing plugins…")
+    assert r.m.menu is .StandIns
+    r.tell(Msg.Escape)
+    assert r.m.set_companion(12, 4, "")
+    r.redraw()
+    assert r.controls("Missing plugins…").is_empty()
+}
+
+test "plugin opening recognises a connected companion with an empty list" {
+    let (r, _) = lost_song()
+    assert r.m.set_plugins(std.bytes.of_str("[]")) && r.m.set_companion(12, 0, "")
+    r.tell(Msg.Plugin { msg: .Stand { msg: .List } })
+    r.redraw()
+    assert r.controls("Connect").is_empty() && !painted_text(r).contains("not connected")
+    assert r.m.set_companion(1, 0, "")
+    r.redraw()
+    assert !r.controls("Connect").is_empty() && painted_text(r).contains("not connected")
+}
