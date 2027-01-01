@@ -4,6 +4,9 @@ namespace app
 /// Asks the page to show the window of the video, to hide it, or to choose a file if there is none.
 pub const SHOW_VIDEO: u32 = 80
 
+/// What the bottom line says if sound of the video did not move along.
+pub const FILM_SOUND_LEFT: str = "Sound of the video that you moved, cut, locked or froze, or that had no room, stayed where it was."
+
 // What the page needs to know.
 @derive(std.Json)
 priv struct Shown {
@@ -51,7 +54,7 @@ pub fn app_video_put(handle: u64, name: [u8], size: f64) -> bool {
     s.model.song.set_video(text, size, start)
 }
 
-/// Moves the video to a place such as 5.1.1, or to the start marker for an empty text. False if there is no such place.
+/// Moves the video with its sound to a place such as 5.1.1, or to the start marker for an empty text. False if there is no such place.
 @export("app_video_start")
 pub fn app_video_start(handle: u64, place: [u8]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
@@ -60,7 +63,10 @@ pub fn app_video_start(handle: u64, place: [u8]) -> bool {
     if s.model.taking() { return false }
     settle_for_video(mut s.model)
     let beat = if text.trim().is_empty() { s.model.marker } else { session.parse_position(text.trim(), s.model.bars()) ?? return false }
-    s.model.song.move_video(beat)
+    let from = if s.model.song.project().video is .Some(v) { v.start } else { beat }
+    if !s.model.song.move_video(beat) { return false }
+    if beat != from && s.model.song.film_sound_left() { s.model.notice = FILM_SOUND_LEFT }
+    true
 }
 
 /// Puts an imported sample, the sound of the video, on a new track where the video starts.

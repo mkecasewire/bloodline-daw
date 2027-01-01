@@ -117,3 +117,41 @@ test "film timing ignores another video's cuts after undo" {
     assert s.undo() && s.set_bpm(120.0)
     assert s.marker(verse) is .Some(m) && m.beat == 4.0
 }
+
+test "the sound of a video moves with its start in one step" {
+    let s = fixture()
+    assert s.set_video("Film.mp4", 1000.0, 4.0)
+    let sound = s.add_video_sound(1) ?? 0
+    let music = s.add_clip(1, 1, 4.0) ?? 0
+    // The name that tells it from music goes with it when the recording has another.
+    assert s.clip(sound) is .Some(a) && a.name == "Film"
+    // Another tempo leaves both where they are.
+    assert s.set_bpm(90.0) && s.move_video(10.0) && !s.film_sound_left()
+    assert s.clip(sound) is .Some(b) && b.start == 10.0 && s.clip(music) is .Some(m) && m.start == 4.0
+    assert s.undo() && s.project().video is .Some(v) && v.start == 4.0 && s.clip(sound) is .Some(c) && c.start == 4.0
+    assert s.redo() && s.clip(sound) is .Some(d) && d.start == 10.0
+    assert !s.move_video(-1.0) && s.clip(sound) is .Some(e) && e.start == 10.0
+    assert s.delete_clips([sound]) && s.move_video(2.0) && !s.film_sound_left()
+}
+
+test "the sound of a video stays if it was moved, cut, frozen or locked, or covers another clip" {
+    // Each makes the sound stay at the beat it gives back.
+    let cases: [(mut Session, u32) -> f64] = [
+        { s, id => assert s.move_clips([id], 1.0, 0); 5.0 },
+        { s, id => assert s.split(id, 7.0).is_some(); 4.0 },
+        { s, id => assert s.trim_end(id, 7.0); 4.0 },
+        { s, id => assert s.set_clips_locked([id], true); 4.0 },
+        { s, id => let track = if s.clip(id) is .Some(c) { c.track } else { 0 }; assert s.add_clip(track, 1, 30.0).is_some(); 4.0 },
+        { s, id => let track = if s.clip(id) is .Some(c) { c.track } else { 0 }; assert s.freeze([(track, 1)]); 4.0 },
+    ]
+    for prepare in cases {
+        let s = fixture()
+        assert s.set_video("Film.mp4", 1000.0, 4.0)
+        let id = s.add_video_sound(1) ?? 0
+        let place = prepare(mut s, id)
+        let clips = s.project().clips.clone()
+        assert s.move_video(28.0) && s.film_sound_left() && !s.take_refusal()
+        assert s.project().video is .Some(v) && v.start == 28.0
+        assert s.clip(id) is .Some(c) && c.start == place && s.project().clips == clips
+    }
+}

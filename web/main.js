@@ -65,7 +65,7 @@ import { createStrays } from './strays.js'
 import { createSoundWait, stackTakes } from './wait-sound.js'
 import { createLiveTakes, REPEATED } from './live-take.js'
 import { createPlayers, createSharedKeys, PADS } from './players.js'
-import { createFilm } from './film.js'
+import { createFilm, importSound } from './film.js'
 import { TRIAL_S, trialAt } from './finer.js'
 import { videoStrip } from './video.js'
 import { startOffline } from './offline.js'
@@ -1138,15 +1138,13 @@ const film = createFilm({
   settings,
   enqueue,
   async importSound(name, sample, place) {
-    const id = await importSample(name, sample)
-    const like = await storedTwin(id, sample)
-    if (!place(id)) {
-      ui.exports.app_import_cancel(ui.handle, id)
-      throw Error('There is no room for the sound of the video in the project')
+    const { exports, handle } = ui
+    const song = { add: importSample, twin: storedTwin, drop: (id) => exports.app_import_cancel(handle, id), keep: store.putSample }
+    try {
+      return await importSound(song, name, sample, place)
+    } finally {
+      ui.wake()
     }
-    const shared = await store.putSample(id, sample, like)
-    ui.wake()
-    return shared
   },
   report: show,
   status,
