@@ -11,6 +11,9 @@ takes the marks away.
 
 ## January 2027
 
+- **Play a piano with strings, or a bass on the left and a piano on the right.** Thirty ready sounds put two to four instruments on your
+  notes, and ten of them divide the keyboard. Choose **Layered sounds** at the left. You can keep your own, too. [Find a
+  sound…](app) See [Choose an instrument](instruments.md).
 - **Play a jazz quartet or a small orchestra.** Choose either [template](templates.md) for sixteen bars of original music to change. The first time, connect to the internet to get the instruments of blood-sound.
 
 - **See the instrument as soon as you open its panel.** Its drawing floats above the panel when there is room.
