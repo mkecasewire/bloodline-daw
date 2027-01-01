@@ -1,0 +1,10 @@
+/// The bowed instruments of blood-sound in their window. So far a plain start: the instruments as buttons and the settings as knobs.
+namespace app;
+
+/// The width and height that it is drawn for.
+pub const BS_BOWED_FACE: (f64, f64) = (980.0, 560.0)
+
+pub fn draw_bs_bowed_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    bs_names(mut v, m, x, 16.0, 14.0, 948.0, 7)
+    bs_knobs(mut v, m, x, 16.0, 90.0, 948.0, [])
+}

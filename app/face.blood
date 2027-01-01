@@ -74,6 +74,14 @@ pub fn face_size(kind: u32) -> (f64, f64) {
         catalog.DRONE => DRONE_FACE
         catalog.TRANSITIONS => TRANSITIONS_FACE
         catalog.ACOUSTIC_KIT => KIT_FACE
+        catalog.BS_PIANOS => BS_PIANOS_FACE
+        catalog.BS_PLUCKED => BS_PLUCKED_FACE
+        catalog.BS_BOWED => BS_BOWED_FACE
+        catalog.BS_HORNS => BS_HORNS_FACE
+        catalog.BS_WOODWINDS => BS_WOODWINDS_FACE
+        catalog.BS_MALLETS => BS_MALLETS_FACE
+        catalog.BS_ORGANS => BS_ORGANS_FACE
+        catalog.BS_DRUMS => BS_DRUMS_FACE
         _ => (760.0, 440.0)
     }
 }
@@ -124,6 +132,14 @@ pub fn draw_face(m: Model, mut v: ui.View<Msg>) {
                 catalog.DRONE => draw_drone_face(mut v, m, x)
                 catalog.TRANSITIONS => draw_transitions_face(mut v, m, x)
                 catalog.ACOUSTIC_KIT => draw_kit_face(mut v, m, x)
+                catalog.BS_PIANOS => draw_bs_pianos_face(mut v, m, x)
+                catalog.BS_PLUCKED => draw_bs_plucked_face(mut v, m, x)
+                catalog.BS_BOWED => draw_bs_bowed_face(mut v, m, x)
+                catalog.BS_HORNS => draw_bs_horns_face(mut v, m, x)
+                catalog.BS_WOODWINDS => draw_bs_woodwinds_face(mut v, m, x)
+                catalog.BS_MALLETS => draw_bs_mallets_face(mut v, m, x)
+                catalog.BS_ORGANS => draw_bs_organs_face(mut v, m, x)
+                catalog.BS_DRUMS => draw_bs_drums_face(mut v, m, x)
                 _ => draw_plain_face(mut v, m, x)
             }
         } else {

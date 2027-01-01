@@ -1,0 +1,33 @@
+/// What the windows of the blood-sound instruments share: choosing the instrument, and knobs for the settings that have no place of their own.
+namespace app;
+
+priv const BS_KNOB_W: f64 = 84.0
+priv const BS_KNOB_LINE: f64 = 90.0
+
+/// The instruments of the family as buttons, `across` in a row. Rows are 32 high. Nothing for the drum kits, whose styles are a setting of their own.
+pub fn bs_names(mut v: ui.View<Msg>, m: Model, x: session.Device, left: f64, top: f64, w: f64, across: u64) {
+    let now = m.value_now(x, catalog.BS_INSTRUMENT)
+    let each = std.f64.floor((w + 4.0) / std.num.max(across, 1).to_f64())
+    let id = x.id
+    for i in 0..catalog.bloodsound_count(x.kind) {
+        let .Some(entry) = catalog.bloodsound_at(x.kind, i) else { return }
+        let (col, row) = (i % std.num.max(across, 1), i / std.num.max(across, 1))
+        at_place(mut v, 9000 + i, left + each * col.to_f64(), top + 32.0 * row.to_f64()) { mut v =>
+            value_button(mut v, "name", entry.name.clone(), entry.name, if now == i.to_f64() { .On } else { .Plain }, each - 4.0, 26.0, ui.Font.aligned(11.0, 0, .Center), Msg.Device { msg: .Set { index: catalog.BS_INSTRUMENT, value: i.to_f64() } })
+            v.on_input(|move e| { heed(m, e, .Setting { id, index: catalog.BS_INSTRUMENT }) })
+        }
+    }
+}
+
+/// A knob for every setting but the instrument and those in `placed`, in rows of 90. So a setting that is added later is never missing.
+pub fn bs_knobs(mut v: ui.View<Msg>, m: Model, x: session.Device, left: f64, top: f64, w: f64, placed: [u32]) {
+    let across = std.f64.max(1.0, std.f64.floor(w / BS_KNOB_W)).to_u64()
+    let n: u64 = 0
+    for i in 0..x.params.len() {
+        let index = i.to_u32()
+        if index == catalog.BS_INSTRUMENT && catalog.bloodsound_count(x.kind) > 0 || placed.find_index({ k => k == index }) is .Some(_) { continue }
+        let name = if m.setting(x.id, index) is .Some((p, _)) { p.name.clone() } else { continue }
+        at_place(mut v, 9100 + i, left + BS_KNOB_W * (n % across).to_f64(), top + BS_KNOB_LINE * (n / across).to_f64()) { mut v => knob(mut v, m, x, index, name, BS_KNOB_W - 4.0) }
+        n += 1
+    }
+}
