@@ -23,7 +23,7 @@ const realtime = {
  *
  * program.get(key) reads a normalized number (pan centre 0.5), boolean, or undefined
  * for a missing parameter. begin(key), set(key, value), commit(key) group edits for
- * undo. subscribe(fn) calls fn after changes, including meters, and returns unsubscribe.
+ * undo. begin(key, true) is a finger on a motor fader, which commit(key) tells to have left. subscribe(fn) calls fn after changes, including meters, and returns unsubscribe.
  * For Mackie, also supply 'tracks' (count), 'master.gain' and 'track.0.name', etc.
  * Track indices start at zero. Keep edits bound to the track chosen at begin().
  * Track fields gain, pan and meter are 0..1. press(key) handles mute, solo,
@@ -451,7 +451,7 @@ function mackie(program, feedback, cfg, bank, peek, refreshSurfaces) {
       held.set(i, key)
       bank.touches++
       feedback.cancel(i)
-      if (key) program.begin(key)
+      if (key) program.begin(key, true)
     } else {
       const key = held.get(i)
       held.delete(i)

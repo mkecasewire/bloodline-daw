@@ -57,7 +57,11 @@ struct Tone {
 
 /// Plays the engine's own voice with every operator at its full level, as a note begins that is struck as hard as possible.
 /// The filter, the sub and what moves the note come after it and are left out.
-priv fn fm_tone(p: [f64]) -> Tone {
+priv fn fm_tone(p: [f64]) -> Tone { fm_tone_frames(p, TONE_FRAMES) }
+
+// The face needs only the two visible cycles while a knob turns. Keep the
+// same voice, pitch and sampling rate so the wave stays in the same place.
+priv fn fm_tone_frames(p: [f64], frames: u64) -> Tone {
     let ratios: [f32; 4] = [0.0; 4]
     let levels: [f32; 4] = [0.0; 4]
     for op in 0..4u32 {
@@ -71,33 +75,35 @@ priv fn fm_tone(p: [f64]) -> Tone {
     voice.envs = std.simd.f32x4.splat(1.0)
     voice.op_sus = std.simd.f32x4.splat(1.0)
     voice.op_stage = [3u8; 4]
-    let sound: Vec<f64> = Vec.with_capacity(TONE_FRAMES)
-    for _ in 0..TONE_FRAMES {
+    let sound: Vec<f64> = Vec.with_capacity(frames)
+    for _ in 0..frames {
         let (l, r) = voice.step()
         sound.push((l + r).to_f64() / 2.0)
     }
     tone_of(sound)
 }
 
-/// The pictures of `TONE_FRAMES` of a sound whose cycle is `TONE_CYCLE` frames.
+/// The pictures of two or sixteen cycles of a sound with a period of `TONE_CYCLE` frames.
 priv fn tone_of(sound: [f64]) -> Tone {
-    let re: Vec<f32> = Vec.with_capacity(TONE_FRAMES)
-    let im = Vec.filled<f32>(TONE_FRAMES, 0.0)
+    let frames = sound.len()
+    let stride = if frames == TONE_FRAMES { 2u64 } else { 8u64 }
+    let re: Vec<f32> = Vec.with_capacity(frames)
+    let im = Vec.filled<f32>(frames, 0.0)
     let wave: Vec<f64> = []
     let peak = 0.0f64
-    for i in 0..TONE_FRAMES {
+    for i in 0..frames {
         let x = sound[i]
         if i < 2 * TONE_CYCLE {
             peak = std.f64.max(peak, x.abs())
-            if i % 2 == 0 { wave.push(x) }
+            if i % stride == 0 { wave.push(x) }
         }
-        re.push((x * (1.0 - std.f64.cos(std.f64.TAU * i.to_f64() / TONE_FRAMES.to_f64()))).to_f32())
+        re.push((x * (1.0 - std.f64.cos(std.f64.TAU * i.to_f64() / frames.to_f64()))).to_f32())
     }
-    if peak < 1e-6 { return Tone { wave: Vec.filled(TONE_CYCLE, 0.0), overtones: Vec.filled(OVERTONES, 0.0) } }
+    if peak < 1e-6 { return Tone { wave: Vec.filled(2 * TONE_CYCLE / stride, 0.0), overtones: Vec.filled(OVERTONES, 0.0) } }
     for x in mut wave { x /= peak }
-    audio.fft_radix2_inplace(mut re, mut im, TONE_FRAMES)
+    audio.fft_radix2_inplace(mut re, mut im, frames)
     // A ratio such as 2.71 puts tones between the overtones. Each counts for the nearest one, and what is lower than the note for the first.
-    let each = TONE_FRAMES / TONE_CYCLE
+    let each = frames / TONE_CYCLE
     let power: Vec<f64> = []
     for k in 1..OVERTONES + 1 {
         let sum = 0.0f64

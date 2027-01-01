@@ -36,7 +36,7 @@ parts have no maker in common with ours) and `device.audio-input` (the microphon
 | | |
 |---|---|
 | Songs and settings | `~/Library/Application Support/Bloodline` |
-| Copies as files | `Documents/Bloodline`. macOS asks once whether Bloodline may write there. After a no, everything else goes on working |
+| Copies as files | `Documents/Bloodline`. macOS may ask whether Bloodline may write there (not seen on macOS 26.6). After a no, everything else goes on working |
 | The program | wherever the person put it, best in **Applications** |
 
 This is fixed with the first release: moving it later would lose songs. Dragging the program into the bin never touches songs or copies. The guide says which folder to delete for that.
