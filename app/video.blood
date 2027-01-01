@@ -5,7 +5,7 @@ namespace app
 pub const SHOW_VIDEO: u32 = 80
 
 /// What the bottom line says if sound of the video did not move along.
-pub const FILM_SOUND_LEFT: str = "Check video sound. Edited, locked, frozen or unlinked clips and clips without room stayed in place."
+pub const FILM_SOUND_LEFT: str = "Check video sound. Edited, locked or unlinked clips and clips without room stayed in place."
 
 // What the page needs to know.
 @derive(std.Json)
@@ -64,6 +64,11 @@ pub fn app_video_start(handle: u64, place: [u8]) -> bool {
     settle_for_video(mut s.model)
     let beat = if text.trim().is_empty() { s.model.marker } else { session.parse_position(text.trim(), s.model.bars()) ?? return false }
     let from = if s.model.song.project().video is .Some(v) { v.start } else { beat }
+    // The position was understood. Keep the field at its old value and show the real reason in the bottom line.
+    if beat != from && s.model.song.frozen_film_sound() {
+        s.model.notice = "Unfreeze the video sound track first."
+        return true
+    }
     if !s.model.song.move_video(beat) { return false }
     if beat != from && s.model.song.film_sound_left() { s.model.notice = FILM_SOUND_LEFT }
     true
@@ -90,4 +95,20 @@ priv fn settle_for_video(mut m: Model) {
     m.cancel_drag()
     m.finish_edit()
     m.stale = true
+}
+
+/// Remember the marker in film seconds during a tempo edit. A marker in the lead-in belongs to the music.
+pub fn Model.picture_marker(m: Model) -> Option<(f64, f64, f64)> {
+    if m.strip_h() == 0.0 { return .None }
+    let .Some(film) = m.song.project().video else { return .None }
+    if m.marker < film.start { return .None }
+    .Some((m.marker, film.start, m.bpm().between(film.start, m.marker)))
+}
+
+/// Leave an explicit jump alone. The field can finish editing during another message.
+pub fn Model.restore_picture(mut m: Model, saved: Option<(f64, f64, f64)>) {
+    let .Some((marker, start, seconds)) = saved else { return }
+    if m.marker == marker && m.song.project().video is .Some(v) && v.start == start && m.bpm().between(start, marker) != seconds {
+        m.marker = std.f64.min(session.MAX_BEATS, m.bpm().after(start, seconds))
+    }
 }
