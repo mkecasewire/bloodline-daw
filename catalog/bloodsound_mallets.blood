@@ -1,0 +1,9 @@
+/// The mallets and bells of blood-sound: the settings after `BS_INSTRUMENT` and `BS_LEVEL`.
+///
+/// Keep their order and add new ones at the end: their numbers are saved in songs.
+namespace catalog
+
+/// The settings in saved order.
+pub const BS_MALLETS_CONTROLS: [BloodsoundControl; 1] = [
+    BloodsoundControl { key: "exc.tilt_db", name: "Brightness", text: "A darker or a brighter stroke." }
+]

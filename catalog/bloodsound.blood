@@ -1,0 +1,206 @@
+/// The instruments of blood-sound by Anomaly (https://github.com/anomalyco/blood-sound, MIT licence), in seven families and a drum kit.
+///
+/// Keep the order of the instruments and of the settings, and add new ones at the end: their numbers are saved in songs.
+namespace catalog
+
+/// Choosing another instrument builds new tables and must never happen in automation.
+pub fn picks_bloodsound(kind: u32, index: u32) -> bool { index == BS_INSTRUMENT && bloodsound_count(kind) > 0 }
+
+/// Five grand and upright pianos and two electric ones.
+pub const BS_PIANOS: u32 = 142
+/// Basses, guitars, harps and other plucked strings.
+pub const BS_PLUCKED: u32 = 143
+/// Violin, viola, cello, a chamber orchestra and things played with a bow.
+pub const BS_BOWED: u32 = 144
+/// Brass and saxophones, and later the section of four.
+pub const BS_HORNS: u32 = 145
+/// Flutes, reeds, ocarina and harmonica.
+pub const BS_WOODWINDS: u32 = 146
+/// Bars, bells, timpani and found objects.
+pub const BS_MALLETS: u32 = 147
+/// Tonewheel organ, pipes, barrel organ and accordion.
+pub const BS_ORGANS: u32 = 148
+/// Nine drum kits with 41 pieces.
+pub const BS_DRUMS: u32 = 149
+
+/// One instrument of a family.
+pub struct Bloodsound {
+    /// Its name in blood-sound.
+    pub id: str
+    /// Its name in the app.
+    pub name: str
+    /// The key that suits it for a first try.
+    pub home: u32
+    /// Decibels that bring it to the level of the others.
+    pub trim: f32 = 0.0
+}
+
+/// Which instrument of the family plays, for every kind here.
+pub const BS_INSTRUMENT: u32 = 0
+/// Output level, for every kind here.
+pub const BS_LEVEL: u32 = 1
+
+/// The number of the first setting in the list of a family.
+pub const BS_CONTROLS: u32 = 2
+
+/// A setting that an instrument of blood-sound has under the same key. From -1 to 1: at 0, the default, the instrument stays as it was
+/// made, at -1 the setting is at its lower end and at 1 at its upper end. So one setting fits all instruments of a family.
+/// An instrument without it ignores it.
+pub struct BloodsoundControl {
+    /// Its key in blood-sound, such as `exc.vib_cents`. Where instruments have other keys for the same, all of them with `|` between.
+    pub key: str
+    /// Its name in the app.
+    pub name: str
+    /// What it does, in a sentence.
+    pub text: str
+}
+
+/// The instruments of `BS_PIANOS`, in saved order.
+pub const BS_PIANOS_LIST: [Bloodsound; 7] = [
+    Bloodsound { id: "jazz_grand", name: "Jazz grand", home: 60 }
+    Bloodsound { id: "modal_grand", name: "Concert grand", home: 60 }
+    Bloodsound { id: "waveguide_grand", name: "Waveguide grand", home: 60 }
+    Bloodsound { id: "felt_upright", name: "Felt upright", home: 60 }
+    Bloodsound { id: "felt_grand", name: "Felt grand", home: 60 }
+    Bloodsound { id: "rhodes_mk1", name: "Tine piano", home: 60 }
+    Bloodsound { id: "wurlitzer_200", name: "Reed piano", home: 60 }
+]
+
+/// The instruments of `BS_PLUCKED`, in saved order.
+pub const BS_PLUCKED_LIST: [Bloodsound; 13] = [
+    Bloodsound { id: "upright_bass", name: "Upright bass", home: 43 }
+    Bloodsound { id: "electric_bass", name: "Electric bass", home: 43 }
+    Bloodsound { id: "fuzz_bass", name: "Fuzz bass", home: 43 }
+    Bloodsound { id: "acoustic_guitar", name: "Steel guitar", home: 60 }
+    Bloodsound { id: "nylon_guitar", name: "Nylon guitar", home: 60 }
+    Bloodsound { id: "jazz_guitar", name: "Jazz guitar", home: 60 }
+    Bloodsound { id: "coil_guitar", name: "Warm coil guitar", home: 60 }
+    Bloodsound { id: "mandolin", name: "Mandolin", home: 67 }
+    Bloodsound { id: "concert_harp", name: "Concert harp", home: 60 }
+    Bloodsound { id: "folk_harp", name: "Folk harp", home: 60 }
+    Bloodsound { id: "harpsichord", name: "Harpsichord", home: 60 }
+    Bloodsound { id: "pizzicato_strings", name: "Pizzicato strings", home: 60 }
+    Bloodsound { id: "psaltery", name: "Psaltery", home: 74 }
+]
+
+/// The instruments of `BS_BOWED`, in saved order.
+pub const BS_BOWED_LIST: [Bloodsound; 8] = [
+    Bloodsound { id: "solo_violin", name: "Solo violin", home: 67 }
+    Bloodsound { id: "viola", name: "Viola", home: 57 }
+    Bloodsound { id: "bowed_cello", name: "Cello", home: 50 }
+    Bloodsound { id: "chamber_strings", name: "Chamber strings", home: 60 }
+    Bloodsound { id: "bowed_vibes", name: "Bowed vibraphone", home: 72 }
+    Bloodsound { id: "bowed_piano", name: "Bowed piano", home: 60 }
+    Bloodsound { id: "bowed_glass", name: "Bowed glass", home: 72 }
+    Bloodsound { id: "mug_bowed", name: "Bowed mug", home: 72 }
+]
+
+/// The instruments of `BS_HORNS`, in saved order.
+pub const BS_HORNS_LIST: [Bloodsound; 9] = [
+    Bloodsound { id: "trumpet", name: "Trumpet", home: 60 }
+    Bloodsound { id: "muted_trumpet", name: "Muted trumpet", home: 62 }
+    Bloodsound { id: "trombone", name: "Trombone", home: 50 }
+    Bloodsound { id: "french_horn", name: "French horn", home: 55 }
+    Bloodsound { id: "tuba", name: "Tuba", home: 41 }
+    Bloodsound { id: "alto_sax", name: "Alto sax", home: 60 }
+    Bloodsound { id: "tenor_sax", name: "Tenor sax", home: 55 }
+    Bloodsound { id: "bari_sax", name: "Baritone sax", home: 45 }
+    Bloodsound { id: "scream_sax", name: "Screaming sax", home: 67 }
+]
+
+/// The instruments of `BS_WOODWINDS`, in saved order.
+pub const BS_WOODWINDS_LIST: [Bloodsound; 8] = [
+    Bloodsound { id: "concert_flute", name: "Concert flute", home: 69 }
+    Bloodsound { id: "piccolo", name: "Piccolo", home: 84 }
+    Bloodsound { id: "oboe", name: "Oboe", home: 67 }
+    Bloodsound { id: "clarinet", name: "Clarinet", home: 57 }
+    Bloodsound { id: "bassoon", name: "Bassoon", home: 45 }
+    Bloodsound { id: "recorder", name: "Recorder", home: 69 }
+    Bloodsound { id: "ocarina", name: "Ocarina", home: 76 }
+    Bloodsound { id: "harmonica", name: "Harmonica", home: 69 }
+]
+
+/// The instruments of `BS_MALLETS`, in saved order.
+pub const BS_MALLETS_LIST: [Bloodsound; 14] = [
+    Bloodsound { id: "vibraphone", name: "Vibraphone", home: 72 }
+    Bloodsound { id: "marimba", name: "Marimba", home: 60 }
+    Bloodsound { id: "xylophone", name: "Xylophone", home: 74 }
+    Bloodsound { id: "glockenspiel", name: "Glockenspiel", home: 84 }
+    Bloodsound { id: "celesta", name: "Celesta", home: 76 }
+    Bloodsound { id: "music_box", name: "Music box", home: 76 }
+    Bloodsound { id: "kalimba", name: "Kalimba", home: 72 }
+    Bloodsound { id: "tubular_bells", name: "Tubular bells", home: 60 }
+    Bloodsound { id: "hand_chimes", name: "Hand chimes", home: 72 }
+    Bloodsound { id: "timpani", name: "Timpani", home: 45 }
+    Bloodsound { id: "mug_struck", name: "Mugs", home: 72 }
+    Bloodsound { id: "mug_kit", name: "One mug", home: 60 }
+    Bloodsound { id: "brushed_bronze", name: "Brushed bronze plate", home: 60 }
+    Bloodsound { id: "brushed_piano", name: "Brushed piano strings", home: 60 }
+]
+
+/// The instruments of `BS_ORGANS`, in saved order.
+pub const BS_ORGANS_LIST: [Bloodsound; 4] = [
+    Bloodsound { id: "tonewheel_organ", name: "Tonewheel organ", home: 60 }
+    Bloodsound { id: "pipe_organ", name: "Small pipe organ", home: 60 }
+    Bloodsound { id: "barrel_organ", name: "Barrel organ", home: 60 }
+    Bloodsound { id: "accordion", name: "Musette accordion", home: 60 }
+]
+
+/// How many instruments a family has. None for the drums, which are another sort, and for other kinds.
+pub fn bloodsound_count(kind: u32) -> u64 {
+    match kind {
+        BS_PIANOS => BS_PIANOS_LIST.len()
+        BS_PLUCKED => BS_PLUCKED_LIST.len()
+        BS_BOWED => BS_BOWED_LIST.len()
+        BS_HORNS => BS_HORNS_LIST.len()
+        BS_WOODWINDS => BS_WOODWINDS_LIST.len()
+        BS_MALLETS => BS_MALLETS_LIST.len()
+        BS_ORGANS => BS_ORGANS_LIST.len()
+        _ => 0
+    }
+}
+
+/// One instrument of a family.
+pub fn bloodsound_at(kind: u32, index: u64) -> Option<Bloodsound> {
+    if index >= bloodsound_count(kind) { return .None }
+    match kind {
+        BS_PIANOS => .Some(BS_PIANOS_LIST[index].clone())
+        BS_PLUCKED => .Some(BS_PLUCKED_LIST[index].clone())
+        BS_BOWED => .Some(BS_BOWED_LIST[index].clone())
+        BS_HORNS => .Some(BS_HORNS_LIST[index].clone())
+        BS_WOODWINDS => .Some(BS_WOODWINDS_LIST[index].clone())
+        BS_MALLETS => .Some(BS_MALLETS_LIST[index].clone())
+        BS_ORGANS => .Some(BS_ORGANS_LIST[index].clone())
+        _ => .None
+    }
+}
+
+/// How many settings of its own a family has.
+pub fn bloodsound_controls(kind: u32) -> u64 {
+    match kind {
+        BS_PIANOS => BS_PIANOS_CONTROLS.len()
+        BS_PLUCKED => BS_PLUCKED_CONTROLS.len()
+        BS_BOWED => BS_BOWED_CONTROLS.len()
+        BS_HORNS => BS_HORNS_CONTROLS.len()
+        BS_WOODWINDS => BS_WOODWINDS_CONTROLS.len()
+        BS_MALLETS => BS_MALLETS_CONTROLS.len()
+        BS_ORGANS => BS_ORGANS_CONTROLS.len()
+        _ => 0
+    }
+}
+
+/// A setting of a family by its parameter number, from `BS_CONTROLS` on.
+pub fn bloodsound_control(kind: u32, index: u32) -> Option<BloodsoundControl> {
+    if index < BS_CONTROLS || (index - BS_CONTROLS).to_u64() >= bloodsound_controls(kind) { return .None }
+    let i = (index - BS_CONTROLS).to_u64()
+    match kind {
+        BS_PIANOS => .Some(BS_PIANOS_CONTROLS[i].clone())
+        BS_PLUCKED => .Some(BS_PLUCKED_CONTROLS[i].clone())
+        BS_BOWED => .Some(BS_BOWED_CONTROLS[i].clone())
+        BS_HORNS => .Some(BS_HORNS_CONTROLS[i].clone())
+        BS_WOODWINDS => .Some(BS_WOODWINDS_CONTROLS[i].clone())
+        BS_MALLETS => .Some(BS_MALLETS_CONTROLS[i].clone())
+        BS_ORGANS => .Some(BS_ORGANS_CONTROLS[i].clone())
+        _ => .None
+    }
+}

@@ -1,0 +1,222 @@
+/// Recipes of the five acoustic kits: which measured drum each piece plays, how loud, and what makes
+/// the kits different from each other (tuning, damping, stick, room).
+namespace bloodsound
+
+/// Shared start of every measured piece. `level_db` is the loudness of a strong hit over -24 dBFS and
+/// `room` the send to the common room.
+priv fn dbk_piece(hit: HitModel, level_db: f32, room: f32) -> DrumPieceParams {
+    let p = DrumPieceParams.measured(hit)
+    p.out_gain = db_to_lin(level_db)
+    p.room_send = room
+    p
+}
+
+/// Retunes a drum by the frequency ratio `tune` and scales the ring of its partials and the length of
+/// its noise.
+priv fn dbk_shape(p: DrumPieceParams, tune: f32, ring: f32, air: f32) -> DrumPieceParams {
+    let q = p
+    q.mode_stretch = q.mode_stretch * tune
+    q.t60_tail = q.t60_tail * ring
+    q.noise_t60 = q.noise_t60 * air
+    q
+}
+
+/// Leans on the stick by the factor `stick` and tilts the sound by `tilt` dB per octave.
+priv fn dbk_lean(p: DrumPieceParams, stick: f32, tilt: f32) -> DrumPieceParams {
+    let q = p
+    q.atk_gain = q.atk_gain * stick
+    q.mode_tilt = q.mode_tilt + tilt
+    q
+}
+
+/// Two EQ bands, as a mixing engineer would set them.
+priv fn dbk_eq(p: DrumPieceParams, hz1: f32, db1: f32, hz2: f32, db2: f32) -> DrumPieceParams {
+    let q = p
+    q.eq1_hz = hz1; q.eq1_db = db1; q.eq2_hz = hz2; q.eq2_db = db2
+    q
+}
+
+/// Makes up for the loudness that damping takes away.
+priv fn dbk_louder(p: DrumPieceParams, db: f32) -> DrumPieceParams {
+    let q = p
+    q.out_gain = q.out_gain * db_to_lin(db)
+    q
+}
+
+/// A deeper, softer kick made from `p`.
+priv fn dbk_sub(p: DrumPieceParams) -> DrumPieceParams {
+    let q = dbk_shape(p, 0.80, 1.35, 1.0)
+    q.atk_gain = 0.5
+    q.noise_gain = q.noise_gain * 0.6
+    q
+}
+
+/// Percussion that all acoustic kits share.
+priv fn dbk_hand(piece: DrumPiece) -> DrumPieceParams {
+    match piece {
+        .Clap => dbk_piece(.Clap, 0.6, 0.16)
+        .Shaker => dbk_piece(.Shaker, -8.6, 0.08)
+        .Cowbell => dbk_piece(.Cowbell, -3.4, 0.10)
+        .BrushSweep => dbk_piece(.BrushSweep, -22.4, 0.10)
+        .BrushTap => dbk_piece(.BrushTap, 0.4, 0.10)
+        _ => dbp_aux_perc(piece, 0.14)
+    }
+}
+
+priv fn dbk_studio_tight(piece: DrumPiece) -> DrumPieceParams {
+    match piece {
+        .Kick => dbk_eq(dbk_lean(dbk_shape(dbk_piece(.StudioKick, 9.3, 0.03), 0.96, 0.74, 0.62), 1.15, 0.40), 170.0, -2.0, 5400.0, 1.2)
+        .KickSub => dbk_sub(dbk_piece(.StudioKick, 5.4, 0.03))
+        .Snare => dbk_lean(dbk_shape(dbk_piece(.StudioSnare, 6.3, 0.10), 1.0, 1.05, 0.64), 1.15, 0.0)
+        .SnareGhost => dbk_lean(dbk_shape(dbk_piece(.StudioSnare, 5.1, 0.10), 1.0, 0.92, 0.58), 0.80, -0.75)
+        .Rimshot => dbk_lean(dbk_shape(dbk_piece(.StudioRim, 7.9, 0.12), 1.0, 1.0, 0.70), 1.15, 0.0)
+        .CrossStick => dbk_eq(dbk_lean(dbk_shape(dbk_piece(.StudioCross, 2.1, 0.14), 1.02, 0.80, 0.62), 1.25, 0.40), 290.0, -2.8, 4900.0, 0.0)
+        .TomHigh => dbk_shape(dbk_piece(.StudioTomHi, 3.5, 0.12), 0.90, 1.40, 1.15)
+        .TomMid => dbk_eq(dbk_lean(dbk_shape(dbk_piece(.StudioTomMid, 6.3, 0.12), 0.88, 1.10, 0.75), 1.10, 0.0), 460.0, -1.8, 4500.0, 0.0)
+        .TomLow => dbk_eq(dbk_lean(dbk_shape(dbk_piece(.StudioTomLo, 6.8, 0.12), 0.87, 0.98, 0.64), 1.15, 0.0), 460.0, -2.3, 4500.0, 0.0)
+        .HatClosed => dbk_eq(dbk_shape(dbk_piece(.StudioHatClosed, -7.8, 0.05), 1.0, 0.64, 0.95), 710.0, -2.8, 4000.0, -0.7)
+        .HatPedal => dbk_eq(dbk_shape(dbk_piece(.StudioHatPedal, -5.6, 0.05), 1.0, 0.64, 0.64), 440.0, -1.7, 4700.0, -1.9)
+        .HatHalf => dbk_eq(dbk_piece(.StudioHatHalf, -5.0, 0.05), 740.0, -1.6, 3500.0, -1.2)
+        .HatOpen => dbk_eq(dbk_shape(dbk_piece(.StudioHatOpen, -4.4, 0.05), 0.95, 1.10, 1.15), 775.0, -0.8, 3200.0, -1.8)
+        .Ride => {
+            let r = dbk_eq(dbk_lean(dbk_shape(dbk_piece(.StudioRide, -10.0, 0.06), 1.08, 1.10, 0.86), 0.85, -0.45), 330.0, 0.6, 3000.0, -3.6)
+            r.lp_hz = 12000.0
+            r
+        }
+        .RideBell => dbk_eq(dbk_shape(dbk_piece(.StudioBell, -8.8, 0.06), 1.03, 1.20, 0.92), 400.0, 1.2, 1500.0, -1.6)
+        .Crash => dbk_eq(dbk_lean(dbk_shape(dbk_piece(.StudioCrash, -1.4, 0.08), 1.03, 0.82, 1.08), 1.0, 0.65), 400.0, 0.6, 1600.0, -4.0)
+        .Splash => dbk_piece(.Splash, -1.9, 0.08)
+        .Clap | .Shaker | .Cowbell | .BrushTap | .BrushSweep => dbk_hand(piece)
+        _ => dbp_aux_perc(piece, 0.12)
+    }
+}
+
+/// Open bop kit played with wire brushes: continuous 2-hand coated-head brushes, brushed
+/// persistent ride plate, feathered 18/20-inch jazz kick, crisp hat chick, and warm resonant toms.
+priv fn dbk_jazz_brush(piece: DrumPiece) -> DrumPieceParams {
+    match piece {
+        .Kick => dbk_piece(.JazzKick, -2.2, 0.10)
+        .KickSub => dbk_sub(dbk_piece(.JazzKick, -2.8, 0.10))
+        .Snare => dbk_piece(.JazzSnare, 2.6, 0.14)
+        .SnareGhost => dbk_piece(.JazzGhost, 2.2, 0.14)
+        .Rimshot => dbk_piece(.JazzRim, 4.0, 0.14)
+        .CrossStick => dbk_piece(.JazzCross, -1.0, 0.16)
+        .TomHigh => dbk_piece(.BrushTomHi, 1.8, 0.14)
+        .TomMid => dbk_piece(.BrushTomMid, 1.6, 0.14)
+        .TomLow => dbk_piece(.BrushTomLo, 1.6, 0.14)
+        .HatClosed => dbk_lean(dbk_piece(.JazzHatClosed, -2.0, 0.10), 1.0, -0.35)
+        .HatPedal => dbk_piece(.JazzHatPedal, 5.5, 0.10)
+        .HatHalf => dbk_lean(dbk_piece(.JazzHatHalf, 3.0, 0.10), 1.0, -0.25)
+        .HatOpen => dbk_lean(dbk_piece(.JazzHatOpen, 3.5, 0.10), 1.0, -0.25)
+        .Ride => dbk_piece(.JazzRide, -0.6, 0.10)
+        .RideBell => dbk_piece(.JazzBell, -0.4, 0.10)
+        .Crash => dbk_piece(.JazzCrash, -1.0, 0.12)
+        .Splash => dbk_piece(.Splash, -2.0, 0.12)
+        .BrushTap => dbk_lean(dbk_piece(.BrushMain, 6.8, 0.12), 1.0, 0.45)
+        .BrushSweep => dbk_piece(.BrushSweep, -1.0, 0.12)
+        .Clap | .Shaker | .Cowbell => dbk_hand(piece)
+        _ => dbp_aux_perc(piece, 0.14)
+    }
+}
+
+/// Open bop kit played with wood-tip sticks (3-mic jazz OH balance: singing ride and crisp hat
+/// right up in the overhead pair, resonant snare, feathered-to-bomb kick, tuned toms).
+priv fn dbk_jazz_stick(piece: DrumPiece) -> DrumPieceParams {
+    match piece {
+        .Kick => { let k = dbk_piece(.JazzKick, -5.5, 0.10); k.vel_dyn_db = 28.0; k }
+        .KickSub => dbk_sub(dbk_piece(.JazzKick, -4.0, 0.10))
+        .Snare => dbk_piece(.JazzSnare, 9.0, 0.14)
+        .SnareGhost => dbk_piece(.JazzGhost, 7.0, 0.14)
+        .Rimshot => dbk_piece(.JazzRim, 11.5, 0.14)
+        .CrossStick => dbk_piece(.JazzCross, 2.2, 0.16)
+        .TomHigh => dbk_piece(.JazzTomHi, 9.5, 0.14)
+        .TomMid => dbk_shape(dbk_piece(.JazzTomHi, 8.5, 0.14), 0.80, 1.12, 1.0)
+        .TomLow => dbk_lean(dbk_piece(.JazzTomLo, 8.5, 0.14), 1.0, -0.35)
+        .HatClosed => dbk_piece(.JazzHatClosed, -8.735, 0.10) // -1.2 dB + 20*log10(0.42) OH match & click-free vel=1.0
+        .HatPedal => dbk_piece(.JazzHatPedal, -0.2, 0.10)
+        .HatHalf => dbk_piece(.JazzHatHalf, 2.5, 0.10)
+        .HatOpen => dbk_lean(dbk_piece(.JazzHatOpen, 0.6, 0.10), 1.0, 0.65)
+        .Ride => dbk_piece(.JazzRide, 0.0, 0.10)
+        .RideBell => dbk_piece(.JazzBell, -1.5, 0.10)
+        .Crash => { let c = dbk_piece(.JazzCrash, 0.4, 0.12); c.vel_dyn_db = 18.0; c }
+        .Splash => dbk_piece(.Splash, -1.4, 0.12)
+        .BrushTap => dbk_piece(.BrushMain, 1.0, 0.12)
+        .BrushSweep => dbk_piece(.BrushSweep, -1.5, 0.12)
+        .Clap | .Shaker | .Cowbell => dbk_hand(piece)
+        _ => dbp_aux_perc(piece, 0.14)
+    }
+}
+
+/// Studio kit with the 13-inch snare cranked up, tight hats and a drier, pushier kick.
+priv fn dbk_punchy_funk(piece: DrumPiece) -> DrumPieceParams {
+    match piece {
+        .Kick => dbk_eq(dbk_lean(dbk_shape(dbk_piece(.StudioKick, 10.7, 0.02), 0.98, 0.52, 0.55), 1.6, 0.30), 350.0, -2.5, 6200.0, 1.6)
+        .KickSub => dbk_sub(dbk_piece(.StudioKick, 5.9, 0.02))
+        .Snare => dbk_lean(dbk_shape(dbk_piece(.FunkSnare, 7.7, 0.07), 1.04, 0.88, 0.58), 1.28, 0.20)
+        .SnareGhost => dbk_lean(dbk_shape(dbk_piece(.FunkSnare, 6.5, 0.07), 1.04, 0.80, 0.52), 0.82, -0.60)
+        .Rimshot => dbk_lean(dbk_shape(dbk_piece(.FunkRim, 8.0, 0.08), 1.04, 0.84, 0.60), 1.20, 0.20)
+        .CrossStick => dbk_eq(dbk_lean(dbk_shape(dbk_piece(.FunkCross, 1.6, 0.10), 1.03, 0.82, 0.68), 1.18, 0.40), 330.0, -2.0, 4900.0, 0.0)
+        .TomHigh => dbk_shape(dbk_piece(.StudioTomHi, 4.2, 0.08), 0.96, 1.05, 0.95)
+        .TomMid => dbk_eq(dbk_lean(dbk_shape(dbk_piece(.StudioTomMid, 7.0, 0.08), 0.95, 0.80, 0.62), 1.12, 0.0), 420.0, -1.8, 4500.0, 0.7)
+        .TomLow => dbk_eq(dbk_lean(dbk_shape(dbk_piece(.StudioTomLo, 7.3, 0.08), 0.94, 0.74, 0.60), 1.12, 0.0), 340.0, -1.8, 5300.0, 0.7)
+        .HatClosed => dbk_eq(dbk_lean(dbk_shape(dbk_piece(.FunkHatClosed, -3.7, 0.04), 1.02, 0.68, 0.64), 1.0, 0.30), 630.0, -2.7, 3100.0, -1.8)
+        .Clap => dbk_piece(.Clap, 1.0, 0.12)
+        _ => dbk_studio_tight(piece)
+    }
+}
+
+priv fn dbk_cinematic(piece: DrumPiece) -> DrumPieceParams {
+    match piece {
+        .Kick => dbk_lean(dbk_shape(dbk_piece(.StageKick, 8.4, 0.22), 0.97, 1.0, 0.75), 1.15, 0.0)
+        .KickSub => dbk_sub(dbk_piece(.StageKick, 8.1, 0.22))
+        .Snare => dbk_lean(dbk_shape(dbk_piece(.StageSnare, 5.6, 0.30), 0.96, 1.12, 0.74), 1.20, -0.20)
+        .SnareGhost => dbk_lean(dbk_shape(dbk_piece(.StageSnare, 4.4, 0.30), 0.96, 0.98, 0.66), 0.80, -0.85)
+        .Rimshot => dbk_lean(dbk_shape(dbk_piece(.StageRim, 6.3, 0.32), 0.96, 1.05, 0.80), 1.15, 0.0)
+        .CrossStick => dbk_eq(dbk_lean(dbk_shape(dbk_piece(.StudioCross, 1.9, 0.34), 1.0, 0.80, 0.66), 1.25, 0.40), 300.0, -2.8, 4300.0, 0.0)
+        .TomHigh => dbk_lean(dbk_shape(dbk_piece(.StageTomHi, 6.2, 0.30), 1.0, 1.08, 1.0), 1.15, 0.0)
+        .TomMid => dbk_lean(dbk_shape(dbk_piece(.StageTomMid, 8.9, 0.30), 1.02, 0.95, 0.85), 1.15, 0.20)
+        .TomLow => dbk_eq(dbk_lean(dbk_shape(dbk_piece(.StageTomLo, 11.3, 0.30), 1.04, 0.85, 0.78), 1.14, 0.40), 430.0, -1.0, 4400.0, 1.2)
+        .HatClosed => dbk_eq(dbk_lean(dbk_shape(dbk_piece(.StageHat, -10.1, 0.16), 1.0, 0.86, 0.90), 1.0, 0.35), 580.0, -2.5, 3800.0, 0.0)
+        .HatPedal => dbk_eq(dbk_lean(dbk_shape(dbk_piece(.StageHatPedal, -8.2, 0.16), 1.0, 0.64, 0.64), 1.1, 0.45), 380.0, -3.0, 2600.0, 0.0)
+        .HatHalf => dbk_shape(dbk_piece(.StageHatOpen, -3.8, 0.16), 1.0, 0.40, 0.40)
+        .HatOpen => dbk_eq(dbk_lean(dbk_shape(dbk_piece(.StageHatOpen, -2.6, 0.16), 1.0, 1.18, 1.15), 1.0, 0.30), 175.0, 0.0, 4500.0, -2.0)
+        .Ride => dbk_eq(dbk_lean(dbk_shape(dbk_piece(.StageRide, -9.7, 0.18), 1.12, 1.35, 0.85), 1.0, 0.60), 240.0, 1.0, 3200.0, -4.2)
+        .RideBell => dbk_eq(dbk_lean(dbk_piece(.StageBell, -2.4, 0.18), 1.0, -0.35), 420.0, 2.0, 6000.0, -2.4)
+        .Crash => dbk_eq(dbk_lean(dbk_shape(dbk_piece(.StageCrash, -0.5, 0.22), 0.94, 1.18, 1.18), 0.95, 0.30), 360.0, 0.0, 1500.0, -1.3)
+        .Splash => dbk_piece(.Splash, -1.9, 0.24)
+        .Clap | .Shaker | .Cowbell | .BrushTap | .BrushSweep => {
+            let p = dbk_hand(piece)
+            p.room_send = 0.28
+            p
+        }
+        _ => dbp_aux_perc(piece, 0.28)
+    }
+}
+
+/// Bone-dry kit for very fast playing: at 240 BPM the next double kick can come after 62 ms, so every
+/// drum has to be out of the way by then.
+priv fn dbk_hyper_tight(piece: DrumPiece) -> DrumPieceParams {
+    let p = match piece {
+        .Kick => dbk_eq(dbk_lean(dbk_shape(dbk_piece(.StudioKick, 15.2, 0.0), 1.16, 0.34, 0.52), 2.0, 0.80), 380.0, -4.0, 3600.0, 3.0)
+        .Snare => dbk_shape(dbk_piece(.FunkSnare, 10.3, 0.0), 1.16, 0.42, 0.46)
+        .SnareGhost => dbk_lean(dbk_shape(dbk_piece(.FunkSnare, 9.1, 0.0), 1.16, 0.38, 0.42), 0.78, -0.65)
+        .Rimshot => dbk_shape(dbk_piece(.FunkRim, 9.8, 0.0), 1.16, 0.46, 0.50)
+        .CrossStick => dbk_shape(dbk_piece(.FunkCross, 2.5, 0.0), 1.0, 0.70, 0.60)
+        .TomHigh | .TomMid | .TomLow => dbk_louder(dbk_shape(dbk_punchy_funk(piece), 1.12, 0.50, 0.60), 3.5)
+        .HatClosed => dbk_shape(dbk_piece(.FunkHatClosed, -2.8, 0.0), 1.0, 0.60, 0.60)
+        .HatPedal => dbk_shape(dbk_piece(.StudioHatPedal, -4.8, 0.0), 1.0, 0.60, 0.60)
+        .HatHalf | .HatOpen | .Ride | .RideBell | .Crash | .Splash => dbk_louder(dbk_shape(dbk_studio_tight(piece), 1.0, 0.42, 0.42), 2.0)
+        _ => dbk_shape(dbk_studio_tight(piece), 1.0, 0.60, 0.60)
+    }
+    p.room_send = p.room_send * 0.15
+    p
+}
+
+test "synth.drum_bank: every acoustic piece plays a measured drum" {
+    for s in [DrumKitStyle.StudioTight, .JazzBrush, .JazzStick, .PunchyFunk, .Cinematic, .HyperTight, .Orchestral, .ChamberFolk] {
+        for p in drum_pieces_all() {
+            let q = drum_piece_params(s, p)
+            assert q.mode is .Measured && q.hit != .None
+        }
+    }
+}

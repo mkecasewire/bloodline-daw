@@ -1,0 +1,286 @@
+/// Catalog of measured drums and cymbals. Every model is a table of damped modes and noise levels
+/// taken with `hit_lab table` from public-domain (CC0) recordings; no audio is stored.
+namespace bloodsound
+
+/// Measured drum or cymbal played by a `.Measured` [[DrumPieceParams]].
+@derive(Copy, Eq, Show)
+pub enum HitModel {
+    None
+    JazzKick
+    JazzSnare
+    JazzGhost
+    JazzRim
+    JazzCross
+    JazzTomHi
+    JazzTomLo
+    JazzHatClosed
+    JazzHatPedal
+    JazzHatOpen
+    JazzHatHalf
+    JazzRide
+    JazzBell
+    JazzCrash
+    StudioKick
+    StudioSnare
+    StudioRim
+    StudioCross
+    StudioTomHi
+    StudioTomMid
+    StudioTomLo
+    StudioHatClosed
+    StudioHatHalf
+    StudioHatOpen
+    StudioHatPedal
+    StudioRide
+    StudioBell
+    StudioCrash
+    FunkSnare
+    FunkRim
+    FunkCross
+    FunkHatClosed
+    StageKick
+    StageSnare
+    StageRim
+    StageTomHi
+    StageTomMid
+    StageTomLo
+    StageHat
+    StageHatOpen
+    StageHatPedal
+    StageRide
+    StageBell
+    StageCrash
+    JazzSnareOff
+    BrushTap
+    BrushMain
+    BrushEdge
+    BrushDig
+    BrushSweep
+    BrushTomHi
+    BrushTomMid
+    BrushTomLo
+    Splash
+    Clap
+    Shaker
+    Cowbell
+    // Orchestral & chamber-folk percussion (CC0 VCSL / VSCO-2-CE).
+    ConcertBass
+    RopeSnare
+    TriangleOpen
+    TriangleMuted
+    Gong
+    Anvil
+    FingerCymbal
+    BellTree
+    MarkTree
+    SleighBells
+    Ratchet
+    FrameDrum
+    FrameDrumMuted
+    Darbuka
+    DarbukaTek
+    Conga
+    CongaSlap
+    Bongo
+    BongoHi
+    Tambourine
+    TambourineShake
+    Woodblock
+    Claves
+    FolkShaker
+}
+
+/// Every measured model.
+pub fn hit_models_all() -> Vec<HitModel> {
+    [.JazzKick, .JazzSnare, .JazzGhost, .JazzRim, .JazzCross, .JazzTomHi, .JazzTomLo, .JazzHatClosed, .JazzHatPedal, .JazzHatOpen, .JazzHatHalf, .JazzRide, .JazzBell, .JazzCrash, .StudioKick, .StudioSnare, .StudioRim, .StudioCross, .StudioTomHi, .StudioTomMid, .StudioTomLo, .StudioHatClosed, .StudioHatHalf, .StudioHatOpen, .StudioHatPedal, .StudioRide, .StudioBell, .StudioCrash, .FunkSnare, .FunkRim, .FunkCross, .FunkHatClosed, .StageKick, .StageSnare, .StageRim, .StageTomHi, .StageTomMid, .StageTomLo, .StageHat, .StageHatOpen, .StageHatPedal, .StageRide, .StageBell, .StageCrash, .JazzSnareOff, .BrushTap, .BrushMain, .BrushEdge, .BrushDig, .BrushSweep, .BrushTomHi, .BrushTomMid, .BrushTomLo, .Splash, .Clap, .Shaker, .Cowbell, .ConcertBass, .RopeSnare, .TriangleOpen, .TriangleMuted, .Gong, .Anvil, .FingerCymbal, .BellTree, .MarkTree, .SleighBells, .Ratchet, .FrameDrum, .FrameDrumMuted, .Darbuka, .DarbukaTek, .Conga, .CongaSlap, .Bongo, .BongoHi, .Tambourine, .TambourineShake, .Woodblock, .Claves, .FolkShaker]
+}
+
+/// Canonical snake_case identifier for `m`.
+pub fn HitModel.name(m: HitModel) -> str {
+    match m {
+        .None => "none"
+        .JazzKick => "jazz_kick"
+        .JazzSnare => "jazz_snare"
+        .JazzGhost => "jazz_ghost"
+        .JazzRim => "jazz_rim"
+        .JazzCross => "jazz_cross"
+        .JazzTomHi => "jazz_tom_hi"
+        .JazzTomLo => "jazz_tom_lo"
+        .JazzHatClosed => "jazz_hat_closed"
+        .JazzHatPedal => "jazz_hat_pedal"
+        .JazzHatOpen => "jazz_hat_open"
+        .JazzHatHalf => "jazz_hat_half"
+        .JazzRide => "jazz_ride"
+        .JazzBell => "jazz_bell"
+        .JazzCrash => "jazz_crash"
+        .StudioKick => "studio_kick"
+        .StudioSnare => "studio_snare"
+        .StudioRim => "studio_rim"
+        .StudioCross => "studio_cross"
+        .StudioTomHi => "studio_tom_hi"
+        .StudioTomMid => "studio_tom_mid"
+        .StudioTomLo => "studio_tom_lo"
+        .StudioHatClosed => "studio_hat_closed"
+        .StudioHatHalf => "studio_hat_half"
+        .StudioHatOpen => "studio_hat_open"
+        .StudioHatPedal => "studio_hat_pedal"
+        .StudioRide => "studio_ride"
+        .StudioBell => "studio_bell"
+        .StudioCrash => "studio_crash"
+        .FunkSnare => "funk_snare"
+        .FunkRim => "funk_rim"
+        .FunkCross => "funk_cross"
+        .FunkHatClosed => "funk_hat_closed"
+        .StageKick => "stage_kick"
+        .StageSnare => "stage_snare"
+        .StageRim => "stage_rim"
+        .StageTomHi => "stage_tom_hi"
+        .StageTomMid => "stage_tom_mid"
+        .StageTomLo => "stage_tom_lo"
+        .StageHat => "stage_hat"
+        .StageHatOpen => "stage_hat_open"
+        .StageHatPedal => "stage_hat_pedal"
+        .StageRide => "stage_ride"
+        .StageBell => "stage_bell"
+        .StageCrash => "stage_crash"
+        .JazzSnareOff => "jazz_snare_off"
+        .BrushTap => "brush_tap"
+        .BrushMain => "brush_main"
+        .BrushEdge => "brush_edge"
+        .BrushDig => "brush_dig"
+        .BrushSweep => "brush_sweep"
+        .BrushTomHi => "brush_tom_hi"
+        .BrushTomMid => "brush_tom_mid"
+        .BrushTomLo => "brush_tom_lo"
+        .Splash => "splash"
+        .Clap => "clap"
+        .Shaker => "shaker"
+        .Cowbell => "cowbell"
+        .ConcertBass => "concert_bass"
+        .RopeSnare => "rope_snare"
+        .TriangleOpen => "triangle_open"
+        .TriangleMuted => "triangle_muted"
+        .Gong => "gong"
+        .Anvil => "anvil"
+        .FingerCymbal => "finger_cymbal"
+        .BellTree => "bell_tree"
+        .MarkTree => "mark_tree"
+        .SleighBells => "sleigh_bells"
+        .Ratchet => "ratchet"
+        .FrameDrum => "frame_drum"
+        .FrameDrumMuted => "frame_drum_muted"
+        .Darbuka => "darbuka"
+        .DarbukaTek => "darbuka_tek"
+        .Conga => "conga"
+        .CongaSlap => "conga_slap"
+        .Bongo => "bongo"
+        .BongoHi => "bongo_hi"
+        .Tambourine => "tambourine"
+        .TambourineShake => "tambourine_shake"
+        .Woodblock => "woodblock"
+        .Claves => "claves"
+        .FolkShaker => "folk_shaker"
+    }
+}
+
+/// Finds a model by name, `.None` when there is none.
+pub fn hit_model(name: str) -> HitModel {
+    for m in hit_models_all() { if m.name() == name { return m } }
+    .None
+}
+
+/// Decodes the measurements of `m`.
+pub fn HitTable.of(m: HitModel) -> HitTable {
+    match m {
+        .None => HitTable.empty()
+        .JazzKick => HitTable.decode(HD_JAZZ2_KICK)
+        .JazzSnare => HitTable.decode(HD_JAZZ2_SNARE)
+        .JazzSnareOff => HitTable.decode(HD_JAZZ2_SNARE_OFF)
+        .JazzGhost => HitTable.decode(HD_JAZZ2_GHOST)
+        .JazzRim => HitTable.decode(HD_JAZZ2_RIM)
+        .JazzCross => HitTable.decode(HD_JAZZ_CROSS)
+        .JazzTomHi => HitTable.decode(HD_JAZZ2_TOM_HI)
+        .JazzTomLo => HitTable.decode(HD_JAZZ2_TOM_LO)
+        .JazzHatClosed => HitTable.decode(HD_JAZZ3_HH_CLOSED)
+        .JazzHatPedal => HitTable.decode(HD_JAZZ_HAT_PEDAL)
+        .JazzHatOpen => HitTable.decode(HD_JAZZ_HAT_OPEN)
+        .JazzHatHalf => HitTable.decode(HD_JAZZ3_HH_HALF)
+        .JazzRide => HitTable.decode(HD_JAZZ_RIDE)
+        .JazzBell => HitTable.decode(HD_JAZZ_BELL)
+        .JazzCrash => HitTable.decode(HD_JAZZ_CRASH)
+        .StudioKick => HitTable.decode(HD_STUDIO_KICK)
+        .StudioSnare => HitTable.decode(HD_STUDIO_SNARE)
+        .StudioRim => HitTable.decode(HD_STUDIO_RIM)
+        .StudioCross => HitTable.decode(HD_STUDIO_CROSS)
+        .StudioTomHi => HitTable.decode(HD_STUDIO_TOM_HI)
+        .StudioTomMid => HitTable.decode(HD_STUDIO_TOM_MID)
+        .StudioTomLo => HitTable.decode(HD_STUDIO_TOM_LO)
+        .StudioHatClosed => HitTable.decode(HD_STUDIO_HAT_CLOSED)
+        .StudioHatHalf => HitTable.decode(HD_STUDIO_HAT_HALF)
+        .StudioHatOpen => HitTable.decode(HD_STUDIO_HAT_OPEN)
+        .StudioHatPedal => HitTable.decode(HD_STUDIO_HAT_PEDAL)
+        .StudioRide => HitTable.decode(HD_STUDIO_RIDE)
+        .StudioBell => HitTable.decode(HD_STUDIO_BELL)
+        .StudioCrash => HitTable.decode(HD_STUDIO_CRASH)
+        .FunkSnare => HitTable.decode(HD_FUNK_SNARE)
+        .FunkRim => HitTable.decode(HD_FUNK_RIM)
+        .FunkCross => HitTable.decode(HD_FUNK_CROSS)
+        .FunkHatClosed => HitTable.decode(HD_FUNK_HAT_CLOSED)
+        .StageKick => HitTable.decode(HD_STAGE_KICK)
+        .StageSnare => HitTable.decode(HD_STAGE_SNARE)
+        .StageRim => HitTable.decode(HD_STAGE_RIM)
+        .StageTomHi => HitTable.decode(HD_STAGE_TOM_HI)
+        .StageTomMid => HitTable.decode(HD_STAGE_TOM_MID)
+        .StageTomLo => HitTable.decode(HD_STAGE_TOM_LO)
+        .StageHat => HitTable.decode(HD_STAGE_HAT)
+        .StageHatOpen => HitTable.decode(HD_STAGE_HAT_OPEN)
+        .StageHatPedal => HitTable.decode(HD_STAGE_HAT_PEDAL)
+        .StageRide => HitTable.decode(HD_STAGE_RIDE)
+        .StageBell => HitTable.decode(HD_STAGE_BELL)
+        .StageCrash => HitTable.decode(HD_STAGE_CRASH)
+        .BrushTap => HitTable.decode(HD_BRUSH_TAP)
+        .BrushMain => HitTable.decode(HD_BRUSH_MAIN)
+        .BrushEdge => HitTable.decode(HD_BRUSH_EDGE)
+        .BrushDig => HitTable.decode(HD_BRUSH_DIG)
+        .BrushSweep => HitTable.decode(HD_BRUSH_SWEEP)
+        .BrushTomHi => HitTable.decode(HD_BRUSH_TOM_HI)
+        .BrushTomMid => HitTable.decode(HD_BRUSH_TOM_MID)
+        .BrushTomLo => HitTable.decode(HD_BRUSH_TOM_LO)
+        .Splash => HitTable.decode(HD_SPLASH)
+        .Clap => HitTable.decode(HD_CLAP)
+        .Shaker => HitTable.decode(HD_SHAKER)
+        .Cowbell => HitTable.decode(HD_COWBELL)
+        .ConcertBass => HitTable.decode(HD_ORCH_BASS)
+        .RopeSnare => HitTable.decode(HD_ORCH_ROPE_SNARE)
+        .TriangleOpen => { let t = HitTable.decode(HD_ORCH_TRI_OPEN); hv_clamp_phase(mut t, 1.15); t }
+        .TriangleMuted => { let t = HitTable.decode(HD_ORCH_TRI_MUTED); hv_clamp_phase(mut t, 1.15); t }
+        .Gong => HitTable.decode(HD_ORCH_GONG)
+        .Anvil => HitTable.decode(HD_ORCH_ANVIL)
+        .FingerCymbal => HitTable.decode(HD_ORCH_FINGER_CYM)
+        .BellTree => HitTable.decode(HD_ORCH_BELL_TREE)
+        .MarkTree => HitTable.decode(HD_ORCH_MARK_TREE)
+        .SleighBells => HitTable.decode(HD_ORCH_SLEIGH)
+        .Ratchet => HitTable.decode(HD_ORCH_RATCHET)
+        .FrameDrum => HitTable.decode(HD_FOLK_FRAME)
+        .FrameDrumMuted => HitTable.decode(HD_FOLK_FRAME_MUTED)
+        .Darbuka => HitTable.decode(HD_FOLK_DARBUKA)
+        .DarbukaTek => HitTable.decode(HD_FOLK_DARBUKA_TEK)
+        .Conga => HitTable.decode(HD_FOLK_CONGA)
+        .CongaSlap => HitTable.decode(HD_FOLK_CONGA_SLAP)
+        .Bongo => HitTable.decode(HD_FOLK_BONGO)
+        .BongoHi => HitTable.decode(HD_FOLK_BONGO_HI)
+        .Tambourine => HitTable.decode(HD_FOLK_TAMBOURINE)
+        .TambourineShake => HitTable.decode(HD_FOLK_TAMB_SHAKE)
+        .Woodblock => HitTable.decode(HD_FOLK_WOODBLOCK)
+        .Claves => HitTable.decode(HD_FOLK_CLAVES)
+        .FolkShaker => HitTable.decode(HD_FOLK_SHAKER)
+    }
+}
+
+test "synth.drum_hits: every table decodes and names round-trip" {
+    for m in hit_models_all() {
+        assert !HitTable.of(m).is_empty()
+        assert hit_model(m.name()) == m
+    }
+    assert HitTable.of(.None).is_empty() && hit_model("nope") == .None
+}

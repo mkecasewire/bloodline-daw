@@ -1,0 +1,9 @@
+/// The pianos of blood-sound: the settings after `BS_INSTRUMENT` and `BS_LEVEL`.
+///
+/// Keep their order and add new ones at the end: their numbers are saved in songs.
+namespace catalog
+
+/// The settings in saved order.
+pub const BS_PIANOS_CONTROLS: [BloodsoundControl; 1] = [
+    BloodsoundControl { key: "piano.hammer_hardness", name: "Hammer", text: "Softer or harder hammers: a rounder or a more biting tone." }
+]

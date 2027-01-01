@@ -1,0 +1,730 @@
+/// Signal-chain `Effect` contract, `MixLaw`, `BypassMode`, latency-aligned `DryLine`,
+/// gated 3-second `LevelMatch`, zero-alloc `Tap`, `Slot<F>`, `Serial<A, B>`, and `Lifted<F>`.
+namespace bloodsound
+
+priv const SL_LM_BINS: u64 = 30
+priv const SL_LM_MIN_BINS: u64 = 4
+priv const SL_LM_BIN_MS: f32 = 100.0
+priv const SL_LM_GATE_LUFS: f64 = -60.0
+priv const SL_LM_MAX_DB: f32 = 24.0
+priv const SL_FADE_MS: f32 = 10.0
+
+/// In-place stereo audio effect with optional external sidechain `key` and GR `Meter`.
+pub trait Effect {
+    fn process(mut fx: Self, ctx: ProcessContext, key: StereoBlock, mut io: StereoBlock, mut m: Meter)
+    fn latency(_fx: Self) -> u32 { 0u32 }
+    fn tail_s(_fx: Self) -> f32 { 0.0 }
+}
+
+/// Dry/wet blending law used by [[Slot]].
+@derive(Copy, Eq, Show)
+pub enum MixLaw { Linear, EqualPower, DryUnity }
+
+/// Returns `(dry, wet)` linear gains for `mix` clamped to `[0, 1]`.
+@inline
+pub fn MixLaw.gains(law: MixLaw, mix: f32) -> (f32, f32) {
+    let m = clamp_f32(mix, 0.0, 1.0)
+    match law {
+        .Linear => (1.0 - m, m)
+        .EqualPower => {
+            if m <= 0.0 { return (1.0, 0.0) }
+            if m >= 1.0 { return (0.0, 1.0) }
+            let (sn, cs) = std.f64.sin_cos(m.to_f64() * (std.f64.PI * 0.5))
+            (cs.to_f32(), sn.to_f32())
+        }
+        .DryUnity => if m <= 0.75 { (1.0, m / 0.75) } else { ((1.0 - m) / 0.25, 1.0) }
+    }
+}
+
+/// Stage bypass policy for [[Slot]].
+@derive(Copy, Eq, Show)
+pub enum BypassMode { Active, Hard, LevelMatched }
+
+@inline
+priv fn sl_clamp_hi(hi: u64) -> u64 { if hi > QUANTUM { QUANTUM } else { hi } }
+
+@inline
+priv fn sl_fade_frames(rate: SampleRate) -> u32 {
+    let f = rate.frames_ms(SL_FADE_MS)
+    if f == 0 { 1u32 } else if f > 0xFFFF_FFFFu64 { 0xFFFF_FFFFu32 } else { f.to_u32() }
+}
+
+/// Stereo integer delay line aligning the dry signal to `fx.latency()` (0-latency fast path).
+pub struct DryLine { priv dl: RateDelay, priv dr: RateDelay, priv lat: u64 }
+
+pub fn DryLine.new() -> DryLine { DryLine { dl: RateDelay.new(), dr: RateDelay.new(), lat: 0 } }
+
+pub fn DryLine.prepare(mut d: DryLine, latency: u32) {
+    d.lat = latency.to_u64()
+    if d.lat == 0 { d.dl.reset(); d.dr.reset(); return }
+    d.dl.prepare_samples(d.lat)
+    d.dr.prepare_samples(d.lat)
+}
+
+pub fn DryLine.reset(mut d: DryLine) {
+    if d.lat > 0 { d.dl.reset(); d.dr.reset() }
+}
+
+@inline
+pub fn DryLine.latency(d: DryLine) -> u32 { d.lat.to_u32() }
+
+@inline
+pub fn DryLine.step(mut d: DryLine, l: f32, r: f32) -> (f32, f32) {
+    if d.lat == 0 { return (l, r) }
+    d.dl.write(l)
+    d.dr.write(r)
+    (d.dl.read_int(d.lat), d.dr.read_int(d.lat))
+}
+
+/// Gated 3-second (30 x 100 ms) K-weighted loudness matcher for `.LevelMatched` bypass.
+/// Latches `sqrt(wet_pow / dry_pow)` clamped to `[-24, +24]` dB so bypassed dry matches active wet.
+pub struct LevelMatch {
+    priv kw_dry: RateKWeight, priv kw_wet: RateKWeight,
+    priv dry_bins: [f64; 30], priv wet_bins: [f64; 30],
+    priv bin_head: u64, priv bin_count: u64, priv bin_frames: u64,
+    priv acc_dry: f64, priv acc_wet: f64, priv acc_n: u64,
+    priv ready: bool, priv latched: bool,
+    priv latched_gain: f32, priv match_gain_db: f32,
+}
+
+pub fn LevelMatch.new() -> LevelMatch {
+    let bf = SampleRate.studio().frames_ms(SL_LM_BIN_MS)
+    LevelMatch {
+        kw_dry: RateKWeight.new(), kw_wet: RateKWeight.new(),
+        dry_bins: [0.0; 30], wet_bins: [0.0; 30],
+        bin_head: 0, bin_count: 0, bin_frames: if bf == 0 { 1 } else { bf },
+        acc_dry: 0.0, acc_wet: 0.0, acc_n: 0,
+        ready: false, latched: false, latched_gain: 1.0, match_gain_db: 0.0,
+    }
+}
+
+pub fn LevelMatch.prepare(mut lm: LevelMatch, rate: SampleRate) {
+    lm.kw_dry.prepare(rate)
+    lm.kw_wet.prepare(rate)
+    let bf = rate.frames_ms(SL_LM_BIN_MS)
+    lm.bin_frames = if bf == 0 { 1 } else { bf }
+    lm.reset()
+}
+
+pub fn LevelMatch.reset(mut lm: LevelMatch) {
+    lm.kw_dry.reset()
+    lm.kw_wet.reset()
+    lm.dry_bins = [0.0; 30]
+    lm.wet_bins = [0.0; 30]
+    lm.bin_head = 0
+    lm.bin_count = 0
+    lm.acc_dry = 0.0
+    lm.acc_wet = 0.0
+    lm.acc_n = 0
+    lm.ready = false
+    lm.latched = false
+    lm.latched_gain = 1.0
+    lm.match_gain_db = 0.0
+}
+
+/// Freezes `latched_gain` from the accumulated active 100 ms bins (requires `>= 4` bins / 400 ms).
+pub fn LevelMatch.latch(mut lm: LevelMatch) {
+    if !lm.ready || lm.bin_count < SL_LM_MIN_BINS {
+        lm.latched_gain = 1.0
+        lm.match_gain_db = 0.0
+        lm.latched = false
+        return
+    }
+    let sd: f64 = 0.0
+    let sw: f64 = 0.0
+    for i in 0..lm.bin_count {
+        sd += lm.dry_bins[i]
+        sw += lm.wet_bins[i]
+    }
+    if !(sd > 1.0e-18) { return }
+    let ratio = if sw > 0.0 { std.f64.sqrt(sw / sd) } else { 0.0 }
+    let g = clamp_f64(ratio, db_to_lin(-SL_LM_MAX_DB).to_f64(), db_to_lin(SL_LM_MAX_DB).to_f64())
+    lm.latched_gain = g.to_f32()
+    lm.match_gain_db = lin_to_db(g)
+    lm.latched = true
+}
+
+/// Feeds one latency-aligned `(dry, wet)` stereo frame. When `auto_latch` is true and `ready`
+/// first becomes true (400 ms of gated signal), latches once and stays frozen thereafter.
+@inline
+pub fn LevelMatch.push(mut lm: LevelMatch, dl: f32, dr: f32, wl: f32, wr: f32, auto_latch: bool) {
+    let pd = lm.kw_dry.step_power(dl, dr)
+    let pw = lm.kw_wet.step_power(wl, wr)
+    if std.f32.is_finite(pd) { lm.acc_dry += pd.to_f64() }
+    if std.f32.is_finite(pw) { lm.acc_wet += pw.to_f64() }
+    lm.acc_n += 1
+    if lm.acc_n < lm.bin_frames { return }
+    let inv = 1.0 / lm.acc_n.to_f64()
+    let dm = lm.acc_dry * inv
+    let wm = lm.acc_wet * inv
+    lm.acc_dry = 0.0
+    lm.acc_wet = 0.0
+    lm.acc_n = 0
+    if !(dm > 0.0) || (-0.691 + 10.0 * std.f64.log10(dm)) < SL_LM_GATE_LUFS { return }
+    lm.dry_bins[lm.bin_head] = dm
+    lm.wet_bins[lm.bin_head] = wm
+    lm.bin_head = if lm.bin_head + 1 >= SL_LM_BINS { 0 } else { lm.bin_head + 1 }
+    if lm.bin_count < SL_LM_BINS { lm.bin_count += 1 }
+    if lm.bin_count >= SL_LM_MIN_BINS {
+        let was_ready = lm.ready
+        lm.ready = true
+        if auto_latch && !was_ready && !lm.latched { lm.latch() }
+    }
+}
+
+@inline
+pub fn LevelMatch.is_ready(lm: LevelMatch) -> bool { lm.ready }
+@inline
+pub fn LevelMatch.is_latched(lm: LevelMatch) -> bool { lm.latched }
+@inline
+pub fn LevelMatch.gain(lm: LevelMatch) -> f32 { lm.latched_gain }
+@inline
+pub fn LevelMatch.gain_db(lm: LevelMatch) -> f32 { lm.match_gain_db }
+pub fn LevelMatch.flush(mut lm: LevelMatch) { lm.kw_dry.flush(); lm.kw_wet.flush() }
+
+/// Zero-allocation stage tap supporting `.Off`, `.Meter`, and `.Capture(seconds)`.
+pub struct Tap {
+    priv mode: TapMode, priv kw: RateKWeight, priv peak: f32,
+    priv sum_sq: f64, priv sum_kw: f64, priv frames: u64,
+    priv cap: Vec<f32>, priv cap_frames: u64, priv cap_used: u64,
+}
+
+pub fn Tap.new() -> Tap {
+    Tap {
+        mode: .Off, kw: RateKWeight.new(), peak: 0.0,
+        sum_sq: 0.0, sum_kw: 0.0, frames: 0, cap: [], cap_frames: 0, cap_used: 0,
+    }
+}
+
+pub fn Tap.prepare(mut t: Tap, rate: SampleRate, mode: TapMode) {
+    t.mode = mode
+    match mode {
+        .Off => { t.cap = []; t.cap_frames = 0 }
+        .Meter => { t.kw.prepare(rate); t.cap = []; t.cap_frames = 0 }
+        .Capture(secs) => {
+            t.kw.prepare(rate)
+            let n = rate.frames(secs.to_f64())
+            t.cap = Vec.filled(n * 2, 0.0)
+            t.cap_frames = n
+        }
+    }
+    t.peak = 0.0
+    t.sum_sq = 0.0
+    t.sum_kw = 0.0
+    t.frames = 0
+    t.cap_used = 0
+}
+
+pub fn Tap.prepare_duration(mut t: Tap, rate: SampleRate, total_frames: u64) {
+    if t.mode is .Capture(secs) {
+        let want = rate.frames(secs.to_f64())
+        let n = if want < total_frames { want } else { total_frames }
+        if n != t.cap_frames { t.cap = Vec.filled(n * 2, 0.0); t.cap_frames = n }
+        t.cap_used = 0
+    }
+}
+
+pub fn Tap.reset(mut t: Tap) {
+    if !(t.mode is .Off) { t.kw.reset() }
+    t.peak = 0.0
+    t.sum_sq = 0.0
+    t.sum_kw = 0.0
+    t.frames = 0
+    t.cap_used = 0
+}
+
+@inline
+pub fn Tap.is_off(t: Tap) -> bool { t.mode is .Off }
+pub fn Tap.flush(mut t: Tap) { if !(t.mode is .Off) { t.kw.flush() } }
+
+/// Records `b[lo..hi]`. Single branch and zero work when `mode` is `.Off`; zero allocs always.
+pub fn Tap.record(mut t: Tap, b: StereoBlock, lo: u64, hi: u64) {
+    if t.mode is .Off { return }
+    let end = sl_clamp_hi(hi)
+    if lo >= end { return }
+    let do_cap = t.mode is .Capture(_)
+    for i in lo..end {
+        let l = b.l[i]
+        let r = b.r[i]
+        let pk = std.f32.max(l.abs(), r.abs())
+        if pk > t.peak { t.peak = pk }
+        let lf = l.to_f64()
+        let rf = r.to_f64()
+        t.sum_sq += 0.5 * (lf * lf + rf * rf)
+        let kp = t.kw.step_power(l, r)
+        if std.f32.is_finite(kp) { t.sum_kw += kp.to_f64() }
+        if do_cap && t.cap_used < t.cap_frames {
+            let off = t.cap_used * 2
+            t.cap[off] = l
+            t.cap[off + 1] = r
+            t.cap_used += 1
+        }
+        t.frames += 1
+    }
+}
+
+pub fn Tap.report(t: Tap) -> TapReport {
+    if t.frames == 0 { return TapReport {} }
+    let inv = 1.0 / t.frames.to_f64()
+    let peak_db = lin_to_db(t.peak.to_f64())
+    let rms_db = lin_to_db(std.f64.sqrt(t.sum_sq * inv))
+    let mk = t.sum_kw * inv
+    let lufs = if mk > 1.0e-12 { clamp_f32((-0.691 + 10.0 * std.f64.log10(mk)).to_f32(), -120.0, 60.0) } else { -120.0 }
+    let crest_db = if peak_db > -120.0 && rms_db > -120.0 { clamp_f32(peak_db - rms_db, 0.0, 120.0) } else { 0.0 }
+    TapReport { peak_db, rms_db, lufs, crest_db }
+}
+
+pub fn Tap.captured(t: Tap) -> Vec<f32> {
+    if t.cap_used == 0 { [] } else { t.cap.slice(0, t.cap_used * 2) }
+}
+
+priv fn sl_clone_gr(src: GrTrace) -> GrTrace {
+    let out = GrTrace.new()
+    let n = src.len()
+    out.prepare(src.rate(), n * GR_HOP)
+    let bins = src.as_slice()
+    let i: u64 = 0
+    while i < n {
+        let m = Meter {}
+        let take = if n - i > 4 { 4 } else { n - i }
+        for k in 0..take { m.gr_db[k] = bins[i + k] }
+        out.record(ProcessContext { frame: i * GR_HOP, lo: 0, hi: take * GR_HOP }, m)
+        i += take
+    }
+    out
+}
+
+/// Reusable stage wrapper providing smoothed dry/wet mix, latency-aligned dry, hard and
+/// level-matched bypass with 10 ms crossfade, before/after taps, and `GrTrace` recording.
+pub struct Slot<F> {
+    pub fx: F,
+    priv rate: SampleRate, priv taps: TapMode,
+    priv mix: Smoother, priv law: MixLaw,
+    priv bypass: BypassMode, priv fade_matched: bool,
+    priv bypass_fade: Smoother, priv match_fade: Smoother,
+    priv dry: DryLine, priv level: LevelMatch,
+    priv before: Tap, priv after: Tap, priv gr: GrTrace,
+}
+
+pub fn Slot.new<F>(move fx: F) -> Slot<F> { Slot.with_mix(move fx, 1.0, .Linear) }
+
+pub fn Slot.with_mix<F>(move fx: F, mix: f32, law: MixLaw) -> Slot<F> {
+    Slot {
+        fx: move fx, rate: SampleRate.studio(), taps: .Off,
+        mix: Smoother.new(clamp_f32(mix, 0.0, 1.0)), law,
+        bypass: .Active, fade_matched: false,
+        bypass_fade: Smoother.new(0.0), match_fade: Smoother.new(1.0),
+        dry: DryLine.new(), level: LevelMatch.new(),
+        before: Tap.new(), after: Tap.new(), gr: GrTrace.new(),
+    }
+}
+
+pub fn Slot.prepare_duration<F>(mut s: Slot<F>, total_frames: u64) {
+    if !(s.taps is .Off) { s.gr.prepare(s.rate, total_frames) }
+    s.before.prepare_duration(s.rate, total_frames)
+    s.after.prepare_duration(s.rate, total_frames)
+}
+
+@inline
+pub fn Slot.set_mix<F>(mut s: Slot<F>, mix: f32) { s.mix.aim(clamp_f32(mix, 0.0, 1.0)) }
+@inline
+pub fn Slot.mix_goal<F>(s: Slot<F>) -> f32 { s.mix.goal() }
+@inline
+pub fn Slot.set_law<F>(mut s: Slot<F>, law: MixLaw) { s.law = law }
+@inline
+pub fn Slot.bypass_mode<F>(s: Slot<F>) -> BypassMode { s.bypass }
+
+/// Switches bypass mode with a 10 ms SR-aware crossfade, latching `LevelMatch` on entering `.LevelMatched`.
+pub fn Slot.set_bypass<F>(mut s: Slot<F>, mode: BypassMode) {
+    if s.bypass == mode { return }
+    s.bypass = mode
+    let steps = sl_fade_frames(s.rate)
+    match mode {
+        .Active => s.bypass_fade.ramp(0.0, steps)
+        .Hard => {
+            s.fade_matched = false
+            s.match_fade.snap(1.0)
+            s.bypass_fade.ramp(1.0, steps)
+        }
+        .LevelMatched => {
+            s.fade_matched = true
+            s.level.latch()
+            s.match_fade.snap(s.level.gain())
+            s.bypass_fade.ramp(1.0, steps)
+        }
+    }
+}
+
+pub fn Slot.report<F: Effect>(s: Slot<F>, name: str) -> StageReport {
+    StageReport {
+        name: name.clone(), before: s.before.report(), after: s.after.report(),
+        gr: sl_clone_gr(s.gr), latency: s.fx.latency(),
+        bypassed: !(s.bypass is .Active), level_matched: s.bypass is .LevelMatched,
+        match_ready: s.level.is_ready(), match_gain_db: s.level.gain_db(),
+        cap_before: s.before.captured(), cap_after: s.after.captured(),
+    }
+}
+
+impl<F: Effect + Module> Module for Slot<F> {
+    fn prepare(mut s: Slot<F>, spec: StreamSpec) {
+        s.rate = spec.rate
+        s.taps = spec.taps
+        s.fx.prepare(spec)
+        s.dry.prepare(s.fx.latency())
+        s.level.prepare(spec.rate)
+        s.before.prepare(spec.rate, spec.taps)
+        s.after.prepare(spec.rate, spec.taps)
+        let mg = s.mix.goal()
+        s.mix.set_time(spec.rate, SL_FADE_MS, 1)
+        s.mix.snap(mg)
+        s.bypass_fade.snap(if s.bypass is .Active { 0.0 } else { 1.0 })
+        s.fade_matched = s.bypass is .LevelMatched
+        s.match_fade.snap(1.0)
+        let gr_n = if s.taps is .Off { 0 } else { spec.rate.frames(spec.trace_s.to_f64()) }
+        s.gr.prepare(spec.rate, gr_n)
+    }
+
+    fn reset(mut s: Slot<F>, seed: u64) {
+        s.fx.reset(seed)
+        s.dry.reset()
+        s.level.reset()
+        s.before.reset()
+        s.after.reset()
+        s.gr.reset()
+        s.mix.snap(s.mix.goal())
+        s.bypass_fade.snap(if s.bypass is .Active { 0.0 } else { 1.0 })
+        s.fade_matched = s.bypass is .LevelMatched
+        s.match_fade.snap(1.0)
+    }
+
+    fn describe(s: Slot<F>, mut rows: Vec<ParamDesc>) { s.fx.describe(mut rows) }
+    fn configure(mut s: Slot<F>, v: [f32]) { s.fx.configure(v) }
+}
+
+impl<F: Effect + Module> Effect for Slot<F> {
+    @budget(max_heap_allocs: 0)
+    fn process(mut s: Slot<F>, ctx: ProcessContext, key: StereoBlock, mut io: StereoBlock, mut m: Meter) {
+        let lo = ctx.lo
+        let hi = sl_clamp_hi(ctx.hi)
+        if lo >= hi { return }
+        if lo == 0 {
+            s.level.flush()
+            s.before.flush()
+            s.after.flush()
+        }
+        s.before.record(io, lo, hi)
+        let dry_l: [f32; 64] = [0.0; 64]
+        let dry_r: [f32; 64] = [0.0; 64]
+        for i in lo..hi {
+            let (dl, dr) = s.dry.step(io.l[i], io.r[i])
+            dry_l[i] = dl
+            dry_r[i] = dr
+        }
+        if s.bypass is .Hard && !s.bypass_fade.is_moving() {
+            for i in lo..hi {
+                let _ = s.mix.tick()
+                io.l[i] = dry_l[i]
+                io.r[i] = dry_r[i]
+            }
+            s.after.record(io, lo, hi)
+            return
+        }
+        let local_m = Meter {}
+        s.fx.process(ctx, key, mut io, mut local_m)
+        for sb in (lo >> 4)..=((hi - 1) >> 4) {
+            let v = local_m.gr_db[sb & 3]
+            if v > m.gr_db[sb & 3] { m.gr_db[sb & 3] = v }
+        }
+        if !(s.taps is .Off) { s.gr.record(ctx, local_m) }
+        for i in lo..hi {
+            let (dg, wg) = s.law.gains(s.mix.tick())
+            io.l[i] = dry_l[i] * dg + io.l[i] * wg
+            io.r[i] = dry_r[i] * dg + io.r[i] * wg
+        }
+        s.after.record(io, lo, hi)
+        let is_lm = s.bypass is .LevelMatched
+        let fade_steps = sl_fade_frames(s.rate)
+        for i in lo..hi {
+            let prev_g = s.level.gain()
+            s.level.push(dry_l[i], dry_r[i], io.l[i], io.r[i], is_lm)
+            let new_g = s.level.gain()
+            if new_g != prev_g { s.match_fade.ramp(new_g, fade_steps) }
+            let mf = s.match_fade.tick()
+            let bf = s.bypass_fade.tick()
+            if bf > 0.0 {
+                let mg = if s.fade_matched { mf } else { 1.0 }
+                io.l[i] = io.l[i] + bf * (dry_l[i] * mg - io.l[i])
+                io.r[i] = io.r[i] + bf * (dry_r[i] * mg - io.r[i])
+            }
+        }
+    }
+
+    fn latency(s: Slot<F>) -> u32 { s.fx.latency() }
+    fn tail_s(s: Slot<F>) -> f32 { s.fx.tail_s() }
+}
+
+/// Static two-effect series combinator.
+@derive(Copy)
+pub struct Serial<A, B> { pub a: A, pub b: B }
+
+pub fn Serial.new<A, B>(move a: A, move b: B) -> Serial<A, B> { Serial { a: move a, b: move b } }
+
+impl<A: Module, B: Module> Module for Serial<A, B> {
+    fn prepare(mut s: Serial<A, B>, spec: StreamSpec) { s.a.prepare(spec); s.b.prepare(spec) }
+    fn reset(mut s: Serial<A, B>, seed: u64) { s.a.reset(seed); s.b.reset(seed ^ 0x9E37_79B9_7F4A_7C15u64) }
+}
+
+impl<A: Effect, B: Effect> Effect for Serial<A, B> {
+    @budget(max_heap_allocs: 0)
+    fn process(mut s: Serial<A, B>, ctx: ProcessContext, key: StereoBlock, mut io: StereoBlock, mut m: Meter) {
+        s.a.process(ctx, key, mut io, mut m)
+        s.b.process(ctx, key, mut io, mut m)
+    }
+    fn latency(s: Serial<A, B>) -> u32 { s.a.latency() + s.b.latency() }
+    fn tail_s(s: Serial<A, B>) -> f32 { s.a.tail_s() + s.b.tail_s() }
+}
+
+priv struct SlHbBank { s1_l: HalfbandPoly, s1_r: HalfbandPoly, s2_l: HalfbandPoly, s2_r: HalfbandPoly }
+
+priv fn sl_hb_new() -> SlHbBank {
+    SlHbBank { s1_l: HalfbandPoly.new(), s1_r: HalfbandPoly.new(), s2_l: HalfbandPoly.new(), s2_r: HalfbandPoly.new() }
+}
+
+priv fn sl_hb_up(mut b: SlHbBank, fac: u64, src: StereoBlock, pos: u64, end: u64, q0: u64, mut dst: StereoBlock) {
+    if fac == 2 {
+        for i in pos..end {
+            let o = (i - q0) * 2
+            let (l0, l1) = b.s1_l.upsample(src.l[i])
+            let (r0, r1) = b.s1_r.upsample(src.r[i])
+            dst.l[o] = l0; dst.l[o + 1] = l1
+            dst.r[o] = r0; dst.r[o + 1] = r1
+        }
+        return
+    }
+    for i in pos..end {
+        let o = (i - q0) * 4
+        let (la, lb) = b.s1_l.upsample(src.l[i])
+        let (l0, l1) = b.s2_l.upsample(la)
+        let (l2, l3) = b.s2_l.upsample(lb)
+        let (ra, rb) = b.s1_r.upsample(src.r[i])
+        let (r0, r1) = b.s2_r.upsample(ra)
+        let (r2, r3) = b.s2_r.upsample(rb)
+        dst.l[o] = l0; dst.l[o + 1] = l1; dst.l[o + 2] = l2; dst.l[o + 3] = l3
+        dst.r[o] = r0; dst.r[o + 1] = r1; dst.r[o + 2] = r2; dst.r[o + 3] = r3
+    }
+}
+
+priv fn sl_hb_dn(mut b: SlHbBank, fac: u64, src: StereoBlock, pos: u64, end: u64, q0: u64, os_m: Meter, mut dst: StereoBlock, mut m: Meter) {
+    if fac == 2 {
+        for i in pos..end {
+            let o = (i - q0) * 2
+            dst.l[i] = b.s1_l.downsample(src.l[o], src.l[o + 1])
+            dst.r[i] = b.s1_r.downsample(src.r[o], src.r[o + 1])
+            m.record(i, os_m.gr_db[(o >> 4) & 3])
+        }
+        return
+    }
+    for i in pos..end {
+        let o = (i - q0) * 4
+        let la = b.s2_l.downsample(src.l[o], src.l[o + 1])
+        let lb = b.s2_l.downsample(src.l[o + 2], src.l[o + 3])
+        let ra = b.s2_r.downsample(src.r[o], src.r[o + 1])
+        let rb = b.s2_r.downsample(src.r[o + 2], src.r[o + 3])
+        dst.l[i] = b.s1_l.downsample(la, lb)
+        dst.r[i] = b.s1_r.downsample(ra, rb)
+        m.record(i, os_m.gr_db[(o >> 4) & 3])
+    }
+}
+
+priv fn sl_pick_lifted_rate(rate: SampleRate, want_hz: u32) -> (u64, SampleRate) {
+    let f = rate.lift(want_hz)
+    if f == 4 {
+        let r4 = rate.scaled(4u32) catch { RateError { .. } => rate }
+        if r4.hz_u32() == rate.hz_u32() * 4u32 { return (4, r4) }
+    }
+    if f >= 2 {
+        let r2 = rate.scaled(2u32) catch { RateError { .. } => rate }
+        if r2.hz_u32() == rate.hz_u32() * 2u32 { return (2, r2) }
+    }
+    (1, rate)
+}
+
+/// Oversampling wrapper running `F` at `1x`, `2x`, or `4x` via `HalfbandPoly` and `rate.lift(want_hz)`.
+/// Processes in quantum-aligned sub-chunks of `<= 64` lifted frames for zero allocs and split bit-identity.
+pub struct Lifted<F> {
+    pub fx: F, priv want_hz: u32, priv factor: u64,
+    priv up: SlHbBank, priv dn: SlHbBank, priv kup: SlHbBank,
+}
+
+pub fn Lifted.new<F>(move fx: F, want_hz: u32) -> Lifted<F> {
+    Lifted { fx: move fx, want_hz, factor: 1, up: sl_hb_new(), dn: sl_hb_new(), kup: sl_hb_new() }
+}
+
+@inline
+pub fn Lifted.factor<F>(l: Lifted<F>) -> u64 { l.factor }
+
+impl<F: Effect + Module> Module for Lifted<F> {
+    fn prepare(mut l: Lifted<F>, spec: StreamSpec) {
+        let (fac, os_rate) = sl_pick_lifted_rate(spec.rate, l.want_hz)
+        l.factor = fac
+        l.up = sl_hb_new()
+        l.dn = sl_hb_new()
+        l.kup = sl_hb_new()
+        l.fx.prepare(StreamSpec { rate: os_rate, taps: spec.taps, seed: spec.seed, trace_s: spec.trace_s })
+    }
+    fn reset(mut l: Lifted<F>, seed: u64) {
+        l.up = sl_hb_new()
+        l.dn = sl_hb_new()
+        l.kup = sl_hb_new()
+        l.fx.reset(seed)
+    }
+    fn describe(l: Lifted<F>, mut rows: Vec<ParamDesc>) { l.fx.describe(mut rows) }
+    fn configure(mut l: Lifted<F>, v: [f32]) { l.fx.configure(v) }
+}
+
+impl<F: Effect + Module> Effect for Lifted<F> {
+    @budget(max_heap_allocs: 0)
+    fn process(mut l: Lifted<F>, ctx: ProcessContext, key: StereoBlock, mut io: StereoBlock, mut m: Meter) {
+        let fac = l.factor
+        if fac <= 1 { l.fx.process(ctx, key, mut io, mut m); return }
+        let lo = ctx.lo
+        let hi = sl_clamp_hi(ctx.hi)
+        if lo >= hi { return }
+        let chunk_base = QUANTUM / fac
+        let os_io = StereoBlock {}
+        let os_key = StereoBlock {}
+        let pos = lo
+        while pos < hi {
+            let q0 = (pos / chunk_base) * chunk_base
+            let end = if q0 + chunk_base < hi { q0 + chunk_base } else { hi }
+            sl_hb_up(mut l.up, fac, io, pos, end, q0, mut os_io)
+            sl_hb_up(mut l.kup, fac, key, pos, end, q0, mut os_key)
+            let os_m = Meter {}
+            let os_ctx = ProcessContext { frame: (ctx.frame + q0) * fac, lo: (pos - q0) * fac, hi: (end - q0) * fac, bpm: ctx.bpm }
+            l.fx.process(os_ctx, os_key, mut os_io, mut os_m)
+            sl_hb_dn(mut l.dn, fac, os_io, pos, end, q0, os_m, mut io, mut m)
+            pos = end
+        }
+    }
+    fn latency(l: Lifted<F>) -> u32 { (l.fx.latency().to_u64() / (if l.factor == 0 { 1 } else { l.factor })).to_u32() }
+    fn tail_s(l: Lifted<F>) -> f32 { l.fx.tail_s() }
+}
+
+@derive(Copy)
+priv struct SlGainFx { gain_db: f32 }
+impl Module for SlGainFx {}
+impl Effect for SlGainFx {
+    @budget(max_heap_allocs: 0)
+    fn process(mut fx: SlGainFx, ctx: ProcessContext, _key: StereoBlock, mut io: StereoBlock, mut _m: Meter) {
+        let g = db_to_lin(fx.gain_db)
+        for i in ctx.lo..sl_clamp_hi(ctx.hi) { io.l[i] *= g; io.r[i] *= g }
+    }
+}
+
+priv fn sl_fill_sine(mut io: StereoBlock, frame: u64, w: f64, amp: f64) {
+    for i in 0..64 {
+        let s = (amp * std.f64.sin(w * (frame + i).to_f64())).to_f32()
+        io.l[i] = s
+        io.r[i] = s
+    }
+}
+
+test "dsp.slot: MixLaw.DryUnity, LevelMatched gating/latching, Lifted, Serial" {
+    let (d0, w0) = MixLaw.DryUnity.gains(0.0)
+    let (d1, _) = MixLaw.DryUnity.gains(0.25)
+    let (d2, _) = MixLaw.DryUnity.gains(0.5)
+    let (d3, w3) = MixLaw.DryUnity.gains(0.75)
+    let (d4, w4) = MixLaw.DryUnity.gains(1.0)
+    assert d0 == 1.0 && w0 == 0.0 && d1 == 1.0 && d2 == 1.0 && d3 == 1.0 && w3 == 1.0 && d4 == 0.0 && w4 == 1.0
+    let (el, er) = MixLaw.EqualPower.gains(0.5)
+    assert (el * el + er * er - 1.0).abs() < 1.0e-5
+
+    let rate = SampleRate.studio()
+    let slot = Slot.new(SlGainFx { gain_db: 6.0 })
+    slot.prepare(StreamSpec { rate, taps: .Meter })
+    let key = StereoBlock {}
+    let io = StereoBlock {}
+    let m = Meter {}
+    let w = std.f64.TAU * 1000.0 / rate.hz()
+    let frame: u64 = 0
+    // Silence is ignored by the -60 LUFS gate.
+    for _ in 0..750 {
+        io.clear()
+        slot.process(ProcessContext { frame, lo: 0, hi: 64 }, key, mut io, mut m)
+        frame += 64
+    }
+    assert !slot.report("g").match_ready
+    // 250 ms (< 400 ms) stays not ready.
+    for _ in 0..(rate.frames_ms(250.0) / 64) {
+        sl_fill_sine(mut io, frame, w, 0.15)
+        slot.process(ProcessContext { frame, lo: 0, hi: 64 }, key, mut io, mut m)
+        frame += 64
+    }
+    assert !slot.report("g").match_ready
+    // Run to ~1.05 s, record active LUFS, then flip to LevelMatched.
+    let active_tap = Tap.new()
+    active_tap.prepare(rate, .Meter)
+    let q_800 = rate.frames_ms(800.0) / 64
+    for _ in 0..q_800 {
+        sl_fill_sine(mut io, frame, w, 0.15)
+        slot.process(ProcessContext { frame, lo: 0, hi: 64 }, key, mut io, mut m)
+        active_tap.record(io, 0, 64)
+        frame += 64
+    }
+    assert slot.report("g").match_ready
+    slot.set_bypass(.LevelMatched)
+    let latched_db = slot.report("g").match_gain_db
+    assert (latched_db - 6.0).abs() < 0.2
+    let bp_tap = Tap.new()
+    bp_tap.prepare(rate, .Meter)
+    for q in 0..(rate.frames_ms(320.0) / 64) {
+        sl_fill_sine(mut io, frame, w, 0.15)
+        slot.process(ProcessContext { frame, lo: 0, hi: 64 }, key, mut io, mut m)
+        if q >= 20 { bp_tap.record(io, 0, 64) }
+        frame += 64
+    }
+    assert (bp_tap.report().lufs - active_tap.report().lufs).abs() < 0.5
+    // Drop input 12 dB: latched gain must not ride.
+    let drop_g = db_to_lin(-12.0).to_f64()
+    for _ in 0..q_800 {
+        sl_fill_sine(mut io, frame, w, 0.15 * drop_g)
+        slot.process(ProcessContext { frame, lo: 0, hi: 64 }, key, mut io, mut m)
+        frame += 64
+    }
+    assert slot.report("g").match_gain_db == latched_db
+
+    // Pre-set LevelMatched auto-latches once at 400 ms.
+    let pre = Slot.new(SlGainFx { gain_db: 6.0 })
+    pre.set_bypass(.LevelMatched)
+    pre.prepare(StreamSpec { rate, taps: .Meter })
+    for q in 0..(rate.frames_ms(500.0) / 64) {
+        sl_fill_sine(mut io, q * 64, w, 0.15)
+        pre.process(ProcessContext { frame: q * 64, lo: 0, hi: 64 }, key, mut io, mut m)
+    }
+    assert pre.report("p").match_ready && (pre.report("p").match_gain_db - 6.0).abs() < 0.2
+
+    // Lifted 4x/2x/1x and Serial.
+    let lf = Lifted.new(SlGainFx { gain_db: 0.0 }, 176400u32)
+    lf.prepare(StreamSpec { rate: SampleRate.cd() })
+    assert lf.factor() == 4
+    let r96 = SampleRate.from_hz(96000u32) catch { RateError { .. } => rate }
+    lf.prepare(StreamSpec { rate: r96 })
+    assert lf.factor() == 2
+    let r192 = SampleRate.from_hz(192000u32) catch { RateError { .. } => rate }
+    lf.prepare(StreamSpec { rate: r192 })
+    assert lf.factor() == 1
+    let ser = Serial.new(SlGainFx { gain_db: 3.0 }, SlGainFx { gain_db: 3.0 })
+    ser.prepare(StreamSpec { rate })
+    assert ser.latency() == 0u32
+
+    // Hard bypass records the latency-aligned dry output in the after tap (not undelayed input).
+    let hb = Slot.new(Limit.new(LimitSpec { lookahead_ms: 2.0 }))
+    hb.set_bypass(.Hard)
+    hb.prepare(StreamSpec { rate, taps: .Meter })
+    hb.reset(1u64)
+    let imp = StereoBlock {}
+    imp.l[0] = 0.8; imp.r[0] = 0.8
+    hb.process(ProcessContext { frame: 0, lo: 0, hi: 64 }, key, mut imp, mut m)
+    let rep = hb.report("hb")
+    assert rep.before.peak_db > -3.0 && rep.after.peak_db < -100.0
+}

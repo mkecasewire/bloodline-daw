@@ -1,0 +1,302 @@
+/// Parametric mechanical action, damper-felt release, and sustain-pedal engine for `JazzGrand` v2.
+/// Strictly zero raw PCM samples and zero heap allocations. Active even at `felt == 0`, scaled by
+/// `PhysKnobs.mech_noise` (silent at `<= 0.01`).
+///
+/// Each of the 16 slots owns an independent `splitmix64` RNG seeded from `(seed, event_index)` at
+/// trigger time, retires on the exact sample its lifetime or noise envelope ends, and steals the
+/// quietest/oldest active slot through a 64-frame cosine-faded tail buffer when full.
+///
+/// Spectral shapes and relative timings calibrated from Salamander Grand Piano V3 `train` split
+/// (`release_noise` n=66, `hammer_harm_*` n=52, `pedal_down`, `pedal_up`) by Alexander Holm
+/// (https://github.com/sfzinstruments/SalamanderGrandPiano; CC BY 3.0 Unported).
+namespace bloodsound
+
+priv const PA2_SLOTS: u64 = 16
+priv const PA2_TAIL: u64 = 64
+priv const PA2_HZ: [f32; 12] = [82.0, 102.0, 126.0, 152.0, 186.0, 228.0, 284.0, 365.0, 475.0, 645.0, 920.0, 1380.0]
+priv const PA2_DB: [f32; 12] = [-10.0, -3.5, -1.0, 0.0, -1.5, -3.5, -5.5, -8.5, -12.0, -15.0, -20.0, -27.0]
+priv const PA2_T60: [f32; 12] = [0.20, 0.18, 0.16, 0.14, 0.12, 0.10, 0.085, 0.068, 0.052, 0.040, 0.030, 0.022]
+
+// 4-band Cytomic SVF noise centers (Hz) and Q for felt brush / damper-lift whoosh / hammer click.
+priv const PA2_NHZ: [f32; 4] = [340.0, 1050.0, 3200.0, 8600.0]
+priv const PA2_NQ: [f32; 4] = [1.1, 1.2, 1.3, 1.4]
+
+priv struct JazzAction {
+    priv x: [[simd<f32, 4>; 3]; 16]
+    priv y: [[simd<f32, 4>; 3]; 16]
+    priv c: [[simd<f32, 4>; 3]; 16]
+    priv s: [[simd<f32, 4>; 3]; 16]
+    priv l: [[simd<f32, 4>; 3]; 16]
+    priv r: [[simd<f32, 4>; 3]; 16]
+    // 4-band stereo filtered noise burst per slot (Cytomic SVF state + decay envelope).
+    priv n_ic1l: [simd<f32, 4>; 16]
+    priv n_ic2l: [simd<f32, 4>; 16]
+    priv n_ic1r: [simd<f32, 4>; 16]
+    priv n_ic2r: [simd<f32, 4>; 16]
+    priv n_env: [simd<f32, 4>; 16]
+    priv n_dec: [simd<f32, 4>; 16]
+    priv n_a1: simd<f32, 4>
+    priv n_a2: simd<f32, 4>
+    priv n_a3: simd<f32, 4>
+    priv n_norm: simd<f32, 4>
+    priv n_atk: [f32; 16] = [1.0; 16]   // 1 / attack_frames
+    priv n_pan_l: [f32; 16] = [1.0; 16]
+    priv n_pan_r: [f32; 16] = [1.0; 16]
+    priv n_corr: [f32; 16] = [0.35; 16]
+    priv m_atk: [f32; 16] = [0.01; 16]  // 1 / modal_attack_frames
+    priv rng: [u64; 16] = [1; 16]
+    priv wait: [u64; 16] = [0; 16]
+    priv left: [u64; 16] = [0; 16]
+    priv age: [u64; 16] = [0; 16]
+    priv tail_l: [f32; 64] = [0.0; 64]
+    priv tail_r: [f32; 64] = [0.0; 64]
+    priv tail_pos: u64 = 0
+    priv tail_left: u64 = 0
+    priv seed: u64 = 1
+    priv events: u64 = 0
+}
+
+priv fn pa2_new() -> JazzAction {
+    let z = std.simd.f32x4.splat(0.0)
+    let z3 = [[z; 3]; 16]
+    let a1: [f32; 4] = [0.0; 4]; let a2: [f32; 4] = [0.0; 4]
+    let a3: [f32; 4] = [0.0; 4]; let nm: [f32; 4] = [0.0; 4]
+    for i in 0..4 {
+        let fc = PA2_NHZ[i].to_f64()
+        let q = PA2_NQ[i].to_f64()
+        let k = 1.0 / q
+        let g = std.f64.tan(std.f64.PI * fc / SR_F64)
+        let c1 = 1.0 / (1.0 + g * (g + k))
+        let c2 = g * c1
+        let c3 = g * c2
+        let bw = fc / q
+        let rms = std.f64.sqrt(std.f64.PI * bw / (3.0 * SR_F64))
+        a1[i] = c1.to_f32(); a2[i] = c2.to_f32(); a3[i] = c3.to_f32()
+        nm[i] = (k / std.num.max(rms, 1.0e-4)).to_f32()
+    }
+    JazzAction {
+        x: z3, y: z3, c: z3, s: z3, l: z3, r: z3,
+        n_ic1l: [z; 16], n_ic2l: [z; 16], n_ic1r: [z; 16], n_ic2r: [z; 16],
+        n_env: [z; 16], n_dec: [z; 16],
+        n_a1: std.simd.f32x4.from_array(a1), n_a2: std.simd.f32x4.from_array(a2),
+        n_a3: std.simd.f32x4.from_array(a3), n_norm: std.simd.f32x4.from_array(nm),
+    }
+}
+
+priv fn pa2_reset(mut a: JazzAction, seed: u64) {
+    let z = std.simd.f32x4.splat(0.0)
+    for i in 0..PA2_SLOTS {
+        a.left[i] = 0; a.wait[i] = 0; a.age[i] = 0; a.rng[i] = 1
+        for q in 0..3 { a.x[i][q] = z; a.y[i][q] = z }
+        a.n_ic1l[i] = z; a.n_ic2l[i] = z; a.n_ic1r[i] = z; a.n_ic2r[i] = z
+        a.n_env[i] = z
+    }
+    a.tail_l = [0.0; 64]; a.tail_r = [0.0; 64]; a.tail_pos = 0; a.tail_left = 0
+    a.seed = seed | 1
+    a.events = 0
+}
+
+
+@inline
+priv fn pa2_slot_energy(a: JazzAction, z: u64) -> f32 {
+    let e: f32 = 0.0
+    for q in 0..3 {
+        e += std.simd.f32x4.reduce_add(a.x[z][q] * a.x[z][q] + a.y[z][q] * a.y[z][q])
+    }
+    e += std.simd.f32x4.reduce_add(a.n_env[z] * a.n_env[z])
+    if a.wait[z] > 0 { e * 4.0 + 1.0e-9 } else { e }
+}
+
+/// Steps one slot across `frames` (bounded by `left[z]`), adding into `l, r, board`.
+@budget(max_heap_allocs: 0)
+priv fn pa2_step_slot(
+    mut a: JazzAction, z: u64, frames: u64, flush: bool,
+    mut l: [f32; 64], mut r: [f32; 64], mut board: [f32; 64],
+) {
+    if a.left[z] == 0 { return }
+    if a.wait[z] >= frames { a.wait[z] -= frames; return }
+    let from = a.wait[z]
+    a.wait[z] = 0
+    let to = std.num.min(frames, from + a.left[z])
+    let zero = std.simd.f32x4.splat(0.0)
+    let two = std.simd.f32x4.splat(2.0)
+    let a1 = a.n_a1; let a2 = a.n_a2; let a3 = a.n_a3; let nm = a.n_norm
+    let x = a.x[z]; let y = a.y[z]; let c = a.c[z]; let s = a.s[z]
+    let near = a.l[z]; let far = a.r[z]
+    let ic1l = a.n_ic1l[z]; let ic2l = a.n_ic2l[z]
+    let ic1r = a.n_ic1r[z]; let ic2r = a.n_ic2r[z]
+    let env = a.n_env[z]; let dec = a.n_dec[z]
+    let has_n = std.simd.f32x4.reduce_max(env) > 1.0e-7
+    let matk = a.m_atk[z]; let natk = a.n_atk[z]
+    let pl = a.n_pan_l[z]; let pr = a.n_pan_r[z]
+    let cr = a.n_corr[z]; let cs = std.f32.sqrt(std.num.max(0.0, 1.0 - cr * cr))
+    let age = a.age[z]
+    let st = a.rng[z]
+    for i in from..to {
+        let af = age.to_f32()
+        let tm = std.num.min(af * matk, 1.0)
+        let em = std.simd.f32x4.splat(tm * tm * (3.0 - 2.0 * tm))
+        let sl: f32 = 0.0; let sr: f32 = 0.0
+        for q in 0..3 {
+            let o = x[q] * em
+            sl += std.simd.f32x4.reduce_add(o * near[q])
+            sr += std.simd.f32x4.reduce_add(o * far[q])
+            let nx = std.simd.f32x4.fma(x[q], c[q], zero - y[q] * s[q])
+            y[q] = std.simd.f32x4.fma(x[q], s[q], y[q] * c[q])
+            x[q] = nx
+        }
+        if has_n {
+            let tn = std.num.min(af * natk, 1.0)
+            let en = tn * tn * (3.0 - 2.0 * tn)
+            let w0 = pv_unit(mut st) * 2.0 - 1.0
+            let w1 = pv_unit(mut st) * 2.0 - 1.0
+            let xl = std.simd.f32x4.splat(w0)
+            let xr = std.simd.f32x4.splat(cr * w0 + cs * w1)
+            let v3l = xl - ic2l
+            let v1l = std.simd.f32x4.fma(a1, ic1l, a2 * v3l)
+            let v2l = ic2l + std.simd.f32x4.fma(a2, ic1l, a3 * v3l)
+            ic1l = two * v1l - ic1l; ic2l = two * v2l - ic2l
+            let v3r = xr - ic2r
+            let v1r = std.simd.f32x4.fma(a1, ic1r, a2 * v3r)
+            let v2r = ic2r + std.simd.f32x4.fma(a2, ic1r, a3 * v3r)
+            ic1r = two * v1r - ic1r; ic2r = two * v2r - ic2r
+            let g = env * nm * std.simd.f32x4.splat(en)
+            sl += std.simd.f32x4.reduce_add(v1l * g) * pl
+            sr += std.simd.f32x4.reduce_add(v1r * g) * pr
+            if tn >= 1.0 {
+                env = env * dec
+                if std.simd.f32x4.reduce_max(env) <= 1.0e-7 { has_n = false; env = zero }
+            }
+        }
+        l[i] += sl; r[i] += sr
+        board[i] += 0.5 * (sl + sr)
+        age += 1
+    }
+    a.rng[z] = st
+    a.age[z] = age
+    a.left[z] -= to - from
+    if a.left[z] == 0 {
+        for q in 0..3 { a.x[z][q] = zero; a.y[z][q] = zero }
+        a.n_ic1l[z] = zero; a.n_ic2l[z] = zero; a.n_ic1r[z] = zero; a.n_ic2r[z] = zero
+        a.n_env[z] = zero
+    } else if flush {
+        for q in 0..3 { a.x[z][q] = pv_flush4(x[q]); a.y[z][q] = pv_flush4(y[q]) }
+        a.n_ic1l[z] = pv_flush4(ic1l); a.n_ic2l[z] = pv_flush4(ic2l)
+        a.n_ic1r[z] = pv_flush4(ic1r); a.n_ic2r[z] = pv_flush4(ic2r)
+        a.n_env[z] = pv_flush4(env)
+    } else {
+        for q in 0..3 { a.x[z][q] = x[q]; a.y[z][q] = y[q] }
+        a.n_ic1l[z] = ic1l; a.n_ic2l[z] = ic2l
+        a.n_ic1r[z] = ic1r; a.n_ic2r[z] = ic2r
+        a.n_env[z] = env
+    }
+}
+
+/// Picks an inactive slot first, else the quietest (tie-break oldest) active slot, carrying a
+/// 64-frame cosine-faded tail when displacing an already-sounding slot.
+priv fn pa2_take_slot(mut a: JazzAction) -> u64 {
+    for i in 0..PA2_SLOTS { if a.left[i] == 0 { return i } }
+    let best: u64 = 0
+    let best_e = pa2_slot_energy(a, 0)
+    for i in 1..PA2_SLOTS {
+        let e = pa2_slot_energy(a, i)
+        if e < best_e || (e == best_e && a.age[i] > a.age[best]) { best = i; best_e = e }
+    }
+    if a.wait[best] == 0 && a.age[best] > 0 && a.left[best] > 0 {
+        let take = std.num.min(PA2_TAIL, a.left[best])
+        let tl: [f32; 64] = [0.0; 64]; let tr: [f32; 64] = [0.0; 64]; let tb: [f32; 64] = [0.0; 64]
+        pa2_step_slot(mut a, best, take, true, mut tl, mut tr, mut tb)
+        for k in 0..take {
+            let g = (0.5 + 0.5 * std.f64.cos(std.f64.PI * k.to_f64() / take.to_f64())).to_f32()
+            let at = (a.tail_pos + k) % PA2_TAIL
+            a.tail_l[at] += tl[k] * g
+            a.tail_r[at] += tr[k] * g
+        }
+        if take > a.tail_left { a.tail_left = take }
+    }
+    best
+}
+
+/// Triggers one combined wood-mode knock + 4-band stereo felt/whoosh noise burst.
+priv fn pa2_trigger(
+    mut a: JazzAction,
+    amp: f32, hard: f32, size: f32, pan: f32, width: f32,
+    m_atk_fr: f32, delay: u64,
+    n_amp: [f32; 4], n_t60_s: [f32; 4], n_atk_fr: f32, corr: f32,
+) {
+    let nmax = std.num.max(std.num.max(n_amp[0], n_amp[1]), std.num.max(n_amp[2], n_amp[3]))
+    if !(amp >= 1.0e-6 || nmax >= 1.0e-6) { return }
+    let at = pa2_take_slot(mut a)
+    a.events += 1
+    let st = a.seed ^ a.events.wrapping_mul(0x9E37_79B9_7F4A_7C15u64)
+    let _ = splitmix64_next(mut st)
+    let z = std.simd.f32x4.splat(0.0)
+    if amp >= 1.0e-6 {
+        for q in 0..3 {
+            let x: [f32; 4] = [0.0; 4]; let y: [f32; 4] = [0.0; 4]
+            let c: [f32; 4] = [0.0; 4]; let s: [f32; 4] = [0.0; 4]
+            let l: [f32; 4] = [0.0; 4]; let r: [f32; 4] = [0.0; 4]
+            for j in 0..4 {
+                let i = 4 * q + j
+                let hz = clamp_f32(PA2_HZ[i] * size * (0.91 + 0.18 * pv_unit(mut st)), 42.0, 4000.0)
+                let db = PA2_DB[i] + hard * std.num.max(fast_log2_pos(hz / 180.0), 0.0) + 5.5 * (pv_unit(mut st) - 0.5)
+                let turn = std.f64.TAU * pv_unit(mut st).to_f64()
+                let w = std.f64.TAU * hz.to_f64() / SR_F64
+                let rad = fast_exp(-6.907755 / (PA2_T60[i] * SR_F32)).to_f64()
+                let g = 0.50 * amp * pv_db(db)
+                x[j] = std.f64.cos(turn).to_f32() * g
+                y[j] = std.f64.sin(turn).to_f32() * g
+                c[j] = (rad * std.f64.cos(w)).to_f32()
+                s[j] = (rad * std.f64.sin(w)).to_f32()
+                let p = clamp_f32(pan + (pv_unit(mut st) - 0.5) * width, -0.85, 0.85)
+                l[j] = 1.0 - 0.65 * p
+                r[j] = 1.0 + 0.65 * p
+            }
+            a.x[at][q] = std.simd.f32x4.from_array(x); a.y[at][q] = std.simd.f32x4.from_array(y)
+            a.c[at][q] = std.simd.f32x4.from_array(c); a.s[at][q] = std.simd.f32x4.from_array(s)
+            a.l[at][q] = std.simd.f32x4.from_array(l); a.r[at][q] = std.simd.f32x4.from_array(r)
+        }
+    } else {
+        for q in 0..3 { a.x[at][q] = z; a.y[at][q] = z }
+    }
+    let dec: [f32; 4] = [0.0; 4]
+    let max_t: f32 = if amp >= 1.0e-6 { 0.22 } else { 0.02 }
+    for j in 0..4 {
+        let t = clamp_f32(n_t60_s[j], 0.005, 0.45)
+        dec[j] = fast_exp(-6.907755 / (t * SR_F32))
+        if n_amp[j] >= 1.0e-6 && t > max_t { max_t = t }
+    }
+    a.n_ic1l[at] = z; a.n_ic2l[at] = z; a.n_ic1r[at] = z; a.n_ic2r[at] = z
+    a.n_env[at] = std.simd.f32x4.from_array(n_amp)
+    a.n_dec[at] = std.simd.f32x4.from_array(dec)
+    a.n_atk[at] = 1.0 / std.num.max(n_atk_fr, 8.0)
+    a.m_atk[at] = 1.0 / std.num.max(m_atk_fr, 8.0)
+    let cp = clamp_f32(pan, -0.8, 0.8)
+    a.n_pan_l[at] = 1.0 - 0.55 * cp
+    a.n_pan_r[at] = 1.0 + 0.55 * cp
+    a.n_corr[at] = clamp_f32(corr, 0.0, 0.95)
+    a.rng[at] = splitmix64_next(mut st) | 1
+    a.wait[at] = delay
+    a.left[at] = std.num.min(24000u64, (max_t * SR_F32 + n_atk_fr + 256.0).to_u64())
+    a.age[at] = 0
+}
+
+/// Renders active action/pedal events into stereo `l, r` and adds a mono wood-excitation send into `board`.
+/// `flush` must be true strictly on absolute 64-frame quantum boundaries for sub-block bit-identity.
+@budget(max_heap_allocs: 0)
+priv fn pa2_render(mut a: JazzAction, frames: u64, flush: bool, mut l: [f32; 64], mut r: [f32; 64], mut board: [f32; 64]) {
+    for z in 0..PA2_SLOTS {
+        if a.left[z] > 0 { pa2_step_slot(mut a, z, frames, flush, mut l, mut r, mut board) }
+    }
+    if a.tail_left > 0 {
+        let take = std.num.min(frames, a.tail_left)
+        for i in 0..take {
+            let at = (a.tail_pos + i) % PA2_TAIL
+            let tl = a.tail_l[at]; let tr = a.tail_r[at]
+            l[i] += tl; r[i] += tr; board[i] += 0.5 * (tl + tr)
+            a.tail_l[at] = 0.0; a.tail_r[at] = 0.0
+        }
+        a.tail_pos = (a.tail_pos + take) % PA2_TAIL
+        a.tail_left -= take
+    }
+}

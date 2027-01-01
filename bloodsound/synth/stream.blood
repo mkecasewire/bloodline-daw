@@ -1,0 +1,188 @@
+/// Quantum-aligned, sample-accurate host boundary `Stream<P>` wrapping any `Playable`
+/// for zero-allocation real-time block processing and offline `Take` bouncing.
+namespace bloodsound
+
+priv const ST_CHUNK: u64 = 512
+priv const ST_Q_MASK: u64 = 63
+
+/// Sample-accurate streaming runner around a `Playable`.
+pub struct Stream<P> {
+    pub play: P
+    priv spec: StreamSpec
+    priv frame: u64
+    priv bpm: f32
+    priv out: StereoBlock
+}
+
+/// Opens a `Stream` for `p` at `spec`, refusing unsupported sample rates with `RateError`.
+pub fn Stream.open<P: Playable>(move p: P, spec: StreamSpec) -> Stream<P> fails { RateError } {
+    let inst = move p
+    if !inst.supports(spec.rate) {
+        fail RateError { hz: spec.rate.hz_u32() }
+    }
+    inst.prepare(spec)
+    inst.reset(spec.seed)
+    Stream {
+        play: move inst
+        spec
+        frame: 0
+        bpm: 120.0
+        out: StereoBlock {}
+    }
+}
+
+/// Processes `min(l.len(), r.len())` planar stereo frames, advancing `cursor` through a sorted
+/// full-timeline `events` slice so events are never double-fired across consecutive calls.
+@budget(max_heap_allocs: 0)
+pub fn Stream.process_from<P: Playable>(
+    mut s: Stream<P>,
+    events: [Event],
+    mut cursor: u64,
+    mut l: [f32],
+    mut r: [f32],
+) {
+    let n = std.num.min(l.len(), r.len())
+    let ev_len = events.len()
+    let next = cursor
+    if n == 0 {
+        while next < ev_len && events[next].frame <= s.frame {
+            s.play.send(events[next].what, s.frame)
+            next += 1
+        }
+        cursor = next
+        return
+    }
+    let done: u64 = 0
+    while done < n {
+        while next < ev_len && events[next].frame <= s.frame {
+            s.play.send(events[next].what, s.frame)
+            next += 1
+        }
+        let lo = s.frame & ST_Q_MASK
+        let hi = std.num.min(QUANTUM, lo + (n - done))
+        if next < ev_len {
+            let until = events[next].frame - s.frame
+            if until < hi - lo {
+                hi = lo + until
+            }
+        }
+        s.play.run(ProcessContext { frame: s.frame - lo, lo, hi, bpm: s.bpm }, mut s.out)
+        for i in lo..hi {
+            let dst = done + (i - lo)
+            l[dst] = s.out.l[i]
+            r[dst] = s.out.r[i]
+        }
+        let step = hi - lo
+        done += step
+        s.frame += step
+    }
+    cursor = next
+}
+
+/// Processes `min(l.len(), r.len())` planar stereo frames with a per-block sorted `events` slice.
+@budget(max_heap_allocs: 0)
+pub fn Stream.process<P: Playable>(
+    mut s: Stream<P>,
+    events: [Event],
+    mut l: [f32],
+    mut r: [f32],
+) {
+    let cur: u64 = 0
+    s.process_from(events, mut cur, mut l, mut r)
+}
+
+/// Renders `total_frames` from a pre-sorted `events` slice into an interleaved stereo `Take`.
+/// All allocation occurs before the 512-frame processing loop.
+pub fn Stream.bounce_events<P: Playable>(
+    mut s: Stream<P>,
+    events: [Event],
+    total_frames: u64,
+) -> Take {
+    s.play.prepare_duration(total_frames)
+    let audio = AudioBuffer.silent(s.spec.rate.hz_u32(), total_frames)
+    let l_buf: Vec<f32> = Vec.filled(ST_CHUNK, 0.0)
+    let r_buf: Vec<f32> = Vec.filled(ST_CHUNK, 0.0)
+    let cursor: u64 = 0
+    let pos: u64 = 0
+    while pos < total_frames {
+        let rem = total_frames - pos
+        let take = if rem > ST_CHUNK { ST_CHUNK } else { rem }
+        let lv = l_buf.items.slice_mut(0, take)
+        let rv = r_buf.items.slice_mut(0, take)
+        s.process_from(events, mut cursor, mut lv, mut rv)
+        for i in 0..take {
+            let dst = (pos + i) * 2
+            audio.samples[dst] = l_buf[i]
+            audio.samples[dst + 1] = r_buf[i]
+        }
+        pos += take
+    }
+    let hits: Vec<HitStamp> = []
+    s.play.drain_hits(mut hits)
+    let stages: Vec<StageReport> = []
+    s.play.collect_stages(mut stages)
+    Take {
+        audio
+        rate: s.spec.rate
+        hits
+        stages
+        latency: s.play.latency()
+        tail_s: s.play.tail_s()
+    }
+}
+
+/// Quantizes `tl` to the stream's sample rate and renders `dur_s` seconds into a `Take`.
+pub fn Stream.bounce<P: Playable>(mut s: Stream<P>, tl: Timeline, dur_s: f64) -> Take {
+    let total = s.spec.rate.frames(dur_s)
+    let events = tl.to_events(s.spec.rate)
+    s.bounce_events(events.view_of(), total)
+}
+
+/// Resets the wrapped `Playable`, clears the scratch block, and rewinds `frame` to `0`.
+pub fn Stream.reset<P: Playable>(mut s: Stream<P>, seed: u64) {
+    s.play.reset(seed)
+    s.out.clear()
+    s.frame = 0
+}
+
+/// Sets the tempo (BPM) passed inside `ProcessContext` on subsequent blocks.
+pub fn Stream.set_bpm<P>(mut s: Stream<P>, bpm: f32) {
+    if std.f32.is_finite(bpm) && bpm > 0.0 {
+        s.bpm = bpm
+    }
+}
+
+/// Returns the current stream frame position.
+@inline
+pub fn Stream.frame<P>(s: Stream<P>) -> u64 {
+    s.frame
+}
+
+/// Returns the stream's validated `SampleRate`.
+@inline
+pub fn Stream.rate<P>(s: Stream<P>) -> SampleRate {
+    s.spec.rate
+}
+
+/// Returns the `StreamSpec` used to open this stream.
+@inline
+pub fn Stream.spec<P>(s: Stream<P>) -> StreamSpec {
+    s.spec
+}
+
+/// Returns the wrapped `Playable`'s reported latency in frames.
+@inline
+pub fn Stream.latency<P: Playable>(s: Stream<P>) -> u32 {
+    s.play.latency()
+}
+
+/// Returns the wrapped `Playable`'s reported tail length in seconds.
+@inline
+pub fn Stream.tail_s<P: Playable>(s: Stream<P>) -> f32 {
+    s.play.tail_s()
+}
+
+/// Consumes the `Stream` and returns the wrapped `Playable`.
+pub fn Stream.into_inner<P>(move s: Stream<P>) -> P {
+    s.play
+}

@@ -1,0 +1,17 @@
+blood-sound 0.1.0
+Copyright (c) 2026 Anomaly, MIT licence, see LICENSE in this folder
+https://github.com/anomalyco/blood-sound, commit 003677f
+
+core/, dsp/, phys/, synth/ and voice/ are copies of the folders of the same names in its pkg/sounds/. Only the namespace is changed, from
+`sounds` to `bloodsound`, because Bloodline has a package `sounds` already:
+
+  for d in core dsp phys synth voice; do cp -r <blood-sound>/pkg/sounds/$d bloodsound/; done
+  grep -rl '^namespace sounds$' bloodsound | xargs sed -i 's/^namespace sounds$/namespace bloodsound/'
+
+Whoever changes one of these files for Bloodline names the file and the change here, so that a newer version can be taken later.
+
+The tables in the data/ folders were fitted to recordings of others, some under CC BY 3.0 or 4.0, and dsp/data/ holds four measured
+rooms under those licences. THIRD-PARTY-NOTICES.md names them. It has to go along wherever these tables go: with the code, the site and
+every download.
+
+player.blood, bloodsound.blood and the tests beside them were written for Bloodline.

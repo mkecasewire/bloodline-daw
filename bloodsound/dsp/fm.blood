@@ -1,0 +1,283 @@
+/// 4-Operator FM synth (`FmVoice`) vectorized on `simd<f32, 4>` with
+/// 2x internal oversampling (`96 kHz` phase accumulation) decimated through the 8th-order polyphase
+/// halfband (> 72 dB alias rejection) for glassy plucks, bells, and stabs. `FmVoice.shape` turns any
+/// voice into a slow-blooming glass drone with micro-detuned L/R carriers that beat in the dark.
+namespace bloodsound
+
+@derive(Copy, Eq, Show)
+pub enum FmAlgo {
+    /// `[Op2 -> Op1]` (left-leaning) + `[Op4 -> Op3]` (right-leaning): lush stereo glassy pluck.
+    TwoTwo
+    /// `(Op2 + Op3 + Op4) -> Op1`: crystalline multi-ratio bell / metallic transient.
+    ThreeToOne
+    /// `Op4 -> Op3 -> Op2 -> Op1`: deep cascaded woody/metallic Operator stack.
+    Stack4
+    /// Pure 4-partial additive harmonic organ/chime.
+    Additive4
+}
+
+pub struct FmVoice {
+    active: bool = false
+    algo: FmAlgo = .TwoTwo
+    phases: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    dts_2x: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    envs: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    decays_2x: simd<f32, 4> = std.simd.f32x4.splat(0.9999)
+    levels: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    fb_amt: f32 = 0.0
+    fb_prev: f32 = 0.0
+    att_env: f32 = 0.0
+    att_inc: f32 = 0.02
+    pan_l: f32 = 1.0
+    pan_r: f32 = 1.0
+    t_scale: f32 = 1.0
+    dn_l: HalfbandPoly = HalfbandPoly {}
+    dn_r: HalfbandPoly = HalfbandPoly {}
+}
+
+pub fn FmVoice.new() -> FmVoice {
+    FmVoice {}
+}
+
+/// Resets voice state, operator envelopes, feedback memory, and 2x decimation halfband filters.
+@budget(max_heap_allocs: 0)
+pub fn FmVoice.reset(mut v: FmVoice) {
+    v = FmVoice {}
+}
+
+/// Triggers a 4-operator FM voice tuned to `freq_hz`, shaped by `bright`, `tight`, and `warm` macros.
+@budget(max_heap_allocs: 0)
+pub fn FmVoice.trigger(
+    mut v: FmVoice,
+    algo: FmAlgo,
+    freq_hz: f32,
+    vel: f32,
+    pan: f32,
+    bright: f32,
+    tight: f32,
+    warm: f32,
+) {
+    v.active = true
+    v.algo = algo
+    v.phases = std.simd.f32x4.splat(0.0)
+    v.fb_prev = 0.0
+    v.att_env = 0.0
+    // Fast 1.2 ms de-clicked attack at 2x rate (96 kHz).
+    v.att_inc = 1.0 / (0.0012 * SR_F32 * 2.0)
+
+    let (gl, gr) = equal_power_pan(pan)
+    let v_amp = clamp_f32(vel, 0.0, 1.0)
+    v.pan_l = gl * v_amp
+    v.pan_r = gr * v_amp
+
+    let sr2 = SR_F32 * 2.0
+    let ratios: [f32; 4] = match algo {
+        .TwoTwo => [1.0, 2.0, 1.003, 3.005]
+        .ThreeToOne => [1.0, 2.0, 4.01, 7.02]
+        .Stack4 => [1.0, 1.5, 3.0, 5.01]
+        .Additive4 => [1.0, 2.0, 3.0, 4.0]
+    }
+    // Operators fade out linearly across 18.5..22.5 kHz instead of switching off at a hard 21 kHz
+    // edge, so neighboring notes never pop an operator (and its modulation) on or off. Their phase
+    // increments stay below the 2x-rate Nyquist; a silent operator's phase just runs on.
+    let f = clamp_f32(freq_hz, 1.0, 20000.0)
+    let hf = fm_hf_gains(f, ratios)
+    let dt0 = f * ratios[0] / sr2
+    let dt1 = f * ratios[1] / sr2
+    let dt2 = f * ratios[2] / sr2
+    let dt3 = f * ratios[3] / sr2
+    v.dts_2x = std.simd.f32x4.min(std.simd.f32x4.from_array([dt0, dt1, dt2, dt3]), std.simd.f32x4.splat(0.45))
+
+    let t_scale = 0.25 + 0.95 * (1.0 - clamp_f32(tight, 0.0, 1.0))
+    v.t_scale = t_scale
+    v.decays_2x = fm_decays(t_scale)
+    v.envs = std.simd.f32x4.splat(1.0)
+
+    let br = clamp_f32(bright, 0.0, 1.0)
+    let wm = clamp_f32(warm, 0.0, 1.0)
+    // Velocity-coupled FM index (0.08 .. 0.42 cycles of phase modulation).
+    let idx_a = (0.07 + 0.26 * br + 0.08 * wm) * (0.45 + 0.55 * v_amp)
+    let idx_b = (0.05 + 0.22 * br) * (0.35 + 0.65 * v_amp)
+    let base: [f32; 4] = match algo {
+        .Additive4 => [0.50, 0.25, 0.15, 0.10]
+        _ => [0.66, idx_a, 0.62, idx_b]
+    }
+    v.levels = std.simd.f32x4.from_array(base) * std.simd.f32x4.from_array(hf)
+    v.fb_amt = 0.04 + 0.10 * wm
+}
+
+/// Per-operator high-frequency gain: `1` below 18.5 kHz, linear to `0` at 22.5 kHz.
+@budget(max_heap_allocs: 0)
+priv fn fm_hf_gains(freq_hz: f32, ratios: [f32; 4]) -> [f32; 4] {
+    let out: [f32; 4] = [0.0; 4]
+    for k in 0..4 {
+        out[k] = clamp_f32((22500.0 - freq_hz * ratios[k]) * (1.0 / 4000.0), 0.0, 1.0)
+    }
+    out
+}
+
+/// Per-operator 2x-rate decay multipliers for operator time constants `[0.42, 0.14, 0.38, 0.08] s * t_scale`.
+@budget(max_heap_allocs: 0)
+priv fn fm_decays(t_scale: f32) -> simd<f32, 4> {
+    let sr2 = SR_F32 * 2.0
+    let d0 = fast_exp(-1.0 / (0.42 * t_scale * sr2))
+    let d1 = fast_exp(-1.0 / (0.14 * t_scale * sr2))
+    let d2 = fast_exp(-1.0 / (0.38 * t_scale * sr2))
+    let d3 = fast_exp(-1.0 / (0.08 * t_scale * sr2))
+    std.simd.f32x4.from_array([d0, d1, d2, d3])
+}
+
+/// Reshapes a just-triggered voice into a glass drone: `attack_ms` linear bloom (0 keeps the 1.2 ms
+/// pluck attack), `decay_mul` stretches every operator decay, and `detune_cents` pulls the left
+/// carrier (Op1) flat and the right carrier (Op3) sharp so the pair beats slowly across the stereo field.
+@budget(max_heap_allocs: 0)
+pub fn FmVoice.shape(mut v: FmVoice, attack_ms: f32, decay_mul: f32, detune_cents: f32) {
+    if attack_ms > 1.2 {
+        v.att_inc = 1.0 / (clamp_f32(attack_ms, 1.2, 8000.0) * 0.001 * SR_F32 * 2.0)
+    }
+    let mul = clamp_f32(decay_mul, 0.1, 40.0)
+    if (mul - 1.0).abs() > 0.001 {
+        v.t_scale = v.t_scale * mul
+        v.decays_2x = fm_decays(v.t_scale)
+    }
+    let c = clamp_f32(detune_cents, -100.0, 100.0)
+    if c.abs() > 0.01 {
+        let up = fast_exp2(c * (1.0 / 1200.0))
+        let down = fast_exp2(-c * (1.0 / 1200.0))
+        let a = std.simd.f32x4.to_array(v.dts_2x)
+        v.dts_2x = std.simd.f32x4.from_array([a[0] * down, a[1] * down, a[2] * up, a[3] * up])
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn fm_substep(mut v: FmVoice) -> (f32, f32) {
+    v.envs = v.envs * v.decays_2x + denorm_bias4()
+    if v.att_env < 1.0 {
+        v.att_env = clamp_f32(v.att_env + v.att_inc, 0.0, 1.0)
+    }
+
+    let ph_arr = std.simd.f32x4.to_array(v.phases)
+    let lv_arr = std.simd.f32x4.to_array(v.envs * v.levels)
+    v.phases = wrap01_x4(v.phases + v.dts_2x)
+
+    // Evaluate modulators first (Op2 = lane 1, Op4 = lane 3 with smoothed feedback).
+    let op4 = fast_sin01(ph_arr[3] + v.fb_prev * v.fb_amt) * lv_arr[3]
+    v.fb_prev = 0.5 * (v.fb_prev + op4)
+
+    match v.algo {
+        .TwoTwo => {
+            let op2 = fast_sin01(ph_arr[1]) * lv_arr[1]
+            let c1 = fast_sin01(ph_arr[0] + op2) * lv_arr[0]
+            let c3 = fast_sin01(ph_arr[2] + op4) * lv_arr[2]
+            let l = (c1 * 0.84 + c3 * 0.16) * v.att_env
+            let r = (c1 * 0.16 + c3 * 0.84) * v.att_env
+            (l, r)
+        }
+        .ThreeToOne => {
+            let mod_vec = fast_sin01_x4(std.simd.f32x4.from_array([0.0, ph_arr[1], ph_arr[2], ph_arr[3] + v.fb_prev * v.fb_amt]))
+            let mod_w = std.simd.f32x4.from_array([0.0, lv_arr[1], lv_arr[2] * 0.25, lv_arr[3]])
+            let pm = std.simd.f32x4.reduce_add(mod_vec * mod_w)
+            let c = fast_sin01(ph_arr[0] + pm) * lv_arr[0] * v.att_env * 1.35
+            (c, c)
+        }
+        .Stack4 => {
+            let op3 = fast_sin01(ph_arr[2] + op4) * (lv_arr[3] * 0.9 + 0.08)
+            let op2 = fast_sin01(ph_arr[1] + op3) * lv_arr[1]
+            let c1 = fast_sin01(ph_arr[0] + op2) * lv_arr[0] * v.att_env * 1.4
+            (c1, c1)
+        }
+        .Additive4 => {
+            let s4 = fast_sin01_x4(v.phases) * (v.envs * v.levels)
+            let c = std.simd.f32x4.reduce_add(s4) * v.att_env
+            (c, c)
+        }
+    }
+}
+
+/// Steps one 48 kHz stereo output sample using 2x oversampling + 8th-order polyphase halfband decimation.
+@budget(max_heap_allocs: 0)
+pub fn FmVoice.step(mut v: FmVoice) -> (f32, f32) {
+    if !v.active { return (0.0, 0.0) }
+    let e0 = std.simd.f32x4.lane(v.envs, 0)
+    let e2 = std.simd.f32x4.lane(v.envs, 2)
+    if e0 < 0.00015 && e2 < 0.00015 {
+        v.active = false
+        v.envs = std.simd.f32x4.splat(0.0)
+        return (0.0, 0.0)
+    }
+    let (l0, r0) = fm_substep(mut v)
+    let (l1, r1) = fm_substep(mut v)
+    // A 3-tap `[0.25, 0.5, 0.25]` kernel only rejects aliases by ~6 dB at 24 kHz; the polyphase
+    // allpass halfband rejects them by > 72 dB.
+    let out_l = v.dn_l.downsample(l0, l1) * v.pan_l
+    let out_r = v.dn_r.downsample(r0, r1) * v.pan_r
+    (out_l, out_r)
+}
+
+test "dsp.fm: 2x oversampled 4-op f32x4 FM glassy pluck decays cleanly without NaN or DC" {
+    let fm = FmVoice.new()
+    fm.trigger(.TwoTwo, 293.66, 0.85, 0.1, 0.6, 0.7, 0.4)
+    let peak: f32 = 0.0
+    let tail_peak: f32 = 0.0
+    for i in 0..24000 {
+        let (l, r) = fm.step()
+        let m = if l.abs() > r.abs() { l.abs() } else { r.abs() }
+        if i < 4000 && m > peak { peak = m }
+        if i > 20000 && m > tail_peak { tail_peak = m }
+    }
+    assert peak > 0.15 && peak < 1.2
+    assert tail_peak < peak * 0.25
+}
+
+test "dsp.fm: operators fade smoothly across 18.5..22.5 kHz (no on/off pop between neighboring notes)" {
+    // Walk a TwoTwo voice up in semitones through the region where Op4 (3.005x) and then Op2 (2x)
+    // cross the old hard 21 kHz cut: no operator's level may jump by more than half its range per step.
+    let prev: [f32; 4] = [0.66, 1.0, 0.62, 1.0]
+    let max_jump: f32 = 0.0
+    let ratios: [f32; 4] = [1.0, 2.0, 1.003, 3.005]
+    for st in 0..36 {
+        let hz = 5500.0 * fast_exp2(st.to_f32() * (1.0 / 12.0))
+        let g = fm_hf_gains(hz, ratios)
+        for k in 0..4 {
+            let d = (g[k] - (if st == 0 { 1.0 } else { prev[k] })).abs()
+            if d > max_jump { max_jump = d }
+            prev[k] = g[k]
+        }
+    }
+    assert max_jump < 0.5
+    // Fully faded at 22.5 kHz, untouched at 18.5 kHz.
+    let edge = fm_hf_gains(7500.0, ratios)
+    assert edge[3] == 0.0 && edge[1] > 0.99 && edge[0] == 1.0
+    // A voice whose top operator is above 22.5 kHz still rings cleanly without NaN.
+    let fm = FmVoice.new()
+    fm.trigger(.Additive4, 7000.0, 0.8, 0.0, 0.5, 0.5, 0.5)
+    let pk: f32 = 0.0
+    for _ in 0..4800 {
+        let (l, _) = fm.step()
+        assert std.f32.is_finite(l)
+        if l.abs() > pk { pk = l.abs() }
+    }
+    assert pk > 0.05 && pk < 1.2
+}
+
+test "dsp.fm: glass drone blooms slowly, sustains for seconds, and micro-detuned carriers beat L vs R" {
+    let fm = FmVoice.new()
+    fm.trigger(.TwoTwo, 311.13, 0.8, 0.0, 0.4, 0.0, 0.5)
+    fm.shape(400.0, 4.0, 9.0)
+    let early: f32 = 0.0
+    let mid_pk: f32 = 0.0
+    let late_pk: f32 = 0.0
+    let diff_lr: f32 = 0.0
+    for i in 0..144000 {
+        let (l, r) = fm.step()
+        let m = if l.abs() > r.abs() { l.abs() } else { r.abs() }
+        if i < 480 && m > early { early = m }
+        if i >= 19200 && i < 48000 && m > mid_pk { mid_pk = m }
+        if i >= 120000 && m > late_pk { late_pk = m }
+        if i >= 19200 && i < 96000 { diff_lr = diff_lr + (l - r).abs() }
+    }
+    // 10 ms into a 400 ms bloom the voice is still quiet; at 3 s it still rings above -40 dB.
+    assert early < mid_pk * 0.15
+    assert mid_pk > 0.08 && late_pk > mid_pk * 0.01
+    assert diff_lr > 100.0
+}

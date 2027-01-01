@@ -1,0 +1,174 @@
+/// Steady-state 40-mode body-bank deconvolution and Bode minimum-phase helpers
+/// for [[UprightBass]] (prefix `ub4_`). Computed once in `prepare`; zero-alloc in `run`.
+namespace bloodsound
+
+/// Nominal `body_mix` compensated out of the 224-bin static body LUT so the live 40-mode
+/// carved-body SVF bank adds transient ring, phase dispersion, and stereo wood without
+/// double-counting `UBD_BODY_DB` in steady state. Fixed at the nominal `0.28` calibration
+/// point during `prepare` and not recomputed when `bass.body_mix` is automated live.
+priv const UB4_NOM_BODY_MIX: f64 = 0.28
+
+/// Mode polarity matching [[ubs_body_prepare]] (coherent low A0/B1, alternating upper plates).
+@inline
+priv fn ub4_mode_pol(m: u64) -> f64 {
+    if m < 4 || m == 5 || m == 7 { 1.0 } else if m % 2 == 0 { 1.0 } else { -1.0 }
+}
+
+/// Exact steady-state RMS-averaged L/R magnitude (dB) of `dry_g + body_mix * sum_m H_m(hz)`
+/// for the 40-mode Cytomic TPT SVF bandpass bank in [[ubs_body_step]].
+priv fn ub4_bank_mag_db(hz: f64, sr: f64, body_mix: f64) -> f64 {
+    if !(hz > 5.0) || hz >= 0.48 * sr || body_mix <= 0.0 { return 0.0 }
+    let tf = std.f64.tan(std.f64.PI * hz / sr)
+    let dry_g = 1.0 - 0.22 * body_mix
+    let rl = dry_g; let il: f64 = 0.0
+    let rr = dry_g; let ir: f64 = 0.0
+    for m in 0..UB3_BODY_MODES_N {
+        let fc = UB3_BODY_MODES[m][0].to_f64()
+        let qv = UB3_BODY_MODES[m][1].to_f64()
+        if !(fc > 10.0 && fc < 0.45 * sr && qv > 0.1) { continue }
+        let k = 1.0 / qv
+        let u = tf / std.f64.tan(std.f64.PI * fc / sr)
+        let dr = 1.0 - u * u
+        let di = k * u
+        let den = dr * dr + di * di + 1.0e-24
+        // H_v1(u) = j*u / (dr + j*di) = (u*di + j*u*dr) / den
+        let hr = (u * di) / den
+        let hi = (u * dr) / den
+        let sc = ub4_mode_pol(m) * k * 1.15 * body_mix
+        let gl = UB3_BODY_MODES[m][2].to_f64()
+        let gr = UB3_BODY_MODES[m][3].to_f64()
+        rl += sc * gl * hr; il += sc * gl * hi
+        rr += sc * gr * hr; ir += sc * gr * hi
+    }
+    let pw = 0.5 * (rl * rl + il * il + rr * rr + ir * ir)
+    clamp_f64(10.0 * std.f64.log10(std.num.max(1.0e-4, pw)), -10.0, 10.0)
+}
+
+/// Builds the 224-bin compensated body curve (dB) and its Bode minimum-phase curve (radians).
+priv fn ub4_build_body_tables(rate: SampleRate, nom_mix: f64) -> (Vec<f32>, Vec<f32>) {
+    let sr = rate.hz()
+    let raw: Vec<f32> = Vec.with_capacity(UBD_BODY_BINS)
+    let comp: Vec<f32> = Vec.with_capacity(UBD_BODY_BINS)
+    for i in 0..UBD_BODY_BINS {
+        let hz = UBD_BODY_LO_HZ.to_f64() * std.f64.pow(2.0, i.to_f64() / UBD_BODY_BPO.to_f64())
+        let bd = (UBD_BODY_DB[i].to_f32() - 128.0) * 0.25
+        raw.push(bd)
+        // Average 3 sub-bin points across each 1/24-oct bin so narrow high-Q modes don't spike.
+        let m0 = ub4_bank_mag_db(hz * 0.9904, sr, nom_mix)
+        let m1 = ub4_bank_mag_db(hz, sr, nom_mix)
+        let m2 = ub4_bank_mag_db(hz * 1.0097, sr, nom_mix)
+        let sub = (0.25 * m0 + 0.50 * m1 + 0.25 * m2).to_f32()
+        comp.push(bd - sub)
+    }
+    let hi_hz = UBD_BODY_LO_HZ.to_f64() * std.f64.pow(2.0, (UBD_BODY_BINS - 1).to_f64() / UBD_BODY_BPO.to_f64())
+    let ph = h2_bode_phase(raw.view_of(), UBD_BODY_LO_HZ.to_f64(), hi_hz)
+    (comp, ph)
+}
+
+/// Linearly samples a 224-bin log-spaced LUT (24 bins/oct from 28 Hz).
+@inline
+@budget(max_heap_allocs: 0)
+priv fn ub4_sample_lut(lut: [f32], hz: f32) -> f32 {
+    if lut.len() < UBD_BODY_BINS { return ubs_body_db(hz) }
+    if !(hz > UBD_BODY_LO_HZ) { return lut[0] }
+    let pos = UBD_BODY_BPO * std.f32.log2(hz / UBD_BODY_LO_HZ)
+    let last = (UBD_BODY_BINS - 1).to_f32()
+    if pos >= last { return lut[UBD_BODY_BINS - 1] }
+    let i = pos.to_u64()
+    let u = pos - i.to_f32()
+    lut[i] + u * (lut[i + 1] - lut[i])
+}
+
+/// Coherent plucked-string initial phase (radians) for partial `p` (0-based):
+/// triangular-pluck `sin(k * pi * xp)` polarity + Bode minimum-phase of `UBD_BODY_DB`
+/// + gentle per-pluck finger-pad dispersion (preserves natural 17-18 dB crest & kurtosis).
+@inline
+@budget(max_heap_allocs: 0)
+priv fn ub4_pluck_phase(p: u64, fk: f32, xp: f32, phi0: f64, bode_ph: [f32], mut seed: u64) -> f64 {
+    let kf = (p + 1).to_f64()
+    if p < 18 {
+        let s = fast_sin01(0.5 * (p + 1).to_f32() * xp)
+        let pol = if s < 0.0 { std.f64.PI } else { 0.0 }
+        let bph = if bode_ph.len() >= UBD_BODY_BINS { ub4_sample_lut(bode_ph, fk).to_f64() } else { 0.0 }
+        let jit_t = if p < 4 { 0.14 } else if p < 10 { 0.24 } else { 0.36 }
+        kf * phi0 * std.f64.TAU + pol + bph + jit_t * rng_bipolar(mut seed).to_f64() * std.f64.TAU
+    } else {
+        rng_u01(mut seed).to_f64() * std.f64.TAU
+    }
+}
+
+/// Bilinearly interpolates `drop_x4` (cents) from `UBD_LAYER_META` across `(anchor, layer)`.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn ub4_layer_drop_c(m00: u64, m01: u64, m10: u64, m11: u64, u_v: f32, u_m: f32) -> f32 {
+    let da = UBD_LAYER_META[m00 + 7].to_f32() + u_v * (UBD_LAYER_META[m01 + 7].to_f32() - UBD_LAYER_META[m00 + 7].to_f32())
+    let db = UBD_LAYER_META[m10 + 7].to_f32() + u_v * (UBD_LAYER_META[m11 + 7].to_f32() - UBD_LAYER_META[m10 + 7].to_f32())
+    0.25 * (da + u_m * (db - da))
+}
+
+priv const UB4_ENV_P: u64 = 24
+priv const UB4_ENV_K: u64 = 12
+priv const UB4_ENV_T: [f32; 12] = [0.010, 0.024, 0.048, 0.088, 0.150, 0.250, 0.420, 0.700, 1.150, 1.850, 2.850, 4.200]
+
+@inline
+@budget(max_heap_allocs: 0)
+priv fn ub4_env_byte(ai: u64, l: u64, p: u64, j: u64) -> f32 {
+    let w = UBD_ENV_P24[((ai * 3 + l) * UB4_ENV_P + p) * 3 + (j >> 2)]
+    let b = (w >> ((j & 3) * 8).to_u32()) & 0xFFu32
+    8.0 - 0.5 * b.to_f32()
+}
+
+/// Bilinearly fills 12 relative-dB knots for `p < 24` into `dst[p*12 .. p*12+12]`.
+@budget(max_heap_allocs: 0)
+priv fn ub4_fill_env(a_lo: u64, a_hi: u64, l_lo: u64, l_hi: u64, u_v: f32, u_m: f32, p: u64, mut dst: Vec<f32>) {
+    let off = p * UB4_ENV_K
+    if off + UB4_ENV_K > dst.len() { return }
+    for j in 0..UB4_ENV_K {
+        let e00 = ub4_env_byte(a_lo, l_lo, p, j); let e01 = ub4_env_byte(a_lo, l_hi, p, j)
+        let e10 = ub4_env_byte(a_hi, l_lo, p, j); let e11 = ub4_env_byte(a_hi, l_hi, p, j)
+        let ea = e00 + u_v * (e01 - e00)
+        let eb = e10 + u_v * (e11 - e10)
+        dst[off + j] = ea + u_m * (eb - ea)
+    }
+}
+
+/// Fritsch-Carlson weighted harmonic-mean slope (zero at local extrema, no overshoot).
+@inline
+@budget(max_heap_allocs: 0)
+priv fn ub4_pchip_slope(d0: f32, d1: f32, h0: f32, h1: f32) -> f32 {
+    if d0 * d1 <= 0.0 { return 0.0 }
+    let w1 = 2.0 * h1 + h0; let w2 = h1 + 2.0 * h0
+    (w1 + w2) / (w1 / d0 + w2 / d1)
+}
+
+/// Evaluates the 12-knot monotone PCHIP relative-dB envelope at scaled time `t` (seconds),
+/// extrapolating smoothly past `4.2 s` using the unscaled slow decay rate `rs0` (Np/s) so
+/// pluck-time jitter `1/pj` is applied once (via `t`), never twice.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn ub4_eval_env_db(knots: [f32], p: u64, t: f32, rs0: f32) -> f32 {
+    let off = p * UB4_ENV_K
+    if t <= UB4_ENV_T[0] { return knots[off] }
+    let last = UB4_ENV_K - 1
+    if t >= UB4_ENV_T[last] {
+        // 8.6858896 dB per neper.
+        return std.num.max(-135.0, knots[off + last] - 8.6858896 * rs0 * (t - UB4_ENV_T[last]))
+    }
+    let k: u64 = 0
+    while k + 1 < last && t > UB4_ENV_T[k + 1] { k += 1 }
+    let t0 = UB4_ENV_T[k]; let t1 = UB4_ENV_T[k + 1]
+    let h = t1 - t0
+    let y0 = knots[off + k]; let y1 = knots[off + k + 1]
+    let dk = (y1 - y0) / h
+    let m0 = if k == 0 { dk } else {
+        let hm = t0 - UB4_ENV_T[k - 1]
+        ub4_pchip_slope((y0 - knots[off + k - 1]) / hm, dk, hm, h)
+    }
+    let m1 = if k + 1 == last { dk } else {
+        let hp = UB4_ENV_T[k + 2] - t1
+        ub4_pchip_slope(dk, (knots[off + k + 2] - y1) / hp, h, hp)
+    }
+    let s = (t - t0) / h
+    let s2 = s * s; let s3 = s2 * s
+    (2.0 * s3 - 3.0 * s2 + 1.0) * y0 + (s3 - 2.0 * s2 + s) * h * m0 + (-2.0 * s3 + 3.0 * s2) * y1 + (s3 - s2) * h * m1
+}

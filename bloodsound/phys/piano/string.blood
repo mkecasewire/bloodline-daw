@@ -1,0 +1,562 @@
+/// Traveling-wave strings for the waveguide grand. Every key owns four loops per ear, one for each
+/// way its unison can swing: a delay line, a stiff-string dispersion chain and two loss shelves. The
+/// hammer's first wave is laid down partial by partial from the measured piano; once it has made its
+/// round trip the string carries on alone.
+namespace bloodsound
+
+priv const WG_RING: u64 = 4096 // holds the lowest string even when A4 is tuned down to 300 Hz
+priv const WG_CHAIN: u64 = 14
+priv const WG_FOLLOW: f64 = 0.8 // detuning a loop can follow, over the joint decay rate
+
+/// How the four loops of one measured key lose energy and how they are tuned.
+priv struct WgLaw {
+    priv rate: [f64; 4] = [0.0; 4]   // log2 of dB/s at the fourth partial
+    priv slope: [f64; 4] = [0.0; 4]  // rise per octave
+    priv cents: [f64; 4] = [0.0; 4]
+}
+
+// One law per measured key of `b`, from the nearest row; losses rise with pitch in between.
+priv fn wg_laws(rows: [i16], b: PianoBook) -> Vec<WgLaw> {
+    let out: Vec<WgLaw> = Vec.with_capacity(b.keys.len())
+    for key in b.keys {
+        let k: u64 = 0
+        for z in 1..(rows.len() / 13) {
+            if (rows[13 * z].to_f32() - key.midi).abs() < (rows[13 * k].to_f32() - key.midi).abs() { k = z }
+        }
+        let law = WgLaw {}
+        for j in 0..4 {
+            law.rate[j] = rows[13 * k + 3 * j + 1].to_f64() * 0.01 + 0.55 * (key.midi - rows[13 * k].to_f32()).to_f64() / 12.0
+            law.slope[j] = rows[13 * k + 3 * j + 2].to_f64() * 0.01
+            law.cents[j] = rows[13 * k + 3 * j + 3].to_f64() * 0.01
+        }
+        out.push(law)
+    }
+    out
+}
+
+/// One key's strings as strung for the current knobs.
+priv struct WgKey {
+    priv count: u64 = 0                     // partials the loops carry
+    priv chain: u64 = 0                     // dispersion sections
+    priv a1: [f32; 14] = [0.0; 14]
+    priv a2: [f32; 14] = [0.0; 14]
+    priv back: [u64; 4] = [0; 4]            // read offset of each loop
+    priv frac: [f32; 4] = [0.0; 4]
+    priv pole_mid: f32 = 0.0                // corners of the two loss shelves
+    priv pole_top: f32 = 0.0
+    priv gain: [f32; 4] = [1.0; 4]
+    priv mid: [f32; 4] = [1.0; 4]
+    priv top: [f32; 4] = [1.0; 4]
+    priv felt: f32 = 0.0                    // damper at full contact, nepers per trip
+    priv felt_top: f32 = 0.0
+    priv trip: f64 = 0.0                    // frames per round trip
+    priv cents: [f64; 4] = [0.0; 4]
+    priv turn: [[f64; 4]; 64] = [[0.0; 4]; 64] // radians per frame, [partial][loop]
+    priv fall: [[f64; 4]; 64] = [[0.0; 4]; 64] // nepers per frame
+    priv drag: [f32; 64] = [0.0; 64]        // damper at full contact, dB/s
+}
+
+// Solves `size` linear equations given as [row][coefficients..., right side], with pivoting.
+priv fn wg_solve(a: [[f64; 7]; 6], size: u64) -> [f64; 6] {
+    let m = a
+    let out: [f64; 6] = [0.0; 6]
+    for c in 0..size {
+        let p = c
+        for r in (c + 1)..size { if m[r][c].abs() > m[p][c].abs() { p = r } }
+        let t = m[c]
+        m[c] = m[p]
+        m[p] = t
+        if m[c][c].abs() < 1.0e-24 { return out }
+        for r in 0..size {
+            if r == c { continue }
+            let f = m[r][c] / m[c][c]
+            for k in c..=size { m[r][k] -= f * m[c][k] }
+        }
+    }
+    for i in 0..size { out[i] = m[i][size] / m[i][i] }
+    out
+}
+
+@inline
+priv fn wg_hz(f0: f64, b: f64, n: f64) -> f64 { n * f0 * std.f64.sqrt(1.0 + b * n * n) }
+
+// Frames a wave packet near partial `n` needs for one trip on a stiff string.
+@inline
+priv fn wg_group(f0: f64, b: f64, n: f64) -> f64 {
+    let y = b * n * n
+    SR_F64 * std.f64.sqrt(1.0 + y) / (f0 * (1.0 + 2.0 * y))
+}
+
+/// Phase delay in samples of the second-order allpass `(a2 + a1/z + 1/z^2) / (1 + a1/z + a2/z^2)`.
+@inline
+priv fn wg_ap2_pd(a1: f64, a2: f64, w: f64) -> f64 {
+    let im = -a1 * std.f64.sin(w) - a2 * std.f64.sin(2.0 * w)
+    let re = 1.0 + a1 * std.f64.cos(w) + a2 * std.f64.cos(2.0 * w)
+    2.0 + 2.0 * std.f64.atan2(im, re) / w
+}
+
+// Section `i` of a chain from its two reflection coefficients, kept inside the unit circle by tanh.
+@inline
+priv fn wg_section(p: [f64; 6], i: u64) -> (f64, f64) {
+    let k2 = std.f64.tanh(p[2 * i + 1])
+    (std.f64.tanh(p[2 * i]) * (1.0 + k2), k2)
+}
+
+// How far partials 2..=9 of a chain ring from a stiff string's, in cents (less for the higher ones),
+// once the loop is cut to put the fundamental right; and the sum of squares.
+priv fn wg_chain_error(p: [f64; 6], chain: u64, f0: f64, b: f64) -> ([f64; 8], f64) {
+    let out: [f64; 8] = [0.0; 8]
+    let sum: f64 = 0.0
+    let cut: f64 = 0.0
+    let whole: f64 = 0.0
+    let frac: f64 = 0.0
+    for n in 1u64..10u64 {
+        let hz = wg_hz(f0, b, n.to_f64())
+        if hz > 17000.0 { break }
+        let w = std.f64.TAU * hz / SR_F64
+        let delay: f64 = 0.0
+        for i in 0..chain {
+            let (a1, a2) = wg_section(p, i)
+            delay += wg_ap2_pd(a1, a2, w)
+        }
+        if n == 1 {
+            cut = SR_F64 / hz - delay
+            whole = std.f64.floor(cut - 0.62)
+            frac = wg_ap1_exact(cut - whole, w)
+            continue
+        }
+        let late = n.to_f64() * SR_F64 / hz - whole - delay
+            - 1.0 + 2.0 * std.f64.atan2(frac * std.f64.sin(w), 1.0 + frac * std.f64.cos(w)) / w
+        let e = 1731.2 * late / wg_group(f0, b, n.to_f64()) / (1.0 + 0.3 * (n - 2).to_f64())
+        out[n - 2] = e
+        sum += e * e
+    }
+    // The delay line needs a few samples of its own.
+    (out, if cut < 3.2 { 1.0e9 } else { sum })
+}
+
+// One to three sections are too few for the closed form: nudge their poles until the first partials
+// ring true (damped Gauss-Newton).
+priv fn wg_true_chain(mut k: WgKey, f0: f64, b: f64) {
+    let size = 2 * k.chain
+    let p: [f64; 6] = [0.0; 6]
+    for i in 0..k.chain {
+        let a1 = k.a1[i].to_f64() / (1.0 + k.a2[i].to_f64())
+        let a2 = k.a2[i].to_f64()
+        p[2 * i] = 0.5 * std.f64.ln((1.0 + a1) / (1.0 - a1))
+        p[2 * i + 1] = 0.5 * std.f64.ln((1.0 + a2) / (1.0 - a2))
+    }
+    let damp: f64 = 0.01
+    let (err, cost) = wg_chain_error(p, k.chain, f0, b)
+    for _ in 0..16 {
+        let slope: [[f64; 8]; 6] = [[0.0; 8]; 6]
+        for i in 0..size {
+            let q = p
+            q[i] += 1.0e-4
+            let (e, _) = wg_chain_error(q, k.chain, f0, b)
+            for n in 0..8 { slope[i][n] = (e[n] - err[n]) * 1.0e4 }
+        }
+        let a: [[f64; 7]; 6] = [[0.0; 7]; 6]
+        for i in 0..size {
+            for n in 0..8 {
+                for j in 0..size { a[i][j] += slope[i][n] * slope[j][n] }
+                a[i][size] -= slope[i][n] * err[n]
+            }
+            a[i][i] = a[i][i] * (1.0 + damp) + 1.0e-6
+        }
+        let step = wg_solve(a, size)
+        let q = p
+        for i in 0..size { q[i] = clamp_f64(p[i] + clamp_f64(step[i], -0.7, 0.7), -4.0, 4.0) }
+        let (e, c) = wg_chain_error(q, k.chain, f0, b)
+        if c < cost {
+            p = q
+            err = e
+            cost = c
+            damp = damp * 0.3
+        } else {
+            damp = damp * 8.0
+        }
+    }
+    for i in 0..k.chain {
+        let (a1, a2) = wg_section(p, i)
+        k.a1[i] = a1.to_f32()
+        k.a2[i] = a2.to_f32()
+    }
+}
+
+/// Phase delay in samples of the loss shelf `k + (1 - k) (1 - p) / (1 - p / z)`.
+priv fn wg_shelf_pd(p: f64, k: f64, w: f64) -> f64 {
+    let cw = std.f64.cos(w)
+    let sw = std.f64.sin(w)
+    let den = 1.0 - 2.0 * p * cw + p * p
+    let re = k + (1.0 - k) * (1.0 - p) * (1.0 - p * cw) / den
+    let im = -(1.0 - k) * (1.0 - p) * p * sw / den
+    -std.f64.atan2(im, re) / w
+}
+
+// First-order allpass coefficient giving exactly `frac` samples of phase delay at `w`.
+priv fn wg_ap1_exact(frac: f64, w: f64) -> f64 {
+    let num = std.f64.sin(0.5 * (1.0 - frac) * w)
+    let den = std.f64.sin(0.5 * (1.0 + frac) * w)
+    clamp_f64(num / den, -0.9, 0.9)
+}
+
+// Share of a one-pole low-pass's input energy that is lost at `w`.
+@inline
+priv fn wg_shelf_cut(p: f64, w: f64) -> f64 { 1.0 - (1.0 - p) * (1.0 - p) / (1.0 - 2.0 * p * std.f64.cos(w) + p * p) }
+
+@inline
+priv fn wg_mul(a: (f64, f64), b: (f64, f64)) -> (f64, f64) { (a.0 * b.0 - a.1 * b.1, a.0 * b.1 + a.1 * b.0) }
+
+@inline
+priv fn wg_div(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+    let d = b.0 * b.0 + b.1 * b.1
+    ((a.0 * b.0 + a.1 * b.1) / d, (a.1 * b.0 - a.0 * b.1) / d)
+}
+
+// One Newton step toward the pole of loop `j` near `s = -fall + i turn`.
+priv fn wg_polish(k: WgKey, j: u64, fall: f64, turn: f64) -> (f64, f64) {
+    let e = std.f64.exp(fall)
+    let u = (e * std.f64.cos(turn), -e * std.f64.sin(turn)) // one sample of delay
+    let uu = wg_mul(u, u)
+    let num = (1.0f64, 0.0f64)
+    let den = (1.0f64, 0.0f64)
+    let slope = (0.0f64, 0.0f64)
+    for i in 0..k.chain {
+        let a1 = k.a1[i].to_f64()
+        let a2 = k.a2[i].to_f64()
+        let n = (a2 + a1 * u.0 + uu.0, a1 * u.1 + uu.1)
+        let d = (1.0 + a1 * u.0 + a2 * uu.0, a1 * u.1 + a2 * uu.1)
+        let x = wg_div((a1 + 2.0 * u.0, 2.0 * u.1), n)
+        let y = wg_div((a1 + 2.0 * a2 * u.0, 2.0 * a2 * u.1), d)
+        slope = (slope.0 + x.0 - y.0, slope.1 + x.1 - y.1)
+        num = wg_mul(num, n)
+        den = wg_mul(den, d)
+    }
+    let a = k.frac[j].to_f64()
+    for i in 0..3 {
+        // Fractional delay, then the two shelves, all as (n0 + n1 u) / (1 + d1 u).
+        let p = (if i == 1 { k.pole_mid } else { k.pole_top }).to_f64()
+        let q = (if i == 1 { k.mid[j] } else { k.top[j] }).to_f64()
+        let n0 = if i == 0 { a } else { q + (1.0 - q) * (1.0 - p) }
+        let n1 = if i == 0 { 1.0 } else { -q * p }
+        let d1 = if i == 0 { a } else { -p }
+        let n = (n0 + n1 * u.0, n1 * u.1)
+        let d = (1.0 + d1 * u.0, d1 * u.1)
+        let x = wg_div((n1, 0.0), n)
+        let y = wg_div((d1, 0.0), d)
+        slope = (slope.0 + x.0 - y.0, slope.1 + x.1 - y.1)
+        num = wg_mul(num, n)
+        den = wg_mul(den, d)
+    }
+    let h = wg_div(num, den)
+    let delay = (k.back[j] + 1).to_f64()
+    // log of the round trip, which must be a whole number of turns with nothing lost.
+    let re = 0.5 * std.f64.ln(h.0 * h.0 + h.1 * h.1) + std.f64.ln(k.gain[j].to_f64()) + delay * fall
+    let im = std.f64.atan2(h.1, h.0) - delay * turn
+    im -= std.f64.TAU * std.f64.round(im / std.f64.TAU)
+    let du = wg_mul(u, slope)
+    let step = wg_div((re, im), (-delay - du.0, -du.1))
+    (fall + step.0, turn - step.1)
+}
+
+// Whole turns of phase a stiff string gains over a flexible one of the same speed at partial `n`.
+@inline
+priv fn wg_excess(b: f64, n: f64) -> f64 {
+    let y = b * n * n
+    n * y / (1.0 + 2.0 * y)
+}
+
+// Splits the string's stiffness over `chain` second-order allpasses, one whole turn each (Abel and
+// Smith's banded design). Returns the partial where the chain runs out and the trip time from there
+// on, in frames, or a negative time when it does not fit.
+priv fn wg_disperse(mut k: WgKey, f0: f64, b: f64, chain: u64) -> (f64, f64) {
+    k.chain = chain
+    if chain == 0 { return (0.0, SR_F64 / wg_hz(f0, b, 1.0)) }
+    let lo: f64 = 0.0
+    let hi: f64 = 200.0
+    for _ in 0..50 {
+        let n = 0.5 * (lo + hi)
+        if wg_excess(b, n) < chain.to_f64() { lo = n } else { hi = n }
+    }
+    let edge = lo
+    if hi > 199.0 || wg_hz(f0, b, edge) > 21800.0 { return (edge, -1.0) }
+    let trip = wg_group(f0, b, edge)
+    let from: f64 = 0.0
+    let last: f64 = 0.0
+    for i in 0..chain {
+        lo = from
+        hi = edge
+        for _ in 0..50 {
+            let n = 0.5 * (lo + hi)
+            if n - wg_hz(f0, b, n) * trip / SR_F64 < (i + 1).to_f64() { lo = n } else { hi = n }
+        }
+        from = lo
+        let w = std.f64.TAU * wg_hz(f0, b, lo) / SR_F64
+        let eta = (1.0 - 0.85 * std.f64.cos(0.5 * (w - last))) / 0.15
+        let r = eta - std.f64.sqrt(eta * eta - 1.0)
+        k.a1[i] = (-2.0 * r * std.f64.cos(0.5 * (w + last))).to_f32()
+        k.a2[i] = (r * r).to_f32()
+        last = w
+    }
+    if chain <= 3 { wg_true_chain(mut k, f0, b) }
+    (edge, trip)
+}
+
+// Turns loop `j`'s loss law into two shelves and a gain, then cuts it to length. False if the string
+// is too short for its own filters or too long for the ring.
+priv fn wg_wind(mut k: WgKey, j: u64, loss: [f64; 64], hz: [f64; 64], pitch: f64) -> bool {
+    let fit: [[f64; 7]; 6] = [[0.0; 7]; 6]
+    for n in 1..=k.count {
+        let w = std.f64.TAU * hz[n] / SR_F64
+        let row = [1.0f64, wg_shelf_cut(k.pole_mid.to_f64(), w), wg_shelf_cut(k.pole_top.to_f64(), w)]
+        let weight = 1.0 / (loss[n] * loss[n] * (1.0 + 0.1 * n.to_f64()))
+        for r in 0..3 {
+            for c in 0..3 { fit[r][c] += weight * row[r] * row[c] }
+            fit[r][3] += weight * row[r] * loss[n]
+        }
+    }
+    // Losses must stay positive at every frequency: drop a shelf that would break that.
+    let c: [f64; 6] = [0.0; 6]
+    for skip in 0u64..4u64 {
+        let a = fit
+        if skip & 1 == 1 { a[1][1] = 1.0e24 }
+        if skip & 2 == 2 { a[2][2] = 1.0e24 }
+        c = wg_solve(a, 3)
+        if c[0] > 1.0e-7 && c[1] > -0.8 * c[0] && c[2] >= 0.0 && c[1] < 1.5 && c[2] < 1.5 { break }
+    }
+    c[0] = clamp_f64(c[0], 1.0e-7, 40.0)
+    c[1] = clamp_f64(c[1], -0.8 * c[0], 1.5)
+    c[2] = clamp_f64(c[2], 0.0, 1.5)
+    k.gain[j] = std.f64.exp(-c[0]).to_f32()
+    k.mid[j] = std.f64.exp(-c[1]).to_f32()
+    k.top[j] = std.f64.exp(-c[2]).to_f32()
+    let w = std.f64.TAU * pitch / SR_F64
+    let rest = SR_F64 / pitch - wg_shelf_pd(k.pole_mid.to_f64(), k.mid[j].to_f64(), w) - wg_shelf_pd(k.pole_top.to_f64(), k.top[j].to_f64(), w)
+    for i in 0..k.chain { rest -= wg_ap2_pd(k.a1[i].to_f64(), k.a2[i].to_f64(), w) }
+    if !(rest >= 1.65 && rest < (WG_RING - 1).to_f64()) { return false }
+    let whole = (rest - 0.62).to_u64()
+    k.back[j] = whole - 1
+    k.frac[j] = wg_ap1_exact(rest - whole.to_f64(), w).to_f32()
+    true
+}
+
+/// Strings one key for the current knobs and works out exactly how its loops will ring, so that the
+/// laid-down first wave and the string agree to the last digit.
+priv fn wg_design(mut k: WgKey, laws: Vec<WgLaw>, b: PianoBook, midi: u8, q: PvColor, ratio: f64) {
+    let i88 = midi.to_u64() - 21
+    let own = laws[b.near[i88].to_u64()]
+    let other = laws[b.across[i88].to_u64()]
+    let mix = b.blend[i88].to_f64()
+    let up0 = (midi.to_f64() - b.keys[b.near[i88].to_u64()].midi.to_f64()) / 12.0
+    let up1 = (midi.to_f64() - b.keys[b.across[i88].to_u64()].midi.to_f64()) / 12.0
+    let f1 = b.key_hz(midi) * ratio
+    let kb = b.key_b(midi) * q.stiff.to_f64()
+    let f0 = f1 / std.f64.sqrt(1.0 + kb)
+    k.trip = SR_F64 / f1
+    k.count = 0
+    while k.count < 63 && wg_hz(f0, kb, (k.count + 1).to_f64()) < 19000.0 { k.count += 1 }
+    k.pole_mid = std.f64.exp(-std.f64.TAU * 800.0 * std.f64.sqrt(f1 / 262.0) / SR_F64).to_f32()
+    k.pole_top = std.f64.exp(-std.f64.TAU * 4500.0 * std.f64.pow(f1 / 262.0, 0.3) / SR_F64).to_f32()
+    for j in 0..4 { k.cents[j] = (own.cents[j] + (other.cents[j] - own.cents[j]) * mix) * q.detune.to_f64() }
+
+    let reach = k.count.to_f64()
+    while reach > 1.0 && wg_hz(f0, kb, reach) > 14000.0 { reach -= 0.25 }
+    // As many sections as the top partials call for; short strings take all that fit under Nyquist.
+    let chain = std.num.min(std.num.max((wg_excess(kb, reach) + 0.7).to_u64(), 5), WG_CHAIN)
+    let hz: [f64; 64] = [0.0; 64]
+    let flight: [f64; 64] = [0.0; 64]
+    let edge: f64 = 0.0
+    let trip: f64 = 0.0
+    loop {
+        let (run_out, beyond) = wg_disperse(mut k, f0, kb, chain)
+        edge = run_out
+        trip = beyond
+        let fits = trip > 0.0
+        if fits {
+            for n in 1..=k.count {
+                hz[n] = if chain == 0 { f1 * n.to_f64() } else { wg_hz(f0, kb, n.to_f64()) }
+                flight[n] = if n.to_f64() < edge { wg_group(f0, kb, n.to_f64()) } else { trip }
+            }
+            for j in 0..4 {
+                let loss: [f64; 64] = [0.0; 64]
+                for n in 1..=k.count {
+                    let oct = std.f64.log2(hz[n] / (4.0 * f1))
+                    let a = own.rate[j] + own.slope[j] * oct + 0.55 * up0
+                    let z = other.rate[j] + other.slope[j] * oct + 0.55 * up1
+                    let rate = std.f64.pow(2.0, clamp_f64(a + (z - a) * mix, -3.0, 9.5)) * q.decay_mul.to_f64()
+                    loss[n] = rate * 0.11512925464970229 * flight[n] / SR_F64
+                }
+                fits = fits && wg_wind(mut k, j, loss, hz, f1 * std.f64.pow(2.0, k.cents[j] / 1200.0))
+            }
+        }
+        if !fits && chain == 0 { k.count = 0 } // better no string than one that rings wrong
+        if fits || chain == 0 { break }
+        chain -= 1
+    }
+
+    // Where every partial of every loop really rings.
+    let n: u64 = 1
+    while n <= k.count {
+        let ok = true
+        for j in 0..4 {
+            let turn = if j > 0 {
+                k.turn[n][0] * std.f64.pow(2.0, (k.cents[j] - k.cents[0]) * flight[1] / flight[n] / 1200.0)
+            } else if n == 1 {
+                std.f64.TAU * f1 * std.f64.pow(2.0, k.cents[0] / 1200.0) / SR_F64
+            } else if n.to_f64() < edge {
+                k.turn[n - 1][0] * hz[n] / hz[n - 1]
+            } else {
+                k.turn[n - 1][0] + std.f64.TAU / trip
+            }
+            let guess = turn
+            let fall = if n > 1 { k.fall[n - 1][j] } else { -std.f64.ln(k.gain[j].to_f64()) / flight[1] }
+            for _ in 0..(if j == 0 { 5u64 } else { 4u64 }) {
+                let (f, t) = wg_polish(k, j, fall, turn)
+                fall = f
+                turn = t
+            }
+            k.turn[n][j] = turn
+            k.fall[n][j] = fall
+            ok = ok && (turn - guess).abs() < 0.4 * std.f64.TAU / flight[n] && fall > 0.0 && fall < 0.02 && turn < 3.0
+        }
+        if !ok { break }
+        n += 1
+    }
+    k.count = n - 1
+
+    k.felt = 0.0
+    k.felt_top = 0.0
+    if midi < 89 && k.count > 0 {
+        let far = std.num.min(k.count, 8)
+        let m = midi.to_f32()
+        let speed = q.damper.to_f64() * 0.11512925464970229 / SR_F64
+        let x1 = pv_damper_loss(m, f1.to_f32(), 0.5).to_f64() * speed * flight[1]
+        let x2 = pv_damper_loss(m, hz[far].to_f32(), 0.5).to_f64() * speed * flight[far]
+        let s1 = wg_shelf_cut(k.pole_top.to_f64(), k.turn[1][0])
+        let s2 = wg_shelf_cut(k.pole_top.to_f64(), k.turn[far][0])
+        let c = clamp_f64((x2 - x1) / std.num.max(0.05, s2 - s1), 0.0, 1.0)
+        let flat = std.num.max(x1 - c * s1, 0.0)
+        k.felt = flat.to_f32()
+        k.felt_top = c.to_f32()
+        for i in 1..=k.count {
+            k.drag[i] = ((flat + c * wg_shelf_cut(k.pole_top.to_f64(), k.turn[i][0])) * SR_F64 / (flight[i] * 0.11512925464970229)).to_f32()
+        }
+    }
+}
+
+/// One measured mode of a partial: its decay (nepers per second), its tuning and its complex start in
+/// either ear.
+@derive(Copy)
+pub struct WgTone {
+    pub rate: f64 = 0.0
+    pub cents: f64 = 0.0
+    pub l_re: f64 = 0.0
+    pub l_im: f64 = 0.0
+    pub r_re: f64 = 0.0
+    pub r_im: f64 = 0.0
+}
+
+/// One partial of a key: up to four modes swinging at nearly the same pitch.
+pub struct WgPartial {
+    pub n: u64 = 0
+    pub hz: f64 = 0.0
+    pub count: u64 = 0
+    pub tones: [WgTone; 4] = [WgTone {}; 4]
+}
+
+/// The partials of the measured key nearest `midi`, for fitting loop laws offline. Beyond either end of
+/// the keyboard the last key answers.
+pub fn wg_partials(b: PianoBook, midi: u8) -> Vec<WgPartial> {
+    let at = std.num.clamp(midi, 21u8, 108u8)
+    let key = b.keys[b.near[at.to_u64() - 21].to_u64()]
+    let kb = std.f64.pow(10.0, key.log_b.to_f64())
+    let f0 = b.key_hz(at) / std.f64.sqrt(1.0 + kb)
+    let out: Vec<WgPartial> = []
+    for n in 1u64..64u64 {
+        let p = WgPartial { n, hz: inharmonic_hz(f0, n, kb) }
+        for i in key.first.to_u64()..(key.first + key.count).to_u64() {
+            let m = b.modes[i]
+            if m.n.to_u64() != n || p.count >= 4 { continue }
+            p.tones[p.count] = WgTone {
+                rate: m.decay.to_f64() * 0.11512925464970229, cents: m.pitch.to_f64()
+                l_re: m.l_re.to_f64(), l_im: m.l_im.to_f64(), r_re: m.r_re.to_f64(), r_im: m.r_im.to_f64()
+            }
+            p.count += 1
+        }
+        if p.count > 0 { out.push(p) }
+    }
+    out
+}
+
+/// Shares one partial out among four loops losing `rate` nepers per second and swinging at `turn`
+/// radians per second (from any common origin), tuned `cents` from the key: least squares over its
+/// whole life, leaning toward the tail, which the ear follows long after most of the energy has gone.
+/// A measured mode keeps its own tuning only as far as the loop that decays most like it can follow;
+/// further off its energy would be lost to beating. Rows are loops, columns the complex start of the
+/// left and right wave. Everything that sounds must lose something: rates are held above zero.
+pub fn wg_share(p: WgPartial, rate: [f64; 4], turn: [f64; 4], cents: [f64; 4]) -> [[f64; 4]; 4] {
+    let tones = p.tones
+    let count = std.num.min(p.count, 4)
+    let mid = 0.25 * (turn[0] + turn[1] + turn[2] + turn[3])
+    let even = 0.25 * (cents[0] + cents[1] + cents[2] + cents[3])
+    let fall: [f64; 8] = [0.0; 8]
+    let beat: [f64; 8] = [0.0; 8]
+    let slow: f64 = 1.0e9
+    for j in 0..4 {
+        fall[j] = clamp_f64(rate[j], 1.0e-4, 1.0e6)
+        beat[j] = turn[j] - mid
+        slow = std.num.min(slow, fall[j])
+    }
+    for t in 0..count {
+        let lost = clamp_f64(tones[t].rate, 1.0e-4, 1.0e6)
+        fall[4 + t] = lost
+        let like: u64 = 0
+        for j in 1..4 {
+            let off = std.num.max(fall[j] / lost, lost / fall[j])
+            if off < std.num.max(fall[like] / lost, lost / fall[like]) { like = j }
+        }
+        let own = std.f64.TAU * p.hz * (tones[t].cents - even) * 5.776226504666211e-4
+        let reach = WG_FOLLOW * (fall[like] + lost)
+        beat[4 + t] = beat[like] + clamp_f64(own - beat[like], -reach, reach)
+        slow = std.num.min(slow, lost)
+    }
+    let re: [[f64; 6]; 4] = [[0.0; 6]; 4]
+    let im: [[f64; 6]; 4] = [[0.0; 6]; 4]
+    for i in 0..4 {
+        for j in 0..(4 + count) {
+            let s = fall[i] + fall[j] - slow
+            let d = beat[j] - beat[i]
+            let g = 1.0 / (s * s + d * d)
+            if j < 4 {
+                re[i][j] = s * g * (if i == j { 1.003 } else { 1.0 })
+                im[i][j] = d * g
+            } else {
+                let t = tones[j - 4]
+                re[i][4] += (t.l_re * s - t.l_im * d) * g
+                im[i][4] += (t.l_re * d + t.l_im * s) * g
+                re[i][5] += (t.r_re * s - t.r_im * d) * g
+                im[i][5] += (t.r_re * d + t.r_im * s) * g
+            }
+        }
+    }
+    for c in 0..4 {
+        let pivot = (re[c][c], im[c][c])
+        for r in 0..4 {
+            if r == c { continue }
+            let f = wg_div((re[r][c], im[r][c]), pivot)
+            for x in c..6 {
+                let y = wg_mul(f, (re[c][x], im[c][x]))
+                re[r][x] -= y.0
+                im[r][x] -= y.1
+            }
+        }
+    }
+    let out: [[f64; 4]; 4] = [[0.0; 4]; 4]
+    for i in 0..4 {
+        let l = wg_div((re[i][4], im[i][4]), (re[i][i], im[i][i]))
+        let r = wg_div((re[i][5], im[i][5]), (re[i][i], im[i][i]))
+        out[i] = [l.0, l.1, r.0, r.1]
+    }
+    out
+}

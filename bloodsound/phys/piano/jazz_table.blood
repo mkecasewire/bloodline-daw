@@ -1,0 +1,353 @@
+/// Decoded Steinway B v2 parametric book for `JazzGrand`: 76 measured `train` keys (up to 20 kHz),
+/// 16-band stereo STN broadband residual per key, smooth Railsback stretch & inharmonicity `B(k)`,
+/// formant-preserving interpolation for unmeasured keys, and a continuous 16-layer touch law.
+///
+/// Sources (all `train` split only; zero raw PCM samples):
+/// - Modal & residual tables: University of Iowa Electronic Music Studios (Lawrence Fritts),
+///   MIS Steinway B (https://theremin.music.uiowa.edu/MISpiano.html; unrestricted use).
+/// - 16-layer touch-law shape: Salamander Grand Piano V3 by Alexander Holm
+///   (https://github.com/sfzinstruments/SalamanderGrandPiano; CC BY 3.0 Unported).
+namespace bloodsound
+
+priv const PB_PARTIALS: u64 = 160
+priv const PB_BANDS: u64 = 16
+priv const PB_ENV_BINS: u64 = 24
+priv const PB_KEY_STRIDE: u64 = 14
+priv const PB_NOISE_STRIDE: u64 = 96
+
+priv const PB_EDGES: [f32; 17] = [
+    55.0, 90.0, 145.0, 230.0, 360.0, 560.0, 860.0, 1300.0,
+    1950.0, 2900.0, 4200.0, 6000.0, 8400.0, 11400.0, 14800.0, 17800.0, 20500.0,
+]
+
+// 16-layer continuous touch law fitted from Salamander Grand V3 `train` (367 sustain rows,
+// Alexander Holm, CC BY 3.0), normalized so u(0.25) = -1.0, u(0.60) = 0.0, u(0.92) = +1.0.
+priv const PB_SAL_V: [f32; 18] = [
+    0.000, 0.031, 0.094, 0.156, 0.219, 0.250, 0.281, 0.344, 0.406,
+    0.469, 0.531, 0.600, 0.656, 0.719, 0.781, 0.844, 0.920, 1.000,
+]
+priv const PB_SAL_LOUD: [f32; 18] = [
+    -1.95, -1.78, -1.48, -1.26, -1.09, -1.00, -0.89, -0.70, -0.52,
+    -0.34, -0.17,  0.00,  0.14,  0.32,  0.51,  0.71,  1.00,  1.28,
+]
+priv const PB_SAL_TIMBRE: [f32; 18] = [
+    -1.66, -1.61, -1.54, -1.38, -1.12, -1.00, -0.88, -0.71, -0.51,
+    -0.33, -0.14,  0.00,  0.20,  0.38,  0.61,  0.78,  1.00,  1.22,
+]
+
+@inline
+priv fn pb_lut18(ys: [f32; 18], v: f32) -> f32 {
+    let x = clamp_f32(v, 0.0, 1.0)
+    if x <= PB_SAL_V[0] { return ys[0] }
+    for i in 1..18 {
+        if x <= PB_SAL_V[i] {
+            let t = (x - PB_SAL_V[i - 1]) / (PB_SAL_V[i] - PB_SAL_V[i - 1])
+            return ys[i - 1] + (ys[i] - ys[i - 1]) * t
+        }
+    }
+    ys[17]
+}
+
+/// Normalized loudness coordinate: -1 at pp (0.25), 0 at mf (0.60), +1 at ff (0.92).
+@inline
+priv fn pb_loud_u(vel: f32) -> f32 { pb_lut18(PB_SAL_LOUD, vel) }
+
+/// Normalized spectral-timbre coordinate: -1 at pp (0.25), 0 at mf (0.60), +1 at ff (0.92).
+@inline
+priv fn pb_timbre_u(vel: f32) -> f32 {
+    if vel > 1.0 { return PB_SAL_TIMBRE[17] + (clamp_f32(vel, 1.0, 1.15) - 1.0) * 2.2 }
+    pb_lut18(PB_SAL_TIMBRE, vel)
+}
+
+/// Evaluates a 3-knot (pp/mf/ff) dB offset at normalized coordinate `u`.
+@inline
+priv fn pb_touch_u(soft: f32, hard: f32, u: f32) -> f32 {
+    if u <= 0.0 { -u * soft } else { u * hard }
+}
+
+/// One damped stereo mode at the `mf` knot (`n == 0` marks a knock mode whose `center` is Hz).
+/// For string modes, `center` is the partial's mean offset (cents) from the stiff-string law, and
+/// `split` is this eigenmode's unison/beating offset (cents) from `center` (scaled by `detune`).
+@derive(Copy)
+priv struct PbMode {
+    priv n: u16 = 0
+    priv pcount: u8 = 1        // how many fitted modes share this partial `n`
+    priv center: f32 = 0.0     // string: mean cents; knock: Hz
+    priv split: f32 = 0.0      // string: unison offset cents from `center`
+    priv soft: f32 = 0.0       // pp - mf (dB)
+    priv hard: f32 = 0.0       // ff - mf (dB)
+    priv decay: f32 = 60.0     // dB/s
+    priv l_re: f32 = 0.0
+    priv l_im: f32 = 0.0
+    priv r_re: f32 = 0.0
+    priv r_im: f32 = 0.0
+    priv share: f32 = 1.0
+}
+
+@derive(Copy)
+priv struct PbNoiseBand {
+    priv fast_db: f32 = -140.0
+    priv fast_t60_s: f32 = 0.018
+    priv slow_db: f32 = -140.0
+    priv slow_t60_s: f32 = 0.180
+    priv soft: f32 = -10.0
+    priv hard: f32 = 10.0
+}
+
+priv struct PbKey {
+    priv midi: f32 = 60.0
+    priv first: u32 = 0
+    priv count: u32 = 0
+    priv f1_cents: f32 = 0.0
+    priv log_b: f32 = -3.5
+    priv ramps: [f32; 9] = [6.0; 9]
+    priv noise: [PbNoiseBand; 16] = [PbNoiseBand {}; 16]
+    priv env_db: [f32; 24] = [-140.0; 24] // smooth log-Hz spectral envelope (50..20000 Hz)
+}
+
+/// Decoded Steinway B v2 piano book.
+pub struct JazzBook {
+    priv keys: Vec<PbKey>
+    priv modes: Vec<PbMode>
+    priv near: [u8; 88]
+    priv across: [u8; 88]
+    priv blend: [f32; 88]
+    priv partials: Vec<PqPartial> // [measured_key * PB_PARTIALS + n]
+    priv f1_cents: [f32; 88]
+    priv log_b: [f32; 88]
+}
+
+priv fn pb_empty(keys: u64, modes: u64, _knots: [f32; 3]) -> JazzBook {
+    JazzBook {
+        keys: Vec.with_capacity(keys), modes: Vec.with_capacity(modes),
+        near: [0; 88], across: [0; 88], blend: [0.0; 88],
+        partials: Vec.with_capacity(keys * PB_PARTIALS),
+        f1_cents: [0.0; 88], log_b: [-3.5; 88],
+    }
+}
+
+@inline
+priv fn pb_env_pos(hz: f32) -> f32 {
+    // log2(20000 / 50) = 8.643856
+    clamp_f32(fast_log2_pos(std.num.max(hz, 50.0) / 50.0) * (23.0 / 8.643856), 0.0, 23.0)
+}
+
+priv fn pb_env_at(env: [f32; 24], hz: f32) -> f32 {
+    let p = pb_env_pos(hz)
+    let i = std.num.min(p.to_u64(), 22u64)
+    let t = p - i.to_f32()
+    env[i] + (env[i + 1] - env[i]) * t
+}
+
+priv fn pb_append(mut out: JazzBook, keys: [i16], noise: [i16], data: [i16]) {
+    let at: u64 = 0
+    let nk = keys.len() / PB_KEY_STRIDE
+    for k in 0..nk {
+        let h = k * PB_KEY_STRIDE
+        let n_str = keys[h + 1].to_u64()
+        let n_knk = keys[h + 2].to_u64()
+        let row = PbKey {
+            midi: keys[h].to_f32(),
+            first: out.modes.len().to_u32(),
+            count: (n_str + n_knk).to_u32(),
+            f1_cents: keys[h + 3].to_f32() * 0.01,
+            log_b: keys[h + 4].to_f32() * 0.001,
+        }
+        for i in 0..9 { row.ramps[i] = keys[h + 5 + i].to_f32() * 0.01 }
+        let nh = k * PB_NOISE_STRIDE
+        for b in 0..PB_BANDS {
+            let nb = nh + b * 6
+            row.noise[b] = PbNoiseBand {
+                fast_db: noise[nb].to_f32() * 0.1,
+                fast_t60_s: (std.f64.pow(2.0, noise[nb + 1].to_f64() * 0.01) * 0.001).to_f32(),
+                slow_db: noise[nb + 2].to_f32() * 0.1,
+                slow_t60_s: (std.f64.pow(2.0, noise[nb + 3].to_f64() * 0.01) * 0.001).to_f32(),
+                soft: noise[nb + 4].to_f32() * 0.1,
+                hard: noise[nb + 5].to_f32() * 0.1,
+            }
+        }
+        for i in 0..(n_str + n_knk) {
+            let m = PbMode {}
+            if i < n_str {
+                m.n = data[at].to_u16()
+                m.center = data[at + 1].to_f32() * 0.01
+                at += 2
+            } else {
+                m.n = 0u16
+                m.center = (20.0 * std.f64.pow(2.0, data[at].to_f64() / 3000.0)).to_f32()
+                at += 1
+            }
+            m.soft = data[at].to_f32() * 0.1
+            m.hard = data[at + 1].to_f32() * 0.1
+            m.decay = std.f64.pow(2.0, data[at + 2].to_f64() * 0.01).to_f32()
+            let (lr, li) = pq_polar(data[at + 3], data[at + 4])
+            let (rr, ri) = pq_polar(data[at + 5], data[at + 6])
+            m.l_re = lr; m.l_im = li; m.r_re = rr; m.r_im = ri
+            at += 7
+            out.modes.push(m)
+        }
+        pb_group_partials(mut out.modes, row)
+        pb_sort_by_life(mut out.modes, row.first.to_u64())
+        pb_summarize(mut out, mut row)
+        out.keys.push(row)
+    }
+}
+
+/// Splits each partial's `cents` into `(center, split)`, records `pcount`, and computes joint
+/// 400 ms interference energy `share` so regulation and interpolation stay honest.
+priv fn pb_group_partials(mut modes: Vec<PbMode>, key: PbKey) {
+    let end = (key.first + key.count).to_u64()
+    let i = key.first.to_u64()
+    let et = 440.0 * std.f64.pow(2.0, (key.midi - 69.0).to_f64() / 12.0)
+    while i < end && modes[i].n > 0u16 {
+        let j = i
+        while j < end && modes[j].n == modes[i].n { j += 1 }
+        let cnt = (j - i).to_u8()
+        let wsum: f64 = 1.0e-30; let csum: f64 = 0.0
+        for a in i..j {
+            let p = modes[a]
+            let e = pq_mode_power(p.l_re, p.l_im, p.r_re, p.r_im).to_f64()
+            wsum += e; csum += e * p.center.to_f64()
+        }
+        let mean_c = (csum / wsum).to_f32()
+        let w = std.f64.TAU * et * modes[i].n.to_f64()
+        let joint: f64 = 0.0; let alone: f64 = 1.0e-30
+        for a in i..j {
+            for b in i..j {
+                let p = modes[a]; let q = modes[b]
+                let (jt, st) = pq_cross_energy(p.decay, q.decay, p.center, q.center, w, p.l_re, p.l_im, p.r_re, p.r_im, q.l_re, q.l_im, q.r_re, q.r_im, 1.0e-30)
+                joint += jt
+                if a == b { alone += st }
+            }
+        }
+        let sh = clamp_f64(joint / alone, 0.02, 3.0).to_f32()
+        for a in i..j {
+            let raw_c = modes[a].center
+            modes[a].center = mean_c
+            modes[a].split = raw_c - mean_c
+            modes[a].pcount = cnt
+            modes[a].share = sh
+        }
+        i = j
+    }
+}
+
+@inline
+priv fn pb_life(m: PbMode) -> f32 { pq_life_of(m.l_re, m.l_im, m.r_re, m.r_im, std.num.max(m.decay, 0.05), 1.0e-16, 115.0) }
+
+priv fn pb_sort_by_life(mut modes: Vec<PbMode>, from: u64) {
+    for i in (from + 1)..modes.len() {
+        let m = modes[i]
+        let life = pb_life(m)
+        let j = i
+        while j > from && pb_life(modes[j - 1]) < life { modes[j] = modes[j - 1]; j -= 1 }
+        modes[j] = m
+    }
+}
+
+priv fn pb_summarize(mut b: JazzBook, mut key: PbKey) {
+    let base = b.partials.len()
+    for _ in 0..PB_PARTIALS { b.partials.push(PqPartial {}) }
+    let sums: [f32; 160] = [0.0; 160]
+    let env_e: [f32; 24] = [1.0e-16; 24]
+    let env_w: [f32; 24] = [1.0e-6; 24]
+    let f1 = 440.0 * fast_exp2((key.midi - 69.0) / 12.0)
+    let kb = std.f64.pow(10.0, key.log_b.to_f64())
+    for i in key.first.to_u64()..(key.first + key.count).to_u64() {
+        let m = b.modes[i]
+        let n = m.n.to_u64()
+        if n == 0 || n >= PB_PARTIALS { continue }
+        let p = pq_mode_power(m.l_re, m.l_im, m.r_re, m.r_im)
+        let e = p * m.share * (1.0 - fast_exp(-0.1151293 * m.decay)) / (0.2302585 * m.decay + 1.0e-4)
+        sums[n] += e
+        let at = base + n
+        b.partials[at].soft += e * m.soft
+        b.partials[at].hard += e * m.hard
+        b.partials[at].log_decay += e * fast_log2_pos(m.decay)
+        let hz = inharmonic_hz(f1.to_f64(), n, kb).to_f32()
+        let pos = pb_env_pos(hz)
+        for bi in 0..PB_ENV_BINS {
+            let d = bi.to_f32() - pos
+            if d.abs() < 3.0 {
+                let w = fast_exp(-0.65 * d * d)
+                env_e[bi] += e * w; env_w[bi] += w
+            }
+        }
+    }
+    pq_finish_partials(mut b.partials, base, sums, PB_PARTIALS)
+    for bi in 0..PB_ENV_BINS {
+        key.env_db[bi] = 3.01029996 * fast_log2_pos(env_e[bi] / env_w[bi] + 1.0e-16)
+    }
+}
+
+/// Builds smooth Railsback stretch, bridge-break-aware `log10(B)`, and neighbor lookup for all 88 keys.
+priv fn pb_laws(mut b: JazzBook) {
+    let nk = b.keys.len()
+    if nk == 0 { return }
+    for i in 0..88 {
+        let m = (21 + i).to_f32()
+        let near: u64 = 0
+        let sw: f32 = 0.0; let sx: f32 = 0.0; let sy: f32 = 0.0; let sxx: f32 = 0.0; let sxy: f32 = 0.0
+        let bw: f32 = 0.0; let by: f32 = 0.0
+        let is_bass = m <= 40.5
+        for k in 0..nk {
+            let km = b.keys[k].midi
+            if (km - m).abs() < (b.keys[near].midi - m).abs() { near = k }
+            let x = km - m
+            let sig: f32 = if m > 92.0 { 4.2 } else { 5.5 }
+            let w = fast_exp(-0.5 * (x / sig) * (x / sig))
+            sw += w; sx += w * x; sy += w * b.keys[k].f1_cents; sxx += w * x * x; sxy += w * x * b.keys[k].f1_cents
+            // Respect the Steinway B wound-bass to plain-steel break near E2 (MIDI 40).
+            let same_sec = (km <= 40.5) == is_bass
+            let wb = fast_exp(-0.5 * (x / 2.6) * (x / 2.6)) * (if same_sec { 1.0 } else { 0.15 })
+            bw += wb; by += wb * b.keys[k].log_b
+        }
+        let det = sw * sxx - sx * sx
+        let smooth_c = if det > 1.0e-6 { (sxx * sy - sx * sxy) / det } else { sy / std.num.max(sw, 1.0e-6) }
+        let nm = b.keys[near].midi
+        if (nm - m).abs() < 0.25 {
+            // Measured key: smooth Railsback + tiny touch of its own measured character.
+            let own = clamp_f32(b.keys[near].f1_cents - smooth_c, -2.5, 2.5)
+            b.f1_cents[i] = smooth_c + 0.30 * own
+            b.log_b[i] = clamp_f32(0.75 * b.keys[near].log_b + 0.25 * (by / std.num.max(bw, 1.0e-6)), -5.5, -1.35)
+            b.near[i] = near.to_u8(); b.across[i] = near.to_u8(); b.blend[i] = 0.0
+        } else {
+            b.f1_cents[i] = smooth_c
+            b.log_b[i] = clamp_f32(by / std.num.max(bw, 1.0e-6), -5.5, -1.35)
+            let across = if nm < m && near + 1 < nk { near + 1 } else if nm > m && near > 0 { near - 1 } else { near }
+            let span = (b.keys[across].midi - nm).abs()
+            b.near[i] = near.to_u8()
+            b.across[i] = across.to_u8()
+            b.blend[i] = if span > 0.5 { clamp_f32((m - nm).abs() / span, 0.0, 0.5) } else { 0.0 }
+        }
+    }
+    // Remove the UIowa Steinway B's constant ~+3.9 c (A≈441 Hz) concert-pitch offset using the
+    // C3..C5 (MIDI 48..72) median so A4 sits on 440.0 Hz while keeping the full Railsback curve.
+    let mid_c: [f32; 25] = [0.0; 25]
+    for i in 0..25 { mid_c[i] = b.f1_cents[27 + i] }
+    for i in 1..25 {
+        let v = mid_c[i]; let j = i
+        while j > 0 && mid_c[j - 1] > v { mid_c[j] = mid_c[j - 1]; j -= 1 }
+        mid_c[j] = v
+    }
+    let off = mid_c[12]
+    for i in 0..88 { b.f1_cents[i] -= off }
+}
+
+pub fn JazzBook.key_hz(b: JazzBook, midi: u8) -> f64 { pg_key_hz(b.f1_cents, midi) }
+
+pub fn JazzBook.key_b(b: JazzBook, midi: u8) -> f64 { pg_key_b(b.log_b, midi) }
+
+/// Overall string-mode energy (dB) of `key` at normalized touch coordinate `u`, used to decouple
+/// `hammer_hardness` / `timbre_vel` from loudness.
+priv fn pb_key_level_u(b: JazzBook, key: PbKey, u: f32) -> f32 {
+    let sum: f32 = 1.0e-20
+    for i in key.first.to_u64()..(key.first + key.count).to_u64() {
+        let m = b.modes[i]
+        if m.n == 0u16 { continue }
+        let p = pq_mode_power(m.l_re, m.l_im, m.r_re, m.r_im)
+        let e = p * m.share * (1.0 - fast_exp(-0.1 * m.decay)) / (m.decay + 0.1)
+        sum += e * fast_exp(0.2302585 * pb_touch_u(m.soft, m.hard, u))
+    }
+    3.01029996 * fast_log2_pos(sum)
+}

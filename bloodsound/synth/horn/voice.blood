@@ -1,0 +1,715 @@
+/// Time-varying H+N+T v2 synthesis engine for the four acoustic jazz horns (`trumpet`,
+/// `muted_trumpet`, `tenor_sax`, `alto_sax`). Dispatched from [[HarmonicSource]] and allocated
+/// strictly in `prepare()` only when a v2 model is active, keeping non-target horns bit-identical
+/// and non-horn `AnyExciter` voices tiny.
+///
+/// Features: up to 192 phase-locked SIMD harmonics (to `rate.ceiling()`), 8-keyframe non-uniform
+/// attack/sustain spectral trajectories (dense 0..80 ms), continuous multi-layer `Pressure` morphing,
+/// fixed-frequency bore/bell formant & decoupled Harmon stem-out mute evaluation at instantaneous
+/// `k * f0`, nonlinear brassiness & warm sax subtone, 32-band (60 Hz..19 kHz) uncorrelated-pair
+/// pitch-synchronous residual noise (`f0` + `2*f0`), parametric 4-mode key/valve clicks, half-valve /
+/// lip-slur & sax register-break legato, and organic delayed vibrato that yields to external F0 bends.
+namespace bloodsound
+
+priv const H2_STEP: u64 = 64
+priv const H2_HILBERT: u64 = 512
+priv const H2_L2_DB: f32 = 0.16609640474436813
+priv const H2_REF_VEL: f32 = 0.84
+priv const H2_REF_AMP: f32 = 0.17804
+priv const H2_DENORM: f32 = 1.0e-18
+priv const H2_LIVE_DB: f32 = -96.0
+
+/// Returns true when `model` runs on the Wave 8 H+N+T v2 engine.
+@inline
+priv fn h2_supports(model: HarmonicModel) -> bool {
+    match model {
+        .Trumpet | .HarmonTrumpet | .TenorSax | .AltoSax => true
+        _ => ww_supports(model) || bw_supports(model) || lb_supports(model)
+    }
+}
+
+/// Returns the acoustic/behavioral profile for a v4 `HarmonicModel` (jazz horns plus bowed, low-brass, and woodwind delegation).
+priv fn h2_profile(model: HarmonicModel) -> HornV2Profile {
+    match model {
+        .Trumpet => HornV2Profile {
+            is_reed: false, is_muted: false,
+            smear: 0.36, phase_rand: 0.62, jitter_rad: 0.0022, jitter_hz: 560.0,
+            psync1: 0.26, psync2: 0.11, brassiness_db: 3.0,
+            subtone_dark_db: 7.0, subtone_air_db: 5.0, break_midi: 0.0,
+            res_trim_db: 2.0, atk_res_trim_db: 0.5,
+            shimmer_db: 0.58, slow_drift_db: 0.68, waver_cents: 3.6, vib_db: 0.055,
+            click: HornClickSpec {
+                hz: [310.0, 820.0, 1850.0, 3900.0],
+                decay_ms: [5.5, 4.0, 2.6, 1.8],
+                amp: [0.0014, 0.0011, 0.0008, 0.0004],
+                noise_db: -50.0, noise_decay_ms: 4.5,
+            },
+        }
+        .HarmonTrumpet => HornV2Profile {
+            is_reed: false, is_muted: true,
+            smear: 0.78, phase_rand: 0.95, jitter_rad: 0.0015, jitter_hz: 900.0,
+            psync1: 0.28, psync2: 0.12, brassiness_db: 0.5,
+            subtone_dark_db: 8.0, subtone_air_db: 1.0, break_midi: 0.0,
+            res_trim_db: -2.5, atk_res_trim_db: 1.5,
+            shimmer_db: 0.60, slow_drift_db: 0.70, waver_cents: 3.4, vib_db: 0.050,
+            click: HornClickSpec {
+                hz: [340.0, 920.0, 2250.0, 4400.0],
+                decay_ms: [5.0, 3.6, 2.4, 1.6],
+                amp: [0.0010, 0.0008, 0.0006, 0.0003],
+                noise_db: -50.0, noise_decay_ms: 4.5,
+            },
+        }
+        .TenorSax => HornV2Profile {
+            is_reed: true, is_muted: false,
+            smear: 0.22, phase_rand: 0.30, jitter_rad: 0.0, jitter_hz: 1000.0,
+            psync1: 0.30, psync2: 0.12, brassiness_db: 2.5,
+            subtone_dark_db: 4.0, subtone_air_db: 1.2, break_midi: 59.5,
+            res_trim_db: 0.4, atk_res_trim_db: 0.2,
+            shimmer_db: 0.62, slow_drift_db: 0.72, waver_cents: 3.1, vib_db: 0.055,
+            click: HornClickSpec {
+                hz: [279.0, 760.0, 1339.8, 3049.7],
+                decay_ms: [11.4, 7.9, 5.3, 3.4],
+                amp: [0.0028, 0.0036, 0.0026, 0.0016],
+                noise_db: -43.0, noise_decay_ms: 8.0,
+            },
+        }
+        .AltoSax => HornV2Profile {
+            is_reed: true, is_muted: false,
+            smear: 0.62, phase_rand: 0.72, jitter_rad: 0.0, jitter_hz: 1000.0,
+            psync1: 0.24, psync2: 0.09, brassiness_db: 2.5,
+            subtone_dark_db: 4.5, subtone_air_db: 1.0, break_midi: 64.5,
+            res_trim_db: -0.5, atk_res_trim_db: 0.0,
+            shimmer_db: 0.60, slow_drift_db: 0.70, waver_cents: 3.0, vib_db: 0.055,
+            click: HornClickSpec {
+                hz: [263.7, 682.4, 1495.2, 3457.6],
+                decay_ms: [7.8, 5.5, 3.8, 2.5],
+                amp: [0.0024, 0.0031, 0.0022, 0.0013],
+                noise_db: -43.0, noise_decay_ms: 7.0,
+            },
+        }
+        .SoloViolin | .Viola | .SoloCello => bw_profile(model)
+        .Trombone | .FrenchHorn | .Tuba | .BariSax => lb_profile(model)
+        .AltoSaxLegacy | .Cello => HornV2Profile {}
+        _ => ww_profile(model)
+    }
+}
+
+/// Decodes the fitted [[HornV2Table]] for a v4 `HarmonicModel` (checking [[h4_harmon_table_opt]]
+/// for `.HarmonTrumpet`) and sanitizes leaked harmonic spikes on legacy v2 rows.
+priv fn h2_table_of(model: HarmonicModel) -> HornV2Table {
+    if ww_supports(model) { let wt = ww_table(model); wt.break_midi = ww_profile(model).break_midi; return wt }
+    if bw_supports(model) { let bt = bw_table(model); bt.break_midi = bw_profile(model).break_midi; return bt }
+    if lb_supports(model) { let lt = lb_table(model); lt.break_midi = lb_profile(model).break_midi; return lt }
+    let is_reed = match model { .TenorSax | .AltoSax => true, _ => false }
+    let t = match model {
+        .HarmonTrumpet => {
+            if h4_harmon_table_opt() is .Some(ht) {
+                ht
+            } else {
+                HornV2Table.decode(HT2_TPT_ROWS, HornV2Meta { body: HT2_TPT_BODY, stac: "", click: HT2_TPT_CLICK, breath: HT2_TPT_BREATH })
+            }
+        }
+        .Trumpet => HornV2Table.decode(HT2_TPT_ROWS, HornV2Meta { body: HT2_TPT_BODY, stac: "", click: HT2_TPT_CLICK, breath: HT2_TPT_BREATH })
+        .TenorSax => HornV2Table.decode(HT2_TEN_ROWS, HornV2Meta { body: HT2_TEN_BODY, click: HT2_TEN_CLICK, breath: HT2_TEN_BREATH, ir_b64: HT2_TEN_IR, ir_kind: HT2_TEN_IR_KIND, is_dedicated_mute: HT2_TEN_DEDICATED_MUTE })
+        .AltoSax => HornV2Table.decode(HT2_ALT_ROWS, HornV2Meta { body: HT2_ALT_BODY, click: HT2_ALT_CLICK, breath: HT2_ALT_BREATH, ir_b64: HT2_ALT_IR, ir_kind: HT2_ALT_IR_KIND, is_dedicated_mute: HT2_ALT_DEDICATED_MUTE })
+        _ => HornV2Table {}
+    }
+    if t.is_v4 { h5_fix_body_edges(mut t) }
+    if !t.is_v4 {
+        hm3_sanitize_atk_noise(mut t, is_reed)
+    } else if is_reed {
+        hn_polish_reed_v4(mut t, model is .TenorSax)
+    } else {
+        let nn = 3 * H2_NBANDS
+        for r in 0..t.rows {
+            let base = r * nn
+            for b in 0..H2_NBANDS {
+                let cap = std.num.min(-27.0f32, t.noise_db[base + H2_NBANDS + b] + 7.99)
+                if t.noise_db[base + b] > cap { t.noise_db[base + b] = cap }
+            }
+        }
+        for li in 0..t.layers() {
+            let a = t.layer_at[li]; let b = t.layer_at[li + 1]
+            for i in a..b { t.rise_ms[i] = clamp_f32(t.rise_ms[i], 6.0, 90.0) }
+            for i in (a + 1)..b {
+                if t.midi[i] - t.midi[i - 1] <= 2.0 {
+                    let p = t.rise_ms[i - 1]
+                    t.rise_ms[i] = clamp_f32(t.rise_ms[i], p / 1.85, p * 1.85)
+                }
+            }
+        }
+    }
+    t.break_midi = h2_profile(model).break_midi
+    t
+}
+
+/// Runtime state of one v2 jazz horn voice (owned inside `HarmonicSource.v2`).
+pub struct HornV2 {
+    priv spec: HarmonicSpec
+    priv prof: HornV2Profile
+    priv rate: SampleRate = SampleRate.studio()
+    priv table: HornV2Table = HornV2Table {}
+    priv mute: HornMute = HornMute {}
+    priv cavity: HarmonCavity = HarmonCavity.new()
+    priv ir: HornIrRig = HornIrRig.new()
+    priv life: HornV4Life = HornV4Life.new()
+    priv ctrl: HornControl = HornControl {}
+    priv ctrl_to: HornControl = HornControl {}
+    priv mm_cur: f32 = 0.0
+    priv cup_wet_cur: f32 = 0.0
+    priv was_wet: bool = false
+    priv was_cup: bool = false
+    priv dt: f32 = 0.0013333333
+    priv seed: u64 = 1
+    // Note & articulation state
+    priv held: bool = false
+    priv sounding: bool = false
+    priv is_slur: bool = false
+    priv n: u64 = 0
+    priv nom_hz: f32 = 220.0
+    priv hz_to: f32 = 220.0
+    priv hz_from: f32 = 220.0
+    priv vel: f32 = 0.0
+    priv press: f32 = 0.0
+    priv press_to: f32 = 0.0
+    priv age: f32 = 0.0
+    priv note_age: f32 = 0.0
+    priv traj_age: f32 = 0.0
+    priv atk_scale: f32 = 1.0
+    priv rel_age: f32 = 0.0
+    priv rel_rate_db: f32 = 200.0
+    priv rel_mul: f32 = 1.0
+    priv rel_db: f32 = 0.0
+    priv slur: f32 = 1.0
+    priv slur_rate: f32 = 1.0
+    priv slur_dip_db: f32 = 2.0
+    priv slur_air_db: f32 = 4.0
+    priv slur_break: f32 = 0.0
+    priv slur_wide: f32 = 0.0
+    priv vib_slur_duck: f32 = 1.0
+    priv retongue_t: f32 = 1.0
+    priv retongue_dur: f32 = 0.011
+    priv retongue_from: f32 = 1.0
+    priv stac_amt: f32 = 0.0
+    priv accent: f32 = 0.0
+    priv bloom: f32 = 0.0
+    priv tone_gate: f32 = 0.0
+    priv h_live: u64 = 0
+    priv last_f: f32 = 0.0
+    priv burst: f32 = 0.0
+    priv scoop: f32 = 0.0
+    priv scoop_slow: f32 = 0.0
+    priv home: f32 = 0.0
+    priv effort: f32 = 0.0
+    priv lean: f32 = 0.0
+    priv lean_to: f32 = 0.0
+    priv rest: f32 = 0.0
+    priv aim: f32 = 0.0
+    priv note_tilt: f32 = 0.0
+    priv note_air: f32 = 0.0
+    priv note_ps1: f32 = 0.30
+    priv note_ps2: f32 = 0.14
+    priv note_atk_jit: f32 = 1.0
+    priv note_chiff: f32 = 1.0
+    priv note_rise_ms: f32 = 30.0
+    priv note_scoop: f32 = 0.0
+    priv note_rel_sag: f32 = -4.0
+    priv note_lock: f32 = 0.0
+    priv note_drift_db: f32 = 0.70
+    priv note_shim_db: f32 = 0.60
+    priv note_waver_c: f32 = 3.2
+    priv note_swell_db: f32 = 1.15
+    priv note_has_beta: bool = false
+    priv note_ps_cr: [f32; 8] = [1.0; 8]
+    priv note_ps_ci: [f32; 8] = [0.0; 8]
+    priv note_tb: [f32; 16] = [0.0; 16]
+    priv note_atk_tb: [f32; 16] = [0.0; 16]
+    priv note_nb: [f32; 32] = [0.0; 32]
+    // Slow life & vibrato
+    priv vib_ph: f32 = 0.0
+    priv vib_depth: f32 = 1.0
+    priv wander: f32 = 0.0
+    priv wander_in: f32 = 0.0
+    priv swell: f32 = 0.0
+    priv swell_in: f32 = 0.0
+    priv vib_mod: f32 = 0.0
+    priv vib_rate_ou: f32 = 0.0
+    priv vib_amp_ou: f32 = 0.0
+    priv vib_jit_ou: f32 = 0.0
+    priv vib_cyc_r: f32 = 1.0
+    priv vib_cyc_d: f32 = 1.0
+    priv quiver: f32 = 0.0
+    priv turn: u64 = 0
+    // Touch & external-bend tracking
+    priv touch_bright: f32 = 0.0
+    priv touch_growl: f32 = 0.0
+    priv touch_vib: f32 = 1.0
+    priv place_explicit: bool = false
+    priv ext_bend: f32 = 0.0
+    priv last_tune_hz: f32 = 220.0
+    // Phasors
+    priv zr: f32 = 1.0
+    priv zi: f32 = 0.0
+    priv gr: f32 = 1.0
+    priv gi: f32 = 0.0
+    priv growl_hz: f32 = 128.0
+    priv flutter_ph: f32 = 0.0
+    priv flutter_hz: f32 = 33.0
+    priv flutter_deep: f32 = 1.0
+    priv flutter_pace: f32 = 1.0
+    priv beat: f32 = 0.0
+    priv miss: [f32; 2] = [0.0; 2]
+    // Cached per-layer data for current note pitch
+    priv nl: u64 = 0
+    priv lay_vel: [f32; 4] = [0.84; 4]
+    priv lay_norm: [f32; 4] = [0.0; 4]
+    priv lay_norm_mute: [f32; 4] = [0.0; 4]
+    priv lay_ps1: [f32; 4] = [0.26; 4]
+    priv lay_ps2: [f32; 4] = [0.10; 4]
+    priv src_lay: Vec<f32> = []
+    priv traj_lay: Vec<f32> = []
+    priv traj4_lay: Vec<f32> = []
+    priv beta_lay: Vec<f32> = []
+    priv noise_lay: Vec<f32> = []
+    priv rel_mult: [f32; 16] = [1.0; 16]
+    priv rel4_mult: [f32; 20] = [1.0; 20]
+    // Per-harmonic arrays (len H2_MAX_H)
+    priv prev_db: Vec<f32> = []
+    priv base_db: Vec<f32> = []
+    priv cur_db: Vec<f32> = []
+    priv weight: Vec<f32> = []
+    priv tb_idx: Vec<u8> = []
+    priv tb_frac: Vec<f32> = []
+    priv tb4_idx: Vec<u8> = []
+    priv tb4_frac: Vec<f32> = []
+    priv bw_c: Vec<simd<f32, 4>> = []
+    priv bw_s: Vec<simd<f32, 4>> = []
+    priv bw_dc: Vec<simd<f32, 4>> = []
+    priv bw_ds: Vec<simd<f32, 4>> = []
+    priv log2_k: Vec<f32> = []
+    priv cos_to: Vec<f32> = []
+    priv sin_to: Vec<f32> = []
+    priv cos_from: Vec<f32> = []
+    priv sin_from: Vec<f32> = []
+    priv drift_in: Vec<f32> = []
+    priv drift_db: Vec<f32> = []
+    priv shim_in: [f32; 16] = [0.0; 16]
+    priv shim_db: [f32; 16] = [0.0; 16]
+    priv cot: Vec<f32> = []
+    priv ar: Vec<simd<f32, 4>> = []
+    priv ai: Vec<simd<f32, 4>> = []
+    priv dr: Vec<simd<f32, 4>> = []
+    priv di: Vec<simd<f32, 4>> = []
+    // 32-band SIMD residual noise bank (8 groups x 2 cascaded TPT SVF stages)
+    priv ns1: Vec<simd<f32, 4>> = []
+    priv ns2: Vec<simd<f32, 4>> = []
+    priv nc1: Vec<simd<f32, 4>> = []
+    priv nc2: Vec<simd<f32, 4>> = []
+    priv nc3: Vec<simd<f32, 4>> = []
+    priv n_air: Vec<simd<f32, 4>> = []
+    priv n_gain: [f32; 32] = [0.0; 32]
+    priv n_ps_w: [f32; 8] = [0.0; 8]
+    // 4-mode SIMD key/valve click resonator
+    priv ck_r: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv ck_i: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv ck_cr: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv ck_ci: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    priv ck_env: f32 = 0.0
+    // Rendered 64-sample block
+    priv out: Vec<f32> = []
+    priv at: u64 = 64
+}
+
+@inline
+priv fn h2_smooth(x: f32) -> f32 { let u = clamp_f32(x, 0.0, 1.0); u * u * (3.0 - 2.0 * u) }
+
+@inline
+priv fn h2_decay(dt: f32, tau_s: f32) -> f32 { fast_exp(-dt / std.num.max(1.0e-4, tau_s)) }
+
+@inline
+priv fn h2_weight(hz: f32) -> f32 { clamp_f32(std.f32.log2(std.num.max(1.0, hz) / 400.0) / 3.0, 0.0, 1.25) }
+
+priv fn h2_coeffs(mut v: HornV2) {
+    let sr = v.rate.hz().to_f32()
+    v.dt = H2_STEP.to_f32() / sr
+    let rel_s = clamp_f32(v.spec.release_ms, 8.0, 1500.0) * 0.001
+    v.rel_rate_db = 20.0 / rel_s
+    let step = h2_nband_step_oct().to_f32()
+    let q = 1.15 / step
+    let k = 1.0 / q
+    let density = 2.0 / (3.0 * sr)
+    for g in 0..H2_NGROUPS {
+        let a1: [f32; 4] = [0.0; 4]
+        let a2: [f32; 4] = [0.0; 4]
+        let a3: [f32; 4] = [0.0; 4]
+        let fc_mid: f32 = 0.0
+        for l in 0..4 {
+            let b = g * 4 + l
+            let fc = h2_nband_hz(b).to_f32()
+            fc_mid += 0.25 * fc
+            let t = std.f32.tan(std.f32.PI * std.num.min(0.44, fc / sr))
+            let d = 1.0 / (1.0 + t * (t + k))
+            a1[l] = d; a2[l] = t * d; a3[l] = t * t * d
+            // Exact bilinear Jacobian df/dOmega = sinc(2 * fc / sr) for 2-stage TPT SVF variance (< 0.02 dB error to 20 kHz).
+            let u2 = std.f32.TAU * std.num.min(0.44, fc / sr)
+            let warp = if u2 < 1.0e-4 { 1.0 } else { std.num.max(0.12, std.f32.sin(u2) / u2) }
+            let power = density * 0.25 * std.f32.PI * fc * warp / q
+            v.n_gain[b] = if fc < 0.435 * sr { k * k / std.f32.sqrt(power) } else { 0.0 }
+        }
+        v.nc1[g] = std.simd.f32x4.from_array(a1)
+        v.nc2[g] = std.simd.f32x4.from_array(a2)
+        v.nc3[g] = std.simd.f32x4.from_array(a3)
+        // Low-frequency air column is mostly steady; reed/lip aperture pulses strongly above ~1 kHz.
+        v.n_ps_w[g] = clamp_f32(std.f32.log2(std.num.max(120.0, fc_mid) / 300.0) / 2.6, 0.15, 1.0)
+    }
+    // 4-mode damped click resonator coefficients (per sample).
+    let cr: [f32; 4] = [0.0; 4]
+    let ci: [f32; 4] = [0.0; 4]
+    for m in 0..4 {
+        let fh = v.prof.click.hz[m]
+        if fh < 0.42 * sr {
+            let tau = std.num.max(0.0005, v.prof.click.decay_ms[m] * 0.001)
+            let rad = fast_exp(-1.0 / (tau * sr))
+            let w = std.f64.TAU * fh.to_f64() / sr.to_f64()
+            cr[m] = rad * std.f64.cos(w).to_f32()
+            ci[m] = rad * std.f64.sin(w).to_f32()
+        }
+    }
+    v.ck_cr = std.simd.f32x4.from_array(cr)
+    v.ck_ci = std.simd.f32x4.from_array(ci)
+}
+
+/// Allocates and prepares a new `HornV2` for `spec` and `stream` using the model's built-in table.
+priv fn h2_create(spec: HarmonicSpec, stream: StreamSpec) -> HornV2 {
+    h2_create_with_table(spec, stream, h2_table_of(spec.model))
+}
+
+/// Allocates and prepares a new `HornV2` from a caller-supplied v2 or v4 [[HornV2Table]].
+pub fn h2_create_with_table(spec: HarmonicSpec, stream: StreamSpec, move table: HornV2Table) -> HornV2 {
+    let prof = h2_profile(spec.model)
+    let is_v4 = table.is_v4
+    let is_ded = table.is_dedicated_mute
+    let ir = h4i_init_rig(spec.model, table, stream.rate)
+    let mute = HornMute.harmon()
+    let cavity = HarmonCavity.new()
+    cavity.set_differential(is_ded || ir.has_mute())
+    cavity.prepare(stream.rate)
+    let ctrl = hc_nominal(spec.model)
+    let z = std.simd.f32x4.splat(0.0)
+    let one = std.simd.f32x4.splat(1.0)
+    let tb_idx: Vec<u8> = Vec.filled(H2_MAX_H, 0u8)
+    let tb_frac: Vec<f32> = Vec.filled(H2_MAX_H, 0.0)
+    let tb4_idx: Vec<u8> = Vec.filled(if is_v4 { H2_MAX_H } else { 0 }, 0u8)
+    let tb4_frac: Vec<f32> = Vec.filled(if is_v4 { H2_MAX_H } else { 0 }, 0.0)
+    let log2_k: Vec<f32> = Vec.filled(H2_MAX_H, 0.0)
+    for k in 0..H2_MAX_H {
+        let kf = (k + 1).to_f32()
+        log2_k[k] = std.f32.log2(kf)
+        let p = h2_tband_pos(kf)
+        let i = std.num.min(H2_TBANDS - 2, p.to_u64())
+        tb_idx[k] = i.to_u8(); tb_frac[k] = p - i.to_f32()
+        if is_v4 {
+            let p4 = h4_tband_pos(kf)
+            let i4 = std.num.min(H4_TBANDS - 2, p4.to_u64())
+            tb4_idx[k] = i4.to_u8(); tb4_frac[k] = p4 - i4.to_f32()
+        }
+    }
+    let cot: Vec<f32> = Vec.filled(H2_HILBERT / 2, 0.0)
+    for j in 1..(H2_HILBERT / 2) {
+        cot[j] = 1.0 / std.f32.tan(std.f32.PI * j.to_f32() / H2_HILBERT.to_f32())
+    }
+    let v = HornV2 {
+        spec, prof, rate: stream.rate, table: move table, mute, cavity, ir, ctrl, ctrl_to: ctrl, mm_cur: ctrl.mute_mix,
+        src_lay: Vec.filled(H2_MAX_LAYERS * H2_MAX_H, -120.0),
+        traj_lay: Vec.filled(if is_v4 { 0 } else { H2_MAX_LAYERS * H2_FRAMES * H2_TBANDS }, 0.0),
+        traj4_lay: Vec.filled(if is_v4 { H2_MAX_LAYERS * H4_FRAMES * H4_TBANDS } else { 0 }, 0.0),
+        beta_lay: Vec.filled(if is_v4 { H2_MAX_LAYERS * 2 * H4_BETA_N } else { 0 }, 0.0),
+        noise_lay: Vec.filled(H2_MAX_LAYERS * 3 * H2_NBANDS, -120.0),
+        prev_db: Vec.filled(H2_MAX_H, -140.0),
+        base_db: Vec.filled(H2_MAX_H, -140.0),
+        cur_db: Vec.filled(H2_MAX_H, -140.0),
+        weight: Vec.filled(H2_MAX_H, 0.0),
+        tb_idx, tb_frac, tb4_idx, tb4_frac, log2_k,
+        bw_c: Vec.filled(H2_GROUPS, one), bw_s: Vec.filled(H2_GROUPS, z),
+        bw_dc: Vec.filled(H2_GROUPS, z), bw_ds: Vec.filled(H2_GROUPS, z),
+        cos_to: Vec.filled(H2_MAX_H, 1.0), sin_to: Vec.filled(H2_MAX_H, 0.0),
+        cos_from: Vec.filled(H2_MAX_H, 1.0), sin_from: Vec.filled(H2_MAX_H, 0.0),
+        drift_in: Vec.filled(H2_MAX_H, 0.0), drift_db: Vec.filled(H2_MAX_H, 0.0),
+        cot,
+        ar: Vec.filled(H2_GROUPS, z), ai: Vec.filled(H2_GROUPS, z),
+        dr: Vec.filled(H2_GROUPS, z), di: Vec.filled(H2_GROUPS, z),
+        ns1: Vec.filled(H2_NGROUPS * 2, z), ns2: Vec.filled(H2_NGROUPS * 2, z),
+        nc1: Vec.filled(H2_NGROUPS, z), nc2: Vec.filled(H2_NGROUPS, z), nc3: Vec.filled(H2_NGROUPS, z),
+        n_air: Vec.filled(H2_NGROUPS, z),
+        out: Vec.filled(H2_STEP, 0.0),
+    }
+    h2_coeffs(mut v)
+    h2_reset(mut v, stream.seed)
+    v
+}
+
+/// Starts or slurs into a note at `(hz, vel)`.
+@inline
+@budget(max_heap_allocs: 0)
+pub fn h2_note_on(mut v: HornV2, hz: f32, vel: f32) { h2_note_on_bent(mut v, hz, hz, vel) }
+
+/// Resets all dynamic state deterministically to `seed` (zero allocations).
+priv fn h2_reset(mut v: HornV2, seed: u64) {
+    v.seed = if seed == 0 { 1 } else { seed }
+    v.held = false; v.sounding = false; v.is_slur = false; v.n = 0
+    v.nom_hz = 220.0; v.hz_to = 220.0; v.hz_from = 220.0; v.vel = 0.0; v.press = 0.0; v.press_to = 0.0
+    v.age = 0.0; v.note_age = 0.0; v.traj_age = 0.0; v.atk_scale = 1.0; v.rel_age = 0.0; v.rel_mul = 1.0; v.rel_db = 0.0
+    v.slur = 1.0; v.slur_rate = 1.0; v.slur_dip_db = 2.0; v.slur_air_db = 4.0; v.slur_break = 0.0; v.slur_wide = 0.0
+    v.vib_slur_duck = 1.0; v.retongue_t = 1.0; v.retongue_dur = 0.011; v.retongue_from = 1.0
+    v.stac_amt = 0.0; v.accent = 0.0; v.bloom = 0.0; v.tone_gate = 0.0; v.h_live = 0; v.last_f = 0.0
+    v.burst = 0.0; v.scoop = 0.0; v.scoop_slow = 0.0
+    v.home = 0.0; v.effort = 0.0; v.lean = 0.0; v.lean_to = 0.0; v.rest = 0.0; v.aim = 0.0
+    v.note_tilt = 0.0; v.note_air = 0.0; v.note_atk_jit = 1.0; v.note_chiff = 1.0; v.note_rise_ms = 30.0
+    v.note_scoop = 0.0; v.note_rel_sag = -4.0; v.note_lock = 0.0; v.note_has_beta = false
+    v.note_drift_db = v.prof.slow_drift_db; v.note_shim_db = v.prof.shimmer_db
+    v.note_waver_c = v.prof.waver_cents; v.note_swell_db = 1.15
+    v.note_ps_cr = [1.0; 8]; v.note_ps_ci = [0.0; 8]
+    v.note_tb = [0.0; 16]; v.note_atk_tb = [0.0; 16]; v.note_nb = [0.0; 32]
+    v.note_ps1 = v.prof.psync1; v.note_ps2 = v.prof.psync2
+    v.touch_bright = 0.0; v.touch_growl = 0.0; v.touch_vib = 1.0
+    v.place_explicit = false; v.ext_bend = 0.0; v.last_tune_hz = 220.0
+    v.turn = 0; v.at = H2_STEP; v.beat = 0.0; v.miss = [0.0; 2]
+    v.zr = 1.0; v.zi = 0.0; v.gr = 1.0; v.gi = 0.0
+    v.vib_ph = 0.0; v.flutter_ph = 0.0; v.wander_in = 0.0; v.swell_in = 0.0; v.quiver = 0.0
+    let _ = rng_bipolar(mut v.seed); v.wander = 0.0
+    v.swell = 0.5 * rng_bipolar(mut v.seed)
+    v.vib_mod = 0.0
+    v.vib_rate_ou = 0.0; v.vib_amp_ou = 0.0; v.vib_jit_ou = 0.0
+    v.vib_cyc_r = 1.0; v.vib_cyc_d = 1.0
+    v.ctrl = v.ctrl_to
+    v.mm_cur = v.ctrl.mute_mix
+    v.cup_wet_cur = h2_smooth(v.ctrl.mute_cup / 0.05)
+    v.was_wet = false; v.was_cup = false
+    v.cavity.reset()
+    v.ir.reset()
+    h4_life_reset(mut v.life, mut v.seed)
+    v.vib_depth = 0.88 + 0.24 * rng_u01(mut v.seed)
+    v.growl_hz = 112.0 + 34.0 * rng_u01(mut v.seed)
+    v.flutter_hz = 27.0 + 14.0 * rng_u01(mut v.seed)
+    v.flutter_deep = 1.0; v.flutter_pace = 1.0
+    for k in 0..H2_MAX_H {
+        v.drift_in[k] = 0.0; v.drift_db[k] = rng_bipolar(mut v.seed)
+        v.prev_db[k] = -140.0; v.base_db[k] = -140.0; v.cur_db[k] = -140.0
+        v.cos_to[k] = 1.0; v.sin_to[k] = 0.0; v.cos_from[k] = 1.0; v.sin_from[k] = 0.0
+    }
+    for tb in 0..H2_TBANDS { v.shim_in[tb] = 0.0; v.shim_db[tb] = 0.0 }
+    let z = std.simd.f32x4.splat(0.0); let one = std.simd.f32x4.splat(1.0)
+    for g in 0..H2_GROUPS { v.ar[g] = z; v.ai[g] = z; v.dr[g] = z; v.di[g] = z; v.bw_c[g] = one; v.bw_s[g] = z; v.bw_dc[g] = z; v.bw_ds[g] = z }
+    for j in 0..(H2_NGROUPS * 2) { v.ns1[j] = z; v.ns2[j] = z }
+    for j in 0..H2_NGROUPS { v.n_air[j] = z }
+    v.ck_r = z; v.ck_i = z; v.ck_env = 0.0
+    for m in 0..H2_STEP { v.out[m] = 0.0 }
+}
+
+/// Updates recipe parameters live without allocating, recomputing static SVFs, or resetting phase.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn h2_set_spec(mut v: HornV2, spec: HarmonicSpec) {
+    let rel_changed = (spec.release_ms - v.spec.release_ms).abs() > 1.0e-4
+    v.spec = spec
+    if rel_changed {
+        let rel_s = clamp_f32(spec.release_ms, 8.0, 1500.0) * 0.001
+        v.rel_rate_db = 20.0 / rel_s
+    }
+}
+
+/// Updates the 15 live physical controls without allocating or resetting phase.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn h2_set_ctrl(mut v: HornV2, ctrl: HornControl) {
+    v.ctrl_to = ctrl
+    if !v.sounding {
+        v.ctrl = ctrl
+        v.mm_cur = ctrl.mute_mix
+        v.cup_wet_cur = h2_smooth(ctrl.mute_cup / 0.05)
+    }
+}
+
+@inline
+@budget(max_heap_allocs: 0)
+priv fn h2_layer_mix(v: HornV2, press: f32) -> (u64, u64, f32) {
+    if v.nl <= 1 { return (0, 0, 0.0) }
+    let lo: u64 = 0
+    while lo + 2 < v.nl && v.lay_vel[lo + 1] < press { lo += 1 }
+    let v0 = v.lay_vel[lo]; let v1 = v.lay_vel[lo + 1]
+    let d = std.num.max(1.0e-4, v1 - v0)
+    (lo, lo + 1, clamp_f32((press - v0) / d, 0.0, 1.0))
+}
+
+/// Caches per-layer source harmonic, trajectory, release, and residual envelopes for pitch `hz`,
+/// then computes minimum-phase + dispersion + body/mute partial phases.
+@budget(max_heap_allocs: 0)
+priv fn h2_voice(mut v: HornV2, hz: f32, vel: f32) {
+    let midi = 69.0 + 12.0 * std.f32.log2(hz / 440.0)
+    let ceil = v.rate.ceiling().to_f32()
+    let top = std.num.min(H2_MAX_H, (ceil / hz).to_u64() + 1)
+    v.n = std.num.max(4u64, (top + 3) / 4 * 4)
+    let nl = std.num.min(H2_MAX_LAYERS, v.table.layers())
+    v.nl = nl
+    let l2_f0 = std.f32.log2(std.num.max(20.0, hz) / 60.0)
+    let is_v4 = v.table.is_v4
+    let is_ded = v.table.is_dedicated_mute
+    let tn = H2_FRAMES * H2_TBANDS
+    let tn4 = H4_FRAMES * H4_TBANDS
+    let bn = 2 * H4_BETA_N
+    let nn = 3 * H2_NBANDS
+    let ps1_lay: [f32; 4] = [0.0; 4]; let ps2_lay: [f32; 4] = [0.0; 4]
+    let rise_lay: [f32; 4] = [30.0; 4]; let scoop_lay: [f32; 4] = [0.0; 4]; let sag_lay: [f32; 4] = [-4.0; 4]
+    let lo_lay: [u64; 4] = [0; 4]; let hi_lay: [u64; 4] = [0; 4]; let u_lay: [f32; 4] = [0.0; 4]
+    for li in 0..nl {
+        let lv = v.table.layer_vel[li]
+        v.lay_vel[li] = lv
+        let (lo, hi, u) = h5_bracket_break(v.table, li, midi, v.prof.break_midi)
+        lo_lay[li] = lo; hi_lay[li] = hi; u_lay[li] = u
+        let r_lo = clamp_f32(fast_exp2((midi - v.table.midi[lo]) / 12.0), 0.5, 2.0)
+        let r_hi = if hi == lo { r_lo } else { clamp_f32(fast_exp2((midi - v.table.midi[hi]) / 12.0), 0.5, 2.0) }
+        let d_lo = clamp_f32(3.01 * (midi - v.table.midi[lo]) / 12.0, -3.0, 3.0)
+        let d_hi = if hi == lo { d_lo } else { clamp_f32(3.01 * (midi - v.table.midi[hi]) / 12.0, -3.0, 3.0) }
+        let sum_o: f32 = 1.0e-9
+        for k in 0..H2_MAX_H {
+            let kf = (k + 1).to_f32()
+            let s0 = h5_row_src_fp(v.table, lo, kf, r_lo, d_lo)
+            let s1 = if hi == lo { s0 } else { h5_row_src_fp(v.table, hi, kf, r_hi, d_hi) }
+            let sd = s0 + u * (s1 - s0)
+            v.src_lay[li * H2_MAX_H + k] = sd
+            let fk = kf * hz
+            if k < v.n && fk < ceil {
+                let l2 = l2_f0 + v.log2_k[k]
+                let bd = v.table.body_at_pos(l2 * v.table.body_scale)
+                let warm = if !v.prof.is_reed && !is_ded && fk < 460.0 { 2.0 * (1.0 - clamp_f32((fk - 180.0) / 280.0, 0.0, 1.0)) } else { 0.0 }
+                sum_o += fast_exp2(2.0 * clamp_f32(sd + bd + warm, -120.0, 24.0) * H2_L2_DB)
+            }
+        }
+        v.lay_norm[li] = clamp_f32(-10.0 * std.f32.log10(sum_o), -24.0, 24.0)
+        if is_v4 {
+            for j in 0..tn4 {
+                let a = v.table.traj4_db[lo * tn4 + j]; let b = v.table.traj4_db[hi * tn4 + j]
+                v.traj4_lay[li * tn4 + j] = a + u * (b - a)
+            }
+            for slot in 0..2u64 {
+                for tb in 0..H4_BETA_N {
+                    let a = h5_row_beta_fp(v.table, lo, slot, tb, r_lo)
+                    let b = if hi == lo { a } else { h5_row_beta_fp(v.table, hi, slot, tb, r_hi) }
+                    v.beta_lay[li * bn + slot * H4_BETA_N + tb] = a + u * (b - a)
+                }
+            }
+        } else {
+            for j in 0..tn {
+                let a = v.table.traj_db[lo * tn + j]; let b = v.table.traj_db[hi * tn + j]
+                v.traj_lay[li * tn + j] = a + u * (b - a)
+            }
+        }
+        for j in 0..nn {
+            let a = v.table.noise_db[lo * nn + j]; let b = v.table.noise_db[hi * nn + j]
+            v.noise_lay[li * nn + j] = a + u * (b - a)
+        }
+        rise_lay[li] = v.table.rise_ms[lo] + u * (v.table.rise_ms[hi] - v.table.rise_ms[lo])
+        if !v.table.scoop_cents.is_empty() {
+            let sc_raw = v.table.scoop_cents[lo] + u * (v.table.scoop_cents[hi] - v.table.scoop_cents[lo])
+            scoop_lay[li] = if is_v4 { clamp_f32(sc_raw, -60.0, 30.0) } else { clamp_f32(sc_raw, -28.0, 14.0) }
+        }
+        if is_v4 && !v.table.rel_sag_cents.is_empty() {
+            sag_lay[li] = clamp_f32(v.table.rel_sag_cents[lo] + u * (v.table.rel_sag_cents[hi] - v.table.rel_sag_cents[lo]), -20.0, 8.0)
+        } else {
+            sag_lay[li] = if v.prof.is_reed { -5.0 } else { -3.5 }
+        }
+        ps1_lay[li] = v.table.psync1[lo] + u * (v.table.psync1[hi] - v.table.psync1[lo])
+        ps2_lay[li] = v.table.psync2[lo] + u * (v.table.psync2[hi] - v.table.psync2[lo])
+    }
+    h2_recalc_mute_norm(mut v, hz)
+    let (l0, l1, lm) = h2_layer_mix(v, vel)
+    if nl > 0 {
+        v.note_rise_ms = clamp_f32(rise_lay[l0] + lm * (rise_lay[l1] - rise_lay[l0]), 4.0, 250.0)
+        v.note_scoop = scoop_lay[l0] + lm * (scoop_lay[l1] - scoop_lay[l0])
+        v.note_rel_sag = sag_lay[l0] + lm * (sag_lay[l1] - sag_lay[l0])
+        h5_blend_note_meta(mut v, lo_lay[l0], hi_lay[l0], u_lay[l0], lo_lay[l1], hi_lay[l1], u_lay[l1], lm, 10.5)
+    }
+    if nl > 0 {
+        for li in 0..nl {
+            if is_v4 {
+                v.lay_ps1[li] = clamp_f32(0.25 * v.prof.psync1 + 0.75 * ps1_lay[li], 0.06, 0.62)
+                v.lay_ps2[li] = clamp_f32(0.25 * v.prof.psync2 + 0.75 * ps2_lay[li], 0.02, 0.36)
+            } else {
+                v.lay_ps1[li] = clamp_f32(0.35 * v.prof.psync1 + 0.65 * ps1_lay[li], 0.06, 0.85)
+                v.lay_ps2[li] = clamp_f32(0.35 * v.prof.psync2 + 0.65 * ps2_lay[li], 0.02, 0.55)
+            }
+        }
+        v.note_ps1 = v.lay_ps1[l0] + lm * (v.lay_ps1[l1] - v.lay_ps1[l0])
+        v.note_ps2 = v.lay_ps2[l0] + lm * (v.lay_ps2[l1] - v.lay_ps2[l0])
+    } else {
+        v.note_ps1 = v.prof.psync1; v.note_ps2 = v.prof.psync2
+        for li in 0..4 { v.lay_ps1[li] = v.prof.psync1; v.lay_ps2[li] = v.prof.psync2 }
+    }
+    for k in 0..H2_MAX_H { v.weight[k] = h2_weight((k + 1).to_f32() * hz) }
+
+    // v4 measured pitch-synchronous relative phases (k = 1..24) or minimum-phase Hilbert + dispersion fallback.
+    let n = std.num.min(v.n, H2_MAX_H)
+    let smear = std.f32.PI * v.prof.smear
+    let prand = v.prof.phase_rand * clamp_f32(v.spec.drift, 0.0, 1.5)
+    let nep: f32 = 0.115129255 * 2.0 / H2_HILBERT.to_f32()
+    let hp0 = is_v4 && nl > 0 && v.table.has_phase[lo_lay[l0]] && v.table.has_phase[hi_lay[l0]]
+    let hp1 = is_v4 && nl > 0 && v.table.has_phase[lo_lay[l1]] && v.table.has_phase[hi_lay[l1]]
+    let use_mph = if lm <= 0.001 { hp0 } else if lm >= 0.999 { hp1 } else { hp0 && hp1 }
+    for k in 0..n {
+        let s0 = v.src_lay[l0 * H2_MAX_H + k]; let s1 = v.src_lay[l1 * H2_MAX_H + k]
+        v.cos_to[k] = std.num.max(-64.0, s0 + lm * (s1 - s0))
+    }
+    for k in 1..=n {
+        if use_mph && k <= H4_PH_N {
+            let (base_ph, coh) = h5_blend_rel_phase(v.table, k - 1, lo_lay[l0], hi_lay[l0], u_lay[l0], lo_lay[l1], hi_lay[l1], u_lay[l1], lm)
+            let disp = if k >= 2 { (1.0 - coh) * 1.1 * prand * rng_bipolar(mut v.seed) } else { 0.0 }
+            v.sin_to[k - 1] = base_ph + disp
+            continue
+        }
+        let s: f32 = 0.0
+        let j: u64 = 1
+        while j < H2_HILBERT / 2 {
+            let up = std.num.min(n, k + j) - 1
+            let dn = std.num.min(n, std.num.max(1u64, if k >= j { k - j } else { j - k })) - 1
+            s += (v.cos_to[dn] - v.cos_to[up]) * v.cot[j]
+            j += 2
+        }
+        let i = (k - 1).to_f32()
+        let fk = k.to_f32() * hz
+        let jitter_ph = if k >= 3 { prand * clamp_f32((i - 1.0) / 8.0, 0.0, 1.0) * rng_bipolar(mut v.seed) } else { 0.0 }
+        // Quadratic (Schroeder 1970) dispersion prevents 20+ partials aligning into a Dirac impulse train.
+        let cav_ph = if v.prof.is_muted && k >= 3 {
+            let jj = i - 1.0
+            0.145 * jj * jj + 0.90 * std.f32.sin(jj * 1.618034)
+        } else if k >= 4 {
+            let jj = i - 2.0
+            0.068 * jj * jj + 0.42 * std.f32.sin(jj * 1.618034)
+        } else { 0.0 }
+        v.sin_to[k - 1] = -s * nep - smear * i * i / (i + 9.0) + cav_ph + v.table.body_phase_hz(fk) + jitter_ph
+    }
+    for k in 0..n {
+        let ph = v.sin_to[k]
+        v.cos_to[k] = std.f32.cos(ph)
+        v.sin_to[k] = std.f32.sin(ph)
+    }
+}
+
+/// Triggers the subtle parametric 4-mode key-click (sax) or valve-click (brass).
+@budget(max_heap_allocs: 0)
+priv fn h2_trigger_click(mut v: HornV2, strength: f32) {
+    if strength <= 0.001 || v.spec.tongue <= 0.0 { return }
+    let s = strength * (0.7 + 0.6 * rng_u01(mut v.seed))
+    let ar: [f32; 4] = [0.0; 4]
+    let ai: [f32; 4] = [0.0; 4]
+    for m in 0..4 {
+        let a = v.prof.click.amp[m] * s * (0.75 + 0.5 * rng_u01(mut v.seed))
+        // Start modal click in sine phase (ar = 0) to avoid a t = 0 step impulse and 30..200 Hz blip.
+        ar[m] = 0.0
+        let _ = rng_bipolar(mut v.seed)
+        ai[m] = a * (if (m & 1) == 0 { 1.0 } else { -1.0 })
+    }
+    v.ck_r = v.ck_r + std.simd.f32x4.from_array(ar)
+    v.ck_i = v.ck_i + std.simd.f32x4.from_array(ai)
+    v.ck_env = std.num.max(v.ck_env, s)
+}
+

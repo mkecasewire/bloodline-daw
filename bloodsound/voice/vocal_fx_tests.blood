@@ -1,0 +1,52 @@
+/// Regression tests for `mod_voice` zero-hop pitch tracks and mismatched sample rates.
+namespace bloodsound
+
+test "voice.vocal_fx: mod_voice zero-hop Tune, Shift, and Harmony match fresh tracking and reject rate mismatch" {
+    let key = Key.minor(9u8)
+    let recipes: [VoiceMod; 3] = [
+        .Tune(TuneSpec { strength: 0.8, retune_ms: 20.0 }),
+        .Shift(ShiftSpec { semitones: 3.0, formant_semitones: 0.0 }),
+        .Harmony(HarmonySpec { degrees_up: 2i32, gain_db: -6.0 }),
+    ]
+    for r in [SampleRate.cd(), SampleRate.studio()] {
+        let ru = r.hz_u32()
+        let other_ru = if ru == 48000u32 { 44100u32 } else { 48000u32 }
+        let sig = vf_synth_vowel(r, 220.0 * std.f64.exp2(-35.0 / 1200.0), 0.25, 0.0)
+        let buf = buf_from_mono(ru, sig.view_of())
+
+        for ri in 0..recipes.len() {
+            let rec = recipes[ri]
+            let zh = PitchTrack {
+                sample_rate: ru, hop: 0u32,
+                f0_hz: [180.0, 200.0], conf: [0.9, 0.9], level_db: [-18.0, -18.0],
+            }
+            let fresh = mod_voice(ModInput { audio: buf.clone(), track: PitchTrack.empty(ru, 240u32), notes: [], key }, rec) catch {
+                _ => { assert false; return }
+            }
+            let got = mod_voice(ModInput { audio: buf.clone(), track: zh, notes: [], key }, rec) catch {
+                _ => { assert false; return }
+            }
+            assert got.sample_rate == ru && got.samples == fresh.samples
+            assert got.samples != buf.samples
+            for i in 0..got.samples.len() { assert std.f32.is_finite(got.samples[i]) }
+
+            // Nonempty zero-hop and nonzero-hop tracks at a mismatched rate must fail with BadRate.
+            for hop in [0u32, 240u32] {
+                for bad_sr in [other_ru, 0u32] {
+                    let mis = PitchTrack {
+                        sample_rate: bad_sr, hop,
+                        f0_hz: [180.0], conf: [0.9], level_db: [-18.0],
+                    }
+                    let rejected = try {
+                        let _ = mod_voice(ModInput { audio: buf.clone(), track: mis, notes: [], key }, rec)?
+                        false
+                    } catch {
+                        VoiceError.BadRate => true
+                        e => fail e
+                    }
+                    assert rejected
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,273 @@
+/// 2x oversampled asymmetric tape/tube saturator (`TapeSaturator`, `@budget(max_heap_allocs: 0)`):
+/// steep 2-branch polyphase allpass halfband upsampler & decimator around an even+odd harmonic
+/// soft-clipper with built-in 10 Hz DC blocker and automatic loudness compensation. The dry/wet blend
+/// happens inside the 2x domain, so dry and saturated paths share one halfband phase response and
+/// a partial `wet` never comb-filters.
+namespace bloodsound
+
+/// Single first-order allpass stage `H(z) = (a + z^-2) / (1 + a*z^-2)` inside a polyphase branch
+/// (runs at 1x rate so `z^-1` in branch corresponds to `z^-2` at 2x rate).
+@derive(Copy)
+priv struct AllpassStage {
+    a: f32
+    x1: f32 = 0.0
+    y1: f32 = 0.0
+}
+
+@budget(max_heap_allocs: 0)
+pub fn AllpassStage.step(mut st: AllpassStage, x: f32) -> f32 {
+    let y = st.a * (x - st.y1) + st.x1
+    st.x1 = x
+    st.y1 = denorm_guard(y)
+    y
+}
+
+/// 8th-order Neville/HIIR 2-branch polyphase halfband filter (> 72 dB stopband rejection).
+@derive(Copy)
+pub struct HalfbandPoly {
+    b0_s0: AllpassStage = AllpassStage { a: 0.07986643 }
+    b0_s1: AllpassStage = AllpassStage { a: 0.54535365 }
+    b1_s0: AllpassStage = AllpassStage { a: 0.28382934 }
+    b1_s1: AllpassStage = AllpassStage { a: 0.83441189 }
+    b1_dly: f32 = 0.0
+}
+
+pub fn HalfbandPoly.new() -> HalfbandPoly {
+    HalfbandPoly {}
+}
+
+/// Clears all allpass branch delay states.
+@budget(max_heap_allocs: 0)
+pub fn HalfbandPoly.reset(mut hb: HalfbandPoly) {
+    hb.b0_s0.x1 = 0.0; hb.b0_s0.y1 = 0.0
+    hb.b0_s1.x1 = 0.0; hb.b0_s1.y1 = 0.0
+    hb.b1_s0.x1 = 0.0; hb.b1_s0.y1 = 0.0
+    hb.b1_s1.x1 = 0.0; hb.b1_s1.y1 = 0.0
+    hb.b1_dly = 0.0
+}
+
+/// Upsamples one 48 kHz sample `x` into two 96 kHz samples `(y0, y1)`.
+@budget(max_heap_allocs: 0)
+pub fn HalfbandPoly.upsample(mut hb: HalfbandPoly, x: f32) -> (f32, f32) {
+    let y0 = hb.b0_s1.step(hb.b0_s0.step(x))
+    let y1 = hb.b1_s1.step(hb.b1_s0.step(x))
+    (y0, y1)
+}
+
+/// Decimates two 96 kHz samples `(x0, x1)` back to one alias-filtered 48 kHz sample.
+@budget(max_heap_allocs: 0)
+pub fn HalfbandPoly.downsample(mut hb: HalfbandPoly, x0: f32, x1: f32) -> f32 {
+    let a = hb.b0_s1.step(hb.b0_s0.step(x0))
+    let b = hb.b1_s1.step(hb.b1_s0.step(hb.b1_dly))
+    hb.b1_dly = x1
+    0.5 * (a + b)
+}
+
+/// Stereo 2x oversampled asymmetric tape/tube saturator with DC blocker.
+pub struct TapeSaturator {
+    up_l: HalfbandPoly = HalfbandPoly {}
+    up_r: HalfbandPoly = HalfbandPoly {}
+    dn_l: HalfbandPoly = HalfbandPoly {}
+    dn_r: HalfbandPoly = HalfbandPoly {}
+    dc_x_l: f32 = 0.0
+    dc_y_l: f32 = 0.0
+    dc_x_r: f32 = 0.0
+    dc_y_r: f32 = 0.0
+}
+
+pub fn TapeSaturator.new() -> TapeSaturator {
+    TapeSaturator {}
+}
+
+/// Clears oversampling halfband filters and DC-blocker state.
+@budget(max_heap_allocs: 0)
+pub fn TapeSaturator.reset(mut sat: TapeSaturator) {
+    sat.up_l.reset(); sat.up_r.reset()
+    sat.dn_l.reset(); sat.dn_r.reset()
+    sat.dc_x_l = 0.0; sat.dc_y_l = 0.0
+    sat.dc_x_r = 0.0; sat.dc_y_r = 0.0
+}
+
+/// Four 96 kHz samples through the asymmetric tube curve at once (one `tanh7_x4`, not four `tanh7`).
+/// Asymmetric even-harmonic bias (`asym * x^2 / (1 + x^2)`) adds warm 2nd harmonic without DC runaway.
+@budget(max_heap_allocs: 0)
+priv fn tube_shape_x4(x: simd<f32, 4>, drive: f32, asym: f32, comp: f32) -> simd<f32, 4> {
+    let xd = x * std.simd.f32x4.splat(drive)
+    let x2 = xd * xd
+    let even = std.simd.f32x4.splat(asym) * (x2 / (x2 + std.simd.f32x4.splat(1.0)))
+    tanh7_x4(xd + even) * std.simd.f32x4.splat(comp)
+}
+
+/// Phase (cycles) of the linear oversampling chain shared by [[TapeSaturator]] and `CinemaDrum` at
+/// `hz`: halfband up + down (`0.5 * (A0(z)^2 + z^-1 A1(z)^2)` at 1x rate) then the 10 Hz DC blocker.
+/// Lets a phase-locked voice pre-compensate the chain it plays through against one that does not.
+@budget(max_heap_allocs: 0)
+priv fn oversample_chain_phase(hz: f32) -> f64 {
+    let w = std.f64.TAU * clamp_f64(hz.to_f64(), 0.0, 20000.0) / SR_F64
+    let zr = std.f64.cos(w)
+    let zi = -std.f64.sin(w)
+    let hb = HalfbandPoly {}
+    let (a0r, a0i) = cmul_f64(allpass_resp(hb.b0_s0.a, zr, zi), allpass_resp(hb.b0_s1.a, zr, zi))
+    let (a1r, a1i) = cmul_f64(allpass_resp(hb.b1_s0.a, zr, zi), allpass_resp(hb.b1_s1.a, zr, zi))
+    let (p0r, p0i) = cmul_f64((a0r, a0i), (a0r, a0i))
+    let (p1r, p1i) = cmul_f64(cmul_f64((a1r, a1i), (a1r, a1i)), (zr, zi))
+    // DC blocker `(1 - z^-1) / (1 - R z^-1)`.
+    let (dn_r, dn_i) = cdiv_f64((1.0 - zr, -zi), (1.0 - 0.99869 * zr, -0.99869 * zi))
+    let (hr, hi) = cmul_f64((p0r + p1r, p0i + p1i), (dn_r, dn_i))
+    std.f64.atan2(hi, hr) / std.f64.TAU
+}
+
+/// `H(z) = (a + z^-1) / (1 + a z^-1)` given `z^-1 = (zr, zi)`.
+@budget(max_heap_allocs: 0)
+priv fn allpass_resp(a: f32, zr: f64, zi: f64) -> (f64, f64) {
+    let af = a.to_f64()
+    cdiv_f64((af + zr, zi), (1.0 + af * zr, af * zi))
+}
+
+@budget(max_heap_allocs: 0)
+priv fn cmul_f64(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+    let (ar, ai) = a
+    let (br, bi) = b
+    (ar * br - ai * bi, ar * bi + ai * br)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn cdiv_f64(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+    let (ar, ai) = a
+    let (br, bi) = b
+    let d = br * br + bi * bi
+    if d < 1.0e-300 { return (0.0, 0.0) }
+    ((ar * br + ai * bi) / d, (ai * br - ar * bi) / d)
+}
+
+/// Processes one stereo sample through 2x oversampled asymmetric saturation (`grit in [0..1]`, `warm in [0..1]`).
+/// With both macros at zero the curve is skipped but the halfband pair and DC blocker keep running, so
+/// a stage that leaves and re-enters bypass never dumps a stale `dc_x` step or a 4-sample phase jump.
+@budget(max_heap_allocs: 0)
+pub fn TapeSaturator.step(mut sat: TapeSaturator, l: f32, r: f32, grit: f32, warm: f32) -> (f32, f32) {
+    let g = clamp_f32(grit, 0.0, 1.0)
+    let w = clamp_f32(warm, 0.0, 1.0)
+    let bypass = g < 0.005 && w < 0.005
+
+    let (l0, l1) = sat.up_l.upsample(l)
+    let (r0, r1) = sat.up_r.upsample(r)
+
+    // Blend dry + shaped at 96 kHz so both paths see the identical halfband phase (no comb filtering).
+    let ml0: f32 = l0
+    let ml1: f32 = l1
+    let mr0: f32 = r0
+    let mr1: f32 = r1
+    if !bypass {
+        let drive = 1.0 + g * 3.4 + w * 0.85
+        let asym = 0.06 * w + 0.14 * g
+        let comp = 1.0 / std.f32.sqrt(1.0 + 0.62 * (drive - 1.0))
+        let wet = clamp_f32(0.35 * w + 0.85 * g, 0.0, 1.0)
+        let x4 = std.simd.f32x4.from_array([l0, l1, r0, r1])
+        let m4 = std.simd.f32x4.to_array(x4 * std.simd.f32x4.splat(1.0 - wet) + tube_shape_x4(x4, drive, asym, comp) * std.simd.f32x4.splat(wet))
+        ml0 = m4[0]
+        ml1 = m4[1]
+        mr0 = m4[2]
+        mr1 = m4[3]
+    }
+
+    let raw_l = sat.dn_l.downsample(ml0, ml1)
+    let raw_r = sat.dn_r.downsample(mr0, mr1)
+
+    // 10 Hz 1-pole DC blocker (`R = 1 - 2*pi*10/48000 = 0.99869`): removes even-harmonic DC while
+    // costing D1 (36.7 Hz) only 0.16 dB, where a 24 Hz blocker would cost 1.5 dB of chest weight.
+    let out_l = raw_l - sat.dc_x_l + 0.99869 * sat.dc_y_l
+    sat.dc_x_l = raw_l
+    sat.dc_y_l = denorm_guard(out_l)
+
+    let out_r = raw_r - sat.dc_x_r + 0.99869 * sat.dc_y_r
+    sat.dc_x_r = raw_r
+    sat.dc_y_r = denorm_guard(out_r)
+    (out_l, out_r)
+}
+
+test "dsp.saturate: 2x oversampled asymmetric tape saturator adds harmonics cleanly with zero DC offset" {
+    let sat = TapeSaturator.new()
+    let mean_l: f32 = 0.0
+    let pk_l: f32 = 0.0
+    // 120 Hz has an exact 400-sample period at 48 kHz (7200 samples = 18 exact cycles).
+    for i in 0..9600 {
+        let x = fast_sin01(i.to_f32() * 120.0 / SR_F32) * 0.7
+        let (yl, _) = sat.step(x, x, 0.65, 0.75)
+        if i > 2400 {
+            mean_l = mean_l + yl
+            if yl.abs() > pk_l { pk_l = yl.abs() }
+        }
+    }
+    assert (mean_l / 7200.0).abs() < 0.01
+    assert pk_l > 0.45 && pk_l < 1.05
+}
+
+test "dsp.saturate: partial wet blend is phase-coherent (no comb notch) and keeps D1 sub weight" {
+    // A quiet 6 kHz tone barely saturates; blending dry with a phase-shifted wet path would notch it by
+    // several dB. The in-domain blend keeps it near unity.
+    let sat = TapeSaturator.new()
+    let in_e: f32 = 0.0
+    let out_e: f32 = 0.0
+    for i in 0..9600 {
+        let x = fast_sin01(i.to_f32() * 6000.0 / SR_F32) * 0.05
+        let (yl, _) = sat.step(x, x, 0.0, 0.6)
+        if i > 2400 {
+            in_e = in_e + x * x
+            out_e = out_e + yl * yl
+        }
+    }
+    let ratio = out_e / in_e
+    assert ratio > 0.70 && ratio < 1.15
+
+    let sub_sat = TapeSaturator.new()
+    let sub_in: f32 = 0.0
+    let sub_out: f32 = 0.0
+    for i in 0..48000 {
+        let x = fast_sin01(i.to_f32() * 36.71 / SR_F32) * 0.05
+        let (yl, _) = sub_sat.step(x, x, 0.0, 0.5)
+        if i > 9600 {
+            sub_in = sub_in + x * x
+            sub_out = sub_out + yl * yl
+        }
+    }
+    assert sub_out / sub_in > 0.76
+}
+
+test "dsp.saturate: leaving and re-entering bypass never steps (linear chain keeps running) and chain phase is exact" {
+    // A DC-offset 55 Hz tone through a barely-driven stage, bypassed for 20 ms, then driven again. The
+    // old early return passed the 0.3 offset the DC blocker had removed (a thump on entry) and froze
+    // `dc_x` and the halfband state (a second step and a phase jump on exit).
+    let sat = TapeSaturator.new()
+    let max_jump: f32 = 0.0
+    let prev: f32 = 0.0
+    for i in 0..14400 {
+        let x = 0.3 + 0.3 * fast_sin01(i.to_f32() * 55.0 / SR_F32)
+        let on = i < 4800 || i >= 5760
+        let (yl, _) = sat.step(x, x, if on { 0.01 } else { 0.0 }, 0.0)
+        if i > 2400 {
+            let d = (yl - prev).abs()
+            if d > max_jump { max_jump = d }
+        }
+        prev = yl
+    }
+    // The tone itself moves at most 0.3 * 2 * pi * 55 / 48000 ~ 0.0022 per sample.
+    assert max_jump < 0.006
+
+    // The analytic chain phase matches a measured 49 Hz sine through a bypassed saturator.
+    let lin = TapeSaturator.new()
+    let re: f64 = 0.0
+    let im: f64 = 0.0
+    for i in 0..96000 {
+        let x = fast_sin01(i.to_f32() * 49.0 / SR_F32) * 0.25
+        let (y, _) = lin.step(x, x, 0.0, 0.0)
+        if i >= 48000 {
+            let ph = std.f64.TAU * 49.0 * i.to_f64() / SR_F64
+            re = re + y.to_f64() * std.f64.sin(ph)
+            im = im + y.to_f64() * std.f64.cos(ph)
+        }
+    }
+    let measured = std.f64.atan2(im, re) / std.f64.TAU
+    let err = measured - oversample_chain_phase(49.0)
+    let err_w = err - std.f64.floor(err + 0.5)
+    assert err_w.abs() < 0.0005
+}

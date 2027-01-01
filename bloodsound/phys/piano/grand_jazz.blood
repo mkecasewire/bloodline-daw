@@ -1,0 +1,59 @@
+/// `JazzGrand` v2: a seven-foot Steinway B studio grand voiced for close, intimate jazz playing.
+/// Uses its own 64-voice `JazzGrandCore` (76 `train`-fitted keys to 20 kHz, 16-band stereo STN
+/// broadband residual, Salamander 16-layer continuous touch law, Weinreich coupled unisons,
+/// longitudinal/phantom partials, duplex shimmer, wired 4-zone `Soundboard2D`, stereo sympathetic
+/// resonance, and un-gated parametric action/release/pedal life), leaving the other 5 pianos on
+/// `PianoCore` / `ElectricCore` 100% bit-identical.
+namespace bloodsound
+
+pub struct JazzGrand {
+    priv core: JazzGrandCore
+}
+
+priv fn ps2_jazz_base() -> [f32; 30] {
+    let t = ps2_base(12.5)
+    t[1] = 0.95   // tilt_db_oct: close-mic Steinway B clarity across 1-20 kHz
+    t[2] = 0.0    // tilt_soft: natural pp warmth from measured Steinway + Salamander touch law
+    t[3] = 0.2    // tilt_hard: crisp natural ff bite (lifted from -0.4 squash)
+    t[4] = 2.4    // air_db: open-lid 2.6-20 kHz shimmer
+    t[5] = -2.2   // body_db: keeps 20-125 Hz balanced and woody, not boomy
+    t[6] = 0.0    // knock_db
+    t[7] = -1.0   // knock_soft: delicate velvet at pp
+    t[8] = 0.5    // knock_hard: crisp strike at ff
+    t[12] = 0.94  // width: natural spaced-mic Steinway B image (lifted from 0.50)
+    t[13] = 0.45  // jitter_db: subtle deterministic per-strike micro-variation
+    t[14] = 0.85  // regulate: even keyboard without flattening character
+    t[15] = 0.0   // soft_db: full natural dynamic range (lifted from +2.5)
+    t[16] = 0.0   // hard_db: full natural dynamic range (lifted from -2.5)
+    t[17] = -12.0 // halo_open_db: stereo sympathetic bloom with pedal down
+    t[18] = -26.0 // halo_shut_db: faint closed-damper sympathy
+    t[19] = 0.0   // action_db
+    t[20] = 0.85  // width_low: grounded yet spacious bass (lifted from 0.55)
+    t[22] = 0.92  // room_s: small wooden jazz club
+    t[23] = 0.80  // room_size
+    t[24] = 0.50  // room_dark: warm wood without muffling 8-18 kHz shimmer
+    t[25] = 0.04  // hammer: lively singing mf touch
+    t[26] = 0.14  // board_mix: parallel 4-zone Soundboard2D radiation
+    t[27] = 4.0   // noise_db: 16-band STN broadband residual (4-pole SVF + LP, zero bleed)
+    t[28] = 0.0   // longit_db: bass longitudinal / phantom partials
+    t[29] = 2.5   // duplex_db: upper-register duplex shimmer
+    t
+}
+
+pub fn JazzGrand.new() -> JazzGrand { JazzGrand { core: ps2_new(JazzBook.steinway(), ps2_jazz_base()) } }
+
+impl KeyedInstrument for JazzGrand {
+    fn create() -> Self { JazzGrand.new() }
+    fn reset(mut inst: Self, seed: u64) { ps2_reset(mut inst.core, seed) }
+    fn set_knobs(mut inst: Self, knobs: PhysKnobs) { inst.core.knobs = knobs; ps2_configure(mut inst.core) }
+    fn note_on(mut inst: Self, midi: u8, vel: f32) { ps2_note_on(mut inst.core, midi, vel) }
+    fn note_off(mut inst: Self, midi: u8, rel_vel: f32) { ps2_note_off(mut inst.core, midi, rel_vel) }
+    fn set_sustain(mut inst: Self, value: f32) { ps2_set_sustain(mut inst.core, value) }
+    fn set_una_corda(mut inst: Self, value: f32) { inst.core.una_corda = clamp_f32(value, 0.0, 1.0) }
+    @budget(max_heap_allocs: 0)
+    fn render_block(mut inst: Self, frames: u64, mut out: [f32; 128]) { ps2_render(mut inst.core, frames, mut out) }
+    fn param_count(_inst: Self) -> u64 { PS2_PARAMS }
+    fn param_spec(inst: Self, idx: u64) -> ParamSpec { ps2_spec_of(inst.core, idx) }
+    fn get_params(inst: Self, mut out: Vec<f32>) { ps2_get(inst.core, mut out) }
+    fn set_params(mut inst: Self, vals: [f32]) { ps2_set(mut inst.core, vals) }
+}

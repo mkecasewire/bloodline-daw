@@ -1,0 +1,498 @@
+/// Wire brushes drawn over a body that rings (`WireSpec`, `WireSource`): a hanging bronze plate and the
+/// open strings of a grand piano.
+///
+/// Hundreds of wires skip over the surface, each a tiny blow, so the force is a grainy noise that grows with
+/// the speed of the hand. It drives every mode of the body at once. High modes answer immediately and fade
+/// within a second, low ones gather over several strokes and hum on after the brush has left. Above the
+/// modes that can be told apart, four bands stand for the hundreds that cannot, with an energy of their own.
+namespace bloodsound
+
+priv const WB_STEP: u64 = 64
+priv const WB_MODES: u64 = 80
+priv const WB_CELLS: u64 = 20
+priv const WB_LOG2_10_OVER_20: f32 = 0.16609640474436813
+/// Peak amplitude of one steadily driven mode at the reference dynamic.
+priv const WB_REF_AMP: f32 = 0.030
+priv const WB_REF_VEL: f32 = 0.70
+
+/// Centers of the noise bands. The upper four also ring.
+priv const WB_BANDS: [f32; 8] = [900.0, 1600.0, 2700.0, 4300.0, 6200.0, 8900.0, 12500.0, 16500.0]
+
+/// Body under a [[WireSource]].
+@derive(Copy, Eq, Show)
+pub enum WireModel { BronzePlate, PianoStrings }
+
+/// Declarative recipe of a brushed body (`Copy`).
+@derive(Copy, Eq, Show)
+pub struct WireSpec {
+    pub model: WireModel = .BronzePlate
+    /// Time until the hand is up to speed.
+    pub attack_ms: f32 = 90.0
+    /// Circles per second. The brush is fast on the way out and back, slow at the turning points.
+    pub swirl_hz: f32 = 0.9
+    pub swirl: f32 = 0.55
+    /// Wires that touch, as a share of a full brush. Fewer wires sound grainier.
+    pub wires: f32 = 1.0
+    /// The wires themselves, dB from the measured level.
+    pub hiss_db: f32 = 0.0
+    /// Ring of the body, as a ratio of the measured time.
+    pub ring: f32 = 1.0
+    /// Time in which a damper takes 60 dB off a released note.
+    pub damp_ms: f32 = 400.0
+    /// Loudness change over the full velocity range, dB.
+    pub loud_db: f32 = 26.0
+    /// Tilt of the whole sound, dB per octave around 1 kHz.
+    pub tilt_db: f32 = 0.0
+    /// Unsteadiness of the hand. 0 is a machine.
+    pub hand: f32 = 1.0
+}
+
+/// Rate-aware, zero-allocation brush source.
+pub struct WireSource {
+    priv spec: WireSpec
+    priv rate: SampleRate = SampleRate.studio()
+    priv dt: f32 = 0.0013333333
+    priv seed: u64 = 1
+    priv held: bool = false
+    priv felt: f32 = 0.0
+    priv hz: f32 = 220.0
+    priv press: f32 = 0.0
+    priv press_to: f32 = 0.0
+    priv speed: f32 = 0.0
+    priv haste: f32 = 0.5
+    priv bright: f32 = 0.0
+    priv sway_in: f32 = 0.0
+    priv sway: f32 = 0.0
+    priv turn: f32 = 0.0
+    // Modes: pitch, ring, level and coefficients
+    priv n: u64 = 0
+    priv freq: Vec<f32> = []
+    priv t60: Vec<f32> = []
+    priv level: Vec<f32> = []
+    priv zr: Vec<simd<f32, 4>> = []
+    priv zi: Vec<simd<f32, 4>> = []
+    priv cr: Vec<simd<f32, 4>> = []
+    priv ci: Vec<simd<f32, 4>> = []
+    priv gain: Vec<simd<f32, 4>> = []
+    // Noise bands: filters, levels and stored energy
+    priv s1: [simd<f32, 4>; 2] = [std.simd.f32x4.splat(0.0); 2]
+    priv s2: [simd<f32, 4>; 2] = [std.simd.f32x4.splat(0.0); 2]
+    priv c1: [simd<f32, 4>; 2] = [std.simd.f32x4.splat(0.0); 2]
+    priv c2: [simd<f32, 4>; 2] = [std.simd.f32x4.splat(0.0); 2]
+    priv c3: [simd<f32, 4>; 2] = [std.simd.f32x4.splat(0.0); 2]
+    priv air: [simd<f32, 4>; 2] = [std.simd.f32x4.splat(0.0); 2]
+    priv unit: [f32; 8] = [0.0; 8]
+    priv energy: [f32; 8] = [0.0; 8]
+    priv drive: f32 = 0.0
+    // Rendered step
+    priv out: Vec<f32> = []
+    priv at: u64 = 64
+}
+
+@inline
+priv fn wb_clean(spec: WireSpec) -> WireSpec {
+    let s = spec
+    s.ring = clamp_f32(s.ring, 0.05, 3.0)
+    s.damp_ms = clamp_f32(s.damp_ms, 40.0, 8000.0)
+    s
+}
+
+/// Creates a source from `spec`. Buffers are allocated by `prepare`.
+pub fn WireSource.new(spec: WireSpec) -> WireSource { WireSource { spec: wb_clean(spec) } }
+
+@inline
+priv fn wb_db(db: f32) -> f32 { fast_exp2(std.num.max(-160.0, db) * WB_LOG2_10_OVER_20) }
+
+/// Seconds for 60 dB at `hz`, after scraped cymbals and gongs for the plate.
+priv fn wb_ring(m: WireModel, hz: f32) -> f32 {
+    match m {
+        .BronzePlate => 14.0 / (1.0 + std.f32.pow(hz / 1900.0, 1.4) + std.f32.pow(hz / 7000.0, 4.0))
+        .PianoStrings => 13.0 / (1.0 + std.f32.pow(hz / 520.0, 1.05))
+    }
+}
+
+/// Level a mode at `hz` settles at, dB from the loudest ones.
+priv fn wb_color(m: WireModel, hz: f32) -> f32 {
+    let u = std.f32.log2(hz / 1000.0)
+    match m {
+        .BronzePlate => -7.0 * std.num.max(0.0, -1.7 - u) - 2.0 * std.num.max(0.0, u) - 1.2 * std.num.max(0.0, u) * std.num.max(0.0, u)
+        .PianoStrings => {
+            // The soundboard: weak below its first mode, uneven above, falling from 1 kHz.
+            let bumps = 2.2 * std.f32.sin(7.3 * u) + 2.0 * std.f32.sin(17.1 * u + 1.0) + 1.4 * std.f32.sin(41.0 * u + 2.0)
+            bumps - 9.0 * std.num.max(0.0, std.f32.log2(110.0 / hz)) - 6.5 * std.num.max(0.0, u)
+        }
+    }
+}
+
+/// The wires themselves in the eight bands, dB from one mode.
+priv fn wb_hiss(m: WireModel) -> [f32; 8] {
+    match m {
+        .BronzePlate => [-24.0, -19.0, -14.0, -11.0, -10.0, -10.0, -12.0, -16.0]
+        .PianoStrings => [-26.0, -22.0, -20.0, -20.0, -22.0, -26.0, -31.0, -38.0]
+    }
+}
+
+/// Unresolved modes of the four upper bands, dB from one mode.
+priv fn wb_wash(m: WireModel) -> [f32; 4] {
+    match m {
+        .BronzePlate => [3.0, 0.0, -8.0, -17.0]
+        .PianoStrings => [-34.0, -42.0, -60.0, -80.0]
+    }
+}
+
+/// Modes of the body under the brush. On the plate the key chooses the place, on the piano the string.
+priv fn wb_body(mut e: WireSource) {
+    if e.freq.len() < WB_MODES || e.t60.len() < WB_MODES || e.level.len() < WB_MODES { return }
+    let m = e.spec.model
+    let top = 0.42 * e.rate.hz().to_f32()
+    let place = clamp_f32((69.0 + 12.0 * std.f32.log2(e.hz / 440.0) - 36.0) / 60.0, 0.0, 1.0)
+    e.n = WB_MODES
+    for k in 0..WB_MODES {
+        let x = k.to_f32()
+        let rng = hash_event_seed(0x9E37_79B9_7F4A_7C15, 1u32, k.to_u32())
+        let r1 = rng_bipolar(mut rng)
+        let r2 = rng_u01(mut rng)
+        let r3 = rng_bipolar(mut rng)
+        let hz: f32 = 0.0
+        let db: f32 = 0.0
+        match m {
+            .BronzePlate => {
+                // A plate has as many modes in every hundred hertz as in the next. Higher up only the ones
+                // that stand out of the crowd are played one by one.
+                let y = x + 0.42 * r1
+                hz = 104.0 + 62.0 * y * (1.0 + y * y / 9000.0)
+                // Waves get shorter with pitch, so a place that is still for one mode is lively for the next.
+                let waves = 0.6 + 0.55 * std.f32.sqrt(x + 1.0)
+                let swing = std.f32.cos(std.f32.TAU * (0.5 * waves * place + r2)).abs()
+                // The rim is good for low modes, the middle holds them still.
+                let rim = -9.0 * place * std.num.max(0.0, 1.0 - hz / 900.0)
+                db = 20.0 * std.f32.log10(0.12 + 0.88 * swing) + 2.0 * r3 + rim
+            }
+            .PianoStrings => {
+                if k < 56 {
+                    // Harmonics of the string, stretched by its stiffness, on alternating strings of the choir.
+                    let h = x + 1.0
+                    let stiff = clamp_f32(1.0e-4 * std.f32.exp2(std.f32.log2(e.hz / 262.0) * 1.6), 1.0e-5, 0.02)
+                    let apart = (k % 3).to_f32() * 0.55 - 0.55
+                    hz = e.hz * h * std.f32.sqrt((1.0 + stiff * h * h) / (1.0 + stiff)) * std.f32.exp2(apart / 1200.0)
+                    let comb = std.f32.sin(std.f32.PI * h * 0.137).abs()
+                    db = 20.0 * std.f32.log10(0.2 + 0.8 * comb) - 5.0 * std.f32.log10(h) + 1.5 * r3
+                } else {
+                    // The brush also catches the strings beside it, whose dampers are up.
+                    let near: [f32; 4] = [-2.0, 2.0, -5.0, 5.0]
+                    let j = k - 56
+                    let base = e.hz * std.f32.exp2(near[j % 4] / 12.0)
+                    hz = base * (1 + j / 4).to_f32() * (1.0 + 0.0003 * r1)
+                    db = -13.0 - 2.5 * (j / 4).to_f32() + 2.0 * r3
+                }
+            }
+        }
+        e.freq[k] = hz
+        e.t60[k] = wb_ring(m, hz) * (1.0 + 0.25 * r3)
+        e.level[k] = if hz < top && hz > 18.0 { db + wb_color(m, hz) } else { -160.0 }
+    }
+}
+
+/// Coefficients of all modes for the present felt. A mode that rings longer needs less of a push.
+@budget(max_heap_allocs: 0)
+priv fn wb_tune(mut e: WireSource) {
+    if e.cr.len() < WB_CELLS || e.ci.len() < WB_CELLS || e.gain.len() < WB_CELLS || e.level.len() < WB_MODES { return }
+    let sr = e.rate.hz().to_f32()
+    let ring = clamp_f32(e.spec.ring, 0.05, 3.0)
+    let stop = if e.felt > 0.02 { std.num.max(0.02, 0.001 * e.spec.damp_ms / e.felt) } else { 1.0e4 }
+    // Uniform noise of variance 1/3, louder at higher rates so that its density stays the same.
+    let push = std.f32.sqrt(4.0 * 6.9077554 * 3.0)
+    for g in 0..WB_CELLS {
+        let a: [f32; 4] = [0.0; 4]
+        let b: [f32; 4] = [0.0; 4]
+        let c: [f32; 4] = [0.0; 4]
+        for l in 0..4 {
+            let k = g * 4 + l
+            if e.level[k] <= -150.0 { continue }
+            let free = std.num.max(0.03, e.t60[k] * ring)
+            let r = std.f64.exp(-6.907755278982137 * (1.0 / free + 1.0 / stop).to_f64() / sr.to_f64())
+            let (sn, cs) = std.f64.sin_cos(std.f64.TAU * e.freq[k].to_f64() / sr.to_f64())
+            let af = (r * cs).to_f32()
+            let bf = (r * sn).to_f32()
+            // Keep rounded f32 poles strictly inside the unit circle.
+            let norm = std.f64.sqrt(af.to_f64() * af.to_f64() + bf.to_f64() * bf.to_f64())
+            if norm >= 1.0 {
+                let sc = 0.9999998 / norm
+                af = (af.to_f64() * sc).to_f32()
+                bf = (bf.to_f64() * sc).to_f32()
+            }
+            a[l] = af
+            b[l] = bf
+            c[l] = wb_db(e.level[k] + e.spec.tilt_db * std.f32.log2(e.freq[k] / 1000.0)) * push / std.f32.sqrt(free * sr)
+        }
+        e.cr[g] = std.simd.f32x4.from_array(a)
+        e.ci[g] = std.simd.f32x4.from_array(b)
+        e.gain[g] = std.simd.f32x4.from_array(c)
+    }
+}
+
+priv fn wb_filters(mut e: WireSource) {
+    let sr = e.rate.hz().to_f32()
+    e.dt = WB_STEP.to_f32() / sr
+    for g in 0..2 {
+        let a1: [f32; 4] = [0.0; 4]
+        let a2: [f32; 4] = [0.0; 4]
+        let a3: [f32; 4] = [0.0; 4]
+        for l in 0..4 {
+            let b = g * 4 + l
+            let fc = std.num.min(0.43 * sr, WB_BANDS[b])
+            let t = std.f32.tan(std.f32.PI * fc / sr)
+            let k: f32 = 0.62
+            let d = 1.0 / (1.0 + t * (t + k))
+            a1[l] = d
+            a2[l] = t * d
+            a3[l] = t * t * d
+            // Uniform noise through one stage of bandwidth 0.62 fc, scaled to the RMS of a unit sine.
+            e.unit[b] = k * 0.70710678 / std.f32.sqrt(2.0 / (3.0 * sr) * 0.5 * std.f32.PI * fc * k)
+        }
+        e.c1[g] = std.simd.f32x4.from_array(a1)
+        e.c2[g] = std.simd.f32x4.from_array(a2)
+        e.c3[g] = std.simd.f32x4.from_array(a3)
+    }
+}
+
+/// Replaces the recipe. The model stays.
+pub fn WireSource.set_spec(mut e: WireSource, spec: WireSpec) {
+    let m = e.spec.model
+    e.spec = wb_clean(spec)
+    e.spec.model = m
+}
+
+/// Advances hand and body by one control step and renders its samples.
+@budget(max_heap_allocs: 0)
+priv fn wb_step(mut e: WireSource) {
+    let s = e.spec
+    let dt = e.dt
+    let slow = 1.0 - fast_exp(-dt / 0.22)
+    e.sway_in += slow * (rng_bipolar(mut e.seed) * 1.7320508 / std.f32.sqrt(slow * 0.5) - e.sway_in)
+    e.sway += slow * (e.sway_in - e.sway)
+    e.press += (1.0 - fast_exp(-dt / 0.045)) * (e.press_to - e.press)
+    // The hand gets going, circles, and lifts off.
+    let ramp = if e.held { 0.001 * std.num.max(4.0, s.attack_ms) } else { 0.030 }
+    e.speed += (1.0 - fast_exp(-2.3 * dt / ramp)) * ((if e.held { 1.0 } else { 0.0 }) - e.speed)
+    e.turn = wrap01(e.turn + s.swirl_hz * (0.4 + 1.2 * e.haste) * (1.0 + 0.12 * s.hand * e.sway) * dt)
+    // Fast twice per circle.
+    let round = 1.0 - s.swirl * (0.5 + 0.5 * fast_sin01(wrap01(2.0 * e.turn + 0.25)))
+    let v = e.speed * std.num.max(0.05, round * (1.0 + 0.10 * s.hand * e.sway))
+    let loud = s.loud_db * (e.press - WB_REF_VEL)
+    let amp = WB_REF_AMP * ru_ease(e.speed) * v * wb_db(loud)
+    // Faster is brighter.
+    let edge = 3.0 * (v - 0.7) + 4.0 * e.bright + 5.0 * (e.haste - 0.5)
+
+    let step = 1.0 / WB_STEP.to_f32()
+    let d_drive = (amp - e.drive) * step
+    let hiss = wb_hiss(s.model)
+    let wash = wb_wash(s.model)
+    let goal: [f32; 8] = [0.0; 8]
+    let ring = clamp_f32(s.ring, 0.05, 3.0)
+    let stop = if e.felt > 0.02 { std.num.max(0.02, 0.001 * s.damp_ms / e.felt) } else { 1.0e4 }
+    for b in 0..8 {
+        let oct = std.f32.log2(WB_BANDS[b] / 1000.0)
+        let direct = amp * wb_db(hiss[b] + s.hiss_db + (s.tilt_db + 0.35 * edge) * oct)
+        let p = direct * direct
+        if b >= 4 {
+            let free = std.num.max(0.03, wb_ring(s.model, WB_BANDS[b]) * ring)
+            let t = 1.0 / free + 1.0 / stop
+            let keep = fast_exp(-13.815511 * dt * t)
+            let full = amp * wb_db(wash[b - 4] + (s.tilt_db + 0.2 * edge) * oct)
+            e.energy[b] = denorm_guard(std.num.max(0.0, keep * e.energy[b] + (1.0 - keep) * full * full))
+            p += e.energy[b]
+        }
+        goal[b] = std.f32.sqrt(std.num.max(0.0, p)) * e.unit[b]
+    }
+    let inv = std.simd.f32x4.splat(step)
+    let da: [simd<f32, 4>; 2] = [
+        (std.simd.f32x4.from_array([goal[0], goal[1], goal[2], goal[3]]) - e.air[0]) * inv,
+        (std.simd.f32x4.from_array([goal[4], goal[5], goal[6], goal[7]]) - e.air[1]) * inv,
+    ]
+
+    // Single wires: some samples carry a blow, most only the rustle of all others together.
+    let sparse = std.num.min(1.0, 9000.0 * std.num.max(0.05, s.wires) * (0.4 + 0.6 * v) / e.rate.hz().to_f32())
+    let blow = 0.8 / std.f32.sqrt(sparse)
+    let two = std.simd.f32x4.splat(2.0)
+    let drive = e.drive
+    for m in 0..WB_STEP {
+        drive += d_drive
+        let x = 0.6 * rng_bipolar(mut e.seed)
+        let hit = rng_u01(mut e.seed)
+        if hit < sparse { x += blow * rng_bipolar(mut e.seed) }
+        let f = std.simd.f32x4.splat(x * drive)
+        let sum = std.simd.f32x4.splat(0.0)
+        for g in 0..WB_CELLS {
+            let r = e.zr[g]
+            let i = e.zi[g]
+            let nr = std.simd.f32x4.fma(r, e.cr[g], f * e.gain[g] - i * e.ci[g])
+            e.zi[g] = std.simd.f32x4.fma(r, e.ci[g], i * e.cr[g])
+            e.zr[g] = nr
+            sum = sum + nr
+        }
+        let xs = std.simd.f32x4.splat(x)
+        let rustle = std.simd.f32x4.splat(0.0)
+        let t = std.simd.f32x4.splat((m + 1).to_f32())
+        for j in 0..2 {
+            let v3 = xs - e.s2[j]
+            let v1 = std.simd.f32x4.fma(e.c1[j], e.s1[j], e.c2[j] * v3)
+            let v2 = e.s2[j] + std.simd.f32x4.fma(e.c2[j], e.s1[j], e.c3[j] * v3)
+            e.s1[j] = two * v1 - e.s1[j]
+            e.s2[j] = two * v2 - e.s2[j]
+            rustle = std.simd.f32x4.fma(v1, std.simd.f32x4.fma(da[j], t, e.air[j]), rustle)
+        }
+        e.out[m] = std.simd.f32x4.reduce_add(sum) + std.simd.f32x4.reduce_add(rustle)
+    }
+    e.drive = amp
+    let bias = denorm_bias4()
+    for g in 0..WB_CELLS {
+        e.zr[g] = e.zr[g] + bias
+        e.zi[g] = e.zi[g] + bias
+    }
+    let whole = std.simd.f32x4.splat(WB_STEP.to_f32())
+    for j in 0..2 { e.air[j] = std.simd.f32x4.fma(da[j], whole, e.air[j]) }
+}
+
+impl Module for WireSource {
+    fn prepare(mut e: Self, spec: StreamSpec) {
+        e.rate = spec.rate
+        e.freq = Vec.filled(WB_MODES, 440.0)
+        e.t60 = Vec.filled(WB_MODES, 1.0)
+        e.level = Vec.filled(WB_MODES, -160.0)
+        let zero = std.simd.f32x4.splat(0.0)
+        e.zr = Vec.filled(WB_CELLS, zero)
+        e.zi = Vec.filled(WB_CELLS, zero)
+        e.cr = Vec.filled(WB_CELLS, zero)
+        e.ci = Vec.filled(WB_CELLS, zero)
+        e.gain = Vec.filled(WB_CELLS, zero)
+        e.out = Vec.filled(WB_STEP, 0.0)
+        wb_filters(mut e)
+        e.reset(spec.seed)
+    }
+
+    fn reset(mut e: Self, seed: u64) {
+        e.seed = if seed == 0 { 1 } else { seed }
+        e.held = false
+        e.felt = 0.0
+        e.press = 0.0
+        e.press_to = 0.0
+        e.speed = 0.0
+        e.haste = 0.5
+        e.bright = 0.0
+        e.sway_in = 0.0
+        e.sway = 0.0
+        e.turn = rng_u01(mut e.seed)
+        e.drive = 0.0
+        e.at = WB_STEP
+        let zero = std.simd.f32x4.splat(0.0)
+        for g in 0..e.zr.len() { e.zr[g] = zero; e.zi[g] = zero }
+        for j in 0..2 { e.s1[j] = zero; e.s2[j] = zero; e.air[j] = zero }
+        e.energy = [0.0; 8]
+    }
+
+    fn describe(e: Self, mut rows: Vec<ParamDesc>) {
+        let s = e.spec
+        rows.push(ParamDesc { key: "attack_ms", label: "Attack", lo: 4.0, hi: 1500.0, nominal: s.attack_ms, unit: .Ms, scale: .Log })
+        rows.push(ParamDesc { key: "swirl_hz", label: "Circles", lo: 0.0, hi: 6.0, nominal: s.swirl_hz, unit: .Hz })
+        rows.push(ParamDesc { key: "swirl", label: "Swirl depth", lo: 0.0, hi: 1.0, nominal: s.swirl })
+        rows.push(ParamDesc { key: "wires", label: "Wires", lo: 0.05, hi: 4.0, nominal: s.wires, scale: .Log })
+        rows.push(ParamDesc { key: "hiss_db", label: "Wire noise", lo: -36.0, hi: 24.0, nominal: s.hiss_db, unit: .Db, scale: .Db })
+        rows.push(ParamDesc { key: "ring", label: "Ring", lo: 0.05, hi: 3.0, nominal: s.ring, scale: .Log })
+        rows.push(ParamDesc { key: "damp_ms", label: "Damper", lo: 40.0, hi: 8000.0, nominal: s.damp_ms, unit: .Ms, scale: .Log })
+        rows.push(ParamDesc { key: "loud_db", label: "Loudness span", lo: 6.0, hi: 48.0, nominal: s.loud_db, unit: .Db, scale: .Db })
+        rows.push(ParamDesc { key: "tilt_db", label: "Tilt", lo: -6.0, hi: 6.0, nominal: s.tilt_db, unit: .Db, scale: .Db })
+        rows.push(ParamDesc { key: "hand", label: "Unsteady hand", lo: 0.0, hi: 3.0, nominal: s.hand })
+    }
+
+    fn configure(mut e: Self, v: [f32]) {
+        if v.len() < 10 { return }
+        let s = e.spec
+        s.attack_ms = clamp_f32(v[0], 4.0, 1500.0)
+        s.swirl_hz = clamp_f32(v[1], 0.0, 6.0)
+        s.swirl = clamp_f32(v[2], 0.0, 1.0)
+        s.wires = clamp_f32(v[3], 0.05, 4.0)
+        s.hiss_db = clamp_f32(v[4], -36.0, 24.0)
+        s.ring = clamp_f32(v[5], 0.05, 3.0)
+        s.damp_ms = clamp_f32(v[6], 40.0, 8000.0)
+        s.loud_db = clamp_f32(v[7], 6.0, 48.0)
+        s.tilt_db = clamp_f32(v[8], -6.0, 6.0)
+        s.hand = clamp_f32(v[9], 0.0, 3.0)
+        let again = s.ring != e.spec.ring || s.damp_ms != e.spec.damp_ms || s.tilt_db != e.spec.tilt_db
+        e.set_spec(s)
+        if again { wb_tune(mut e) }
+    }
+}
+
+impl Exciter for WireSource {
+    @budget(max_heap_allocs: 0)
+    fn note_on(mut e: Self, hz: f32, vel: f32) {
+        if e.out.is_empty() { return }
+        let f = clamp_f32(if std.f32.is_finite(hz) && hz > 10.0 { hz } else { 220.0 }, 20.0, 8000.0)
+        let v = clamp_f32(if std.f32.is_finite(vel) { vel } else { 0.0 }, 0.0, 1.0)
+        e.held = v > 0.0
+        if !e.held { return }
+        e.felt = 0.0
+        e.hz = f
+        wb_body(mut e)
+        wb_tune(mut e)
+        if e.speed < 0.02 {
+            e.press = v
+            // A stroke begins at full swing, somewhere before the first turning point.
+            e.turn = 0.18 + 0.06 * rng_u01(mut e.seed)
+        }
+        e.press_to = v
+    }
+
+    fn note_off(mut e: Self, _vel: f32) { e.held = false }
+
+    fn damp(mut e: Self, felt: f32) {
+        if felt == e.felt { return }
+        e.felt = clamp_f32(felt, 0.0, 1.0)
+        wb_tune(mut e)
+    }
+
+    /// Retunes brushed piano strings in place (preserving resonator phase); the bronze plate is unpitched.
+    @budget(max_heap_allocs: 0)
+    fn tune(mut e: Self, hz: f32) {
+        if e.out.is_empty() || !(e.spec.model is .PianoStrings) { return }
+        if !std.f32.is_finite(hz) || hz <= 10.0 { return }
+        let f = clamp_f32(hz, 20.0, 8000.0)
+        if (f - e.hz).abs() <= e.hz * 1.0e-5 { return }
+        e.hz = f
+        wb_body(mut e)
+        wb_tune(mut e)
+    }
+
+    fn touch(mut e: Self, axis: TouchAxis, to: f32) {
+        let u = clamp_f32(to, 0.0, 1.0)
+        match axis {
+            .Pressure => { e.press_to = u }
+            .Bright => { e.bright = 2.0 * u - 1.0 }
+            .Speed => { e.haste = u }
+            .Place => {}
+        }
+    }
+
+    fn place_hint(_e: Self) -> f32 { 0.5 }
+
+    @inline
+    fn force(mut e: Self, _p: Port) -> f32 {
+        if e.out.is_empty() { return 0.0 }
+        if e.at >= WB_STEP {
+            wb_step(mut e)
+            e.at = 0
+        }
+        let y = e.out[e.at]
+        e.at += 1
+        y
+    }
+
+    fn is_live(e: Self) -> bool {
+        if e.held || e.speed > 1.0e-3 { return true }
+        for b in 4..8 { if e.energy[b] > 1.0e-11 { return true } }
+        let top = std.simd.f32x4.splat(0.0)
+        for g in 0..e.zr.len() { top = std.simd.f32x4.max(top, std.simd.f32x4.fma(e.zr[g], e.zr[g], e.zi[g] * e.zi[g])) }
+        std.simd.f32x4.reduce_max(top) > 1.0e-11
+    }
+}

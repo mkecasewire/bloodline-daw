@@ -1,0 +1,58 @@
+/// Pre-sampled analytical Harmon stem-out magnitude curve (for per-note loudness normalization
+/// in [[HornV2]]) plus the shared dynamic blend mapping [[hm_dyn_mix]].
+///
+/// Audio-rate filtering, phase dispersion, stem-in, and hand-cup wah live in [[HarmonCavity]]
+/// (`horn_cavity.blood`); both curves here are sampled directly from [[hm3_gain_db]] (including
+/// `makeup`). Zero raw PCM or measured IRs.
+namespace bloodsound
+
+priv const HM_LO_HZ: f64 = 60.0
+priv const HM_HI_HZ: f64 = 20000.0
+
+/// Cached soft/loud Harmon stem-out normalization curve (allocated in `prepare`, zero-alloc thereafter).
+pub struct HornMute {
+    pub active: bool = false
+    pub soft_db: Vec<f32> = []
+    pub loud_db: Vec<f32> = []
+    pub scale: f32 = 7.517
+}
+
+/// Builds the Harmon stem-out normalization curve from [[hm3_gain_db]].
+pub fn HornMute.harmon() -> HornMute {
+    let soft_db: Vec<f32> = Vec.filled(H2_MUTE_N, 0.0)
+    let loud_db: Vec<f32> = Vec.filled(H2_MUTE_N, 0.0)
+    let st_s = HarmonCavityState { dyn: 0.12, stem: 0.0, cup: 0.0, bright: 0.0 }
+    let st_l = HarmonCavityState { dyn: 0.90, stem: 0.0, cup: 0.0, bright: 0.0 }
+    for i in 0..H2_MUTE_N {
+        let f = h2_mute_hz(i)
+        soft_db[i] = hm3_gain_db(f, st_s)
+        loud_db[i] = hm3_gain_db(f, st_l)
+    }
+    let scale = ((H2_MUTE_N - 1).to_f64() / std.f64.log2(HM_HI_HZ / HM_LO_HZ)).to_f32()
+    HornMute { active: true, soft_db, loud_db, scale }
+}
+
+/// Dynamic blend factor in `[0, 1]` from blowing pressure `press` (`0.28` soft -> `0.90` loud).
+/// Slightly concave so `mf` sits in the intimate stem-out jazz register while `ff` opens the buzz.
+@inline
+@budget(max_heap_allocs: 0)
+pub fn hm_dyn_mix(press: f32) -> f32 {
+    let u = clamp_f32((press - 0.28) / 0.62, 0.0, 1.0)
+    u * (0.40 + 0.60 * u)
+}
+
+/// Mute gain in dB at precomputed `log2(hz / 60)` coordinate `l2`, dynamic mix `u`, and `bright` in `[-0.5, 0.5]`.
+@inline
+@budget(max_heap_allocs: 0)
+pub fn HornMute.db_at_l2(m: HornMute, l2: f32, u: f32, bright: f32) -> f32 {
+    if !m.active { return 0.0 }
+    let shift = bright * 0.12
+    let x = clamp_f32((l2 - shift) * m.scale, 0.0, (H2_MUTE_N - 1).to_f32() - 0.001)
+    let i = x.to_u64()
+    let fr = x - i.to_f32()
+    let s = m.soft_db[i] + fr * (m.soft_db[i + 1] - m.soft_db[i])
+    let l = m.loud_db[i] + fr * (m.loud_db[i + 1] - m.loud_db[i])
+    // soft_db/loud_db are sampled at dyn = 0.12 and 0.90; remap u so lay_norm_mute matches hm3_gain_db(f, u).
+    let ue = clamp_f32((u - 0.12) / 0.78, 0.0, 1.0)
+    s + ue * (l - s)
+}

@@ -1,0 +1,265 @@
+/// Curated ~10 s showcase grooves and duration helper for all 9 `DrumKitStyle`s.
+namespace bloodsound
+
+/// Three bars of brushes at 132 BPM: circles on the head, taps on two and four, a swung ride, a kick that
+/// is felt more than heard, and triplets around the toms into the end.
+priv fn ddm_brush_groove(mut out: Vec<DrumHit>, from_s: f64) {
+    let q = 60.0 / 132.0
+    for b in 0..12 {
+        let at = from_s + q * b.to_f64()
+        let back = b % 2 == 1
+        out.push(DrumHit { at_s: at, piece: .Kick, vel: if b == 0 { 0.42 } else { 0.18 } })
+        if b < 10 || !back { out.push(DrumHit { at_s: at, piece: .Ride, vel: if back { 0.56 } else { 0.46 } }) }
+        if back { out.push(DrumHit { at_s: at, piece: .HatPedal, vel: 0.46 }) }
+        if b >= 10 { continue }
+        if back { out.push(DrumHit { at_s: at + 0.667 * q, piece: .Ride, vel: 0.34 }) }
+        if back { out.push(DrumHit { at_s: at - 0.006, piece: .BrushTap, vel: 0.62 }) } else { out.push(DrumHit { at_s: at, piece: .BrushSweep, vel: 0.52 }) }
+    }
+    let taps: [(f64, f32); 5] = [(2.667, 0.36), (5.667, 0.50), (6.667, 0.30), (8.333, 0.34), (8.667, 0.52)]
+    for (beat, vel) in taps { out.push(DrumHit { at_s: from_s + q * beat, piece: .BrushTap, vel }) }
+    out.push(DrumHit { at_s: from_s + q * 5.667, piece: .Kick, vel: 0.50 })
+    let fill: [(f64, DrumPiece, f32); 6] = [
+        (10.0, .BrushTap, 0.44), (10.333, .BrushTap, 0.52), (10.667, .TomHigh, 0.56),
+        (11.0, .TomMid, 0.60), (11.333, .BrushTap, 0.62), (11.667, .TomLow, 0.68),
+    ]
+    for (beat, piece, vel) in fill { out.push(DrumHit { at_s: from_s + q * beat, piece, vel }) }
+    out.push(DrumHit { at_s: from_s + 12.0 * q, piece: .Kick, vel: 0.62 })
+    out.push(DrumHit { at_s: from_s + 12.0 * q, piece: .Crash, vel: 0.52 })
+}
+
+/// Four bars of 172 BPM swing with wood-tip sticks: spang-a-lang ride, hat chick on 2 & 4,
+/// feathered kick, light snare comping, and a short triplet turn into a crash.
+priv fn ddm_stick_groove(mut out: Vec<DrumHit>, from_s: f64) {
+    let q = 60.0 / 172.0
+    for b in 0..16 {
+        let at = from_s + q * b.to_f64()
+        let back = b % 2 == 1
+        out.push(DrumHit { at_s: at, piece: .Kick, vel: if b == 0 { 0.48 } else { 0.18 } })
+        if b < 14 {
+            out.push(DrumHit { at_s: at, piece: .Ride, vel: if back { 0.72 } else { 0.60 } })
+            if back { out.push(DrumHit { at_s: at + 0.64 * q, piece: .Ride, vel: 0.46 }) }
+        }
+        if back { out.push(DrumHit { at_s: at, piece: .HatPedal, vel: 0.58 }) }
+    }
+    let comp: [(f64, DrumPiece, f32); 7] = [
+        (2.667, .SnareGhost, 0.34), (5.667, .Snare, 0.56), (9.667, .SnareGhost, 0.38),
+        (11.0, .Snare, 0.60), (14.0, .Snare, 0.66), (14.667, .TomHigh, 0.62), (15.333, .TomLow, 0.68),
+    ]
+    for (beat, piece, vel) in comp { out.push(DrumHit { at_s: from_s + q * beat, piece, vel }) }
+    out.push(DrumHit { at_s: from_s + 16.0 * q, piece: .Kick, vel: 0.68 })
+    out.push(DrumHit { at_s: from_s + 16.0 * q, piece: .Crash, vel: 0.66 })
+}
+
+/// Four bars at 240 BPM: a blast, a broken bar over ghost notes in thirty-seconds, a double-kick bar and a
+/// run down the toms that stops dead.
+priv fn ddm_blast_groove(mut out: Vec<DrumHit>, from_s: f64) {
+    let s = 0.0625
+    for i in 0..16 {
+        let at = from_s + s * i.to_f64()
+        if i % 2 == 0 {
+            out.push(DrumHit { at_s: at, piece: .Kick, vel: 0.90 })
+            out.push(DrumHit { at_s: at, piece: .RideBell, vel: if i % 4 == 0 { 0.62 } else { 0.44 } })
+        } else {
+            out.push(DrumHit { at_s: at, piece: .Snare, vel: 0.84 })
+        }
+    }
+    let broken: [(u64, DrumPiece, f32); 11] = [
+        (16, .Kick, 0.95), (16, .HatClosed, 0.70), (19, .Kick, 0.80), (20, .Rimshot, 0.92), (22, .HatOpen, 0.66),
+        (23, .HatClosed, 0.60), (24, .Kick, 0.88), (26, .Kick, 0.84), (28, .Rimshot, 0.95), (30, .HatClosed, 0.62), (31, .Kick, 0.80),
+    ]
+    for (i, piece, vel) in broken { out.push(DrumHit { at_s: from_s + s * i.to_f64(), piece, vel }) }
+    push_drum_roll(mut out, DrumRollSpec { start_s: from_s + 17.0 * s, piece: .SnareGhost, count: 5u32, span_s: 2.0 * s, vel_start: 0.20, vel_end: 0.34 })
+    push_drum_roll(mut out, DrumRollSpec { start_s: from_s + 24.5 * s, piece: .SnareGhost, count: 7u32, span_s: 3.0 * s, vel_start: 0.20, vel_end: 0.46 })
+    for i in 32..48 {
+        let at = from_s + s * i.to_f64()
+        out.push(DrumHit { at_s: at, piece: .Kick, vel: if i % 2 == 0 { 0.90 } else { 0.78 } })
+        if i % 4 == 0 { out.push(DrumHit { at_s: at, piece: .HatClosed, vel: 0.72 }) }
+        if i % 8 == 4 { out.push(DrumHit { at_s: at, piece: .Snare, vel: 0.92 }) }
+    }
+    for i in 0..24 {
+        let piece: DrumPiece = if i < 8 { .Snare } else if i < 14 { .TomHigh } else if i < 19 { .TomMid } else { .TomLow }
+        out.push(DrumHit { at_s: from_s + s * (48.0 + 0.5 * i.to_f64()), piece, vel: 0.62 + 0.012 * i.to_f32() + (if i % 4 == 0 { 0.10 } else { 0.0 }) })
+    }
+    out.push(DrumHit { at_s: from_s + 62.0 * s, piece: .Kick, vel: 1.0 })
+    out.push(DrumHit { at_s: from_s + 62.0 * s, piece: .Rimshot, vel: 1.0 })
+}
+
+/// Three bars of an adventurous 124 BPM orchestral march: concert bass drum, crisp rope-snare
+/// flams and cadence, open/muted triangle, tambourine, sleigh bells, anvil accent, mark tree, and gong.
+priv fn ddm_orchestral_groove(mut out: Vec<DrumHit>, from_s: f64) {
+    let q = 60.0 / 124.0
+    out.push(DrumHit { at_s: from_s, piece: .MarkTree, vel: 0.62, decay: 0.85 })
+    for b in 0..12 {
+        let at = from_s + q * b.to_f64()
+        let beat = b % 4
+        if beat == 0 { out.push(DrumHit { at_s: at, piece: .ConcertBass, vel: if b == 0 { 0.84 } else { 0.74 } }) }
+        if beat == 2 { out.push(DrumHit { at_s: at, piece: .ConcertBass, vel: 0.58 }) }
+        if beat == 1 || beat == 3 {
+            out.push(DrumHit { at_s: at, piece: .RopeSnare, vel: 0.76, flam_ms: 16.0 })
+            out.push(DrumHit { at_s: at, piece: .Tambourine, vel: 0.60 })
+        } else {
+            out.push(DrumHit { at_s: at + 0.5 * q, piece: .RopeSnare, vel: 0.42 })
+            out.push(DrumHit { at_s: at + 0.75 * q, piece: .RopeSnare, vel: 0.36 })
+        }
+        if beat == 0 { out.push(DrumHit { at_s: at, piece: .TriangleOpen, vel: 0.58 }) }
+        if beat == 1 { out.push(DrumHit { at_s: at + 0.5 * q, piece: .TriangleMuted, vel: 0.48 }) }
+        if b % 2 == 0 { out.push(DrumHit { at_s: at + 0.5 * q, piece: .SleighBells, vel: 0.46, decay: 0.65 }) }
+        if b == 6 { out.push(DrumHit { at_s: at, piece: .Anvil, vel: 0.68 }) }
+        if b == 10 { out.push(DrumHit { at_s: at, piece: .FingerCymbal, vel: 0.64 }) }
+    }
+    push_drum_roll(mut out, DrumRollSpec { start_s: from_s + 11.0 * q, piece: .RopeSnare, count: 6u32, span_s: 0.92 * q, vel_start: 0.32, vel_end: 0.82 })
+    let end_t = from_s + 12.0 * q
+    out.push(DrumHit { at_s: end_t, piece: .ConcertBass, vel: 0.88 })
+    out.push(DrumHit { at_s: end_t, piece: .Crash, vel: 0.72 })
+    out.push(DrumHit { at_s: end_t, piece: .Gong, vel: 0.62, decay: 0.75 })
+}
+
+/// Four bars of a lilting 6/8 chamber-folk dance (~95 BPM dotted-quarter, 0.21 s eighth):
+/// frame drum, darbuka doum/tek, conga & bongo, tambourine, shaker, woodblock, claves, ratchet, and bell tree.
+priv fn ddm_chamber_folk_groove(mut out: Vec<DrumHit>, from_s: f64) {
+    let e = 0.21
+    for i in 0..24 {
+        let at = from_s + e * i.to_f64()
+        let s = i % 6
+        let bar = i / 6
+        if s == 0 { out.push(DrumHit { at_s: at, piece: .FrameDrum, vel: 0.80, zone: 0.20 }) }
+        if s == 3 { out.push(DrumHit { at_s: at, piece: .FrameDrum, vel: 0.56, zone: 0.75 }) }
+        if s == 0 { out.push(DrumHit { at_s: at, piece: .Darbuka, vel: 0.66, zone: 0.20 }) }
+        if s == 2 || s == 4 || s == 5 {
+            out.push(DrumHit { at_s: at, piece: .Darbuka, vel: if s == 4 { 0.62 } else { 0.44 }, zone: 0.78 })
+        }
+        out.push(DrumHit { at_s: at, piece: .Shaker, vel: if s == 0 || s == 3 { 0.62 } else { 0.36 } })
+        if s == 3 { out.push(DrumHit { at_s: at, piece: .Tambourine, vel: 0.64 }) }
+        if bar == 1 && s == 0 { out.push(DrumHit { at_s: at, piece: .TambourineShake, vel: 0.52, decay: 0.80 }) }
+        if s == 1 { out.push(DrumHit { at_s: at, piece: .Bongo, vel: 0.50, zone: if bar % 2 == 0 { 0.72 } else { 0.25 } }) }
+        if s == 4 && bar % 2 == 1 { out.push(DrumHit { at_s: at, piece: .Conga, vel: 0.62, zone: 0.25 }) }
+        if s == 2 && bar % 2 == 0 { out.push(DrumHit { at_s: at, piece: .Woodblock, vel: 0.54 }) }
+        if s == 5 && bar == 2 { out.push(DrumHit { at_s: at, piece: .Claves, vel: 0.58 }) }
+        if bar == 2 && s == 0 { out.push(DrumHit { at_s: at, piece: .Ratchet, vel: 0.56, decay: 0.75 }) }
+    }
+    let end_t = from_s + 24.0 * e
+    out.push(DrumHit { at_s: end_t, piece: .FrameDrum, vel: 0.84, zone: 0.20 })
+    out.push(DrumHit { at_s: end_t, piece: .TriangleOpen, vel: 0.58 })
+    out.push(DrumHit { at_s: end_t, piece: .BellTree, vel: 0.62, decay: 0.80 })
+}
+
+/// Curated showcase: a style-matched piece roll-call (the 22 core pieces for trap kits, or the
+/// orchestral/folk battery for `Orchestral` and `ChamberFolk`), then a groove that suits the kit.
+/// Leaves room for cascade spans and long tails (`drum_hits_len` in `8..14 s`).
+pub fn drum_demo_hits(style: DrumKitStyle) -> Vec<DrumHit> {
+    let out: Vec<DrumHit> = Vec.with_capacity(96)
+    let t: f64 = 0.04
+    if style is .Orchestral || style is .ChamberFolk {
+        let show: [DrumPiece; 14] = if style is .Orchestral {
+            [.ConcertBass, .RopeSnare, .Tambourine, .TriangleOpen, .TriangleMuted, .Woodblock, .Claves,
+             .SleighBells, .Ratchet, .FingerCymbal, .Anvil, .BellTree, .MarkTree, .Gong]
+        } else {
+            [.FrameDrum, .Darbuka, .Conga, .Bongo, .RopeSnare, .Shaker, .Tambourine,
+             .TambourineShake, .Woodblock, .Claves, .TriangleOpen, .TriangleMuted, .Ratchet, .FingerCymbal]
+        }
+        for p in show {
+            let dec: f32 = if p is .Ratchet || p is .MarkTree || p is .BellTree || p is .TambourineShake || p is .SleighBells { 0.22 } else { 0.85 }
+            out.push(DrumHit { at_s: t, piece: p, vel: 0.80, decay: dec })
+            t = t + (if p is .Gong || p is .TriangleOpen { 0.26 } else { 0.19 })
+        }
+        let g0 = t + 0.35
+        if style is .Orchestral { ddm_orchestral_groove(mut out, g0) } else { ddm_chamber_folk_groove(mut out, g0) }
+        return out
+    }
+
+    let pieces = drum_pieces_all()
+    let core_n = std.num.min(22u64, pieces.len())
+    for i in 0..core_n {
+        let p = pieces[i]
+        let vel: f32 = if p is .SnareGhost { 0.38 } else if p is .Crash { 0.82 } else { 0.86 }
+        out.push(DrumHit { at_s: t, piece: p, vel })
+        let gap: f64 = match p {
+            .HatOpen => 0.26
+            .Crash => 0.30
+            .Ride | .KickSub => 0.24
+            _ => 0.19
+        }
+        t = t + gap
+    }
+
+    let g0 = t + 0.40
+    if style is .JazzBrush { ddm_brush_groove(mut out, g0); return out }
+    if style is .JazzStick { ddm_stick_groove(mut out, g0); return out }
+    if style is .HyperTight { ddm_blast_groove(mut out, g0); return out }
+
+    // Two bars of sixteenths with ghost notes.
+    let step: f64 = if style is .Cinematic { 0.112 } else { 0.102 }
+    let swing: f64 = if style is .PunchyFunk { 0.012 } else { 0.006 }
+    let time_piece: DrumPiece = .HatClosed
+
+    for s in 0..32 {
+        let sw = if (s & 1) == 1 { swing } else { 0.0 }
+        let at = g0 + s.to_f64() * step + sw
+        let bar_s = s % 16
+
+        if s == 14 {
+            out.push(DrumHit { at_s: at, piece: .HatOpen, vel: 0.72 })
+        } else if s == 15 {
+            out.push(DrumHit { at_s: at, piece: .HatClosed, vel: 0.62 })
+        } else if s < 26 && (bar_s % 2 == 0 || (style is .PunchyFunk && bar_s == 11)) {
+            let hv: f32 = if bar_s % 4 == 0 { 0.72 } else { 0.46 }
+            out.push(DrumHit { at_s: at, piece: time_piece, vel: hv })
+        }
+
+        if s == 0 || s == 7 || s == 10 || s == 16 || s == 19 || s == 23 {
+            let kv: f32 = if bar_s == 0 { 0.94 } else { 0.78 }
+            let kp: DrumPiece = if (style is .Electronic || style is .Cinematic) && bar_s == 0 { .KickSub } else { .Kick }
+            out.push(DrumHit { at_s: at, piece: kp, vel: kv })
+        }
+
+        if s == 4 || s == 20 {
+            out.push(DrumHit { at_s: at, piece: .Snare, vel: 0.88 })
+        } else if s == 12 {
+            out.push(DrumHit { at_s: at, piece: .Rimshot, vel: 0.92, flam_ms: 14.0 })
+        } else if s == 2 || s == 6 || s == 9 || s == 13 || s == 18 || s == 22 || s == 25 {
+            out.push(DrumHit { at_s: at, piece: .SnareGhost, vel: 0.28 })
+        }
+
+        if s == 0 { out.push(DrumHit { at_s: at, piece: .Splash, vel: 0.66 }) }
+        if (s == 4 || s == 20) && (style is .Electronic || style is .PunchyFunk) {
+            out.push(DrumHit { at_s: at, piece: .Clap, vel: 0.48 })
+        }
+        if s == 6 || s == 14 || s == 22 { out.push(DrumHit { at_s: at, piece: .Shaker, vel: 0.36 }) }
+    }
+
+    let fill_t = g0 + 26.0 * step
+    push_drum_roll(mut out, DrumRollSpec {
+        start_s: fill_t, piece: .Snare, count: 4u32, span_s: step * 2.2, vel_start: 0.24, vel_end: 0.78,
+    })
+    out.push(DrumHit { at_s: g0 + 29.0 * step, piece: .TomHigh, vel: 0.84 })
+    out.push(DrumHit { at_s: g0 + 30.0 * step, piece: .TomMid, vel: 0.86 })
+    out.push(DrumHit { at_s: g0 + 31.0 * step, piece: .TomLow, vel: 0.90 })
+    let end_t = g0 + 32.0 * step
+    out.push(DrumHit { at_s: end_t, piece: .Kick, vel: 0.95 })
+    out.push(DrumHit { at_s: end_t, piece: .Crash, vel: 0.78 })
+    out
+}
+
+/// Length of a rendering of `hits`, accounting for multi-stroke cascade spans and long-tail pieces
+/// (`Gong`, `TriangleOpen`, `ConcertBass`, `BellTree`, `MarkTree`, `FingerCymbal`, `Crash`), with
+/// at least two seconds of ring after each finite hit.
+pub fn drum_hits_len(hits: [DrumHit]) -> f64 {
+    let end_s: f64 = 2.0
+    for i in 0..hits.len() {
+        let h = hits[i]
+        if !std.f64.is_finite(h.at_s) { continue }
+        let raw_dec = if std.f32.is_finite(h.decay) { h.decay } else { 1.0 }
+        let dec = clamp_f32(raw_dec, 0.2, 3.0).to_f64()
+        let span: f64 = dbp_cascade_span_s(h.piece, raw_dec)
+        let tail: f64 = match h.piece {
+            .Gong => std.num.max(2.0, 6.0 * dec)
+            .TriangleOpen => std.num.max(2.0, 4.2 * dec)
+            .ConcertBass => std.num.max(2.0, 3.4 * dec)
+            .BellTree | .MarkTree | .FingerCymbal => std.num.max(2.0, 3.5 * dec)
+            .Crash => std.num.max(2.0, 3.2 * dec)
+            _ => 2.0
+        }
+        end_s = std.num.max(end_s, h.at_s + span + tail)
+    }
+    end_s
+}

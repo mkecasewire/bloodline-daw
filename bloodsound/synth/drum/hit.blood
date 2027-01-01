@@ -1,0 +1,602 @@
+/// Measured drum and cymbal voice: plays the damped modes and the noise field that [[HitFit]] found
+/// in recorded hits, from tables of numbers. Every strike draws its own noise, mode balance and
+/// layer, so repeated notes never sound like one repeated recording.
+namespace bloodsound
+
+/// Third-octave noise bands from 100 Hz.
+pub const HIT_BANDS: u64 = 24
+/// Moments at which the noise field is described.
+pub const HIT_KNOTS: u64 = 12
+/// Reference Nyquist bandwidth (Hz) against which `HitTable` noise power is normalized.
+pub const HIT_REF_NYQUIST_HZ: f64 = 24000.0
+
+/// Center frequency of noise band `b`.
+pub fn hit_band_hz(b: u64) -> f64 { 100.0 * std.f64.pow(2.0, b.to_f64() / 3.0) }
+
+/// Q of each of the two band-pass stages of band `b`. Digital filters get narrower toward half the
+/// sample rate, so the top bands open up to stay a third of an octave wide.
+pub fn hit_band_q(b: u64, rate: SampleRate) -> f64 {
+    let a = std.f64.PI * std.num.min(0.47, hit_band_hz(b) / rate.hz())
+    let t = std.f64.tan(a)
+    std.num.max(0.3, 3.1 * t / (a * (1.0 + t * t)))
+}
+
+priv const HV_QUADS: u64 = 64
+priv const HV_NOISE: u64 = 6
+/// Samples between two updates of the noise levels.
+priv const HV_STEP: u32 = 16u32
+priv const HV_LN1000: f64 = 6.907755278982137
+priv const HV_LOG2_10_OVER_20: f32 = 0.16609640474436813
+/// Table header: layers, modes, first knot, then likeness and balance of the channels per band.
+pub const HIT_TABLE_HEAD: u64 = 51
+/// Entries per partial: frequency, level, decay and phase on the left, level and phase of the right
+/// relative to it.
+pub const HIT_TABLE_MODE: u64 = 6
+/// Entries per layer besides partials and noise: velocity, loudness and pitch.
+pub const HIT_TABLE_LAYER: u64 = 3
+
+/// One velocity layer of a decoded table.
+@derive(Copy)
+priv struct HvLayer {
+    vel: f32 = 0.0
+    loud_db: f32 = 0.0
+    /// MIDI pitch of the recording, 0 for drums.
+    key: f32 = 0.0
+}
+
+/// Decoded measurements of one drum or cymbal.
+pub struct HitTable {
+    priv layers: Vec<HvLayer> = []
+    priv modes: u64 = 0
+    /// Six numbers per mode: Hz, amplitude, seconds, turns, and the right channel over the left as a
+    /// complex ratio.
+    priv mode: Vec<f32> = []
+    /// Noise level in dB, `layer * band * knot`.
+    priv noise: Vec<f32> = []
+    priv knot_s: [f32; 12] = [0.0; 12]
+    /// Correlation of the two noise channels, and their gains.
+    priv icc: [f32; 24] = [1.0; 24]
+    priv left: [f32; 24] = [1.0; 24]
+    priv right: [f32; 24] = [1.0; 24]
+}
+
+/// A table that plays nothing.
+pub fn HitTable.empty() -> HitTable { HitTable {} }
+
+/// Whether the table holds any measured layer.
+pub fn HitTable.is_empty(t: HitTable) -> bool { t.layers.is_empty() }
+
+/// Table entry for a partial at `hz`: steps of 0.1 Hz up to 3 kHz and of 0.5 Hz up to 19 kHz.
+pub fn hit_hz_code(hz: f64) -> u16 {
+    let x = if hz < 3000.0 { hz * 10.0 } else { 30000.0 + (hz - 3000.0) * 2.0 }
+    std.f64.round(clamp_f64(x, 0.0, 65535.0)).to_u16()
+}
+
+/// Frequency of the table entry `code`.
+pub fn hit_code_hz(code: u16) -> f64 {
+    let x = code.to_f64()
+    if x < 30000.0 { x * 0.1 } else { 3000.0 + (x - 30000.0) * 0.5 }
+}
+
+/// Table entry for a partial of a pitched table: steps of 0.01 Hz up to 320 Hz, then 4.6 steps per cent.
+pub fn hit_fine_code(hz: f64) -> u16 {
+    let x = if hz < 320.0 { hz * 100.0 } else { 32000.0 + 5520.0 * std.f64.log2(hz / 320.0) }
+    std.f64.round(clamp_f64(x, 0.0, 65535.0)).to_u16()
+}
+
+/// Frequency of the table entry `code` in a pitched table.
+pub fn hit_fine_hz(code: u16) -> f64 {
+    let x = code.to_f64()
+    if x < 32000.0 { x * 0.01 } else { 320.0 * std.f64.pow(2.0, (x - 32000.0) / 5520.0) }
+}
+
+/// Decodes the flat number format written by `hit_lab table`.
+pub fn HitTable.decode(raw: [u16]) -> HitTable {
+    let t = HitTable {}
+    if raw.len() < HIT_TABLE_HEAD { return t }
+    let nl = raw[0].to_u64()
+    let step = HIT_TABLE_LAYER + HIT_TABLE_MODE * raw[1].to_u64() + HIT_BANDS * HIT_KNOTS
+    if raw.len() < HIT_TABLE_HEAD + nl * step { return t }
+    t.modes = std.num.min(raw[1].to_u64(), HV_QUADS * 4)
+    for k in 1..HIT_KNOTS { t.knot_s[k] = raw[2].to_f32() * 1.0e-6 * (1u64 << (k - 1)).to_f32() }
+    for b in 0..HIT_BANDS {
+        t.icc[b] = clamp_f32(raw[3 + b].to_f32() * 0.01 - 1.0, -1.0, 1.0)
+        let r = db_to_lin(0.2 * (raw[27 + b].to_f32() - 500.0))
+        t.left[b] = std.f32.sqrt(2.0 * r / (1.0 + r))
+        t.right[b] = std.f32.sqrt(2.0 / (1.0 + r))
+    }
+    for l in 0..nl {
+        let at = HIT_TABLE_HEAD + l * step
+        t.layers.push(HvLayer { vel: raw[at].to_f32() * 0.01, loud_db: -0.1 * raw[at + 1].to_f32(), key: raw[at + 2].to_f32() * 0.01 })
+        for m in 0..t.modes {
+            let q = at + HIT_TABLE_LAYER + HIT_TABLE_MODE * m
+            t.mode.push((if raw[at + 2] > 0u16 { hit_fine_hz(raw[q]) } else { hit_code_hz(raw[q]) }).to_f32())
+            t.mode.push(db_to_lin(-0.1 * raw[q + 1].to_f32()))
+            t.mode.push(raw[q + 2].to_f32() * 0.001)
+            t.mode.push(raw[q + 3].to_f32() / 360.0)
+            let g = db_to_lin(0.1 * raw[q + 4].to_f32() - 50.0)
+            let (sn, cs) = std.f64.sin_cos(std.f64.PI * raw[q + 5].to_f64() / 180.0)
+            t.mode.push(g * cs.to_f32())
+            t.mode.push(g * sn.to_f32())
+        }
+        let z = at + HIT_TABLE_LAYER + HIT_TABLE_MODE * raw[1].to_u64()
+        for i in 0..(HIT_BANDS * HIT_KNOTS) { t.noise.push(-0.5 * raw[z + i].to_f32()) }
+    }
+    t
+}
+
+/// Clamps each mode's R/L phase angle into `[-max_rad, +max_rad]` (preserving R/L magnitude) and
+/// floors negative per-band noise ICC at `0.0`, keeping spaced-pair tables mono-safe without
+/// collapsing natural stereo width.
+priv fn hv_clamp_phase(mut t: HitTable, max_rad: f64) {
+    for b in 0..HIT_BANDS {
+        if t.icc[b] < 0.0 { t.icc[b] = 0.0 }
+    }
+    let total = t.layers.len() * t.modes
+    for m in 0..total {
+        let i = m * 6
+        let re = t.mode[i + 4].to_f64()
+        let im = t.mode[i + 5].to_f64()
+        let ph = std.f64.atan2(im, re)
+        if ph.abs() > max_rad {
+            let g = std.f64.sqrt(re * re + im * im)
+            let cp = clamp_f64(ph, -max_rad, max_rad)
+            let (sn, cs) = std.f64.sin_cos(cp)
+            t.mode[i + 4] = (g * cs).to_f32()
+            t.mode[i + 5] = (g * sn).to_f32()
+        }
+    }
+}
+
+/// How one strike departs from the measured hit.
+@derive(Copy)
+priv struct HvStrike {
+    vel: f32 = 0.8
+    seed: u64 = 1
+    /// Frequency ratio of the modes.
+    tune: f32 = 1.0
+    /// Decay time ratios of modes and noise.
+    ring: f32 = 1.0
+    tail: f32 = 1.0
+    /// Gains of modes, noise and the first milliseconds of noise.
+    body: f32 = 1.0
+    air: f32 = 1.0
+    snap: f32 = 1.0
+    /// Tilt around 1 kHz, dB per octave.
+    tilt: f32 = 0.0
+    /// Loudness of a strong hit (velocity 0.9) over its first 100 ms, and the range over all velocities.
+    level_db: f32 = -24.0
+    dyn_db: f32 = 26.0
+    /// Optional radial strike position in `[0, 1]` (0 = center, 1 = edge); `< 0` disables weighting.
+    zone: f32 = -1.0
+}
+
+/// Noise bands at one sample rate, shared by all voices of a kit.
+priv struct HvBank {
+    rate: SampleRate = SampleRate.studio()
+    c1: [simd<f32, 4>; 6] = [std.simd.f32x4.splat(0.0); 6]
+    c2: [simd<f32, 4>; 6] = [std.simd.f32x4.splat(0.0); 6]
+    c3: [simd<f32, 4>; 6] = [std.simd.f32x4.splat(0.0); 6]
+    /// Spread of a settled filter state.
+    warm: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
+    unit: [f32; 24] = [0.0; 24]
+}
+
+/// State of one sounding hit. Fixed storage, so a strike never allocates.
+priv struct HvVoice {
+    live: bool = false
+    quads: u64 = 0
+    n: u32 = 0u32
+    seed: u64 = 1
+    wide: bool = false
+    re: [simd<f32, 4>; 64] = [std.simd.f32x4.splat(0.0); 64]
+    im: [simd<f32, 4>; 64] = [std.simd.f32x4.splat(0.0); 64]
+    rc: [simd<f32, 4>; 64] = [std.simd.f32x4.splat(0.0); 64]
+    rs: [simd<f32, 4>; 64] = [std.simd.f32x4.splat(0.0); 64]
+    /// Right channel over the left, as a complex ratio.
+    xr: [simd<f32, 4>; 64] = [std.simd.f32x4.splat(0.0); 64]
+    xi: [simd<f32, 4>; 64] = [std.simd.f32x4.splat(0.0); 64]
+    /// Sample at which a quad has fallen below -90 dBFS.
+    ends: [u32; 64] = [0u32; 64]
+    // Noise filters: two channels, two stages, six quads.
+    s1: [simd<f32, 4>; 24] = [std.simd.f32x4.splat(0.0); 24]
+    s2: [simd<f32, 4>; 24] = [std.simd.f32x4.splat(0.0); 24]
+    gain: [simd<f32, 4>; 6] = [std.simd.f32x4.splat(0.0); 6]
+    slope: [simd<f32, 4>; 6] = [std.simd.f32x4.splat(0.0); 6]
+    same: [simd<f32, 4>; 6] = [std.simd.f32x4.splat(1.0); 6]
+    own: [simd<f32, 4>; 6] = [std.simd.f32x4.splat(0.0); 6]
+    level: [f32; 288] = [-140.0; 288]
+    knot: [f32; 12] = [0.0; 12]
+    seg: u64 = 0
+    /// Noise lost since [[hv_stop]] in dB, and how much more per step.
+    drop: f32 = 0.0
+    fall: f32 = 0.0
+    /// Decay time that a damper imposes, 0 while the voice rings freely.
+    stop: f32 = 0.0
+}
+
+/// Sum of three uniforms, close enough to a bell curve with unit spread.
+@inline
+priv fn hv_bell(mut seed: u64) -> f32 { rng_bipolar(mut seed) + rng_bipolar(mut seed) + rng_bipolar(mut seed) }
+
+/// Four independent uniform samples from one random word. Neighboring bands overlap, so feeding them
+/// the same noise would make them cancel.
+@inline
+priv fn hv_noise4(mut seed: u64) -> simd<f32, 4> {
+    let w = splitmix64_next(mut seed)
+    let k: f32 = 3.0517578125e-5
+    let a: [f32; 4] = [
+        (w & 0xFFFFu64).to_f32() * k - 1.0, ((w >> 16) & 0xFFFFu64).to_f32() * k - 1.0,
+        ((w >> 32) & 0xFFFFu64).to_f32() * k - 1.0, (w >> 48).to_f32() * k - 1.0,
+    ]
+    std.simd.f32x4.from_array(a)
+}
+
+/// Random contour over frequency for one strike, in -1..1. Partials closer than a semitone move
+/// together, as they do when the stick lands somewhere else.
+@inline
+priv fn hv_contour(seed: u64, hz: f32) -> f32 {
+    let x = 12.0 * std.f32.log2(std.num.max(20.0, hz) / 20.0)
+    let c = std.f32.floor(x)
+    let u = x - c
+    let sa = seed ^ (c.to_u64() + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15u64)
+    let sb = seed ^ (c.to_u64() + 2).wrapping_mul(0x9E37_79B9_7F4A_7C15u64)
+    let a = rng_bipolar(mut sa)
+    let b = rng_bipolar(mut sb)
+    a + (b - a) * u * u * (3.0 - 2.0 * u)
+}
+
+/// Sets up the noise bands for `rate`.
+priv fn hv_prepare(mut v: HvBank, rate: SampleRate) {
+    v.rate = rate
+    let sr = rate.hz()
+    for g in 0..HV_NOISE {
+        let a1: [f32; 4] = [0.0; 4]
+        let a2: [f32; 4] = [0.0; 4]
+        let a3: [f32; 4] = [0.0; 4]
+        for l in 0..4 {
+            let b = g * 4 + l
+            let fc = hit_band_hz(b)
+            let k = 1.0 / hit_band_q(b, rate)
+            let t = std.f64.tan(std.f64.PI * std.num.min(0.47, fc / sr))
+            let d = 1.0 / (1.0 + t * (t + k))
+            a1[l] = d.to_f32()
+            a2[l] = (t * d).to_f32()
+            a3[l] = (t * t * d).to_f32()
+            // Uniform noise has a variance of one third. Each stage peaks at Q, and tables count power
+            // over the studio bandwidth.
+            v.unit[b] = if fc < 0.47 * sr { (std.f64.sqrt(3.0 * 0.5 * sr / HIT_REF_NYQUIST_HZ) * k * k).to_f32() } else { 0.0 }
+        }
+        v.c1[g] = std.simd.f32x4.from_array(a1)
+        v.c2[g] = std.simd.f32x4.from_array(a2)
+        v.c3[g] = std.simd.f32x4.from_array(a3)
+    }
+    // Let both stages run once to learn how far their states swing, so a strike can start settled.
+    let seed: u64 = 0x5EED_0F_B0A7u64
+    let x1: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
+    let x2: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
+    let acc: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
+    let two = std.simd.f32x4.splat(2.0)
+    let runs = rate.frames(0.35)
+    let skip = rate.frames(0.05)
+    for i in 0..runs {
+        let x = hv_noise4(mut seed)
+        for g in 0..HV_NOISE {
+            let y = x
+            for q in 0..2 {
+                let j = q * 6 + g
+                let v3 = y - x2[j]
+                let v1 = std.simd.f32x4.fma(v.c1[g], x1[j], v.c2[g] * v3)
+                let v2 = x2[j] + std.simd.f32x4.fma(v.c2[g], x1[j], v.c3[g] * v3)
+                x1[j] = two * v1 - x1[j]
+                x2[j] = two * v2 - x2[j]
+                y = v1
+                if i >= skip { acc[j] = std.simd.f32x4.fma(x1[j], x1[j], acc[j]) }
+            }
+        }
+    }
+    let inv = 1.0 / (runs - skip).to_f32()
+    for j in 0..12 {
+        let a = std.simd.f32x4.to_array(acc[j])
+        for l in 0..4 { a[l] = std.f32.sqrt(a[l] * inv) }
+        v.warm[j] = std.simd.f32x4.from_array(a)
+    }
+}
+
+/// Noise level of band `b` at knot `k` for a velocity between two layers.
+@inline
+priv fn hv_blend(t: HitTable, lo: u64, hi: u64, u: f32, i: u64) -> f32 {
+    let a = t.noise[lo * 288 + i]
+    a + u * (t.noise[hi * 288 + i] - a)
+}
+
+/// Loads `strike` of the measured hit `t` into `v`.
+@budget(max_heap_allocs: 0)
+priv fn hv_strike(mut v: HvVoice, bank: HvBank, t: HitTable, strike: HvStrike) {
+    v.live = false
+    v.n = 0u32
+    v.quads = 0
+    v.seg = 0
+    v.drop = 0.0
+    v.fall = 0.0
+    v.stop = 0.0
+    v.seed = strike.seed | 1u64
+    let nl = t.layers.len()
+    if nl == 0 { return }
+    let vel = clamp_f32(strike.vel, 0.0, 1.0)
+    let sr = bank.rate.hz()
+    let lo: u64 = 0
+    while lo + 2 < nl && t.layers[lo + 1].vel < vel { lo += 1 }
+    let hi = std.num.min(nl - 1, lo + 1)
+    let span = t.layers[hi].vel - t.layers[lo].vel
+    let u = if span > 0.001 { (vel - t.layers[lo].vel) / span } else { 0.0 }
+    // Tone comes from the measured layers. Loudness follows one law for all drums, because libraries
+    // record anything between 10 and 40 dB for the same marking.
+    let loud = strike.level_db + strike.dyn_db * (vel - 0.9) - 40.0 * std.num.max(0.0, 0.25 - vel)
+    // Modes come from one layer, picked at random near the border between two.
+    let pick = if clamp_f32(u, 0.0, 1.0) + 0.30 * rng_bipolar(mut v.seed) > 0.5 { hi } else { lo }
+    let fix = db_to_lin(loud - t.layers[pick].loud_db) * strike.body
+
+    let spot = splitmix64_next(mut v.seed)
+    let nm = t.modes
+    let nq = (nm + 3) / 4
+    let max_hz = 0.46 * sr
+    for q in 0..nq {
+        let re: [f32; 4] = [0.0; 4]
+        let im: [f32; 4] = [0.0; 4]
+        let rc: [f32; 4] = [0.0; 4]
+        let rs: [f32; 4] = [0.0; 4]
+        let xr: [f32; 4] = [0.0; 4]
+        let xi: [f32; 4] = [0.0; 4]
+        let end: u32 = 0u32
+        for l in 0..4 {
+            let m = q * 4 + l
+            if m >= nm { continue }
+            let i = (pick * nm + m) * 6
+            let f = t.mode[i].to_f64() * strike.tune.to_f64()
+            if !(f > 0.0 && f < max_hz) { continue }
+            // Where the stick lands moves high modes more than low ones.
+            let loose = clamp_f32(t.mode[i] / 2500.0, 0.05, 0.40)
+            let hz = t.mode[i]
+            let bend = strike.tilt * clamp_f32(std.f32.log2(std.num.max(40.0, hz) / 1000.0), -4.0, 4.0)
+            let zw: f32 = if strike.zone >= 0.0 && strike.zone <= 1.0 {
+                // Circular-membrane radial weighting: center (0.25) favors fundamental, edge (0.85) lifts overtones.
+                let dz = strike.zone - 0.30
+                let lf = clamp_f32(1.0 - hz / 320.0, 0.0, 1.0)
+                let hf = clamp_f32((hz - 380.0) / 1600.0, 0.0, 1.0)
+                clamp_f32(1.0 + dz * (-0.42 * lf + 0.38 * hf), 0.55, 1.45)
+            } else { 1.0 }
+            let amp = t.mode[i + 1] * fix * zw * (1.0 + loose * hv_contour(spot, hz)) * db_to_lin(bend)
+            let t60 = clamp_f64(t.mode[i + 2].to_f64() * strike.ring.to_f64(), 0.003, 60.0)
+            let (s0, c0) = std.f64.sin_cos(std.f64.TAU * t.mode[i + 3].to_f64())
+            // Stay > sqrt(2) * 0.5 f32 ULP below 1.0 so sqrt(rc^2 + rs^2) < 1.0 after f32 rounding.
+            let rad = std.num.min(std.f64.exp(-HV_LN1000 / (t60 * sr)), 1.0 - 1.2e-7)
+            let (sn, cs) = std.f64.sin_cos(std.f64.TAU * f / sr)
+            re[l] = amp * c0.to_f32()
+            im[l] = amp * s0.to_f32()
+            rc[l] = (rad * cs).to_f32()
+            rs[l] = (rad * sn).to_f32()
+            xr[l] = t.mode[i + 4]
+            xi[l] = t.mode[i + 5]
+            // Down to -90 dBFS in the louder channel.
+            let loudest = amp.abs() * std.num.max(1.0, std.f32.sqrt(xr[l] * xr[l] + xi[l] * xi[l]))
+            let life = t60 * std.num.max(0.0, (90.0 + 20.0 * std.f64.log10(std.num.max(1.0e-9, loudest.to_f64()))) / 60.0)
+            end = std.num.max(end, std.num.min(3.0e9, life * sr).to_u32())
+        }
+        v.re[q] = std.simd.f32x4.from_array(re)
+        v.im[q] = std.simd.f32x4.from_array(im)
+        v.rc[q] = std.simd.f32x4.from_array(rc)
+        v.rs[q] = std.simd.f32x4.from_array(rs)
+        v.xr[q] = std.simd.f32x4.from_array(xr)
+        v.xi[q] = std.simd.f32x4.from_array(xi)
+        v.ends[q] = end
+    }
+    v.quads = nq
+
+    let open = clamp_f32(strike.tail, 0.02, 20.0)
+    for k in 0..HIT_KNOTS {
+        // The first five milliseconds belong to the stick and keep their timing.
+        let s = t.knot_s[k]
+        v.knot[k] = if s <= 0.005 { s } else { 0.005 + (s - 0.005) * open }
+    }
+    let ut = clamp_f32(u, 0.0, 1.0)
+    let anchor = t.layers[lo].loud_db + ut * (t.layers[hi].loud_db - t.layers[lo].loud_db)
+    let shift = loud - anchor + lin_to_db(std.num.max(1.0e-5, strike.air).to_f64())
+    let snap = lin_to_db(std.num.max(1.0e-5, strike.snap).to_f64())
+    let wide = false
+    for b in 0..HIT_BANDS {
+        let bend = strike.tilt * clamp_f32(std.f32.log2(hit_band_hz(b).to_f32() / 1000.0), -4.0, 4.0)
+            + hv_contour(spot ^ 0xA1Eu64, hit_band_hz(b).to_f32())
+        let side = lin_to_db(t.left[b].to_f64())
+        for k in 0..HIT_KNOTS {
+            let edge = clamp_f32(1.0 - v.knot[k] / 0.012, 0.0, 1.0)
+            v.level[b * 12 + k] = hv_blend(t, lo, hi, ut, b * 12 + k) + shift + bend + snap * edge + side
+        }
+    }
+    for g in 0..HV_NOISE {
+        let c: [f32; 4] = [1.0; 4]
+        let s: [f32; 4] = [0.0; 4]
+        for l in 0..4 {
+            let b = g * 4 + l
+            // The left level is part of the gain, so the right one is relative to it.
+            let r = t.right[b] / t.left[b]
+            c[l] = t.icc[b] * r
+            s[l] = std.f32.sqrt(std.num.max(0.0, 1.0 - t.icc[b] * t.icc[b])) * r
+            if t.icc[b] < 0.985 || (r - 1.0).abs() > 0.02 { wide = true }
+        }
+        v.same[g] = std.simd.f32x4.from_array(c)
+        v.own[g] = std.simd.f32x4.from_array(s)
+        v.gain[g] = std.simd.f32x4.splat(0.0)
+        v.slope[g] = std.simd.f32x4.splat(0.0)
+    }
+    v.wide = wide
+    // Both noise channels start in the middle of a hiss that has always been there.
+    for ch in 0..2 {
+        for j in 0..12 {
+            let a: [f32; 4] = [hv_bell(mut v.seed), hv_bell(mut v.seed), hv_bell(mut v.seed), hv_bell(mut v.seed)]
+            let b: [f32; 4] = [hv_bell(mut v.seed), hv_bell(mut v.seed), hv_bell(mut v.seed), hv_bell(mut v.seed)]
+            v.s1[ch * 12 + j] = std.simd.f32x4.from_array(a) * bank.warm[j]
+            v.s2[ch * 12 + j] = std.simd.f32x4.from_array(b) * bank.warm[j]
+        }
+    }
+    hv_levels(mut v, bank, 0.0, true)
+    v.live = true
+}
+
+/// Aims the noise gains at their values one step ahead.
+@budget(max_heap_allocs: 0)
+priv fn hv_levels(mut v: HvVoice, bank: HvBank, at_s: f32, jump: bool) {
+    while v.seg + 2 < HIT_KNOTS && at_s > v.knot[v.seg + 1] { v.seg += 1 }
+    let t0 = v.knot[v.seg]
+    let t1 = v.knot[v.seg + 1]
+    // Past the last knot the final slope goes on.
+    let u = std.num.max(0.0, (at_s - t0) / std.num.max(1.0e-5, t1 - t0))
+    let inv = std.simd.f32x4.splat(1.0 / HV_STEP.to_f32())
+    v.drop += v.fall
+    for g in 0..HV_NOISE {
+        let to: [f32; 4] = [0.0; 4]
+        for l in 0..4 {
+            let b = g * 4 + l
+            let a = v.level[b * 12 + v.seg]
+            let z = v.level[b * 12 + v.seg + 1]
+            let fall = if u > 1.0 { std.num.min(-3.0, z - a) } else { z - a }
+            to[l] = bank.unit[b] * fast_exp2(std.num.max(-150.0, (if u > 1.0 { z + (u - 1.0) * fall } else { a + u * fall }) + v.drop) * HV_LOG2_10_OVER_20)
+        }
+        let x = std.simd.f32x4.from_array(to)
+        if jump { v.gain[g] = x }
+        v.slope[g] = (x - v.gain[g]) * inv
+    }
+}
+
+/// Damps everything that still rings to a decay of `t60` seconds or faster.
+@budget(max_heap_allocs: 0)
+priv fn hv_stop(mut v: HvVoice, bank: HvBank, t60: f32) {
+    if !(t60 > 0.0) || !std.f32.is_finite(t60) || (v.stop > 0.0 && t60 >= v.stop) { return }
+    // A second damper adds only what the first one left out.
+    let more = 1.0 / t60.to_f64() - (if v.stop > 0.0 { 1.0 / v.stop.to_f64() } else { 0.0 })
+    v.stop = t60
+    v.fall = -60.0 * HV_STEP.to_f32() * bank.rate.dt_f32() / t60
+    let g = std.simd.f32x4.splat(std.f64.exp(-HV_LN1000 * more / bank.rate.hz()).to_f32())
+    let end = std.num.min(3.0e9, v.n.to_f64() + 1.7 * t60.to_f64() * bank.rate.hz()).to_u32()
+    for q in 0..v.quads {
+        v.rc[q] = v.rc[q] * g
+        v.rs[q] = v.rs[q] * g
+        v.ends[q] = std.num.min(v.ends[q], end)
+    }
+}
+
+/// Next stereo sample.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn hv_step(mut v: HvVoice, bank: HvBank) -> (f32, f32) {
+    if !v.live { return (0.0, 0.0) }
+    if v.n % HV_STEP == 0u32 {
+        hv_levels(mut v, bank, (v.n + HV_STEP).to_f32() * bank.rate.dt_f32(), false)
+        // Longest modes come first, so finished quads fall off the end.
+        while v.quads > 0 && v.ends[v.quads - 1] < v.n { v.quads -= 1 }
+    }
+    let ml = std.simd.f32x4.splat(0.0)
+    let mr = std.simd.f32x4.splat(0.0)
+    for q in 0..v.quads {
+        let a = v.re[q]
+        let b = v.im[q]
+        ml = ml + a
+        mr = mr + std.simd.f32x4.fma(a, v.xr[q], std.simd.f32x4.splat(0.0) - b * v.xi[q])
+        v.re[q] = std.simd.f32x4.fma(a, v.rc[q], std.simd.f32x4.splat(DENORM_BIAS) - b * v.rs[q])
+        v.im[q] = std.simd.f32x4.fma(a, v.rs[q], b * v.rc[q])
+    }
+    let two = std.simd.f32x4.splat(2.0)
+    let nl = std.simd.f32x4.splat(0.0)
+    let nr = std.simd.f32x4.splat(0.0)
+    let xa = hv_noise4(mut v.seed)
+    let xb = if v.wide { hv_noise4(mut v.seed) } else { std.simd.f32x4.splat(0.0) }
+    for g in 0..HV_NOISE {
+        let ya = xa
+        for s in 0..2 {
+            let j = s * 6 + g
+            let v3 = ya - v.s2[j]
+            let v1 = std.simd.f32x4.fma(bank.c1[g], v.s1[j], bank.c2[g] * v3)
+            let v2 = v.s2[j] + std.simd.f32x4.fma(bank.c2[g], v.s1[j], bank.c3[g] * v3)
+            v.s1[j] = two * v1 - v.s1[j]
+            v.s2[j] = two * v2 - v.s2[j]
+            ya = v1
+        }
+        let w = ya * v.gain[g]
+        nl = nl + w
+        if v.wide {
+            let yb = xb
+            for s in 0..2 {
+                let j = 12 + s * 6 + g
+                let v3 = yb - v.s2[j]
+                let v1 = std.simd.f32x4.fma(bank.c1[g], v.s1[j], bank.c2[g] * v3)
+                let v2 = v.s2[j] + std.simd.f32x4.fma(bank.c2[g], v.s1[j], bank.c3[g] * v3)
+                v.s1[j] = two * v1 - v.s1[j]
+                v.s2[j] = two * v2 - v.s2[j]
+                yb = v1
+            }
+            nr = nr + std.simd.f32x4.fma(w, v.same[g], yb * v.gain[g] * v.own[g])
+        }
+        v.gain[g] = v.gain[g] + v.slope[g]
+    }
+    v.n = v.n + 1u32
+    let hl = std.simd.f32x4.reduce_add(nl)
+    let hr = if v.wide { std.simd.f32x4.reduce_add(nr) } else { hl }
+    (std.simd.f32x4.reduce_add(ml) + hl, std.simd.f32x4.reduce_add(mr) + hr)
+}
+
+/// Renders one hit of the table without any room, for judging a fit.
+pub fn HitTable.render(t: HitTable, vel: f32, seconds: f64, rate: SampleRate, seed: u64) -> AudioBuffer {
+    let n = rate.frames(seconds)
+    if n == 0 || n > 0x1FFF_FFFFu64 { return AudioBuffer.silent(rate.hz_u32(), 0) }
+    let pre = rate.frames(0.02)
+    let out = AudioBuffer.silent(rate.hz_u32(), n + pre)
+    if t.is_empty() || !(vel > 0.0) { return out }
+    let bank = HvBank {}
+    hv_prepare(mut bank, rate)
+    let v = HvVoice {}
+    hv_strike(mut v, bank, t, HvStrike { vel: clamp_f32(vel, 0.0, 1.0), seed })
+    for i in 0..n {
+        let (l, r) = hv_step(mut v, bank)
+        out.samples[(pre + i) * 2] = l
+        out.samples[(pre + i) * 2 + 1] = r
+    }
+    out
+}
+
+/// A table with one layer, no modes and the same noise level everywhere.
+priv fn hv_test_table(db: f32, similar: u16) -> HitTable {
+    let raw: Vec<u16> = [1u16, 0u16, 2500u16]
+    for _ in 0..HIT_BANDS { raw.push(similar) }
+    for _ in 0..HIT_BANDS { raw.push(500u16) }
+    raw.push(80u16)
+    raw.push(200u16)
+    raw.push(0u16)
+    for _ in 0..(HIT_BANDS * HIT_KNOTS) { raw.push((-2.0 * db).to_u16()) }
+    HitTable.decode(raw.view_of())
+}
+
+test "synth.drum_hit: partial frequencies survive the table up to 19 kHz" {
+    let list: [f64; 8] = [31.4, 440.0, 2999.9, 3000.0, 6553.5, 9876.5, 13999.0, 18999.5]
+    for hz in list {
+        assert (hit_code_hz(hit_hz_code(hz)) - hz).abs() <= 0.25
+        assert (hit_fine_hz(hit_fine_code(hz)) / hz - 1.0).abs() < 2.0e-4
+    }
+}
+
+test "synth.drum_hit: noise plays at the level the table asks for, at every rate" {
+    let t = hv_test_table(-30.0, 200u16)
+    for rate in [SampleRate.studio(), SampleRate.from_hz(44100u32) ?? SampleRate.studio(), SampleRate.from_hz(96000u32) ?? SampleRate.studio()] {
+        let bank = HvBank {}
+        hv_prepare(mut bank, rate)
+        let v = HvVoice {}
+        hv_strike(mut v, bank, t, HvStrike { vel: 0.9, seed: 5, level_db: -20.0 })
+        let e: f64 = 0.0
+        let n = rate.frames(0.5)
+        for _ in 0..n {
+            let (l, _r) = hv_step(mut v, bank)
+            e += l.to_f64() * l.to_f64()
+        }
+        let db = 10.0 * std.f64.log10(e / n.to_f64())
+        assert (db + 30.0).abs() < 1.0
+    }
+}

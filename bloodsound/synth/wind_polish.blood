@@ -1,0 +1,232 @@
+/// Shared H+N+T v4 table-polishing helpers and slow-attack solo-wind `Patch` builder used by
+/// `woodwinds.blood`, `low_brass.blood`, `horns.blood`, and `bowed.blood`.
+/// Preserves each caller's exact residual/EQ ordering so reference renders stay bit-identical.
+namespace bloodsound
+
+/// Parameters for [[wp_adjust_residual]] (3-plane `atk`/`sus`/`rel` residual cleanup).
+@derive(Copy)
+priv struct WpResidualSpec {
+    sub_f0_ratio: f64
+    hum_min_f0_hz: f64
+    hum_cap_hi_db: f32
+    sub_min_db: f32
+    lf_min_db: f32
+    hum_hz: f64 = 140.0
+    hum_cap_lo_db: f32 = -76.0
+    atk_cap_db: f32 = 0.0
+    atk_over_sus_db: f32 = 0.0
+    cap_attack: bool = true
+    cap_after_lf: bool = false
+    cap_release: bool = false
+    rel_over_sus_db: f32 = 0.0
+}
+
+/// Shared per-instrument H+N+T v4 table-polish settings for [[wp_polish_v4]].
+priv struct WpPolishSpec {
+    min_rise_ms: f32
+    max_rise_ms: f32
+    atk_cap_db: f32
+    atk_over_sus_db: f32
+    fix_body_edges: bool = false
+    scoop_lo: f32 = -28.0
+    scoop_hi: f32 = 14.0
+    sag_lo: f32 = -14.0
+    sag_hi: f32 = 6.0
+    sub_f0_ratio: f64 = 0.72
+    hum_min_f0_hz: f64 = 150.0
+    sub_min_db: f32 = -26.0
+    /// Fraction (0..1) of HornV2's hardcoded +2 dB (< 460 Hz) open-brass shelf to subtract.
+    warm_comp: f32 = 0.0
+    /// Optional high-shelf trim (dB) applied only to residual `noise_db` (preserves `rel - sus`).
+    hf_noise_hz: f64 = 0.0
+    hf_noise_db: f64 = 0.0
+    halo_hz: f64 = 0.0
+    halo_db: f64 = 0.0
+    h1_beta_scale: f32 = 1.0
+    h2_beta_scale: f32 = 1.0
+    eq: EqSpec
+}
+
+/// Clamps `rise_ms` per dynamic layer to `[min_rise_ms, max_rise_ms]` and runs 4 passes of
+/// geometric-mean smoothing on adjacent rows within `neighbor_span` semitones whose ratio exceeds
+/// `1.85x`.
+priv fn wp_smooth_rise(mut t: HornV2Table, min_rise_ms: f32, max_rise_ms: f32, neighbor_span: f32) {
+    for li in 0..t.layers() {
+        let a = t.layer_at[li]; let b = t.layer_at[li + 1]
+        for i in a..b { t.rise_ms[i] = clamp_f32(t.rise_ms[i], min_rise_ms, max_rise_ms) }
+        for _ in 0..4 {
+            for i in (a + 1)..b {
+                if t.midi[i] - t.midi[i - 1] <= neighbor_span {
+                    let p = t.rise_ms[i - 1]; let r = t.rise_ms[i]
+                    if r > p * 1.85 {
+                        let g = std.f32.sqrt(p * r)
+                        t.rise_ms[i - 1] = g * 0.74; t.rise_ms[i] = g * 1.35
+                    } else if p > r * 1.85 {
+                        let g = std.f32.sqrt(p * r)
+                        t.rise_ms[i - 1] = g * 1.35; t.rise_ms[i] = g * 0.74
+                    }
+                }
+            }
+        }
+        for i in a..b { t.rise_ms[i] = clamp_f32(t.rise_ms[i], min_rise_ms, max_rise_ms) }
+    }
+}
+
+/// Bounds extreme measured onset-scoop and release-sag outliers on a decoded [[HornV2Table]].
+priv fn wp_clamp_pitch_edges(mut t: HornV2Table, scoop_lo: f32, scoop_hi: f32, sag_lo: f32, sag_hi: f32) {
+    for i in 0..t.scoop_cents.len() {
+        t.scoop_cents[i] = clamp_f32(t.scoop_cents[i], scoop_lo, scoop_hi)
+    }
+    for i in 0..t.rel_sag_cents.len() {
+        t.rel_sag_cents[i] = clamp_f32(t.rel_sag_cents[i], sag_lo, sag_hi)
+    }
+}
+
+/// Optionally caps leaked attack-noise spikes (before or after LF suppression) and release-noise
+/// spikes, suppresses low-frequency room-hum spikes, and rolls off sub-fundamental residual rumble
+/// at `-18 dB/oct` across all three planes (`atk`, `sus`, `rel`) together so `rel - sus` stays intact.
+priv fn wp_adjust_residual(mut t: HornV2Table, cfg: WpResidualSpec) {
+    let nn = 3 * H2_NBANDS
+    for r in 0..t.rows {
+        let f0 = 440.0 * std.f64.pow(2.0, (t.midi[r].to_f64() - 69.0) / 12.0)
+        let fc = cfg.sub_f0_ratio * f0
+        let hum_cap = clamp_f32(t.noise_db[r * nn + H2_NBANDS + 5], cfg.hum_cap_lo_db, cfg.hum_cap_hi_db)
+        for b in 0..H2_NBANDS {
+            let hz = h2_nband_hz(b)
+            let base = r * nn + b
+            let ns = t.noise_db[base + H2_NBANDS]
+            if cfg.cap_attack && !cfg.cap_after_lf {
+                let cap = std.num.min(cfg.atk_cap_db, ns + cfg.atk_over_sus_db)
+                if t.noise_db[base] > cap { t.noise_db[base] = cap }
+            }
+            let hum_d = if hz < cfg.hum_hz && f0 > cfg.hum_min_f0_hz && ns > hum_cap { hum_cap - ns } else { 0.0 }
+            let sub_d = if hz < fc { clamp_f32((-18.0 * std.f64.log2(fc / hz)).to_f32(), cfg.sub_min_db, 0.0) } else { 0.0 }
+            let d_lf = clamp_f32(hum_d + sub_d, cfg.lf_min_db, 0.0)
+            if d_lf < 0.0 {
+                t.noise_db[base] += d_lf
+                t.noise_db[base + H2_NBANDS] += d_lf
+                t.noise_db[base + 2 * H2_NBANDS] += d_lf
+            }
+            if cfg.cap_attack && cfg.cap_after_lf {
+                let cap = std.num.min(cfg.atk_cap_db, t.noise_db[base + H2_NBANDS] + cfg.atk_over_sus_db)
+                if t.noise_db[base] > cap { t.noise_db[base] = cap }
+            }
+            if cfg.cap_release {
+                let rcap = t.noise_db[base + H2_NBANDS] + cfg.rel_over_sus_db
+                if t.noise_db[base + 2 * H2_NBANDS] > rcap { t.noise_db[base + 2 * H2_NBANDS] = rcap }
+            }
+        }
+    }
+}
+
+/// Shared H+N+T v4 table-polish pass for woodwinds and low brass: optionally fixes empty `body_db`
+/// edge cliffs, smooths adjacent-key `rise_ms` outliers, bounds scoop/sag outliers, folds voicing
+/// EQ (plus optional open-brass warmth compensation) into `body_db` and Bode phase, cleans the
+/// 3-plane residual, folds noise EQ + optional mid-band halo, and scales H1/H2 Fitz-Haken `beta`.
+priv fn wp_polish_v4(mut t: HornV2Table, cfg: WpPolishSpec) {
+    if cfg.fix_body_edges && t.is_v4 { h5_fix_body_edges(mut t) }
+    wp_smooth_rise(mut t, cfg.min_rise_ms, cfg.max_rise_ms, 3.0)
+    wp_clamp_pitch_edges(mut t, cfg.scoop_lo, cfg.scoop_hi, cfg.sag_lo, cfg.sag_hi)
+    for i in 0..t.body_db.len() {
+        let hz = h2_body_hz(i)
+        if cfg.warm_comp > 0.0 && hz < 460.0 {
+            let wc = -2.0 * cfg.warm_comp * (1.0 - clamp_f32(((hz - 180.0) / 280.0).to_f32(), 0.0, 1.0))
+            t.body_db[i] += hn_reed_eq_db(hz, cfg.eq) + wc
+        } else {
+            t.body_db[i] += hn_reed_eq_db(hz, cfg.eq)
+        }
+    }
+    t.body_ph = h2_bode_phase(t.body_db.view_of(), 60.0, 20000.0)
+    wp_adjust_residual(mut t, WpResidualSpec {
+        sub_f0_ratio: cfg.sub_f0_ratio, hum_min_f0_hz: cfg.hum_min_f0_hz, hum_cap_hi_db: -64.0,
+        sub_min_db: cfg.sub_min_db, lf_min_db: -32.0,
+        atk_cap_db: cfg.atk_cap_db, atk_over_sus_db: cfg.atk_over_sus_db,
+    })
+    wp_fold_noise_eq(mut t, cfg.eq, cfg.hf_noise_hz, cfg.hf_noise_db)
+    wp_add_noise_peak(mut t, cfg.halo_hz, 0.7, cfg.halo_db)
+    wp_scale_low_beta(mut t, cfg.h1_beta_scale, cfg.h2_beta_scale)
+}
+
+/// Folds the rate-independent voicing `eq` (via [[hn_reed_eq_db]]) and an optional residual-only
+/// high shelf (via [[hn_shelf_db]]) into all three `noise_db` planes plus `breath_env`/`click_env`.
+priv fn wp_fold_noise_eq(mut t: HornV2Table, eq: EqSpec, hf_noise_hz: f64, hf_noise_db: f64) {
+    let nn = 3 * H2_NBANDS
+    for b in 0..H2_NBANDS {
+        let hz = h2_nband_hz(b)
+        let d_eq = hn_reed_eq_db(hz, eq)
+        let d_n = if hf_noise_db != 0.0 {
+            d_eq + hn_shelf_db(hz, hf_noise_hz, hf_noise_db, true).to_f32()
+        } else {
+            d_eq
+        }
+        for r in 0..t.rows {
+            let base = r * nn + b
+            t.noise_db[base] += d_n
+            t.noise_db[base + H2_NBANDS] += d_n
+            t.noise_db[base + 2 * H2_NBANDS] += d_n
+        }
+        t.breath_env[b] += d_eq
+        t.click_env[b] += d_eq
+    }
+}
+
+/// Adds a residual-only peaking EQ band (via [[hn_peak_db]]) equally across all three `noise_db`
+/// planes (`atk`, `sus`, `rel`), leaving `breath_env`, `click_env`, and `rel - sus` intact.
+priv fn wp_add_noise_peak(mut t: HornV2Table, hz: f64, q: f64, db: f64) {
+    if db == 0.0 { return }
+    let nn = 3 * H2_NBANDS
+    for b in 0..H2_NBANDS {
+        let d = hn_peak_db(h2_nband_hz(b), hz, q, db).to_f32()
+        for r in 0..t.rows {
+            let base = r * nn + b
+            t.noise_db[base] += d
+            t.noise_db[base + H2_NBANDS] += d
+            t.noise_db[base + 2 * H2_NBANDS] += d
+        }
+    }
+}
+
+/// Scales v4 Fitz-Haken bandwidth-enhancement `beta` on H1 (`tb = 0`) and H2 (`tb = 1`) across both
+/// `atk` and `sus` planes. `is_reed: true` voices skip the brass H1/H2 `beta` gate in `horn/dsp`, so
+/// scaling `tb = 0` (and optionally `tb = 1`) suppresses the OU-noise skirt smeared below `f0`.
+priv fn wp_scale_low_beta(mut t: HornV2Table, h1_scale: f32, h2_scale: f32) {
+    if h1_scale >= 1.0 && h2_scale >= 1.0 { return }
+    let bn = 2 * H4_BETA_N
+    if t.beta.len() != t.rows * bn { return }
+    let s1 = clamp_f32(h1_scale, 0.0, 1.0)
+    let s2 = clamp_f32(h2_scale, 0.0, 1.0)
+    for r in 0..t.rows {
+        for slot in 0..2u64 {
+            let base = r * bn + slot * H4_BETA_N
+            if s1 < 1.0 { t.beta[base] *= s1 }
+            if s2 < 1.0 { t.beta[base + 1] *= s2 }
+        }
+    }
+}
+
+/// Transparent slow-attack safety leveler (24 ms attack, 1.45:1, -5.5 dB threshold) plus a natural
+/// room (`CatalogRenderSpec.dry` strips `.Room` cleanly).
+priv fn wp_solo_patch(
+    name: str,
+    key: str,
+    spec: HarmonicSpec,
+    room: RoomSpec,
+    wet: f32,
+    gain_db: f32,
+    sc_hp_hz: f32,
+    voices: u32,
+) -> Patch {
+    let chain = ChainSpec.new()
+    chain.then(.Comp(CompSpec { thresh_db: -5.5, ratio: 1.45, attack_ms: 24.0, release_ms: 180.0, knee_db: 10.0, hp_hz: sc_hp_hz }))
+    chain.blend(.Room(room), wet, .DryUnity)
+    Patch {
+        name: name.clone()
+        class_key: key.clone()
+        exciter: .Harmonic(spec)
+        resonator: .Free
+        plan: .Legato(voices)
+        chain
+        gain_db
+        lift_hz: 1u32
+    }
+}

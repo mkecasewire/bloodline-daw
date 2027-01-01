@@ -1,0 +1,461 @@
+/// Fixed-frequency carved wooden double-bass body, open-string sympathetic resonance bank,
+/// and 24-band rate-aware stochastic residual / transient / slide-scrape noise engine
+/// for [[UprightBass]] v3. All audio paths are zero-allocation and rate-aware.
+namespace bloodsound
+
+priv const UBS_BODY_QUADS: u64 = UB3_BODY_QUADS // 40 carved-body modes (UB3_BODY_MODES)
+priv const UBS_SYMP_STRINGS: u64 = 4 // E1, A1, D2, G2 (4 harmonics each = 16 modes)
+priv const UBS_NOISE_BANDS: u64 = 24
+priv const UBS_NOISE_QUADS: u64 = 6
+priv const UBS_EV_SLOTS: u64 = 8
+priv const UBS_RES_KNOTS: u64 = 10
+priv const UBS_EV_KNOTS: u64 = 6
+priv const UBS_RES_KNOT_S: [f32; 10] = [0.0, 0.005, 0.012, 0.025, 0.050, 0.100, 0.200, 0.420, 0.850, 1.800]
+priv const UBS_EV_KNOT_S: [f32; 6] = [0.0, 0.004, 0.010, 0.025, 0.060, 0.140]
+/// Canonical open-string MIDI pitches: index 0 is the C1 extension, 1..=4 are E1, A1, D2, G2.
+priv const UB_OPEN_MIDI5: [i32; 5] = [24, 28, 33, 38, 43]
+priv const UBS_DB2: f32 = 0.16609640474436813
+
+/// Center frequency (Hz) of stochastic residual band `b` in `0..24` (`60 Hz .. 16.5 kHz`).
+@inline
+priv fn ubs_band_hz(b: u64) -> f64 {
+    60.0 * std.f64.pow(16500.0 / 60.0, b.to_f64() / 23.0)
+}
+
+/// Samples the stationary 224-bin carved-body curve (24 bins/oct from 28 Hz) in dB.
+/// Never transposed with note pitch, so sliding and vibrating partials ride across the wood modes.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn ubs_body_db(hz: f32) -> f32 {
+    if !(hz > UBD_BODY_LO_HZ) { return (UBD_BODY_DB[0].to_f32() - 128.0) * 0.25 }
+    let pos = UBD_BODY_BPO * std.f32.log2(hz / UBD_BODY_LO_HZ)
+    let last = (UBD_BODY_BINS - 1).to_f32()
+    if pos >= last { return (UBD_BODY_DB[UBD_BODY_BINS - 1].to_f32() - 128.0) * 0.25 }
+    let i = pos.to_u64()
+    let u = pos - i.to_f32()
+    let a = (UBD_BODY_DB[i].to_f32() - 128.0) * 0.25
+    let b = (UBD_BODY_DB[i + 1].to_f32() - 128.0) * 0.25
+    a + u * (b - a)
+}
+
+/// Four independent uniform `[-1, 1]` noise samples from one `splitmix64` step.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn ubs_noise4(mut seed: u64) -> simd<f32, 4> {
+    let w = splitmix64_next(mut seed)
+    let k: f32 = 3.0517578125e-5
+    std.simd.f32x4.from_array([
+        (w & 0xFFFFu64).to_f32() * k - 1.0,
+        ((w >> 16) & 0xFFFFu64).to_f32() * k - 1.0,
+        ((w >> 32) & 0xFFFFu64).to_f32() * k - 1.0,
+        (w >> 48).to_f32() * k - 1.0,
+    ])
+}
+
+/// Live 40-mode carved spruce/maple body + 16-mode open-string sympathetic resonator bank.
+priv struct UbsBody {
+    // 40 Cytomic TPT SVF bandpass modes (10 quads, 47–4,097 Hz).
+    a1: [simd<f32, 4>; 10] = [std.simd.f32x4.splat(0.0); 10]
+    a2: [simd<f32, 4>; 10] = [std.simd.f32x4.splat(0.0); 10]
+    a3: [simd<f32, 4>; 10] = [std.simd.f32x4.splat(0.0); 10]
+    gl: [simd<f32, 4>; 10] = [std.simd.f32x4.splat(0.0); 10]
+    gr: [simd<f32, 4>; 10] = [std.simd.f32x4.splat(0.0); 10]
+    ic1: [simd<f32, 4>; 10] = [std.simd.f32x4.splat(0.0); 10]
+    ic2: [simd<f32, 4>; 10] = [std.simd.f32x4.splat(0.0); 10]
+    // 4 open strings x 4 harmonics sympathetic coupled-form resonators.
+    s_re: [simd<f32, 4>; 4] = [std.simd.f32x4.splat(0.0); 4]
+    s_im: [simd<f32, 4>; 4] = [std.simd.f32x4.splat(0.0); 4]
+    s_cs: [simd<f32, 4>; 4] = [std.simd.f32x4.splat(1.0); 4]
+    s_sn: [simd<f32, 4>; 4] = [std.simd.f32x4.splat(0.0); 4]
+    s_ro: [simd<f32, 4>; 4] = [std.simd.f32x4.splat(0.0); 4] // open radius
+    s_rd: [simd<f32, 4>; 4] = [std.simd.f32x4.splat(0.0); 4] // fretted/damped radius
+    s_rr: [simd<f32, 4>; 4] = [std.simd.f32x4.splat(0.0); 4] // all-released rest radius
+    s_in: [simd<f32, 4>; 4] = [std.simd.f32x4.splat(0.0); 4] // rate-invariant drive gain
+    s_wt: [simd<f32, 4>; 4] = [std.simd.f32x4.splat(0.0); 4]
+    // Soft-shaped wooden body-pull thump envelope (driven by pluck / mute / ghost).
+    thump_env: f32 = 0.0
+    thump_fall: f32 = 0.99
+    thump_ph: f32 = 0.0
+    thump_inc: f32 = 0.001
+    // Gentle fixed-frequency acoustic radiation tilt/shaping (subtle A0 warmth, tames boxiness).
+    eq_lo: RateBiquad = RateBiquad.identity()
+    eq_box: RateBiquad = RateBiquad.identity()
+    eq_air: RateBiquad = RateBiquad.identity()
+}
+
+priv fn ubs_body_prepare(mut b: UbsBody, rate: SampleRate, pitch_ratio: f64) {
+    let sr = rate.hz()
+    for q in 0..UBS_BODY_QUADS {
+        let c1: [f32; 4] = [0.0; 4]; let c2: [f32; 4] = [0.0; 4]; let c3: [f32; 4] = [0.0; 4]
+        let gl: [f32; 4] = [0.0; 4]; let gr: [f32; 4] = [0.0; 4]
+        for l in 0..4 {
+            let m = q * 4 + l
+            if m >= UB3_BODY_MODES_N { continue }
+            let hz = UB3_BODY_MODES[m][0].to_f64()
+            let qv = UB3_BODY_MODES[m][1].to_f64()
+            if hz > 10.0 && hz < 0.45 * sr {
+                let k = 1.0 / qv
+                let g = std.f64.tan(std.f64.PI * hz / sr)
+                let d = 1.0 / (1.0 + g * (g + k))
+                c1[l] = d.to_f32()
+                c2[l] = (g * d).to_f32()
+                c3[l] = (g * g * d).to_f32()
+                // Keep primary Helmholtz A0 / B1- / B1+ modes coherent for warm hollow-box bloom;
+                // alternate upper corpus/plate modes to avoid artificial constructive spiking.
+                let pol: f64 = ub4_mode_pol(m)
+                // SVF v1 peaks at Q, so multiply by k = 1/Q; 1.15 gives the 40-mode carved corpus audible wood ring.
+                let sc = pol * k * 1.15
+                gl[l] = (sc * UB3_BODY_MODES[m][2].to_f64()).to_f32()
+                gr[l] = (sc * UB3_BODY_MODES[m][3].to_f64()).to_f32()
+            }
+        }
+        b.a1[q] = std.simd.f32x4.from_array(c1)
+        b.a2[q] = std.simd.f32x4.from_array(c2)
+        b.a3[q] = std.simd.f32x4.from_array(c3)
+        b.gl[q] = std.simd.f32x4.from_array(gl)
+        b.gr[q] = std.simd.f32x4.from_array(gr)
+    }
+
+    ubs_body_tune_symp(mut b, rate, pitch_ratio)
+    b.thump_fall = rate.radius(0.042)
+    b.thump_inc = (74.0 / sr).to_f32()
+    // Acoustic carved-body radiation polish (kept inside dry=true; warm A0/B1 foundation,
+    // intact woody midrange, gentle natural acoustic HF rolloff (no +2.2 dB 4.8 kHz zing shelf).
+    b.eq_lo = RateBiquad.low_shelf(rate, 120.0, 0.68, 2.2)
+    b.eq_box = RateBiquad.peak(rate, 380.0, 0.88, -0.8)
+    b.eq_air = RateBiquad.high_shelf(rate, 3200.0, 0.64, -2.0)
+    ubs_body_reset(mut b)
+}
+
+/// Tunes the 4-string open sympathetic resonator bank for `rate` and `pitch_ratio` (zero-alloc).
+@budget(max_heap_allocs: 0)
+priv fn ubs_body_tune_symp(mut b: UbsBody, rate: SampleRate, pitch_ratio: f64) {
+    let sr = rate.hz()
+    // Realistic jazz-bassist light hand-damping on unstopped strings: warm bloom without mud or HNR inflation.
+    let h_t60: [f64; 4] = [1.85, 1.35, 0.95, 0.62]
+    let h_wt: [f32; 4] = [1.0, 0.62, 0.34, 0.16]
+    for s in 0..UBS_SYMP_STRINGS {
+        let f0 = 440.0 * std.f64.pow(2.0, (UB_OPEN_MIDI5[s + 1].to_f64() - 69.0) / 12.0) * pitch_ratio
+        let bi = UBD_STRING_B[s + 1].to_f64()
+        let cs: [f32; 4] = [1.0; 4]; let sn: [f32; 4] = [0.0; 4]
+        let ro: [f32; 4] = [0.0; 4]; let rd: [f32; 4] = [0.0; 4]; let rr: [f32; 4] = [0.0; 4]
+        let ig: [f32; 4] = [0.0; 4]; let wt: [f32; 4] = [0.0; 4]
+        let s_scale = 1.12 - 0.09 * s.to_f64()
+        for h in 0..4 {
+            let kf = (h + 1).to_f64()
+            let fh = kf * f0 * std.f64.sqrt(1.0 + bi * kf * kf)
+            if fh < 0.44 * sr {
+                let (sv, cv) = std.f64.sin_cos(std.f64.TAU * fh / sr)
+                cs[h] = cv.to_f32(); sn[h] = sv.to_f32()
+                let r_o = std.num.min(rate.radius_f64(h_t60[h] * s_scale), 1.0 - 1.2e-7)
+                ro[h] = r_o.to_f32()
+                rd[h] = rate.radius(0.030)
+                rr[h] = rate.radius(0.095)
+                // Rate-invariant coupling: steady-state resonant gain proportional to 1.
+                ig[h] = ((1.0 - r_o) * 3.0).to_f32()
+                wt[h] = h_wt[h]
+            }
+        }
+        b.s_cs[s] = std.simd.f32x4.from_array(cs)
+        b.s_sn[s] = std.simd.f32x4.from_array(sn)
+        b.s_ro[s] = std.simd.f32x4.from_array(ro)
+        b.s_rd[s] = std.simd.f32x4.from_array(rd)
+        b.s_rr[s] = std.simd.f32x4.from_array(rr)
+        b.s_in[s] = std.simd.f32x4.from_array(ig)
+        b.s_wt[s] = std.simd.f32x4.from_array(wt)
+    }
+}
+
+priv fn ubs_body_reset(mut b: UbsBody) {
+    let z = std.simd.f32x4.splat(0.0)
+    for q in 0..UBS_BODY_QUADS { b.ic1[q] = z; b.ic2[q] = z }
+    for s in 0..UBS_SYMP_STRINGS { b.s_re[s] = z; b.s_im[s] = z }
+    b.thump_env = 0.0; b.thump_ph = 0.0
+    b.eq_lo.reset(); b.eq_box.reset(); b.eq_air.reset()
+}
+
+@inline
+priv fn ubs_body_flush(mut b: UbsBody) {
+    let bias = denorm_bias4()
+    for q in 0..UBS_BODY_QUADS {
+        b.ic1[q] = (b.ic1[q] + bias) - bias
+        b.ic2[q] = (b.ic2[q] + bias) - bias
+    }
+    for s in 0..UBS_SYMP_STRINGS {
+        b.s_re[s] = (b.s_re[s] + bias) - bias
+        b.s_im[s] = (b.s_im[s] + bias) - bias
+    }
+    b.thump_env = denorm_guard(b.thump_env)
+    b.eq_lo.flush(); b.eq_box.flush(); b.eq_air.flush()
+}
+
+@inline
+priv fn ubs_body_kick(mut b: UbsBody, amp: f32, hz: f32, rate: SampleRate) {
+    b.thump_env = std.num.min(0.6, b.thump_env + amp)
+    b.thump_inc = (clamp_f32(hz, 45.0, 180.0).to_f64() / rate.hz()).to_f32()
+    b.thump_ph = 0.0
+}
+
+/// Steps the 40-mode carved wooden body and 16-mode open-string sympathy for one sample.
+/// `open_mask` bit `s` is 1 when string `s` (0=E, 1=A, 2=D, 3=G) is unstopped and free to resonate.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn ubs_body_step(
+    mut b: UbsBody,
+    bridge: f32,
+    impulse: f32,
+    body_mix: f32,
+    symp_mix: f32,
+    open_mask: u32,
+    any_held: bool,
+) -> (f32, f32) {
+    let th: f32 = 0.0
+    if b.thump_env > 1.0e-6 {
+        th = b.thump_env * fast_sin01(b.thump_ph)
+        b.thump_ph = wrap01(b.thump_ph + b.thump_inc)
+        b.thump_env *= b.thump_fall
+    }
+    // Open-string sympathetic resonance driven by bridge force.
+    let symp: f32 = 0.0
+    if symp_mix > 0.0 {
+        let drv = std.simd.f32x4.splat(bridge)
+        let s_acc = std.simd.f32x4.splat(0.0)
+        for s in 0..UBS_SYMP_STRINGS {
+            let is_open = ((open_mask >> s.to_u32()) & 1u32) != 0u32
+            let rad = if !is_open { b.s_rd[s] } else if any_held { b.s_ro[s] } else { b.s_rr[s] }
+            let re = b.s_re[s]; let im = b.s_im[s]
+            let nr = (re * b.s_cs[s] - im * b.s_sn[s]) * rad
+            let ni = std.simd.f32x4.fma(re, b.s_sn[s], im * b.s_cs[s]) * rad
+            let nr2 = if is_open && any_held { std.simd.f32x4.fma(drv, b.s_in[s], nr) } else { nr }
+            b.s_re[s] = nr2; b.s_im[s] = ni
+            s_acc = std.simd.f32x4.fma(nr2, b.s_wt[s], s_acc)
+        }
+        symp = std.simd.f32x4.reduce_add(s_acc) * symp_mix
+    }
+    // Live 40-mode carved-body SVF bank.
+    let shaped = b.eq_air.step(b.eq_box.step(b.eq_lo.step(bridge + symp)))
+    let ex = std.simd.f32x4.splat(shaped * body_mix + impulse + th)
+    let two = std.simd.f32x4.splat(2.0)
+    let al = std.simd.f32x4.splat(0.0)
+    let ar = std.simd.f32x4.splat(0.0)
+    for q in 0..UBS_BODY_QUADS {
+        let v3 = ex - b.ic2[q]
+        let v1 = std.simd.f32x4.fma(b.a1[q], b.ic1[q], b.a2[q] * v3)
+        let v2 = b.ic2[q] + std.simd.f32x4.fma(b.a2[q], b.ic1[q], b.a3[q] * v3)
+        b.ic1[q] = two * v1 - b.ic1[q]
+        b.ic2[q] = two * v2 - b.ic2[q]
+        al = std.simd.f32x4.fma(v1, b.gl[q], al)
+        ar = std.simd.f32x4.fma(v1, b.gr[q], ar)
+    }
+    let bl = std.simd.f32x4.reduce_add(al)
+    let br = std.simd.f32x4.reduce_add(ar)
+    let dry_g = 1.0 - 0.22 * body_mix
+    // Include a subtle direct portion of the hollow-box finger-pull thump alongside its 40-mode excitation.
+    let th_d = th * 0.28
+    (shaped * dry_g + bl + th_d, shaped * dry_g + br + th_d)
+}
+
+/// One active parametric Smolken noise event (0=click, 1=thump, 2=mute, 3=slap).
+@derive(Copy)
+priv struct UbsEvent {
+    live: bool = false
+    kind: u8 = 0u8
+    age_s: f32 = 0.0
+    gain: f32 = 0.0
+    tilt: f32 = 0.0
+}
+
+/// Shared 24-band (60 Hz .. 16.5 kHz) 2-stage SIMD SVF stochastic residual & transient engine.
+priv struct UbsNoiseBank {
+    rate: SampleRate = SampleRate.studio()
+    seed: u64 = 0xB455_2026u64
+    c1: [simd<f32, 4>; 6] = [std.simd.f32x4.splat(0.0); 6]
+    c2: [simd<f32, 4>; 6] = [std.simd.f32x4.splat(0.0); 6]
+    c3: [simd<f32, 4>; 6] = [std.simd.f32x4.splat(0.0); 6]
+    /// Exact per-band gain scaling so `amp = 1.0` yields unit RMS at `rate`.
+    norm: [f32; 24] = [0.0; 24]
+    x1: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
+    x2: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
+    amp: [simd<f32, 4>; 6] = [std.simd.f32x4.splat(0.0); 6]
+    inc: [simd<f32, 4>; 6] = [std.simd.f32x4.splat(0.0); 6]
+    evs: [UbsEvent; 8] = [UbsEvent {}; 8]
+    next_ev: u64 = 0
+    scrape_ph: f32 = 0.0
+    live: bool = false
+}
+
+priv fn ubs_noise_prepare(mut nb: UbsNoiseBank, rate: SampleRate) {
+    nb.rate = rate
+    let sr = rate.hz()
+    for g in 0..UBS_NOISE_QUADS {
+        let a1: [f32; 4] = [0.0; 4]; let a2: [f32; 4] = [0.0; 4]; let a3: [f32; 4] = [0.0; 4]
+        for l in 0..4 {
+            let b = g * 4 + l
+            let fc = ubs_band_hz(b)
+            // Slightly narrower upper-wood/string-mode Q above 2.3 kHz reduces flat white-hiss 4-16 kHz spectrum.
+            let qv: f64 = if b < 15 { 3.6 } else if b < 19 { 6.2 } else { 8.5 }
+            if fc < 0.45 * sr {
+                let k = 1.0 / qv
+                let t = std.f64.tan(std.f64.PI * fc / sr)
+                let d = 1.0 / (1.0 + t * (t + k))
+                a1[l] = d.to_f32(); a2[l] = (t * d).to_f32(); a3[l] = (t * t * d).to_f32()
+            }
+        }
+        nb.c1[g] = std.simd.f32x4.from_array(a1)
+        nb.c2[g] = std.simd.f32x4.from_array(a2)
+        nb.c3[g] = std.simd.f32x4.from_array(a3)
+    }
+    // Exact zero-variance Parseval RMS of each 2-stage band under i.i.d. uniform [-1, 1] noise (var = 1/3).
+    // At 60 Hz, Q = 3.6, T60 = 0.13 s; a 0.40 s impulse response converges to < 1e-12 dB at every rate.
+    let x1: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
+    let x2: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
+    let acc: [f64; 24] = [0.0; 24]
+    let two = std.simd.f32x4.splat(2.0)
+    let runs = std.num.max(4096u64, rate.frames(0.40))
+    for i in 0..runs {
+        let imp = std.simd.f32x4.splat(if i == 0 { 1.0 } else { 0.0 })
+        for g in 0..UBS_NOISE_QUADS {
+            let y = imp
+            for st in 0..2 {
+                let j = st * 6 + g
+                let v3 = y - x2[j]
+                let v1 = std.simd.f32x4.fma(nb.c1[g], x1[j], nb.c2[g] * v3)
+                let v2 = x2[j] + std.simd.f32x4.fma(nb.c2[g], x1[j], nb.c3[g] * v3)
+                x1[j] = two * v1 - x1[j]
+                x2[j] = two * v2 - x2[j]
+                y = v1
+            }
+            let arr = std.simd.f32x4.to_array(y)
+            for l in 0..4 { let v = arr[l].to_f64(); acc[g * 4 + l] += v * v }
+        }
+    }
+    for b in 0..UBS_NOISE_BANDS {
+        let fc = ubs_band_hz(b)
+        let rms = std.f64.sqrt(acc[b] / 3.0)
+        nb.norm[b] = if fc < 0.45 * sr && rms > 1.0e-6 { (1.0 / rms).to_f32() } else { 0.0 }
+    }
+    ubs_noise_reset(mut nb, 1u64)
+}
+
+priv fn ubs_noise_reset(mut nb: UbsNoiseBank, seed: u64) {
+    nb.seed = (seed ^ 0x9E37_79B9_7F4A_7C15u64) | 1u64
+    let z = std.simd.f32x4.splat(0.0)
+    for j in 0..12 { nb.x1[j] = z; nb.x2[j] = z }
+    for g in 0..UBS_NOISE_QUADS { nb.amp[g] = z; nb.inc[g] = z }
+    for e in 0..UBS_EV_SLOTS { nb.evs[e] = UbsEvent {} }
+    nb.next_ev = 0; nb.scrape_ph = 0.0; nb.live = false
+}
+
+@inline
+priv fn ubs_noise_flush(mut nb: UbsNoiseBank) {
+    let bias = denorm_bias4()
+    for j in 0..12 {
+        nb.x1[j] = (nb.x1[j] + bias) - bias
+        nb.x2[j] = (nb.x2[j] + bias) - bias
+    }
+}
+
+@inline
+priv fn ubs_noise_trigger(mut nb: UbsNoiseBank, kind: u8, gain: f32, tilt: f32) {
+    if !(gain > 1.0e-5) { return }
+    let slot = nb.next_ev % UBS_EV_SLOTS
+    nb.next_ev += 1
+    nb.evs[slot] = UbsEvent { live: true, kind: std.num.min(3u8, kind), age_s: 0.0, gain, tilt }
+    nb.live = true
+}
+
+/// Updates the 24-band target amplitudes for the next `step` samples (called on absolute frame grid).
+@budget(max_heap_allocs: 0)
+priv fn ubs_noise_aim(mut nb: UbsNoiseBank, res_pw: [f32; 24], slide_speed: f32, slide_gain: f32, step: u64) {
+    let dt = step.to_f32() * nb.rate.dt_f32()
+    let pw: [f32; 24] = res_pw
+    // Add active parametric noise events (click, thump, mute, slap).
+    for ei in 0..UBS_EV_SLOTS {
+        if !nb.evs[ei].live { continue }
+        let t = nb.evs[ei].age_s
+        if t > 0.19 { nb.evs[ei].live = false; continue }
+        let seg: u64 = 0
+        while seg + 2 < UBS_EV_KNOTS && t > UBS_EV_KNOT_S[seg + 1] { seg += 1 }
+        let t0 = UBS_EV_KNOT_S[seg]; let t1 = UBS_EV_KNOT_S[seg + 1]
+        let u = std.num.max(0.0, (t - t0) / (t1 - t0))
+        let base = nb.evs[ei].kind.to_u64() * 144
+        let g = nb.evs[ei].gain
+        let tilt = nb.evs[ei].tilt
+        for b in 0..UBS_NOISE_BANDS {
+            let da = 6.0 - 0.5 * UBD_NOISE_EV[base + b * 6 + seg].to_f32()
+            let dz = 6.0 - 0.5 * UBD_NOISE_EV[base + b * 6 + seg + 1].to_f32()
+            let db = if u > 1.0 { dz - (u - 1.0) * 32.0 } else { da + u * (dz - da) }
+            let tb = tilt * ((b.to_f32() - 10.0) * 0.35)
+            // Fitted 24-band residual already carries 0-25 ms HF release; keep click/thump woody (no synthetic 6-16 kHz hiss).
+            let hf_w = clamp_f32((0.40 - tilt) / 0.20, 0.0, 1.0)
+            let hf_cap: f32 = if b >= 18 { -1.1 * hf_w * (b - 17).to_f32() } else { 0.0 }
+            let atk_in: f32 = if t < 0.0025 { 0.25 + 0.75 * (t / 0.0025) } else { 1.0 }
+            let a = g * atk_in * fast_exp2(std.num.max(-130.0, db + tb + hf_cap) * UBS_DB2)
+            pw[b] += a * a
+        }
+        nb.evs[ei].age_s = t + dt
+    }
+    // Subtle warm fretless finger-drag across flatwound/gut string scaled by slide speed (semitones/sec).
+    if slide_speed > 1.5 && slide_gain > 1.0e-5 {
+        let sp = clamp_f32((slide_speed - 1.5) / 28.0, 0.0, 1.0)
+        nb.scrape_ph = wrap01(nb.scrape_ph + (14.0 + 30.0 * sp) * dt)
+        let ripple = 0.72 + 0.28 * fast_sin01(nb.scrape_ph)
+        let sg = slide_gain * sp * ripple * 0.015
+        for b in 7..18 { // ~330 Hz .. 4.5 kHz (warm fleshy drag, not electric roundwound squeak)
+            let d = (b.to_f32() - 12.2) / 3.4
+            let w = fast_exp(-0.5 * d * d)
+            let a = sg * w
+            pw[b] += a * a
+        }
+    }
+    let inv = std.simd.f32x4.splat(1.0 / step.to_f32())
+    let any = false
+    for g in 0..UBS_NOISE_QUADS {
+        let to: [f32; 4] = [0.0; 4]
+        for l in 0..4 {
+            let b = g * 4 + l
+            let r = std.f32.sqrt(pw[b])
+            if r > 1.0e-6 { any = true }
+            to[l] = r * nb.norm[b]
+        }
+        let tv = std.simd.f32x4.from_array(to)
+        if std.simd.f32x4.reduce_max(nb.amp[g]) > 1.0e-6 { any = true }
+        nb.inc[g] = (tv - nb.amp[g]) * inv
+    }
+    nb.live = any
+}
+
+/// Steps the 24-band noise bank for one sample. Returns `(low_mid_to_body, direct_full)`.
+/// `psync_gate` is a `[-1, 1]` fundamental-phase signal for subtle pitch-synchronous roughness.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn ubs_noise_step(mut nb: UbsNoiseBank, psync_gate: f32) -> (f32, f32) {
+    if !nb.live { return (0.0, 0.0) }
+    let two = std.simd.f32x4.splat(2.0)
+    let lo_acc = std.simd.f32x4.splat(0.0)
+    let hi_acc = std.simd.f32x4.splat(0.0)
+    for g in 0..UBS_NOISE_QUADS {
+        let y = ubs_noise4(mut nb.seed)
+        for st in 0..2 {
+            let j = st * 6 + g
+            let v3 = y - nb.x2[j]
+            let v1 = std.simd.f32x4.fma(nb.c1[g], nb.x1[j], nb.c2[g] * v3)
+            let v2 = nb.x2[j] + std.simd.f32x4.fma(nb.c2[g], nb.x1[j], nb.c3[g] * v3)
+            nb.x1[j] = two * v1 - nb.x1[j]
+            nb.x2[j] = two * v2 - nb.x2[j]
+            y = v1
+        }
+        if g < 2 {
+            lo_acc = std.simd.f32x4.fma(y, nb.amp[g], lo_acc)
+        } else {
+            hi_acc = std.simd.f32x4.fma(y, nb.amp[g], hi_acc)
+        }
+        nb.amp[g] = nb.amp[g] + nb.inc[g]
+    }
+    let lo = std.simd.f32x4.reduce_add(lo_acc)
+    let hi = std.simd.f32x4.reduce_add(hi_acc)
+    // Gentle pitch-synchronous modulation attaches the residual to the vibrating string.
+    let mod_g = 1.0 + 0.14 * clamp_f32(psync_gate, -1.0, 1.0)
+    // Energy-preserving split: avoid double-feeding b0..b7 both 100% direct and 55% into the 40-mode body.
+    (lo * 0.20, (lo * 0.90 + hi) * mod_g)
+}

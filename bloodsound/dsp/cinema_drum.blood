@@ -1,0 +1,663 @@
+/// Monumental Cinema Trailer Bass Drum (`CinemaDrum`, `@budget(max_heap_allocs: 0)`):
+/// Cinematic taiko, seismic sub-boom, and analog drum hybrid.
+/// - 3-stage exponential pitch envelope (phase-locked at `0.0`):
+///   Stage 1 (`0..8 ms` impact crack: `~340 Hz -> 120 Hz`),
+///   Stage 2 (`8..42 ms` sternum chest-thump body: `120 Hz -> root_hz`),
+///   Stage 3 (`42..decay_ms` seismic sub tail at `root_hz` + faster-decaying Bessel circular
+///   membrane modes `(1,1)` at `1.584x`, `(2,1)` at `2.136x`, and `(0,2)` at `2.296x` on `f32x4`).
+/// - Velocity-scaled physical mallet/skin transient layer: `220..2400 Hz` band-passed calfskin crack
+///   + `6..18 ms` low-passed leather beater thud.
+/// - 2x oversampled warm asymmetric iron-transformer saturation (`HalfbandPoly` + 10 Hz DC guard)
+///   projecting rich 2nd & 3rd harmonics (`2f`, `3f`) on laptop speakers and seismic sub on monitors.
+/// - 2-voice physical head-restrike crossfade (`8 ms`) + dedicated dark IMAX hall FDN reverb send.
+/// - Sub phase lock: the chirp's excess phase over `root_hz` has a closed form, so `trigger` starts
+///   the fundamental pre-biased by it and Stage 3 lands exactly on a sounding sub's phase (or the
+///   retiring boom's, or phase 0), at every velocity and punch. Grit and punch live on the voice and
+///   the shared transformer glides between them, so a restrike never re-timbres the old tail.
+namespace bloodsound
+
+priv const CDRUM_STAGE1_END: u32 = 384u32
+priv const CDRUM_STAGE2_END: u32 = 2016u32
+priv const CDRUM_CHOKE_STEP: f32 = 0.00260417
+priv const CDRUM_VOICES: u64 = 2
+/// Membrane onset ramp (1 ms): a phase-locked fundamental may start anywhere on its cycle.
+priv const CDRUM_ONSET_FRAMES: u32 = 48u32
+
+/// Where a new boom's fundamental should land: the sounding sub's oscillator phase (cycles) at the
+/// trigger sample, and the phase that sub's own output chain adds at the boom's root.
+@derive(Copy)
+priv struct SubPhaseLock {
+    locked: bool = false
+    phase: f32 = 0.0
+    chain_cycles: f64 = 0.0
+}
+
+priv struct CinemaDrumVoice {
+    active: bool = false
+    choking: bool = false
+    choke_gain: f32 = 1.0
+    age: u32 = 0u32
+    max_frames: u32 = 0u32
+
+    root_hz: f32 = 49.0
+    /// Chirp pitch, stepped in f64 so it follows the closed form [[cdrum_excess]] sums exactly.
+    cur_hz: f64 = 340.0
+    r_stage1: f64 = 0.9973
+    r_stage2: f64 = 0.99945
+    r_stage3: f64 = 0.99978
+
+    mode_ph: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    mode_env: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    mode_decay: simd<f32, 4> = std.simd.f32x4.splat(0.999)
+    mode_weights: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+
+    thud_env: f32 = 0.0
+    thud_decay: f32 = 0.998
+    crack_env: f32 = 0.0
+    crack_decay: f32 = 0.996
+    thud_gain: f32 = 0.0
+    crack_gain: f32 = 0.0
+    crack_lp_l: f32 = 0.0
+    crack_lp_r: f32 = 0.0
+
+    thud_svf: CytomicSvf = CytomicSvf {}
+    crack_svf_l: CytomicSvf = CytomicSvf {}
+    crack_svf_r: CytomicSvf = CytomicSvf {}
+
+    vel_gain: f32 = 1.0
+    punch: f32 = 0.8
+    grit: f32 = 0.45
+    room_send: f32 = 0.35
+    rng_l: u64 = 0xC14E_A001u64
+    rng_r: u64 = 0xC14E_B002u64
+}
+
+/// The membrane is mono, so one transformer path (halfband pair + DC guard) serves both channels.
+pub struct CinemaDrum {
+    voices: [CinemaDrumVoice; 2] = [CinemaDrumVoice {}, CinemaDrumVoice {}]
+    cursor: u64 = 0
+    /// Transformer macros, gliding (~2 ms) toward the loudness-weighted blend of the sounding voices.
+    bus_grit: f32 = 0.45
+    bus_punch: f32 = 0.80
+    /// True once the bus has fully drained and its filter state was cleared.
+    drained: bool = true
+    up: HalfbandPoly = HalfbandPoly {}
+    dn: HalfbandPoly = HalfbandPoly {}
+    dc_x: f32 = 0.0
+    dc_y: f32 = 0.0
+    hall_lp_l: f32 = 0.0
+    hall_lp_r: f32 = 0.0
+}
+
+pub fn CinemaDrum.new() -> CinemaDrum {
+    CinemaDrum {}
+}
+
+@budget(max_heap_allocs: 0)
+pub fn CinemaDrum.reset(mut drum: CinemaDrum) {
+    drum = CinemaDrum {}
+}
+
+@budget(max_heap_allocs: 0)
+priv fn cdrum_geo_sum(f: f64, r: f64, m: f64) -> (f64, f64) {
+    let rm = std.f64.pow(r, m)
+    let s = if (1.0 - r).abs() < 1.0e-12 { f * m } else { f * (1.0 - rm) / (1.0 - r) }
+    (s, f * rm)
+}
+
+/// Phase (in `Hz * frames`; divide by `SR` for cycles) a voice at `age` with pitch `cur_hz` still
+/// gains over a steady `root`: `sum_k (hz_k - root)` over the rest of its chirp, in closed form
+/// (two geometric series for Stages 1 and 2, `(f2_end - root) / (1 - r3)` for the Stage 3 settle).
+@budget(max_heap_allocs: 0)
+priv fn cdrum_excess(cur_hz: f64, root: f32, age: u32, r1: f64, r2: f64, r3: f64) -> f64 {
+    let f = cur_hz
+    let rt = root.to_f64()
+    let acc: f64 = 0.0
+    if age < CDRUM_STAGE1_END {
+        let m = (CDRUM_STAGE1_END - age).to_f64()
+        let (s, f_end) = cdrum_geo_sum(f, r1, m)
+        acc = acc + s - m * rt
+        f = f_end
+    }
+    if age < CDRUM_STAGE2_END {
+        let left = if age < CDRUM_STAGE1_END { CDRUM_STAGE2_END - CDRUM_STAGE1_END } else { CDRUM_STAGE2_END - age }
+        let m = left.to_f64()
+        let (s, f_end) = cdrum_geo_sum(f, r2, m)
+        acc = acc + s - m * rt
+        f = f_end
+    }
+    acc + (f - rt) / (1.0 - r3)
+}
+
+/// Phase (cycles) a voice's fundamental will have once its chirp has settled, referred to now:
+/// its lane-0 phase plus the excess still to come.
+@budget(max_heap_allocs: 0)
+priv fn cdrum_settled_phase(v: CinemaDrumVoice) -> f64 {
+    let ph0 = std.simd.f32x4.lane(v.mode_ph, 0).to_f64()
+    ph0 + cdrum_excess(v.cur_hz, v.root_hz, v.age, v.r_stage1, v.r_stage2, v.r_stage3) / SR_F64
+}
+
+/// Triggers a monumental trailer bass drum strike at `root_hz` (`46..54 Hz` typical, clamped `26..110 Hz`).
+/// `lock` names the sub to land on; unlocked, a restrike lands on the retiring boom's settled phase
+/// and a lone boom on phase 0 at its trigger.
+@budget(max_heap_allocs: 0)
+pub fn CinemaDrum.trigger(
+    mut drum: CinemaDrum,
+    root_hz: f32,
+    vel: f32,
+    decay_ms: f32,
+    punch: f32,
+    grit: f32,
+    room: f32,
+    seed: u64,
+    lock: SubPhaseLock,
+) {
+    // Target settled output phase (cycles), taken before the restrike choke marks old voices.
+    let has_old = false
+    let old_target: f64 = 0.0
+    let old_age: u32 = 0xFFFF_FFFFu32
+    for i in 0..CDRUM_VOICES {
+        let ov = drum.voices[i]
+        if ov.active && !ov.choking && ov.age < old_age {
+            old_age = ov.age
+            old_target = cdrum_settled_phase(ov)
+            has_old = true
+        }
+    }
+
+    // 1. Physically restrike: smoothly damp any ringing membrane voice over 8 ms (384 samples)
+    // so back-to-back pickups never click or phase-cancel the new phase-locked sub wave.
+    for i in 0..CDRUM_VOICES {
+        if drum.voices[i].active {
+            drum.voices[i].choking = true
+        }
+    }
+
+    let slot: u64 = drum.cursor % CDRUM_VOICES
+    for i in 0..CDRUM_VOICES {
+        if !drum.voices[i].active {
+            slot = i
+            break
+        }
+    }
+    drum.cursor += 1
+
+    let f_root = clamp_f32(root_hz, 26.0, 110.0)
+    let v_amp = clamp_f32(vel, 0.02, 1.35)
+    let pn = clamp_f32(punch, 0.0, 1.0)
+    let gr = clamp_f32(grit, 0.0, 1.0)
+    let rm = clamp_f32(room, 0.0, 1.0)
+    let dec_s = clamp_f32(decay_ms, 120.0, 2600.0) * 0.001
+
+    // Velocity-scaled mallet hardness: harder strikes stretch the skin further in Stage 1 and excite
+    // dramatically more upper Bessel modes + calfskin crack, while soft hits stay dark and round.
+    let v_norm = clamp_f32(v_amp, 0.0, 1.15)
+    let hardness = clamp_f32(v_norm * (0.35 + 0.65 * pn), 0.0, 1.15)
+
+    // 2. 3-stage exponential pitch trajectory:
+    //    Stage 1 (0..8 ms, 384 frames): ~340 Hz (at full strike) -> ~120 Hz impact snap
+    //    Stage 2 (8..42 ms, 1632 frames): ~120 Hz -> 1.022 * root_hz chest-thump body
+    //    Stage 3 (42 ms+): 22 ms skin-tension settle onto exact root_hz
+    let f0 = 148.0 + 212.0 * hardness
+    let f1 = 96.0 + 28.0 * hardness
+    let f2 = f_root * 1.022
+    let r1 = std.f64.pow((f1 / f0).to_f64(), 1.0 / 384.0)
+    let r2 = std.f64.pow((f2 / f1).to_f64(), 1.0 / 1632.0)
+    let r3 = std.f64.exp(-1.0 / (0.022 * SR_F64))
+
+    // Closed-form phase lock: start the fundamental early by exactly the chirp's excess phase so the
+    // settled Stage 3 sine sits on the target. The boom's own transformer chain shifts its output
+    // phase; a locked sub's chain shift is added back. (Retiring booms share this chain.)
+    let own_chain = oversample_chain_phase(f_root)
+    let target = if lock.locked {
+        lock.phase.to_f64() + lock.chain_cycles - own_chain
+    } else if has_old {
+        old_target
+    } else {
+        -own_chain
+    }
+    let excess = cdrum_excess(f0.to_f64(), f_root, 0u32, r1, r2, r3) / SR_F64
+    let ph_lock = target - excess
+    let ph0 = (ph_lock - std.f64.floor(ph_lock)).to_f32()
+
+    // 3. Circular membrane decay rates:
+    //    Lane 0: (0,1) fundamental (1.000x) holds across 0..42 ms then decays (-24 dB at decay_s)
+    //    Lane 1: (1,1) shell overtone (1.584x) decays ~4x faster for concert taiko resonance
+    //    Lane 2: (2,1) skin mode (2.136x) decays ~8x faster
+    //    Lane 3: (0,2) center-head mode (2.296x) decays ~12x faster
+    let tail_s = clamp_f32(dec_s - 0.042, 0.080, 2.55)
+    let d0 = fast_exp(-2.772589 / (tail_s * SR_F32))
+    let d1 = fast_exp(-11.0 / (dec_s * SR_F32))
+    let d2 = fast_exp(-21.5 / (dec_s * SR_F32))
+    let d3 = fast_exp(-33.0 / (dec_s * SR_F32))
+
+    let h2 = hardness * hardness
+    let weights = std.simd.f32x4.from_array([
+        1.00,
+        0.12 + 0.22 * h2,
+        0.02 + 0.14 * h2,
+        0.01 + 0.11 * h2,
+    ])
+
+    // 4. Mallet / calfskin transient filters:
+    //    - Leather beater thud: low-passed 6..18 ms resonant skin flex (150..360 Hz)
+    //    - Skin crack: band-passed 220..2400 Hz burst (centered 640..1520 Hz, Q = 0.72)
+    let thud_fc = 148.0 + 210.0 * hardness
+    let crack_fc = 640.0 + 880.0 * hardness
+    let thud_svf = CytomicSvf.new(thud_fc, 1.20)
+    let crack_svf_l = CytomicSvf.new(crack_fc, 0.72)
+    let crack_svf_r = CytomicSvf.new(crack_fc * 1.04, 0.72)
+
+    let thud_tau_s = 0.008 + 0.006 * (1.0 - pn * 0.5)
+    let crack_tau_s = 0.0045 + 0.0045 * (1.0 - pn * 0.4)
+    let thud_decay = fast_exp(-1.0 / (thud_tau_s * SR_F32))
+    let crack_decay = fast_exp(-1.0 / (crack_tau_s * SR_F32))
+
+    let max_frames = ((dec_s * 1.85 + 0.080) * SR_F32).to_u32()
+    let s_base = if seed == 0u64 { 0xC14E_7711u64 } else { seed }
+
+    drum.voices[slot] = CinemaDrumVoice {
+        active: true
+        choking: false
+        choke_gain: 1.0
+        age: 0u32
+        max_frames
+        root_hz: f_root
+        cur_hz: f0.to_f64()
+        r_stage1: r1
+        r_stage2: r2
+        r_stage3: r3
+        mode_ph: std.simd.f32x4.from_array([wrap01(ph0), 0.0, 0.0, 0.0])
+        mode_env: std.simd.f32x4.splat(1.0)
+        mode_decay: std.simd.f32x4.from_array([d0, d1, d2, d3])
+        mode_weights: weights
+        thud_env: 1.0
+        thud_decay
+        crack_env: 1.0
+        crack_decay
+        thud_gain: (0.20 + 0.36 * pn) * v_norm
+        crack_gain: (0.12 + 0.56 * pn) * v_norm * v_norm
+        crack_lp_l: 0.0
+        crack_lp_r: 0.0
+        thud_svf
+        crack_svf_l
+        crack_svf_r
+        vel_gain: v_amp
+        punch: pn
+        grit: gr
+        room_send: rm
+        rng_l: s_base ^ 0x9E37_79B9_7F4A_7C15u64
+        rng_r: s_base ^ 0xBF58_476D_1CE4_E5B9u64
+    }
+}
+
+/// Iron-core transformer on four 96 kHz samples at once (one `tanh7_x4`). Push-pull asymmetry adds
+/// a musical 2nd harmonic (2*f0 = ~98 Hz, ~-19 dB) alongside tanh7's warm 3rd (3*f0 = ~147 Hz) so G1
+/// punches on laptop speakers too. The even term is negative so the 2nd harmonic lands as a cosine
+/// of the fundamental (`+0.25` cycles), in phase with the `ReeseBass` / `BraamHorn` / `WarmSubOsc`
+/// 2nd harmonics the fundamental is locked to (a positive term put it 180 degrees against them).
+@budget(max_heap_allocs: 0)
+priv fn transformer_shape_x4(x: simd<f32, 4>, drive: f32, asym: f32, comp: f32) -> simd<f32, 4> {
+    let xd = x * std.simd.f32x4.splat(drive)
+    let x2 = xd * xd
+    let even = std.simd.f32x4.splat(-asym) * (x2 / std.simd.f32x4.fma(x2, std.simd.f32x4.splat(0.65), std.simd.f32x4.splat(1.0)))
+    (tanh7_x4(std.simd.f32x4.fma(even, std.simd.f32x4.splat(0.45), xd)) + even * std.simd.f32x4.splat(0.36)) * std.simd.f32x4.splat(comp)
+}
+
+/// Steps all active `CinemaDrum` voices 1 sample, returning `(dry_l, dry_r, rev_send_l, rev_send_r)`.
+@budget(max_heap_allocs: 0)
+pub fn CinemaDrum.step(mut drum: CinemaDrum, inject_denorm: bool) -> (f32, f32, f32, f32) {
+    let raw: f32 = 0.0
+    let w_sum: f32 = 0.0
+    let w_grit: f32 = 0.0
+    let w_punch: f32 = 0.0
+    let mic_crack_l: f32 = 0.0
+    let mic_crack_r: f32 = 0.0
+    let hall_ex_l: f32 = 0.0
+    let hall_ex_r: f32 = 0.0
+    let any_active = false
+    let max_room: f32 = 0.0
+
+    let ratios = std.simd.f32x4.from_array([1.0, 1.584, 2.136, 2.296])
+    let bias4 = if inject_denorm { denorm_bias4() } else { std.simd.f32x4.splat(0.0) }
+
+    for vi in 0..CDRUM_VOICES {
+        if !drum.voices[vi].active { continue }
+        let v = drum.voices[vi]
+        if v.age >= v.max_frames {
+            v.active = false
+            drum.voices[vi] = v
+            continue
+        }
+        if v.choking {
+            v.choke_gain = v.choke_gain - CDRUM_CHOKE_STEP
+            if v.choke_gain <= 0.0 {
+                v.active = false
+                drum.voices[vi] = v
+                continue
+            }
+        }
+        any_active = true
+        if v.room_send > max_room { max_room = v.room_send }
+
+        // 1. 3-stage pitch update (exact C0 transitions at 8 ms and 42 ms).
+        let hz = v.cur_hz
+        if v.age < CDRUM_STAGE1_END {
+            v.cur_hz = hz * v.r_stage1
+        } else if v.age < CDRUM_STAGE2_END {
+            v.cur_hz = hz * v.r_stage2
+        } else {
+            let rt = v.root_hz.to_f64()
+            v.cur_hz = rt + (hz - rt) * v.r_stage3
+        }
+
+        // 2. 4-mode phase-locked circular membrane synthesis on f32x4.
+        let dt_v = std.simd.f32x4.splat((hz / SR_F64).to_f32()) * ratios
+        let ph = v.mode_ph
+        v.mode_ph = wrap01_x4(ph + dt_v)
+        let onset = if v.age < CDRUM_ONSET_FRAMES {
+            let u = v.age.to_f32() * (1.0 / CDRUM_ONSET_FRAMES.to_f32())
+            u * u * (3.0 - 2.0 * u)
+        } else {
+            1.0
+        }
+        let sines = fast_sin01_x4(ph) * v.mode_env * v.mode_weights * std.simd.f32x4.splat(onset)
+        let lanes = std.simd.f32x4.to_array(sines)
+        let sub_body = lanes[0]
+        let shell_modes = lanes[1] + lanes[2] + lanes[3]
+
+        // Hold fundamental chest weight across Stage 1 & 2 (0..42 ms), then decay cleanly in Stage 3;
+        // upper circular membrane modes decay right from t = 0.
+        let env_arr = std.simd.f32x4.to_array(v.mode_env)
+        let dec_arr = std.simd.f32x4.to_array(v.mode_decay)
+        let e0 = if v.age < CDRUM_STAGE2_END { env_arr[0] * 0.99992 } else { env_arr[0] * dec_arr[0] }
+        v.mode_env = std.simd.f32x4.from_array([
+            denorm_guard(e0),
+            denorm_guard(env_arr[1] * dec_arr[1]),
+            denorm_guard(env_arr[2] * dec_arr[2]),
+            denorm_guard(env_arr[3] * dec_arr[3]),
+        ]) + bias4
+
+        // 3. Mallet leather thud (6..18 ms, into transformer) + close-mic calfskin crack (220..2400 Hz,
+        //    summed in parallel with the transformer so the massive sub crest never swallows the mallet!).
+        let thud_s: f32 = 0.0
+        let cr_l: f32 = 0.0
+        let cr_r: f32 = 0.0
+        if v.age < 2400u32 {
+            let att_n = if v.age < 20u32 { v.age.to_f32() * (1.0 / 20.0) } else { 1.0 }
+            let nl = rng_bipolar(mut v.rng_l)
+            let nr = rng_bipolar(mut v.rng_r)
+            let beater_imp = if v.age < 192u32 {
+                fast_sin01(v.age.to_f32() * (0.5 / 192.0)) * 0.85
+            } else {
+                0.0
+            }
+            thud_s = v.thud_svf.step(.LowPass, beater_imp + 0.55 * (nl + nr)) * v.thud_env * v.thud_gain * att_n
+
+            let bp_l = v.crack_svf_l.step(.BandPass, nl) * 2.2
+            let bp_r = v.crack_svf_r.step(.BandPass, nr) * 2.2
+            // 2.4 kHz 1-pole skin roll-off (`alpha = 0.27`) removes digital white-noise fizz.
+            v.crack_lp_l = denorm_guard(v.crack_lp_l + 0.27 * (bp_l - v.crack_lp_l))
+            v.crack_lp_r = denorm_guard(v.crack_lp_r + 0.27 * (bp_r - v.crack_lp_r))
+            let cr_mid = tanh7(0.5 * (v.crack_lp_l + v.crack_lp_r) * 1.5)
+            let cr_side = 0.14 * (v.crack_lp_l - v.crack_lp_r)
+            let cr_g = v.crack_env * v.crack_gain * att_n
+            cr_l = (cr_mid + cr_side) * cr_g
+            cr_r = (cr_mid - cr_side) * cr_g
+
+            v.thud_env = denorm_guard(v.thud_env * v.thud_decay)
+            v.crack_env = denorm_guard(v.crack_env * v.crack_decay)
+        } else if inject_denorm {
+            v.thud_svf.flush_denorm()
+            v.crack_svf_l.flush_denorm()
+            v.crack_svf_r.flush_denorm()
+        }
+
+        // Smooth 45 ms cosine tail guard at end of max_frames so long sub booms breathe cleanly to 0.
+        let rem = v.max_frames - v.age
+        let tail_g = if rem < 2160u32 {
+            let u = rem.to_f32() * (1.0 / 2160.0)
+            u * u * (3.0 - 2.0 * u)
+        } else {
+            1.0
+        }
+
+        let g = v.vel_gain * v.choke_gain * tail_g
+        let membrane = sub_body + shell_modes + thud_s
+        raw = raw + membrane * g
+        // Loudness weight of this voice in the shared transformer's grit / punch blend.
+        let wv = g * env_arr[0]
+        w_sum = w_sum + wv
+        w_grit = w_grit + wv * v.grit
+        w_punch = w_punch + wv * v.punch
+        mic_crack_l = mic_crack_l + cr_l * g
+        mic_crack_r = mic_crack_r + cr_r * g
+
+        // Dedicated IMAX hall excitation emphasizes the shell modes, leather thud, and skin crack
+        // (120..1800 Hz) so the FDN reverb blooms into a dark cavernous hall aftershock!
+        let hall_body = tanh7((sub_body * 0.55 + (shell_modes + thud_s) * 1.85) * 1.9) * g
+        hall_ex_l = hall_ex_l + (hall_body + cr_l * g * 1.55) * v.room_send
+        hall_ex_r = hall_ex_r + (hall_body + cr_r * g * 1.55) * v.room_send
+
+        v.age += 1u32
+        drum.voices[vi] = v
+    }
+
+    if !any_active && drum.dc_y.abs() < 1.0e-7 {
+        // Fully drained: clear the transformer and DC state once, so the next strike's transient
+        // never starts from a stale halfband tail or a frozen `dc_x`.
+        if !drum.drained {
+            drum.up = HalfbandPoly {}
+            drum.dn = HalfbandPoly {}
+            drum.dc_x = 0.0
+            drum.dc_y = 0.0
+            drum.hall_lp_l = 0.0
+            drum.hall_lp_r = 0.0
+            drum.drained = true
+        }
+        return (0.0, 0.0, 0.0, 0.0)
+    }
+
+    // 4. 2x oversampled warm analog transformer saturation (in-domain wet/dry for phase coherence).
+    //    Grit and punch follow the sounding voices: a fresh strike from silence takes its own macros
+    //    at once; a restrike glides there (~2 ms) while the old head chokes.
+    if w_sum > 1.0e-9 {
+        let tg = w_grit / w_sum
+        let tp = w_punch / w_sum
+        if drum.drained {
+            drum.bus_grit = tg
+            drum.bus_punch = tp
+        } else {
+            drum.bus_grit = drum.bus_grit + 0.0104 * (tg - drum.bus_grit)
+            drum.bus_punch = drum.bus_punch + 0.0104 * (tp - drum.bus_punch)
+        }
+    }
+    drum.drained = false
+    let gr = drum.bus_grit
+    let pn = drum.bus_punch
+    let drive = 1.25 + 2.45 * gr + 0.35 * pn
+    let asym = 0.14 + 0.42 * gr
+    let comp = 1.0 / std.f32.sqrt(1.0 + 0.62 * (drive - 1.0))
+    let wet = clamp_f32(0.48 + 0.52 * gr, 0.0, 1.0)
+
+    let (x0, x1) = drum.up.upsample(raw)
+    let x4 = std.simd.f32x4.from_array([x0, x1, 0.0, 0.0])
+    let s4 = std.simd.f32x4.to_array(x4 * std.simd.f32x4.splat(1.0 - wet) + transformer_shape_x4(x4, drive, asym, comp) * std.simd.f32x4.splat(wet))
+    let d = drum.dn.downsample(s4[0], s4[1])
+
+    // 10 Hz 1-pole DC blocker (`R = 0.99869`) preserves > 99.8% of 46..54 Hz fundamental energy.
+    let dc = d - drum.dc_x + 0.99869 * drum.dc_y
+    drum.dc_x = d
+    drum.dc_y = denorm_guard(dc)
+    let out_l = dc * 0.80 + mic_crack_l * 0.65
+    let out_r = dc * 0.80 + mic_crack_r * 0.65
+
+    // Darken hall send above ~1.8 kHz (`alpha = 0.21`) so the cavern reverb booms darkly without splash.
+    drum.hall_lp_l = denorm_guard(drum.hall_lp_l + 0.21 * (hall_ex_l + out_l * max_room * 0.45 - drum.hall_lp_l))
+    drum.hall_lp_r = denorm_guard(drum.hall_lp_r + 0.21 * (hall_ex_r + out_r * max_room * 0.45 - drum.hall_lp_r))
+    let rev_g = clamp_f32(max_room * 0.95, 0.0, 0.95)
+    (out_l, out_r, drum.hall_lp_l * rev_g, drum.hall_lp_r * rev_g)
+}
+
+test "dsp.cinema_drum: 3-stage pitch sweep, Bessel (1,1) decay, 2x transformer harmonics, and velocity crack" {
+    let drum = CinemaDrum.new()
+    // G1 = 49.00 Hz, 650 ms seismic tail, high punch & warm transformer grit.
+    drum.trigger(49.0, 1.0, 650.0, 0.85, 0.60, 0.55, 0x1234u64, SubPhaseLock {})
+
+    // Verify 3-stage pitch landmarks right inside the voice trajectory:
+    let hz_0 = drum.voices[0].cur_hz
+    assert hz_0 > 330.0 && hz_0 < 365.0
+
+    let pk: f32 = 0.0
+    let rev_e: f32 = 0.0
+    let hz_8ms: f64 = 0.0
+    let hz_42ms: f64 = 0.0
+    let e_mode1_early: f32 = 0.0
+    let e_mode0_late: f32 = 0.0
+    let e_mode1_late: f32 = 0.0
+    let dc_sum: f32 = 0.0
+    let h1_re: f64 = 0.0
+    let h1_im: f64 = 0.0
+    let h2_re: f64 = 0.0
+    let h2_im: f64 = 0.0
+
+    let total: u64 = 48000
+    for i in 0..total {
+        if i == 384 { hz_8ms = drum.voices[0].cur_hz }
+        if i == 2016 { hz_42ms = drum.voices[0].cur_hz }
+        if i == 2400 {
+            let ea = std.simd.f32x4.to_array(drum.voices[0].mode_env)
+            e_mode1_early = ea[1]
+        }
+        if i == 14400 {
+            let ea = std.simd.f32x4.to_array(drum.voices[0].mode_env)
+            e_mode0_late = ea[0]
+            e_mode1_late = ea[1]
+        }
+        let (l, r, rl, rr) = drum.step((i & 63) == 0)
+        let m = 0.5 * (l + r)
+        if m.abs() > pk { pk = m.abs() }
+        rev_e = rev_e + rl * rl + rr * rr
+        dc_sum = dc_sum + m
+        // Measure 49 Hz fundamental and 98 Hz 2nd transformer harmonic once pitch locks (150..550 ms).
+        if i >= 7200 && i < 26400 {
+            let ph = std.f64.TAU * 49.0 * i.to_f64() / SR_F64
+            h1_re = h1_re + m.to_f64() * std.f64.cos(ph)
+            h1_im = h1_im + m.to_f64() * std.f64.sin(ph)
+            h2_re = h2_re + m.to_f64() * std.f64.cos(2.0 * ph)
+            h2_im = h2_im + m.to_f64() * std.f64.sin(2.0 * ph)
+        }
+    }
+    // Stage 1 lands near 120 Hz at 8 ms; Stage 2 lands near 49 Hz at 42 ms.
+    assert hz_8ms > 115.0 && hz_8ms < 130.0
+    assert hz_42ms > 48.5 && hz_42ms < 52.0
+    // Circular membrane (1,1) shell mode (1.584x) decays significantly faster than the fundamental!
+    assert e_mode1_early > 0.35 && e_mode0_late > 0.25 && e_mode1_late < e_mode0_late * 0.20
+    // Asymmetric 2x transformer saturation generates rich 2nd harmonic (98 Hz, > 6% of fundamental) with near-zero DC.
+    let h1_mag = std.f64.sqrt(h1_re * h1_re + h1_im * h1_im)
+    let h2_mag = std.f64.sqrt(h2_re * h2_re + h2_im * h2_im)
+    assert h1_mag > 1500.0
+    assert h2_mag > h1_mag * 0.06
+    assert pk > 0.55 && pk < 1.35
+    assert rev_e > 5.0
+    assert (dc_sum / total.to_f32()).abs() < 0.008
+
+    // Velocity scaling: harder strike produces substantially more high-band mallet crack (> 350 Hz).
+    let soft = CinemaDrum.new()
+    let hard = CinemaDrum.new()
+    soft.trigger(49.0, 0.35, 500.0, 0.85, 0.4, 0.0, 0x77u64, SubPhaseLock {})
+    hard.trigger(49.0, 1.00, 500.0, 0.85, 0.4, 0.0, 0x77u64, SubPhaseLock {})
+    let hp_s = CytomicSvf.new(400.0, 0.707)
+    let hp_h = CytomicSvf.new(400.0, 0.707)
+    let crack_s: f32 = 0.0
+    let crack_h: f32 = 0.0
+    for i in 0..960 {
+        let (sl, _, _, _) = soft.step(i == 0)
+        let (hl, _, _, _) = hard.step(i == 0)
+        let fs = hp_s.step(.HighPass, sl)
+        let fh = hp_h.step(.HighPass, hl)
+        crack_s = crack_s + fs * fs
+        crack_h = crack_h + fh * fh
+    }
+    assert crack_h > crack_s * 10.0
+}
+test "dsp.cinema_drum: closed-form chirp pre-bias lands Stage 3 on the sub's phase at every velocity and punch" {
+    // The audit's three hits: (vel, punch) = (1.0, 0.85), (0.70, 0.60), (0.35, 0.40), each locked to a
+    // sub at a different phase. Unlocked, they settled at 144.3, 343.7 and 212.7 degrees off.
+    let vels: [f32; 3] = [1.0, 0.70, 0.35]
+    let punches: [f32; 3] = [0.85, 0.60, 0.40]
+    let subs: [f32; 3] = [0.0, 0.37, 0.81]
+    let worst_osc: f64 = 0.0
+    let worst_out: f64 = 0.0
+    for k in 0..3 {
+        let drum = CinemaDrum.new()
+        drum.trigger(49.0, vels[k], 2600.0, punches[k], 0.3, 0.3, 0x99u64, SubPhaseLock { locked: true, phase: subs[k] })
+        let own = oversample_chain_phase(49.0)
+        let re: f64 = 0.0
+        let im: f64 = 0.0
+        for i in 0..62400 {
+            if i == 14400 {
+                // Oscillator: lane 0 sits at the sub's phase minus the boom's own chain shift.
+                let want = subs[k].to_f64() + 14400.0 * 49.0 / SR_F64 - own
+                let e = std.simd.f32x4.lane(drum.voices[0].mode_ph, 0).to_f64() - want
+                let ew = (e - std.f64.floor(e + 0.5)).abs()
+                if ew > worst_osc { worst_osc = ew }
+            }
+            let (l, _, _, _) = drum.step((i & 63) == 0)
+            if i >= 14400 {
+                // Output: project onto the sub's own sine over exactly 49 cycles (1 s).
+                let ph = std.f64.TAU * (subs[k].to_f64() + i.to_f64() * 49.0 / SR_F64)
+                re = re + l.to_f64() * std.f64.sin(ph)
+                im = im + l.to_f64() * std.f64.cos(ph)
+            }
+        }
+        let e_out = (std.f64.atan2(im, re) / std.f64.TAU).abs()
+        if e_out > worst_out { worst_out = e_out }
+    }
+    // The closed form is exact (checked below); what is left on the oscillator after 300 ms is the
+    // f32 phase accumulator's own rounding (measured 0.014 degrees). Measured at the boom's output
+    // through the transformer and DC guard: 0.13 degrees.
+    assert worst_osc < 0.0001
+    assert worst_out < 0.0014
+
+    // The excess closed form matches the per-sample recurrence it replaces.
+    let v = CinemaDrum.new()
+    v.trigger(49.0, 1.0, 900.0, 0.85, 0.5, 0.3, 0x1u64, SubPhaseLock {})
+    let r = v.voices[0]
+    let hz = r.cur_hz
+    let rt = r.root_hz.to_f64()
+    let sum: f64 = 0.0
+    for a in 0..24000 {
+        sum = sum + (hz - rt)
+        hz = if a < 384 { hz * r.r_stage1 } else if a < 2016 { hz * r.r_stage2 } else { rt + (hz - rt) * r.r_stage3 }
+    }
+    let closed = cdrum_excess(r.cur_hz, r.root_hz, 0u32, r.r_stage1, r.r_stage2, r.r_stage3)
+    // Agrees to 1e-4 Hz-frames (2e-9 cycles, 1e-6 degrees).
+    assert (closed - sum).abs() < 0.0001
+}
+
+test "dsp.cinema_drum: a restrike lands on the retiring boom's phase, glides grit, and drains to clean state" {
+    let drum = CinemaDrum.new()
+    drum.trigger(49.0, 1.0, 1200.0, 0.85, 0.2, 0.3, 0x5u64, SubPhaseLock {})
+    for i in 0..9600 { let _ = drum.step((i & 63) == 0) }
+    let settled_old = cdrum_settled_phase(drum.voices[0])
+    let grit_before = drum.bus_grit
+    // Restrike with much hotter grit: the old tail must not be re-timbred on the trigger sample.
+    drum.trigger(49.0, 0.8, 1200.0, 0.5, 0.9, 0.3, 0x6u64, SubPhaseLock {})
+    let _ = drum.step(false)
+    assert (drum.bus_grit - grit_before).abs() < 0.02
+    let nv: u64 = if drum.voices[1].active && !drum.voices[1].choking { 1 } else { 0 }
+    // The new voice settles on the old boom's phase (both referred to the restrike sample).
+    for i in 1..9600 { let _ = drum.step((i & 63) == 0) }
+    let e = cdrum_settled_phase(drum.voices[nv]) - (settled_old + 9600.0 * 49.0 / SR_F64)
+    assert (e - std.f64.floor(e + 0.5)).abs() < 0.0001
+    assert drum.bus_grit > 0.85
+
+    // Run until every voice and the DC guard have drained: the transformer state is cleared.
+    let n: u64 = 0
+    while n < 480000 && !drum.drained {
+        let _ = drum.step((n & 63) == 0)
+        n += 1
+    }
+    assert drum.drained && drum.dc_x == 0.0 && drum.dc_y == 0.0 && drum.dn.b1_dly == 0.0
+}

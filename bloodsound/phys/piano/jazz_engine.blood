@@ -1,0 +1,375 @@
+/// `JazzGrand` v2 engine: 64 voices, wired 4-zone stereo `Soundboard2D`, stereo mid/side
+/// `SympatheticBank` pair, un-gated parametric `JazzAction` (strike/release/pedal), click-free
+/// same-key retrigger and 4 ms cosine-faded voice stealing, and clean `room_mix == 0` dry mode.
+/// Shares calibration, voicing, regulation, pedal, tail-ring, and output-stage math with
+/// `PianoCore` via `piano/shared.blood` and `sy_process_slice` in `sympathetic.blood`.
+namespace bloodsound
+
+priv const PS2_VOICES: u64 = 64
+priv const PS2_PARAMS: u64 = 30
+
+priv struct JazzGrandCore {
+    priv book: JazzBook
+    priv ncfg: PnNoiseConfig
+    priv voices: Vec<PnVoice>
+    priv board: Soundboard2D
+    priv bank: SympatheticBank      // mid-driven sympathetic strings (also exposes `.sustain`)
+    priv bank_s: SympatheticBank    // side-driven sympathetic strings for true stereo halo
+    priv room: HouseholderFdnReverb
+    priv action: JazzAction
+    priv dc_l: DcBlocker
+    priv dc_r: DcBlocker
+    priv knobs: PhysKnobs
+    priv base: [f32; 30]
+    priv trim: [f32; 30]
+    priv color: PvColor
+    priv even: [[f32; 3]; 88]
+    priv keys: [u8; 88]
+    priv tail: PgTail
+    priv sustain: f32
+    priv una_corda: f32
+    priv pedal_latch: f32
+    priv drop_heat: f32
+    priv board_mix: f32
+    priv room_used: bool
+    priv ratio: f64
+    priv seed: u64
+    priv strikes: u64
+    priv frame: u64
+}
+
+priv fn ps2_base(gain_db: f32) -> [f32; 30] {
+    let out: [f32; 30] = [0.0; 30]
+    for i in 0..PS2_PARAMS { out[i] = pg_spec(i).nominal }
+    out[0] = gain_db
+    out
+}
+
+priv fn ps2_board_config(k: PhysKnobs) -> SoundboardConfig {
+    let lid = clamp_f32(k.lid, 0.0, 1.0)
+    let body = clamp_f32(k.body, 0.0, 1.0)
+    let wide = clamp_f32(k.stereo_width, 0.0, 1.5)
+    SoundboardConfig {
+        is_upright: false, swap_mics: false,
+        size: 0.96, ribs: 0.62, crown: 0.56,
+        low_ms: 135.0, high_ms: 20.0,
+        body: 0.35 + 0.55 * body, lid,
+        mic_width: clamp_f32(0.95 * wide, 0.0, 1.4), mic_dist: 0.58,
+        early: 0.42, diffuse: 0.28,
+        hp_hz: 42.0, shelf_db: -0.5, warmth_db: 0.6, presence_db: 0.8,
+    }
+}
+
+priv fn ps2_new(move book: JazzBook, base: [f32; 30]) -> JazzGrandCore {
+    let voices: Vec<PnVoice> = Vec.with_capacity(PS2_VOICES)
+    for _ in 0..PS2_VOICES { voices.push(pn_new()) }
+    let knobs = PhysKnobs.nominal()
+    let core = JazzGrandCore {
+        book: move book, ncfg: pn_noise_config(), voices,
+        board: Soundboard2D.new(ps2_board_config(knobs)),
+        bank: SympatheticBank.new(), bank_s: SympatheticBank.new(),
+        room: HouseholderFdnReverb.new(0.92, 8.0, 0.50),
+        action: pa2_new(),
+        dc_l: DcBlocker.new(25.0), dc_r: DcBlocker.new(25.0),
+        knobs, base, trim: base, color: PvColor {}, even: [[0.0; 3]; 88], keys: [0; 88],
+        tail: PgTail {},
+        sustain: 0.0, una_corda: 0.0, pedal_latch: 0.0, drop_heat: 0.0,
+        board_mix: base[26], room_used: false,
+        ratio: 1.0, seed: PG_SEED_DEFAULT, strikes: 0, frame: 0,
+    }
+    ps2_configure(mut core)
+    core
+}
+
+priv fn ps2_configure(mut p: JazzGrandCore) {
+    let k = p.knobs.clamped()
+    p.knobs = k
+    let t = p.trim
+    p.ratio = pg_tuning_ratio(k.tuning_hz)
+    let (color, oct) = pg_color_from(k, t, 1.0, 8.0)
+    color.noise_db = t[27]
+    color.longit_db = t[28]
+    color.duplex_db = t[29]
+    p.color = color
+    p.board_mix = clamp_f32(t[26] * (0.4 + 1.2 * k.body), 0.0, 0.65)
+    p.board.set_config(ps2_board_config(k))
+    let level: [[f32; 3]; 88] = [[0.0; 3]; 88]
+    for i in 0..88 { level[i] = pn_loudness(p.book, (21 + i).to_u8(), p.color) }
+    p.even = pg_regulate_curve(level)
+    let hz: [f64; 88] = [0.0; 88]
+    let hzs: [f64; 88] = [0.0; 88]
+    for i in 0..88 {
+        let f = p.book.key_hz((21 + i).to_u8()) * p.ratio
+        hz[i] = f
+        // Tiny ±0.35 cent decorrelation on the side sympathetic bank for organic stereo bloom.
+        let sgn: f64 = if (i & 1) == 0 { 1.0 } else { -1.0 }
+        hzs[i] = f * (1.0 + sgn * 0.00020)
+    }
+    let open = 1.0 - pg_contact(p.sustain)
+    p.bank.set_frequencies(hz); p.bank.set_undamped_from(PG_UNDAMPED_FROM); p.bank.set_sustain(open)
+    p.bank_s.set_frequencies(hzs); p.bank_s.set_undamped_from(PG_UNDAMPED_FROM); p.bank_s.set_sustain(open)
+    pg_configure_room(mut p.room, k, t, oct, 16.0, 0.90)
+}
+
+priv fn ps2_reset(mut p: JazzGrandCore, seed: u64) {
+    p.seed = pg_seed(seed)
+    for v in mut p.voices { pn_clear(mut v) }
+    p.board.reset()
+    p.bank.reset(); p.bank_s.reset()
+    pa2_reset(mut p.action, p.seed ^ PG_ACTION_SALT)
+    p.dc_l.reset(); p.dc_r.reset()
+    if p.room_used { p.room.reset(); p.room_used = false }
+    p.keys = [0; 88]
+    pg_tail_reset(mut p.tail)
+    p.sustain = 0.0; p.una_corda = 0.0; p.pedal_latch = 0.0; p.drop_heat = 0.0
+    p.strikes = 0; p.frame = 0
+}
+
+priv fn ps2_take_voice(mut p: JazzGrandCore) -> u64 {
+    for i in 0..PS2_VOICES { if !p.voices[i].active { return i } }
+    let best: u64 = 0; let score: f32 = 1.0e30
+    for i in 0..PS2_VOICES {
+        let s = pg_steal_score(p.voices[i].level, p.voices[i].held, p.voices[i].age)
+        if s < score { score = s; best = i }
+    }
+    ps2_keep_tail(mut p, best)
+    best
+}
+
+priv fn ps2_keep_tail(mut p: JazzGrandCore, i: u64) {
+    for blk in 0..3 {
+        let vl: [f32; 64] = [0.0; 64]; let vr: [f32; 64] = [0.0; 64]
+        pn_render(mut p.voices[i], p.ncfg, 64, true, mut vl, mut vr)
+        for k in 0..64 { pg_tail_push(mut p.tail, blk * 64 + k, vl[k], vr[k]) }
+    }
+    p.tail.left = PG_TAIL
+}
+
+@inline
+priv fn ps2_rings(v: PnVoice, midi: u8) -> bool { v.active && v.midi == midi && v.fade_to > 0.0 }
+
+priv fn ps2_note_on(mut p: JazzGrandCore, midi: u8, vel: f32) {
+    if midi < PG_FIRST_MIDI || midi > PG_LAST_MIDI { return }
+    let ki = pg_key_down(mut p.keys, midi)
+    let v = clamp_f32(vel, 0.005, 1.0)
+    // Click-free same-key retrigger: preserve up to 3 latest ringing waves, choked by the hammer.
+    for i in 0..PS2_VOICES {
+        if !ps2_rings(p.voices[i], midi) { continue }
+        let later: u64 = 0
+        for j in 0..PS2_VOICES {
+            if ps2_rings(p.voices[j], midi) && p.voices[j].order > p.voices[i].order { later += 1 }
+        }
+        p.voices[i].held = true
+        pn_damp(mut p.voices[i], 0.0)
+        pn_choke(mut p.voices[i], if later >= 3 { 0.0 } else { 0.58 - 0.26 * v }, 240.0)
+    }
+    let i = ps2_take_voice(mut p)
+    p.strikes += 1
+    let t = p.trim
+    let ul = pb_loud_u(v)
+    let soft = clamp_f32(-ul, 0.0, 1.6)
+    let hard = clamp_f32(ul, 0.0, 1.3)
+    let q = pg_strike_color(p.color, t, soft, hard, p.una_corda, 1.8)
+    let ev = p.even[ki]
+    let trim = t[14] * (ev[1] + pb_touch_u(ev[0] - ev[1], ev[2] - ev[1], clamp_f32(ul, -1.2, 1.2)))
+    let ratio = pg_key_pitch(p.ratio, p.knobs.age_wear, midi)
+    pn_strike(mut p.voices[i], p.book, midi, v, q, trim, ratio, pg_strike_seed(p.seed, p.strikes))
+    p.voices[i].order = p.strikes
+    // Un-gated strike action & keybed/hammer-felt transient (alive at felt == 0, stronger with felt!).
+    let mg = pj_gain(p.knobs.mech_noise)
+    if mg > 0.0 {
+        let u = (midi.to_f32() - 21.0) / 87.0
+        let wide = clamp_f32(p.knobs.stereo_width, 0.0, 1.0)
+        let pan = (u - 0.5) * 0.75 * wide
+        let felt_lift = 1.0 + 2.4 * q.felt
+        let g = pv_db(t[19] - 62.0 + 11.0 * v) * mg * felt_lift
+        let ng = pv_db(t[19] - 74.0 + 14.0 * v) * mg * (1.0 + 0.9 * q.felt)
+        let br = 0.5 + 0.9 * v
+        pa2_trigger(
+            mut p.action,
+            g, 0.5 + 2.5 * v, 0.88 + 0.28 * u, pan, 0.45 * wide, 48.0, 0,
+            [ng * 0.9, ng * 0.65 * br, ng * 0.35 * br, ng * 0.14 * br * br],
+            [0.032, 0.020, 0.012, 0.008], 16.0, 0.28,
+        )
+    }
+    p.bank.set_key(midi, 1.0); p.bank_s.set_key(midi, 1.0)
+}
+
+priv fn ps2_note_off(mut p: JazzGrandCore, midi: u8, rel_vel: f32) {
+    if midi < PG_FIRST_MIDI || midi > PG_LAST_MIDI { return }
+    if !pg_key_up(mut p.keys, midi) { return }
+    p.bank.set_key(midi, 0.0); p.bank_s.set_key(midi, 0.0)
+    let contact = pg_contact(p.sustain)
+    let live = false
+    for i in 0..PS2_VOICES {
+        if p.voices[i].active && p.voices[i].midi == midi && p.voices[i].held {
+            p.voices[i].held = false
+            pn_damp(mut p.voices[i], contact)
+            live = true
+        }
+    }
+    let mg = pj_gain(p.knobs.mech_noise)
+    if live && mg > 0.0 {
+        let u = (midi.to_f32() - 21.0) / 87.0
+        let lift = clamp_f32(rel_vel, 0.0, 1.0)
+        let wide = clamp_f32(p.knobs.stereo_width, 0.0, 1.0)
+        let pan = (u - 0.5) * 0.70 * wide
+        let g = pv_db(p.trim[19] - 46.0) * mg * (0.45 + 1.05 * lift) / (1.0 + p.drop_heat)
+        let size = 0.90 + 0.24 * u
+        let state = pg_release_seed(p.seed, p.strikes, midi)
+        let gap = (2400.0 + 1400.0 * pv_unit(mut state)).to_u64()
+        // Damper-felt string-stop brush (only on damped keys when damper actually drops).
+        let fg = if midi < PG_UNDAMPED_FROM && contact > 0.2 { g * 0.28 * contact } else { g * 0.06 }
+        pa2_trigger(
+            mut p.action,
+            0.68 * g, 0.0, size, pan, 0.5 * wide, 96.0, 160,
+            [fg * 1.0, fg * 0.72, fg * 0.30, fg * 0.08],
+            [0.055, 0.042, 0.028, 0.018], 72.0, 0.30,
+        )
+        // Secondary key-return / hammer-rest wooden thump (Salamander release double-thump).
+        pa2_trigger(
+            mut p.action,
+            g, 0.8 + 1.8 * lift, size, pan, 0.5 * wide, 120.0, gap,
+            [fg * 0.35, fg * 0.20, fg * 0.06, 0.0],
+            [0.040, 0.025, 0.015, 0.010], 96.0, 0.35,
+        )
+        p.drop_heat = std.num.min(p.drop_heat + 0.6, 4.0)
+    }
+}
+
+priv fn ps2_set_sustain(mut p: JazzGrandCore, value: f32) {
+    let s = clamp_f32(value, 0.0, 1.0)
+    p.sustain = s
+    let contact = pg_contact(s)
+    for v in mut p.voices { if v.active && !v.held { pn_damp(mut v, contact) } }
+    let open = 1.0 - contact
+    p.bank.set_sustain(open); p.bank_s.set_sustain(open)
+    let move_by = s - p.pedal_latch
+    if move_by.abs() > 0.16 {
+        p.pedal_latch = s
+        let mg = pj_gain(p.knobs.mech_noise)
+        if mg > 0.0 {
+            let amt = std.num.min(move_by.abs(), 1.0)
+            let wide = clamp_f32(p.knobs.stereo_width, 0.0, 1.0)
+            let g = pv_db(p.trim[19] - 46.5) * mg * amt
+            if move_by > 0.0 {
+                // Pedal down: warm 55-145 Hz lyre thump + soft broadband damper-lift whoosh.
+                let wg = g * 0.26
+                pa2_trigger(
+                    mut p.action,
+                    g, -3.6, 0.82, 0.0, 0.55 * wide, 180.0, 240,
+                    [wg * 1.1, wg * 0.65, wg * 0.24, wg * 0.07],
+                    [0.20, 0.16, 0.11, 0.07], 1100.0, 0.55,
+                )
+            } else {
+                // Pedal up: lighter, slightly higher knock + damper-drop hush.
+                let wg = g * 0.18
+                pa2_trigger(
+                    mut p.action,
+                    0.78 * g, -2.5, 0.88, 0.0, 0.60 * wide, 140.0, 240,
+                    [wg * 0.9, wg * 0.55, wg * 0.22, wg * 0.06],
+                    [0.12, 0.09, 0.06, 0.04], 480.0, 0.42,
+                )
+                pa2_trigger(
+                    mut p.action,
+                    0.55 * g, -1.8, 0.95, 0.0, 0.60 * wide, 160.0, 2100,
+                    [0.0; 4], [0.02; 4], 64.0, 0.45,
+                )
+            }
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn ps2_render_slice(
+    mut p: JazzGrandCore, n: u64, lo_zero: bool, hi_end: bool, check: bool,
+    out_off: u64, mut out: [f32; 128],
+) {
+    let l: [f32; 64] = [0.0; 64]; let r: [f32; 64] = [0.0; 64]
+    let z0: [f32; 64] = [0.0; 64]; let z1: [f32; 64] = [0.0; 64]
+    let z2: [f32; 64] = [0.0; 64]; let z3: [f32; 64] = [0.0; 64]
+    let vl: [f32; 64] = [0.0; 64]; let vr: [f32; 64] = [0.0; 64]
+    let use_board = p.board_mix > 0.0005
+    for v in mut p.voices {
+        if !v.active { continue }
+        pn_render(mut v, p.ncfg, n, hi_end, mut vl, mut vr)
+        if use_board {
+            let b0 = v.bw[0]; let b1 = v.bw[1]; let b2 = v.bw[2]; let b3 = v.bw[3]
+            for i in 0..n {
+                let a = vl[i]; let b = vr[i]
+                l[i] += a; r[i] += b
+                let f = 0.5 * (a + b)
+                z0[i] += f * b0; z1[i] += f * b1; z2[i] += f * b2; z3[i] += f * b3
+            }
+        } else {
+            for i in 0..n { l[i] += vl[i]; r[i] += vr[i] }
+        }
+        if check && v.active { pn_rest(mut v) }
+    }
+    pg_tail_drain(mut p.tail, n, mut l, mut r)
+    // Action, release & pedal noises (also excite the shared wooden soundboard & open strings).
+    let act_b: [f32; 64] = [0.0; 64]
+    pa2_render(mut p.action, n, hi_end, mut l, mut r, mut act_b)
+    if use_board {
+        for i in 0..n {
+            let ab = act_b[i] * 0.45
+            z1[i] += ab; z2[i] += ab
+        }
+        let bl: [f32; 64] = [0.0; 64]; let br: [f32; 64] = [0.0; 64]
+        p.board.process_block(n, z0, z1, z2, z3, mut bl, mut br)
+        let bm = p.board_mix
+        let dry_g = 1.0 - 0.35 * bm
+        for i in 0..n {
+            l[i] = l[i] * dry_g + bl[i] * bm
+            r[i] = r[i] * dry_g + br[i] * bm
+        }
+    }
+    // True stereo (mid + side) sympathetic string resonance.
+    let halo = pg_halo_gain(p.knobs.sympathetic, p.trim[18], p.trim[17], p.sustain)
+    let sm: [f32; 64] = [0.0; 64]; let ss: [f32; 64] = [0.0; 64]
+    for i in 0..n {
+        sm[i] = 0.5 * (l[i] + r[i]) * halo
+        ss[i] = 0.5 * (l[i] - r[i]) * halo * 0.85
+    }
+    let hml: [f32; 64] = [0.0; 64]; let hmr: [f32; 64] = [0.0; 64]
+    let hsl: [f32; 64] = [0.0; 64]; let hsr: [f32; 64] = [0.0; 64]
+    sy_process_slice(mut p.bank, n, lo_zero, hi_end, false, sm, mut hml, mut hmr)
+    sy_process_slice(mut p.bank_s, n, lo_zero, hi_end, false, ss, mut hsl, mut hsr)
+    let sw = clamp_f32(p.knobs.stereo_width, 0.0, 1.3)
+    for i in 0..n {
+        let mid = 0.5 * (hml[i] + hmr[i])
+        let side = (0.5 * (hml[i] - hmr[i]) + 0.5 * (hsl[i] + hsr[i])) * sw
+        l[i] += mid + side
+        r[i] += mid - side
+    }
+    pg_finish_block(n, lo_zero, out_off, p.knobs, l, r, mut p.room, mut p.room_used, mut p.dc_l, mut p.dc_r, mut out)
+    if hi_end { p.drop_heat = pv_flush(p.drop_heat * 0.97) }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn ps2_render(mut p: JazzGrandCore, frames: u64, mut out: [f32; 128]) {
+    let total = std.num.min(frames, QUANTUM)
+    let done: u64 = 0
+    while done < total {
+        let lo = p.frame & 63
+        let n = std.num.min(total - done, QUANTUM - lo)
+        let lo_zero = lo == 0
+        let hi_end = lo + n == QUANTUM
+        let check = hi_end && ((p.frame + n) & 511) == 0
+        ps2_render_slice(mut p, n, lo_zero, hi_end, check, done, mut out)
+        p.frame += n
+        done += n
+    }
+}
+
+priv fn ps2_get(p: JazzGrandCore, mut out: Vec<f32>) { pg_copy_params(p.trim, PS2_PARAMS, mut out) }
+
+priv fn ps2_set(mut p: JazzGrandCore, vals: [f32]) {
+    for i in 0..std.num.min(vals.len(), PS2_PARAMS) {
+        let s = pg_spec(i)
+        p.trim[i] = clamp_f32(vals[i], s.lo, s.hi)
+    }
+    ps2_configure(mut p)
+}
+
+priv fn ps2_spec_of(p: JazzGrandCore, i: u64) -> ParamSpec { pg_spec_with_base(i, p.base, PS2_PARAMS) }

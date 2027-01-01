@@ -1,0 +1,682 @@
+/// Tonewheel organ with two manuals. 91 wheels on one shaft turn all the time and every key borrows
+/// from them through nine contacts, so equal pitches lock together, the top and bottom octaves fold
+/// back, and the contacts close one after the other at whatever phase their wheel happens to be: that
+/// is the key click. Percussion, scanner vibrato, a tube amplifier and a rotating speaker follow.
+///
+/// Channel 0 plays the upper manual, any other channel the lower one. The sustain pedal is the speed
+/// switch of the speaker, `Pressure` the swell pedal, and `Bright` above one half pulls out the upper
+/// drawbars.
+namespace bloodsound
+
+pub const ORGAN_WHEELS: u64 = 91
+pub const ORGAN_STOPS: u64 = 9
+priv const OG_LANES: u64 = 92
+priv const OG_GROUPS: u64 = 23
+priv const OG_KEYS: u64 = 128
+priv const OG_QUEUE: u64 = 4096
+/// Teeth of the driving and the driven gear for C to B. The shaft turns 20 times per second.
+priv const OG_GEARS: [[f64; 2]; 12] = [
+    [85.0, 104.0], [71.0, 82.0], [67.0, 73.0], [105.0, 108.0], [103.0, 100.0], [84.0, 77.0],
+    [74.0, 64.0], [98.0, 80.0], [96.0, 74.0], [88.0, 64.0], [67.0, 46.0], [108.0, 70.0],
+]
+/// Semitones between the key and its nine wheels: 16', 5 1/3', 8', 4', 2 2/3', 2', 1 3/5', 1 1/3', 1'.
+priv const OG_STEPS: [i64; 9] = [-12, 7, 0, 12, 19, 24, 28, 31, 36]
+
+/// Which wheel the percussion taps: the 4' or the 2 2/3' contact.
+@derive(Copy, Eq, Show)
+pub enum OrganTab { Off, Second, Third }
+
+/// Scanner switch: `V` is vibrato alone, `C` mixes it with the dry tone, and 3 goes deepest.
+@derive(Copy, Eq, Show)
+pub enum OrganScanner { Off, V1, V2, V3, C1, C2, C3 }
+
+@derive(Copy, Eq, Show)
+pub struct OrganSpec {
+    /// Drawbars of the upper manual from 0 (in) to 8 (out), 3 dB per step.
+    pub upper: [u8; 9] = [8u8, 8u8, 8u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    pub lower: [u8; 9] = [8u8, 3u8, 8u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    pub percussion: OrganTab = .Third
+    pub perc_soft: bool = true
+    pub perc_fast: bool = true
+    pub scanner: OrganScanner = .C3
+    /// Starts with the speaker at fast speed.
+    pub fast: bool = false
+    /// 0 closes the contacts softly, 1 as abruptly as worn ones do.
+    pub click: f32 = 0.85
+    /// Crosstalk from the neighboring wheels.
+    pub leak_db: f32 = -51.0
+    pub drive_db: f32 = 7.0
+    pub gain_db: f32 = -9.5
+    /// When true, omits the internal room reverb while keeping the amp and rotary speaker.
+    pub dry: bool = false
+}
+
+/// One contact that closes or opens at `frame`.
+@derive(Copy)
+priv struct OgContact {
+    frame: u64 = 0
+    epoch: u32 = 0u32
+    manual: u8 = 0u8
+    key: u8 = 0u8
+    stop: u8 = 0u8
+    close: bool = false
+}
+
+pub struct TonewheelOrgan {
+    priv spec: OrganSpec
+    priv rate: SampleRate = SampleRate.studio()
+    priv pitch: f64 = 1.0
+    priv seed: u64 = 1
+    // Wheels
+    priv step: Vec<f64> = []
+    priv start: Vec<f64> = []
+    priv inc: Vec<simd<f32, 4>> = []
+    priv ph: Vec<simd<f32, 4>> = []
+    priv live: Vec<bool> = []
+    // Buses of all lanes: upper manual, lower manual, percussion
+    priv gain: Vec<simd<f32, 4>> = []
+    priv goal: Vec<f32> = []
+    /// Closed contacts per manual, stop and wheel, crosstalk included.
+    priv feed: Vec<f32> = []
+    priv level: [f32; 18] = [0.0; 18]
+    // Keys
+    priv closed: Vec<bool> = []
+    priv closed_leak: Vec<f32> = []
+    priv down: Vec<u8> = []
+    priv epoch: Vec<u32> = []
+    priv held: [u32; 2] = [0u32; 2]
+    /// Waiting contacts, latest first.
+    priv queue: Vec<OgContact> = []
+    priv slew: f32 = 0.1
+    // Percussion, robbing, swell pedal
+    priv perc: f32 = 0.0
+    priv perc_fall: f32 = 0.999
+    priv rob: f32 = 1.0
+    priv rob_a: f32 = 0.01
+    priv swell: f32 = 0.8
+    priv swell_to: f32 = 0.8
+    priv swell_step: f32 = 0.0
+    priv bars: f32 = 0.0
+    priv bars_to: f32 = 0.0
+    priv bars_step: f32 = 0.0
+    // Scanner
+    priv line: RateDelay = RateDelay.new()
+    priv scan: f64 = 0.0
+    priv dull: RatePole = RatePole.new()
+    // Amplifier, speaker, room
+    priv amp: Chain
+    priv cab: Rotary
+    priv room: Chain
+    priv init_spec: OrganSpec
+    priv upper_f: [f32; 9] = [0.0; 9]
+    priv table: ParamTable
+    priv last_phys: [f32; 19] = [0.0; 19]
+    priv touched: bool = false
+    priv pending_sync: bool = false
+}
+
+priv const OG_PARAMS: u64 = 19
+
+priv fn og_param_descs_for(s: OrganSpec) -> Vec<ParamDesc> {
+    let perc_v: f32 = match s.percussion { .Off => 0.0, .Second => 1.0, .Third => 2.0 }
+    let scan_v: f32 = match s.scanner {
+        .Off => 0.0, .V1 => 1.0, .V2 => 2.0, .V3 => 3.0, .C1 => 4.0, .C2 => 5.0, .C3 => 6.0
+    }
+    [
+        ParamDesc { key: "organ.db_0", label: "Drawbar 16'", lo: 0.0, hi: 8.0, nominal: s.upper[0].to_f32(), role: .Macro, smooth_ms: 12.0 },
+        ParamDesc { key: "organ.db_1", label: "Drawbar 5 1/3'", lo: 0.0, hi: 8.0, nominal: s.upper[1].to_f32(), role: .Macro, smooth_ms: 12.0 },
+        ParamDesc { key: "organ.db_2", label: "Drawbar 8'", lo: 0.0, hi: 8.0, nominal: s.upper[2].to_f32(), role: .Macro, smooth_ms: 12.0 },
+        ParamDesc { key: "organ.db_3", label: "Drawbar 4'", lo: 0.0, hi: 8.0, nominal: s.upper[3].to_f32(), role: .Macro, smooth_ms: 12.0 },
+        ParamDesc { key: "organ.db_4", label: "Drawbar 2 2/3'", lo: 0.0, hi: 8.0, nominal: s.upper[4].to_f32(), role: .Macro, smooth_ms: 12.0 },
+        ParamDesc { key: "organ.db_5", label: "Drawbar 2'", lo: 0.0, hi: 8.0, nominal: s.upper[5].to_f32(), role: .Macro, smooth_ms: 12.0 },
+        ParamDesc { key: "organ.db_6", label: "Drawbar 1 3/5'", lo: 0.0, hi: 8.0, nominal: s.upper[6].to_f32(), role: .Macro, smooth_ms: 12.0 },
+        ParamDesc { key: "organ.db_7", label: "Drawbar 1 1/3'", lo: 0.0, hi: 8.0, nominal: s.upper[7].to_f32(), role: .Macro, smooth_ms: 12.0 },
+        ParamDesc { key: "organ.db_8", label: "Drawbar 1'", lo: 0.0, hi: 8.0, nominal: s.upper[8].to_f32(), role: .Macro, smooth_ms: 12.0 },
+        ParamDesc { key: "organ.rotary_speed", label: "Rotary Speed", lo: 0.0, hi: 1.0, nominal: if s.fast { 1.0 } else { 0.0 }, role: .Macro, smooth_ms: 0.0 },
+        ParamDesc { key: "organ.drive", label: "Tube Drive", lo: 0.0, hi: 36.0, nominal: s.drive_db, scale: .Db, unit: .Db, role: .Mix, smooth_ms: 15.0 },
+        ParamDesc { key: "organ.click", label: "Key Click", lo: 0.0, hi: 1.0, nominal: s.click },
+        ParamDesc { key: "organ.perc", label: "Percussion", lo: 0.0, hi: 2.0, nominal: perc_v, scale: .Choice, choices: "Off|Second|Third" },
+        ParamDesc { key: "organ.perc_soft", label: "Percussion Soft", lo: 0.0, hi: 1.0, nominal: if s.perc_soft { 1.0 } else { 0.0 }, scale: .Bool },
+        ParamDesc { key: "organ.perc_fast", label: "Percussion Fast", lo: 0.0, hi: 1.0, nominal: if s.perc_fast { 1.0 } else { 0.0 }, scale: .Bool },
+        ParamDesc { key: "organ.swell", label: "Swell Pedal", lo: 0.0, hi: 1.0, nominal: 0.8, role: .Macro, smooth_ms: 12.0 },
+        ParamDesc { key: "organ.leakage", label: "Leakage", lo: -80.0, hi: -24.0, nominal: s.leak_db, scale: .Db, unit: .Db },
+        ParamDesc { key: "organ.chorus", label: "Scanner Chorus", lo: 0.0, hi: 6.0, nominal: scan_v, scale: .Choice, choices: "Off|V1|V2|V3|C1|C2|C3" },
+        ParamDesc { key: "organ.gain_db", label: "Output Gain", lo: -36.0, hi: 12.0, nominal: s.gain_db, scale: .Db, unit: .Db, role: .Mix, smooth_ms: 15.0 },
+    ]
+}
+
+/// Returns the 19 automatable `organ.*` parameter descriptors for [[TonewheelOrgan]].
+pub fn organ_param_descs() -> Vec<ParamDesc> {
+    og_param_descs_for(OrganSpec {})
+}
+
+@budget(max_heap_allocs: 0)
+priv fn og_rebuild_perc_bus(mut o: TonewheelOrgan) {
+    if o.goal.len() < 3 * OG_LANES || o.feed.len() < ORGAN_STOPS * OG_LANES { return }
+    let tap: u64 = match o.spec.percussion { .Off => 99, .Second => 3, .Third => 4 }
+    for w in 0..OG_LANES {
+        o.goal[2 * OG_LANES + w] = if tap < ORGAN_STOPS { o.feed[tap * OG_LANES + w] } else { 0.0 }
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn og_sync_params(mut o: TonewheelOrgan) {
+    o.pending_sync = false
+    let n = std.num.min(OG_PARAMS, o.table.len())
+    let revoice = false
+    let reperc = false
+    for i in 0..n {
+        let v = o.table.physical_at(i)
+        if v == o.last_phys[i] { continue }
+        o.last_phys[i] = v
+        if i < ORGAN_STOPS {
+            o.upper_f[i] = clamp_f32(v, 0.0, 8.0)
+            revoice = true
+            continue
+        }
+        match i {
+            9 => o.cab.set_speed(v)
+            10 => {
+                o.spec.drive_db = v
+                if !o.amp.drives.is_empty() {
+                    o.amp.drives[0].fx.set_spec(DriveSpec { kind: .Tube, drive_db: v, tone_hz: 8000.0, asym: 0.16 })
+                }
+            }
+            11 => {
+                o.spec.click = clamp_f32(v, 0.0, 1.0)
+                o.slew = o.rate.smooth_alpha(2.4 * std.f32.pow(0.025, o.spec.click), 1)
+            }
+            12 => {
+                o.spec.percussion = if v < 0.5 { .Off } else if v < 1.5 { .Second } else { .Third }
+                revoice = true
+                reperc = true
+            }
+            13 => { o.spec.perc_soft = v >= 0.5; revoice = true }
+            14 => {
+                o.spec.perc_fast = v >= 0.5
+                o.perc_fall = o.rate.radius(if o.spec.perc_fast { 0.85 } else { 2.9 })
+            }
+            15 => {
+                o.swell_to = clamp_f32(v, 0.0, 1.0)
+                o.swell_step = (o.swell_to - o.swell) / QUANTUM.to_f32()
+            }
+            16 => o.spec.leak_db = v
+            17 => {
+                o.spec.scanner = if v < 0.5 { .Off } else if v < 1.5 { .V1 } else if v < 2.5 { .V2 }
+                    else if v < 3.5 { .V3 } else if v < 4.5 { .C1 } else if v < 5.5 { .C2 } else { .C3 }
+            }
+            18 => o.spec.gain_db = v
+            _ => {}
+        }
+    }
+    o.table.clear_dirty()
+    if revoice && o.goal.len() >= 2 * OG_LANES { og_voice(mut o) }
+    if reperc { og_rebuild_perc_bus(mut o) }
+}
+
+pub fn TonewheelOrgan.new(spec: OrganSpec) -> TonewheelOrgan {
+    let amp = ChainSpec.new()
+    amp.then(.Eq(EqSpec { hp_hz: 38.0, low_hz: 120.0, low_db: 1.5, mid1_hz: 420.0, mid1_q: 0.7, mid1_db: -1.5, mid2_hz: 1900.0, mid2_q: 0.8, mid2_db: 1.5, high_hz: 5200.0, high_db: -2.0, lp_hz: 9500.0 }))
+    amp.then(.Drive(DriveSpec { kind: .Tube, drive_db: spec.drive_db, tone_hz: 8000.0, asym: 0.16 }))
+    let room = ChainSpec.new()
+    if !spec.dry {
+        room.blend(.Room(RoomSpec { t60_s: 0.75, damp: 0.5, size: 0.7 }), 0.13, .DryUnity)
+    }
+    let amp_c = Chain.from_spec(amp)
+    let table = ParamTable.new()
+    let rows = og_param_descs_for(spec)
+    let _ = table.mount("", rows.view_of()) catch { DuplicateParam { .. } => ParamGroup {} }
+    let last_phys: [f32; 19] = [0.0; 19]
+    let n = std.num.min(OG_PARAMS, table.len())
+    for i in 0..n { last_phys[i] = table.physical_at(i) }
+    table.clear_dirty()
+    let upper_f: [f32; 9] = [0.0; 9]
+    for s in 0..ORGAN_STOPS { upper_f[s] = spec.upper[s].to_f32() }
+    TonewheelOrgan {
+        spec
+        amp: move amp_c
+        cab: Rotary.new(RotarySpec { speed: if spec.fast { 1.0 } else { 0.0 } })
+        room: Chain.from_spec(room)
+        init_spec: spec, upper_f, table, last_phys
+    }
+}
+
+/// Retunes the generator, for example by 2^(cents / 1200). Takes effect when the organ is prepared.
+pub fn TonewheelOrgan.set_pitch(mut o: TonewheelOrgan, ratio: f64) { o.pitch = clamp_f64(ratio, 0.5, 2.0) }
+
+/// Frequency of wheel `w` (0 is the lowest C) at standard shaft speed.
+pub fn organ_wheel_hz(w: u64) -> f64 {
+    if w >= ORGAN_WHEELS { return 0.0 }
+    let octave = w / 12
+    // The seven highest wheels have 192 teeth and use the gears a fourth up.
+    let gear = if octave >= 7 { w % 12 + 5 } else { w % 12 }
+    let teeth: f64 = if octave >= 7 { 192.0 } else { 2.0 * std.f64.pow(2.0, octave.to_f64()) }
+    20.0 * OG_GEARS[gear][0] / OG_GEARS[gear][1] * teeth
+}
+
+/// Wheel behind contact `stop` of MIDI key `key`. Pitches below or above the generator fold back by
+/// octaves; the lowest twelve wheels belong to keys below the manual.
+pub fn organ_wheel(key: u8, stop: u64) -> u64 {
+    let w = key.to_i64() - 24 + OG_STEPS[std.num.min(stop, ORGAN_STOPS - 1)]
+    let floor: i64 = if key >= 36u8 { 12 } else { 0 }
+    while w < floor { w += 12 }
+    while w >= ORGAN_WHEELS.to_i64() { w -= 12 }
+    w.to_u64()
+}
+
+/// Amplitude of a drawbar pulled out to `out` of 8. Fades linearly across `0..0.5` so sweeps leave 0 silently.
+@inline
+priv fn og_bar(out: f32) -> f32 {
+    if out <= 0.0 { 0.0 }
+    else if out < 0.5 { (out * 2.0) * db_to_lin(-22.5) }
+    else { db_to_lin(3.0 * (std.num.min(8.0, out) - 8.0)) }
+}
+
+/// Applies the drawbars to all closed contacts.
+priv fn og_voice(mut o: TonewheelOrgan) {
+    let perc_on = !(o.spec.percussion is .Off)
+    for s in 0..ORGAN_STOPS {
+        let up = o.upper_f[s]
+        if s >= 3 { up = std.num.min(8.0, up + 8.0 * std.num.max(0.0, o.bars * 1.8 - 0.13 * (s - 3).to_f32())) }
+        // The percussion borrows the contacts of the 1' stop to notice that a key went down.
+        if s == 8 && perc_on { up = 0.0 }
+        o.level[s] = og_bar(up) * (if perc_on && !o.spec.perc_soft { 0.71 } else { 1.0 })
+        o.level[ORGAN_STOPS + s] = og_bar(o.spec.lower[s].to_f32())
+    }
+    for m in 0..2 {
+        for w in 0..OG_LANES {
+            let g: f32 = 0.0
+            for s in 0..ORGAN_STOPS { g += o.level[m * ORGAN_STOPS + s] * o.feed[(m * ORGAN_STOPS + s) * OG_LANES + w] }
+            o.goal[m * OG_LANES + w] = g
+        }
+    }
+}
+
+priv fn og_wake(mut o: TonewheelOrgan, w: u64, at: u64) {
+    let g = w / 4
+    if o.live[g] { return }
+    o.live[g] = true
+    let p: [f32; 4] = [0.0; 4]
+    for l in 0..4 { p[l] = std.f64.fract(o.start[g * 4 + l] + o.step[g * 4 + l] * at.to_f64()).to_f32() }
+    o.ph[g] = std.simd.f32x4.from_array(p)
+}
+
+priv fn og_feed(mut o: TonewheelOrgan, m: u64, s: u64, w: u64, by: f32, at: u64) {
+    if w >= ORGAN_WHEELS || o.step[w] == 0.0 { return }
+    let i = (m * ORGAN_STOPS + s) * OG_LANES + w
+    o.feed[i] = o.feed[i] + by
+    let j = m * OG_LANES + w
+    o.goal[j] = o.goal[j] + by * o.level[m * ORGAN_STOPS + s]
+    let tap: u64 = match o.spec.percussion { .Off => 99, .Second => 3, .Third => 4 }
+    if m == 0 && s == tap { o.goal[2 * OG_LANES + w] = o.goal[2 * OG_LANES + w] + by }
+    og_wake(mut o, w, at)
+}
+
+/// Carries out one contact.
+priv fn og_touch(mut o: TonewheelOrgan, c: OgContact, at: u64) {
+    let m = c.manual.to_u64()
+    let k = m * OG_KEYS + c.key.to_u64()
+    let i = k * ORGAN_STOPS + c.stop.to_u64()
+    // Drop contacts from an earlier press or lift so rapid re-strikes never lose a drawbar.
+    if c.epoch != o.epoch[k] || c.close == o.closed[i] || (c.close && o.down[k] == 0u8) { return }
+    o.closed[i] = c.close
+    let s = c.stop.to_u64()
+    let w = organ_wheel(c.key, s)
+    let by: f32 = if c.close { 1.0 } else { -1.0 }
+    og_feed(mut o, m, s, w, by, at)
+    // Wheels share compartments four octaves apart and their wires run next to each other.
+    // Store the exact leak added on close so automating organ.leakage mid-note never sticks wheels.
+    let leak_mag = if c.close {
+        let lm = db_to_lin(o.spec.leak_db)
+        o.closed_leak[i] = lm
+        lm
+    } else {
+        let lm = o.closed_leak[i]
+        o.closed_leak[i] = 0.0
+        lm
+    }
+    let leak = by * leak_mag
+    if w + 48 < ORGAN_WHEELS { og_feed(mut o, m, s, w + 48, leak, at) } else if w >= 48 { og_feed(mut o, m, s, w - 48, leak, at) }
+    og_feed(mut o, m, s, w + 1, 0.42 * leak, at)
+    if w > 0 { og_feed(mut o, m, s, w - 1, 0.42 * leak, at) }
+}
+
+/// Queues a contact, keeping the latest first.
+priv fn og_later(mut o: TonewheelOrgan, c: OgContact) {
+    if o.queue.len() >= OG_QUEUE { return }
+    o.queue.push(c)
+    let i = o.queue.len() - 1
+    while i > 0 && o.queue[i - 1].frame <= c.frame {
+        o.queue[i] = o.queue[i - 1]
+        i -= 1
+    }
+    o.queue[i] = c
+}
+
+priv fn og_press(mut o: TonewheelOrgan, note: NoteRef, vel: f32, frame: u64) {
+    let m: u64 = if note.channel == 0u8 { 0 } else { 1 }
+    let key = note.key & 127u8
+    let k = m * OG_KEYS + key.to_u64()
+    o.down[k] = std.num.min(250u8, o.down[k]) + 1u8
+    if o.down[k] > 1u8 { return }
+    let ep = if o.epoch[k] == 0xFFFF_FFFFu32 { 0u32 } else { o.epoch[k] + 1u32 }
+    o.epoch[k] = ep
+    // One shot for a phrase: the percussion only recovers while all keys of the upper manual are up.
+    if m == 0 && o.held[0] == 0u32 { o.perc = 1.0 }
+    o.held[m] = o.held[m] + 1u32
+    let sr = o.rate.hz()
+    let spread = 0.0015 + 0.0085 * (1.0 - vel).to_f64() * (1.0 - vel).to_f64()
+    let at = if frame > 0 { frame - 1 } else { 0 }
+    for s in 0..ORGAN_STOPS {
+        // Open any contact still held from an undrained lift so the re-strike clicks and ends closed.
+        if o.closed[k * ORGAN_STOPS + s] {
+            og_touch(mut o, OgContact { frame, epoch: ep, manual: m.to_u8(), key, stop: s.to_u8(), close: false }, at)
+        }
+        // Every contact has its own height, the same on each press.
+        let bend: u64 = (k * 9 + s + 1) * 0x9E37_79B9
+        let own = (bend % 4093).to_f64() / 4093.0
+        let t = frame + (sr * (0.0004 + spread * (0.7 * own + 0.3 * rng_u01(mut o.seed).to_f64()))).to_u64()
+        og_later(mut o, OgContact { frame: t, epoch: ep, manual: m.to_u8(), key, stop: s.to_u8(), close: true })
+        // Hard strokes bounce.
+        if rng_u01(mut o.seed) < o.spec.click * (0.25 + 0.6 * vel) {
+            let off = t + (sr * (0.0003 + 0.0007 * rng_u01(mut o.seed).to_f64())).to_u64()
+            let on = off + (sr * (0.0002 + 0.0005 * rng_u01(mut o.seed).to_f64())).to_u64()
+            og_later(mut o, OgContact { frame: off, epoch: ep, manual: m.to_u8(), key, stop: s.to_u8(), close: false })
+            og_later(mut o, OgContact { frame: on, epoch: ep, manual: m.to_u8(), key, stop: s.to_u8(), close: true })
+        }
+    }
+}
+
+priv fn og_lift(mut o: TonewheelOrgan, note: NoteRef, frame: u64) {
+    let m: u64 = if note.channel == 0u8 { 0 } else { 1 }
+    let key = note.key & 127u8
+    let k = m * OG_KEYS + key.to_u64()
+    if o.down[k] == 0u8 { return }
+    o.down[k] = o.down[k] - 1u8
+    if o.down[k] > 0u8 { return }
+    let ep = if o.epoch[k] == 0xFFFF_FFFFu32 { 0u32 } else { o.epoch[k] + 1u32 }
+    o.epoch[k] = ep
+    o.held[m] = std.num.max(1u32, o.held[m]) - 1u32
+    for s in 0..ORGAN_STOPS {
+        let t = frame + (o.rate.hz() * 0.004 * rng_u01(mut o.seed).to_f64()).to_u64()
+        og_later(mut o, OgContact { frame: t, epoch: ep, manual: m.to_u8(), key, stop: s.to_u8(), close: false })
+    }
+}
+
+priv fn og_silence(mut o: TonewheelOrgan) {
+    o.queue.clear()
+    for i in 0..o.closed.len() { o.closed[i] = false }
+    for i in 0..o.closed_leak.len() { o.closed_leak[i] = 0.0 }
+    for i in 0..o.down.len() { o.down[i] = 0u8 }
+    for i in 0..o.epoch.len() { o.epoch[i] = 0u32 }
+    for i in 0..o.feed.len() { o.feed[i] = 0.0 }
+    for i in 0..o.goal.len() { o.goal[i] = 0.0 }
+    o.held = [0u32; 2]
+}
+
+/// Depth of the scanner in seconds of delay and the share of the moving signal.
+priv fn og_scanner(s: OrganScanner) -> (f32, f32) {
+    match s {
+        .Off => (0.0, 0.0)
+        .V1 => (0.00034, 1.0)
+        .V2 => (0.00067, 1.0)
+        .V3 => (0.00104, 1.0)
+        .C1 => (0.00034, 0.5)
+        .C2 => (0.00067, 0.5)
+        .C3 => (0.00104, 0.5)
+    }
+}
+
+/// Sum of all wheels at this sample on the buses upper, lower and percussion.
+@inline
+priv fn og_wheels(mut o: TonewheelOrgan) -> (f32, f32, f32) {
+    let z = std.simd.f32x4.splat(0.0)
+    let a = std.simd.f32x4.splat(o.slew)
+    let sums: [simd<f32, 4>; 3] = [z; 3]
+    for g in 0..OG_GROUPS {
+        if !o.live[g] { continue }
+        let p = wrap01_x4(o.ph[g] + o.inc[g])
+        o.ph[g] = p
+        let y = fast_sin01_x4(p)
+        // The twelve bass wheels are cut to a square-like wave.
+        if g < 3 { y = y * (std.simd.f32x4.splat(1.72) - std.simd.f32x4.splat(0.96) * y * y) }
+        for b in 0..3 {
+            let i = b * OG_GROUPS + g
+            let at = i * 4
+            let to = std.simd.f32x4.from_array([o.goal[at], o.goal[at + 1], o.goal[at + 2], o.goal[at + 3]])
+            let v = std.simd.f32x4.fma(a, to - o.gain[i], o.gain[i])
+            o.gain[i] = v
+            sums[b] = std.simd.f32x4.fma(v, y, sums[b])
+        }
+    }
+    (std.simd.f32x4.reduce_add(sums[0]), std.simd.f32x4.reduce_add(sums[1]), std.simd.f32x4.reduce_add(sums[2]))
+}
+
+impl Playable for TonewheelOrgan {
+    fn prepare(mut o: Self, spec: StreamSpec) {
+        o.rate = spec.rate
+        o.step = Vec.filled(OG_LANES, 0.0)
+        o.start = Vec.filled(OG_LANES, 0.0)
+        o.inc = Vec.filled(OG_GROUPS, std.simd.f32x4.splat(0.0))
+        o.ph = Vec.filled(OG_GROUPS, std.simd.f32x4.splat(0.0))
+        o.live = Vec.filled(OG_GROUPS, false)
+        o.gain = Vec.filled(3 * OG_GROUPS, std.simd.f32x4.splat(0.0))
+        o.goal = Vec.filled(3 * OG_LANES, 0.0)
+        o.feed = Vec.filled(2 * ORGAN_STOPS * OG_LANES, 0.0)
+        o.closed = Vec.filled(2 * OG_KEYS * ORGAN_STOPS, false)
+        o.closed_leak = Vec.filled(2 * OG_KEYS * ORGAN_STOPS, 0.0)
+        o.down = Vec.filled(2 * OG_KEYS, 0u8)
+        o.epoch = Vec.filled(2 * OG_KEYS, 0u32)
+        o.queue = Vec.with_capacity(OG_QUEUE + 1)
+        for w in 0..ORGAN_WHEELS {
+            let st = organ_wheel_hz(w) * o.pitch * o.rate.dt()
+            o.step[w] = if st < 0.45 { st } else { 0.0 }
+        }
+        for g in 0..OG_GROUPS {
+            o.inc[g] = std.simd.f32x4.from_array([o.step[g * 4].to_f32(), o.step[g * 4 + 1].to_f32(), o.step[g * 4 + 2].to_f32(), o.step[g * 4 + 3].to_f32()])
+        }
+        // From a rounded edge of 2.4 ms down to one of 60 microseconds.
+        o.slew = o.rate.smooth_alpha(2.4 * std.f32.pow(0.025, clamp_f32(o.spec.click, 0.0, 1.0)), 1)
+        o.perc_fall = o.rate.radius(if o.spec.perc_fast { 0.85 } else { 2.9 })
+        o.rob_a = o.rate.smooth_alpha(6.0, 1)
+        o.line.prepare(o.rate, 0.004)
+        o.dull.set_lp(o.rate, 6800.0)
+        o.table.prepare(o.rate)
+        o.amp.prepare(spec)
+        o.cab.prepare(spec)
+        o.room.prepare(spec)
+        o.reset(spec.seed)
+    }
+
+    fn reset(mut o: Self, seed: u64) {
+        if o.touched {
+            o.spec = o.init_spec
+            for s in 0..ORGAN_STOPS { o.upper_f[s] = o.init_spec.upper[s].to_f32() }
+            let n = std.num.min(OG_PARAMS, o.table.len())
+            for i in 0..n {
+                let nm = o.table.descs_view()[i].to_norm(o.table.descs_view()[i].nominal)
+                o.table.snap_idx(i, nm)
+                o.last_phys[i] = o.table.physical_at(i)
+            }
+            o.table.clear_dirty()
+            if !o.amp.drives.is_empty() {
+                o.amp.drives[0].fx.set_spec(DriveSpec { kind: .Tube, drive_db: o.init_spec.drive_db, tone_hz: 8000.0, asym: 0.16 })
+            }
+            o.slew = o.rate.smooth_alpha(2.4 * std.f32.pow(0.025, clamp_f32(o.spec.click, 0.0, 1.0)), 1)
+            o.perc_fall = o.rate.radius(if o.spec.perc_fast { 0.85 } else { 2.9 })
+            o.touched = false; o.pending_sync = false
+        }
+        o.seed = if seed == 0 { 1 } else { seed }
+        og_silence(mut o)
+        for w in 0..OG_LANES { o.start[w] = rng_u01(mut o.seed).to_f64() }
+        for i in 0..o.gain.len() { o.gain[i] = std.simd.f32x4.splat(0.0) }
+        for g in 0..OG_GROUPS { o.live[g] = false }
+        o.perc = 0.0
+        o.rob = 1.0
+        o.swell = 0.8
+        o.swell_to = 0.8
+        o.swell_step = 0.0
+        o.bars = 0.0
+        o.bars_to = 0.0
+        o.bars_step = 0.0
+        o.scan = 0.0
+        o.line.reset()
+        o.dull.reset()
+        o.cab.set_speed(if o.spec.fast { 1.0 } else { 0.0 })
+        o.amp.reset(seed)
+        o.cab.reset(seed)
+        o.room.reset(seed)
+        og_voice(mut o)
+    }
+
+    fn send(mut o: Self, g: Gesture, frame: u64) {
+        match g {
+            .NoteOn { note, vel } => {
+                if o.touched && o.pending_sync { og_sync_params(mut o) }
+                og_press(mut o, note, vel.raw(), frame)
+            }
+            .NoteOff { note, .. } => og_lift(mut o, note, frame)
+            .Pedal { kind, to } => { if kind is .Sustain { o.cab.set_speed(if to.raw() >= 0.5 { 1.0 } else { 0.0 }) } }
+            .Touch { axis, to, over_ms, .. } => {
+                match axis {
+                    .Pressure => {
+                        o.swell_to = to.raw()
+                        o.swell_step = (o.swell_to - o.swell) / std.num.max(1.0, over_ms * 0.001 * o.rate.hz().to_f32())
+                    }
+                    .Bright => {
+                        let goal = std.num.max(0.0, 2.0 * to.raw() - 1.0)
+                        o.bars_to = goal
+                        if o.held[0] == 0u32 && o.held[1] == 0u32 && o.queue.is_empty() && over_ms <= 0.0 {
+                            o.bars = goal
+                            o.bars_step = 0.0
+                            og_voice(mut o)
+                        } else {
+                            let ms = std.num.max(20.0, if std.f32.is_finite(over_ms) { over_ms } else { 0.0 })
+                            let quanta = std.num.max(1.0, ms * 0.001 * o.rate.hz().to_f32() / QUANTUM.to_f32())
+                            o.bars_step = (goal - o.bars) / quanta
+                        }
+                    }
+                    .Speed => o.cab.set_speed(to.raw())
+                    .Place => {}
+                }
+            }
+            .SetParam { id, to } => {
+                if o.table.aim(id, to) { o.touched = true; o.pending_sync = true }
+            }
+            .RampParam { id, to, over_ms } => {
+                if o.table.aim_over(id, to, over_ms) { o.touched = true; o.pending_sync = true }
+            }
+            .AllNotesOff => og_silence(mut o)
+            _ => {}
+        }
+    }
+
+    @budget(max_heap_allocs: 0)
+    fn run(mut o: Self, ctx: ProcessContext, mut out: StereoBlock) {
+        let hi = std.num.min(ctx.hi, QUANTUM)
+        if ctx.lo >= hi { return }
+        if ctx.lo == 0 {
+            if o.touched {
+                let changed = o.table.step_quantum()
+                if changed || o.pending_sync { og_sync_params(mut o) }
+            }
+            if o.bars_step != 0.0 {
+                o.bars += o.bars_step
+                if (o.bars_step > 0.0) == (o.bars >= o.bars_to) {
+                    o.bars = o.bars_to
+                    o.bars_step = 0.0
+                }
+                og_voice(mut o)
+            }
+            o.dull.flush()
+            if !(o.perc > 1.0e-18) { o.perc = 0.0 }
+            // Wheels that turned unheard are put where the shaft is by now.
+            for g in 0..OG_GROUPS {
+                let on = false
+                for b in 0..3 {
+                    for l in 0..4 { if o.goal[(b * OG_GROUPS + g) * 4 + l].abs() > 1.0e-5 { on = true } }
+                    if std.simd.f32x4.reduce_max(std.simd.f32x4.max(o.gain[b * OG_GROUPS + g], std.simd.f32x4.splat(0.0) - o.gain[b * OG_GROUPS + g])) > 1.0e-5 { on = true }
+                }
+                o.live[g] = false
+                if on { og_wake(mut o, g * 4, if ctx.frame > 0 { ctx.frame - 1 } else { 0 }) }
+            }
+        }
+        let (depth, share) = og_scanner(o.spec.scanner)
+        let sr = o.rate.hz().to_f32()
+        let dt = o.rate.dt()
+        let ping = if o.spec.perc_soft { 0.85 } else { 1.5 }
+        for i in ctx.lo..hi {
+            let now = ctx.frame + i
+            while o.queue.len() > 0 && o.queue[o.queue.len() - 1].frame <= now {
+                let c = o.queue[o.queue.len() - 1]
+                o.queue.truncate(o.queue.len() - 1)
+                og_touch(mut o, c, if now > 0 { now - 1 } else { 0 })
+            }
+            let (up, low, tap) = og_wheels(mut o)
+            // More keys share one amplifier input, so each gets a little quieter.
+            let keys = (o.held[0] + o.held[1]).to_f32()
+            o.rob += o.rob_a * (1.0 / std.f32.sqrt(1.0 + 0.10 * std.num.max(0.0, keys - 1.0)) - o.rob)
+            o.perc *= o.perc_fall
+            if share > 0.0 {
+                o.scan += 6.87 * dt
+                if o.scan >= 1.0 { o.scan -= 1.0 }
+                o.line.write(up)
+                // The rotor sweeps up and down the taps of the delay line.
+                let u = o.scan.to_f32()
+                let tri = 1.0 - (2.0 * u - 1.0).abs()
+                let sweep = 0.7 * tri + 0.3 * tri * tri * (3.0 - 2.0 * tri)
+                let wet = o.dull.step_lp(o.line.read_hermite(1.5 + sr * depth * sweep)) * (1.0 - 0.16 * sweep)
+                up = (1.0 - share) * up + share * wet
+                up *= if share < 1.0 { 1.35 } else { 1.0 }
+            }
+            if o.swell_step != 0.0 {
+                o.swell += o.swell_step
+                if (o.swell_step > 0.0) == (o.swell >= o.swell_to) { o.swell = o.swell_to; o.swell_step = 0.0 }
+            }
+            let y = 0.115 * ((up + low) * o.rob + ping * o.perc * tap) * o.swell * (0.35 + 0.65 * o.swell)
+            out.l[i] = y
+            out.r[i] = y
+        }
+        let quiet = StereoBlock {}
+        let m = Meter {}
+        o.amp.process(ctx, quiet, mut out)
+        o.cab.process(ctx, quiet, mut out, mut m)
+        o.room.process(ctx, quiet, mut out)
+        let gain = db_to_lin(o.spec.gain_db)
+        for i in ctx.lo..hi { out.l[i] = out.l[i] * gain; out.r[i] = out.r[i] * gain }
+    }
+
+    fn latency(o: Self) -> u32 { o.amp.latency() + o.room.latency() }
+    fn tail_s(o: Self) -> f32 { o.room.tail_s() + 0.05 }
+}
+
+/// Sum of the drawbar levels that wheel `w` feeds right now from both manuals.
+pub fn TonewheelOrgan.wheel_level(o: TonewheelOrgan, w: u64) -> f32 {
+    if w >= ORGAN_WHEELS || o.goal.len() < 2 * OG_LANES { return 0.0 }
+    o.goal[w] + o.goal[OG_LANES + w]
+}
+
+/// Catalog metadata of the organ.
+pub fn organ_entries() -> Vec<CatalogEntry> {
+    [
+        CatalogEntry { id: "tonewheel_organ", label: "Tonewheel Organ", family: "Keys", cell: "91 Wheels + Rotary", flip_shift: 0, blurb: "Two-manual drawbar organ with key click, percussion, scanner chorus and a rotating speaker.", is_core: true, is_legacy: false },
+    ]
+}
+
+/// Renders the organ with its usual registration: 88 8000 000, soft fast third percussion and C3 above,
+/// 83 8000 000 below. The sustain pedal switches the speaker to fast.
+pub fn render_organ(tl: Timeline, dur_s: f64, spec: CatalogRenderSpec, cents: f64) -> AudioBuffer fails { SoundError } {
+    let clean_dur = if std.f64.is_finite(dur_s) && dur_s > 0.0 { dur_s } else { 0.0 }
+    let total = spec.rate.frames(clean_dur)
+    if total == 0 || total > 0x1FFF_FFFFu64 {
+        return AudioBuffer.silent(spec.rate.hz_u32(), 0)
+    }
+    let organ = TonewheelOrgan.new(OrganSpec { dry: spec.dry })
+    let tc = if std.f64.is_finite(cents) { cents } else { 0.0 }
+    organ.set_pitch(std.f64.pow(2.0, tc / 1200.0))
+    let stream = Stream.open(move organ, StreamSpec { rate: spec.rate, taps: .Off, seed: spec.seed, trace_s: 0.0 }) catch {
+        RateError { hz } => fail sound_err("unsupported sample rate: $hz")
+    }
+    stream.set_bpm(spec.bpm)
+    stream.bounce(tl, clean_dur).audio
+}

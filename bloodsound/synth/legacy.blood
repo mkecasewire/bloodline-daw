@@ -1,0 +1,359 @@
+/// Studio-rate `Playable` adapters bridging legacy `KeyedInstrument` and `FoleyModel`
+/// implementations into `Stream<P>` without silently playing them out of tune at other rates.
+namespace bloodsound
+
+priv const LG_MIDI_KEYS: u64 = 128
+priv const LG_PIANO_PARAMS: u64 = 16
+
+/// Builds the 16 `piano.*` parameter descriptors seeded with `k` as their nominal values.
+priv fn lg_piano_descs_for(k: PhysKnobs) -> Vec<ParamDesc> {
+    [
+        ParamDesc { key: "piano.hammer_hardness", label: "Hammer Hardness", lo: 0.0, hi: 1.0, nominal: k.hammer_hardness },
+        ParamDesc { key: "piano.felt", label: "Felt", lo: 0.0, hi: 1.0, nominal: k.felt, role: .Macro },
+        ParamDesc { key: "piano.lid", label: "Lid", lo: 0.0, hi: 1.0, nominal: k.lid, role: .Macro },
+        ParamDesc { key: "piano.body", label: "Body", lo: 0.0, hi: 1.0, nominal: k.body },
+        ParamDesc { key: "piano.unison_detune", label: "Unison Detune", lo: 0.0, hi: 1.2, nominal: k.unison_detune },
+        ParamDesc { key: "piano.inharmonicity", label: "Inharmonicity", lo: 0.0, hi: 3.0, nominal: k.inharmonicity },
+        ParamDesc { key: "piano.string_length", label: "String Length", lo: 0.3, hi: 4.0, nominal: k.string_length, scale: .Log },
+        ParamDesc { key: "piano.age_wear", label: "Age & Wear", lo: 0.0, hi: 1.0, nominal: k.age_wear },
+        ParamDesc { key: "piano.mech_noise", label: "Mechanical Noise", lo: 0.0, hi: 1.0, nominal: k.mech_noise },
+        ParamDesc { key: "piano.sympathetic", label: "Sympathetic", lo: 0.0, hi: 1.2, nominal: k.sympathetic },
+        ParamDesc { key: "piano.stereo_width", label: "Stereo Width", lo: 0.0, hi: 1.5, nominal: k.stereo_width, role: .Mix },
+        ParamDesc { key: "piano.room_mix", label: "Room Mix", lo: 0.0, hi: 0.85, nominal: k.room_mix, role: .Mix },
+        ParamDesc { key: "piano.drive", label: "Drive", lo: 0.0, hi: 1.0, nominal: k.drive, role: .Mix },
+        ParamDesc { key: "piano.tremolo_depth", label: "Tremolo Depth", lo: 0.0, hi: 1.0, nominal: k.tremolo_depth, role: .Mix },
+        ParamDesc { key: "piano.tremolo_hz", label: "Tremolo Rate", lo: 0.2, hi: 14.0, nominal: k.tremolo_hz, scale: .Log, unit: .Hz, role: .Mix },
+        ParamDesc { key: "piano.tuning_hz", label: "Tuning A4", lo: 300.0, hi: 600.0, nominal: k.tuning_hz, scale: .Log, unit: .Hz },
+    ]
+}
+
+/// Returns the 16 automatable `piano.*` descriptors matching [[PhysKnobs]] (nominal defaults).
+pub fn piano_param_descs() -> Vec<ParamDesc> {
+    lg_piano_descs_for(PhysKnobs.nominal())
+}
+
+@inline
+priv fn lg_apply_knob(mut k: PhysKnobs, idx: u64, v: f32) {
+    match idx {
+        0 => k.hammer_hardness = v
+        1 => k.felt = v
+        2 => k.lid = v
+        3 => k.body = v
+        4 => k.unison_detune = v
+        5 => k.inharmonicity = v
+        6 => k.string_length = v
+        7 => k.age_wear = v
+        8 => k.mech_noise = v
+        9 => k.sympathetic = v
+        10 => k.stereo_width = v
+        11 => k.room_mix = v
+        12 => k.drive = v
+        13 => k.tremolo_depth = v
+        14 => k.tremolo_hz = v
+        15 => k.tuning_hz = v
+        _ => {}
+    }
+}
+
+/// Inline 64-frame interleaved stereo scratch buffer (512 bytes, non-`Copy`).
+priv struct LgScratch {
+    data: [f32; 128] = [0.0; 128]
+}
+
+/// Adapts a legacy studio-rate `KeyedInstrument` to `Playable` (refuses non-studio rates).
+/// When no `piano.*` `SetParam`/`RampParam` gesture is sent, `set_knobs` is never called and
+/// output stays bit-identical to the wrapped instrument.
+pub struct LegacyKeyed<T> {
+    priv inst: T
+    priv buf: LgScratch
+    priv held: [u16; 128]
+    priv table: ParamTable
+    priv init_knobs: PhysKnobs
+    priv knobs: PhysKnobs
+    priv last_phys: [f32; 16]
+    priv dry: bool
+    priv touched: bool
+    priv pending_sync: bool
+}
+
+/// Wraps a `KeyedInstrument` in a `LegacyKeyed` adapter assuming `PhysKnobs.nominal()`.
+pub fn LegacyKeyed.new<T>(move inst: T) -> LegacyKeyed<T> {
+    LegacyKeyed.with_knobs(move inst, PhysKnobs.nominal())
+}
+
+/// Wraps a `KeyedInstrument` in a `LegacyKeyed` adapter seeded with its active `knobs`
+/// without calling `set_knobs` until a `piano.*` parameter actually changes.
+pub fn LegacyKeyed.with_knobs<T>(move inst: T, knobs: PhysKnobs) -> LegacyKeyed<T> {
+    let table = ParamTable.new()
+    let rows = lg_piano_descs_for(knobs)
+    let _ = table.mount("", rows.view_of()) catch { DuplicateParam { .. } => { assert false; ParamGroup {} } }
+    let last_phys: [f32; 16] = [0.0; 16]
+    let n = std.num.min(LG_PIANO_PARAMS, table.len())
+    for i in 0..n { last_phys[i] = table.physical_at(i) }
+    table.clear_dirty()
+    LegacyKeyed {
+        inst: move inst, buf: LgScratch {}, held: [0u16; 128],
+        table, init_knobs: knobs, knobs, last_phys, dry: false, touched: false, pending_sync: false,
+    }
+}
+
+/// When `dry` is true, clamps automated `piano.room_mix` to `0.0` so baked-in room cannot leak into dry stems.
+pub fn LegacyKeyed.set_dry<T>(mut p: LegacyKeyed<T>, dry: bool) { p.dry = dry }
+
+priv fn lg_sync_knobs<T: KeyedInstrument>(mut p: LegacyKeyed<T>) {
+    p.pending_sync = false
+    let n = std.num.min(LG_PIANO_PARAMS, p.table.len())
+    let any = false
+    for i in 0..n {
+        let v = p.table.physical_at(i)
+        if v != p.last_phys[i] {
+            p.last_phys[i] = v
+            lg_apply_knob(mut p.knobs, i, v)
+            any = true
+        }
+    }
+    p.table.clear_dirty()
+    if p.dry { p.knobs.room_mix = 0.0 }
+    if any { p.inst.set_knobs(p.knobs) }
+}
+
+impl<T: KeyedInstrument> Playable for LegacyKeyed<T> {
+    fn prepare(mut p: LegacyKeyed<T>, spec: StreamSpec) {
+        p.table.prepare(spec.rate)
+        p.held = [0u16; 128]
+        p.inst.reset(spec.seed)
+    }
+
+    fn reset(mut p: LegacyKeyed<T>, seed: u64) {
+        if p.touched {
+            p.knobs = p.init_knobs
+            if p.dry { p.knobs.room_mix = 0.0 }
+            let n = std.num.min(LG_PIANO_PARAMS, p.table.len())
+            for i in 0..n {
+                let nm = p.table.descs_view()[i].to_norm(p.table.descs_view()[i].nominal)
+                p.table.snap_idx(i, nm)
+                p.last_phys[i] = p.table.physical_at(i)
+            }
+            p.table.clear_dirty()
+            p.inst.set_knobs(p.knobs)
+            p.touched = false; p.pending_sync = false
+        }
+        p.held = [0u16; 128]
+        p.inst.reset(seed)
+    }
+
+    fn send(mut p: LegacyKeyed<T>, g: Gesture, _frame: u64) {
+        match g {
+            .NoteOn { note, vel } => {
+                if p.touched && p.pending_sync { lg_sync_knobs(mut p) }
+                let ki = note.key.to_u64()
+                if ki < LG_MIDI_KEYS && p.held[ki] < 65535u16 { p.held[ki] += 1u16 }
+                p.inst.note_on(note.key, vel.raw())
+            }
+            .NoteOff { note, vel } => {
+                let ki = note.key.to_u64()
+                if ki < LG_MIDI_KEYS && p.held[ki] > 0u16 { p.held[ki] -= 1u16 }
+                p.inst.note_off(note.key, vel.raw())
+            }
+            .Pedal { kind, to } => {
+                match kind {
+                    .Sustain => p.inst.set_sustain(to.raw())
+                    .Soft => p.inst.set_una_corda(to.raw())
+                    .Sostenuto => {}
+                }
+            }
+            .SetParam { id, to } => {
+                if p.table.aim(id, to) { p.touched = true; p.pending_sync = true }
+            }
+            .RampParam { id, to, over_ms } => {
+                if p.table.aim_over(id, to, over_ms) { p.touched = true; p.pending_sync = true }
+            }
+            .AllNotesOff => {
+                p.inst.set_sustain(0.0)
+                for k in 0..LG_MIDI_KEYS {
+                    // Release every overlapping same-key strike (at least once for defensive parity).
+                    let n = if p.held[k] > 1u16 { p.held[k].to_u64() } else { 1 }
+                    for _ in 0..n { p.inst.note_off(k.to_u8(), 0.5) }
+                    p.held[k] = 0u16
+                }
+            }
+            .Touch { .. } | .Bend { .. } | .Cue { .. } | .Recall { .. } | .Pad { .. } => {}
+        }
+    }
+
+    fn run(mut p: LegacyKeyed<T>, ctx: ProcessContext, mut out: StereoBlock) {
+        let hi = if ctx.hi > QUANTUM { QUANTUM } else { ctx.hi }
+        if ctx.lo >= hi { return }
+        if ctx.lo == 0 && p.touched {
+            let changed = p.table.step_quantum()
+            if changed || p.pending_sync { lg_sync_knobs(mut p) }
+        }
+        let frames = hi - ctx.lo
+        p.inst.render_block(frames, mut p.buf.data)
+        for i in 0..frames {
+            out.l[ctx.lo + i] = p.buf.data[i * 2]
+            out.r[ctx.lo + i] = p.buf.data[i * 2 + 1]
+        }
+    }
+    fn supports(_p: LegacyKeyed<T>, rate: SampleRate) -> bool {
+        rate.is_studio()
+    }
+}
+
+/// Adapts a legacy studio-rate `FoleyModel` and cue bank to `Playable` (refuses non-studio rates).
+pub struct LegacyFoley<T> {
+    priv model: T
+    priv cues: Vec<SfxCue>
+    priv buf: [f32; 128]
+}
+
+/// Wraps a `FoleyModel` and its indexed `SfxCue` templates in a `LegacyFoley` adapter.
+pub fn LegacyFoley.new<T>(move model: T, move cues: Vec<SfxCue>) -> LegacyFoley<T> {
+    LegacyFoley { model: move model, cues: move cues, buf: [0.0; 128] }
+}
+
+impl<T: FoleyModel> Playable for LegacyFoley<T> {
+    fn prepare(mut p: LegacyFoley<T>, spec: StreamSpec) {
+        p.model.reset(spec.seed)
+    }
+
+    fn reset(mut p: LegacyFoley<T>, seed: u64) {
+        p.model.reset(seed)
+    }
+
+    fn send(mut p: LegacyFoley<T>, g: Gesture, frame: u64) {
+        if g is .Cue { slot, vel } {
+            let idx = slot.to_u64()
+            if idx < p.cues.len() {
+                let cue = p.cues[idx]
+                cue.frame = frame
+                cue.vel = vel.raw()
+                p.model.trigger(cue)
+            }
+        }
+    }
+
+    fn run(mut p: LegacyFoley<T>, ctx: ProcessContext, mut out: StereoBlock) {
+        let hi = if ctx.hi > QUANTUM { QUANTUM } else { ctx.hi }
+        if ctx.lo >= hi { return }
+        let frames = hi - ctx.lo
+        p.model.render_block(frames, mut p.buf)
+        for i in 0..frames {
+            out.l[ctx.lo + i] = p.buf[i * 2]
+            out.r[ctx.lo + i] = p.buf[i * 2 + 1]
+        }
+    }
+
+    fn supports(_p: LegacyFoley<T>, rate: SampleRate) -> bool {
+        rate.is_studio()
+    }
+}
+
+priv const LG_Q_MASK: u64 = 63
+
+/// Factory contract supplying a `Patch` for [[AsKeyed]].
+pub trait PatchSource {
+    fn create() -> Self from {}
+    fn patch(s: Self) -> Patch
+}
+
+/// Adapts a `Patch`-driven `Engine` to the legacy studio-rate `KeyedInstrument` contract
+/// (for `render_performance` and the existing physics-parameter optimizer).
+pub struct AsKeyed<S> {
+    pub engine: Engine
+    priv source: S
+    priv fit_idx: Vec<u64>
+    priv frame: u64
+    priv block: StereoBlock
+}
+
+impl<S: PatchSource> KeyedInstrument for AsKeyed<S> {
+    fn create() -> AsKeyed<S> {
+        let src = S.create()
+        let eng = Engine.new(src.patch())
+        eng.prepare(StreamSpec { rate: SampleRate.studio() })
+        eng.reset(1)
+        let fit_idx = eng.fittable_indices()
+        AsKeyed {
+            engine: move eng
+            source: move src
+            fit_idx
+            frame: 0
+            block: StereoBlock {}
+        }
+    }
+
+    fn reset(mut inst: AsKeyed<S>, seed: u64) {
+        inst.engine.reset(seed)
+        inst.block.clear()
+        inst.frame = 0
+    }
+
+    fn set_knobs(mut inst: AsKeyed<S>, knobs: PhysKnobs) {
+        inst.engine.set_tuning_hz(knobs.tuning_hz)
+    }
+
+    fn note_on(mut inst: AsKeyed<S>, midi: u8, vel: f32) {
+        inst.engine.send(.NoteOn { note: NoteRef { key: midi }, vel: Norm.of(vel) }, inst.frame)
+    }
+
+    fn note_off(mut inst: AsKeyed<S>, midi: u8, rel_vel: f32) {
+        inst.engine.send(.NoteOff { note: NoteRef { key: midi }, vel: Norm.of(rel_vel) }, inst.frame)
+    }
+
+    fn set_sustain(mut inst: AsKeyed<S>, value: f32) {
+        inst.engine.send(.Pedal { kind: .Sustain, to: Norm.of(value) }, inst.frame)
+    }
+
+    fn set_una_corda(mut inst: AsKeyed<S>, value: f32) {
+        inst.engine.send(.Pedal { kind: .Soft, to: Norm.of(value) }, inst.frame)
+    }
+
+    fn render_block(mut inst: AsKeyed<S>, frames: u64, mut out: [f32; 128]) {
+        let total = if frames > QUANTUM { QUANTUM } else { frames }
+        let done: u64 = 0
+        while done < total {
+            let lo = inst.frame & LG_Q_MASK
+            let hi = std.num.min(QUANTUM, lo + (total - done))
+            inst.engine.run(ProcessContext { frame: inst.frame - lo, lo, hi, bpm: 120.0 }, mut inst.block)
+            for i in lo..hi {
+                let dst = (done + (i - lo)) * 2
+                out[dst] = inst.block.l[i]
+                out[dst + 1] = inst.block.r[i]
+            }
+            let step = hi - lo
+            done += step
+            inst.frame += step
+        }
+    }
+
+    fn param_count(inst: AsKeyed<S>) -> u64 {
+        inst.fit_idx.len()
+    }
+
+    fn param_spec(inst: AsKeyed<S>, idx: u64) -> ParamSpec {
+        if idx >= inst.fit_idx.len() {
+            return ParamSpec.new("", 0.0, 0.0, 1.0)
+        }
+        let ti = inst.fit_idx[idx]
+        let ds = inst.engine.params_view()
+        ParamSpec.new(ds[ti].key.clone(), ds[ti].nominal, ds[ti].lo, ds[ti].hi)
+    }
+
+    fn get_params(inst: AsKeyed<S>, mut out: Vec<f32>) {
+        out.clear()
+        for i in 0..inst.fit_idx.len() {
+            out.push(inst.engine.table.physical_at(inst.fit_idx[i]))
+        }
+    }
+
+    fn set_params(mut inst: AsKeyed<S>, vals: [f32]) {
+        let n = std.num.min(vals.len(), inst.fit_idx.len())
+        for i in 0..n {
+            let ti = inst.fit_idx[i]
+            let nm = inst.engine.table.descs_view()[ti].to_norm(vals[i])
+            inst.engine.table.snap_idx(ti, nm)
+        }
+        inst.engine.sync_params()
+    }
+}

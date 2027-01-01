@@ -1,0 +1,506 @@
+/// Two-way physical wind exciter (`WindMode`, `WindSpec`, `Wind`) modeling outward-striking
+/// brass lip-reeds and inward-striking saxophone single-reeds with 2x-oversampled beating-valve
+/// flow, Bernoulli bore coupling, AM-coupled breath turbulence, tongue-attack chiff, onset
+/// lip-scoop, delayed organic vibrato, sustain breath drift, and live `TouchAxis` control.
+namespace bloodsound
+
+priv const EW_LN2_OVER_1200: f64 = 0.0005776226504666211
+priv const EW_SCOOP_TAU_MS: f32 = 20.0
+priv const EW_TONGUE_IN_MS: f32 = 1.6
+priv const EW_VIB_FADE_S: f64 = 0.28
+priv const EW_DRIFT_HZ: f32 = 1.2
+priv const EW_GROWL_HZ: f64 = 93.0
+priv const EW_DC_HZ: f32 = 18.0
+priv const EW_LIVE_EPS: f32 = 1.0e-6
+priv const EW_PORT_EPS: f32 = 1.0e-12
+priv const EW_DENORM: f32 = 1.0e-18
+
+/// Valve family for [[Wind]].
+@derive(Copy, Eq, Show)
+pub enum WindMode {
+    /// Outward-striking brass beating-lip Bernoulli valve.
+    LipReed
+    /// Inward-striking saxophone beating-cane-reed valve with warm subtone.
+    SingleReed
+}
+
+/// Declarative wind-exciter recipe (`Copy`, `<= 60` bytes so `ExciterSpec` stays `<= 64` bytes).
+@derive(Copy, Eq, Show)
+pub struct WindSpec {
+    pub mode: WindMode = .LipReed
+    pub tongue_ms: u8 = 10u8
+    pub vib_delay_ms: u16 = 320u16
+    pub attack_ms: f32 = 24.0
+    pub release_ms: f32 = 60.0
+    pub overshoot: f32 = 0.18
+    pub tongue: f32 = 0.22
+    pub breath: f32 = 0.08
+    pub breath_hz: f32 = 2400.0
+    pub embouchure: f32 = 0.45
+    pub stiffness: f32 = 0.50
+    pub vel_bright: f32 = 0.55
+    pub bore_couple: f32 = 0.28
+    pub scoop_cents: f32 = -5.0
+    pub vib_cents: f32 = 4.5
+    pub vib_hz: f32 = 5.1
+    pub growl: f32 = 0.0
+}
+
+/// Brass lip-reed default recipe.
+pub fn WindSpec.brass() -> WindSpec { WindSpec {} }
+
+/// Acoustic Bb trumpet 2-DOF lip-reed recipe (paired with [[BoreSpec.trumpet]]).
+pub fn WindSpec.trumpet() -> WindSpec {
+    WindSpec {
+        mode: .LipReed
+        tongue_ms: 6u8
+        vib_delay_ms: 560u16
+        attack_ms: 16.0
+        release_ms: 42.0
+        overshoot: 0.14
+        tongue: 0.12
+        breath: 0.028
+        breath_hz: 2600.0
+        embouchure: 0.56
+        stiffness: 0.62
+        vel_bright: 0.78
+        bore_couple: 0.34
+        scoop_cents: -9.0
+        vib_cents: 4.5
+        vib_hz: 5.0
+        growl: 0.0
+    }
+}
+
+/// Saxophone single-reed default recipe.
+pub fn WindSpec.sax() -> WindSpec {
+    WindSpec {
+        mode: .SingleReed
+        tongue_ms: 9u8
+        vib_delay_ms: 280u16
+        attack_ms: 22.0
+        release_ms: 55.0
+        overshoot: 0.14
+        tongue: 0.18
+        breath: 0.14
+        breath_hz: 2800.0
+        embouchure: 0.48
+        stiffness: 0.52
+        vel_bright: 0.58
+        bore_couple: 0.26
+        scoop_cents: -4.0
+        vib_cents: 6.5
+        vib_hz: 5.3
+        growl: 0.0
+    }
+}
+
+/// Rate-aware, zero-allocation two-way lip/reed wind exciter.
+pub struct Wind {
+    priv spec: WindSpec
+    priv rate: SampleRate = SampleRate.studio()
+    priv lip_svf: RateSvf = RateSvf.new()
+    /// Second (transverse/swinging-door) 2-DOF lip-reed mode (Adachi & Sato 1996).
+    priv lip_svf2: RateSvf = RateSvf.new()
+    priv breath_bp: RateBiquad = RateBiquad.identity()
+    priv tongue_bp: RateBiquad = RateBiquad.identity()
+    priv dc: RateDc = RateDc.new()
+    priv seed: u64 = 1
+    priv held: bool = false
+    priv base_hz: f64 = 220.0
+    priv vel: f32 = 0.0
+    priv target_p: f32 = 0.0
+    priv env: f32 = 0.0
+    priv rise: f32 = 0.01
+    priv fall: f32 = 0.01
+    priv over_env: f32 = 0.0
+    priv over_decay: f32 = 0.999
+    priv tongue_env: f32 = 0.0
+    priv tongue_decay: f32 = 0.998
+    priv tongue_in: f32 = 0.0
+    priv tongue_in_a: f32 = 0.05
+    priv scoop_env: f32 = 0.0
+    priv scoop_decay: f32 = 0.999
+    priv drift_z: f32 = 0.0
+    priv drift_a: f32 = 0.0002
+    priv ph: f64 = 0.0
+    priv vib_ph: f64 = 0.0
+    priv rough: f32 = 0.0
+    priv growl_ph: f64 = 0.0
+    priv swell_a: f64 = 0.0
+    priv swell_b: f64 = 0.0
+    priv age_s: f64 = 0.0
+    priv press_scale: f32 = 1.0
+    priv bright_bias: f32 = 0.0
+    priv touch_growl: f32 = 0.0
+    priv touch_place: f32 = -1.0
+}
+
+/// Creates a `Wind` exciter from `spec` (zero heap allocations).
+pub fn Wind.new(spec: WindSpec) -> Wind { Wind { spec } }
+
+@inline
+priv fn ew_decay(rate: SampleRate, ms: f32) -> f32 {
+    let clean = clamp_f32(if std.f32.is_finite(ms) { ms } else { 10.0 }, 0.5, 2000.0)
+    let tau = clean.to_f64() * 0.001 * rate.hz()
+    clamp_f32(std.f64.exp(-1.0 / tau).to_f32(), 0.0, 0.999999)
+}
+
+@inline
+priv fn ew_wrap01_f64(x: f64) -> f64 {
+    let y = x - std.f64.floor(x)
+    if y >= 1.0 { 0.0 } else { y }
+}
+
+@inline
+priv fn ew_soft_pos(x: f32, knee: f32) -> f32 {
+    0.5 * (x + std.f32.sqrt(x * x + knee * knee))
+}
+
+@inline
+priv fn ew_valve_sample(
+    mode: WindMode,
+    ph01: f32,
+    emb: f32,
+    open_drive: f32,
+    couple: f32,
+    lip_fb: f32,
+) -> (f32, f32) {
+    let knee = clamp_f32(0.28 - 0.23 * open_drive, 0.022, 0.30)
+    match mode {
+        .LipReed => {
+            // Monotonic phase skew gives a slower opening and crisper lip closure at ff.
+            let skew = clamp_f32(0.08 + 0.32 * open_drive, 0.05, 0.52)
+            let u = wrap01(ph01 + skew * 0.14 * fast_sin01(ph01))
+            let s = fast_sin01(u) + couple * 0.35 * lip_fb
+            let bias = 0.62 - 1.12 * emb
+            let op = ew_soft_pos(s + bias, knee)
+            let shaped = op * (0.85 + 0.95 * open_drive * op)
+            let flow = tanh7(shaped * (0.95 + 0.65 * open_drive))
+            (flow, clamp_f32(op * 0.75, 0.0, 1.2))
+        }
+        .SingleReed => {
+            // Inward-striking cane reed: velvety subtone at pp, asymmetric lay-beat at ff.
+            let skew = clamp_f32(0.06 + 0.26 * open_drive, 0.04, 0.44)
+            let u = wrap01(ph01 + skew * 0.13 * fast_sin01(ph01))
+            let s = fast_sin01(u) - couple * 0.32 * lip_fb
+            let lay = clamp_f32(1.08 - 0.62 * open_drive, 0.32, 1.05)
+            let asym = (emb - 0.48) * 0.95
+            let gap = ew_soft_pos(lay - s, knee)
+            let drive = 0.80 + 1.85 * open_drive
+            let reed = tanh7(drive * (gap - 0.55 * lay + asym * 0.25))
+            let even = 0.22 * asym * s * s
+            let flow = tanh7(reed + even)
+            (flow, clamp_f32(gap * 0.65, 0.0, 1.2))
+        }
+    }
+}
+
+priv fn ew_update_coeffs(mut w: Wind) {
+    let s = w.spec
+    let ceil = w.rate.ceiling().to_f32()
+    let bhz = clamp_f32(s.breath_hz, 250.0, std.num.min(12000.0, ceil))
+    w.breath_bp.set_coeffs(RateBiquad.bandpass(w.rate, bhz, 0.55))
+    let rel_ms = clamp_f32(s.release_ms, 8.0, 400.0)
+    w.fall = w.rate.smooth_alpha(rel_ms * 0.24, 1)
+    let t_ms = clamp_f32(s.tongue_ms.to_f32(), 2.0, 60.0)
+    w.tongue_decay = ew_decay(w.rate, t_ms)
+    w.tongue_in_a = w.rate.smooth_alpha(EW_TONGUE_IN_MS, 1)
+    w.scoop_decay = ew_decay(w.rate, EW_SCOOP_TAU_MS)
+    w.drift_a = w.rate.alpha(EW_DRIFT_HZ)
+    let atk_scale = 1.65 - 1.05 * w.vel
+    let atk_ms = clamp_f32(s.attack_ms * atk_scale, 2.0, 320.0)
+    w.rise = w.rate.smooth_alpha(atk_ms * 0.36, 1)
+    w.over_decay = ew_decay(w.rate, clamp_f32(atk_ms * 1.45, 10.0, 110.0))
+}
+
+/// Replaces the exciter's `WindSpec` and refreshes rate-dependent coefficients.
+pub fn Wind.set_spec(mut w: Wind, spec: WindSpec) {
+    w.spec = spec
+    ew_update_coeffs(mut w)
+}
+
+impl Module for Wind {
+    fn prepare(mut w: Self, spec: StreamSpec) {
+        w.rate = spec.rate
+        w.dc.prepare(spec.rate, EW_DC_HZ)
+        let ceil = spec.rate.ceiling().to_f32()
+        w.lip_svf.set(spec.rate, clamp_f32(w.base_hz.to_f32(), 30.0, ceil), 2.1)
+        w.lip_svf2.set(spec.rate, clamp_f32(w.base_hz.to_f32() * 1.48, 40.0, ceil), 2.6)
+        w.tongue_bp = RateBiquad.bandpass(spec.rate, clamp_f32(1600.0, 300.0, ceil), 1.1)
+        w.breath_bp = RateBiquad.bandpass(spec.rate, clamp_f32(w.spec.breath_hz, 250.0, ceil), 0.65)
+        ew_update_coeffs(mut w)
+        w.reset(spec.seed)
+    }
+
+    fn reset(mut w: Self, seed: u64) {
+        let st = if seed == 0 { 1 } else { seed }
+        w.seed = st
+        w.lip_svf.reset()
+        w.lip_svf2.reset()
+        w.breath_bp.reset()
+        w.tongue_bp.reset()
+        w.dc.reset()
+        w.held = false
+        w.env = 0.0
+        w.target_p = 0.0
+        w.over_env = 0.0
+        w.tongue_env = 0.0
+        w.tongue_in = 0.0
+        w.scoop_env = 0.0
+        w.drift_z = 0.0
+        w.ph = 0.0
+        w.vib_ph = rng_u01(mut w.seed).to_f64()
+        w.rough = 0.0
+        w.growl_ph = rng_u01(mut w.seed).to_f64()
+        w.swell_a = rng_u01(mut w.seed).to_f64()
+        w.swell_b = rng_u01(mut w.seed).to_f64()
+        w.age_s = 0.0
+        w.press_scale = 1.0
+        w.bright_bias = 0.0
+        w.touch_growl = 0.0
+        w.touch_place = -1.0
+    }
+
+    fn describe(w: Self, mut rows: Vec<ParamDesc>) {
+        let s = w.spec
+        rows.push(ParamDesc { key: "attack_ms", label: "Attack", lo: 3.0, hi: 130.0, nominal: s.attack_ms, unit: .Ms, scale: .Log })
+        rows.push(ParamDesc { key: "release_ms", label: "Release", lo: 15.0, hi: 160.0, nominal: s.release_ms, unit: .Ms, scale: .Log })
+        rows.push(ParamDesc { key: "overshoot", label: "Attack overshoot", lo: 0.0, hi: 0.85, nominal: s.overshoot })
+        rows.push(ParamDesc { key: "tongue", label: "Tongue chiff", lo: 0.0, hi: 0.90, nominal: s.tongue })
+        rows.push(ParamDesc { key: "tongue_ms", label: "Tongue decay", lo: 2.0, hi: 40.0, nominal: s.tongue_ms.to_f32(), unit: .Ms, scale: .Log })
+        rows.push(ParamDesc { key: "breath", label: "Breath noise", lo: 0.0, hi: 0.38, nominal: s.breath })
+        rows.push(ParamDesc { key: "breath_hz", label: "Breath center", lo: 400.0, hi: 9000.0, nominal: s.breath_hz, unit: .Hz, scale: .Log })
+        rows.push(ParamDesc { key: "embouchure", label: "Embouchure", lo: 0.05, hi: 0.95, nominal: s.embouchure })
+        rows.push(ParamDesc { key: "stiffness", label: "Valve stiffness", lo: 0.05, hi: 1.0, nominal: s.stiffness })
+        rows.push(ParamDesc { key: "vel_bright", label: "Velocity bite", lo: 0.0, hi: 1.0, nominal: s.vel_bright })
+        rows.push(ParamDesc { key: "bore_couple", label: "Bore coupling", lo: 0.0, hi: 0.80, nominal: s.bore_couple })
+        rows.push(ParamDesc { key: "scoop_cents", label: "Onset scoop", lo: -22.0, hi: 4.0, nominal: s.scoop_cents, unit: .Cents })
+        rows.push(ParamDesc { key: "vib_cents", label: "Vibrato depth", lo: 0.0, hi: 16.0, nominal: s.vib_cents, unit: .Cents })
+        rows.push(ParamDesc { key: "vib_hz", label: "Vibrato rate", lo: 3.8, hi: 6.6, nominal: s.vib_hz, unit: .Hz })
+        rows.push(ParamDesc { key: "growl", label: "Throat growl", lo: 0.0, hi: 1.0, nominal: s.growl, role: .Macro })
+    }
+
+    fn configure(mut w: Self, v: [f32]) {
+        if v.len() < 15 { return }
+        let s = w.spec
+        s.attack_ms = clamp_f32(v[0], 3.0, 130.0)
+        s.release_ms = clamp_f32(v[1], 15.0, 160.0)
+        s.overshoot = clamp_f32(v[2], 0.0, 0.85)
+        s.tongue = clamp_f32(v[3], 0.0, 0.90)
+        s.tongue_ms = std.f32.round(clamp_f32(v[4], 2.0, 40.0)).to_u8()
+        s.breath = clamp_f32(v[5], 0.0, 0.38)
+        s.breath_hz = clamp_f32(v[6], 400.0, 9000.0)
+        s.embouchure = clamp_f32(v[7], 0.05, 0.95)
+        s.stiffness = clamp_f32(v[8], 0.05, 1.0)
+        s.vel_bright = clamp_f32(v[9], 0.0, 1.0)
+        s.bore_couple = clamp_f32(v[10], 0.0, 0.80)
+        s.scoop_cents = clamp_f32(v[11], -22.0, 4.0)
+        s.vib_cents = clamp_f32(v[12], 0.0, 16.0)
+        s.vib_hz = clamp_f32(v[13], 3.8, 6.6)
+        s.growl = clamp_f32(v[14], 0.0, 1.0)
+        w.set_spec(s)
+    }
+}
+
+impl Exciter for Wind {
+    fn note_on(mut w: Self, hz: f32, vel: f32) {
+        let ceil = w.rate.ceiling().to_f32()
+        let clean_hz = clamp_f32(if std.f32.is_finite(hz) && hz > 10.0 { hz } else { 220.0 }, 20.0, ceil * 0.5)
+        let v = clamp_f32(if std.f32.is_finite(vel) { vel } else { 0.0 }, 0.0, 1.0)
+        w.base_hz = clean_hz.to_f64()
+        w.vel = v
+        w.held = v > 0.0
+        // ~12 dB pressure span from pp (0.22) to ff (0.92); valve + bore add further dynamic flare.
+        let vp = std.f64.pow(v.to_f64(), if w.spec.mode is .SingleReed { 1.80 } else { 1.42 }).to_f32()
+        let floor_p = if w.spec.mode is .SingleReed { 0.032 } else { 0.14 }
+        w.target_p = if w.held { floor_p + (1.0 - floor_p) * vp } else { 0.0 }
+        w.lip_svf.set(w.rate, clamp_f32(clean_hz * 1.02, 28.0, ceil), 2.1)
+        w.lip_svf2.set(w.rate, clamp_f32(clean_hz * 1.48, 40.0, ceil), 2.6)
+        let thz = clamp_f32(clean_hz * 3.6, 650.0, std.num.min(4200.0, ceil))
+        w.tongue_bp.set_coeffs(RateBiquad.bandpass(w.rate, thz, 1.05))
+        ew_update_coeffs(mut w)
+        w.over_env = 1.0
+        w.tongue_env = 1.0
+        w.tongue_in = 0.0
+        w.scoop_env = 1.0
+        w.age_s = 0.0
+    }
+
+    fn note_off(mut w: Self, _vel: f32) {
+        w.held = false
+    }
+
+    fn tune(mut w: Self, hz: f32) {
+        if !std.f32.is_finite(hz) || !(hz > 10.0) { return }
+        let ceil = w.rate.ceiling().to_f32()
+        let clean_hz = clamp_f32(hz, 20.0, ceil * 0.5)
+        w.base_hz = clean_hz.to_f64()
+        w.lip_svf.set(w.rate, clamp_f32(clean_hz * 1.02, 28.0, ceil), 2.1)
+        w.lip_svf2.set(w.rate, clamp_f32(clean_hz * 1.48, 40.0, ceil), 2.6)
+    }
+
+    fn touch(mut w: Self, axis: TouchAxis, to: f32) {
+        let u = clamp_f32(to, 0.0, 1.0)
+        match axis {
+            .Pressure => { w.press_scale = 0.12 + 1.55 * u }
+            .Bright => { w.bright_bias = (u - 0.5) * 0.70 }
+            .Speed => { w.touch_growl = if u > 0.5 { (u - 0.5) * 1.5 } else { 0.0 } }
+            .Place => { w.touch_place = u }
+        }
+    }
+
+    fn place_hint(w: Self) -> f32 {
+        if w.touch_place >= 0.0 { w.touch_place } else { 0.08 }
+    }
+
+    fn is_live(w: Self) -> bool {
+        w.held || w.env > EW_LIVE_EPS
+    }
+
+    @budget(max_heap_allocs: 0)
+    fn force(mut w: Self, p: Port) -> f32 {
+        let s = w.spec
+        let tgt = if w.held { w.target_p * w.press_scale } else { 0.0 }
+        let alpha = if w.held { w.rise } else { w.fall }
+        w.env += alpha * (tgt - w.env)
+        if (!w.held && w.env <= EW_LIVE_EPS) || p.g <= EW_PORT_EPS {
+            if !w.held { w.env = 0.0; w.over_env = 0.0; w.tongue_env = 0.0 }
+            return 0.0
+        }
+
+        let dt = w.rate.dt()
+        let wn = rng_bipolar(mut w.seed)
+        w.drift_z += w.drift_a * (wn - w.drift_z) + EW_DENORM
+        let drift = clamp_f32(w.drift_z * 6.0, -1.0, 1.0)
+        w.swell_a = ew_wrap01_f64(w.swell_a + 0.53 * dt)
+        w.swell_b = ew_wrap01_f64(w.swell_b + 1.19 * dt)
+        let swell = 1.0 + 0.028 * fast_sin01(w.swell_a.to_f32())
+            + 0.018 * fast_sin01(w.swell_b.to_f32()) + 0.025 * drift
+
+        // Voiced growl: the larynx shades both pressure and reed clearance.
+        // Drift across the reed harmonics to avoid an exact tremolo lock.
+        let demand = clamp_f32(s.growl * (0.22 + 0.78 * w.vel) + w.touch_growl, 0.0, 1.0)
+        if demand != w.rough {
+            w.rough += (demand - w.rough) * w.tongue_in_a
+            if w.rough < 1.0e-5 { w.rough = 0.0 }
+        }
+        let fold = if w.rough > 1.0e-4 {
+            let vocal = clamp_f64(0.39 * w.base_hz, 72.0, 156.0)
+            let hz = (0.42 * EW_GROWL_HZ + 0.58 * vocal) * (1.0 + 0.036 * drift.to_f64())
+            w.growl_ph = ew_wrap01_f64(w.growl_ph + hz * dt)
+            let u = w.growl_ph.to_f32()
+            w.rough * (0.76 * fast_sin01(u) + 0.24 * fast_sin01(wrap01(2.0 * u + 0.13)))
+        } else { 0.0 }
+        let growl_mod = 1.0 + 0.52 * fold
+        let over = 1.0 + s.overshoot * (0.35 + 0.65 * w.vel) * w.over_env
+        w.over_env *= w.over_decay
+        let p_eff = clamp_f32(w.env * over * swell * growl_mod, 0.0, 1.8)
+
+        // Onset lip-scoop (settles to exact 0.0 c) + zero-mean delayed organic vibrato.
+        let scoop_c = s.scoop_cents * w.scoop_env
+        w.scoop_env *= w.scoop_decay
+        let delay_s = s.vib_delay_ms.to_f64() * 0.001
+        let vib_u = clamp_f64((w.age_s - delay_s) / EW_VIB_FADE_S, 0.0, 1.0)
+        let vib_fade = (vib_u * vib_u * (3.0 - 2.0 * vib_u)).to_f32()
+        let vib_rate = s.vib_hz.to_f64() * (1.0 + 0.04 * drift.to_f64())
+        w.vib_ph = ew_wrap01_f64(w.vib_ph + vib_rate * dt)
+        let vib_c = s.vib_cents * vib_fade * fast_sin01(w.vib_ph.to_f32())
+        w.age_s += dt
+
+        let cx = (scoop_c + vib_c).to_f64() * EW_LN2_OVER_1200
+        let ratio = 1.0 + cx + 0.5 * cx * cx
+        let dph = clamp_f64(w.base_hz * ratio * dt, 0.0, 0.45)
+
+        // Two-way Bernoulli coupling against returning bore pressure p.v.
+        let p_in = clamp_f32(if std.f32.is_finite(p.v) { p.v } else { 0.0 }, -2.0, 2.0)
+        let l1 = w.lip_svf.step_bp(p_in)
+        let lip_fb = if s.mode is .LipReed {
+            let l2 = w.lip_svf2.step_bp(p_in)
+            clamp_f32(0.76 * l1 - 0.34 * l2, -1.5, 1.5)
+        } else {
+            clamp_f32(l1, -1.5, 1.5)
+        }
+        let dp = p_eff - s.bore_couple * 0.38 * p_in
+        let dp_abs = dp.abs()
+        let bern = (if dp < 0.0 { -1.0 } else { 1.0 }) * std.f32.sqrt(dp_abs + 1.0e-4)
+
+        let dyn = clamp_f32(p_eff, 0.0, 1.4)
+        let open_drive = clamp_f32(
+            s.stiffness * (0.30 + 1.05 * s.vel_bright * dyn + 0.55 * (1.0 - s.vel_bright)) + w.bright_bias
+                + 0.32 * fold + 0.25 * w.rough * dyn,
+            0.04,
+            1.40,
+        )
+
+        // 2x-oversampled nonlinear beating lip/reed valve.
+        let ph0 = w.ph.to_f32()
+        let ph1 = ew_wrap01_f64(w.ph + 0.5 * dph).to_f32()
+        w.ph = ew_wrap01_f64(w.ph + dph)
+        let (u0, o0) = ew_valve_sample(s.mode, ph0, s.embouchure, open_drive, s.bore_couple, lip_fb)
+        let (u1, o1) = ew_valve_sample(s.mode, ph1, s.embouchure, open_drive, s.bore_couple, lip_fb)
+        let valve = 0.5 * (u0 + u1)
+        if s.mode is .LipReed {
+            // 4-phase integration cuts aliasing on crisp, bright brass lip-closure pulses.
+            let (a, _) = ew_valve_sample(s.mode, wrap01(ph0 + 0.25 * dph.to_f32()), s.embouchure, open_drive, s.bore_couple, lip_fb)
+            let (b, _) = ew_valve_sample(s.mode, wrap01(ph0 + 0.75 * dph.to_f32()), s.embouchure, open_drive, s.bore_couple, lip_fb)
+            valve = 0.5 * valve + 0.25 * (a + b)
+        }
+        if w.rough > 1.0e-4 && s.mode is .SingleReed {
+            // An overdriven reed contacts the lay twice a cycle. Integrate
+            // the shorter aperture pulses at four phases before decimation.
+            let edge = w.rough * clamp_f32((dyn - 0.2) * 1.45, 0.0, 1.0)
+            let (a, _) = ew_valve_sample(s.mode, wrap01(ph0 + 0.25 * dph.to_f32()), s.embouchure, open_drive, s.bore_couple, lip_fb)
+            let (b, _) = ew_valve_sample(s.mode, wrap01(ph0 + 0.75 * dph.to_f32()), s.embouchure, open_drive, s.bore_couple, lip_fb)
+            let contact = 0.5 * (u0 * u0 + u1 * u1 + a * a + b * b) - 1.0
+            valve = 0.5 * valve + 0.25 * (a + b) + 0.65 * edge * contact
+        }
+        let open_avg = 0.5 * (o0 + o1)
+        let flow = valve * bern * std.f32.sqrt(p_eff + 1.0e-5)
+
+        // AM-coupled breath/jet turbulence riding inside the vibrating aperture.
+        let jet = w.breath_bp.step(wn)
+        let am = 0.30 + 0.70 * clamp_f32(open_avg, 0.0, 1.2)
+        // A wider, leaky aperture at piano; at forte the coherent jet
+        // increasingly phase-locks to the bore.
+        let leak = if s.mode is .SingleReed { 1.12 - 0.22 * w.vel } else { 1.0 }
+        let breath_amp = s.breath * leak * w.env * (0.60 + 0.35 / (0.25 + p_eff))
+
+        // Click-free "tu/ta" tongue-attack chiff burst.
+        w.tongue_in += w.tongue_in_a * (1.0 - w.tongue_in)
+        let chiff = w.tongue_bp.step(wn) * w.tongue_env * w.tongue_in * s.tongue * (0.25 + 0.85 * w.vel) * 0.65
+        w.tongue_env *= w.tongue_decay
+
+        let raw = w.dc.step(flow + jet * am * breath_amp + chiff)
+        tanh7(raw * 0.5) * 2.0
+    }
+}
+
+test "synth.ex_wind: Copy size, bounded output, release, and touch" {
+    assert std.mem.size_of<WindSpec>() <= 60
+    for mode in [WindMode.LipReed, .SingleReed] {
+        let sp = if mode is .LipReed { WindSpec.brass() } else { WindSpec.sax() }
+        let w = Wind.new(sp)
+        let rate = SampleRate.studio()
+        w.prepare(StreamSpec { rate, seed: 42 })
+        w.note_on(440.0, 0.8)
+        let pk: f32 = 0.0
+        for i in 0..rate.frames(0.25) {
+            if i == rate.frames(0.12) {
+                w.touch(.Pressure, 0.75)
+                w.touch(.Bright, 0.7)
+            }
+            let f = w.force(Port { v: 0.1 * pk, y: 0.0, g: 1.0 })
+            assert std.f32.is_finite(f) && f.abs() <= 2.01
+            if f.abs() > pk { pk = f.abs() }
+        }
+        assert pk > 0.05
+        assert w.force(Port { g: 0.0 }) == 0.0
+        w.note_off(0.5)
+        for _i in 0..rate.frames(0.6) {
+            let f = w.force(Port {})
+            assert std.f32.is_finite(f) && f.abs() <= 2.01
+        }
+        assert !w.is_live()
+    }
+}

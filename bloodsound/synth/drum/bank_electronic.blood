@@ -1,0 +1,144 @@
+/// Recipes of the `Electronic` kit: analog TR-808 and TR-909 circuits.
+namespace bloodsound
+
+priv fn dba_electronic(piece: DrumPiece) -> DrumPieceParams {
+    match piece {
+        .Kick => DrumPieceParams {
+            mode: .Analog, f0_hz: 52.0, reso_ratio: 2.0, mode_gain: 1.05, shell_gain: 0.14, shell_t60: 0.08,
+            t60_prompt: 0.18, t60_tail: 0.44, tail_mix: 0.45, glide_amt: 2.65, glide_ms: 14.0,
+            atk_ms: 0.35, atk_hz: 2400.0, atk_lp_hz: 5200.0, atk_gain: 0.48, atk_decay_ms: 4.5,
+            noise_gain: 0.0, nonlin: 0.38, hp_hz: 24.0, lp_hz: 9500.0,
+            eq1_hz: 95.0, eq1_db: 2.0, eq2_hz: 2600.0, eq2_db: 1.0,
+            room_send: 0.08, stereo_width: 0.0, vel_bright: 0.45, vel_dyn_db: 21.0, out_gain: 0.88,
+        }
+        .KickSub => DrumPieceParams {
+            mode: .Analog, f0_hz: 41.0, reso_ratio: 2.0, mode_gain: 1.10, shell_gain: 0.10, shell_t60: 0.12,
+            t60_prompt: 0.38, t60_tail: 0.98, tail_mix: 0.62, glide_amt: 1.95, glide_ms: 18.0,
+            atk_ms: 0.50, atk_hz: 1600.0, atk_lp_hz: 3200.0, atk_gain: 0.28, atk_decay_ms: 5.0,
+            noise_gain: 0.0, nonlin: 0.32, hp_hz: 22.0, lp_hz: 5500.0,
+            eq1_hz: 60.0, eq1_db: 2.5, eq2_hz: 1500.0, eq2_db: 0.0,
+            room_send: 0.04, stereo_width: 0.0, vel_bright: 0.35, vel_dyn_db: 21.0, out_gain: 0.84,
+        }
+        .Snare => DrumPieceParams {
+            mode: .Analog, f0_hz: 180.0, reso_ratio: 1.833, mode_gain: 0.72, shell_gain: 0.58, shell_t60: 0.11,
+            t60_prompt: 0.09, t60_tail: 0.20, tail_mix: 0.35, glide_amt: 0.45, glide_ms: 9.0,
+            atk_ms: 0.30, atk_hz: 2800.0, atk_lp_hz: 8500.0, atk_gain: 0.35, atk_decay_ms: 3.5,
+            noise_gain: 0.92, noise_hz: 1450.0, noise_q: 0.85, noise_t60: 0.21, plate_damp_hz: 9200.0,
+            nonlin: 0.28, hp_hz: 110.0, lp_hz: 12500.0, eq1_hz: 200.0, eq1_db: 2.0, eq2_hz: 3600.0, eq2_db: 1.5,
+            room_send: 0.22, stereo_width: 0.20, vel_bright: 0.50, vel_dyn_db: 22.0, out_gain: 0.98,
+        }
+        .SnareGhost => {
+            let p = dba_electronic(.Snare)
+            p.noise_t60 = 0.13; p.plate_damp_hz = 6800.0; p.lp_hz = 9000.0; p.out_gain = 0.46
+            p
+        }
+        .Rimshot => DrumPieceParams {
+            mode: .Analog, f0_hz: 215.0, reso_ratio: 2.25, mode_gain: 0.78, shell_gain: 0.72, shell_t60: 0.08,
+            t60_prompt: 0.07, t60_tail: 0.16, tail_mix: 0.28, glide_amt: 0.55, glide_ms: 7.0,
+            atk_ms: 0.25, atk_hz: 3200.0, atk_lp_hz: 10000.0, atk_gain: 0.65, atk_decay_ms: 3.0,
+            noise_gain: 0.85, noise_hz: 1900.0, noise_q: 1.1, noise_t60: 0.15, plate_damp_hz: 10500.0,
+            nonlin: 0.42, hp_hz: 140.0, lp_hz: 13500.0, eq1_hz: 460.0, eq1_db: 2.5, eq2_hz: 3200.0, eq2_db: 2.0,
+            room_send: 0.24, stereo_width: 0.22, vel_bright: 0.50, vel_dyn_db: 22.0, out_gain: 0.58,
+        }
+        .CrossStick => DrumPieceParams {
+            mode: .Analog, f0_hz: 470.0, reso_ratio: 3.4, mode_gain: 0.82, shell_gain: 0.90, shell_t60: 0.028,
+            t60_prompt: 0.025, t60_tail: 0.055, tail_mix: 0.20, glide_amt: 0.15, glide_ms: 4.0,
+            atk_ms: 0.22, atk_hz: 1700.0, atk_lp_hz: 7000.0, atk_gain: 0.65, atk_decay_ms: 2.5,
+            noise_gain: 0.15, noise_hz: 2200.0, noise_q: 2.0, noise_t60: 0.025, plate_damp_hz: 8000.0,
+            nonlin: 0.35, hp_hz: 220.0, lp_hz: 9500.0, eq1_hz: 1550.0, eq1_db: 3.0, eq2_hz: 3500.0, eq2_db: 0.0,
+            room_send: 0.18, stereo_width: 0.10, vel_bright: 0.40, vel_dyn_db: 21.0, out_gain: 0.98,
+        }
+        .TomHigh => DrumPieceParams {
+            mode: .Analog, f0_hz: 195.0, reso_ratio: 1.52, mode_gain: 0.95, shell_gain: 0.18, shell_t60: 0.09,
+            t60_prompt: 0.14, t60_tail: 0.30, tail_mix: 0.42, glide_amt: 0.75, glide_ms: 18.0,
+            atk_ms: 0.35, atk_hz: 2200.0, atk_lp_hz: 6000.0, atk_gain: 0.32, atk_decay_ms: 4.0,
+            noise_gain: 0.10, noise_hz: 1200.0, noise_q: 1.2, noise_t60: 0.05, plate_damp_hz: 5000.0,
+            nonlin: 0.24, hp_hz: 80.0, lp_hz: 9000.0, room_send: 0.20, stereo_width: 0.10,
+            vel_bright: 0.45, vel_dyn_db: 22.0, out_gain: 0.91,
+        }
+        .TomMid => {
+            let p = dba_electronic(.TomHigh)
+            p.f0_hz = 132.0; p.t60_prompt = 0.18; p.t60_tail = 0.38; p.hp_hz = 55.0; p.out_gain = 0.82
+            p
+        }
+        .TomLow => {
+            let p = dba_electronic(.TomHigh)
+            p.f0_hz = 86.0; p.t60_prompt = 0.22; p.t60_tail = 0.48; p.hp_hz = 38.0; p.out_gain = 0.75
+            p
+        }
+        .HatClosed => DrumPieceParams {
+            mode: .Analog, f0_hz: 540.0, t60_prompt: 0.042, t60_tail: 0.075, tail_mix: 0.22,
+            atk_ms: 0.25, atk_hz: 8500.0, atk_lp_hz: 15000.0, atk_gain: 0.25, atk_decay_ms: 2.5,
+            noise_gain: 0.95, noise_hz: 9200.0, noise_q: 1.8, plate_mix: 0.78, plate_size: 1.0, plate_damp_hz: 7200.0,
+            shell_gain: 0.0, nonlin: 0.18, hp_hz: 2400.0, lp_hz: 16500.0,
+            room_send: 0.12, stereo_width: 0.25, vel_bright: 0.45, vel_dyn_db: 21.0, out_gain: 2.6,
+        }
+        .HatPedal => {
+            let p = dba_electronic(.HatClosed)
+            p.t60_prompt = 0.055; p.t60_tail = 0.10; p.noise_hz = 7800.0; p.lp_hz = 14000.0; p.out_gain = 1.5
+            p
+        }
+        .HatOpen => {
+            let p = dba_electronic(.HatClosed)
+            p.t60_prompt = 0.18; p.t60_tail = 0.52; p.tail_mix = 0.52; p.noise_hz = 8600.0
+            p.room_send = 0.20; p.stereo_width = 0.38; p.out_gain = 1.2
+            p
+        }
+        .Ride => DrumPieceParams {
+            mode: .Analog, f0_hz: 540.0, shell_hz: 1420.0, shell_gain: 0.55, shell_t60: 0.65,
+            t60_prompt: 0.18, t60_tail: 0.95, tail_mix: 0.48,
+            atk_ms: 0.30, atk_hz: 7200.0, atk_lp_hz: 15000.0, atk_gain: 0.45, atk_decay_ms: 4.0,
+            noise_gain: 0.80, noise_hz: 7600.0, noise_q: 1.5, plate_mix: 0.82, plate_size: 0.92, plate_damp_hz: 6200.0,
+            nonlin: 0.15, hp_hz: 1200.0, lp_hz: 16000.0, room_send: 0.22, stereo_width: 0.42,
+            vel_bright: 0.45, vel_dyn_db: 21.0, out_gain: 0.68,
+        }
+        .RideBell => {
+            let p = dba_electronic(.Ride)
+            p.shell_hz = 1180.0; p.shell_gain = 1.15; p.shell_t60 = 0.75; p.noise_gain = 0.45; p.out_gain = 0.62
+            p
+        }
+        .Crash => DrumPieceParams {
+            mode: .Analog, f0_hz: 540.0, shell_hz: 960.0, shell_gain: 0.28, shell_t60: 0.85,
+            t60_prompt: 0.28, t60_tail: 1.45, tail_mix: 0.58, bloom_ms: 8.0,
+            atk_ms: 0.45, atk_hz: 5500.0, atk_lp_hz: 14000.0, atk_gain: 0.35, atk_decay_ms: 6.0,
+            noise_gain: 0.95, noise_hz: 5800.0, noise_q: 1.1, plate_mix: 0.74, plate_size: 0.88, plate_damp_hz: 4800.0,
+            nonlin: 0.22, hp_hz: 900.0, lp_hz: 15500.0, room_send: 0.28, stereo_width: 0.55,
+            vel_bright: 0.50, vel_dyn_db: 22.0, out_gain: 1.08,
+        }
+        .HatHalf => {
+            let p = dba_electronic(.HatOpen)
+            p.t60_tail = p.t60_tail * 0.45; p.out_gain = 1.12
+            p
+        }
+        .BrushTap => dba_electronic(.SnareGhost)
+        .BrushSweep => {
+            let p = dba_electronic(.Shaker)
+            p.t60_tail = 0.34; p.bloom_ms = 90.0; p.out_gain = 0.5
+            p
+        }
+        .Splash => {
+            let p = dba_electronic(.Crash)
+            p.t60_prompt = 0.14; p.t60_tail = 0.65; p.plate_size = 1.15; p.noise_hz = 7200.0; p.out_gain = 1.1
+            p
+        }
+        .Clap => DrumPieceParams {
+            mode: .Analog, f0_hz: 1100.0, shell_hz: 2400.0, t60_prompt: 0.04, t60_tail: 0.26, tail_mix: 0.50,
+            noise_gain: 1.05, noise_hz: 1200.0, noise_q: 2.2, plate_damp_hz: 8200.0,
+            nonlin: 0.25, hp_hz: 380.0, lp_hz: 11500.0, room_send: 0.28, stereo_width: 0.38,
+            vel_bright: 0.45, vel_dyn_db: 21.0, out_gain: 1.12,
+        }
+        .Shaker => DrumPieceParams {
+            mode: .Analog, f0_hz: 1200.0, t60_prompt: 0.05, t60_tail: 0.09, tail_mix: 0.35, bloom_ms: 12.0,
+            noise_gain: 0.85, noise_hz: 5200.0, noise_q: 1.2, plate_damp_hz: 12000.0,
+            nonlin: 0.10, hp_hz: 2200.0, lp_hz: 15000.0, room_send: 0.14, stereo_width: 0.32,
+            vel_bright: 0.40, vel_dyn_db: 21.0, out_gain: 0.74,
+        }
+        .Cowbell => DrumPieceParams {
+            mode: .Analog, f0_hz: 540.0, t60_prompt: 0.045, t60_tail: 0.36, tail_mix: 0.45,
+            atk_ms: 0.25, atk_hz: 1800.0, atk_lp_hz: 5500.0, atk_gain: 0.25, atk_decay_ms: 2.5,
+            noise_hz: 760.0, noise_q: 2.4, nonlin: 0.22, hp_hz: 320.0, lp_hz: 6500.0,
+            room_send: 0.16, stereo_width: 0.10, vel_bright: 0.35, vel_dyn_db: 21.0, out_gain: 0.36,
+        }
+        _ => dbp_aux_perc(piece, 0.16)
+    }
+}

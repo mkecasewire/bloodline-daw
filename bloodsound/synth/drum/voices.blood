@@ -1,0 +1,687 @@
+/// Rate-aware, zero-allocation physical-modeling SIMD drum voice engine (`DvVoice`, v2):
+/// 48-mode `std.simd.f32x4` coupled-form resonator bank (12 quads) with tension-modulated
+/// pitch glide on the lower 2 quads, dual pitch-swept fundamental/reso oscillators,
+/// Hertzian beater/stick-tip contact, 3-band colored noise (bouncing snare wires, air-puff,
+/// Poisson shaker beads, multi-burst clap/hat clatter), 6-square TR-808/909 metallic bank,
+/// `DplPlate` coupling, and per-voice 4-stage stereo `RateBiquad` mic/body contour EQ.
+namespace bloodsound
+
+priv const DV_MAX_BANKS: u64 = 12
+priv const DV_SVF_BP: u8 = 0u8
+priv const DV_SVF_HP: u8 = 1u8
+
+priv const DV_BESSEL: [f32; 12] = [
+    1.593, 2.136, 2.296, 2.653, 2.917, 3.156,
+    3.500, 3.600, 4.060, 4.154, 4.601, 5.136,
+]
+
+/// Single polyphonic procedural drum voice (flat typed storage, zero heap allocations).
+/// Its companion `DplPlate` lives in `DrumKit.plates[slot]` so retriggering never reallocates.
+priv struct DvVoice {
+    active: bool = false, choking: bool = false, choke_group: u8 = 0u8
+    mode: DrumVoiceMode = .Shell
+    n_banks: u8 = 0u8, glide_banks: u8 = 0u8, use_plate: bool = false, is_shaker: bool = false
+    svf1_mode: u8 = 0u8, svf2_mode: u8 = 0u8, svf3_mode: u8 = 0u8
+    burst_idx: u8 = 0u8, burst_cnt: u8 = 0u8, burst_tail_at: u8 = 255u8
+    age: u32 = 0u32, max_age: u32 = 0u32, glide_step: u32 = 12u32
+    rng: u64 = 1u64, dt: f32 = 0.0, sr_inv_tau: f64 = 0.0
+    // 48-mode SIMD coupled-form resonator bank (12 x f32x4).
+    re: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
+    im: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
+    rc: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
+    rs: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
+    mgl: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
+    mgr: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]
+    g_hz: [f32; 8] = [0.0; 8], g_rad: [f32; 8] = [0.0; 8]
+    // Dual pitch-swept fundamental + coupled resonant-head oscillators.
+    osc_ph1: f32 = 0.0, osc_ph2: f32 = 0.0, osc_f0: f32 = 0.0, osc_r2: f32 = 1.5
+    osc_a1: f32 = 0.0, osc_a2: f32 = 0.0, osc_e1: f32 = 0.0, osc_d1: f32 = 0.0
+    osc_e2: f32 = 0.0, osc_d2: f32 = 0.0
+    // Shared two-stage differential prompt envelope & pitch glide.
+    p_env: f32 = 1.0, p_dec: f32 = 1.0, tail_mix: f32 = 1.0
+    gl_amt: f32 = 0.0, gl_env: f32 = 0.0, gl_dec: f32 = 0.0, gl_mode_scale: f32 = 0.55
+    // 6-square-wave TR-808/909 metallic oscillator bank (2 x f32x4).
+    sq_ph0: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    sq_ph1: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    sq_inc0: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    sq_inc1: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    sq_w0: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    sq_w1: simd<f32, 4> = std.simd.f32x4.splat(0.0)
+    sq_mix: f32 = 0.0, sq_direct: f32 = 0.0
+    // 3-band shaped noise (air-puff / snare wires / shimmer / clap / shaker).
+    svf1: RateSvf = RateSvf {}, svf2: RateSvf = RateSvf {}, svf3: RateSvf = RateSvf {}
+    n_lp: RatePole = RatePole {}
+    svf1_g: f32 = 0.0, svf2_g: f32 = 0.0, svf3_g: f32 = 0.0
+    n_e1: f32 = 0.0, n_d1: f32 = 0.0, n_g1: f32 = 0.0
+    n_e2: f32 = 0.0, n_d2: f32 = 0.0, n_g2: f32 = 0.0
+    n_mem_mod: f32 = 0.0, n_direct: f32 = 1.0, n_to_plate: f32 = 0.0
+    grain_inc: f32 = 0.0, grain_ph: f32 = 0.0, grain_val: f32 = 1.0, grain_depth: f32 = 0.0
+    bead_prob: f32 = 0.0, bead_env: f32 = 0.0, bead_dec: f32 = 0.85
+    burst_t: [u32; 4] = [0u32; 4], burst_g: [f32; 4] = [0.0; 4], burst_clk: f32 = 0.0
+    // Hertzian beater / stick-tip contact pulse + filtered burst.
+    clk_svf: RateSvf = RateSvf {}, clk_lp: RatePole = RatePole {}
+    clk_env: f32 = 0.0, clk_dec: f32 = 0.0, clk_gain: f32 = 0.0
+    hz_len: u32 = 0u32, hz_inv: f32 = 0.0, hz_gain: f32 = 0.0
+    // Bloom / swell envelope & `DplPlate` coupling.
+    bloom_ph: f32 = 1.0, bloom_inc: f32 = 1.0
+    bloom_plate_base: f32 = 1.0, bloom_mode_base: f32 = 1.0, bloom_noise_base: f32 = 1.0
+    plate_gain: f32 = 0.0, plate_mode_send: f32 = 0.0, plate_clk_send: f32 = 0.0
+    plate_nl: f32 = 0.0, plate_two_stage: bool = true
+    // Per-voice 4-stage stereo mic/body contour EQ.
+    hp_l: RateBiquad = RateBiquad.identity(), hp_r: RateBiquad = RateBiquad.identity()
+    eq1_l: RateBiquad = RateBiquad.identity(), eq1_r: RateBiquad = RateBiquad.identity()
+    eq2_l: RateBiquad = RateBiquad.identity(), eq2_r: RateBiquad = RateBiquad.identity()
+    lp_l: RateBiquad = RateBiquad.identity(), lp_r: RateBiquad = RateBiquad.identity()
+    use_eq1: bool = false, use_eq2: bool = false
+    // The release detector follows signal time, independent of callback size.
+    peak_decay: f32 = 0.0, cap_fade: f32 = 0.0
+    // Bright stick contact dies away before the flexural wash.
+    wash_l: RatePole = RatePole {}, wash_r: RatePole = RatePole {}
+    wash_air: f32 = 0.0, wash_decay: f32 = 0.0, wash_floor: f32 = 1.0
+    // Output shaping, micro-attack, choke, stereo image, sends, and telemetry.
+    atk_ph: f32 = 0.0, atk_inc: f32 = 1.0
+    drive: f32 = 1.0, drive_inv: f32 = 1.0, asym: f32 = 0.0
+    choke_env: f32 = 1.0, choke_dec: f32 = 0.99, choke_fb: f32 = 0.80
+    gain_l: f32 = 0.0, gain_r: f32 = 0.0, width: f32 = 0.0
+    room_send: f32 = 0.0, symp_send: f32 = 0.0
+    ap_r: RateAllpass1 = RateAllpass1 {}, env_peak: f32 = 0.0
+}
+
+@derive(Copy)
+priv struct DvTrigContext {
+    rate: SampleRate, vel: f32, pitch: f32, decay: f32, cut: f32, pan: f32, rng: u64, zone: f32 = -1.0
+}
+
+@derive(Copy)
+priv struct DvVelMorph {
+    gain: f32, lp_hz: f32, atk_lp_hz: f32, atk_gain: f32
+    atk_ms: f32, tilt: f32, glide: f32, nonlin: f32
+}
+
+priv fn dv_voice_new() -> DvVoice { DvVoice {} }
+
+@inline
+priv fn dv_tau_dec(rate: SampleRate, ms: f32) -> f32 {
+    if !(ms > 0.02) { return 0.0 }
+    std.f64.exp(-1.0 / (ms.to_f64() * 0.001 * rate.hz())).to_f32()
+}
+
+@inline
+priv fn dv_ramp_inc(rate: SampleRate, ms: f32) -> f32 {
+    if !(ms > 0.02) { return 1.0 }
+    let frames = ms.to_f64() * 0.001 * rate.hz()
+    if frames <= 1.0 { 1.0 } else { (1.0 / frames).to_f32() }
+}
+
+@inline
+priv fn dv_clamp_hz(rate: SampleRate, hz: f32) -> f32 {
+    clamp_f32(hz, 20.0, rate.ceiling().to_f32())
+}
+
+@inline
+priv fn dv_pow_f32(base: f32, exp: f32) -> f32 {
+    if !(base > 1.0e-6) { return 0.0 }
+    std.f64.pow(base.to_f64(), exp.to_f64()).to_f32()
+}
+
+@inline
+priv fn dv_vel_morph(p: DrumPieceParams, tc: DvTrigContext) -> DvVelMorph {
+    let v = clamp_f32(tc.vel, 0.02, 1.0)
+    let soft = 1.0 - v
+    let vb = clamp_f32(p.vel_bright, 0.0, 1.0)
+    let gain_db = -clamp_f32(p.vel_dyn_db, 4.0, 28.0) * soft
+    let gain = db_to_lin(gain_db) * p.out_gain
+    let lp_hz = p.lp_hz * tc.cut * (1.0 - vb * 0.62 * soft)
+    let atk_lp_hz = p.atk_lp_hz * tc.cut * (1.0 - vb * 0.68 * soft)
+    let atk_gain = p.atk_gain * (0.26 + 0.74 * dv_pow_f32(v, 0.55 + 1.25 * vb))
+    let atk_ms = p.atk_ms * (1.0 + vb * 0.85 * soft)
+    let tilt = p.mode_tilt - vb * 0.85 * soft
+    let glide = p.glide_amt * dv_pow_f32(v, 1.25)
+    let nonlin = p.nonlin * (0.25 + 0.75 * v * v)
+    DvVelMorph { gain, lp_hz, atk_lp_hz, atk_gain, atk_ms, tilt, glide, nonlin }
+}
+
+@inline
+priv fn dv_set_drive(mut v: DvVoice, drv: f32, asym: f32) {
+    if drv > 1.02 {
+        v.drive = drv
+        v.drive_inv = 1.0 / tanh7(drv)
+        v.asym = clamp_f32(asym, 0.0, 0.25)
+    } else {
+        v.drive = 1.0
+        v.drive_inv = 1.0
+        v.asym = 0.0
+    }
+}
+
+priv fn dv_set_two_stage(mut v: DvVoice, rate: SampleRate, t_prompt: f32, t_tail: f32, tail_mix: f32) -> f32 {
+    let tp = clamp_f64(t_prompt.to_f64(), 0.008, 6.0)
+    let tt = clamp_f64(std.num.max(t_tail.to_f64(), tp), 0.012, 8.0)
+    let diff = (1.0 / tp) - (1.0 / tt)
+    v.p_env = 1.0
+    v.p_dec = if diff > 1.0e-4 { rate.radius(1.0 / diff) } else { 1.0 }
+    v.tail_mix = clamp_f32(tail_mix, 0.0, 1.0)
+    tt.to_f32()
+}
+
+priv fn dv_set_contour(mut v: DvVoice, rate: SampleRate, p: DrumPieceParams, lp_hz: f32) {
+    let hp = RateBiquad.highpass(rate, dv_clamp_hz(rate, p.hp_hz), 0.707)
+    let lp = RateBiquad.lowpass(rate, dv_clamp_hz(rate, lp_hz), 0.707)
+    v.hp_l = hp; v.hp_r = hp
+    v.lp_l = lp; v.lp_r = lp
+    if p.eq1_db.abs() > 0.08 {
+        let e1 = RateBiquad.peak(rate, dv_clamp_hz(rate, p.eq1_hz), 1.05, clamp_f32(p.eq1_db, -14.0, 14.0))
+        v.eq1_l = e1; v.eq1_r = e1; v.use_eq1 = true
+    }
+    if p.eq2_db.abs() > 0.08 {
+        let e2 = RateBiquad.peak(rate, dv_clamp_hz(rate, p.eq2_hz), 1.05, clamp_f32(p.eq2_db, -14.0, 14.0))
+        v.eq2_l = e2; v.eq2_r = e2; v.use_eq2 = true
+    }
+}
+
+priv fn dv_set_pan(mut v: DvVoice, pan: f32, gain: f32, width: f32, room_send: f32) {
+    let ang = (clamp_f32(pan, -1.0, 1.0) + 1.0) * 0.125 // 0..0.25 of a turn
+    let gl = fast_sin01(wrap01(ang + 0.25))
+    let gr = fast_sin01(ang)
+    v.gain_l = gl * gain
+    v.gain_r = gr * gain
+    v.width = clamp_f32(width, 0.0, 1.0)
+    v.room_send = clamp_f32(room_send, 0.0, 1.0)
+}
+
+priv fn dv_set_bank(
+    mut v: DvVoice, bank: u64, rate: SampleRate,
+    hz: [f32; 4], t60: [f32; 4], amp: [f32; 4], spread: f32,
+) {
+    if bank >= DV_MAX_BANKS { return }
+    let sr = rate.hz()
+    let ceil = rate.ceiling()
+    let rc: [f32; 4] = [0.0; 4]; let rs: [f32; 4] = [0.0; 4]
+    let gl: [f32; 4] = [0.0; 4]; let gr: [f32; 4] = [0.0; 4]
+    let ire: [f32; 4] = [0.0; 4]
+    for i in 0..4 {
+        let f = hz[i].to_f64()
+        let a = amp[i]
+        if f > 16.0 && f < ceil && a > 1.0e-5 && t60[i] > 0.002 {
+            let rad = rate.radius_f64(clamp_f64(t60[i].to_f64(), 0.003, 9.0))
+            let (sn, cs) = std.f64.sin_cos(std.f64.TAU * f / sr)
+            rc[i] = (rad * cs).to_f32()
+            rs[i] = (rad * sn).to_f32()
+            let sgn: f32 = if ((i + bank) & 1) == 0 { 1.0 } else { -1.0 }
+            gl[i] = a * (1.0 + sgn * spread)
+            gr[i] = a * (1.0 - sgn * spread)
+            ire[i] = 1.0
+            if bank < 2 {
+                v.g_hz[bank * 4 + i] = f.to_f32()
+                v.g_rad[bank * 4 + i] = rad.to_f32()
+            }
+        } else if bank < 2 {
+            v.g_hz[bank * 4 + i] = 0.0
+            v.g_rad[bank * 4 + i] = 0.0
+        }
+    }
+    v.re[bank] = std.simd.f32x4.from_array(ire)
+    v.im[bank] = std.simd.f32x4.splat(0.0)
+    v.rc[bank] = std.simd.f32x4.from_array(rc)
+    v.rs[bank] = std.simd.f32x4.from_array(rs)
+    v.mgl[bank] = std.simd.f32x4.from_array(gl)
+    v.mgr[bank] = std.simd.f32x4.from_array(gr)
+    let need = (bank + 1).to_u8()
+    if need > v.n_banks { v.n_banks = need }
+}
+
+priv fn dv_set_contact(mut v: DvVoice, rate: SampleRate, p: DrumPieceParams, vm: DvVelMorph, q: f32, hz_pulse: f32) {
+    let rise_ms = clamp_f32(vm.atk_ms, 0.22, 60.0)
+    v.atk_ph = 0.0
+    v.atk_inc = dv_ramp_inc(rate, rise_ms)
+    if vm.atk_gain > 0.0005 {
+        v.clk_svf.set(rate, dv_clamp_hz(rate, p.atk_hz), clamp_f32(q, 0.35, 5.0))
+        v.clk_lp.set_lp(rate, dv_clamp_hz(rate, vm.atk_lp_hz))
+        v.clk_env = 1.0
+        v.clk_dec = rate.radius(clamp_f64(p.atk_decay_ms.to_f64() * 0.001, 0.0008, 0.20))
+        v.clk_gain = vm.atk_gain
+    }
+    if hz_pulse > 0.0005 {
+        let w_ms = clamp_f32(vm.atk_ms * 1.8, 0.45, 7.0)
+        let wf = std.num.max(6u64, rate.frames_ms(w_ms))
+        v.hz_len = wf.to_u32()
+        v.hz_inv = 1.0 / wf.to_f32()
+        v.hz_gain = hz_pulse * vm.atk_gain
+    }
+}
+
+priv fn dv_set_bloom(mut v: DvVoice, rate: SampleRate, ms: f32, p_base: f32, m_base: f32, n_base: f32) {
+    if ms > 0.2 {
+        v.bloom_ph = 0.0
+        v.bloom_inc = dv_ramp_inc(rate, ms)
+    } else {
+        v.bloom_ph = 1.0
+        v.bloom_inc = 1.0
+    }
+    v.bloom_plate_base = p_base
+    v.bloom_mode_base = m_base
+    v.bloom_noise_base = n_base
+}
+
+@inline
+priv fn dv_mode_t60(t_base: f32, hi_ratio: f32, u: f32) -> f32 {
+    clamp_f32(t_base * dv_pow_f32(hi_ratio, clamp_f32(u, 0.0, 1.3)), 0.006, 8.0)
+}
+
+/// Configures coupled batter + resonant membrane + wooden shell (28 SIMD modes + dual fundamental).
+priv fn dv_cfg_shell(mut v: DvVoice, p: DrumPieceParams, tc: DvTrigContext, vm: DvVelMorph, piece: DrumPiece) {
+    let r = tc.rate
+    let f0 = clamp_f32(p.f0_hz * tc.pitch, 26.0, 600.0)
+    let tt = dv_set_two_stage(mut v, r, p.t60_prompt * tc.decay, p.t60_tail * tc.decay, p.tail_mix)
+    let det = p.mode_detune
+    let st = p.mode_stretch
+    let mg = p.mode_gain
+
+    // Dual fundamental: batter (0,1) + coupled resonant head (0,1) with per-sample tension glide.
+    v.osc_f0 = f0
+    v.osc_r2 = p.reso_ratio * (1.0 + det * 0.5)
+    v.osc_a1 = 0.78
+    v.osc_a2 = 0.24 * mg
+    v.osc_e1 = 1.0; v.osc_d1 = r.radius(tt.to_f64())
+    v.osc_e2 = 1.0; v.osc_d2 = r.radius((tt * 0.88).to_f64())
+    v.gl_amt = vm.glide
+    v.gl_env = if vm.glide > 0.001 { 1.0 } else { 0.0 }
+    v.gl_dec = dv_tau_dec(r, p.glide_ms)
+    v.gl_mode_scale = 0.45
+
+    // Quads 0..2: 12 batter Bessel modes; Quads 3..5: 12 coupled resonant-head doublet modes.
+    let sp = p.stereo_width * 0.16
+    for q in 0..3 {
+        let bh: [f32; 4] = [0.0; 4]; let bt: [f32; 4] = [0.0; 4]; let ba: [f32; 4] = [0.0; 4]
+        let rh: [f32; 4] = [0.0; 4]; let rt: [f32; 4] = [0.0; 4]; let ra: [f32; 4] = [0.0; 4]
+        for k in 0..4 {
+            let idx = q * 4 + k
+            let u = (idx + 1).to_f32() / 12.0
+            let ratio = dv_pow_f32(DV_BESSEL[idx], st)
+            let tilt_g = dv_pow_f32(ratio, vm.tilt - 0.35)
+            let jit = 1.0 + rng_bipolar(mut v.rng) * 0.004
+            bh[k] = f0 * ratio * jit
+            bt[k] = dv_mode_t60(tt * 0.82, p.t60_hi_ratio, u)
+            ba[k] = 0.24 * mg * tilt_g
+            let sgn: f32 = if (idx & 1) == 0 { 1.0 } else { -1.0 }
+            rh[k] = f0 * (if idx < 4 { p.reso_ratio * (0.65 + 0.35 * ratio) } else { ratio * (1.0 + sgn * (det + 0.006)) })
+            rt[k] = dv_mode_t60(tt * 0.96, p.t60_hi_ratio, u * 0.92)
+            ra[k] = 0.16 * mg * tilt_g
+        }
+        dv_set_bank(mut v, q, r, bh, bt, ba, sp)
+        dv_set_bank(mut v, q + 3, r, rh, rt, ra, sp * 1.2)
+    }
+    // Quad 6: 4 wooden shell / air-cavity modes (fills 100..900 Hz body organically).
+    let sh = p.shell_hz * tc.pitch
+    let st60 = clamp_f32(p.shell_t60 * tc.decay, 0.01, 4.0)
+    let sg = p.shell_gain
+    dv_set_bank(mut v, 6, r,
+        [sh * 0.78, sh, sh * 1.37, sh * 1.89],
+        [st60, st60 * 0.92, st60 * 0.68, st60 * 0.50],
+        [sg * 0.18, sg * 0.26, sg * 0.15, sg * 0.09], sp)
+    v.glide_banks = if vm.glide > 0.01 { 2u8 } else { 0u8 }
+
+    // Broadband low-Q shell/air-puff damping noise (prevents isolated-sine holes in 100..900 Hz).
+    if p.noise_gain > 0.001 {
+        let nh = dv_clamp_hz(r, p.noise_hz)
+        v.svf1.set(r, nh, clamp_f32(p.noise_q, 0.25, 4.0))
+        v.svf2.set(r, dv_clamp_hz(r, nh * 2.9), clamp_f32(p.noise_q * 0.8, 0.3, 3.0))
+        v.svf1_g = p.noise_gain * 0.42
+        v.svf2_g = p.noise_gain * 0.22 * (0.3 + 0.7 * tc.vel)
+        v.n_lp.set_lp(r, dv_clamp_hz(r, p.plate_damp_hz * (0.65 + 0.35 * tc.vel)))
+        let nt = clamp_f32(p.noise_t60 * tc.decay, 0.01, 2.5)
+        v.n_e1 = 1.0; v.n_d1 = r.radius(nt.to_f64()); v.n_g1 = 1.0 - p.noise_tail_mix * 0.7
+        v.n_e2 = 1.0; v.n_d2 = r.radius((tt * 0.75).to_f64()); v.n_g2 = p.noise_tail_mix * 0.45
+        v.n_direct = 1.0
+    }
+
+    let is_kick = piece is .Kick || piece is .KickSub
+    dv_set_contact(mut v, r, p, vm, if is_kick { 0.85 } else { 1.15 }, if is_kick { 0.28 } else { 0.16 })
+    dv_set_bloom(mut v, r, p.bloom_ms * 0.25, 1.0, 1.0, 0.25)
+    dv_set_drive(mut v, 1.0 + vm.nonlin * 2.2, 0.08 * vm.nonlin)
+    dv_set_contour(mut v, r, p, vm.lp_hz)
+    dv_set_pan(mut v, tc.pan, vm.gain, p.stereo_width, p.room_send)
+    v.symp_send = if is_kick { 0.55 } else { 0.85 }
+    let max_s = clamp_f64(std.num.max(tt, st60).to_f64() * 1.15 + 0.05, 0.15, 6.0)
+    v.max_age = r.frames(max_s).to_u32()
+}
+
+/// Returns `true` for circular-membrane drumheads where radial `zone` mode weighting applies.
+@inline
+priv fn dv_is_drumhead(piece: DrumPiece) -> bool {
+    match piece {
+        .Kick | .KickSub | .Snare | .SnareGhost | .Rimshot | .TomHigh | .TomMid | .TomLow
+        | .BrushTap | .ConcertBass | .RopeSnare | .FrameDrum | .Darbuka | .Conga | .Bongo => true
+        _ => false
+    }
+}
+
+/// Sets `v` up as the shell around a measured hit: contour, image, sends and choking.
+priv fn dv_cfg_measured(mut v: DvVoice, mut hit: HvVoice, bank: HvBank, table: HitTable, p: DrumPieceParams, tc: DvTrigContext, piece: DrumPiece) {
+    if table.is_empty() { v.active = false; hit.live = false; return }
+    let mem_zone: f32 = if dv_is_drumhead(piece) { tc.zone } else { -1.0 }
+    hv_strike(mut hit, bank, table, HvStrike {
+        vel: tc.vel, seed: tc.rng, tune: tc.pitch * p.mode_stretch, ring: tc.decay * p.t60_tail,
+        tail: tc.decay * p.noise_t60, body: p.mode_gain, air: p.noise_gain, snap: p.atk_gain,
+        tilt: p.mode_tilt + (tc.cut - 1.0) * 3.0, dyn_db: p.vel_dyn_db, level_db: -24.0 + lin_to_db(std.num.max(1.0e-4, p.out_gain).to_f64()),
+        zone: mem_zone,
+    })
+    // Smooth micro-attack eliminates 1-sample onset clicks; foot-closed hi-hat rises over ~8.5 ms.
+    let atk_ms: f32 = if piece is .HatPedal { 8.5 } else { 0.32 }
+    v.atk_inc = 1.0 / std.num.max(1.0, tc.rate.frames_ms(atk_ms).to_f32())
+    dv_set_contour(mut v, tc.rate, p, p.lp_hz)
+    dv_set_pan(mut v, tc.pan, 1.41421356, p.stereo_width, p.room_send)
+    v.symp_send = match piece {
+        .Kick | .KickSub | .ConcertBass => 0.45
+        .FrameDrum | .Conga | .Darbuka => 0.28
+        .Bongo => 0.18
+        .TomHigh => 0.72
+        .TomMid => 0.62
+        .TomLow => 0.52
+        .Snare | .SnareGhost | .Rimshot | .RopeSnare => 0.14
+        .CrossStick | .Cowbell => 0.08
+        _ => 0.0
+    }
+    let max_s: f64 = match piece {
+        .Gong | .TriangleOpen | .ConcertBass => 24.0
+        _ => 14.0
+    }
+    v.max_age = tc.rate.frames(max_s).to_u32()
+    if piece is .HatOpen || piece is .HatHalf { v.choke_group = 1u8 }
+    else if piece is .TriangleOpen { v.choke_group = 2u8 }
+}
+
+/// Triggers `v` (and optionally its companion `plate` or measured `hit`) with zero heap allocations.
+@budget(max_heap_allocs: 0)
+priv fn dv_trigger(
+    mut v: DvVoice, mut plate: DplPlate, mut hit: HvVoice, bank: HvBank, table: HitTable,
+    piece: DrumPiece, p: DrumPieceParams, tc: DvTrigContext,
+) {
+    let gs = std.num.max(4u64, tc.rate.frames_ms(0.25)).to_u32()
+    v = DvVoice {
+        active: true, mode: p.mode, rng: tc.rng, dt: tc.rate.dt_f32(),
+        sr_inv_tau: std.f64.TAU / tc.rate.hz(), glide_step: gs,
+        peak_decay: tc.rate.radius(0.055), cap_fade: tc.rate.dt_f32() / 0.012,
+        choke_dec: tc.rate.radius(0.022), choke_fb: 0.72, env_peak: tc.vel,
+    }
+    v.n_lp.set_lp(tc.rate, dv_clamp_hz(tc.rate, 18500.0))
+    v.ap_r.set(0.46)
+    let vm = dv_vel_morph(p, tc)
+    match p.mode {
+        .Shell => dv_cfg_shell(mut v, p, tc, vm, piece)
+        .Snare => dcy_cfg_snare(mut v, mut plate, p, tc, vm, piece)
+        .Cymbal => dcy_cfg_cymbal(mut v, mut plate, p, tc, vm, piece)
+        .Perc => dcy_cfg_perc(mut v, mut plate, p, tc, vm, piece)
+        .Analog => dcy_cfg_analog(mut v, p, tc, vm, piece)
+        .Measured => dv_cfg_measured(mut v, mut hit, bank, table, p, tc, piece)
+    }
+}
+
+@inline
+priv fn dv_svf_pick(mut s: RateSvf, mode: u8, x: f32) -> f32 {
+    let (lp, bp, hp) = s.step(x)
+    if mode == DV_SVF_BP { bp } else if mode == DV_SVF_HP { hp } else { lp }
+}
+
+@inline
+priv fn dv_update_glide_banks(mut v: DvVoice, mult: f32) {
+    let gb = v.glide_banks.to_u64()
+    let k_tau = v.sr_inv_tau
+    for b in 0..gb {
+        let rc: [f32; 4] = [0.0; 4]; let rs: [f32; 4] = [0.0; 4]
+        for j in 0..4 {
+            let f = v.g_hz[b * 4 + j]
+            if f > 1.0 {
+                let w = (f * mult).to_f64() * k_tau
+                let wc = if w > 2.9 { 2.9 } else { w }
+                let (sn, cs) = std.f64.sin_cos(wc)
+                let rad = v.g_rad[b * 4 + j].to_f64()
+                rc[j] = (rad * cs).to_f32()
+                rs[j] = (rad * sn).to_f32()
+            }
+        }
+        v.rc[b] = std.simd.f32x4.from_array(rc)
+        v.rs[b] = std.simd.f32x4.from_array(rs)
+    }
+}
+
+/// Output stage shared by all voices: choke, image, sends and retirement. Returns `false` when done.
+@inline
+priv fn dv_emit(
+    mut v: DvVoice, i: u64, yl: f32, yr: f32,
+    mut out: StereoBlock, mut room_blk: StereoBlock, mut symp_buf: [f32; 64],
+) -> bool {
+    // Smooth micro-attack (click-free) and hi-hat choke.
+    let ae: f32 = if v.atk_ph < 1.0 {
+        let u = v.atk_ph
+        v.atk_ph = if u + v.atk_inc > 1.0 { 1.0 } else { u + v.atk_inc }
+        u * (2.0 - u)
+    } else { 1.0 }
+    if v.choking {
+        v.choke_env = v.choke_env * v.choke_dec
+        if v.choke_env < 1.0e-4 { v.active = false; return false }
+    }
+    let left = (v.max_age - v.age).to_f32() * v.cap_fade
+    let sc = ae * v.choke_env * std.num.min(1.0, left)
+    let mid = 0.5 * (yl + yr) * sc
+    let side = 0.5 * (yl - yr) * (sc * v.width)
+    let ol = (mid + side) * v.gain_l
+    let or_v = (mid - side) * v.gain_r
+    out.l[i] = out.l[i] + ol
+    out.r[i] = out.r[i] + or_v
+    if v.room_send > 0.001 {
+        room_blk.l[i] = room_blk.l[i] + ol * v.room_send
+        room_blk.r[i] = room_blk.r[i] + or_v * v.room_send
+    }
+    if v.symp_send > 0.001 {
+        symp_buf[i] = symp_buf[i] + (ol + or_v) * (0.5 * v.symp_send)
+    }
+    let am = if ol.abs() > or_v.abs() { ol.abs() } else { or_v.abs() }
+    v.env_peak = std.num.max(am, v.env_peak * v.peak_decay)
+    v.age = v.age + 1u32
+    if v.env_peak < 1.5e-5 && v.age.to_f32() * v.dt > 0.14 && v.bloom_ph >= 1.0 && v.burst_idx >= v.burst_cnt {
+        v.active = false
+        return false
+    }
+    true
+}
+
+/// Sums a measured hit into the mix.
+@budget(max_heap_allocs: 0)
+priv fn dv_measured_add(
+    mut v: DvVoice, mut hit: HvVoice, bank: HvBank, lo: u64, hi: u64,
+    mut out: StereoBlock, mut room_blk: StereoBlock, mut symp_buf: [f32; 64],
+) {
+    for i in lo..hi {
+        if v.age >= v.max_age { v.active = false; break }
+        let (yl, yr) = hv_step(mut hit, bank)
+        yl = v.hp_l.step(yl); yr = v.hp_r.step(yr)
+        if v.use_eq1 { yl = v.eq1_l.step(yl); yr = v.eq1_r.step(yr) }
+        if v.use_eq2 { yl = v.eq2_l.step(yl); yr = v.eq2_r.step(yr) }
+        yl = v.lp_l.step(yl); yr = v.lp_r.step(yr)
+        if !dv_emit(mut v, i, yl, yr, mut out, mut room_blk, mut symp_buf) { break }
+    }
+}
+
+/// Sums one active voice into `out`, `room_blk`, and `symp_buf` over `[lo, hi)` (zero-alloc).
+@budget(max_heap_allocs: 0)
+priv fn dv_render_add(
+    mut v: DvVoice, mut plate: DplPlate, mut hit: HvVoice, bank: HvBank, lo: u64, hi: u64,
+    mut out: StereoBlock, mut room_blk: StereoBlock, mut symp_buf: [f32; 64],
+) {
+    if !v.active || lo >= hi { return }
+    if v.mode is .Measured { dv_measured_add(mut v, mut hit, bank, lo, hi, mut out, mut room_blk, mut symp_buf); return }
+    let bias = std.simd.f32x4.splat(DENORM_BIAS)
+    let six = std.simd.f32x4.splat(6.0)
+    let nb = v.n_banks.to_u64()
+    let has_osc = v.osc_a1 > 0.0 || v.osc_a2 > 0.0
+    let has_sq = v.sq_mix > 0.0 || v.sq_direct > 0.0
+    let has_noise = v.svf1_g > 0.0 || v.svf2_g > 0.0 || v.svf3_g > 0.0
+    let has_clk = v.clk_gain > 0.0 || v.hz_gain > 0.0
+    let has_drv = v.drive > 1.02
+    let use_pl = v.use_plate
+
+    for i in lo..hi {
+        if v.age >= v.max_age { v.active = false; break }
+        if v.glide_banks > 0u8 && v.gl_env > 0.002 && (v.age % v.glide_step) == 0u32 {
+            dv_update_glide_banks(mut v, 1.0 + v.gl_amt * v.gl_mode_scale * v.gl_env)
+        }
+        let two = v.tail_mix + (1.0 - v.tail_mix) * v.p_env
+        v.p_env = v.p_env * v.p_dec + DENORM_BIAS
+
+        let bl: f32 = if v.bloom_ph < 1.0 {
+            let u = v.bloom_ph
+            v.bloom_ph = if u + v.bloom_inc > 1.0 { 1.0 } else { u + v.bloom_inc }
+            u * u * (3.0 - 2.0 * u)
+        } else { 1.0 }
+
+        // Dual pitch-swept fundamental + coupled resonant-head oscillator.
+        let body: f32 = 0.0; let y_reso: f32 = 0.0
+        if has_osc {
+            let inc = v.osc_f0 * (1.0 + v.gl_amt * v.gl_env) * v.dt
+            v.osc_ph1 = wrap01(v.osc_ph1 + inc)
+            v.osc_ph2 = wrap01(v.osc_ph2 + inc * v.osc_r2)
+            let o1 = fast_sin01(v.osc_ph1) * (v.osc_a1 * v.osc_e1)
+            let o2 = fast_sin01(v.osc_ph2) * (v.osc_a2 * v.osc_e2)
+            body = (o1 + o2) * two
+            y_reso = o2 + o1 * 0.45
+            v.osc_e1 = v.osc_e1 * v.osc_d1 + DENORM_BIAS
+            v.osc_e2 = v.osc_e2 * v.osc_d2 + DENORM_BIAS
+        }
+        if v.gl_env > 0.0 { v.gl_env = v.gl_env * v.gl_dec + DENORM_BIAS }
+
+        // 48-mode SIMD coupled-form resonator bank (vector accumulate, 1 reduce_add/ch).
+        let acc_l = std.simd.f32x4.splat(0.0); let acc_r = std.simd.f32x4.splat(0.0)
+        for b in 0..nb {
+            let re = v.re[b]; let im = v.im[b]; let c = v.rc[b]; let s = v.rs[b]
+            let n_re = std.simd.f32x4.fma(re, c, bias - im * s)
+            let n_im = std.simd.f32x4.fma(re, s, im * c)
+            v.re[b] = n_re; v.im[b] = n_im
+            acc_l = std.simd.f32x4.fma(n_im, v.mgl[b], acc_l)
+            acc_r = std.simd.f32x4.fma(n_im, v.mgr[b], acc_r)
+        }
+        let ml = if nb > 0 { std.simd.f32x4.reduce_add(acc_l) } else { 0.0 }
+        let mr = if nb > 0 { std.simd.f32x4.reduce_add(acc_r) } else { 0.0 }
+        let m_env = two * (v.bloom_mode_base + (1.0 - v.bloom_mode_base) * bl)
+        ml = ml * m_env; mr = mr * m_env
+
+        // Multi-burst scheduler (clap, hat-pair clatter).
+        if v.burst_idx < v.burst_cnt {
+            let bi = v.burst_idx.to_u64()
+            if v.age == v.burst_t[bi] {
+                let bg = v.burst_g[bi]
+                v.n_e1 = bg
+                if v.burst_clk > 0.0 { v.clk_env = bg * v.burst_clk }
+                if v.burst_idx == v.burst_tail_at { v.n_e2 = 1.0 }
+                v.burst_idx = v.burst_idx + 1u8
+            }
+        }
+
+        // Optional 6-square-wave TR-808/909 metallic bank.
+        let sq: f32 = 0.0
+        if has_sq {
+            v.sq_ph0 = wrap01_x4(v.sq_ph0 + v.sq_inc0)
+            v.sq_ph1 = wrap01_x4(v.sq_ph1 + v.sq_inc1)
+            let s0 = tanh7_x4(fast_sin01_x4(v.sq_ph0) * six)
+            let s1 = tanh7_x4(fast_sin01_x4(v.sq_ph1) * six)
+            sq = std.simd.f32x4.reduce_add(s0 * v.sq_w0) + std.simd.f32x4.reduce_add(s1 * v.sq_w1)
+        }
+
+        // 3-band colored noise / bouncing snare wires / Poisson shaker beads.
+        let ns: f32 = 0.0
+        if has_noise {
+            let src = if v.is_shaker {
+                if rng_u01(mut v.rng) < v.bead_prob {
+                    v.bead_env = 0.45 + 0.95 * rng_u01(mut v.rng)
+                }
+                let b_sig = rng_bipolar(mut v.rng) * (0.18 + v.bead_env)
+                v.bead_env = v.bead_env * v.bead_dec + DENORM_BIAS
+                b_sig
+            } else {
+                let wn = rng_bipolar(mut v.rng)
+                if v.sq_mix > 0.0 { wn * (1.0 - v.sq_mix) + sq * v.sq_mix } else { wn }
+            }
+            let f1 = if v.svf1_g > 0.0 { dv_svf_pick(mut v.svf1, v.svf1_mode, src) * v.svf1_g } else { 0.0 }
+            let f2 = if v.svf2_g > 0.0 { dv_svf_pick(mut v.svf2, v.svf2_mode, src) * v.svf2_g } else { 0.0 }
+            let f3 = if v.svf3_g > 0.0 { dv_svf_pick(mut v.svf3, v.svf3_mode, src) * v.svf3_g } else { 0.0 }
+            let n_bl = v.bloom_noise_base + (1.0 - v.bloom_noise_base) * bl
+            let env = (v.n_e1 * v.n_g1 + v.n_e2 * v.n_g2) * n_bl
+            if v.n_mem_mod > 0.0 {
+                let lift = clamp_f32((y_reso + ml * 0.5).abs() * 2.4, 0.0, 1.8)
+                env = env * ((1.0 - v.n_mem_mod) + v.n_mem_mod * (0.4 + 0.85 * lift))
+            }
+            if v.grain_depth > 0.0 {
+                v.grain_ph = v.grain_ph + v.grain_inc
+                if v.grain_ph >= 1.0 {
+                    v.grain_ph = v.grain_ph - 1.0
+                    let u = rng_u01(mut v.rng)
+                    v.grain_val = (1.0 - v.grain_depth) + v.grain_depth * (0.3 + u * 1.4)
+                }
+                env = env * v.grain_val
+            }
+            ns = v.n_lp.step_lp(f1 + f2 + f3) * env
+            v.n_e1 = v.n_e1 * v.n_d1 + DENORM_BIAS
+            v.n_e2 = v.n_e2 * v.n_d2 + DENORM_BIAS
+        }
+
+        // Hertzian contact pulse + filtered beater/stick-tip burst.
+        let clk: f32 = 0.0
+        if has_clk {
+            if v.clk_env > 1.0e-4 {
+                let bp = v.clk_svf.step_bp(rng_bipolar(mut v.rng))
+                clk = v.clk_lp.step_lp(bp) * v.clk_gain * v.clk_env
+                v.clk_env = v.clk_env * v.clk_dec + DENORM_BIAS
+            }
+            if v.age < v.hz_len {
+                let u = v.age.to_f32() * v.hz_inv
+                let pulse = 0.5 - 0.5 * fast_sin01(wrap01(u + 0.25))
+                clk = clk + pulse * v.hz_gain
+            }
+        }
+
+        // Optional 8-line nonlinear dispersive bronze-plate / metallic FDN.
+        let pl_l: f32 = 0.0; let pl_r: f32 = 0.0
+        if use_pl {
+            let nl = v.plate_nl
+            let m_ex_l = (ml + nl * ml * ml.abs() * 2.2) * v.plate_mode_send
+            let m_ex_r = (mr + nl * mr * mr.abs() * 2.2) * v.plate_mode_send
+            let n_ex = ns * v.n_to_plate
+            let c_ex = clk * v.plate_clk_send
+            let cfb = if v.choking { v.choke_fb } else { 1.0 }
+            let (rl, rr) = dpl_plate_step(mut plate, m_ex_l + n_ex + c_ex, m_ex_r + n_ex * 0.92 + c_ex, cfb)
+            let p_bl = v.bloom_plate_base + (1.0 - v.bloom_plate_base) * bl
+            let pg = v.plate_gain * p_bl * (if v.plate_two_stage { two } else { 1.0 })
+            pl_l = rl * pg; pl_r = rr * pg
+        }
+
+        let ns_d = ns * v.n_direct
+        let ns_r = if v.width > 0.01 { ns_d * (1.0 - v.width * 0.45) + v.ap_r.step(ns_d) * (v.width * 0.45) } else { ns_d }
+        let sq_d = if v.sq_direct > 0.0 { sq * v.sq_direct * v.osc_e1 * two } else { 0.0 }
+        let yl = body + ml + ns_d + clk + pl_l + sq_d
+        let yr = body + mr + ns_r + clk + pl_r + sq_d
+
+        // 4-stage stereo mic/body contour EQ.
+        yl = v.hp_l.step(yl); yr = v.hp_r.step(yr)
+        if v.use_eq1 { yl = v.eq1_l.step(yl); yr = v.eq1_r.step(yr) }
+        if v.use_eq2 { yl = v.eq2_l.step(yl); yr = v.eq2_r.step(yr) }
+        yl = v.lp_l.step(yl); yr = v.lp_r.step(yr)
+
+        if has_drv {
+            let al = yl + v.asym * yl * yl
+            let ar = yr + v.asym * yr * yr
+            yl = tanh7(clamp_f32(al * v.drive, -6.0, 6.0)) * v.drive_inv
+            yr = tanh7(clamp_f32(ar * v.drive, -6.0, 6.0)) * v.drive_inv
+        }
+
+        if v.wash_decay > 0.0 {
+            let low_l = v.wash_l.step_lp(yl)
+            let low_r = v.wash_r.step_lp(yr)
+            let air = v.wash_floor + (1.0 - v.wash_floor) * v.wash_air
+            yl = low_l + (yl - low_l) * air
+            yr = low_r + (yr - low_r) * air
+            v.wash_air = v.wash_air * v.wash_decay + DENORM_BIAS
+        }
+
+        if !dv_emit(mut v, i, yl, yr, mut out, mut room_blk, mut symp_buf) { break }
+    }
+}

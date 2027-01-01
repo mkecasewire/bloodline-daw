@@ -1,0 +1,692 @@
+/// Pure-Blood multi-band `mouth_declick`: 6 zero-phase bands (1..20 kHz, Nyquist-capped),
+/// 3 window scales (0.35 / 1.0 / 2.0 ms) across 2 iterative passes, tight flanking floors,
+/// F0-periodicity and glottal-fry protection, stop-burst protection, per-second repair cap,
+/// and band-selective AR gap interpolation with bit-identical samples outside repaired spans
+/// (`namespace sounds`, `caps: []`).
+namespace bloodsound
+
+priv const VD_MIN_PEAK_DB: f32 = -68.0
+priv const VD_STEP_S: f64 = 0.00025
+priv const VD_MAX_BANDS: u64 = 6
+priv const VD_BAND_LO: [f32; 6] = [1000.0, 2000.0, 3800.0, 6500.0, 10500.0, 15000.0]
+priv const VD_BAND_HI: [f32; 6] = [2000.0, 3800.0, 6500.0, 10500.0, 15000.0, 20000.0]
+
+/// Mouth de-clicker settings. Off (bit-identical) at `sensitivity <= 0.0`.
+@derive(Copy, Eq, Show)
+pub struct DeclickSpec {
+    pub sensitivity: f32 = 5.0
+    pub min_ms: f32 = 0.2
+    pub max_ms: f32 = 4.0
+    pub max_repair_pct: f32 = 12.0
+}
+
+/// One repaired click span in sample frames, lowest repaired cutoff in Hz, and peak excess in dB.
+@derive(Copy, Eq, Show)
+pub struct ClickFix {
+    pub at_frame: u64
+    pub frames: u32
+    pub from_hz: f32
+    pub excess_db: f32
+}
+
+/// Output of `mouth_declick`: repaired mono audio and the list of applied `ClickFix` spans.
+pub struct DeclickResult {
+    pub audio: Vec<f32>
+    pub fixes: Vec<ClickFix>
+}
+
+@derive(Copy)
+priv struct VdCand {
+    s0: u64
+    s1: u64
+    band: u64
+    excess_db: f32
+}
+
+/// Coarse 1 ms (every 4th step) running median for fast candidate pre-screening.
+priv fn vd_coarse_med(env: [f32], n_steps: u64, width: u64) -> Vec<f32> {
+    let nc = (n_steps + 3) / 4
+    let sub: Vec<f32> = Vec.filled(nc, -120.0)
+    for i in 0..nc { sub[i] = env[i * 4] }
+    median_filter_1d(sub.view_of(), width)
+}
+
+/// Checks whether a band-firing bitmask qualifies as a click candidate.
+@inline
+@budget(max_heap_allocs: 0)
+priv fn vd_mask_ok(mask: u8, strong_hf: u8, nb: u64) -> bool {
+    if nb == 1 { return mask != 0u8 }
+    if strong_hf != 0u8 { return true }
+    if (mask & (mask >> 1u8)) != 0u8 { return true }
+    if (mask & (mask >> 2u8)) != 0u8 { return true }
+    false
+}
+
+/// Runs one detection scale (`win_ms`) across the active bands and appends candidates.
+priv fn vd_detect_scale(
+    b_prefs: [Vec<f64>],
+    fine_envs: [Vec<f32>],
+    low_env: [f32],
+    pitch: VkPitch,
+    n: u64,
+    sr_hz: f64,
+    step: u64,
+    n_steps: u64,
+    win_ms: f64,
+    g_lo_ms: f64,
+    g_hi_ms: f64,
+    th_db: f32,
+    spec: DeclickSpec,
+    mut out: Vec<VdCand>,
+) {
+    let nb = b_prefs.len()
+    if nb == 0 || n_steps < 16 { return }
+    let win = std.num.max(2u64, std.f64.round(win_ms * 0.001 * sr_hz).to_u64())
+    let step_ms_f = 1000.0 * step.to_f64() / sr_hz
+    let step_ms = step_ms_f.to_f32()
+    let g_lo = std.num.max(3u64, std.f64.round(g_lo_ms / step_ms_f).to_u64())
+    let g_hi = std.num.max(g_lo + 4, std.f64.round(g_hi_ms / step_ms_f).to_u64())
+    let c_off = std.num.max(2u64, (g_lo + g_hi) / 8)
+    let c_w = std.num.max(5u64, ((g_hi - g_lo) / 4) | 1u64)
+
+    let envs: Vec<Vec<f32>> = Vec.with_capacity(nb)
+    let cmeds: Vec<Vec<f32>> = Vec.with_capacity(nb)
+    for b in 0..nb {
+        let e = vk_env_db(b_prefs[b].view_of(), n, step, win, n_steps)
+        let cm = vd_coarse_med(e.view_of(), n_steps, c_w)
+        envs.push(e); cmeds.push(cm)
+    }
+    let pre_th = th_db - 2.5
+    let single_hf_add: f32 = 5.0
+    let p80_margin: f32 = if win_ms < 0.6 { 5.0 } else { 4.0 }
+    let nc = cmeds[0].len()
+    let ms1 = std.num.max(1u64, std.f64.round(0.001 * sr_hz).to_u64())
+    let scratch: Vec<f32> = Vec.with_capacity(256)
+
+    // Fast pre-screen using 1 ms coarse medians (min of sides so nearby /s/ does not mask).
+    let fired: Vec<u8> = Vec.filled(n_steps, 0u8)
+    for t in 0..n_steps {
+        let tc = t / 4
+        let cl = if tc > c_off { tc - c_off } else { 0 }
+        let cr = if tc + c_off < nc { tc + c_off } else { nc - 1 }
+        let mask: u8 = 0u8; let shf: u8 = 0u8
+        for b in 0..nb {
+            let ev = envs[b][t]
+            if ev < VD_MIN_PEAK_DB { continue }
+            let ml = cmeds[b][cl]; let mr = cmeds[b][cr]
+            let side = if ml < mr { ml } else { mr }
+            let ex = ev - side
+            if ex >= pre_th {
+                let bit = 1u8 << b.to_u8()
+                mask = mask | bit
+                if b >= 2 && ex >= pre_th + single_hf_add { shf = shf | bit }
+            }
+        }
+        if vd_mask_ok(mask, shf, nb) { fired[t] = mask }
+    }
+
+    // Group contiguous (gap <= 1 step = 0.25 ms) runs into candidate peaks.
+    let t: u64 = 0
+    while t < n_steps {
+        if fired[t] == 0u8 { t += 1; continue }
+        let r0 = t; let r1 = t + 1; let gap: u64 = 0
+        while r1 < n_steps {
+            if fired[r1] != 0u8 { gap = 0; r1 += 1 }
+            else if gap < 1 { gap += 1; r1 += 1 }
+            else { break }
+        }
+        r1 -= gap; t = r1
+
+        // Evaluate exact flanking excess + F0 periodicity per band.
+        let best_t = r0; let best_ex: f32 = -120.0
+        let best_low_b: u64 = 0; let best_pk_b: u64 = 0; let best_side: f32 = -120.0
+        for u in r0..r1 {
+            if fired[u] == 0u8 { continue }
+            let cs = u * step
+            let vi = if cs / pitch.hop < pitch.voicing.len() { cs / pitch.hop } else { pitch.voicing.len() - 1 }
+            let low_here = vk_slice_max(low_env, if u > 4 { u - 4 } else { 0 }, u + 5)
+            let is_voiced = pitch.voicing[vi] >= 0.52 && low_here > -45.0
+            let t0 = pitch.period_steps[vi]
+            let mask: u8 = 0u8; let shf: u8 = 0u8
+            let ex_arr: [f32; 6] = [-120.0, -120.0, -120.0, -120.0, -120.0, -120.0]
+            let sd_arr: [f32; 6] = [-120.0, -120.0, -120.0, -120.0, -120.0, -120.0]
+            for b in 0..nb {
+                let ev = envs[b][u]
+                if ev < VD_MIN_PEAK_DB { continue }
+                let (side, p80) = vk_flank_floor(envs[b].view_of(), u, g_lo, g_hi, mut scratch)
+                let ex = ev - side
+                let b_th = if b == 0 && is_voiced { th_db + 3.0 } else { th_db }
+                if ex < b_th || ev - p80 < p80_margin { continue }
+                if is_voiced {
+                    let per_m: f32 = if b == 0 { 8.5 } else if b == 1 { 7.0 } else { 6.0 }
+                    if vk_is_periodic_band(envs[b].view_of(), u, t0, per_m) { continue }
+                }
+                let bit = 1u8 << b.to_u8()
+                mask = mask | bit
+                ex_arr[b] = ex; sd_arr[b] = side
+                if b >= 2 && ex >= th_db + single_hf_add && ev - p80 >= p80_margin + 3.0 {
+                    shf = shf | bit
+                }
+            }
+            if !vd_mask_ok(mask, shf, nb) { continue }
+            // Low-mid-only (1..3.8 kHz, no >=3.8 kHz band) must be very sharp to spare voiced/stop onsets.
+            if (mask >> 2u8) == 0u8 && nb >= 3 {
+                let need = if is_voiced { th_db + 8.0 } else { th_db + 6.0 }
+                if ex_arr[0] < need || ex_arr[1] < need { continue }
+            }
+            let low_b: u64 = nb; let pk_b: u64 = 0; let pk_ex: f32 = -120.0
+            for b in 0..nb {
+                if (mask & (1u8 << b.to_u8())) != 0u8 {
+                    if b < low_b { low_b = b }
+                    if ex_arr[b] > pk_ex { pk_ex = ex_arr[b]; pk_b = b }
+                }
+            }
+            if low_b < nb && pk_ex > best_ex {
+                best_ex = pk_ex; best_t = u; best_low_b = low_b
+                best_pk_b = pk_b; best_side = sd_arr[pk_b]
+            }
+        }
+        if best_ex < th_db { continue }
+
+        // Gate 2: width at -10 dB on the 0.25 ms fine envelope of the strongest band.
+        let fe = fine_envs[best_pk_b].view_of()
+        let pk_t = best_t
+        let s_lo = if best_t > 3 { best_t - 3 } else { 0 }
+        let s_hi = if best_t + 3 < n_steps { best_t + 3 } else { n_steps - 1 }
+        for u in s_lo..=s_hi { if fe[u] > fe[pk_t] { pk_t = u } }
+        let lvl_cut = fe[pk_t] - 10.0
+        let wl = pk_t; let wr = pk_t
+        let max_scan: u64 = 32
+        let dl: u64 = 0; let cl = pk_t
+        while cl > 0 && pk_t - cl < max_scan && dl < 2 {
+            cl -= 1
+            if fe[cl] >= lvl_cut { wl = cl; dl = 0 } else { dl += 1 }
+        }
+        let dr: u64 = 0; let cr = pk_t
+        while cr + 1 < n_steps && cr - pk_t < max_scan && dr < 2 {
+            cr += 1
+            if fe[cr] >= lvl_cut { wr = cr; dr = 0 } else { dr += 1 }
+        }
+        let width_ms = (wr - wl + 1).to_f32() * step_ms
+        if width_ms < spec.min_ms || width_ms > spec.max_ms { continue }
+
+        // Reject sustained noisy bursts (e.g. 8..18 ms /t,k/ releases) via 1 ms RMS width at -10 dB.
+        let bp_pf = b_prefs[best_pk_b].view_of()
+        let c_pk = pk_t * step
+        let half_ms = std.num.max(1u64, ms1 / 2)
+        let pk_1ms = vk_range_db(bp_pf, if c_pk > half_ms { c_pk - half_ms } else { 0 },
+            if c_pk + half_ms < n { c_pk + half_ms } else { n })
+        let cut_1ms = pk_1ms - 10.0
+        let bl_s = c_pk; let br_s = c_pk; let max_b = ms1 * 8
+        while bl_s > ms1 && c_pk - bl_s < max_b {
+            let nx = bl_s - half_ms
+            if vk_range_db(bp_pf, nx - half_ms, nx + half_ms) >= cut_1ms { bl_s = nx } else { break }
+        }
+        while br_s + ms1 < n && br_s - c_pk < max_b {
+            let nx = br_s + half_ms
+            if vk_range_db(bp_pf, nx - half_ms, nx + half_ms) >= cut_1ms { br_s = nx } else { break }
+        }
+        let w1_ms = (1000.0 * (br_s - bl_s).to_f64() / sr_hz).to_f32()
+        if w1_ms > spec.max_ms + 0.5 { continue }
+
+        // Gate 3: glottal-fry check (20..65 Hz periodic low+HF pulse train).
+        if vk_is_glottal_fry(low_env, envs[best_pk_b].view_of(), best_t, step_ms, mut scratch) {
+            continue
+        }
+
+        // Gate 4: stop-burst check. Requires BOTH +3..+8 ms and +8..+14 ms in the same band to stay
+        // > -62 dBFS and >= 10 dB above -14..-4 ms, and the initial +3..+8 ms tail (ba1) to stay
+        // within 18 dB of the 1 ms peak. Leaving +8..+14 ms free to decay spares short-VOT and
+        // unaspirated stops (e.g. /t/ in "start") while still catching isolated clicks and click pairs.
+        let e_lo = wl * step; let e_hi = std.num.min(n, (wr + 1) * step)
+        let sb0 = if e_lo > ms1 * 14 { e_lo - ms1 * 14 } else { 0 }
+        let sb1 = if e_lo > ms1 * 4 { e_lo - ms1 * 4 } else { 0 }
+        let sa0 = std.num.min(n, e_hi + ms1 * 3)
+        let sa1 = std.num.min(n, e_hi + ms1 * 8)
+        let sa2 = std.num.min(n, e_hi + ms1 * 14)
+        let bb_db = vk_range_db(bp_pf, sb0, sb1)
+        let ba1 = vk_range_db(bp_pf, sa0, sa1)
+        let ba2 = vk_range_db(bp_pf, sa1, sa2)
+        let ba_min = if ba1 < ba2 { ba1 } else { ba2 }
+        if ba_min > -62.0 && ba_min - bb_db >= 10.0 && pk_1ms - ba1 < 18.0 { continue }
+
+        // Expand repair span cleanly down to the click's shoulder (-22 dB or side + 3.5 dB).
+        let sh_cut = if fe[pk_t] - 22.0 > best_side + 3.5 { fe[pk_t] - 22.0 } else { best_side + 3.5 }
+        let max_ext = std.num.max(2u64, std.f64.round(2.25 / step_ms_f).to_u64())
+        let rl = wl; let rr = wr
+        while rl > 0 && wl - rl < max_ext && fe[rl - 1] >= sh_cut { rl -= 1 }
+        while rr + 1 < n_steps && rr - wr < max_ext && fe[rr + 1] >= sh_cut { rr += 1 }
+        let pad = step
+        let s0 = if rl * step > pad { rl * step - pad } else { 0 }
+        let s1_raw = (rr + 1) * step + pad
+        let s1 = if s1_raw < n { s1_raw } else { n }
+        if s1 > s0 {
+            out.push(VdCand { s0, s1, band: best_low_b, excess_db: best_ex })
+        }
+    }
+}
+
+/// Sorts and merges overlapping candidates, keeping the lowest firing band and highest excess.
+priv fn vd_merge_cands(mut raw: Vec<VdCand>) -> Vec<VdCand> {
+    let n = raw.len()
+    if n <= 1 { return raw.clone() }
+    for i in 1..n {
+        let key = raw[i]; let j = i
+        while j > 0 && raw[j - 1].s0 > key.s0 { raw[j] = raw[j - 1]; j -= 1 }
+        raw[j] = key
+    }
+    let out: Vec<VdCand> = [raw[0]]
+    for i in 1..n {
+        let cur = raw[i]; let li = out.len() - 1; let prev = out[li]
+        if cur.s0 <= prev.s1 {
+            out[li] = VdCand {
+                s0: prev.s0,
+                s1: if cur.s1 > prev.s1 { cur.s1 } else { prev.s1 },
+                band: if cur.band < prev.band { cur.band } else { prev.band },
+                excess_db: if cur.excess_db > prev.excess_db { cur.excess_db } else { prev.excess_db },
+            }
+        } else { out.push(cur) }
+    }
+    out
+}
+
+/// Enforces `max_repair_pct` per 1-second bucket across passes (charging each candidate's exact
+/// sample intersection with every `[b*sr_u, (b+1)*sr_u)` bucket), keeping highest-excess clicks first.
+priv fn vd_apply_rate_cap(cands: Vec<VdCand>, sr_hz: f64, spec: DeclickSpec,
+    mut used: Vec<u64>) -> Vec<VdCand> {
+    if cands.len() == 0 { return [] }
+    let sr_u = std.num.max(1u64, sr_hz.to_u64())
+    let cap_frames = std.f64.floor(clamp_f64(spec.max_repair_pct.to_f64(), 0.0, 100.0) * 0.01 * sr_hz).to_u64()
+    if cap_frames == 0 { return [] }
+    let ord = cands.clone()
+    for i in 1..ord.len() {
+        let key = ord[i]; let j = i
+        while j > 0 && ord[j - 1].excess_db < key.excess_db { ord[j] = ord[j - 1]; j -= 1 }
+        ord[j] = key
+    }
+    let kept: Vec<VdCand> = Vec.with_capacity(ord.len())
+    for i in 0..ord.len() {
+        let c = ord[i]
+        if c.s1 <= c.s0 { continue }
+        let b0 = c.s0 / sr_u
+        let b1 = (c.s1 - 1) / sr_u
+        if b1 >= used.len() {
+            let need = b1 + 1 - used.len()
+            used.reserve(need)
+            for _ in 0..need { used.push(0) }
+        }
+        let fits = for b in b0..=b1 {
+            let lo = std.num.max(c.s0, b * sr_u)
+            let hi = std.num.min(c.s1, (b + 1) * sr_u)
+            if used[b] + (hi - lo) > cap_frames { break false }
+        } else { true }
+        if fits {
+            for b in b0..=b1 {
+                let lo = std.num.max(c.s0, b * sr_u)
+                let hi = std.num.min(c.s1, (b + 1) * sr_u)
+                used[b] += hi - lo
+            }
+            kept.push(c)
+        }
+    }
+    for i in 1..kept.len() {
+        let key = kept[i]; let j = i
+        while j > 0 && kept[j - 1].s0 > key.s0 { kept[j] = kept[j - 1]; j -= 1 }
+        kept[j] = key
+    }
+    kept
+}
+
+/// Runs one full detect-and-repair iteration over `cur`.
+priv fn vd_run_iter(
+    mut cur: Vec<f32>, sr: SampleRate, spec: DeclickSpec,
+    band_lo: [f32], band_hi: [f32], low_env: [f32], pitch: VkPitch,
+    step: u64, n_steps: u64, th_db: f32,
+    mut used: Vec<u64>, mut fixes: Vec<ClickFix>,
+) -> u64 {
+    let n = cur.len(); let nb = band_lo.len(); let sr_hz = sr.hz()
+    let b_prefs: Vec<Vec<f64>> = Vec.with_capacity(nb)
+    let fine_envs: Vec<Vec<f32>> = Vec.with_capacity(nb)
+    for b in 0..nb {
+        let bp = filtfilt_bp(cur.view_of(), sr, band_lo[b], band_hi[b], 2u32)
+        let pf = vk_sq_prefix(bp.view_of())
+        let fe = vk_env_db(pf.view_of(), n, step, step, n_steps)
+        b_prefs.push(pf); fine_envs.push(fe)
+    }
+    let cands: Vec<VdCand> = []
+    vd_detect_scale(b_prefs.view_of(), fine_envs.view_of(), low_env, pitch,
+        n, sr_hz, step, n_steps, 0.35, 1.5, 6.5, th_db, spec, mut cands)
+    vd_detect_scale(b_prefs.view_of(), fine_envs.view_of(), low_env, pitch,
+        n, sr_hz, step, n_steps, 1.0, 2.0, 8.0, th_db, spec, mut cands)
+    vd_detect_scale(b_prefs.view_of(), fine_envs.view_of(), low_env, pitch,
+        n, sr_hz, step, n_steps, 2.0, 3.0, 10.0, th_db + 1.0, spec, mut cands)
+
+    let merged = vd_merge_cands(mut cands)
+    let kept = vd_apply_rate_cap(merged, sr_hz, spec, mut used)
+    if kept.len() == 0 { return 0 }
+
+    let need_hp: Vec<bool> = Vec.filled(nb, false)
+    for i in 0..kept.len() { need_hp[kept[i].band] = true }
+    let hps: Vec<Vec<f32>> = Vec.with_capacity(nb)
+    for b in 0..nb {
+        if need_hp[b] { hps.push(filtfilt_hp(cur.view_of(), sr, band_lo[b], 2u32)) }
+        else { hps.push([]) }
+    }
+    for i in 0..kept.len() {
+        let c = kept[i]; let fhz = band_lo[c.band]
+        vk_repair_span(mut cur, hps[c.band].view_of(), c.s0, c.s1, fhz, sr)
+        fixes.push(ClickFix {
+            at_frame: c.s0, frames: (c.s1 - c.s0).to_u32(),
+            from_hz: fhz, excess_db: c.excess_db,
+        })
+    }
+    kept.len()
+}
+
+/// Nyquist-capped entry point for `mouth_declick` (used when `clean_voice` resamples).
+priv fn vd_mouth_declick_lim(x: [f32], sr: SampleRate, spec: DeclickSpec,
+    nyq_hz: f32) -> DeclickResult {
+    let n = x.len()
+    if n == 0 || spec.sensitivity <= 0.0 || spec.max_repair_pct <= 0.0 {
+        return DeclickResult { audio: vs_copy_f32(x), fixes: [] }
+    }
+    let sr_hz = sr.hz()
+    let step = std.num.max(1u64, std.f64.round(VD_STEP_S * sr_hz).to_u64())
+    let n_steps = n / step
+    if n_steps < 120 { return DeclickResult { audio: vs_copy_f32(x), fixes: [] } }
+
+    let lo_lim = clamp_f32(nyq_hz * 0.90, 0.0, (0.45 * sr_hz).to_f32())
+    let hi_lim = clamp_f32(nyq_hz * 0.92, 0.0, (0.46 * sr_hz).to_f32())
+    let band_lo: Vec<f32> = []; let band_hi: Vec<f32> = []
+    for b in 0..VD_MAX_BANDS {
+        if VD_BAND_LO[b] >= lo_lim { continue }
+        let hi = if VD_BAND_HI[b] < hi_lim { VD_BAND_HI[b] } else { hi_lim }
+        if hi <= VD_BAND_LO[b] * 1.15 { continue }
+        band_lo.push(VD_BAND_LO[b]); band_hi.push(hi)
+    }
+    if band_lo.len() == 0 { return DeclickResult { audio: vs_copy_f32(x), fixes: [] } }
+
+    let low = filtfilt_bp(x, sr, 100.0, clamp_f32(900.0, 200.0, hi_lim), 2u32)
+    let low_pref = vk_sq_prefix(low.view_of())
+    let low_win = std.num.max(2u64, std.f64.round(0.001 * sr_hz).to_u64())
+    let low_env = vk_env_db(low_pref.view_of(), n, step, low_win, n_steps)
+    let pitch = vk_track_pitch(low.view_of(), sr_hz, step)
+
+    let th_db = clamp_f32(20.0 - 1.7 * spec.sensitivity, 4.0, 30.0)
+    let out = vs_copy_f32(x)
+    let used: Vec<u64> = []
+    let fixes: Vec<ClickFix> = []
+    let n1 = vd_run_iter(mut out, sr, spec, band_lo.view_of(), band_hi.view_of(),
+        low_env.view_of(), pitch, step, n_steps, th_db, mut used, mut fixes)
+    if n1 > 0 {
+        let _ = vd_run_iter(mut out, sr, spec, band_lo.view_of(), band_hi.view_of(),
+            low_env.view_of(), pitch, step, n_steps, th_db + 1.5, mut used, mut fixes)
+    }
+    DeclickResult { audio: out, fixes: vk_merge_fixes(mut fixes) }
+}
+
+/// Removes dry mouth ticks and wet smacks in 6 zero-phase bands while protecting stops,
+/// voiced glottal pulses, and glottal fry. Samples outside repaired spans remain bit-identical;
+/// off at `sensitivity <= 0.0`.
+pub fn mouth_declick(x: [f32], sr: SampleRate, spec: DeclickSpec) -> DeclickResult {
+    vd_mouth_declick_lim(x, sr, spec, sr.hz_f32() * 0.5)
+}
+
+// ── Tests ───────────────────────────────────────────────────────────────────
+
+test "voice.declick: bit-identical when off and outside repaired spans" {
+    let sr = SampleRate.studio()
+    let n = sr.frames(0.6)
+    let x: Vec<f32> = Vec.filled(n, 0.0)
+    let st: u64 = 13579u64
+    for i in 0..n { x[i] = rng_bipolar(mut st) * 0.0005 }
+    let off = mouth_declick(x.view_of(), sr, DeclickSpec { sensitivity: 0.0 })
+    assert off.fixes.len() == 0
+    for i in 0..n { assert std.f32.to_bits(off.audio[i]) == std.f32.to_bits(x[i]) }
+
+    let c0 = sr.frames(0.3); let fs = sr.hz()
+    for i in 0..28 {
+        let t = i.to_f64() / fs
+        let env = std.f64.sin(std.f64.PI * (i + 1).to_f64() / 29.0)
+        x[c0 + i] += (0.25 * env * (std.f64.sin(std.f64.TAU * 2600.0 * t)
+            + std.f64.sin(std.f64.TAU * 5800.0 * t)
+            + std.f64.sin(std.f64.TAU * 10500.0 * t))).to_f32()
+    }
+    let res = mouth_declick(x.view_of(), sr, DeclickSpec { sensitivity: 5.0 })
+    assert res.fixes.len() >= 1
+    for i in 0..n {
+        let inside = false
+        for fi in 0..res.fixes.len() {
+            let fx = res.fixes[fi]
+            if i >= fx.at_frame && i < fx.at_frame + fx.frames.to_u64() { inside = true }
+        }
+        if !inside { assert std.f32.to_bits(res.audio[i]) == std.f32.to_bits(x[i]) }
+    }
+}
+
+test "voice.declick: 64 planted clicks (0.3..3.5 ms) >=85% recall and >=90% precision" {
+    let sr = SampleRate.studio(); let fs = sr.hz(); let n = sr.frames(10.0)
+    let x: Vec<f32> = Vec.filled(n, 0.0); let st: u64 = 0x51F15EEDu64
+    for i in 0..n {
+        let t = i.to_f64() / fs
+        let nz = rng_bipolar(mut st) * 0.0004
+        let sec = t.to_u64()
+        let vow = if (sec & 1) == 0 {
+            let frac = t - sec.to_f64()
+            let fi = if frac < 0.005 { 0.5 - 0.5 * std.f64.cos(std.f64.PI * frac / 0.005) } else { 1.0 }
+            let fo = if frac > 0.995 { 0.5 - 0.5 * std.f64.cos(std.f64.PI * (1.0 - frac) / 0.005) } else { 1.0 }
+            let env = if fi < fo { fi } else { fo }
+            (env * (0.14 * std.f64.sin(std.f64.TAU * 140.0 * t)
+                + 0.08 * std.f64.sin(std.f64.TAU * 280.0 * t)
+                + 0.04 * std.f64.sin(std.f64.TAU * 560.0 * t))).to_f32()
+        } else { 0.0 }
+        x[i] = nz + vow
+    }
+    let centers: Vec<u64> = Vec.with_capacity(64)
+    for k in 0..64 {
+        let t_s = 0.12 + k.to_f64() * 0.15
+        let dur_ms = 0.3 + (k % 8).to_f64() * (3.2 / 7.0)
+        let len = std.num.max(8u64, std.f64.round(dur_ms * 0.001 * fs).to_u64())
+        let c0 = sr.frames(t_s)
+        centers.push(c0 + len / 2)
+        for i in 0..len {
+            let env = std.f64.sin(std.f64.PI * (i + 1).to_f64() / (len + 1).to_f64())
+            let u = i.to_f64() / fs
+            let sig = std.f64.sin(std.f64.TAU * 2400.0 * u)
+                + std.f64.sin(std.f64.TAU * 5600.0 * u)
+                + 0.8 * std.f64.sin(std.f64.TAU * 11000.0 * u)
+            x[c0 + i] += (0.12 * env * sig).to_f32()
+        }
+    }
+    let res = mouth_declick(x.view_of(), sr, DeclickSpec { sensitivity: 5.0 })
+    let tol = sr.frames(0.004)
+    let found: u64 = 0
+    for k in 0..64 {
+        let c = centers[k]; let hit = false
+        for fi in 0..res.fixes.len() {
+            let fx = res.fixes[fi]; let mid = fx.at_frame + fx.frames.to_u64() / 2
+            let d = if mid > c { mid - c } else { c - mid }
+            if d <= tol { hit = true }
+        }
+        if hit { found += 1 }
+    }
+    let real_fx: u64 = 0
+    for fi in 0..res.fixes.len() {
+        let fx = res.fixes[fi]; let mid = fx.at_frame + fx.frames.to_u64() / 2; let hit = false
+        for k in 0..64 {
+            let c = centers[k]; let d = if mid > c { mid - c } else { c - mid }
+            if d <= tol { hit = true }
+        }
+        if hit { real_fx += 1 }
+    }
+    assert found >= 55
+    assert res.fixes.len() > 0 && real_fx * 10 >= res.fixes.len() * 9
+}
+
+test "voice.declick: 40 planted stops and 3 s of glottal fry (25..60 Hz) stay >=98% untouched" {
+    let sr = SampleRate.studio(); let fs = sr.hz(); let n = sr.frames(9.5)
+    let x: Vec<f32> = Vec.filled(n, 0.0); let st: u64 = 0xBAD5709u64
+    for i in 0..n { x[i] = rng_bipolar(mut st) * 0.0003 }
+    let wn: Vec<f32> = Vec.filled(n, 0.0)
+    for i in 0..n { wn[i] = rng_bipolar(mut st) }
+    let burst_nz = filtfilt_bp(wn.view_of(), sr, 1500.0, 10000.0, 2u32)
+    for k in 0..40 {
+        let s0 = sr.frames(0.12 + k.to_f64() * 0.145)
+        if (k & 1) == 0 {
+            for i in 0..sr.frames(0.018) { x[s0 + i] += burst_nz[s0 + i] * 0.18 }
+            let va = sr.frames(0.008); let vb = sr.frames(0.060); let vf = sr.frames(0.005)
+            for i in va..vb {
+                let t = i.to_f64() / fs
+                let fi = if i - va < vf { (i - va).to_f64() / vf.to_f64() } else { 1.0 }
+                let fo = if vb - 1 - i < vf { (vb - 1 - i).to_f64() / vf.to_f64() } else { 1.0 }
+                let env = if fi < fo { fi } else { fo }
+                x[s0 + i] += (env * (0.22 * std.f64.sin(std.f64.TAU * 150.0 * t)
+                    + 0.12 * std.f64.sin(std.f64.TAU * 300.0 * t))).to_f32()
+            }
+        } else {
+            for i in 0..sr.frames(0.012) { x[s0 + i] += burst_nz[s0 + i] * 0.16 }
+        }
+    }
+    let fry0 = sr.frames(6.3); let fry1 = sr.frames(9.3)
+    let pos = fry0; let fry_pulses: u64 = 0
+    while pos + 96 < fry1 {
+        let frac = (pos - fry0).to_f64() / (fry1 - fry0).to_f64()
+        let f0 = 25.0 + 35.0 * frac
+        for i in 0..96 {
+            let t = i.to_f64() / fs
+            let env = std.f64.exp(-t / 0.0008)
+            x[pos + i] += (0.20 * env * (std.f64.sin(std.f64.TAU * 320.0 * t)
+                + 0.5 * std.f64.sin(std.f64.TAU * 2200.0 * t)
+                + 0.3 * std.f64.sin(std.f64.TAU * 5200.0 * t))).to_f32()
+        }
+        fry_pulses += 1
+        pos += std.f64.round(fs / f0).to_u64()
+    }
+    let res = mouth_declick(x.view_of(), sr, DeclickSpec { sensitivity: 5.0 })
+    let total_events = 40 + fry_pulses
+    let touched = res.fixes.len()
+    assert (total_events - (if touched < total_events { touched } else { total_events })) * 100
+        >= total_events * 98
+}
+
+test "voice.declick: catches wet click cluster, saliva tick before /s/, and HF tick on vowel" {
+    let sr = SampleRate.studio(); let fs = sr.hz(); let n = sr.frames(1.2)
+    let x: Vec<f32> = Vec.filled(n, 0.0); let st: u64 = 0x5A11FAu64
+    for i in 0..n { x[i] = rng_bipolar(mut st) * 0.0003 }
+    // (a) 3 wet clicks 8 ms apart at 0.200, 0.208, 0.216 s.
+    let cl_t: [f64; 3] = [0.200, 0.208, 0.216]
+    for ci in 0..3 {
+        let c0 = sr.frames(cl_t[ci])
+        for i in 0..24 {
+            let u = i.to_f64() / fs
+            let env = std.f64.sin(std.f64.PI * (i + 1).to_f64() / 25.0)
+            x[c0 + i] += (0.08 * env * (std.f64.sin(std.f64.TAU * 5200.0 * u)
+                + std.f64.sin(std.f64.TAU * 11500.0 * u))).to_f32()
+        }
+    }
+    // (b) 10-16 kHz saliva tick at 0.485 s, 15 ms before a loud /s/ (0.500..0.650 s).
+    let wn: Vec<f32> = Vec.filled(n, 0.0)
+    for i in 0..n { wn[i] = rng_bipolar(mut st) }
+    let sib = filtfilt_bp(wn.view_of(), sr, 5000.0, 12000.0, 3u32)
+    for i in sr.frames(0.500)..sr.frames(0.650) { x[i] += sib[i] * 0.35 }
+    let b0 = sr.frames(0.485)
+    for i in 0..20 {
+        let u = i.to_f64() / fs
+        let env = std.f64.sin(std.f64.PI * (i + 1).to_f64() / 21.0)
+        x[b0 + i] += (0.05 * env * std.f64.sin(std.f64.TAU * 13000.0 * u)).to_f32()
+    }
+    // (c) HF tick at 0.900 s riding on a loud voiced vowel (0.75..1.05 s).
+    for i in sr.frames(0.75)..sr.frames(1.05) {
+        let t = i.to_f64() / fs
+        x[i] += (0.20 * std.f64.sin(std.f64.TAU * 130.0 * t)
+            + 0.12 * std.f64.sin(std.f64.TAU * 260.0 * t)
+            + 0.06 * std.f64.sin(std.f64.TAU * 520.0 * t)).to_f32()
+    }
+    let v0 = sr.frames(0.900)
+    for i in 0..20 {
+        let u = i.to_f64() / fs
+        let env = std.f64.sin(std.f64.PI * (i + 1).to_f64() / 21.0)
+        x[v0 + i] += (0.06 * env * (std.f64.sin(std.f64.TAU * 8500.0 * u)
+            + std.f64.sin(std.f64.TAU * 14500.0 * u))).to_f32()
+    }
+    let res = mouth_declick(x.view_of(), sr, DeclickSpec { sensitivity: 5.0 })
+    let targets: [f64; 5] = [0.200, 0.208, 0.216, 0.485, 0.900]
+    let tol = sr.frames(0.003)
+    for ti in 0..5 {
+        let tc = sr.frames(targets[ti]); let hit = false
+        for fi in 0..res.fixes.len() {
+            let fx = res.fixes[fi]
+            if tc + tol >= fx.at_frame && tc <= fx.at_frame + fx.frames.to_u64() + tol { hit = true }
+        }
+        assert hit
+    }
+}
+
+test "voice.declick: rate cap charges exact 1 s bucket intersections across boundaries and passes" {
+    let sr = SampleRate.studio()
+    let fs = sr.hz()
+    let sr_u = fs.to_u64()
+    let sp = DeclickSpec { sensitivity: 5.0, max_repair_pct: 1.0 } // 480 frames/s
+    // Span A straddles 1.0 s (998..1002 ms: 96 in sec 0, 96 in sec 1), higher excess.
+    // Span B sits in sec 1 (1010..1019 ms: 432 frames); 96 + 432 = 528 > 480 -> must be rejected.
+    // Span C sits in sec 1 (1030..1037 ms: 336 frames); 96 + 336 = 432 <= 480 -> accepted.
+    let p1: Vec<VdCand> = [
+        VdCand { s0: sr_u - 96, s1: sr_u + 96, band: 2, excess_db: 30.0 },
+        VdCand { s0: sr_u + 480, s1: sr_u + 912, band: 2, excess_db: 20.0 },
+        VdCand { s0: sr_u + 1440, s1: sr_u + 1776, band: 2, excess_db: 15.0 },
+    ]
+    let used: Vec<u64> = []
+    let k1 = vd_apply_rate_cap(p1, fs, sp, mut used)
+    assert k1.len() == 2 && k1[0].s0 == sr_u - 96 && k1[1].s0 == sr_u + 1440
+    assert used[0] == 96 && used[1] == 432
+    // Pass 2 shares the same used budget (48 frames left in sec 1).
+    let p2: Vec<VdCand> = [
+        VdCand { s0: sr_u + 2000, s1: sr_u + 2060, band: 3, excess_db: 25.0 },
+        VdCand { s0: sr_u + 3000, s1: sr_u + 3048, band: 3, excess_db: 18.0 },
+    ]
+    let k2 = vd_apply_rate_cap(p2, fs, sp, mut used)
+    assert k2.len() == 1 && k2[0].s0 == sr_u + 3000 && used[1] == 480
+}
+
+test "voice.declick: spares short-VOT stop burst whose +8..+14 ms tail decays" {
+    let sr = SampleRate.studio()
+    let fs = sr.hz()
+    let n = sr.frames(0.45)
+    let st: u64 = 0x5566778899aabbccu64
+    let x: Vec<f32> = Vec.filled(n, 0.0)
+    let fl_amp = db_to_lin(-68.0) * 1.7320508
+    for i in 0..n { x[i] = rng_bipolar(mut st) * fl_amp }
+    // Bandpassed 2..10 kHz unaspirated stop release at 0.200 s:
+    // 0..1.5 ms crisp burst (-14 dBFS), 1.5..9.5 ms frication (-26 dBFS, 12 dB below peak),
+    // 9.5..17 ms decaying tail (-38 dBFS, 24 dB below peak yet >20 dB above closure and > -62 dBFS).
+    let wn: Vec<f32> = Vec.filled(n, 0.0)
+    for i in 0..n { wn[i] = rng_bipolar(mut st) }
+    let bp = filtfilt_bp(wn.view_of(), sr, 2000.0, 10000.0, 2u32)
+    let ba: f64 = 0.0
+    for i in 0..n { ba += (bp[i] * bp[i]).to_f64() }
+    let norm = 1.0 / std.f64.sqrt(ba / n.to_f64()).to_f32()
+    let t0 = sr.frames(0.200)
+    let t1 = sr.frames(0.2015)
+    let t2 = sr.frames(0.2095)
+    let t3 = sr.frames(0.217)
+    let g_pk = db_to_lin(-14.0) * norm
+    let g_a1 = db_to_lin(-26.0) * norm
+    let g_a2 = db_to_lin(-38.0) * norm
+    for i in t0..t1 { x[i] += bp[i] * g_pk }
+    for i in t1..t2 { x[i] += bp[i] * g_a1 }
+    for i in t2..t3 { x[i] += bp[i] * g_a2 }
+    // Following vowel at 0.217..0.320 s with 3 ms fade-in.
+    let v1 = sr.frames(0.320); let fd = sr.frames(0.003)
+    for i in t3..v1 {
+        let w = if i - t3 < fd { (i - t3).to_f64() / fd.to_f64() } else { 1.0 }
+        let t = i.to_f64() / fs
+        x[i] += (0.12 * w * std.f64.sin(std.f64.TAU * 180.0 * t)).to_f32()
+    }
+    let res = mouth_declick(x.view_of(), sr, DeclickSpec { sensitivity: 5.0 })
+    let lo = sr.frames(0.195); let hi = sr.frames(0.208)
+    for fi in 0..res.fixes.len() {
+        let fx = res.fixes[fi]
+        let fe = fx.at_frame + fx.frames.to_u64()
+        assert fe <= lo || fx.at_frame >= hi
+    }
+}
