@@ -9,7 +9,7 @@ priv const SIB_MINT: u32 = 0x70f4cc
 priv const SIB_DARK: u32 = 0x110f1c
 
 // Keep the source selected when a drag crosses another line.
-priv fn sibyl_pull(m: Model, id: u32, e: ui.InputEvent) -> ui.Reply<Msg> {
+priv fn sibyl_pull(m: Model, id: u32, mut e: ui.InputEvent) -> ui.Reply<Msg> {
     let index = 0u32
     if m.drag is .Some(d) && d.grab is .Handle { id: held, up: .Some(k), .. } && held == id {
         index = k
@@ -45,7 +45,7 @@ priv fn sibyl_web(mut v: ui.View<Msg>, m: Model, x: session.Device) {
                 c.arc(a, 4.0, 0.0, std.f32.TAU, ui.canvas.StrokeStyle { width: 3.0, ink: rgb(ink) })
             }
         })
-        v.on_input(|move e| { sibyl_pull(m, id, e) })
+        v.on_input(|move e| { sibyl_pull(m, id, mut e) })
     }
 }
 
