@@ -43,6 +43,9 @@ stabs, falls and slides. Put one on a sampler to play it on the keys; the held o
 voices behind: **Lantern** (house), **Paperback** (lo-fi), **Neon** (garage), **Coral** (pop) and **Halo** (slow). Try "chopped",
 "pitched", "breathy" or "room" in the search.
 
+**Everyday noises** has 18 clicks, taps and latches, ten whooshes and ten computer keyboard sounds.
+Search for **typing loop** to find three four-beat loops. The keys fall in eighths, triplets or sixteenths at the song’s tempo.
+
 **Places** holds forty loops of 20 to 40 seconds to put behind a song: rain, wind, waves, a stream, fire, thunder far
 away, crickets, birds, rooms, a train, streets, voices, applause, machines and space. Search for a word such as "water",
 "night" or "city". A place keeps its length at any tempo and repeats without a gap, so you can loop its clip for as long as you like.
