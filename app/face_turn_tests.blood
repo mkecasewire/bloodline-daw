@@ -18,14 +18,21 @@ fn check_reopened_face(mut r: Rig) {
     assert n <= bytes.len() && painted_text(r) == (std.text.from_utf8_slice(bytes[..n]) ?? "")
 }
 
+// f16 supports scalar comparisons but not array equality in Blood 0.0.28.
+priv fn same_face_lanes(a: simd<f16, 4>, b: simd<f16, 4>) -> bool {
+    let x = std.simd.f16x4.to_array(a)
+    let y = std.simd.f16x4.to_array(b)
+    x[0] == y[0] && x[1] == y[1] && x[2] == y[2] && x[3] == y[3]
+}
+
 priv fn compare_face_shapes(a: ui.engine.FrameBuffers, b: ui.engine.FrameBuffers) {
     assert !a.quads.is_empty() && a.quads.len() == b.quads.len()
     for i in 0..a.quads.len() {
         let (x, y) = (a.quads[i], b.quads[i])
         assert std.simd.f32x4.to_array(x.rect) == std.simd.f32x4.to_array(y.rect)
         assert std.simd.f32x4.to_array(x.clip) == std.simd.f32x4.to_array(y.clip)
-        assert std.simd.f16x4.to_array(x.fill) == std.simd.f16x4.to_array(y.fill)
-        assert std.simd.f16x4.to_array(x.radii) == std.simd.f16x4.to_array(y.radii)
+        assert same_face_lanes(x.fill, y.fill)
+        assert same_face_lanes(x.radii, y.radii)
         assert x.kind == y.kind && x.flags == y.flags
     }
     assert a.strokes.len() == b.strokes.len()
@@ -33,8 +40,8 @@ priv fn compare_face_shapes(a: ui.engine.FrameBuffers, b: ui.engine.FrameBuffers
         let (x, y) = (a.strokes[i], b.strokes[i])
         assert std.simd.f32x4.to_array(x.ctrl) == std.simd.f32x4.to_array(y.ctrl)
         assert std.simd.f32x4.to_array(x.end_w) == std.simd.f32x4.to_array(y.end_w)
-        assert std.simd.f16x4.to_array(x.arc) == std.simd.f16x4.to_array(y.arc)
-        assert std.simd.f16x4.to_array(x.ink) == std.simd.f16x4.to_array(y.ink)
+        assert same_face_lanes(x.arc, y.arc)
+        assert same_face_lanes(x.ink, y.ink)
         assert std.simd.u32x4.to_array(x.meta) == std.simd.u32x4.to_array(y.meta)
     }
     assert a.tris.len() == b.tris.len()
