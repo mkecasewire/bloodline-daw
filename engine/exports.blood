@@ -361,8 +361,8 @@ pub fn bl_demo_sample(index: u32, bpm: f32, sample_rate: f32, mut left: [f32], m
 pub fn bl_sound(id: [u8], bpm: f64, semitones: i32, sample_rate: f32, mut left: [f32], mut right: [f32]) -> u32 {
     let name = try { std.text.from_utf8_slice(id)? } catch { std.Malformed => return 0 }
     let rate = sample_rate.to_f64()
-    if left.is_empty() { return sounds.frames(name, bpm, rate).to_u32() }
-    let .Some(a) = sounds.render_shifted(name, bpm, rate, semitones) else { return 0 }
+    if left.is_empty() { return sounds.library_frames(name, bpm, rate, bloodsound.everyday).to_u32() }
+    let .Some(a) = sounds.render_library(name, bpm, rate, semitones, bloodsound.everyday) else { return 0 }
     if left.len() != a.left.len() || right.len() != a.right.len() { return 0 }
     for i in 0..left.len() { left[i] = a.left[i] }
     for i in 0..right.len() { right[i] = a.right[i] }

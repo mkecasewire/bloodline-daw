@@ -1,0 +1,18 @@
+/// One pass through every everyday noise, twice with the same settings.
+namespace sounds
+
+@timeout(ms: 180000)
+test "everyday noises are clean, repeatable and meet in silence" {
+    let count: u64 = 0
+    for i in 0..SOUNDS.len() {
+        if SOUNDS[i].category != .Noise { continue }
+        let a = assert_sound(i, 137.0, 48_000.0)
+        let .Some(b) = render_library(SOUNDS[i].id, 137.0, 48_000.0, 0, bloodsound.everyday) else { assert false; return }
+        assert a.left == b.left && a.right == b.right
+        for side in [a.left.view_of(), a.right.view_of()] {
+            assert side[0] == 0.0 && side[side.len() - 1] == 0.0
+        }
+        count += 1
+    }
+    assert count == 41
+}

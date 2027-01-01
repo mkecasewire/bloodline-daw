@@ -480,6 +480,7 @@ All of this came between 29 and 31 December 2026. It is sorted by what you may w
   keep sounds](sounds.md).
 - **Add sung voices without words.** Open **Sounds** for forty single notes and twenty phrases that follow the tempo
   and the key. See [Find and keep sounds](sounds.md).
+- **Make a beat out of typing.** Open **Everyday noises** in [Sounds](sounds.md) for key presses, typing loops, switches and whooshes.
 - **Put a place behind your song.** Open **Places** in the list of built-in sounds for rain, waves, birds, a train or
   a murmuring crowd, forty in all. See [Find and keep sounds](sounds.md).
 - **Play the synths on your desk.** A track can send its notes, bends and knob moves to a synthesizer or drum machine

@@ -1,13 +1,13 @@
 /// The built-in drum sounds and loops, made by code.
 ///
-/// `SOUNDS` lists them and `render` makes one. Nothing is sampled: every sound is synthesised when asked for.
+/// `SOUNDS` lists them and `render_library` makes one. Nothing is sampled: every sound is synthesised when asked for.
 namespace sounds
 
 @derive(Copy, Eq, Show)
 pub enum Category {
     Kick, Snare, Clap, Hat, Tom, Percussion, Bass, Stab, Riser, Impact
     DrumLoop, BassLoop, ChordLoop, Texture
-    Sung, SungLoop, Place
+    Sung, SungLoop, Place, Noise
 }
 
 /// What a loop fits with. Loops of one `set` share a key, a swing and a chord sequence.
@@ -46,6 +46,7 @@ priv enum Recipe {
     Sung(u64)
     SungPhrase(u64)
     Place(Place)
+    Noise(u64)
 }
 
 /// Finished audio. `right` is empty when the sound is mono.
@@ -63,13 +64,19 @@ pub fn find(id: str) -> Option<Sound> {
     .None
 }
 
-/// Makes a sound. A loop lasts exactly its beats at `tempo`, to the nearest frame, and repeats without a seam;
+/// Makes a sound without foley. For everyday noises use `render_library` with `bloodsound.everyday`.
+/// A loop lasts exactly its beats at `tempo`, to the nearest frame, and repeats without a seam;
 /// places and one-shots ignore `tempo`. The same arguments always give the same samples.
 /// `.None` for an unknown id, a tempo outside 20 to 400 or a rate outside 8000 to 192000.
 pub fn render(id: str, tempo: f64, rate: f64) -> Option<Audio> { render_shifted(id, tempo, rate, 0) }
 
 /// As `render`, with the notes of a loop `semitones` higher. Drums and one-shots keep their pitch. Up to an octave each way.
 pub fn render_shifted(id: str, tempo: f64, rate: f64, semitones: i32) -> Option<Audio> {
+    render_library(id, tempo, rate, semitones, { _, _ => [] })
+}
+
+/// The engine supplies the foley renderer here. The editor can list sounds without linking blood-sound.
+pub fn render_library(id: str, tempo: f64, rate: f64, semitones: i32, noise: fn(u64, u64) -> Vec<f32>) -> Option<Audio> {
     let .Some(sound) = find(id) else { return .None }
     if semitones < -12 || semitones > 12 { return .None }
     if !(tempo >= 20.0 && tempo <= 400.0 && rate >= 8000.0 && rate <= 192_000.0) { return .None }
@@ -100,6 +107,7 @@ pub fn render_shifted(id: str, tempo: f64, rate: f64, semitones: i32) -> Option<
             b.finish(sound)
             .Some(b.convert((seconds * rate + 0.5).to_u64(), rate, sound.stereo))
         }
+        .Noise(index) => render_noise(sound, index, tempo, rate, noise)
         .Place(place) => {
             let b = build_place(place, sound.seconds)
             b.finish(sound)
@@ -111,11 +119,16 @@ pub fn render_shifted(id: str, tempo: f64, rate: f64, semitones: i32) -> Option<
 
 /// The frames `render` makes, 0 if it refuses. Quick for a loop; a one-shot has to be made to know.
 pub fn frames(id: str, tempo: f64, rate: f64) -> u64 {
+    library_frames(id, tempo, rate, { _, _ => [] })
+}
+
+/// Frame count for the complete library, with the same renderer as in `render_library`.
+pub fn library_frames(id: str, tempo: f64, rate: f64, noise: fn(u64, u64) -> Vec<f32>) -> u64 {
     let .Some(sound) = find(id) else { return 0 }
     if !(tempo >= 20.0 && tempo <= 400.0 && rate >= 8000.0 && rate <= 192_000.0) { return 0 }
     if sound.timing is .Some(info) { return (info.beats.to_f64() * 60.0 / tempo * rate + 0.5).to_u64() }
     if sound.seconds > 0.0 { return (sound.seconds * rate + 0.5).to_u64() }
-    if render(id, tempo, rate) is .Some(a) { a.left.len() } else { 0 }
+    if render_library(id, tempo, rate, 0, noise) is .Some(a) { a.left.len() } else { 0 }
 }
 
 /// A one-shot at 48 kHz, at its category's loudness. Takes differ only in their noise.
@@ -153,5 +166,6 @@ priv fn loudness_of(category: Category) -> f32 {
         .Sung => -16.0
         .SungLoop => -25.0
         .Place => -32.0
+        .Noise => -18.0
     }
 }
