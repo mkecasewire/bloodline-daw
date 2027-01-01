@@ -118,9 +118,10 @@ priv fn pq_empty(keys: u64, modes: u64, knots: [f32; 3]) -> PianoBook {
 }
 
 /// Appends measured keys, lowest first. Key rows are 17 wide; string rows 9, knock rows 8.
-priv fn pq_append(mut out: PianoBook, keys: [i16], data: [i16]) {
-    let at: u64 = 0
-    for k in 0..(keys.len() / 17) {
+priv fn pq_append_step(mut out: PianoBook, keys: [i16], data: [i16], mut k: u64, mut at: u64, count: u64) -> bool {
+    let nk = keys.len() / 17
+    let end = std.num.min(k + count, nk)
+    while k < end {
         let h = k * 17
         let strings = keys[h + 1].to_u64()
         let knocks = keys[h + 2].to_u64()
@@ -152,7 +153,15 @@ priv fn pq_append(mut out: PianoBook, keys: [i16], data: [i16]) {
         pq_sort_by_life(mut out.modes, row.first.to_u64())
         pq_summarize(mut out, row)
         out.keys.push(row)
+        k += 1
     }
+    k < nk
+}
+
+priv fn pq_append(mut out: PianoBook, keys: [i16], data: [i16]) {
+    let k: u64 = 0
+    let at: u64 = 0
+    while pq_append_step(mut out, keys, data, mut k, mut at, keys.len() / 17) {}
 }
 
 // The modes of one partial overlap in frequency and often start out against each other. Their exact

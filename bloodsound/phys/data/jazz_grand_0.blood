@@ -412,3 +412,18 @@ pub fn JazzBook.steinway() -> JazzBook {
     pb_laws(mut out)
     out
 }
+
+priv fn steinway_empty() -> JazzBook { pb_empty(76, 7226, [0.25, 0.60, 0.92]) }
+
+priv fn steinway_step(mut out: JazzBook, mut chunk: u64, mut k: u64, mut at: u64) -> bool {
+    let more = match chunk {
+        0 => pb_append_step(mut out, PB_SW2_K0, PB_SW2_N0, PB_SW2_M0, mut k, mut at, 2)
+        1 => pb_append_step(mut out, PB_SW2_K1, PB_SW2_N1, PB_SW2_M1, mut k, mut at, 2)
+        2 => pb_append_step(mut out, PB_SW2_K2, PB_SW2_N2, PB_SW2_M2, mut k, mut at, 2)
+        3 => pb_append_step(mut out, PB_SW2_K3, PB_SW2_N3, PB_SW2_M3, mut k, mut at, 2)
+        4 => pb_append_step(mut out, PB_SW2_K4, PB_SW2_N4, PB_SW2_M4, mut k, mut at, 2)
+        _ => { pb_laws(mut out); return false }
+    }
+    if !more { chunk += 1; k = 0; at = 0 }
+    true
+}

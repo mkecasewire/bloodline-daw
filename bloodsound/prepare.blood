@@ -9,6 +9,13 @@ pub struct Tables {
     priv opening: Vec<Player> = []
     priv source: Vec<Family> = []
     priv noise: HvWarm = HvWarm {}
+    priv ubs_noise: UbsNoiseWarm = UbsNoiseWarm {}
+    priv jazz_book: Vec<JazzBook> = []
+    priv piano_book: Vec<PianoBook> = []
+    priv book_chunk: u64 = 0
+    priv book_key: u64 = 0
+    priv book_at: u64 = 0
+    priv book_ready: bool = false
     priv key: u64 = 0
     priv ready: bool = false
     priv failed: bool = false
@@ -44,6 +51,15 @@ priv fn noise_step(mut p: Player, mut work: HvWarm) -> bool {
     false
 }
 
+priv fn prepare_ubs_noise_step(mut p: Player, mut work: UbsNoiseWarm) -> bool {
+    for s in mut p.bass {
+        if s.play.inner.noise.prepared { return false }
+        let rate = s.play.inner_rate()
+        return ubs_noise_prepare_step(mut s.play.inner.noise, rate, mut work)
+    }
+    false
+}
+
 // Supply the dry knobs before voicing a piano, so that its 88 keys are calculated only once.
 priv fn piano_step(mut p: Player, first: u64) -> bool {
     if first >= 88 { return false }
@@ -57,29 +73,58 @@ priv fn piano_step(mut p: Player, first: u64) -> bool {
     false
 }
 
-priv fn waiting_player(id: str, hz: u32) -> Option<Player> {
+priv fn book_step(mut t: Tables, id: str) -> bool {
+    if t.book_ready { return false }
+    if id == "jazz_grand" {
+        if t.jazz_book.is_empty() { t.jazz_book.push(steinway_empty()); return true }
+        if steinway_step(mut t.jazz_book[0], mut t.book_chunk, mut t.book_key, mut t.book_at) { return true }
+        t.book_ready = true
+        return true
+    }
+    if id == "modal_grand" || id == "waveguide_grand" {
+        if t.piano_book.is_empty() { t.piano_book.push(concert_empty()); return true }
+        if concert_step(mut t.piano_book[0], mut t.book_chunk, mut t.book_key, mut t.book_at) { return true }
+        t.book_ready = true
+        return true
+    }
+    if id == "felt_upright" {
+        if t.piano_book.is_empty() { t.piano_book.push(upright_empty()); return true }
+        if upright_step(mut t.piano_book[0], mut t.book_chunk, mut t.book_key, mut t.book_at) { return true }
+        t.book_ready = true
+        return true
+    }
+    t.book_ready = true
+    false
+}
+
+priv fn waiting_player(mut t: Tables, id: str, hz: u32) -> Option<Player> {
     let rate = SampleRate.from_hz(hz) catch { RateError { .. } => return .None }
     let knobs = if id == "jazz_grand" { PhysKnobs.jazz_club() } else { PhysKnobs.nominal() }
     knobs.room_mix = 0.0
     let p = Player { rate, piano_limit: piano_limit(id), gain: player_gain(id) }
     let ok = match id {
+        "brass_section" => { p.section.push(LiveSection {}); true }
         "jazz_grand" => {
-            let core = ps2_unvoiced(JazzBook.steinway(), ps2_jazz_base())
+            let book = t.jazz_book.pop() catch { std.NotFound { .. } => return .None }
+            let core = ps2_unvoiced(move book, ps2_jazz_base())
             core.knobs = knobs
             piano_stream(JazzGrand { core: move core }, knobs, rate, mut p.jazz)
         }
         "modal_grand" => {
-            let core = pg_unvoiced(PianoBook.concert(), pg_concert_base(-3.0), false)
+            let book = t.piano_book.pop() catch { std.NotFound { .. } => return .None }
+            let core = pg_unvoiced(move book, pg_concert_base(-3.0), false)
             core.knobs = knobs
             piano_stream(ModalGrand { core: move core }, knobs, rate, mut p.modal)
         }
         "waveguide_grand" => {
-            let core = pg_unvoiced(PianoBook.concert(), pg_concert_base(1.1), true)
+            let book = t.piano_book.pop() catch { std.NotFound { .. } => return .None }
+            let core = pg_unvoiced(move book, pg_concert_base(1.1), true)
             core.knobs = knobs
             piano_stream(WaveguideGrand { core: move core }, knobs, rate, mut p.waveguide)
         }
         "felt_upright" => {
-            let core = pg_unvoiced(PianoBook.upright(), pg_upright_base(), false)
+            let book = t.piano_book.pop() catch { std.NotFound { .. } => return .None }
+            let core = pg_unvoiced(move book, pg_upright_base(), false)
             core.knobs = knobs
             piano_stream(FeltUpright { core: move core }, knobs, rate, mut p.felt)
         }
@@ -102,8 +147,8 @@ priv fn open_tables(mut t: Tables) -> bool {
     let .Some(entry) = catalog.bloodsound_at(t.kind, t.index) else { return false }
     // Build the instrument and bind its controls in separate callbacks.
     if t.opening.is_empty() {
-        let .Some(p) = waiting_player(entry.id, t.hz) else { return false }
-        if entry.id == "concert_harp" || entry.id == "folk_harp" || entry.id == "felt_grand" { t.noise.frames = 256 }
+        if book_step(mut t, entry.id) { return true }
+        let .Some(p) = waiting_player(mut t, entry.id, t.hz) else { return false }
         t.opening.push(move p)
         return true
     }
@@ -153,6 +198,13 @@ pub fn Waiting.step(mut w: Waiting, mut t: Tables) -> bool {
     if !t.ready {
         if piano_step(mut t.source[0].player[0], t.key) { t.key += 1; return true }
         if noise_step(mut t.source[0].player[0], mut t.noise) { return true }
+        if prepare_ubs_noise_step(mut t.source[0].player[0], mut t.ubs_noise) { return true }
+        if !t.source[0].player[0].section.is_empty() {
+            let rate = t.source[0].player[0].rate
+            if open_section_step(rate, mut t.source[0].player[0].section) { return true }
+            t.ready = true
+            return true
+        }
         for s in mut t.source[0].player[0].chamber {
             let rate = s.play.inner_rate()
             if chs_prepare_step(mut s.play.inner, StreamSpec { rate, seed: s.spec.seed, trace_s: 0.0 }) { return true }

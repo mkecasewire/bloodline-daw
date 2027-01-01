@@ -259,7 +259,7 @@ priv fn hv_prepare(mut v: HvBank, rate: SampleRate) {
 
 // The noise filters settle over 350 ms of simulated sound. Keep their state between preparation steps.
 priv struct HvWarm {
-    frames: u64 = 1024
+    frames: u64 = 256
     at: u64 = 0
     seed: u64 = 0x5EED_0F_B0A7u64
     x1: [simd<f32, 4>; 12] = [std.simd.f32x4.splat(0.0); 12]

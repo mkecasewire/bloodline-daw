@@ -273,14 +273,22 @@ priv fn h2_bode_phase(db: [f32], lo_hz: f64, hi_hz: f64) -> Vec<f32> {
         for _ in 0..n { out.push(0.0) }
         return out
     }
-    let du = std.f64.ln(hi_hz / lo_hz) / (n - 1).to_f64()
+    let m = n - 1
+    let du = std.f64.ln(hi_hz / lo_hz) / m.to_f64()
+    let wt: Vec<f64> = Vec.with_capacity(m)
+    let dd: Vec<f64> = Vec.with_capacity(m)
+    for k in 0..m {
+        let far = k.to_f64() + 0.5
+        let u = 0.5 * far * du
+        let w = if far < 1.0 { 1.0 + std.f64.ln(2.0 / du) } else { -std.f64.ln(std.f64.tanh(u)) }
+        wt.push(w)
+        dd.push((db[k + 1] - db[k]).to_f64() * 0.115129255)
+    }
     for i in 0..n {
         let s: f64 = 0.0
-        for j in 0..(n - 1) {
-            let far = (j.to_f64() + 0.5 - i.to_f64()).abs()
-            let u = 0.5 * far * du
-            let w = if far < 1.0 { 1.0 + std.f64.ln(2.0 / du) } else { -std.f64.ln(std.f64.tanh(u)) }
-            s += (db[j + 1] - db[j]).to_f64() * 0.115129255 * w
+        for j in 0..m {
+            let k = if j >= i { j - i } else { i - j - 1 }
+            s += dd[j] * wt[k]
         }
         out.push((s / std.f64.PI).to_f32())
     }

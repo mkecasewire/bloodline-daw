@@ -437,7 +437,7 @@ impl Playable for UprightBass {
             u.voices.push(v)
         }
         ubs_body_prepare(mut u.body, u.rate, u.pitch)
-        ubs_noise_prepare(mut u.noise, u.rate)
+        if !u.noise.prepared || u.noise.rate.hz_u32() != u.rate.hz_u32() { ubs_noise_prepare(mut u.noise, u.rate) }
         u.dc_l.prepare(u.rate, 10.0)
         u.dc_r.prepare(u.rate, 10.0)
         u.table.prepare(u.rate)

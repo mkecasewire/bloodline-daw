@@ -139,10 +139,10 @@ priv fn pb_env_at(env: [f32; 24], hz: f32) -> f32 {
     env[i] + (env[i + 1] - env[i]) * t
 }
 
-priv fn pb_append(mut out: JazzBook, keys: [i16], noise: [i16], data: [i16]) {
-    let at: u64 = 0
+priv fn pb_append_step(mut out: JazzBook, keys: [i16], noise: [i16], data: [i16], mut k: u64, mut at: u64, count: u64) -> bool {
     let nk = keys.len() / PB_KEY_STRIDE
-    for k in 0..nk {
+    let end = std.num.min(k + count, nk)
+    while k < end {
         let h = k * PB_KEY_STRIDE
         let n_str = keys[h + 1].to_u64()
         let n_knk = keys[h + 2].to_u64()
@@ -190,7 +190,15 @@ priv fn pb_append(mut out: JazzBook, keys: [i16], noise: [i16], data: [i16]) {
         pb_sort_by_life(mut out.modes, row.first.to_u64())
         pb_summarize(mut out, mut row)
         out.keys.push(row)
+        k += 1
     }
+    k < nk
+}
+
+priv fn pb_append(mut out: JazzBook, keys: [i16], noise: [i16], data: [i16]) {
+    let k: u64 = 0
+    let at: u64 = 0
+    while pb_append_step(mut out, keys, noise, data, mut k, mut at, keys.len() / PB_KEY_STRIDE) {}
 }
 
 /// Splits each partial's `cents` into `(center, split)`, records `pcount`, and computes joint

@@ -31,21 +31,30 @@ struct LiveSection {
     changed: bool = false
 }
 
+fn open_section_step(rate: SampleRate, mut into: Vec<LiveSection>) -> bool {
+    if into.is_empty() { into.push(LiveSection {}) }
+    let chairs = brs_chairs()
+    let i = into[0].seats.len()
+    if i >= chairs.len() { return false }
+    let chair = chairs[i]
+    let patch = brs_chair_patch(chair)
+    patch.chain = cat_strip_reverb(patch.chain)
+    // A single slurring slot has no spare voices for steals or overlapping release tails.
+    patch.plan = .Strings(StringSet { count: 1 })
+    patch.tuning_hz = (440.0 * std.f64.pow(2.0, chair.detune_c / 1200.0)).to_f32()
+    let voice = Stream.open(Engine.new(move patch), StreamSpec { rate, seed: chair.id.to_u64() + 1, trace_s: 0.0 }) catch { RateError { .. } => return false }
+    let pan = (chair.pan + 1.0) * 0.25 * std.f32.PI
+    let gain = chair.gain * 1.75
+    into[0].seats.push(SectionSeat { chair, voice, left: std.f32.cos(pan) * gain, right: std.f32.sin(pan) * gain })
+    into[0].seats.len() < chairs.len()
+}
+
 fn open_section(rate: SampleRate, mut into: Vec<LiveSection>) -> bool {
     let section = LiveSection {}
-    for chair in brs_chairs() {
-        let patch = brs_chair_patch(chair)
-        patch.chain = cat_strip_reverb(patch.chain)
-        // A single slurring slot has no spare voices for steals or overlapping release tails.
-        patch.plan = .Strings(StringSet { count: 1 })
-        patch.tuning_hz = (440.0 * std.f64.pow(2.0, chair.detune_c / 1200.0)).to_f32()
-        let voice = Stream.open(Engine.new(move patch), StreamSpec { rate, seed: chair.id.to_u64() + 1, trace_s: 0.0 }) catch { RateError { .. } => return false }
-        let pan = (chair.pan + 1.0) * 0.25 * std.f32.PI
-        let gain = chair.gain * 1.75
-        section.seats.push(SectionSeat { chair, voice, left: std.f32.cos(pan) * gain, right: std.f32.sin(pan) * gain })
-    }
     into.push(move section)
-    true
+    let want = brs_chairs().len()
+    while open_section_step(rate, mut into) {}
+    into[0].seats.len() == want
 }
 
 fn LiveSection.clear_section(mut s: LiveSection) {
