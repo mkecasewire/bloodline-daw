@@ -675,7 +675,8 @@ The instruments are in `families.wasm`, built from `families/`, which only songs
 
 So the tables alone in a file would still add 0.5 MB of code to the engine for everybody. A second build of the whole engine would have
 to take over the recordings, tails and held notes of a song that plays, and would load all code twice. A module of its own beside the
-engine has neither fault, and its 5 MB of memory exist only where it is used.
+engine has neither fault, and its 5 MB of memory exist only where it is used. `engine.wasm` is 0.03 MB larger gzipped than without them,
+and `families.wasm` is 2.5 MB.
 
 - **The line between the two** is `synth/family.blood`. In a browser it asks the function `family_ask` of the other module, by numbers
   only: each module has its own memory, so the sound comes back frame by frame, which costs some millionths of a second a block.
