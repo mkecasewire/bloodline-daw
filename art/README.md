@@ -83,3 +83,9 @@ node art/strip.mjs ~/bloodshot keys keys-bellows 12 560x210 --whole --set piece=
 node art/strip.mjs ~/bloodshot keys keys-felt 1 1640x26 --whole --set piece=8
 node art/strip.mjs ~/bloodshot keys keys-horn 24 200 --set piece=9
 ```
+
+## Woodwinds
+
+Run `node art/bs-woodwinds.mjs` with Chromium installed. It draws eight original bodies with Canvas shapes and writes
+`web/art/bs-woodwinds-body-8.webp` in catalog order. Each frame is 1440 × 366 pixels. The 960 × 244 drawing coordinates
+match the holes and mouthpieces in `app/face_bs_woodwinds.blood`, which draws the moving parts separately.
