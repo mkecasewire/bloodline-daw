@@ -11,6 +11,8 @@ takes the marks away.
 
 ## January 2027
 
+- **Try real instruments while the song plays.** Choosing another bass, piano or brass section in the panel of a
+  [blood-sound instrument](each-instrument.md) no longer interrupts the music.
 - **Make a recorded move easier to edit.** Right-click an [automation lane](automation.md) or a stretch of it and choose
   **Fewer points…**. Compare the two lines and see the largest difference before you apply the change.
 - **Find a sound by ear.** Hold **Alt** and drag along the numbers on the ruler to hear short pieces of your

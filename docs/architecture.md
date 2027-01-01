@@ -680,9 +680,11 @@ tempo and uses a session trial for Listen. Neither the worker nor the editor wri
   strings can be taken by other notes, and bells, harps or a music box ring on after the key.
 - **Building** an instrument takes up to a quarter of a second, and up to 12 MB for a harp. A kept plan alone would still
   run the whole constructor on the audio thread. Instead, `engine/family_work.blood` holds the plan before even the first
-  dip. `bl_warm_step` advances one job per block. It builds a silent player, runs the noise filters 1,024 frames at a time,
-  voices one piano key or one chair of the chamber strings, and copies prepared voices in small groups. Reset seeds them as in `Stream.open`. At rest, including
-  export and freeze, the same steps finish in `set_plan` before the first frame.
+  dip. `bl_warm_step` advances one job per block. It builds a silent player, runs the noise filters 256 frames at a time,
+  reads 24 rows of a measured table, two keys of a piano's book or one pitch of a string or bar, voices one piano key, and copies
+  prepared voices in small groups. No step takes more than seven million WebAssembly instructions, about half a millisecond, which
+  `web/families.test.mjs` counts for every instrument. `node tools/family_steps.mjs` lists them, and with `--live` it measures in Chrome.
+  Reset seeds them as in `Stream.open`. At rest, including export and freeze, the same steps finish in `set_plan` before the first frame.
 - **Memory.** Unlike the small tables in `synth.SLOW_KINDS`, the seven families are too large to keep ready all the time.
   The engine keeps one silent template per choice in the current or waiting plan. Every track has independent voices and
   controls. An edit that arrives while a choice waits can keep the unfinished work. Activation exchanges the finished

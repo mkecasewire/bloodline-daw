@@ -26,13 +26,24 @@ Bloodline changes in the copied files:
 - synth/poly.blood allows a patch to set the gap between notes that still counts as a slur.
 - synth/engine.blood sets that gap to zero for woodwinds, so a rest gives a new attack.
   A waiting track builds one template voice and allocates the other voices on later steps.
+- synth/horn/table.blood decodes the measured tables a few rows at a time, and synth/horn/voice.blood, synth/horn/ir.blood, synth/bowed.blood,
+  synth/low_brass.blood, synth/woodwinds.blood, synth/exciter/harmonic.blood and synth/engine.blood do the same work in those steps.
+  The same table works out the phase of a curve with one logarithm for each distance instead of each pair of points.
+- synth/wind_polish.blood and synth/reeds/reeds_organ.blood work out the frequencies of the noise bands once instead of for each row.
+- synth/reeds/accordion.blood, synth/reeds/barrel_organ.blood and synth/reeds/pipe_organ.blood keep their tables when they are prepared again
+  and can make them in steps.
+- synth/struck_models.blood decodes one measured pitch at a time, for synth/exciter/struck.blood, synth/mandolin.blood and synth/harpsichord.blood.
+- synth/bass/body.blood, synth/bass/body_comp.blood and synth/bass/upright.blood prepare the noise filters and the two body curves in steps,
+  and work out the tangent of each body mode once.
+- phys/piano/jazz_table.blood, phys/piano/table.blood, phys/data/jazz_grand_0.blood, phys/data/concert_low.blood and
+  phys/data/upright_low.blood read the books of the pianos a few keys at a time.
 - synth/resample.blood lets the player pull a full model quantum to keep note timing consistent across output rates,
-  and prepares its own part apart from the wrapped player.
+  and prepares its own part apart from the wrapped player, with its filter in three steps.
 - synth/drum/hit.blood keeps the state of the noise filters between preparation steps and reuses it at the same rate.
-  The size of each noise step can be reduced for the harps and felt grand.
+  Each step takes 256 frames of noise.
 - synth/struck_table.blood works out the spacing of the knots once per pitch instead of once per partial.
 - phys/piano/engine.blood, phys/piano/jazz_engine.blood and phys/electric/core.blood separate construction from voicing the keys in groups.
-- synth/chamber_strings.blood prepares the chairs of the ensemble one at a time.
+- synth/chamber_strings.blood prepares the chairs of the ensemble one at a time, each in steps.
 - synth/horn/dsp.blood, synth/reeds/reeds_organ.blood, phys/piano/jazz_voice.blood, phys/piano/voice.blood and
   phys/sympathetic.blood use separate SIMD multiplies and adds in the audio loops for WebAssembly.
 - synth/poly.blood measures peaks for stealing and protects notes already fading during a burst.

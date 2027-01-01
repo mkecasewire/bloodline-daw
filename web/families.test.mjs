@@ -5,6 +5,7 @@ import { test } from 'node:test'
 import { createAudio, loadEngine } from './audio.js'
 import { Engine } from './engine.js'
 import { withFamilies } from './families.js'
+import { stepWork } from '../tools/family_steps.mjs'
 import { renderMix } from './wav.js'
 
 const RATE = 48000
@@ -77,6 +78,15 @@ test('a song that plays goes on while its first instrument of blood-sound loads,
   const [heard, still] = render(200)
   assert.ok(loudest(heard) > 0.01)
   assert.ok(still.every((x) => Math.abs(x - level) < 1e-6), 'the other track has no gap')
+})
+
+// Counted in instructions, which are the same on every computer. Seven million take about half a millisecond, and a block lasts 2.7.
+test('no step that prepares one of the 64 instruments while a song plays is long, at any rate of the sound card', () => {
+  for (const rate of [44100, RATE, 96000]) {
+    const rows = stepWork(files['families.wasm'], rate)
+    assert.equal(rows.length, 64)
+    assert.deepEqual(rows.map(({ kind, index, steps }) => [kind, index, Math.max(...steps)]).filter(([, , most]) => most > 7e6), [], `at ${rate} Hz`)
+  }
 })
 
 test('an ordinary export requires the instruments and is the same each time', async () => {
