@@ -237,7 +237,7 @@ test('Preferences suggests both desks and one snapshot feeds all sixteen strips'
   assert.ok(await controls.pair(1, 1))
   assert.ok(state.includes('B1') && state.includes('N2 2'))
   assert.ok(await controls.pair(2, 2))
-  assert.ok(state.includes('B2'))
+  assert.ok(state.includes('B2') && state.includes('P1 1') && state.includes('P2 2'))
   assert.equal(saved.surfaces.length, 2)
   clock.advance(500)
   assert.equal(left.names[1].trim(), 'T3')
@@ -253,7 +253,11 @@ test('Preferences suggests both desks and one snapshot feeds all sixteen strips'
   left.sendMode()
   left.turnVpot(1, 10)
   assert.ok(calls.some(([op, kind, id, v]) => op === 1 && kind === 34 && id === 3 && Math.abs(v - 0.25 - 10 / 127) < 0.001))
+  // The app hears which begins are a finger, so that it holds the fader until commit.
+  clock.advance(500)
+  calls.length = 0
   right.touch(0, true)
+  assert.deepEqual(calls.filter(([op]) => op === 0), [[0, 1, 10, 1]])
   left.bankRight()
   clock.advance(500)
   assert.equal(left.names[0].trim(), 'T1')

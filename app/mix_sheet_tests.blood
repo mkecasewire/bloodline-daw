@@ -20,6 +20,9 @@ test "mix sheet keeps routes, changed settings and effect order without file nam
     assert text.contains("Band · Group") && text.contains("Echo · Return")
     assert text.contains("Voice · 1 audio clip · 0.0 dB 25L · to Band · send to Echo −6.0 dB")
     assert text.contains("\"Delay — Feedback 42%\",\"Reverb\"")
-    assert !text.contains("Jan") && text.contains("Track $inherited · 1 audio clip")
+    assert !text.contains("Jan") && text.contains("Track 5 · 1 audio clip")
     assert !text.contains("private") && !text.contains(".wav")
+    // Each goes by its place among the tracks that are left.
+    assert m.song.delete_track(group)
+    assert m.mix_sheet().contains("Track 3 · no clips") && m.mix_sheet().contains("Track 4 · 1 audio clip")
 }
