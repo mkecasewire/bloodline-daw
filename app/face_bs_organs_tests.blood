@@ -39,12 +39,6 @@ test "bs_organs switches away from tonewheel at 4% and 8% speaker speed without 
         r.redraw()
         let switched = painted_text(r)
         assert switched.contains(expected) && !switched.contains(unexpected)
-
-        let fresh = keys_face_rig(catalog.BS_ORGANS)
-        let fresh_id = edited(fresh)
-        fresh.m.song.set_device_param(fresh_id, 12, speed.min + (speed.max - speed.min) * travel)
-        fresh.m.song.set_device_param(fresh_id, catalog.BS_INSTRUMENT, target.to_f64())
-        fresh.redraw()
-        assert switched == painted_text(fresh)
+        check_reopened_face(mut r)
     }
 }
