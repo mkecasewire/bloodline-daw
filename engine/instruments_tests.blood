@@ -88,10 +88,12 @@ test "every instrument starts and ends its notes on the exact frame, together wi
         if !catalog.is_drums(kind) { i.note_off(key) }
         assert i.render(mut want_l[2005..3000], mut want_r[2005..3000], tone, [])
         assert loudest(want_l) > 0.01
+        // A stroke may begin with a step of its own.
+        let own = want_l[1003]
         for k in 1003..1013u64 { want_l[k] += 0.5 }
         assert e.set_plan(words) == PLAN_OK && e.play(0.0)
         let (l, _) = render(mut e, 3000, 128)
-        assert silent(l[0..1003]) && l[1003] >= 0.4
+        assert silent(l[0..1003]) && l[1003] - own >= 0.4
         for k in 0..3000u64 { assert near(l[k], want_l[k]) }
     }
 }
