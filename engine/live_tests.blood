@@ -239,6 +239,20 @@ priv fn tune_simply(mut words: Vec<f64>, kind: u32) {
             (catalog.VOICES_VOWEL, 4.0f64), (catalog.VOICES_SINGERS, 1.0), (catalog.VOICES_BREATH, 0.0), (catalog.VOICES_BRIGHTNESS, 0.0)
             (catalog.VOICES_VIBRATO, 0.0), (catalog.VOICES_DRIFT, 0.0)
         ] { words[at + index.to_u64()] = value }
+    } else if catalog.is_synthin(kind) {
+        // One dull wave in the middle, in tune and dry. Minnow plays chords, and its wheel lets a slow third wave bend the first.
+        let plain: Vec<(str, f64)> = [
+            ("reverb_mix", 0.0), ("delay_mix", 0.0), ("chorus", 0.0), ("drive", 0.0), ("drift", 0.0), ("age", 0.0), ("vintage", 0.0), ("spread", 0.0)
+            ("cutoff", 300.0), ("u.cutoff", 300.0), ("res", 0.0), ("emphasis", 0.0), ("env", 0.0), ("amount", 0.0)
+            ("1.sine", 1.0), ("1.filtered", 0.0), ("mix", 0.0), ("u.wave1", 0.0), ("u.mix", 0.0)
+            ("wave1", 0.0), ("on2", 0.0), ("osc_mod", 1.0), ("range3", 0.0), ("osc3_keys", 0.0), ("mix_b", 0.0)
+        ]
+        let i = 0u32
+        while catalog.synthin_control(kind, i) is .Some(c) {
+            for (key, value) in plain { if c.key == key { words[at + i.to_u64()] = value } }
+            if kind == catalog.MINNOW && c.key == "assign" { words[at + i.to_u64()] = 2.0 }
+            i += 1
+        }
     }
 }
 
