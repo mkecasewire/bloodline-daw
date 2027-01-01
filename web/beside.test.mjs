@@ -111,7 +111,7 @@ test('preview and direct routes reach only the sender, with or without a silent 
       const stage = stagePlayer(ctx, [{ id: 1 }], () => ({ buffer: { duration: 4 } }), () => {})
       await stage.preload()
       await stage.advance()
-      await createTemplateSound({ context, ui: () => ({}), hidden() {}, loadEngine() {}, report: assert.fail,
+      await createTemplateSound({ context, ui: () => ({}), hidden: () => ({ plan: [] }), loadEngine() {}, ended() {}, report: assert.fail,
         start: () => ({ postMessage({ turn }) { this.onmessage({ data: { turn, piece: pair, rate } }) } }),
       }).hear(1)
       const room = playTone(ctx, { start() {}, stop: () => ({ channels: [new Float32Array(6 * rate)] }) }, 0, 0.01, signal)
