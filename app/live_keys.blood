@@ -508,3 +508,33 @@ pub fn app_note_tracks(handle: u64, mut out: [u32]) -> u32 {
     if out.len >= all.len() { for i in 0..all.len() { out[i] = all[i] } }
     all.len().to_u32()
 }
+
+/// Initial computer octave when the instrument changes. A value of -2 keeps the player's choice.
+@export("app_live_octave")
+pub fn app_live_octave(handle: u64) -> i32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return -2 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    // A pinned window can temporarily borrow the live route.
+    if s.model.face.playing != 0 || s.model.panel_key().is_some() { return -2 }
+    let .Some(t) = s.model.song.track(s.model.live_track()) else { return -2 }
+    let .Some(x) = t.instrument else { return -2 }
+    let choice = key_choice(x)
+    if choice == s.model.panel_keys.computer { return -2 }
+    s.model.panel_keys.computer = choice
+    best_c(sounds(x), 18, 60).to_i32() / 12 - 1
+}
+
+fn Model.explain_silent_key(mut m: Model, pitch: u32) {
+    let .Some(t) = m.song.track(m.live_track()) else { return }
+    let .Some(x) = t.instrument else { return }
+    let has = sounds(x)
+    if has[pitch.to_u64()] { return }
+    let low = 0u64
+    let high = 127u64
+    while low < 128 && !has[low] { low += 1 }
+    if low == 128 { return }
+    while !has[high] { high -= 1 }
+    let name = if catalog.bloodsound_at(x.kind, key_choice(x).voice.to_u64()) is .Some(entry) { entry.name } else { device_name(x) }
+    m.notice = "$name plays from ${m.pitch_text(low.to_i32())} to ${m.pitch_text(high.to_i32())}."
+    m.stale = true
+}
