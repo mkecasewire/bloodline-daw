@@ -44,6 +44,9 @@ priv fn drum_bus_hit_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f
     let rough = (p[catalog.DB_DRIVE.to_u64()] + p[catalog.DB_CRUNCH.to_u64()]) / 200.0
     let damp = p[catalog.DB_DAMP.to_u64()] / catalog.DB_DAMP_OFF
     let squeeze = p[catalog.DB_SQUEEZE.to_u64()] / 100.0
+    let boom = if hits.is_empty() { 0.0 } else { drum_boom(e, p, hits[0].age) }
+    // Before the first row, because nothing can be painted after it.
+    if boom > 0.0 { write(mut v, drum_boom_name(m.prefs.notes, p), 6.0, 4.0, 44.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD)) }
     let dot = if hits.is_empty() { 3.0 } else { 3.0 + 4.0 * hits[0].strength * std.f64.max(0.0, 1.0 - hits[0].age * 5.0) }
     let dot_sid = v.style(ui.Style { bg: .Some(rgb(if dot > 3.0 { LINK } else { BUTTON_EDGE })), corners: .Capsule, blocks_input: false })
     v.row("drum-dot", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
@@ -51,7 +54,6 @@ priv fn drum_bus_hit_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f
         v.rect("dot", ui.Box { style: dot_sid, w: px(dot * 2.0), h: px(dot * 2.0) })
     }
     if hits.is_empty() { return }
-    let boom = drum_boom(e, p, hits[0].age)
     if boom > 0.0 {
         let phase = hits[0].age / p[catalog.DB_DECAY.to_u64()]
         let radius = reach * (if m.prefs.calm { 0.95 } else { 0.74 + 0.26 * phase })
@@ -60,7 +62,6 @@ priv fn drum_bus_hit_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f
             v.decorative()
             v.rect("ring", ui.Box { style: ring, w: px(radius * 2.0), h: px(radius * 2.0) })
         }
-        write(mut v, drum_boom_name(m.prefs.notes, p), 6.0, 4.0, 44.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     }
     if hits[0].age >= 0.5 { return }
     v.canvas_static("drum-hits", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
