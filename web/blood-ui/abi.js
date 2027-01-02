@@ -157,6 +157,18 @@ export const TRI = Object.freeze({
   meta: 48,
 })
 
+export const TRI = Object.freeze({
+  a: 0,
+  b: 8,
+  c: 16,
+  inkA: 24,
+  inkB: 32,
+  inkC: 40,
+  meta: 48,
+})
+// All three edges of a triangle are inside a mesh: TRI_SHARP_AB | TRI_SHARP_BC | TRI_SHARP_CA.
+export const TRI_SHARP = 8 | 16 | 32
+
 export const CLIP = Object.freeze({
   rect: 0,
   radii: 16,

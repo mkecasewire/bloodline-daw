@@ -436,3 +436,16 @@ test "only a loud bass moves the lowest band of a watched multiband compressor, 
     assert out[WATCHED + 5] < out[WATCHED + 4] - 12.0 && out[WATCHED + 6] < out[WATCHED + 4] - 12.0
     assert render_without_heap(mut e, 20) == 2560
 }
+
+test "the watched Filter adds its two cutoff frequencies, base and sample rate" {
+    let e = watched_song()
+    let words = plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 40_000.0)])
+    assert e.set_plan(with_devices(words, [(5.0, 0.0, catalog.FILTER)])) == PLAN_OK
+    e.set_watch(5)
+    assert e.play(0.0)
+    let _ = render(mut e, 256, 128)
+    let out: Vec<f32> = Vec.filled(WATCHED + 4, 0.0)
+    assert e.read_watch(mut out) == WATCHED + 4
+    assert out[WATCHED] == 1000.0 && out[WATCHED + 1] == 1000.0
+    assert out[WATCHED + 2] == 1000.0 && out[WATCHED + 3] == 8000.0
+}

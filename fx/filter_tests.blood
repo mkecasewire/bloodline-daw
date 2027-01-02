@@ -335,3 +335,18 @@ test "a new time, clock or shape of the filter's LFO comes in without a click" {
         assert corner_after(mut d, index, value) < 0.001
     }
 }
+
+test "the Filter picture at cutoff matches the played filter for both slopes and morph" {
+    let p = [v.default for v in catalog.params(catalog.FILTER)]
+    p[catalog.FLT_RESONANCE] = 20.0
+    p[catalog.FLT_MIX] = 100.0
+    p[catalog.FLT_MORPH] = 22.0
+    for kind in [0u32, 1, 2, 4] {
+        p[catalog.FLT_TYPE] = kind.to_f64()
+        for slope in [0.0f64, 1.0] {
+            p[catalog.FLT_SLOPE] = slope
+            let actual = measure_filter_db(kind, slope > 0.0, 22.0, 1000.0, 20.0, 1000.0, 48000.0)
+            assert std.f64.abs(filter_curve_db(p, 1000.0, 1000.0, 48000.0) - actual) < 0.5
+        }
+    }
+}
