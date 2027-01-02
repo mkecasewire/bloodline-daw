@@ -153,8 +153,8 @@ pub fn Instrument.own_table_wait(mut i: Instrument, side: u64, id: u32, again: b
 
 // Cutting
 
-/// What came out of a recording: whole waves, and the pitch that was found in Hz, 0 for none.
-pub struct CutTable { pub waves: Vec<f32>, pub hz: f64 = 0.0 }
+/// What came out of a recording: whole waves, where each begins in the recording from 0 to 1, and the pitch that was found in Hz, 0 for none.
+pub struct CutTable { pub waves: Vec<f32>, pub places: Vec<f64>, pub hz: f64 = 0.0 }
 
 /// Cuts the part of a mono recording from `from` to `to`, both from 0 to 1, into waves. With `wave` above 0 the recording is a table
 /// whose waves are that long: they are taken as they are, or brought to our length. Any other recording is cut at its pitch.
@@ -175,13 +175,15 @@ priv fn cut_waves(sound: [f32], wave: u64, from: f64, to: f64) -> Option<CutTabl
     let last = std.num.clamp(std.f64.ceil(to * all.to_f64() - 0.001).to_u64(), first + 1, all)
     let count = std.num.min(last - first, OWN_MOST)
     let out: Vec<f32> = Vec.with_capacity(count * OWN_WAVE)
+    let places: Vec<f64> = Vec.with_capacity(count)
     for k in 0..count {
         let n = if count == last - first { first + k } else { first + k * (last - first - 1) / (count - 1) }
         let own = sound[n * wave..(n + 1) * wave]
+        places.push((n * wave).to_f64() / sound.len().to_f64())
         if wave == OWN_WAVE { for x in own { out.push(x) }; continue }
         for i in 0..OWN_WAVE { out.push(curve_at(own, i.to_f64() * wave.to_f64() / OWN_WAVE.to_f64(), true).to_f32()) }
     }
-    .Some(CutTable { waves: move out })
+    .Some(CutTable { waves: move out, places: move places })
 }
 
 // A recording between its frames. A wave goes round, anything else holds its ends.
@@ -210,17 +212,19 @@ priv fn cut_pitched(sound: [f32], rate: f64, from: f64, to: f64) -> Option<CutTa
     let room = length - 1.3 * period
     let count = std.num.clamp((room / period).to_u64() + 1, 1, OWN_CUT)
     let out: Vec<f32> = Vec.with_capacity(count * OWN_WAVE)
+    let places: Vec<f64> = Vec.with_capacity(count)
     let loudest = 0.0f64
     for x in part { loudest = std.f64.max(loudest, x.to_f64().abs()) }
     for k in 0..count {
         let at = 0.25 * period + if count > 1 { room * k.to_f64() / (count - 1).to_f64() } else { 0.0 }
+        places.push((first.to_f64() + at) / sound.len().to_f64())
         let own = if hz > 0.0 { period_at(part, at, period) } else { period }
         let wave = closed_wave(part, at, own)
         level_wave(mut wave, loudest)
         let turned = if k == 0 { rising_start(wave) } else { best_turn(out[out.len() - OWN_WAVE..], wave) }
         for i in 0..OWN_WAVE { out.push(wave[(i + turned) % OWN_WAVE]) }
     }
-    .Some(CutTable { waves: move out, hz })
+    .Some(CutTable { waves: move out, places: move places, hz })
 }
 
 // The middle one of the pitches heard over the length, 0 if there is none.

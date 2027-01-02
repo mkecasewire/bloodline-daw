@@ -1,0 +1,64 @@
+/// Tests for the pictures of "Own table…" and for hearing its waves.
+namespace app
+
+// The panel with `count` waves that turn from a sine into its second overtone.
+priv fn table_shown(count: u64) -> Rig {
+    let r = instrument_rig(catalog.WAVETABLE)
+    assert aim_table(mut r.m, edited(r), 0) && r.m.table_sound("Soft", 44_100.0, 2048, table_waves(count))
+    r.redraw()
+    let _ = asked(mut r)
+    move r
+}
+
+test "the landscape has every wave of the table, the first in front" {
+    for count in [1u64, 8, 256] {
+        let r = table_shown(count)
+        assert r.m.table.land.len() == count && r.m.table.land.all({ row => row.len() == 65 && row.all({ x => x >= 0.0 && x <= 1.0 }) })
+        assert r.m.table.cut is .Some(cut) && cut.places.len() == count && cut.places[0] == 0.0
+        if count > 1 { assert r.m.table.land[0][0] < r.m.table.land[count - 1][0] }
+    }
+}
+
+test "the slider and its keys choose the wave that is heard" {
+    let r = table_shown(8)
+    let (x, y, w, h) = r.control("Wave to hear")
+    // The handle leaves 12 free at both ends.
+    r.click(0, x + 12.0 + (w - 24.0) * 2.0 / 7.0, y + h / 2.0)
+    assert r.m.table.chosen == 2 && asked(mut r) == "298:0"
+    r.press_button("Hear")
+    let heard = r.m.table.heard_wave()
+    let waves = table_waves(8)
+    let from = r.m.table.chosen * 2048
+    let top = waves.fold(0.0f32, { a, b => std.f32.max(a, b.abs()) })
+    assert heard.len() == 512
+    for i in 0..512u64 { assert (heard[i] - 0.55 * waves[from + 4 * i] / top).abs() < 0.001 }
+}
+
+test "a wave that differs much from the one before is marked, and in words too" {
+    let r = table_shown(8)
+    assert r.m.table.jumps.is_empty() && jump_words(r.m.table) == "Each wave goes smoothly into the next."
+    let waves = table_waves(8)
+    // One wave upside down: it jumps there and back.
+    for i in 4 * 2048..5 * 2048u64 { waves[i] = -waves[i] }
+    assert r.m.table_sound("Broken", 44_100.0, 2048, waves)
+    assert r.m.table.jumps == [4, 5] && jump_words(r.m.table) == "The tone jumps at wave 5, 6: there it can click."
+}
+
+test "hearing waves and then closing leaves the song alone" {
+    let r = table_shown(4)
+    let before = r.m.saved()
+    r.press_button("Hear")
+    r.press_button("Cancel")
+    assert r.m.menu is .None && r.m.table.land.is_empty() && r.m.table.heard_wave().is_empty() && r.m.saved() == before
+    // A wave asked for after that is none.
+    on_own_table(mut r.m, .Wave { to: 3.0 })
+    assert r.m.table.chosen == 0
+}
+
+test "fewer waves keep the chosen one inside the table" {
+    let r = table_shown(8)
+    on_own_table(mut r.m, .Wave { to: 99.0 })
+    assert r.m.table.chosen == 7
+    slide_to(mut r, "Last place", 0.5)
+    assert r.m.table.land.len() == 4 && r.m.table.chosen == 3
+}

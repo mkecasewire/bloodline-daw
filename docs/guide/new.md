@@ -11,6 +11,8 @@ takes the marks away.
 
 ## January 2027
 
+- **Look through and hear the waves of your own table.** **Own table…** of the [Wavetable](each-instrument.md) shows where the
+  recording was cut, all waves one behind the other, and in red where the tone jumps. A slider plays each wave.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

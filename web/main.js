@@ -855,6 +855,8 @@ const ownTables = createOwnTables({
   keep: (id, sample) => store.putSample(id, sample),
   download,
   report: show,
+  preview: () => audio.preview,
+  select: selectPreview,
 })
 const ampCaptures = createAmpCaptures({
   ui: () => ui,
@@ -992,7 +994,7 @@ const trying = new Map()
 // Keeps the engine from waiting for audio that was not in the file.
 const SILENCE = { rate: 48000, channels: [new Float32Array(1)] }
 // What panels let the person hear, which is not in the song.
-const tried = (id) => listening.sample(id) ?? beatbox.sample(id) ?? trying.get(id) ?? ideas.sample(id) ?? builtin.sample(id) ?? beats.sample(id) ?? mySounds.sample(id)
+const tried = (id) => listening.sample(id) ?? beatbox.sample(id) ?? ownTables.sample(id) ?? trying.get(id) ?? ideas.sample(id) ?? builtin.sample(id) ?? beats.sample(id) ?? mySounds.sample(id)
 const audioStore = {
   sampleInfo: store.sampleInfo,
   sampleRange: store.sampleRange,
@@ -2214,7 +2216,7 @@ function onFrame() {
 
 function onPreview(id, seconds, playing) {
   if (appFailed) return
-  if (mySounds.onPreview(id, playing)) return
+  if (mySounds.onPreview(id, playing) || ownTables.onPreview(id, playing)) return
   if (beats.onPreview(id, seconds, playing) || builtin.onPreview(id, seconds, playing)) return
   if (id < 0) return playing || ideas.ended(id) // Temporary audio has no file row.
   previewPlaying = playing
@@ -2224,7 +2226,7 @@ function onPreview(id, seconds, playing) {
 }
 
 function selectPreview() {
-  clipJobs.select(audio.preview, listening.playing() || beatbox.playing() || ideas.playing() || builtin.playing() || beats.playing() || mySounds.playing() || ui.exports.app_preview_sample(ui.handle))
+  clipJobs.select(audio.preview, listening.playing() || beatbox.playing() || ownTables.playing() || ideas.playing() || builtin.playing() || beats.playing() || mySounds.playing() || ui.exports.app_preview_sample(ui.handle))
 }
 
 /** Tells the keys which track they play, and returns the revision of the song. */

@@ -72,3 +72,26 @@ test('the recording of a sound for Vital is kept at its own rate, not that of a 
   await tables.perform(7)
   assert.deepEqual(kept, [[7, 22050, 4]])
 })
+
+test('the chosen wave is played by the preview, and it lets go of it at the end', () => {
+  const turn = Float32Array.of(0, 0.5, 0, -0.5)
+  const memory = new WebAssembly.Memory({ initial: 1 })
+  const exports = {
+    memory, blood_alloc: () => 16, blood_free() {},
+    app_table_wave: (handle, ptr, n) => { if (n >= 4) new Float32Array(memory.buffer, ptr, 4).set(turn); return 4 },
+  }
+  const asked = []
+  const tables = createOwnTables({ ui: () => ({ exports, handle: 1, wake() {} }), preview: () => ({ play: () => asked.push('play') }), select: () => asked.push(tables.playing()), report: assert.fail })
+  tables.save(0)
+  const first = tables.playing()
+  assert.deepEqual(asked, [first, 'play'])
+  const { rate, channels } = tables.sample(first)
+  assert.deepEqual(channels[0].slice(4, 8), turn)
+  assert.ok(channels[0].length / rate < 1)
+  // The next one is another for the preview, and the end of the first one does not take it away.
+  tables.save(0)
+  const second = tables.playing()
+  assert.ok(second !== first && tables.onPreview(first, false) && tables.playing() === second)
+  assert.ok(tables.onPreview(second, false) && tables.playing() === 0 && asked.at(-1) === 0)
+  assert.equal(tables.onPreview(-1.5, false), false)
+})
