@@ -40,7 +40,8 @@ pub enum Need { Nothing, Selected, Chosen, Clip, Audio, AudioClips, Recording, N
 pub enum Target { Command { name: str }, Track { id: u32 }, Clip { id: u32 }, File { id: u32 }, Jump { text: str }, Question { at: u64 }, Definition { at: u64 }, Sound { of: SoundOf }, Sounds }
 
 /// A line of the results. `side` is its shortcut, or what it is, `why` says what it still needs and `place` where it is in the menus.
-pub struct Found { pub target: Target, pub name: str, pub side: str, pub why: str, pub place: str = "", pub words: str = "" }
+/// `fits` says that it works on what is selected now.
+pub struct Found { pub target: Target, pub name: str, pub side: str, pub why: str, pub place: str = "", pub words: str = "", pub fits: bool = false }
 
 // What the search can find, with its texts in small letters: `name`, `whole` with the side and a space before each, and `also`
 // for other words.
@@ -54,6 +55,8 @@ pub struct Finder {
     made_at: u64 = 0
     made_files: u64 = 0
     pub found: Vec<Found> = []
+    /// Where each group of them begins.
+    pub titles: Vec<SearchTitle> = []
     pub at: u64 = 0
     pub top: u64 = 0
     pub used: Vec<Target> = []
@@ -912,6 +915,7 @@ pub fn on_find(mut m: Model, move msg: FindMsg, move cmds: ui.Cmds<Msg>) -> ui.C
                 m.gather_findable()
                 // Preserve lane order even if a take was chosen recently.
                 m.find.found = [f.found.clone() for f in m.find.all if f.found.target is .Command { .. } && f.name.starts_with("play take ")]
+                m.find.titles.clear()
                 m.find.at = 0
                 m.find.top = 0
             } else {
@@ -1098,8 +1102,17 @@ priv fn Model.rank_findable(mut m: Model) {
             m.find.found.push(Found { target: .Sounds, name: "All sounds with \"$raw\"…", side: "Find a sound", why: "" })
         }
     }
+    let loose = last.len()
     m.find.found.append_move(last)
     m.find.offer_definition(text)
+    let found = std.mem.replace(mut m.find.found, [])
+    let (lines, titles) = if text.is_empty() {
+        let used: u64 = 0
+        for f in found { if m.find.used.contains(f.target) { used += 1 } else { break } }
+        opening_found(move found, used)
+    } else { grouped_found(move found, loose) }
+    m.find.found = lines
+    m.find.titles = titles
     m.find.at = 0
     m.find.top = 0
 }
@@ -1125,9 +1138,10 @@ priv fn findable(m: Model) -> Vec<Found> {
     for (name, place) in move menu_paths() { if !paths.contains_str(name) { paths.put(move name, move place) } }
     for c in commands(m) {
         let why = missing(m, c.needs)
+        let why_free = why.is_empty()
         let keys = m.with_own_keys(m.keys_of(c))
         let side = if !keys.is_empty() { keys } else if c.track && why.is_empty() { target_name(m) } else { "" }
-        all.push(Found { target: .Command { name: c.name.clone() }, name: c.name.clone(), side, why, words: c.words.clone(), place: (paths.get_str(c.name) ?? "").clone() })
+        all.push(Found { target: .Command { name: c.name.clone() }, name: c.name.clone(), side, why, words: c.words.clone(), place: (paths.get_str(c.name) ?? "").clone(), fits: why_free && c.needs.on_selection() })
     }
     for t in p.tracks {
         let side = if t.kind == session.GROUP { "Group" } else if t.kind == session.RETURN { "Return" } else { "Track" }

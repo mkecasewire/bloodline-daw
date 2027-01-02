@@ -1,0 +1,108 @@
+/// The groups of what the search with Ctrl+K finds. The group with the best hit stands first, so the first line stays the first.
+namespace app;
+
+/// How many of the last used lines an empty search shows first.
+pub const SEARCH_USED: u64 = 5
+
+/// A kind of line in the search.
+@derive(Copy, Eq)
+pub enum SearchGroup { Used, Fits, Command, Panel, Instrument, Effect, Song, Sound, Guide }
+
+/// Its title.
+pub fn SearchGroup.title(g: SearchGroup) -> str {
+    match g {
+        .Used => "Last used", .Fits => "For what is selected", .Command => "Commands", .Panel => "Panels", .Instrument => "Instruments"
+        .Effect => "Effects", .Song => "In this song", .Sound => "Sounds", .Guide => "The guide"
+    }
+}
+
+/// Lines in a row that belong together: the first of them, counted in what was found.
+@derive(Copy, Eq)
+pub struct SearchTitle { pub group: SearchGroup, pub first: u64 }
+
+/// The group of a line. A command whose name ends with "…" opens a panel.
+pub fn Found.group(f: Found) -> SearchGroup {
+    match f.target {
+        .Command { name } => if name.starts_with("Add effect") { .Effect } else if name.starts_with("Use instrument") || name.starts_with("Use kit") { .Instrument } else if name.ends_with("…") { .Panel } else { .Command }
+        .Track { .. } | .Clip { .. } | .File { .. } | .Jump { .. } => .Song
+        .Sound { .. } | .Sounds => .Sound
+        .Question { .. } | .Definition { .. } => .Guide
+    }
+}
+
+/// Puts the lines of each group together, in the order in which the groups and their lines came. The `last` ones stay at the end.
+pub fn grouped_found(move found: Vec<Found>, last: u64) -> (Vec<Found>, Vec<SearchTitle>) {
+    let end = std.u64.saturating_sub(found.len(), last)
+    let order: Vec<SearchGroup> = []
+    let parts: Vec<Vec<Found>> = []
+    let tail: Vec<Found> = []
+    let at: u64 = 0
+    for f in move found {
+        if at >= end { tail.push(move f) } else {
+            let group = f.group()
+            if order.find_index({ g => g == group }) is .Some(i) { parts[i].push(move f) } else { order.push(group); parts.push([move f]) }
+        }
+        at += 1
+    }
+    let out: Vec<Found> = []
+    let titles: Vec<SearchTitle> = []
+    let i: u64 = 0
+    for part in move parts {
+        titles.push(SearchTitle { group: order[i], first: out.len() })
+        out.append_move(part)
+        i += 1
+    }
+    for f in move tail {
+        let group = f.group()
+        if titles.is_empty() || titles[titles.len() - 1].group != group { titles.push(SearchTitle { group, first: out.len() }) }
+        out.push(move f)
+    }
+    (out, titles)
+}
+
+/// What an empty search shows: the `used` first lines, at most `SEARCH_USED` of them, what fits the selection, and then the rest in groups.
+pub fn opening_found(move found: Vec<Found>, used: u64) -> (Vec<Found>, Vec<SearchTitle>) {
+    let out: Vec<Found> = []
+    let fits: Vec<Found> = []
+    let rest: Vec<Found> = []
+    let at: u64 = 0
+    for f in move found {
+        if at < used && at < SEARCH_USED { out.push(move f) } else if f.fits { fits.push(move f) } else { rest.push(move f) }
+        at += 1
+    }
+    let titles: Vec<SearchTitle> = []
+    if !out.is_empty() { titles.push(SearchTitle { group: .Used, first: 0 }) }
+    if !fits.is_empty() { titles.push(SearchTitle { group: .Fits, first: out.len() }) }
+    out.append_move(fits)
+    let (others, more) = grouped_found(move rest, 0)
+    for t in more { titles.push(SearchTitle { first: t.first + out.len(), ..t }) }
+    out.append_move(others)
+    (out, titles)
+}
+
+/// Whether a command works on selected clips or selected time.
+pub fn Need.on_selection(n: Need) -> bool {
+    n is .Selected | .Clip | .Audio | .AudioClips | .Recording | .NoteClip | .OneNote | .Wheels | .Time | .Clips | .Fits
+}
+
+/// The pieces of a name, each with whether one of the typed `words`, in small letters, is there.
+pub fn found_letters(name: str, words: [str]) -> Vec<(str, bool)> {
+    let low = std.text.lower(name)
+    // A few letters get longer when they get small, and then the places differ.
+    if low.len() != name.len() || name.is_empty() { return [(name.clone(), false)] }
+    let hit = Vec.filled<bool>(name.len(), false)
+    for w in words {
+        if w.is_empty() { continue }
+        for i in 0..low.len() {
+            if i + w.len() <= low.len() && std.bytes.of_str(low)[i..i + w.len()] == std.bytes.of_str(w) { for k in i..i + w.len() { hit[k] = true } }
+        }
+    }
+    let out: Vec<(str, bool)> = []
+    let from: u64 = 0
+    for i in 1..name.len() + 1 {
+        if i < name.len() && hit[i] == hit[from] { continue }
+        out.push((name[from..i].clone(), hit[from]))
+        from = i
+    }
+    out
+}
