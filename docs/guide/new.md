@@ -186,7 +186,8 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   Keyboards that tell your fingers apart (MPE) play and record that, too. [Draw the pitch of single notes, on or
   off](app) See [Writing notes](notes.md).
 - **Make a part swing.** Give notes or the pieces of a loop a ready [groove](words.md#groove), or click another clip to take its feel. It
-  also works for the hi-hat alone, for the notes you selected and for cells of the launcher. [Groove…](app) See [Swing
+  also works for the hi-hat alone, for the notes you selected and for cells of the launcher. The panel draws sixteen steps, early
+  to the left and late to the right, with the notes of the clip beside them before and after. [Groove…](app) See [Swing
   and groove](groove.md).
 - **Try thirty more grooves.** Hear one on a hi-hat, keep the feel of a clip for another song or share it as a file.
   [Groove…](app) See [Swing and groove](groove.md).

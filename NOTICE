@@ -18,3 +18,9 @@ https://github.com/facebookresearch/stem-fission
   `unmix/` was written for Bloodline from its code around the model (`encoder.py`, `separator.py`, `pipeline.py`): how a song is cut,
   mirrored, turned into spectra and joined again. `unmix/reference_tests.blood` has numbers that this code calculated. No code or weights of
   it are here.
+
+PoraUI 0.4.0
+Copyright 2026 Porabuild / PoraUI contributors, Apache License 2.0
+https://github.com/Porabuild/PoraUI
+  `app/` is built with its packages `poraui`, `poraui.core` and `poraui.theme`, unchanged. `poraui/` has its licence and its NOTICE, which go
+  into the site as `dist/poraui/`.

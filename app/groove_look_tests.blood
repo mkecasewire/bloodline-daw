@@ -1,0 +1,45 @@
+/// Tests for the picture of a groove: who comes early, who comes late, and what Timing does to the bars.
+namespace app;
+
+test "swing of 60 percent moves every second sixteenth by the right time" {
+    let r = Rig.new()
+    let id = put_notes(mut r, 8.0, 4.0, [0.0, 0.25, 0.5, 0.75, 1.0, 1.25])
+    r.m.groove.ready = 1
+    r.m.groove.steps = 4
+    r.m.groove.amounts = [60.0, 50.0, 0.0]
+    open_on(mut r, [id])
+    // Swing puts every second sixteenth a third of a step late. At 60% that is a fifth of a step, 0.05 beats.
+    assert starts_of(r.m, id) == "0 0.3 0.5 0.8 1 1.3"
+    let steps = groove_steps(r.m.groove, 4.0)
+    assert steps.len() == 16
+    for i in 0..16 {
+        let (shift, _) = steps[i]
+        if i % 2 == 0 { assert shift == 0.0 } else { assert std.f64.abs(shift - 0.2) < 0.000001 }
+    }
+}
+
+test "at 0 all bars are in the middle" {
+    let r = Rig.new()
+    let id = put_notes(mut r, 8.0, 4.0, [0.0, 0.25, 0.5, 0.75])
+    r.m.groove.ready = 1
+    r.m.groove.steps = 4
+    r.m.groove.amounts = [0.0, 50.0, 0.0]
+    open_on(mut r, [id])
+    assert starts_of(r.m, id) == "0 0.25 0.5 0.75"
+    let steps = groove_steps(r.m.groove, 4.0)
+    assert steps.len() == 16
+    for (shift, _) in steps { assert shift == 0.0 }
+}
+
+test "the notes of the clip lie before and after the groove" {
+    let r = Rig.new()
+    let id = put_notes(mut r, 8.0, 4.0, [0.0, 0.25, 0.5, 0.75])
+    r.m.groove.ready = 1
+    r.m.groove.steps = 4
+    r.m.groove.amounts = [100.0, 50.0, 0.0]
+    open_on(mut r, [id])
+    let (before, after) = groove_marks(r.m.groove, 4.0)
+    assert before.len() == 4 && after.len() == 4
+    assert std.f64.abs(before[1] - 0.0625) < 0.000001
+    assert after[1] > before[1]
+}

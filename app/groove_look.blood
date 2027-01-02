@@ -1,0 +1,174 @@
+/// The picture of a groove: sixteen steps, early to the left and late to the right, with the notes of the clip beside them.
+namespace app;
+
+/// Height of the picture and of the small pictures of the other feels.
+pub const GROOVE_LOOK_H: f64 = 132.0
+priv const LOOK_STEPS: u64 = 16
+priv const LOOK_CHART_H: f64 = 64.0
+priv const LOOK_DOTS_W: f64 = 52.0
+priv const LOOK_FEEL_W: f64 = 96.0
+
+/// Sixteen steps of one bar. The first number is early (negative) or late (positive), as a fraction of one step after Timing.
+/// The second is the strength of that step, from 0 to 1.
+pub fn groove_steps(g: Grooving, beats: f64) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = []
+    let time = g.amounts[0] / 100.0
+    let .Some(shape) = g.shape(beats) else {
+        for _ in 0..LOOK_STEPS { out.push((0.0, 0.0)) }
+        return out
+    }
+    let count = shape.steps.len()
+    let step = if count == 0 { 0.0 } else { shape.beats / count.to_f64() }
+    for i in 0..LOOK_STEPS {
+        if count == 0 || step <= 0.0 { out.push((0.0, 0.0)); continue }
+        let at = i * count / LOOK_STEPS
+        if shape.steps[at] is .Some(feel) {
+            out.push((feel.shift / step * time, feel.strength))
+        } else { out.push((0.0, 0.0)) }
+    }
+    out
+}
+
+/// Places of the notes of the chosen clip in one bar, from 0 to 1, before the groove and after it.
+pub fn groove_marks(g: Grooving, beats: f64) -> (Vec<f64>, Vec<f64>) {
+    let before: Vec<f64> = []
+    let after: Vec<f64> = []
+    if beats <= 0.0 || g.base.lists.is_empty() { return (before, after) }
+    let xs = g.base.lists[0].1
+    let made = if g.made.is_empty() { [] } else { g.made[0] }
+    for i in 0..xs.len() {
+        if !(xs[i].on && !xs[i].fixed && (g.pad is .None || g.pad == .Some(xs[i].was.pitch))) { continue }
+        before.push(wrap_bar(xs[i].was.start, beats))
+        let start = if i < made.len() && made[i] is .Some(n) { n.start } else { xs[i].was.start }
+        after.push(wrap_bar(start, beats))
+    }
+    (before, after)
+}
+
+priv fn dot(mut c: ui.canvas.Ctx, x: f64, y: f64, colour: u32) {
+    let a = ui.canvas.Pt.new(x.to_f32(), y.to_f32())
+    c.line(a, a, ui.canvas.StrokeStyle { width: 5.0, ink: rgb(colour), caps: ui.CAP_ROUND })
+}
+
+priv fn wrap_bar(start: f64, beats: f64) -> f64 {
+    let at = start - std.f64.floor(start / beats) * beats
+    std.f64.clamp(at / beats, 0.0, 0.999)
+}
+
+/// The sixteen steps, the notes beside them, and small pictures of the other feels on this page.
+pub fn groove_look(mut v: ui.View<Msg>, m: Model) {
+    let g = m.groove
+    let beats = m.bars().at(m.marker)
+    let steps = groove_steps(g, beats)
+    let (before, after) = groove_marks(g, beats)
+    let inner = GROOVE_W - 24.0
+    let t = pora_theme(m)
+    v.col("look", ui.Box { h: px(GROOVE_LOOK_H), gap: 4.0 }) { mut v =>
+        let chart_w = inner - LOOK_DOTS_W - 4.0
+        v.row("now", ui.Box { h: px(LOOK_CHART_H), w: px(inner), gap: 4.0 }) { mut v =>
+            v.stack("steps-box", ui.Box { w: px(chart_w), h: px(LOOK_CHART_H) }) { mut v =>
+                poraui.bar_chart(mut v, "steps", "Sixteen steps", steps_chart(steps), poraui.ChartState.new(), t, look_chart(chart_w, false)) { _ => ask_groove(.Ignore) }
+            }
+            v.stack("notes", ui.Box { w: px(LOOK_DOTS_W), h: px(LOOK_CHART_H) }) { mut v =>
+                write(mut v, "Before", 2.0, 4.0, 48.0, 12.0, DIM_TEXT, ui.Font.sized(9.0, 0))
+                write(mut v, "After", 2.0, 36.0, 48.0, 12.0, DIM_TEXT, ui.Font.sized(9.0, 0))
+                v.canvas_static("dots", ui.Size { w: LOOK_DOTS_W.to_f32(), h: LOOK_CHART_H.to_f32() }, |mut c| {
+                    for x in before { dot(mut c, 8.0 + x * 36.0, 22.0, DIM_TEXT) }
+                    for x in after { dot(mut c, 8.0 + x * 36.0, 54.0, LINK) }
+                })
+                v.decorative()
+            }
+        }
+        groove_feel_charts(mut v, m, beats)
+    }
+}
+
+priv fn look_chart(width: f64, small: bool) -> poraui.Chart {
+    poraui.Chart {
+        width: width.to_f32(), height: LOOK_CHART_H.to_f32(), horizontal: true, axes: false, legend: false, tooltip: false, grid: false
+        animate: false, bar_width: if small { 2.0 } else { 3.0 }, bar_radius: 0.0, from_zero: true
+    }
+}
+
+priv fn steps_chart(steps: Vec<(f64, f64)>) -> poraui.ChartData {
+    let labels: Vec<str> = ["${i + 1}" for i in 0..LOOK_STEPS]
+    let late: Vec<f64> = [shift for (shift, _) in steps]
+    poraui.ChartData.new(move labels, [poraui.ChartSeries { label: "Early or late", values: move late }], .Compact).with_range(.Some(-0.5), .Some(0.5))
+}
+
+// Small pictures of the other ready grooves on this page, so that swing is seen at a glance.
+priv fn groove_feel_charts(mut v: ui.View<Msg>, m: Model, beats: f64) {
+    let g = m.groove
+    let rows: u64 = if g.page == 0 { 7 } else { 5 }
+    let first = if g.page == 0 { 0 } else { 14 + (g.page - 1) * 10 }
+    let last = first + rows * 2
+    let others: Vec<u64> = []
+    for i in first..last {
+        if g.source.is_none() && g.ready.to_u64() == i { continue }
+        others.push(i)
+    }
+    let inner = GROOVE_W - 24.0
+    let t = pora_theme(m)
+    let feel_rows = if others.is_empty() { 1 } else { (others.len() + 2) / 3 }
+    v.scroll("feels", ui.Box { h: px(LOOK_CHART_H), w: px(inner) }) { mut v =>
+        v.col("feel-rows", ui.Box { h: px(feel_rows.to_f64() * (LOOK_CHART_H + 2.0) - 2.0), gap: 2.0 }) { mut v =>
+            let row: u64 = 0
+            while row < feel_rows {
+                v.row_ix(row, ui.Box { h: px(LOOK_CHART_H), gap: 4.0 }) { mut v =>
+                    for slot in 0..3u64 {
+                        let at = row * 3 + slot
+                        if at >= others.len() { continue }
+                        let i = others[at]
+                        let data = feel_chart(i.to_u32(), beats, g.steps, g.amounts[0])
+                        v.stack_ix(i, ui.Box { w: px(LOOK_FEEL_W), h: px(LOOK_CHART_H) }) { mut v =>
+                            poraui.bar_chart(mut v, "feel$i", "Feel of ${notes.GROOVE_NAMES[i]}", data, poraui.ChartState.new(), t, look_chart(LOOK_FEEL_W, true)) { _ => ask_groove(.Ignore) }
+                        }
+                    }
+                }
+                row += 1
+            }
+        }
+    }
+}
+
+priv fn feel_chart(index: u32, beats: f64, steps: u32, timing: f64) -> poraui.ChartData {
+    let count = (beats * steps.to_f64()).to_u64()
+    let n = if count == 0 { 1 } else { std.num.min(count, LOOK_STEPS) }
+    let labels: Vec<str> = ["${i + 1}" for i in 0..n]
+    let values: Vec<f64> = []
+    let shape = notes.groove_preset(index, beats, if count == 0 { 1 } else { count }) catch {
+        notes.Invalid.BadNote | notes.Invalid.BadSetting | notes.Invalid.TooLarge => {
+            for _ in 0..n { values.push(0.0) }
+            return poraui.ChartData.new(labels, [poraui.ChartSeries { label: "Early or late", values: move values }], .Compact)
+        }
+    }
+    let step = shape.beats / shape.steps.len().to_f64()
+    for i in 0..n {
+        let at = i * shape.steps.len() / n
+        if shape.steps[at] is .Some(feel) && step > 0.0 { values.push(feel.shift / step * timing / 100.0) } else { values.push(0.0) }
+    }
+    poraui.ChartData.new(move labels, [poraui.ChartSeries { label: "Early or late", values: move values }], .Compact).with_range(.Some(-0.5), .Some(0.5))
+}
+
+/// Timing, Strength and Chance as PoraUI sliders. A double click puts the usual value back.
+pub fn groove_pora_slider(mut v: ui.View<Msg>, m: Model, i: u64) {
+    let g = m.groove
+    let value = g.amounts[i]
+    let text = "${value.to_u32()}%"
+    let t = pora_theme(m)
+    v.row_ix(i, ui.Box { h: px(26.0), align: .Center, gap: 6.0 }) { mut v =>
+        write(mut v, GROOVE_SLIDERS[i].0, 0.0, 6.0, 70.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+        v.space()
+        poraui.slider(mut v, GROOVE_SLIDERS[i].0, GROOVE_SLIDERS[i].0, value.to_f32(), t, poraui.Slider {
+            min: 0.0, max: 100.0, step: 1.0, width: 168.0, show_label: false
+        }) { x => ask_groove(.Amount { index: i, value: x.to_f64() }) }
+        write(mut v, text, 0.0, 6.0, 36.0, 14.0, TEXT, ui.Font.aligned(10.5, 0, .Right))
+        for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] { v.on_key(key, ui.Mods {}, ask_groove(.Step { index: i, up })) }
+        v.on_input(|move e| {
+            match e.kind {
+                .Down { button: .Left, clicks } => if clicks == 2 { .Send(ask_groove(.Reset { index: i })) } else { .Pass }
+                _ => .Pass
+            }
+        })
+    }
+}
