@@ -1,0 +1,92 @@
+/// The sphere of dots of Voices.
+namespace app;
+
+// An app whose first track sings at this level, with the window in front.
+priv fn choir_show_rig(level: f64) -> Rig {
+    let r = air_rig(catalog.CHOIR)
+    r.m.face.device = edited(r)
+    r.m.levels = [Level { now: level, peak: level } for _ in 0..4]
+    r
+}
+
+priv fn choir_show_strokes(mut r: Rig) -> u64 {
+    r.redraw()
+    r.s.shell.core.fb.strokes.len()
+}
+
+// How wide and how high a sphere of eight is.
+priv fn choir_show_reach(s: ChoirSphere) -> (f64, f64) {
+    let (wide, high): (f64, f64) = (0.0, 0.0)
+    for band in 0..s.singers { for row in 0..CHOIR_SHOW_ROWS { for i in 0..CHOIR_SHOW_DOTS {
+        let (x, y, _) = choir_show_dot(s, band, row, i)
+        wide = std.f64.max(wide, std.f64.abs(x))
+        high = std.f64.max(high, std.f64.abs(y))
+    } } }
+    (wide, high)
+}
+
+test "one singer draws one band of dots and eight draw eight" {
+    let r = choir_show_rig(0.0)
+    let id = edited(r)
+    r.m.song.set_device_param(id, catalog.VOICES_SINGERS, 1.0)
+    let one = choir_show_strokes(mut r)
+    let band = CHOIR_SHOW_ROWS * CHOIR_SHOW_DOTS
+    for count in 2..9u64 {
+        r.m.song.set_device_param(id, catalog.VOICES_SINGERS, count.to_f64())
+        assert choir_show_strokes(mut r) == one + (count - 1) * band
+    }
+}
+
+test "the sphere for a vowel between two others lies between their shapes, wide for ah and narrow for oo" {
+    let shape: fn(f64) -> (f64, f64) = { vowel => choir_show_reach(ChoirSphere { singers: 8, width: 0.7, vowel }) }
+    for i in 0..4u64 {
+        let (a, between, b) = (shape(i.to_f64()), shape(i.to_f64() + 0.5), shape(i.to_f64() + 1.0))
+        assert b.0 < between.0 && between.0 < a.0
+        assert std.f64.min(a.1, b.1) < between.1 && between.1 < std.f64.max(a.1, b.1)
+    }
+    assert shape(0.0).0 > 2.0 * shape(4.0).0
+    // Halfway through the slide the mouths are between the two as well.
+    let way = choir_show_glide(0.0, 4.0, 0.1, 0.4)
+    assert way > 1.0 && way < 3.0 && choir_show_glide(0.0, 4.0, 0.4, 0.4) > 3.7 && choir_show_glide(0.0, 4.0, 0.01, 0.0) == 4.0
+}
+
+test "the bands lie apart as the singers stand, and all of it stays on its stage" {
+    let close = choir_show_reach(ChoirSphere { singers: 8, width: 0.0, vowel: 0.0 })
+    let apart = choir_show_reach(ChoirSphere { singers: 8, width: 1.0, vowel: 0.0 })
+    assert apart.1 > 1.2 * close.1
+    for vowel in 0..5u64 {
+        let loud = ChoirSphere { singers: 8, width: 1.0, vowel: vowel.to_f64(), bands: [ChoirBand { turn: 1.0, cents: 100.0, loud: 1.0 }; 8] }
+        let (wide, high) = choir_show_reach(loud)
+        assert wide < CHOIR_SHOW.0 / 2.0 - 3.0 && high < CHOIR_SHOW.1 / 2.0 - 3.0
+    }
+}
+
+test "the sphere moves while the track sounds, rests in silence and does not fly with less motion" {
+    let r = choir_show_rig(0.0)
+    let id = edited(r)
+    for (index, value) in [(catalog.VOICES_SINGERS, 2.0f64), (catalog.VOICES_DETUNE, 50.0), (catalog.VOICES_VIBRATO, 100.0), (catalog.VOICES_RATE, 2.0), (catalog.VOICES_DELAY, 0.0), (catalog.VOICES_DRIFT, 0.0), (catalog.VOICES_TIMING, 0.0), (catalog.VOICES_ROBOT, 0.0)] { r.m.song.set_device_param(id, index, value) }
+    r.m.advance_choir(0.05)
+    r.m.stale = false
+    r.m.rotor.turns = false
+    r.m.advance_choir(0.05)
+    assert !r.m.stale && !r.m.rotor.turns && r.m.choir.time == 0.0
+
+    r.m.levels = [Level { now: 0.5, peak: 0.5 } for _ in 0..4]
+    for _ in 0..25 { r.m.advance_choir(0.05) }
+    assert r.m.stale && r.m.rotor.turns
+    let .Some(x) = r.m.song.device(id) else { assert false; return }
+    let s = r.m.choir_sphere(x, 0.0)
+    // The two are out of tune to either side and drift apart. The first one has done two and a half rounds, two in a second.
+    assert s.bands[0].turn < -1.0 && s.bands[1].turn > 1.0 && s.bands[0].loud > 0.5
+    assert std.f64.abs(r.m.choir.swing - 2.5) < 1.0e-9
+    r.m.choir.swing = 2.25
+    assert std.f64.abs(r.m.choir_sphere(x, 0.0).bands[0].cents - 100.0) < 1.0e-6
+
+    r.m.rotor = Rotor { still: true }
+    let before = r.m.choir.swing
+    r.m.advance_choir(0.05)
+    r.m.stale = false
+    r.m.advance_choir(0.05)
+    assert !r.m.stale && !r.m.rotor.turns && r.m.choir.swing == before
+    assert r.m.choir_sphere(x, 0.0).bands[0].cents == 0.0 && r.m.choir_sphere(x, 0.0).bands[1].turn == 0.0
+}

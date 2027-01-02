@@ -1,9 +1,9 @@
-/// The face of the Choir in its window: a mouth that sings the vowel, the singers beside it, and two pages of knobs. The parts that
-/// begin with `air_` serve the face of the winds too. See `face.blood`.
+/// The face of the Choir in its window: a mouth that sings the vowel, the singers beside it as a sphere of
+/// dots, see `choir_show.blood`, and two pages of knobs. The parts that begin with `air_` serve the face of the winds too. See `face.blood`.
 namespace app;
 
 /// The width and height that it is drawn for.
-pub const CHOIR_FACE: (f64, f64) = (980.0, 512.0)
+pub const CHOIR_FACE: (f64, f64) = (980.0, 636.0)
 
 /// The colours of a face, each text among them at least 4.5 to 1 on the ground and on a panel.
 @derive(Copy)
@@ -27,17 +27,16 @@ pub fn draw_choir_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let (w, h) = CHOIR_FACE
     let page = if m.dock is .Some(d) { std.num.min(d.page, 1) } else { 0 }
     let stepping = x.params[catalog.VOICES_STEP.to_u64()] != 0.0
-    let gone: Option<f64> = if stepping { m.air_step(x) } else { .None }
-    // Without a sounding note it is the vowel that the next one begins with.
-    let step = ((gone ?? 0.0) % std.f64.max(1.0, std.f64.round(m.value_now(x, catalog.VOICES_STEPS)))).to_u32()
-    let vowel = std.f64.clamp(m.value_now(x, if stepping { catalog.VOICES_STEP_1 + step } else { catalog.VOICES_VOWEL }), 0.0, 4.0)
-    let said = if !stepping { "" } else if gone.is_some() { "Step ${step + 1}" } else { "Starts with step 1" }
+    let (vowel, gone) = m.choir_vowel(x, if m.dock is .Some(d) { d.track } else { 0 })
+    let said = if !stepping { "" } else if gone is .Some(step) { "Step ${step + 1}" } else { "Starts with step 1" }
     block(mut v, 0.0, 0.0, w, h, rgb(look.ground))
     write(mut v, "Voices", 22.0, 13.0, 200.0, 18.0, look.ink, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
     air_tabs(mut v, look, page, ["Voice", "Movement"], CHOIR_SIDE + CHOIR_SIDE_W - 200.0)
     at_place(mut v, 1, MOUTH_AT.0, MOUTH_AT.1) { mut v => v.stack("mouth", ui.Box { w: px(MOUTH_W), h: px(MOUTH_H) }) { mut v =>
         picture(mut v, "choir-mouth-25", std.f64.round(vowel / 4.0 * (MOUTH_PICTURES - 1).to_f64()).to_u32(), 0.0, 0.0, MOUTH_W, MOUTH_H)
     } }
+    air_panel(mut v, look, CHOIR_SIDE, 44.0, CHOIR_SIDE_W, 300.0, "Singers")
+    at_place(mut v, 3, CHOIR_SIDE, 70.0) { mut v => choir_show(mut v, m, x, look, vowel) }
     if page == 0 { choir_voice(mut v, m, x, look) } else { choir_movement(mut v, m, x, look) }
     // Above the picture of the mouth.
     at_place(mut v, 2, MOUTH_AT.0, MOUTH_AT.1) { mut v => choir_field(mut v, m, x, look, vowel, !stepping, said) }
@@ -90,52 +89,24 @@ priv fn choir_field(mut v: ui.View<Msg>, m: Model, x: session.Device, look: AirL
 }
 
 priv fn choir_voice(mut v: ui.View<Msg>, m: Model, x: session.Device, look: AirLook) {
-    air_panel(mut v, look, CHOIR_SIDE, 44.0, CHOIR_SIDE_W, 300.0, "Singers")
-    choir_singers(mut v, m, x, look)
-    air_knobs(mut v, m, x, look, [(catalog.VOICES_SINGERS, "Singers"), (catalog.VOICES_WIDTH, "Width"), (catalog.VOICES_DETUNE, "Detune"), (catalog.VOICES_TIMING, "Timing"), (catalog.VOICES_TIMBRE, "Timbre")], CHOIR_SIDE + 4.0, 262.0, 72.0, 40.0)
+    air_panel(mut v, look, 20.0, 512.0, MOUTH_W, 112.0, "Together")
+    air_knobs(mut v, m, x, look, [(catalog.VOICES_SINGERS, "Singers"), (catalog.VOICES_WIDTH, "Width"), (catalog.VOICES_DETUNE, "Detune"), (catalog.VOICES_TIMING, "Timing"), (catalog.VOICES_TIMBRE, "Timbre")], 30.0, 536.0, 108.0, 48.0)
     air_panel(mut v, look, 20.0, 356.0, MOUTH_W, 144.0, "Voice")
     air_knobs(mut v, m, x, look, [(catalog.VOICES_VOWEL, "Vowel"), (catalog.VOICES_SIZE, "Deep to high"), (catalog.VOICES_BREATH, "Breath"), (catalog.VOICES_BRIGHTNESS, "Brightness"), (catalog.VOICES_LEVEL, "Level")], 30.0, 386.0, 108.0, 70.0)
-    air_panel(mut v, look, CHOIR_SIDE, 356.0, CHOIR_SIDE_W, 144.0, "Each note")
+    air_panel(mut v, look, CHOIR_SIDE, 356.0, CHOIR_SIDE_W, 268.0, "Each note")
     let e = Envelope { attack: .Some(catalog.VOICES_ATTACK), decay: .Some(catalog.VOICES_DECAY), sustain: .Some(catalog.VOICES_SUSTAIN), release: .Some(catalog.VOICES_RELEASE) }
-    let (line, _) = m.envelope_line(x, e, 268.0, 50.0)
-    at_place(mut v, 60, CHOIR_SIDE + 84.0, 364.0) { mut v => v.canvas_static("envelope", ui.Size { w: 268.0, h: 50.0 }, |mut c| { join(mut c, envelope_curve(line, false), if x.on { look.glow } else { look.edge }) }) }
-    air_knobs(mut v, m, x, look, [(catalog.VOICES_ATTACK, "Attack"), (catalog.VOICES_DECAY, "Decay"), (catalog.VOICES_SUSTAIN, "Sustain"), (catalog.VOICES_RELEASE, "Release"), (catalog.VOICES_START, "Start"), (catalog.VOICES_ROBOT, "Robotic")], CHOIR_SIDE + 4.0, 418.0, 60.0, 40.0)
-}
-
-// The singers of a note: how many, how far apart, how different, and how far out of tune. They hop with the sound, each a little late.
-priv fn choir_singers(mut v: ui.View<Msg>, m: Model, x: session.Device, look: AirLook) {
-    let count = std.f64.round(m.value_now(x, catalog.VOICES_SINGERS)).to_u64()
-    let apart = 9.0 + 33.0 * m.value_now(x, catalog.VOICES_WIDTH)
-    let (level, late) = (m.air_level(), m.travel_now(x, catalog.VOICES_TIMING))
-    let tall = 84.0 - 12.0 * m.value_now(x, catalog.VOICES_SIZE)
-    at_place(mut v, 61, CHOIR_SIDE, 74.0) { mut v => v.stack("singers", ui.Box { w: px(CHOIR_SIDE_W), h: px(170.0) }) { mut v =>
-        v.decorative()
-        air_box(mut v, 24.0, 142.0, CHOIR_SIDE_W - 48.0, 3.0, 1.5, rgb(look.edge))
-        for i in 0..count {
-            let side = i.to_f64() - (count - 1).to_f64() / 2.0
-            let odd = if i % 2 == 0 { 1.0 } else { -1.0 }
-            let own = tall * (1.0 + 0.22 * odd * m.value_now(x, catalog.VOICES_TIMBRE))
-            let hop = if level < 0.01 { 0.0 } else { 14.0 * level * std.f64.abs(std.f64.sin(5.0 * m.air_time() - 2.0 * late * i.to_f64())) }
-            let lean = 10.0 * odd * m.travel_now(x, catalog.VOICES_DETUNE)
-            let (middle, foot) = (CHOIR_SIDE_W / 2.0 + side * apart, 140.0 - hop)
-            let shade = if level >= 0.01 { rgb(look.glow) } else if i % 2 == 0 { rgb(look.dim) } else { rgb(0x8d7fa0) }
-            // A line around each keeps those that stand close apart.
-            air_box(mut v, middle - 12.0, foot - own, 24.0, own, 12.0, rgb(look.panel))
-            air_box(mut v, middle - 10.0, foot - own + 2.0, 20.0, own - 2.0, 10.0, shade)
-            air_box(mut v, middle - 10.0 + lean * 0.4, foot - own - 23.0, 20.0, 20.0, 10.0, rgb(look.panel))
-            air_box(mut v, middle - 8.0 + lean * 0.4, foot - own - 21.0, 16.0, 16.0, 8.0, shade)
-        }
-    } }
+    let (line, _) = m.envelope_line(x, e, 332.0, 124.0)
+    at_place(mut v, 60, CHOIR_SIDE + 18.0, 390.0) { mut v => v.canvas_static("envelope", ui.Size { w: 332.0, h: 124.0 }, |mut c| { join(mut c, envelope_curve(line, false), if x.on { look.glow } else { look.edge }) }) }
+    air_knobs(mut v, m, x, look, [(catalog.VOICES_ATTACK, "Attack"), (catalog.VOICES_DECAY, "Decay"), (catalog.VOICES_SUSTAIN, "Sustain"), (catalog.VOICES_RELEASE, "Release"), (catalog.VOICES_START, "Start"), (catalog.VOICES_ROBOT, "Robotic")], CHOIR_SIDE + 4.0, 536.0, 60.0, 48.0)
 }
 
 priv fn choir_movement(mut v: ui.View<Msg>, m: Model, x: session.Device, look: AirLook) {
     let step = catalog.VOICES_STEP_1
-    air_panel(mut v, look, CHOIR_SIDE, 44.0, CHOIR_SIDE_W, 300.0, "Vowel steps")
-    air_knobs(mut v, m, x, look, [(catalog.VOICES_STEP, "Length"), (catalog.VOICES_STEPS, "Steps")], CHOIR_SIDE + 94.0, 74.0, 90.0, 54.0)
-    for row in 0..2u32 { for i in 0..4u32 {
-        let index = step + 4 * row + i
-        air_knobs(mut v, m, x, look, [(index, "${4 * row + i + 1}")], CHOIR_SIDE + 14.0 + 85.0 * i.to_f64(), 176.0 + 82.0 * row.to_f64(), 85.0, 40.0)
-    } }
+    air_panel(mut v, look, 20.0, 512.0, CHOIR_SIDE + CHOIR_SIDE_W - 20.0, 112.0, "Vowel steps")
+    air_knobs(mut v, m, x, look, [(catalog.VOICES_STEP, "Length"), (catalog.VOICES_STEPS, "Steps")], 28.0, 536.0, 90.0, 48.0)
+    for i in 0..8u32 {
+        air_knobs(mut v, m, x, look, [(step + i, "${i + 1}")], 232.0 + 89.0 * i.to_f64(), 536.0, 89.0, 48.0)
+    }
     air_panel(mut v, look, 20.0, 356.0, 440.0, 144.0, "Vibrato")
     air_knobs(mut v, m, x, look, [(catalog.VOICES_VIBRATO, "Amount"), (catalog.VOICES_RATE, "Rate"), (catalog.VOICES_DELAY, "Delay"), (catalog.VOICES_DRIFT, "Drift")], 24.0, 386.0, 108.0, 70.0)
     air_panel(mut v, look, 472.0, 356.0, 488.0, 144.0, "Playing")
@@ -148,10 +119,14 @@ priv fn choir_movement(mut v: ui.View<Msg>, m: Model, x: session.Device, look: A
 
 /// How loud the track of the open instrument is, from 0 to 1.
 fn Model.air_level(m: Model) -> f64 {
-    let .Some(d) = m.dock else { return 0.0 }
+    if m.dock is .Some(d) { m.level_of(d.track) } else { 0.0 }
+}
+
+/// The same for any track.
+fn Model.level_of(m: Model, track: u32) -> f64 {
     let tracks = m.song.project().tracks.view_of()
     for i in 0..tracks.len() {
-        if tracks[i].id != d.track { continue }
+        if tracks[i].id != track { continue }
         let at = 2 + 2 * i
         if at + 1 >= m.levels.len() { return 0.0 }
         return std.f64.min(1.0, std.f64.sqrt(std.f64.max(m.levels[at].now, m.levels[at + 1].now)))
@@ -162,13 +137,21 @@ fn Model.air_level(m: Model) -> f64 {
 /// The time that pictures move by, in seconds. It stands still for people who asked for less motion.
 fn Model.air_time(m: Model) -> f64 { if m.rotor.still { 0.0 } else { (m.clock.now % 1000000000000).to_f64() / 1.0e9 } }
 
+// The vowel that the settings ask for on this track, and the step that it comes from, counted from 0. Without a sounding note it is the
+// vowel that the next one begins with.
+fn Model.choir_vowel(m: Model, x: session.Device, track: u32) -> (f64, Option<u32>) {
+    if x.params[catalog.VOICES_STEP.to_u64()] == 0.0 { return (std.f64.clamp(m.value_now(x, catalog.VOICES_VOWEL), 0.0, 4.0), .None) }
+    let steps = std.f64.max(1.0, std.f64.round(m.value_now(x, catalog.VOICES_STEPS)))
+    let step = m.air_step(x, track).map({ move gone => (gone % steps).to_u32() })
+    (std.f64.clamp(m.value_now(x, catalog.VOICES_STEP_1 + (step ?? 0)), 0.0, 4.0), step)
+}
+
 // The steps of the vowel that have gone by since the newest sounding note began, as each voice counts them. None if no written note
 // sounds: a key that is held says nothing about when it was pressed.
-fn Model.air_step(m: Model, x: session.Device) -> Option<f64> {
-    let .Some(d) = m.dock else { return .None }
+priv fn Model.air_step(m: Model, x: session.Device, track: u32) -> Option<f64> {
     let ring = session.seconds_to_beats(m.value_now(x, catalog.VOICES_RELEASE), m.bpm())
-    let since = m.air_since(session.Layer { of: d.track }, ring)
-    if m.song.track(d.track) is .Some(t) && t.layer is .Some(l) {
+    let since = m.air_since(session.Layer { of: track }, ring)
+    if m.song.track(track) is .Some(t) && t.layer is .Some(l) {
         if m.air_since(l, ring) is .Some(b) && b < (since ?? b + 1.0) { since = .Some(b) }
     }
     since.map({ move b => std.f64.floor(b / synth_synced_beats(x.params[catalog.VOICES_STEP.to_u64()])) })

@@ -198,6 +198,8 @@ export function checks() {
       const seen = await during(count, () => {})
       window.faceLink.play(null)
       await command('Play or stop')
+      // Until the last note has rung out. A picture that still moves paints a part of a text again, and that looks cut off.
+      await quiet(300)
       return seen
     },
     /** Paints the window whole at so many pixels per point, without its texts if they are hidden. Gives its place and its texts. */
