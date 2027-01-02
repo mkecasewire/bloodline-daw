@@ -11,11 +11,75 @@ takes the marks away.
 
 ## January 2027
 
+- **Try real instruments while the song plays.** Choosing another bass, piano or brass section in the panel of a
+  [blood-sound instrument](each-instrument.md) no longer interrupts the music.
+- **Play a piano with strings, or a bass on the left and a piano on the right.** Thirty ready sounds put two to four instruments on your
+  notes, and ten of them divide the keyboard. Choose **Layered sounds** at the left. You can keep your own, too. [Find a
+  sound…](app) See [Choose an instrument](instruments.md).
+- **See the choir sing.** The window of **Voices** shows its singers as a sphere of dots, one band for each. It is wide for
+  an A and narrow for a U, swells with the sound, and moves with **Width**, **Detune** and the vibrato. See [Voices](each-instrument.md).
+- **See how Four sounds mixes its corners.** Its window has a cloud of sparks beside the square. Each corner has a form, and the
+  cloud divides itself between them as the sound does. Below it you read how much comes from each corner. See
+  [Each instrument](each-instrument.md).
+- **See every overtone of Harmonics as a crystal.** Dim crystals show colour A and B as you set them. While a note plays, they
+  light up as far as you hear them. Drag across them to shape the tone. See [Instruments](instruments.md).
+- **See each kick hit.** In the window of the **Kick maker**, every hit from the song or the keys sends out rings. They lie close
+  together while the pitch is high and far apart in the low end. In silence they show the whole kick while you drag its curves.
+  See [Drums](drums.md).
+- **Follow a beat on the pads of the Drum synth.** Open its [window](each-instrument.md): a light runs to the pad that was hit last, brighter for
+  louder hits, and goes out as the drum dies away. The row below the pads shows the hits of the last two bars, the newest on the
+  right. See [Drums](drums.md).
+- **See what the chip plays.** In the window of [Chip](each-instrument.md), a field of coarse pixels draws the wave of every note
+  that sounds. The quick list runs along beside it, and a bright line shows where each note is in its envelope.
+- **See which operator changes which in Six operators.** While a note sounds, a light runs along each line of its window, from the operator
+  that sends to the one that is changed. The line is bright while the sender is loud, and the light is quick at a high ratio. See
+  [Each instrument](each-instrument.md).
+- **Let a sweep arrive exactly where the next part begins.** The window of **Transitions** now has a ruler with the bars and
+  the named parts of your song. If the note ends less than a bar before or after a part, the ruler says by how much. Click
+  the mark at its end to make the note fit. See [Each instrument in detail](each-instrument.md).
+- **See how large a space is and how long it rings.** The effect **Space** now shows a sphere that grows with **Size**.
+  Each loud moment lights it from within, and the light fades with the tail. See [Each effect in detail](each-effect.md).
+- **See every grain of Grain cloud.** Each one flies past as a spark that rises or sinks with its pitch. Turn **Density**,
+  **Pitch** or **Reverse** and watch what changes. See [Effects](effects.md).
+- **See what Bits and Sample rate do in the Bitcrusher.** Its picture is a wave of dots: fewer **Bits** leave fewer heights, and a lower
+  **Sample rate** makes the dots wider. While the song plays, the wave is as loud as the sound. See [Effects](effects.md).
+- **See why a Vocoder is silent.** Its panel shows a bar for each band: the voice goes up, the synth goes down, and they are
+  bright where both meet. If one of them is missing, the picture names its track. See [Each effect](each-effect.md).
+- **See the horn and the drum of a Rotating speaker turn.** Two discs beside its settings show where each points and how
+  fast it turns, so you can watch them speed up and slow down between **Slow** and **Fast**. See [Effects](effects.md).
+
+- **See how Phase synth bends a wave.** Its window shows each line behind ribbed glass. The ribs lie close where the phase runs fast, and the wave below is what Mix, Ring and Noise make. See [Each instrument](each-instrument.md).
+- **See Freeze and blur as a picture that stands still.** Beside its settings, a field of time and pitch shows the sound
+  after the effect. **Freeze** holds it, **Blur** and **Smear** soften it, and **Tones to keep** leaves the strongest rows.
+  See [Each effect in detail](each-effect.md).
+- **See a held note grow into feedback.** Beside the settings of **Sing back** a drop stands for the note that it holds. The overtone
+  that it climbs to grows out of it, with its name, and goes back when the note fades. See [Each effect in detail](each-effect.md).
+- **See which hits a gate lets through.** The picture of the [gate](words.md#gate) shows the last four seconds, in colour where it
+  was open and grey where it was closed. Drag the two lines to choose when it opens and closes. If it flutters, a sentence
+  says what helps.
+- **See how bad Bad line is.** Its picture shows a sentence that loses, repeats or mixes letters where the call drops, fills
+  or adds noise, and a row of packets that came or were lost. Tiny file has no packets: the sentence wears by the damage
+  while sound comes in. In a song with lyrics it uses the line that is sung now. See [Mixing](mixing.md).
+- **See your sound in the wood.** The effect **Wooden body** now shows the instrument that you chose, as large as **Size** says. Lows
+  light up its wide part and highs its top, and a mark shows the frequency that **Notch** cuts, also when **Auto** found it. See
+  [Effects](effects.md).
+- **See how hard Amp and Amp capture are working.** Three glass tubes glow with the level after Input and Gain, and dim for a moment when Sag lets the voltage drop. Amp capture shows the same drawing with the name of its capture. See [Each effect](each-effect.md).
+- **See where a chorus, flanger or phaser is at this moment.** Rings drift apart and together, lines spread, and dark gaps
+  move through the frequencies, in step with the sound. Left and right stand one above the other where they differ.
+- **See at a glance what each track is.** Track heads and the [mixer](mixing.md) show icons for instruments, recordings, groups and returns.
+  The record mark **●** in place of **R** arms a track, and a snowflake stands beside a frozen one.
+- **See Endless climb.** The picture beside **Endless** is a ring of sparks. Each copy is brightest at the top and fades out at the bottom.
+  **Apart** moves the clusters closer or further apart. The ring turns with **One turn** or **Turn time**. See [Each effect in detail](each-effect.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
+- **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on
+  **As recorded** to keep its attack and tail. Each pad can now add up to 12 dB.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
   a trumpet plays the trumpet part and a flute plays the flute part. If a note is out of reach, Bloodline picks
   a sound that can play the whole part. Songs you already saved keep their sounds. See [Import MIDI](import.md).
+- **Watch the four layers of Drone.** Around its rings turns a ring of sparks. Each layer adds as many as its level, in its own
+  colour. **Wander** moves them off their path, **Threat** makes the ring uneven and **Sparks** fly off. It grows with the loudness of
+  the track and rests in silence. Choose **Window** in the title of [Drone](each-instrument.md).
 - **Make a recorded move easier to edit.** Right-click an [automation lane](automation.md) or a stretch of it and choose
   **Fewer points…**. Compare the two lines and see the largest difference before you apply the change.
 - **Find a sound by ear.** Hold **Alt** and drag along the numbers on the ruler to hear short pieces of your
@@ -23,11 +87,19 @@ takes the marks away.
 - **Choose how new devices start.** Set the controls once and choose **Start with these settings from now on**.
   See [Choose starting settings](sounds.md).
 
+- **Set the level of a bad phone line.** [Bad line](mixing.md) has an **Output** knob, and its two radio sounds are rough again
+  without being louder than what goes in. **Guess all lines** in the lyrics no longer gives words a time after the voice has ended.
+
 - **Play a jazz quartet or a small orchestra.** Choose either [template](templates.md) for sixteen bars of original music to change. The first time, connect to the internet to get the instruments of blood-sound.
 
 - **Put all slices of a loop on drum pads at once.** Select the clips and choose **Sound › Put on a drum pad…**, or click
   **Put on drum pads…** in **Cut at hits…**. With **Play it as before** you also get a beat to change. See
   [Sounds](sounds.md).
+
+- **See every grain of Granular in a glass box.** Its window shows on which side a grain sounds, how high, and where in the
+  recording it reads. Turn **Pan**, **Pitch** or **Spread** and the cloud grows in that direction. See [Instruments](instruments.md).
+- **See from across the stage that the part changes.** In the large view for the stage, the name of the part and the bars left
+  stand on flaps. They turn just before the change, and the new name is there on the first beat.
 
 - **See the instrument as soon as you open its panel.** Its drawing floats above the panel when there is room.
   Running plugins also open their own windows. For just the panel, turn off **Open instrument windows by themselves**
@@ -60,7 +132,8 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   while the song plays. **By itself** catches the end of each phrase. [Mix and master](mixing.md)
 
 - **Learn Bloodline with short tours.** A small box says one thing to do in the real app and goes on once you've done
-  it. [First steps…](app) See [Your first song](README.md).
+  it. The path in the box shows what is done and what is still to come; click a done step
+  to read it again. [First steps…](app) See [Your first song](README.md).
 - **Start in a style.** Begin with a [beat](words.md#beat), a whole song, a voice track, empty [loops](words.md#loop) or one of eight styles, from house
   and lo-fi to a band to play along to and a podcast. Click **Listen** to hear one first. [New from template…](app)
   See [Start from a template](templates.md).
@@ -310,11 +383,11 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   next part can begin right where the last one ends. See [Recording](recording.md).
 - **Delete a take from all microphones at once.** On tracks that are edited together, **Delete** and **Delete hidden**
   in the panel for takes work on all of them, as one step to undo. See [Recording](recording.md).
-- **Record only where you want to.** **R** on a track now lets go of the tracks you armed before, so a second voice no
-  longer records over the first. Ctrl+click **R** to record on several at once. [Show the recording panel](app) See
+- **Record only where you want to.** **●** on a track now lets go of the tracks you armed before, so a second voice no
+  longer records over the first. Ctrl+click **●** to record on several at once. [Show the recording panel](app) See
   [Recording](recording.md).
 - **Build a beat in rounds.** Record the kick, then the snare, then the hats into the same clip while the loop goes
-  round. Take back a round or erase a key without stopping. Press **R** on an instrument track and choose **Add to the
+  round. Take back a round or erase a key without stopping. Press **●** on an instrument track and choose **Add to the
   clip**. See [Recording](recording.md).
 - **Check your microphone before recording.** Take ten seconds to hear your input and spot hum, noise, leaks and level
   problems. [Check microphone](app) See [Recording](recording.md).
@@ -859,8 +932,9 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   much would be lost on one speaker. Find it under **Space and voice** in **Effects**. See [Each effect in
   detail](each-effect.md).
 - **Put a sound behind, above or close to the listener.** The new effect **Around the head** places it by direction,
-  height and distance for headphones, or lets it go round in time with the song. **For speakers** checks the mix
-  without them. Find it under **Space and voice** in **Effects**. See [Each effect in detail](each-effect.md).
+  height and distance for headphones, or lets it go round in time with the song. A face looks to where the sound is,
+  and a view from above has the head in the middle: drag the point to set direction and distance. **For speakers**
+  checks the mix without them. Find it under **Space and voice** in **Effects**. See [Each effect in detail](each-effect.md).
 - **Distort a sound, or only a part of it.** [**Distortion**](words.md#distortion) has twelve kinds from warm to destroyed, up to three
   bands, a gate, [feedback](words.md#feedback) and six sounds to start from. Add it in the effects of a track. See [Each effect in
   detail](each-effect.md).

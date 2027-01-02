@@ -197,14 +197,18 @@ priv fn order_choices(mut v: ui.View<Msg>, m: Model, x: session.Device, h: f64) 
                 v.button_box("press", names[order], .Fill, .Fill, style, Msg.Device { msg: .Set { index, value: order.to_f64() } })
                 v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Routing")
                 v.on_input(|move e| { heed(m, e, .Setting { id, index }) })
-                v.stack("picture", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                    v.decorative()
-                    let ink = if on { CHALK } else { TEXT }
-                    write(mut v, names[order], 0.0, tall - 18.0, ORDER_W, 14.0, ink, ui.Font.aligned(11.0, 0, .Center))
-                    let (w, high) = (9.0f64, 7.0f64)
-                    let at = [(8.0 + 13.0 * column, 7.0 + std.f64.round((tall - 24.0 - 14.0) * down)) for (column, down) in fm_places(order)]
-                    v.canvas_static("lines", ui.Size { w: ORDER_W.to_f32(), h: tall.to_f32() }, |mut c| { draw_links(mut c, order, at, w, high, { _ => (1.5, ink) }) })
-                    v.stack("boxes", ui.Box { w: .Fill, h: .Fill }) { mut v => for (left, top) in at { block(mut v, left, top, w, high, rgb(ink)) } }
+                let pic_stamp = mix(mix(order, if on { 1 } else { 0 }), tall.to_bits())
+                if v.begin_memo("picture", pic_stamp) is .Some(memo) {
+                    v.stack("picture", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                        v.decorative()
+                        let ink = if on { CHALK } else { TEXT }
+                        write(mut v, names[order], 0.0, tall - 18.0, ORDER_W, 14.0, ink, ui.Font.aligned(11.0, 0, .Center))
+                        let (w, high) = (9.0f64, 7.0f64)
+                        let at = [(8.0 + 13.0 * column, 7.0 + std.f64.round((tall - 24.0 - 14.0) * down)) for (column, down) in fm_places(order)]
+                        v.canvas_static("lines", ui.Size { w: ORDER_W.to_f32(), h: tall.to_f32() }, |mut c| { draw_links(mut c, order, at, w, high, { _ => (1.5, ink) }) })
+                        v.stack("boxes", ui.Box { w: .Fill, h: .Fill }) { mut v => for (left, top) in at { block(mut v, left, top, w, high, rgb(ink)) } }
+                    }
+                    v.end_memo(move memo)
                 }
             } }
         } }
@@ -270,11 +274,17 @@ priv fn draw_op(mut v: ui.View<Msg>, m: Model, x: session.Device, order: u64, op
         write(mut v, "\u{D7}${short_number(ratio, if ratio < 10.0 { 2 } else { 1 })}", 5.0, 4.0, w - 10.0, 14.0, ink, ui.Font.aligned(11.0, 0, .Right))
         write(mut v, short_number(level, 2), 5.0, h - 18.0, w - 10.0, 14.0, ink, ui.Font.aligned(11.0, 0, .Right))
         // The line of the big picture, whose margin is 10, made small.
-        let (line, _) = m.envelope_line(x, op_envelope(op), 220.0, 120.0)
-        let small = [(5.0 + (px_x - 10.0) / 200.0 * (w - 40.0), 22.0 + (px_y - 10.0) / 100.0 * (h - 28.0)) for (px_x, px_y) in envelope_curve(line, false)]
-        v.canvas_static("envelope", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
-            for i in 1..small.len() { stretch(mut c, small[i - 1], small[i], 1.5, if on { CHALK } else if level > 0.0 { LINK } else { RULE }) }
-        })
+        let ink = if on { CHALK } else if level > 0.0 { LINK } else { RULE }
+        let stamp = mix(mix(ink.to_u64(), w.to_bits()), h.to_bits())
+        for i in 2..6u32 { stamp = mix(stamp, x.params[op_setting(op, i).to_u64()].to_bits()) }
+        if v.begin_memo("envelope", stamp) is .Some(memo) {
+            let (line, _) = m.envelope_line(x, op_envelope(op), 220.0, 120.0)
+            let small = [(5.0 + (px_x - 10.0) / 200.0 * (w - 40.0), 22.0 + (px_y - 10.0) / 100.0 * (h - 28.0)) for (px_x, px_y) in envelope_curve(line, false)]
+            v.canvas_static("envelope", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
+                for i in 1..small.len() { stretch(mut c, small[i - 1], small[i], 1.5, ink) }
+            })
+            v.end_memo(move memo)
+        }
     }
 }
 

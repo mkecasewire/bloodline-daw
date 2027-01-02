@@ -25,8 +25,8 @@ test "a knob in the window of an instrument changes the song, and undo in the pa
     let h = open_surface(1280.0, 720.0, false)
     let id = add_kick(h)
     let header = [0u32; 32]
-    assert !app_face_front(h, 1) && app_face_size(h, id) == 760 * 65536 + 400 && !app_face_waits(h)
-    assert app_face_open(h, id, 760.0, 400.0, true) && app_face_front(h, 1)
+    assert !app_face_front(h, 1) && app_face_size(h, id) == 1060 * 65536 + 400 && !app_face_waits(h)
+    assert app_face_open(h, id, 1060.0, 400.0, true) && app_face_front(h, 1)
     let _ = step_surface(h, 1, 0, 0, 0, 0, mut header)
     // Each knob is there for the keyboard and the screen reader.
     let nodes: Vec<ui.engine.A11yNode> = []

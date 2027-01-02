@@ -55,7 +55,7 @@ pub fn Model.on_stage(mut m: Model, msg: StageMsg) {
 }
 
 // While nothing plays, it is the place where Space begins.
-priv fn Model.stage_beat(m: Model) -> f64 { std.f64.clamp(if m.clock.playing { m.playhead() } else { m.marker }, 0.0, session.MAX_BEATS) }
+fn Model.stage_beat(m: Model) -> f64 { std.f64.clamp(if m.clock.playing { m.playhead() } else { m.marker }, 0.0, session.MAX_BEATS) }
 
 /// What the view says at the present place of the song.
 pub fn Model.stage_now(m: Model) -> StageNow { m.stage_at(m.stage_beat(), m.song.loops()) }
@@ -108,15 +108,18 @@ fn Model.stage_place(m: Model, at: f64) -> (f64, u64, u64) {
     (counts, std.num.min(counts.to_u64(), many - 1), many)
 }
 
-// The largest letters with which a text fits on one line.
-priv fn stage_size(text: str, w: f64, h: f64) -> f64 {
+// How wide a text is, in parts of the size of its letters.
+priv fn stage_wide(text: str) -> f64 {
     let wide: f64 = 0.0
     for (_, c) in std.text.char_indices(text) {
         let cells = std.text.char_width(c)
         wide += if cells == 0 { 0.0 } else if cells > 1 { 1.02 } else if c == 'm' || c == 'w' || c == 'M' || c == 'W' || c == '@' || c == '%' { 0.95 } else if c >= 'A' && c <= 'Z' { 0.75 } else { 0.62 }
     }
-    std.f64.max(18.0, std.f64.min(h / 1.25, w / std.f64.max(1.0, wide)))
+    wide
 }
+
+// The largest letters with which a text fits on one line.
+priv fn stage_size(text: str, w: f64, h: f64) -> f64 { std.f64.max(18.0, std.f64.min(h / 1.25, w / std.f64.max(1.0, stage_wide(text)))) }
 
 // One line in the largest letters that fit, in the middle of its box from top to bottom.
 priv fn stage_line(mut v: ui.View<Msg>, text: str, x: f64, y: f64, w: f64, h: f64, colour: u32, weight: u8, align: ui.TextAlign) {
@@ -155,11 +158,12 @@ pub fn draw_stage(mut v: ui.View<Msg>, m: Model) {
 
         // The part and its bars.
         let side = w * 0.34
-        let name = if now.part.is_empty() { if m.song.project().name.is_empty() { "Song" } else { m.song.project().name.clone() } } else { now.part.clone() }
-        stage_line(mut v, name, x, STAGE_TOP, w - side - 24.0, part_h * 0.64, TEXT, ui.FACE_SEMIBOLD, .Left)
+        let name = m.stage_name(now)
+        let turn = m.stage_turn()
+        let next_name: Option<(str, f64)> = if turn is .Some((then, k)) { .Some((m.stage_name(then), k)) } else { .None }
+        let next_bars: Option<(str, f64)> = if turn is .Some((then, k)) { .Some(("${then.bars}", k)) } else { .None }
         let coming = if now.next.is_empty() { "Then the end" } else { "Next: ${now.next}" }
         stage_line(mut v, coming, x, STAGE_TOP + part_h * 0.64, w - side - 24.0, part_h * 0.32, DIM_TEXT, 0, .Left)
-        stage_line(mut v, "${now.bars}", x + w - side, STAGE_TOP, side, part_h * 0.64, TEXT, ui.FACE_SEMIBOLD, .Right)
         stage_line(mut v, if now.bars == 1 { "bar left" } else { "bars left" }, x + w - side, STAGE_TOP + part_h * 0.64, side, part_h * 0.32, DIM_TEXT, 0, .Right)
 
         // The chords.
@@ -186,6 +190,9 @@ pub fn draw_stage(mut v: ui.View<Msg>, m: Model) {
         let marked = m.marked_text()
         let told = if m.notice.is_empty() { tempo } else { m.notice.clone() }
         stage_line(mut v, if marked.is_empty() { told } else { "$marked · $told" }, x, 4.0, w - 250.0, 36.0, TEXT, ui.FACE_SEMIBOLD, .Left)
+        // These have parts of their own, so they come after everything that is painted straight on the page.
+        stage_board(mut v, "part-name", name, next_name, x, STAGE_TOP, w - side - 24.0, part_h * 0.64, false)
+        stage_board(mut v, "bars-left", "${now.bars}", next_bars, x + w - side, STAGE_TOP, side, part_h * 0.64, true)
         v.row("buttons", ui.Box { w: .Fill, h: px(STAGE_TOP), align: .Center, gap: 8.0, pad: ui.Insets.all(8.0) }) { mut v =>
             v.space()
             button(mut v, "flash", "Flash on the beat", if m.stage.flash { .On } else { .Plain }, 122.0, 24.0, false, Msg.Stage { msg: .Flash })

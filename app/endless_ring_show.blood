@@ -1,0 +1,163 @@
+/// The ring of sparks beside Endless: each copy is a cluster that climbs or falls with the sound.
+namespace app;
+
+/// Seconds of one turn from the settings as they sound, and the tempo now.
+pub fn endless_ring_period(every: f64, time: f64, bpm: f64) -> f64 {
+    if every > 0.0 { every * 60.0 / std.f64.max(bpm, 1.0e-9) } else { std.f64.max(time, 1.0e-9) }
+}
+
+/// How far the copies have turned, in turns. Up is positive, down is negative, still stays at the hand.
+pub fn endless_ring_turned(seconds: f64, period: f64, way: f64, hand: f64) -> f64 {
+    let dir = if way == 0.0 { 1.0 } else if way == 1.0 { -1.0 } else { 0.0 }
+    dir * seconds / std.f64.max(period, 1.0e-9) + hand
+}
+
+/// Place of one copy on the scale, from 0 to 1, meeting at the bottom.
+pub fn endless_ring_place(k: u64, copies: u64, turned: f64) -> f64 {
+    let n = std.f64.max(copies.to_f64(), 1.0)
+    std.f64.rem_euclid(k.to_f64() + turned, n) / n
+}
+
+/// How loud a copy is at this place: the middle of the scale is at the top of the ring.
+pub fn endless_ring_bright(place: f64) -> f64 {
+    let x = std.f64.clamp(place, 0.0, 1.0)
+    if x <= 0.0 || x >= 1.0 { return 0.0 }
+    let wave = std.f64.sin(std.f64.PI * x)
+    wave * wave
+}
+
+/// How many copies Endless uses with these settings.
+pub fn endless_ring_copies(kind: f64, copies: f64, apart: f64) -> u64 {
+    let n = std.f64.clamp(copies, 3.0, catalog.ENDLESS_MOST.to_f64()).to_u64()
+    if kind > 0.0 { n } else { std.num.min(n, (48.0 / std.f64.max(apart, 1.0)).to_u64()) }
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+priv fn endless_ring_c01(x: f32) -> f32 {
+    if std.f32.is_finite(x) { std.f32.clamp(x, 0.0, 1.0) } else { 0.0 }
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+priv fn endless_ring_h1(x: f32) -> f32 {
+    let s = std.f32.sin(x * 12.9898 + 4.1414) * 43758.5453
+    let f = s - std.f32.floor(s)
+    if std.f32.is_finite(f) { f } else { 0.5 }
+}
+
+/// Soft glow of triangles that share their rim, so Canvas 2D leaves no seams.
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+priv fn endless_ring_paint_glow(mut c: ui.canvas.Ctx, cx: f32, cy: f32, radius: f32, glow: ui.Color, burst: f32) {
+    let b = endless_ring_c01(burst)
+    let r = std.f32.max(radius, 1.0) * (1.0 + 0.10 * b)
+    let inner = glow.with_alpha(0.14 + 0.16 * b)
+    let rim = glow.with_alpha(0.0)
+    for i in 0..12u64 {
+        let a0 = i.to_f32() * 0.5235988
+        let a1 = (i + 1u64).to_f32() * 0.5235988
+        c.tri(
+            ui.canvas.Pt.new(cx, cy),
+            ui.canvas.Pt.new(cx + std.f32.cos(a0) * r, cy + std.f32.sin(a0) * r),
+            ui.canvas.Pt.new(cx + std.f32.cos(a1) * r, cy + std.f32.sin(a1) * r),
+            inner, rim, rim, 0u32
+        )
+    }
+}
+
+// A larger circle puts neighbouring copies farther apart without changing their phase.
+priv fn endless_ring_radius(room: f32, apart: f64) -> f32 {
+    std.f32.max(1.0, room) * (0.35 + 0.65 * std.f64.clamp((apart - 1.0) / 11.0, 0.0, 1.0).to_f32())
+}
+
+/// Sparks of one cluster.
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+priv fn endless_ring_paint_cluster(
+    mut c: ui.canvas.Ctx, cx: f32, cy: f32, bright: f32, seed: f32,
+    core: ui.Color, primary: ui.Color, secondary: ui.Color
+) {
+    let n = 10u64
+    let spread = 6.0f32
+    let b = endless_ring_c01(bright)
+    if b <= 0.02 { return }
+    for i in 0..n {
+        let fi = seed + i.to_f32()
+        let ang = endless_ring_h1(fi * 1.37 + 0.2) * std.f32.TAU
+        let rad = spread * (0.25 + 0.75 * endless_ring_h1(fi * 2.11 + 0.4))
+        let px = cx + std.f32.cos(ang) * rad
+        let py = cy + std.f32.sin(ang) * rad
+        let size = (2.2 + 1.6 * endless_ring_h1(fi * 0.77 + 0.4)) * (0.55 + 0.45 * b)
+        let pick = endless_ring_h1(fi * 0.618 + 0.123)
+        let col = if pick < 0.45 { primary } else if pick < 0.8 { secondary } else { core }
+        let ink = ui.Color.mix_srgb(col, core, 0.12 + 0.28 * b).with_alpha(endless_ring_c01(0.18 + 0.82 * b))
+        c.tri_solid(
+            ui.canvas.Pt.new(px, py - size * 1.15),
+            ui.canvas.Pt.new(px + size, py + size * 0.72),
+            ui.canvas.Pt.new(px - size * 0.82, py + size * 0.52),
+            ink, 0u32
+        )
+    }
+}
+
+priv fn endless_ring_every_of(every: f64) -> f64 {
+    let i = std.num.min(every.to_u64(), catalog.ENDLESS_BEATS.len() - 1)
+    catalog.ENDLESS_BEATS[i]
+}
+
+priv fn endless_ring_sounding(m: Model, x: session.Device) -> bool {
+    if !x.on || !m.clock.playing { return false }
+    let e = m.effect_meters
+    if e.device != x.id || e.values.len() < 4 { return false }
+    e.values[2].to_f64() > SILENT
+}
+
+/// Draws the ring of Endless at this size, from the settings as they sound and the meters of the open effect.
+pub fn draw_endless_ring(mut v: ui.View<Msg>, m: Model, stored: session.Device, w: f64, h: f64) {
+    let x = m.heard(stored)
+    let p = x.params
+    let kind = p[catalog.ENDLESS_KIND]
+    let way = p[catalog.ENDLESS_WAY]
+    let every = endless_ring_every_of(p[catalog.ENDLESS_EVERY])
+    let time = p[catalog.ENDLESS_TIME]
+    let copies = endless_ring_copies(kind, p[catalog.ENDLESS_COPIES], p[catalog.ENDLESS_APART])
+    let hand = p[catalog.ENDLESS_HAND]
+    let apart = p[catalog.ENDLESS_APART]
+    let mix = p[catalog.ENDLESS_MIX]
+    let bpm = m.bpm().at(m.playhead())
+    let period = endless_ring_period(every, time, bpm)
+    let live = endless_ring_sounding(m, x) && mix > 0.0
+    let seconds = if live { m.position() } else { m.clock.at }
+    let at = endless_ring_turned(seconds, period, way, 0.0)
+    let turned = (if m.prefs.calm { std.f64.floor(at) } else { at }) + endless_ring_turned(0.0, period, way, hand)
+    let ink = if x.on { LINK } else { BUTTON_EDGE }
+    let glow = rgb(ink)
+    let core = rgb(if x.on { WHITE } else { FIELD })
+    let primary = rgb(ink)
+    let secondary = ui.Color.mix_srgb(rgb(ink), rgb(TEXT), 0.35)
+    let caption_h = 28.0
+    let plot_h = std.f64.max(40.0, h - caption_h)
+    let wf: f32 = w.to_f32()
+    let plot_hf: f32 = plot_h.to_f32()
+    let burst: f32 = if live { 0.55 } else { 0.12 }
+    let cx = wf * 0.5
+    let cy = plot_hf * 0.5
+    let radius = endless_ring_radius(std.f32.min(cx, cy) - 16.0, apart)
+    let spots: Vec<(f32, f32, f32, f32)> = []
+    for k in 0..copies {
+        let place = endless_ring_place(k, copies, turned)
+        let bright: f32 = endless_ring_bright(place).to_f32()
+        // Bottom is the start of the climb, top is the loudest point.
+        let ang = std.f32.PI * 0.5 + place.to_f32() * std.f32.TAU
+        spots.push((cx + std.f32.cos(ang) * radius, cy + std.f32.sin(ang) * radius, bright, k.to_f32() * 17.0))
+    }
+    // paint_text must come before any child of this stack.
+    write(mut v, "Copies climb, fade, and start again below.", 8.0, h - 22.0, w - 16.0, 18.0, TEXT, ui.Font.sized(11.0, 0))
+    v.describe_image("Endless: copies climb the ring and fade")
+    let key = "sparks $turned $copies $apart $burst ${x.on}"
+    v.canvas_static(key, ui.Size { w: wf, h: plot_hf }, |mut c| {
+        endless_ring_paint_glow(mut c, cx, cy, radius * 1.15, glow, burst)
+        c.arc(ui.canvas.Pt.new(cx, cy), std.f32.max(radius, 1.0), 0.0, std.f32.TAU,
+            ui.canvas.StrokeStyle { width: 1.0, ink: glow.with_alpha(0.28) })
+        for s in spots {
+            endless_ring_paint_cluster(mut c, s.0, s.1, s.2, s.3, core, primary, secondary)
+        }
+    })
+}

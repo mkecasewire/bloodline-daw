@@ -1,28 +1,30 @@
 // A second surface of the same app. Keep its lifetime in the song page, including when the window moves between screens.
 import { EV } from './blood-ui/abi.js'
-import { preparePictures } from './blood-ui/pictures.js'
+import { createPictureStore, warmPicture } from './blood-ui/pictures.js'
 import { pull } from './wasm.js'
 
-// Keep at most one set for reopening. Switching instruments releases it.
-let previousPictures
 const PLACE = 'bloodline-face'
 // The smallest texts of a front are 11 pixels high. Below this size they cannot be read.
 const READABLE = 0.7
 const TOOLBAR = 36, KEYS = 64
 const FRONT = /^(step_surface|edit_surface|read_surface_\w+|app_cursor|app_pointer|app_held|app_face_(info|action|waits|keys|layout|bar|drip\w*))$/
+const pictures = createPictureStore()
+const COMMON = ['knob-cream-64', 'knob-brass-64', 'knob-metal-64']
+const SYNTH_EIGHTY = ['knob-brass-64', 'knob-steel-64', 'fader-cream-1', 'fader-metal-1']
+let warmed = false
 
 /** Restore the song even when the window's read, edit or step fails. A retired page must never close a newer surface. */
 export function facing(exports, handle, device, reduced) {
-  let closed = false, held = false
+  let closed = false, held = false, stays = false
   const front = (call) => (...args) => {
-    if (closed || !exports.app_face_front(handle, 1)) return 0
+    if (closed || !stays && !exports.app_face_front(handle, 1)) return 0
     if (call === exports.step_surface) {
       const kind = args[2]
       if (kind === EV.down) held = true
       if (kind === EV.up || kind === EV.blur) held = false
       own.dragging = held && kind === EV.move
     }
-    try { return call(...args) } finally { exports.app_face_front(handle, 0) }
+    try { return call(...args) } finally { if (!stays) exports.app_face_front(handle, 0) }
   }
   const own = {
     memory: exports.memory, blood_alloc: exports.blood_alloc, blood_free: exports.blood_free,
@@ -31,6 +33,15 @@ export function facing(exports, handle, device, reduced) {
       if (closed) return
       closed = true
       exports.app_face_close(handle)
+    },
+    // Leaves the window in front for all calls of `run`, because each change of sides costs as much as a call. `run` must not call the page.
+    together(run) {
+      if (closed || stays || !exports.app_face_front(handle, 1)) return run()
+      stays = true
+      try { return run() } finally {
+        stays = false
+        exports.app_face_front(handle, 0)
+      }
     },
   }
   for (const [name, call] of Object.entries(exports)) if (FRONT.test(name)) own[name] = front(call)
@@ -49,6 +60,42 @@ export function resized({ left, top, width, height }, corner, dx, dy, size, chro
   const scale = Math.min(limit, Math.max(360 / size.width, width / size.width + change))
   const w = Math.round(size.width * scale), h = Math.round(size.height * scale) + chrome
   return { left: west ? left + width - w : left, top: north ? top + height - h : top, width: w, height: h }
+}
+
+const meets = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+
+// The shadow of a window reaches this far, and must not fall on a panel in front of it.
+const SHADOW = 80
+
+// Cuts these boxes out of a window. Nested or crossing boxes are split first, or the even-odd rule would fill them again.
+export function cutOut(bounds, boxes) {
+  const holes = []
+  for (const box of boxes) {
+    let rest = [{
+      left: Math.max(-SHADOW, Math.floor(box.left - bounds.left)), top: Math.max(-SHADOW, Math.floor(box.top - bounds.top)),
+      right: Math.min(bounds.width + SHADOW, Math.ceil(box.right - bounds.left)), bottom: Math.min(bounds.height + SHADOW, Math.ceil(box.bottom - bounds.top)),
+    }].filter(b => b.left < b.right && b.top < b.bottom)
+    for (const hole of holes) rest = rest.flatMap(b => !meets(b, hole) ? [b] : [
+      { ...b, bottom: hole.top }, { ...b, top: hole.bottom },
+      { ...b, top: Math.max(b.top, hole.top), bottom: Math.min(b.bottom, hole.bottom), right: hole.left },
+      { ...b, top: Math.max(b.top, hole.top), bottom: Math.min(b.bottom, hole.bottom), left: hole.right },
+    ].filter(b => b.left < b.right && b.top < b.bottom))
+    holes.push(...rest)
+  }
+  if (!holes.length) return ''
+  const all = [{ left: -SHADOW, top: -SHADOW, right: bounds.width + SHADOW, bottom: bounds.height + SHADOW }, ...holes]
+  return `path(evenodd, "${all.map(b => `M${b.left} ${b.top}H${b.right}V${b.bottom}H${b.left}Z`).join('')}")`
+}
+
+// The nearest place where a window covers none of these boxes, or undefined if there is no room.
+export function beside(bounds, boxes, page) {
+  const gap = 8
+  const lefts = [bounds.left, ...boxes.flatMap(b => [b.left - gap - bounds.width, b.right + gap])]
+  const tops = [bounds.top, ...boxes.flatMap(b => [b.top - gap - bounds.height, b.bottom + gap])]
+  const places = lefts.flatMap(left => tops.map(top => ({ left, top, right: left + bounds.width, bottom: top + bounds.height })))
+    .filter(b => b.left >= 0 && b.top >= page.top && b.right <= page.width && b.bottom <= page.height && !boxes.some(box => meets(b, box)))
+  const far = b => Math.hypot(b.left - bounds.left, b.top - bounds.top)
+  return places.sort((a, b) => far(a) - far(b))[0]
 }
 
 /** One pointer owns a gesture until release, cancellation or loss of capture, including outside the window. */
@@ -94,14 +141,20 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
   frame.style.cssText = 'position:fixed;z-index:0;border:0;box-shadow:0 12px 40px #0007'
   let popped, face, child, unlisten, watch, info, place, pressed, selected, bounds, changed
   let deferred = false
+  // The panels of the page by name, and those that lie in front of this window.
+  let panels, before = new Set(), crowded = false
   const link = window.faceLink = {
-    onAppError, drag, pinned: false,
+    onAppError, drag, pinned: false, pictures,
     wake() {
       giveWay()
+      layer()
       const next = x.app_face_selected(handle)
-      if (next !== selected && next && !link.pinned) return show(next, false)
+      if (next !== selected && next && !link.pinned) {
+        show(next, false)
+        return layer()
+      }
       selected = next
-      if (face && !link.hidden) child.keys(link.app.app_face_keys(handle), link.app.app_face_layout(handle))
+      if (face && !link.hidden) child.keys(...link.app.together(() => [link.app.app_face_keys(handle), link.app.app_face_layout(handle)]))
       if (face && x.app_face_waits(handle)) {
         changed = true
         face.wake()
@@ -134,6 +187,7 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
       own.listenFor(new TextDecoder().decode(pull(x, Uint8Array, (ptr, n) => x.app_shortcuts(handle, ptr, n))))
       refresh()
       if (!face) return
+      if (!popped) frame.contentWindow?.addEventListener?.('pointerdown', raise, { capture: true })
       if (enter) focusFace()
       else ui.announce?.(frame.title + ' opened. F6 to enter.')
       ui.wake()
@@ -208,6 +262,7 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
       window.faceLink = undefined
       window.removeEventListener?.('keydown', escape, { capture: true })
       window.removeEventListener?.('resize', resize)
+      window.removeEventListener?.('pointerdown', lower, { capture: true })
       clearInterval(watch)
       const page = child
       const returning = document.activeElement === frame || popped
@@ -243,6 +298,47 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
     frame.style.visibility = waiting ? 'hidden' : ''
   }
 
+  // The page paints its panels in one canvas under the frame. A panel in front shows through a hole in it, which also lets
+  // clicks through. What was opened last lies in front. A window that opened by itself leaves open panels where they are.
+  function layer() {
+    if (popped || !bounds || frame.style.visibility === 'hidden') return
+    const now = new Map()
+    const list = pull(x, Float64Array, (ptr, n) => x.app_floating_panels(handle, ptr, n), 75)
+    for (let i = 0; i < list.length; i += 5) {
+      const [name, left, top, width, height] = list.subarray(i, i + 5)
+      now.set(name, { left, top, right: left + width, bottom: top + height })
+    }
+    const film = document.getElementById?.('film')
+    if (film && !film.hidden) now.set('film', film.getBoundingClientRect())
+    const opened = [...now.keys()].filter(name => !panels?.has(name))
+    for (const name of panels ? opened : automatic ? now.keys() : []) before.add(name)
+    for (const name of before) if (!now.has(name)) before.delete(name)
+    panels = now
+    crowded ||= opened.length > 0
+    if (crowded && place) {
+      crowded = false
+      // One that was put somewhere by hand stays there.
+      const free = place.left == null && beside(bounds, [...now.values()], { top: Math.min(60, bounds.top), width: innerWidth, height: innerHeight })
+      if (free) return put({ ...bounds, left: free.left, top: free.top })
+    }
+    cut()
+  }
+  function cut() {
+    const shape = cutOut(bounds, [...before].map(name => panels.get(name)))
+    if (shape !== (frame.style.clipPath ?? '')) frame.style.clipPath = shape
+  }
+  function raise() {
+    before.clear()
+    if (bounds) cut()
+  }
+  // A press on what is still seen of a panel brings it in front of the window.
+  function lower({ clientX, clientY }) {
+    for (const [name, b] of panels ?? []) {
+      if (clientX >= b.left && clientX < b.right && clientY >= b.top && clientY < b.bottom) before.add(name)
+    }
+    if (bounds) cut()
+  }
+
   function focusFace() {
     if (!popped && frame.style.visibility === 'hidden') return
     if (popped) popped.focus()
@@ -262,6 +358,7 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
     if (!switchToFace) return link.close()
     opener = document.activeElement
     enter = true
+    raise()
     focusFace()
   }
   function refresh() {
@@ -287,6 +384,7 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
     const top = Math.max(0, Math.min(innerHeight - box.height, box.top))
     bounds = { ...box, left, top }
     for (const [name, value] of Object.entries(bounds)) frame.style[name] = value + 'px'
+    cut()
   }
   function fit() {
     const { width: w, height: h } = link.size
@@ -332,6 +430,12 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
     face = child = unlisten = undefined
   }
   function mount() {
+    if (typeof createImageBitmap === 'function') {
+      // SYNTH_EIGHTY_FACE is a hint only. The first frame still picks its own strips.
+      const eighty = link.size.width === 1140 && link.size.height === 600
+      for (const name of eighty ? SYNTH_EIGHTY : warmed ? [] : COMMON) warmPicture(pictures, name)
+      warmed ||= !eighty
+    }
     link.app = facing(x, handle, device, reduced)
     if (popped) popped.location.replace('face.html')
     else {
@@ -345,6 +449,7 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
     if (focus && document.activeElement !== frame) opener = document.activeElement
     enter = focus || document.activeElement === frame
     if (popped?.closed) { clearInterval(watch); popped = null; release() }
+    if (focus) raise()
     if (id === device && face) {
       selected = x.app_face_selected(handle)
       giveWay()
@@ -360,17 +465,13 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
     device = id
     selected = x.app_face_selected(handle)
     link.size = { width: size >>> 16, height: size & 65535 }
-    // SYNTH_EIGHTY_FACE is a hint only. The first frame still picks its own strips.
-    if (link.size.width === 1140 && link.size.height === 600) {
-      previousPictures ??= preparePictures(['knob-brass-64', 'knob-steel-64', 'fader-cream-1', 'fader-metal-1'])
-    } else previousPictures = undefined
-    link.pictures = previousPictures
     info = place = undefined
     mount()
     if (focus) popped?.focus()
   }
   window.addEventListener?.('keydown', escape, { capture: true })
   window.addEventListener?.('resize', resize)
+  window.addEventListener?.('pointerdown', lower, { capture: true })
   show(device, !automatic)
 }
 
