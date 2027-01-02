@@ -105,6 +105,12 @@ priv fn draw_smooth_paths(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f
     smooth_series(mut lines, after, false)
     let data = poraui.ChartData.new(["Chord ${i + 1}" for i in 0..before.len()], move lines, .Decimal).with_range(.Some(low), .Some(high))
     let height = h - PLOT_Y - 20.0
+    for (key, y) in [(high, PLOT_Y), (low, PLOT_Y + height)] {
+        write(mut v, m.pitch_text(key.to_i32()), 2.0, y - 6.0, PLOT_X, 14.0, TEXT, ui.Font.sized(10.0, 0))
+        block(mut v, PLOT_X, y, w - PLOT_X - 8.0, 1.0, rgb(LINK))
+        block(mut v, w / 2.0 - 10.0, y - 2.0, 20.0, 5.0, rgb(LINK))
+    }
+    write(mut v, "Played ${smooth_travel(before)} · Out ${smooth_travel(after)} st", 0.0, h - 16.0, w, 14.0, TEXT, ui.Font.aligned(11.0, 0, .Center))
     if before.is_empty() {
         write(mut v, "Play chords to compare", PLOT_X, height / 2.0, w - PLOT_X, 16.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Center))
     } else {
@@ -115,10 +121,4 @@ priv fn draw_smooth_paths(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f
             }) { _ => .Hover { grab: .None } }
         }
     }
-    for (key, y) in [(high, PLOT_Y), (low, PLOT_Y + height)] {
-        write(mut v, m.pitch_text(key.to_i32()), 2.0, y - 6.0, PLOT_X, 14.0, TEXT, ui.Font.sized(10.0, 0))
-        block(mut v, PLOT_X, y, w - PLOT_X - 8.0, 1.0, rgb(LINK))
-        block(mut v, w / 2.0 - 10.0, y - 2.0, 20.0, 5.0, rgb(LINK))
-    }
-    write(mut v, "Played ${smooth_travel(before)} · Out ${smooth_travel(after)} st", 0.0, h - 16.0, w, 14.0, TEXT, ui.Font.aligned(11.0, 0, .Center))
 }
