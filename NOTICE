@@ -19,6 +19,11 @@ https://github.com/facebookresearch/stem-fission
   mirrored, turned into spectra and joined again. `unmix/reference_tests.blood` has numbers that this code calculated. No code or weights of
   it are here.
 
+PoraUI 0.4.0
+Copyright 2026 Porabuild / PoraUI contributors, Apache License 2.0
+https://github.com/Porabuild/PoraUI
+  `app/` is built with its packages `poraui`, `poraui.core` and `poraui.theme`, unchanged. `poraui/` has its licence and its NOTICE, which go
+  into the site as `dist/poraui/`.
 
 Hemoglyph 0.7.2
 Copyright (c) 2026 Hemoglyph contributors, MIT licence, in full in `art/icons/LICENSE`
