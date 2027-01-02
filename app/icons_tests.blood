@@ -42,3 +42,16 @@ test "the mark for recording grows on a beat, and holds still for less motion" {
     r.m.prefs.calm = true
     assert r.m.record_glyph(true) == "record"
 }
+
+test "every kind of instrument has an icon of its own" {
+    let seen: Vec<str> = []
+    let without: Vec<str> = []
+    let kinds = [kind for kind in catalog.INSTRUMENTS]
+    kinds.push(catalog.HARDWARE)
+    for kind in kinds {
+        let glyph = instrument_glyph(kind)
+        if glyph == "music-note" || seen.contains(glyph) { without.push(catalog.kind_name(kind) ?? "$kind") }
+        seen.push(glyph)
+    }
+    assert without == []
+}

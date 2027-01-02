@@ -490,3 +490,14 @@ test "bowed vibraphone pad preview keeps the whole chord within the bars" {
     assert words.len() == 18
     assert [words[4 + 4 * i] for i in 0..4u64] == [60.0f64, 72.0, 75.0, 79.0]
 }
+
+test "a track, a sound and a group show their icons, and the chosen ones are filled" {
+    let r = browser_rig()
+    search_for(mut r, "bass")
+    assert painted_text(r).contains("\u{4}synthesizer") && !painted_text(r).contains("\u{4}gong")
+    assert painted_text(r).contains("\u{4}music-notes on") && painted_text(r).contains("\u{4}bell")
+    search_for(mut r, "bowl")
+    r.press_button("All instruments")
+    r.press_button("Group Bells")
+    assert painted_text(r).contains("\u{4}bell on") && painted_text(r).contains("\u{4}gong")
+}

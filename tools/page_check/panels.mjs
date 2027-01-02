@@ -465,6 +465,7 @@ export const PANELS = [
   { name: 'instrument Sampler with a recording', open: [...instrument('Sampler').open, { click: 'Choose file' }, { click: 'Lead' }], after: [undo] },
   { name: 'instrument Granular with a recording', open: [...instrument('Granular').open, { click: 'Choose file' }, { click: 'Lead' }], after: [undo] },
   { name: 'find a sound', open: [notes, 'Find a sound…'] },
+  { name: 'find a sound in all instruments', open: [notes, 'Find a sound…', { click: 'All instruments' }, { click: 'Group Bells' }], after: [] },
   { name: 'effect Rhythm', open: [notes, 'Add effect on notes: Rhythm'], after: [undo] },
   { name: 'effect Rhythm, its list', open: [notes, 'Add effect on notes: Rhythm', { click: 'Bass rhythm' }], after: [{ press: 'Escape' }, undo] },
   { name: 'effect Rhythm, own steps', open: [notes, 'Add effect on notes: Rhythm', { click: 'Rhythm', about: 'Offbeats' }, { click: 'Own steps' }], after: [undo, undo] },
