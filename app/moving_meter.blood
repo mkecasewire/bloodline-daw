@@ -4,7 +4,7 @@ namespace app;
 
 /// One report: the peaks before and after the effect, and how much it turned down, in dB.
 @derive(Copy)
-pub struct Passed { pub before: f64, pub after: f64, pub cut: f64 }
+pub struct Passed { pub before: f64, pub after: f64, pub cut: f64, pub gap: bool = false }
 
 // With its gap on the left and at the edge.
 priv const METER_BARS_W: f64 = 126.0

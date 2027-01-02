@@ -126,3 +126,41 @@ test "Patchwork lamps measure disconnected boxes without changing the sound" {
     e.set_watch(0)
     assert e.read_watch(mut out) == 0
 }
+
+test "Bad line says when a packet was missing, and nothing when Gaps are 0" {
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 40_000.0)]), [(5.0, 0.0, catalog.BADLINE)])
+    let at = settings_at(1)
+    words[at] = 1.0
+    words[at + 1] = 40.0
+    words[at + 2] = 100.0
+    words[at + 3] = 5.0
+    words[at + 4] = 80.0
+    words[at + 5] = 0.0
+    words[at + 6] = 0.0
+    let e = open()
+    assert e.begin_sample(1, 1, 40_000)
+    assert e.write_sample(1, 0, 0, Vec.filled<f32>(40_000, 0.35))
+    assert e.set_plan(words) == PLAN_OK
+    e.set_watch(5)
+    assert e.play(0.0)
+    let small = [9.0f32]
+    assert e.read_watch(mut small) == WATCHED + 1 && small[0] == 9.0
+    let heard = false
+    for _ in 0..80u64 {
+        let _ = render(mut e, 400, 128)
+        let out: Vec<f32> = Vec.filled(WATCHED + 1, 9.0)
+        assert e.read_watch(mut out) == WATCHED + 1
+        if out[WATCHED] > 0.5 { heard = true }
+    }
+    assert heard
+    words[at + 3] = 0.0
+    assert e.set_plan(words) == PLAN_OK
+    e.set_watch(5)
+    assert e.play(0.0)
+    for _ in 0..40u64 {
+        let _ = render(mut e, 400, 128)
+        let out: Vec<f32> = Vec.filled(WATCHED + 1, 9.0)
+        assert e.read_watch(mut out) == WATCHED + 1
+        assert out[WATCHED] == 0.0
+    }
+}

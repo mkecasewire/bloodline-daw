@@ -16,6 +16,8 @@ priv struct Watch {
     /// The peaks before and after it since the last read.
     peak_in: f32 = 0.0
     peak_out: f32 = 0.0
+    /// 1 when Bad line missed a packet since the last read.
+    gap: f32 = 0.0
     /// Frames that went through it in this run. For the others it had silence.
     fed: u64 = 0
     /// Nothing came since everything was cleared.
@@ -87,6 +89,7 @@ priv fn rest_watch(mut w: Watch) {
     w.peak = 0.0
     w.peak_in = 0.0
     w.peak_out = 0.0
+    w.gap = 0.0
     w.rested = true
 }
 
@@ -101,6 +104,7 @@ priv fn peak_db(peak: f32) -> f32 {
 
 /// Writes what the watched effect does and begins its peaks anew, if `out` holds it. Returns the values needed, 0 without one.
 /// For Phase fit, what `fx.PhaseEar` heard since the last read comes behind them.
+/// For Bad line, 1 follows when a packet was missing since the last read, else 0.
 /// For a sampler or a granular instrument it writes where each voice or grain is in the recording, from 0 to 1.
 pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
     if e.watch.is_empty() { return 0 }
@@ -113,9 +117,11 @@ pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
     }
     let id = e.watch[0].id
     let fits = e.units.find_index({ u => u.id == id && u.kind == catalog.PHASEFIT }).is_some()
-    let need = if fits { WATCHED + fx.PHASE_HEARD } else { WATCHED }
+    let line = e.units.find_index({ u => u.id == id && u.kind == catalog.BADLINE }).is_some()
+    let need = WATCHED + if fits { fx.PHASE_HEARD } else if line { 1 } else { 0 }
     if out.len() < need { return need }
     if fits { e.watch[0].pair.read(mut out[WATCHED..]) }
+    if line { out[WATCHED] = std.mem.replace(mut e.watch[0].gap, 0.0) }
     let before = e.watch[0].before.read()
     let after = e.watch[0].after.read()
     let cut = std.mem.replace(mut e.watch[0].cut, 0.0)
