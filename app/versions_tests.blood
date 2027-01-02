@@ -32,7 +32,7 @@ test "a hundred versions open without waiting for what changed" {
     r.press_button("Earlier versions…")
     let rows: Vec<str> = []
     for i in 0..100 {
-        rows.push("{\"id\":${200-i},\"name\":\"\",\"time\":\"1/1/2027, 4:00:00 PM\",\"tracks\":2,\"clips\":3,\"seconds\":90}")
+        rows.push("{\"id\":${200-i},\"name\":\"\",\"day\":\"1/1/2027\",\"time\":\"1/1/2027, 4:00:00 PM\",\"tracks\":2,\"clips\":3,\"seconds\":90}")
     }
     let json = "{\"writable\":true,\"rows\":[${std.text.join(rows, ",")}]}"
     assert r.m.show_versions(std.bytes.of_str(json))
@@ -58,7 +58,7 @@ test "named versions stay on top of their day, and Look shows tracks" {
     let r = Rig.new()
     r.press_button("Project menu")
     r.press_button("Earlier versions…")
-    let json = "{\"writable\":true,\"rows\":[{\"id\":3,\"name\":\"\",\"time\":\"1/1/2027, 5:00:00 PM\",\"tracks\":2,\"clips\":3,\"seconds\":90},{\"id\":2,\"name\":\"Chorus\",\"time\":\"1/1/2027, 4:00:00 PM\",\"tracks\":2,\"clips\":3,\"seconds\":90}]}"
+    let json = "{\"writable\":true,\"rows\":[{\"id\":3,\"name\":\"\",\"day\":\"1/1/2027\",\"time\":\"1/1/2027, 5:00:00 PM\",\"tracks\":2,\"clips\":3,\"seconds\":90},{\"id\":2,\"name\":\"Chorus\",\"day\":\"1/1/2027\",\"time\":\"1/1/2027, 4:00:00 PM\",\"tracks\":2,\"clips\":3,\"seconds\":90}]}"
     assert r.m.show_versions(std.bytes.of_str(json))
     r.redraw()
     let order = r.m.versions.ordered()
@@ -99,14 +99,14 @@ test "the headings of versions belong to the six rows on this page" {
     r.press_button("Earlier versions…")
     let rows: Vec<str> = []
     for i in 0..12 {
-        rows.push("{\"id\":${40-i},\"name\":\"\",\"time\":\"1/${12-i}/2027, 4:00:00 PM\",\"tracks\":2,\"clips\":3,\"seconds\":90}")
+        rows.push("{\"id\":${40-i},\"name\":\"\",\"day\":\"1/${12-i}/2027\",\"time\":\"1/${12-i}/2027, 4:00:00 PM\",\"tracks\":2,\"clips\":3,\"seconds\":90}")
     }
     let json = "{\"writable\":true,\"rows\":[${std.text.join(rows, ",")}]}"
     assert r.m.show_versions(std.bytes.of_str(json))
-    assert r.m.versions.days().len() == 6 && r.m.versions.days()[0] == "1/12/2027"
+    assert r.m.versions.days(6).len() == 6 && r.m.versions.days(6)[0] == "1/12/2027"
     r.redraw()
     r.press_button("Older")
-    assert r.m.versions.days().len() == 6 && r.m.versions.days()[2] == "1/4/2027"
+    assert r.m.versions.days(6).len() == 6 && r.m.versions.days(6)[2] == "1/4/2027"
     on(mut r.m, .Version { action: .ToggleDay { index: 2 } }, ui.Cmds.new())
     r.redraw()
     assert r.controls("Restore").len() == 1
@@ -153,4 +153,56 @@ test "Look shows all of forty tracks, a page at a time" {
     assert versions_seen(r).contains("Part 40    0 clips") && !versions_seen(r).contains("Part 3    0 clips")
     let (_, y, _, h) = r.control("Back to the list")
     assert y + h < r.m.h
+}
+
+priv fn version_json(id: u64, day: str, time: str) -> str {
+    "{\"id\":$id,\"name\":\"\",\"day\":\"$day\",\"time\":\"$time\",\"tracks\":2,\"clips\":3,\"seconds\":90}"
+}
+
+test "versions lie under the day that the page names, however it writes the time" {
+    let r = Rig.new()
+    r.press_button("Project menu")
+    r.press_button("Earlier versions…")
+    let rows: Vec<str> = [version_json(4, "02/01/2027", "02/01/2027 05:03:07"), version_json(3, "02/01/2027", "02/01/2027 05:02:06"), version_json(2, "31/12/2026", "31/12/2026 04:59:01")]
+    assert r.m.show_versions(std.bytes.of_str("{\"writable\":true,\"rows\":[${std.text.join(rows, ",")}]}"))
+    r.redraw()
+    assert r.m.versions.days(6) == ["02/01/2027", "31/12/2026"] && r.controls("Restore").len() == 2
+    assert !versions_seen(r).contains("Today")
+}
+
+test "all days open, the versions and their buttons stay inside the panel in every window" {
+    for size in [(1440.0f64, 900.0f64), (1440.0, 600.0), (390.0, 700.0), (340.0, 500.0)] {
+        let r = Rig.new()
+        r.m.w = size.0
+        r.m.h = size.1
+        r.s = ui.web.Surface.open<Msg>(size.0.to_f32(), size.1.to_f32(), false)
+        r.redraw()
+        on(mut r.m, .Version { action: .Open }, ui.Cmds.new())
+        let rows = [version_json(40 - i, "${30-i}/12/2026", "${30-i}/12/2026 04:59:01") for i in 0..20]
+        assert r.m.show_versions(std.bytes.of_str("{\"writable\":true,\"rows\":[${std.text.join(rows, ",")}]}"))
+        on(mut r.m, .Version { action: .Older }, ui.Cmds.new())
+        let page = r.m.versions_page()
+        for index in 0..page { on(mut r.m, .Version { action: .ToggleDay { index } }, ui.Cmds.new()) }
+        r.redraw()
+        assert r.controls("Restore").len() == page
+        let (_, top, _, high) = r.control("Close")
+        assert top + high <= (r.m.h + r.m.versions_h()) / 2.0
+        for name in ["Newer", "Older", "Close", "Compare with a file…", "Try a variant…", "Delete…", "What changed"] {
+            for (x, y, w, h) in r.controls(name) {
+                assert x >= 0.0 && x + w <= size.0
+                if name == "Delete…" || name == "What changed" { assert y + h <= top }
+            }
+        }
+    }
+}
+
+test "after a version that cannot be read, the list is back and asks for words again" {
+    let r = Rig.new()
+    r.versions(true)
+    on(mut r.m, .Version { action: .Look { id: 38 } }, ui.Cmds.new())
+    assert !r.m.compare_version(38, std.bytes.of_str("{}"))
+    assert r.m.show_versions(std.bytes.of_str("{\"writable\":true,\"rows\":[{\"id\":40,\"name\":\"\",\"time\":\"09:41\",\"tracks\":2,\"clips\":3,\"seconds\":90}]}"))
+    r.m.effects.clear()
+    r.m.tick_versions()
+    assert r.m.versions.looking_id().is_none() && r.m.effects.view_of().any({ e => e.0 == 54 && e.1 == 40.0 })
 }

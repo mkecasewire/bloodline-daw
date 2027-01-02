@@ -11,7 +11,7 @@ takes the marks away.
 
 ## January 2027
 
-- **Find an earlier version by the day, and see what changed.** **Earlier versions…** groups the list by day, with today open. A named version has a badge and stays at the top of its day. Each row says in a few words what changed since the one before. **Look** shows the tracks of that version beside those of now, before you restore it. See [Saving and backups](storage.md).
+- **Find an earlier version by the day, and see what changed.** **Earlier versions…** groups the list by day, with the newest open. A named version has a badge and stays at the top of its day. Each row says in a few words what changed since the one before. **Look** shows the tracks of that version beside those of now, before you restore it. See [Saving and backups](storage.md).
 - **Try real instruments while the song plays.** Choosing another bass, piano or brass section in the panel of a
   [blood-sound instrument](each-instrument.md) no longer interrupts the music.
 - **Play a piano with strings, or a bass on the left and a piano on the right.** Thirty ready sounds put two to four instruments on your

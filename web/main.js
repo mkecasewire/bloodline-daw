@@ -99,7 +99,7 @@ import { pluginNames as pickerNames, pluginTags } from './plugin-tags.js'
 import { createRooms } from './rooms.js'
 import { zipSamples } from './save-files.js'
 import { openSettings } from './settings.js'
-import { createWayBack, timeOf } from './settings-before.js'
+import { createWayBack, dayOf, timeOf } from './settings-before.js'
 import { collectSettings, compare, lostKeys, readSettings, SETTINGS_FILE, writeSettings } from './settings-file.js'
 import { openSettingsFile } from './settings-panel.js'
 import { askToKeep, warnAboutSpace, total, weighLibrary } from './song-space.js'
@@ -6797,7 +6797,7 @@ async function versions(effect, id, wanted) {
   } catch (error) {
     show(error.message)
   }
-  const rows = (await store.versions()).map((v) => ({ ...v, time: new Date(v.time).toLocaleString() }))
+  const rows = (await store.versions()).map((v) => ({ ...v, day: dayOf(v.time), time: new Date(v.time).toLocaleString() }))
   const json = new TextEncoder().encode(JSON.stringify({ writable: store.writable(), rows }))
   lend(exports, [json], (ptr, n) => exports.app_versions(handle, ptr, n))
   ui.wake()

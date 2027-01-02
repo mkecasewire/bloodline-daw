@@ -7,13 +7,13 @@ priv const RESTORE: u32 = 52
 priv const DELETE_VERSION: u32 = 53
 priv const COMPARE: u32 = 54
 priv const NAME_VERSION: u32 = 58
-priv const PAGE: u64 = 6
 priv const VERSIONS_W: f64 = 748.0
 // The details of a row use the full width of the panel, under the name and the buttons.
 priv const VERSION_TEXT_W: f64 = VERSIONS_W - 28.0
 
 @derive(std.Json)
-priv struct Version { id: u64, time: str, name: str, tracks: u64, clips: u64, seconds: f64 }
+// `day` is the heading it lies under, in the words of the host: dates are written in many ways, and only the host knows which day is today.
+priv struct Version { id: u64, time: str, day: str = "", name: str, tracks: u64, clips: u64, seconds: f64 }
 
 @derive(std.Json)
 priv struct History { writable: bool, rows: Vec<Version> }
@@ -24,7 +24,7 @@ priv enum VersionWait { Compare { id: u64 }, Look { id: u64 }, Words { id: u64 }
 
 /// Days, change words and Look live here so `Model` stays under the browser swap limit.
 priv struct VersionBits {
-    /// Days whose accordion is open. Empty until the list arrives, then today.
+    /// Days whose accordion is open. Empty until the list arrives, then the newest.
     open_days: Vec<str> = []
     /// A few words of what changed since the version before, once that row was in view.
     words: Map<u64, str> = Map.new()
@@ -101,8 +101,8 @@ pub fn Model.version(mut m: Model, move action: VersionAction, mut cmds: ui.Cmds
     let writable = history.writable
     let count = history.rows.len()
     match move action {
-        .Older => if m.versions.first + PAGE < count { m.versions.first += PAGE; m.versions.settle() }
-        .Newer => if m.versions.first >= PAGE { m.versions.first -= PAGE; m.versions.settle() }
+        .Older => if m.versions.first + m.versions_page() < count { m.versions.first += m.versions_page(); m.versions.settle() }
+        .Newer => if m.versions.first > 0 { m.versions.first = std.u64.saturating_sub(m.versions.first, m.versions_page()); m.versions.settle() }
         .Name { change } => { let _ = m.versions.field.apply_change(change) }
         .Ask { id } => { m.versions.settle(); m.versions.deleting = .Some(id) }
         .Cancel => {
@@ -117,7 +117,7 @@ pub fn Model.version(mut m: Model, move action: VersionAction, mut cmds: ui.Cmds
             bits[0].pending_id = 0
             bits[0].pending_json = []
         }
-        .ToggleDay { index } => m.versions.toggle_day(index)
+        .ToggleDay { index } => { let page = m.versions_page(); m.versions.toggle_day(index, page) }
         .LookTurn { down } => {
             let fit = m.look_fit()
             let most = std.num.max(m.versions.shown_tracks().len(), track_lines(m.song).len())
@@ -198,12 +198,6 @@ priv fn valid_name(text: str) -> bool {
     text.len() <= MOST_VERSION_NAME && !text.trim().is_empty()
 }
 
-/// The day a version belongs to, from the local time the host wrote.
-fn version_day(time: str) -> str {
-    let parts = std.text.split(time, ", ")
-    if parts.len() >= 2 { parts[0].clone() } else { time.clone() }
-}
-
 /// Named versions first, then the rest, each group keeping newest first.
 fn Versions.ordered(v: Versions) -> Vec<u64> {
     let .Some(h) = v.history else { return [] }
@@ -213,29 +207,29 @@ fn Versions.ordered(v: Versions) -> Vec<u64> {
         if h.rows[i].name.is_empty() { rest.push(i) } else { named.push(i) }
     }
     let days: Vec<str> = []
-    for i in 0..h.rows.len() { let day = version_day(h.rows[i].time); if !days.view_of().any({ d => d == day }) { days.push(day) } }
+    for i in 0..h.rows.len() { let day = h.rows[i].day.clone(); if !days.view_of().any({ d => d == day }) { days.push(day) } }
     let out: Vec<u64> = []
     for day in days {
-        for i in named { if version_day(h.rows[i].time) == day { out.push(i) } }
-        for i in rest { if version_day(h.rows[i].time) == day { out.push(i) } }
+        for i in named { if h.rows[i].day == day { out.push(i) } }
+        for i in rest { if h.rows[i].day == day { out.push(i) } }
     }
     out
 }
 
-fn Versions.days(v: Versions) -> Vec<str> {
+fn Versions.days(v: Versions, page: u64) -> Vec<str> {
     let .Some(h) = v.history else { return [] }
     let days: Vec<str> = []
     let order = v.ordered()
-    let last = std.num.min(order.len(), v.first + PAGE)
+    let last = std.num.min(order.len(), v.first + page)
     for at in v.first..last {
-        let day = version_day(h.rows[order[at]].time)
+        let day = h.rows[order[at]].day.clone()
         if !days.view_of().any({ d => d == day }) { days.push(day) }
     }
     days
 }
 
-priv fn Versions.toggle_day(mut v: Versions, index: u64) {
-    let days = v.days()
+priv fn Versions.toggle_day(mut v: Versions, index: u64, page: u64) {
+    let days = v.days(page)
     if index >= days.len() { return }
     let day = days[index].clone()
     let open = v.bits().open_days.view_of().any({ d => d == day })
@@ -255,11 +249,11 @@ pub fn Model.tick_versions(mut m: Model) {
     if !(m.menu is .Versions) || m.versions.busy || m.versions.bits().waiting.is_some() { return }
     let .Some(h) = m.versions.history else { return }
     let order = m.versions.ordered()
-    let last = std.num.min(order.len(), m.versions.first + PAGE)
+    let last = std.num.min(order.len(), m.versions.first + m.versions_page())
     for at in m.versions.first..last {
         let i = order[at]
         let row = h.rows[i]
-        if !m.versions.day_open(version_day(row.time)) { continue }
+        if !m.versions.day_open(row.day) { continue }
         if m.versions.bits().words.contains(row.id) { continue }
         let bits = m.versions.bits_mut()
         bits[0].waiting = .Some(.Words { id: row.id })
@@ -382,6 +376,10 @@ pub fn Model.show_versions(mut m: Model, json: [u8]) -> bool {
     m.versions.busy = false
     m.versions.settle()
     m.versions.clear_pending()
+    // The host sends the list last, also after a version that it could not read: nothing else is on its way.
+    let asked = m.versions.bits_mut()
+    asked[0].waiting = .None
+    asked[0].looking = .None
     if json.len() > 8388608 { return false }
     let history = std.json.decode_bytes<History>(json) catch { std.json.Bad { .. } => return false }
     for row in history.rows {
@@ -389,11 +387,11 @@ pub fn Model.show_versions(mut m: Model, json: [u8]) -> bool {
         if !(row.seconds >= 0.0 && row.seconds < 1.0e12) { return false }
     }
     if m.versions.first >= history.rows.len() {
-        m.versions.first = if history.rows.is_empty() { 0 } else { (history.rows.len() - 1) / PAGE * PAGE }
+        m.versions.first = if history.rows.is_empty() { 0 } else { { let page = m.versions_page(); (history.rows.len() - 1) / page * page } }
     }
     m.versions.field = ui.TextField {}
     if m.versions.bits().open_days.is_empty() && !history.rows.is_empty() {
-        let day = version_day(history.rows[0].time)
+        let day = history.rows[0].day.clone()
         let bits = m.versions.bits_mut()
         bits[0].open_days = [day]
     }

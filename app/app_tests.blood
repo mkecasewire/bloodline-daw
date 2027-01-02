@@ -2639,7 +2639,7 @@ test "versions page by date and ask before deleting the displayed version" {
     r.versions(true)
     assert r.controls("Restore").len() == 6
     let (_, y, _, h) = r.control("Close")
-    assert y + h <= (r.m.h + 520.0) / 2.0
+    assert y + h <= (r.m.h + 640.0) / 2.0
     r.press_button("Older")
     assert r.controls("Restore").len() == 1
     r.press_button("Delete…")

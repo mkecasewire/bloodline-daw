@@ -15,6 +15,11 @@ const UNSET = {
 const quoted = (names) => names.map((name) => `“${name}”`).join(', ')
 /** A time as the texts name it. */
 export const timeOf = (time) => new Date(time).toLocaleString([], { dateStyle: 'long', timeStyle: 'short' })
+/** The day of a time, as a heading over what was made on it. */
+export function dayOf(time, now = Date.now()) {
+  const [day, today] = [time, now].map((t) => new Date(t).toLocaleDateString())
+  return day === today ? `Today, ${day}` : day
+}
 
 function database() {
   return new Promise((resolve, reject) => {
