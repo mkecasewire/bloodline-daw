@@ -269,7 +269,7 @@ test('the window of an effect has no keys and stays when another track or instru
   const x = {
     memory: { buffer: new ArrayBuffer(512) }, blood_alloc: () => 8, blood_free() {},
     app_face_space: () => 40 * 2 ** 32 + 1200 * 65536 + 760, app_face_effect: (_, id) => id === 7,
-    app_page_waits: () => false, app_face_size: () => (960 << 16) + 600, app_face_selected: () => selected,
+    app_floating_panels: () => 0, app_page_waits: () => false, app_face_size: () => (960 << 16) + 600, app_face_selected: () => selected,
     app_face_front: () => true, app_face_open(h, id) { opened = id; return true }, app_face_close: () => true, app_shortcuts: () => 0,
     app_face_keys: () => 0n, app_face_layout: () => 0n, app_face_waits: () => false,
     app_face_info(h, ptr) {
@@ -345,12 +345,17 @@ test('the floating window leaves out the corner with the messages of the song, a
   }
   Object.assign(globalThis, setup)
   t.after(() => { for (const key of Object.keys(setup)) delete globalThis[key] })
-  const x = { app_face_size: () => (800 << 16) + 400, app_face_selected: () => 1, app_page_waits: () => false, app_toasts_size: () => size }
+  const x = {
+    memory: { buffer: new ArrayBuffer(1024) }, blood_alloc: () => 8, blood_free() {}, app_floating_panels: () => 0,
+    app_face_size: () => (800 << 16) + 400, app_face_selected: () => 1, app_page_waits: () => false, app_toasts_size: () => size,
+  }
   openFace({ exports: x, handle: 2n, wake() {} }, 1)
   const face = song.faceLink
   size = 380 * 65536 + 200
   face.wake()
-  assert.match(frame.style.clipPath, /500px 320px/)
+  const [left, top] = [parseFloat(frame.style.left), parseFloat(frame.style.top)]
+  assert.equal(covers(frame.style.clipPath, 900 - left + 2, 520 - top + 2), false)
+  assert.ok(covers(frame.style.clipPath, 900 - left - 2, 520 - top + 2) && covers(frame.style.clipPath, 900 - left + 2, 520 - top - 2))
   // Too low to reach the window.
   size = 380 * 65536 + 100
   face.wake()

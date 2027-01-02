@@ -39,6 +39,7 @@ function canvas() {
     clearRect(...area) { fill(0, ...area) },
     fillRect(...area) { fill(inkOf(context.fillStyle), ...area) },
     fillText(text, x, y) { fill(inkOf(context.fillStyle + text), x, y - 8, 5 * text.length, 10) },
+    createLinearGradient: () => ({ addColorStop() {} }),
     measureText: (text) => ({
       width: 5 * text.length, actualBoundingBoxLeft: 0, actualBoundingBoxAscent: 8, actualBoundingBoxRight: 5 * text.length, actualBoundingBoxDescent: 2,
       fontBoundingBoxAscent: 10, fontBoundingBoxDescent: 3,
