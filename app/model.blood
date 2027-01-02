@@ -1088,6 +1088,8 @@ pub struct Model {
     pub resonator_rings: poraui.ChartState = poraui.ChartState.new()
     /// What the radar of the microphone is reading. It belongs to the view.
     pub mic_chart: poraui.ChartState = poraui.ChartState.new()
+    /// The tape of the open Glitch.
+    pub glitch_tape: GlitchTape = GlitchTape {}
     pub learning: NoiseLearning = NoiseLearning {}
     /// The loopers that have memory in the engine.
     pub loops: Vec<LoopNow> = []

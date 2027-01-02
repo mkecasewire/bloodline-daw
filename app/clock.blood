@@ -130,6 +130,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.pace_meters(passed)
     m.follow_organ(passed)
     m.hear_clip_velocities()
+    m.follow_glitch()
     if !m.clock.playing { return }
     m.ticked = true
     let reached = m.position()

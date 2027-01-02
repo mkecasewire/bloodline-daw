@@ -376,7 +376,8 @@ keeps the ringing below the maximum level when a sound hits the notes exactly.
   Moving playback, looping back or stopping clears the captured sound.
 - **Tape** slows to a halt with **Stop** on. Turn it off to start up again.
   **Tape time** sets the length in beats.
-- **Gate** plays a rhythm with the volume. The default **Gate pattern**,
+- **Gate** plays a rhythm with the volume. Click the flaps right of the settings to open or silence its 16 steps, or type the
+  pattern as a number. The default **Gate pattern**,
   `21845`, opens every other sixteenth. For a pulse on each quarter note,
   try `4369`. To make your own pattern, give the first step 1, the second 2,
   the third 4 and so on, doubling each time for 16 steps. Add up the steps

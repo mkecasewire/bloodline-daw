@@ -58,5 +58,7 @@ Package {
     ]
     // The picture of the Organ is held to the instrument itself.
     test_deps: [Dep { name: "organ", caps: [.Fs] }]
+    // The flaps of Glitch are held to the effect itself.
+    test_deps: [Dep { name: "glitch", caps: [.Fs] }]
     ffi: Ffi { symbols: ["open_surface", "close_surface", "step_surface", "edit_surface", "read_surface_*", "app_*"] }
 }
