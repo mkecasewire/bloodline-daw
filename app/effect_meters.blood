@@ -48,6 +48,8 @@ pub fn Model.check_watch(mut m: Model) {
     let open = if m.ears.device != 0 { m.ears.device } else if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.on && (if d.instrument { watch_instrument(x.kind) } else { catalog.is_effect(x.kind) }) { x.id }
         else if m.song.device(m.face.device) is .Some(x) && x.on && watch_instrument(x.kind) { x.id } else { 0u32 }
     if open == m.effect_meters.device { return }
+    // No further silence report will reach a sampled instrument once the watch moves.
+    if !m.sampled_show.is_empty() { let _ = m.take_zones(0, []) }
     m.effect_meters = EffectMeters { device: open }
     m.learning = NoiseLearning {}
     m.fitting = PhaseFitting {}

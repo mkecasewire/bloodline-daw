@@ -112,3 +112,17 @@ test "the filters and the table of a sampled instrument have names for the keybo
     assert said.contains("What plays") && said.contains("Style: Long") && said.contains("Style: all zones")
     assert close_surface(h)
 }
+
+test "leaving a sampled instrument darkens its zones but keeps the last recording" {
+    let (m, id) = sampled_show_rig()
+    assert m.measured_effect(id, [1.0f32, 48.0, 5.0]) && m.sampled_show[0].lit().len() == 1
+    assert m.song.set_device_on(id, false)
+    m.sync_sampled_show()
+    m.stale = false
+    m.check_watch()
+    assert m.stale && m.sampled_show[0].lit().is_empty()
+    let _ = m.measured_effect(0, [])
+    m.sync_sampled_show()
+    sampled_show_press(mut m, .Tell)
+    assert m.notice == "Played last, C3: tone, keys C-1 to B3, loudness 64 to 127, no loop, release 0 s."
+}
