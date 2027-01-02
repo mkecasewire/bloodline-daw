@@ -71,7 +71,8 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   walking line, off-beats, with the kick or a held root in its own range, following the song's chords where known.
   Turn on **Chords too** to let the held chord through. See [Effects on notes](note-effects.md).
 - **Let a drummer play through your song.** It follows the named parts, quiet in the verse and open in the [chorus](words.md#chorus),
-  with fills in between. Choose from 14 styles, and change the notes as you like. [Drummer…](app) See [Ideas, drummer
+  with fills in between. Drag a part on the field from quiet to loud and from simple to busy, switch the drums, and set the fills.
+  A change is heard at the next bar. Choose from 14 styles, and change the notes as you like. [Drummer…](app) See [Ideas, drummer
   and drum steps](ideas.md).
 - **Make a whole song from eight bars.** Select 4 to 32 [bars](words.md#bar) and press one button for a rough song of two and a half
   minutes. Hear three proposals first, or choose another plan and change in a picture which track plays when. [Make a

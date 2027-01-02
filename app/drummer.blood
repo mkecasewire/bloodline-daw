@@ -21,6 +21,12 @@ pub enum DrummerMsg {
     Busy { part: u32, level: u32 }
     Loud { part: u32, level: u32 }
     Drum { part: u32, drum: u64 }
+    /// The handle of the field, as PoraUI’s colour area sends it.
+    Place { colour: poraui.core.PickerColor }
+    /// The part whose dot was pressed.
+    Pick { part: u32 }
+    Kit { event: poraui.ToggleGroupEvent }
+    Fill { amount: f32 }
     Scroll { by: i64 }
     Write
     /// Writes all of it differently, or one part.
@@ -29,7 +35,7 @@ pub enum DrummerMsg {
 
 // What was changed about a part. The others are played as their names say.
 @derive(Copy)
-priv struct PartManner { id: u32, manner: patterns.DrumManner, attempt: u32 }
+priv struct PartManner { id: u32, manner: patterns.DrumManner, attempt: u32, fill: Option<patterns.Fill> = .None }
 
 /// The choices of the panel. They belong to this window, not to the project.
 pub struct Drummer {
@@ -43,16 +49,24 @@ pub struct Drummer {
     seed: u32 = 0
     top: u64 = 0
     parts: Vec<PartManner> = []
+    /// The part whose handle is large.
+    pick: u32 = 0
+    /// A drag of the field or the fills is still under way, as one undo step.
+    held: bool = false
+    /// A change waits for the next bar, so it is not heard in the middle of a beat.
+    hear: bool = false
+    hear_at: f64 = 0.0
 }
 
 // A part of the song with its bars, which count from 0, up to the one after the last.
-priv struct DrumRow { id: u32, name: str, from: u64, to: u64, manner: patterns.DrumManner, attempt: u32 }
+priv struct DrumRow { id: u32, name: str, from: u64, to: u64, manner: patterns.DrumManner, attempt: u32, fill: Option<patterns.Fill> }
 
 priv const DRUMMER_W: f64 = 720.0
 // Everything but the rows of the parts.
-priv const DRUMMER_REST: f64 = 226.0
+priv const DRUMMER_REST: f64 = 430.0
 priv const DRUMMER_ROW: f64 = 24.0
-priv const DRUMMER_TABLE: f64 = 150.0
+priv const DRUMMER_TABLE: f64 = 128.0
+priv const DRUMMER_FIELD_Y: f64 = 146.0
 priv const HUMAN: [str; 5] = ["Exact", "Tight", "Natural", "Loose", "Very loose"]
 // The most bars that are written at once, and how many an empty song and a last part without clips get.
 priv const MOST_DRUM_BARS: u64 = 4000
@@ -77,7 +91,8 @@ priv fn drum_rows(m: Model) -> Vec<DrumRow> {
         let to = if i + 1 < starts.len() { starts[i + 1].2 } else if last > from { last } else if from == 0 && p.markers.is_empty() { EMPTY_SONG_BARS } else { from + OPEN_END_BARS }
         let own = m.drummer.parts.find_index({ x => x.id == id })
         let (manner, attempt) = if own is .Some(k) { (m.drummer.parts[k].manner, m.drummer.parts[k].attempt) } else { (patterns.drum_manner(name), 0u32) }
-        out.push(DrumRow { id, name: name.clone(), from, to, manner, attempt })
+        let fill: Option<patterns.Fill> = if own is .Some(k) { m.drummer.parts[k].fill } else { .None }
+        out.push(DrumRow { id, name: name.clone(), from, to, manner, attempt, fill })
     }
     out
 }
@@ -125,14 +140,36 @@ pub fn Model.on_drummer(mut m: Model, msg: DrummerMsg) {
             if on && m.range.is_none() { m.notice = "Select the bars first: drag over them on an empty place of the lanes."; return }
             m.drummer.chosen = on
         }
-        .Busy { part, level } => change_part(mut m, part, |mut x| x.manner.busy = std.num.min(level, 4) * 25)
-        .Loud { part, level } => change_part(mut m, part, |mut x| x.manner.loud = std.num.min(level, 4) * 25)
-        .Drum { part, drum } => if drum < patterns.DRUM_GROUPS.len() { change_part(mut m, part, |mut x| x.manner.plays[drum] = !x.manner.plays[drum]) }
+        .Busy { part, level } => { change_part(mut m, part, |mut x| x.manner.busy = std.num.min(level, 4) * 25); hear_drummer(mut m) }
+        .Loud { part, level } => { change_part(mut m, part, |mut x| x.manner.loud = std.num.min(level, 4) * 25); hear_drummer(mut m) }
+        .Drum { part, drum } => if drum < patterns.DRUM_GROUPS.len() { change_part(mut m, part, |mut x| x.manner.plays[drum] = !x.manner.plays[drum]); hear_drummer(mut m) }
+        .Place { colour } => {
+            let id = chosen_part(m)
+            let row = chosen_row(m)
+            let (loud, busy) = drummer_from_move(row.manner.loud, row.manner.busy, colour)
+            change_part(mut m, id, |mut x| { x.manner.loud = loud; x.manner.busy = busy })
+            hold_drummer(mut m)
+            hear_drummer(mut m)
+        }
+        .Pick { part } => m.drummer.pick = part
+        .Kit { event } => {
+            if event is .Toggle { index } && index < patterns.DRUM_GROUPS.len() {
+                let id = chosen_part(m)
+                change_part(mut m, id, |mut x| x.manner.plays[index] = !x.manner.plays[index])
+                hear_drummer(mut m)
+            }
+        }
+        .Fill { amount } => {
+            let id = chosen_part(m)
+            change_part(mut m, id, |mut x| x.fill = .Some(drummer_fill_of(amount)))
+            hold_drummer(mut m)
+            hear_drummer(mut m)
+        }
         .Scroll { by } => {
             let last = std.u64.saturating_sub(drum_rows(m).len(), drummer_rows(m))
             m.drummer.top = std.num.clamp(m.drummer.top.to_i64() + by, 0, last.to_i64()).to_u64()
         }
-        .Write => { let _ = write_drums(mut m, .None) }
+        .Write => { m.end_drummer_hold(); m.drummer.hear = false; let _ = write_drums(mut m, .None) }
         .Another { part: .Some(id) } => {
             change_part(mut m, id, |mut x| x.attempt = if x.attempt >= 4000000000 { 1 } else { x.attempt + 1 })
             write_drums(mut m, .Some(id))
@@ -149,11 +186,72 @@ pub fn Model.on_drummer(mut m: Model, msg: DrummerMsg) {
 priv fn change_part(mut m: Model, id: u32, change: |mut PartManner| -> ()) {
     for r in drum_rows(m) {
         if r.id != id { continue }
-        let x = PartManner { id, manner: r.manner, attempt: r.attempt }
+        let x = PartManner { id, manner: r.manner, attempt: r.attempt, fill: r.fill }
         change(mut x)
         m.drummer.parts.retain { y => y.id != id }
         m.drummer.parts.push(x)
+        m.drummer.pick = id
     }
+}
+
+priv fn chosen_part(m: Model) -> u32 {
+    let rows = drum_rows(m)
+    if rows.view_of().any({ r => r.id == m.drummer.pick }) { m.drummer.pick } else if rows.is_empty() { 0 } else { rows[0].id }
+}
+
+priv fn chosen_row(m: Model) -> DrumRow {
+    let rows = drum_rows(m)
+    let id = chosen_part(m)
+    for r in rows { if r.id == id { return r.clone() } }
+    rows[0].clone()
+}
+
+priv fn hold_drummer(mut m: Model) {
+    if drum_track(m).is_none() { return }
+    if !m.drummer.held {
+        m.finish_edit()
+        m.song.begin()
+        m.drummer.held = true
+    }
+}
+
+/// Closes a drag of the field or the fills as one undo step.
+pub fn Model.end_drummer_hold(mut m: Model) {
+    if !m.drummer.held { return }
+    m.drummer.held = false
+    if m.song.in_gesture() { m.song.commit() }
+}
+
+/// True when this message is still the same drag.
+pub fn Model.drummer_holds(m: Model, msg: Msg) -> bool {
+    m.drummer.held && msg is .Drummer { msg: .Place { .. } | .Fill { .. } } | .Hover { .. }
+}
+
+/// Writes a waiting change once the next bar has begun.
+pub fn Model.check_drummer(mut m: Model) {
+    if !m.drummer.open || !m.drummer.hear { return }
+    if m.clock.playing && m.playhead() + 0.0001 < m.drummer.hear_at { return }
+    m.drummer.hear = false
+    rewrite_drums(mut m)
+}
+
+priv fn hear_drummer(mut m: Model) {
+    if drum_track(m).is_none() { return }
+    if m.clock.playing {
+        let bars = m.bars()
+        let n = bars.bars(m.playhead())
+        let line = std.f64.floor(n + 0.0001)
+        m.drummer.hear_at = if n - line < 0.001 { m.playhead() } else { bars.beat_of(line + 1.0) }
+        if m.playhead() + 0.0001 < m.drummer.hear_at { m.drummer.hear = true; return }
+    }
+    m.drummer.hear = false
+    rewrite_drums(mut m)
+}
+
+priv fn rewrite_drums(mut m: Model) {
+    let held = m.drummer.held
+    write_drums(mut m, .None)
+    if held && !m.song.in_gesture() { m.song.begin(); m.drummer.held = true }
 }
 
 /// Forgets what belongs to the parts and tracks of a song that is gone.
@@ -175,7 +273,7 @@ priv fn write_drums(mut m: Model, only: Option<u32>) {
         count += to - from
         if count > MOST_DRUM_BARS { m.notice = "Select up to $MOST_DRUM_BARS bars first. The song is longer."; return }
         let bars = [drum_bar(m, k) for k in from..to]
-        let fill = if to < r.to || i + 1 == rows.len() { patterns.Fill.None } else if patterns.drum_manner(rows[i + 1].name).chorus { patterns.Fill.Long } else { patterns.Fill.Short }
+        let fill = if r.fill is .Some(own) { own } else if to < r.to || i + 1 == rows.len() { patterns.Fill.None } else if patterns.drum_manner(rows[i + 1].name).chorus { patterns.Fill.Long } else { patterns.Fill.Short }
         let (start, end) = (m.bars().beat_of(from.to_f64()), m.bars().beat_of(to.to_f64()))
         if end > session.MAX_BEATS { m.notice = "There is no room for drums at the end of the timeline."; return }
         let part = patterns.DrumPart {
@@ -188,20 +286,23 @@ priv fn write_drums(mut m: Model, only: Option<u32>) {
     if work.is_empty() { m.notice = "This part is not in the selected bars."; return }
     m.finish_edit()
     m.cancel_drag()
-    m.song.begin()
+    let own = !m.song.in_gesture()
+    if own { m.song.begin() }
     let old: Option<u32> = if drum_track(m) is .Some(t) { .Some(t.id) } else { .None }
     let track = if old is .Some(id) { id } else { add_part(mut m, "Drums", PART_COLOURS[0], PART_GAIN, catalog.DRUMS, 0) }
     if old.is_none() { m.row_added(track) }
     for (name, start, long, list) in work {
         if m.song.add_note_clip(track, name, start, long, list).is_none() {
             m.song.cancel()
+            m.drummer.held = false
             m.notice = "There is no room for these drums in the project."
             return
         }
     }
-    m.song.commit()
+    if own { m.song.commit() }
     m.drummer.track = track
     m.stale = true
+    if m.drummer.held { return }
     let name = if m.song.track(track) is .Some(t) { t.name.clone() } else { "" }
     m.notice = "The drummer wrote ${counted(count, "bar")} on “$name”. Undo takes them back."
 }
@@ -298,14 +399,13 @@ priv fn drummer_inside(mut v: ui.View<Msg>, m: Model) {
     write(mut v, "plays through the song, along its named parts", 90.0, 12.0, 400.0, 14.0, DIM_TEXT, small)
     let labels: [(str, f64, f64); 5] = [("Style", 16.0, 41.0), ("Kick follows", 16.0, 71.0), ("Bars", 16.0, 101.0), ("Playing", 320.0, 41.0), ("Write on", 320.0, 71.0)]
     for (label, at, y) in labels { write(mut v, label, at, y, 74.0, 14.0, TEXT, small) }
-    let heads: [(str, f64); 5] = [("Part", 16.0), ("Bars", 130.0), ("How busy", 196.0), ("How loud", 300.0), ("Drums", 404.0)]
+    let heads: [(str, f64); 2] = [("Part", 430.0), ("Bars", 560.0)]
     for (label, at) in heads { write(mut v, label, at, DRUMMER_TABLE - 18.0, 90.0, 14.0, DIM_TEXT, small) }
     let top = std.num.min(x.top, rows.len() - shown)
     for k in 0..shown {
         let r: view DrumRow = rows[top + k]
         let y = DRUMMER_TABLE + k.to_f64() * DRUMMER_ROW + 3.0
-        write(mut v, r.name, 16.0, y, 110.0, 14.0, TEXT, small)
-        write(mut v, if r.to == r.from + 1 { "${r.to}" } else { "${r.from + 1}–${r.to}" }, 130.0, y, 62.0, 14.0, TEXT, small)
+        write(mut v, if r.to == r.from + 1 { "${r.to}" } else { "${r.from + 1}–${r.to}" }, 560.0, y, 62.0, 14.0, TEXT, small)
     }
     let there = if drum_track(m) is .Some(t) { "Writing replaces the clips of “${t.name}” in these bars." } else { "The notes go on a new track. You can change them like any others." }
     write(mut v, there, 16.0, h - 60.0, DRUMMER_W - 32.0, 14.0, DIM_TEXT, small)
@@ -321,6 +421,7 @@ priv fn drummer_inside(mut v: ui.View<Msg>, m: Model) {
         let text = if chosen is .Some((a, b)) { "Bars ${m.bars().number(a)} to ${m.bars().number(b - 1)}" } else { "Selected bars" }
         drummer_option(mut v, 1, "Drums for the selected bars", text, chosen.is_some(), 120.0, .Chosen { on: true })
     } }
+    draw_drummer_look(mut v, m, rows, chosen_row(m), 16.0, DRUMMER_FIELD_Y)
     for k in 0..shown { drummer_part(mut v, rows[top + k], top + k, DRUMMER_TABLE + k.to_f64() * DRUMMER_ROW) }
     let pad = ui.Insets { left: 16.0, top: (h - 38.0).to_f32(), right: 16.0, bottom: 0.0 }
     v.row("buttons", ui.Box { w: .Fill, h: .Fill, gap: 6.0, pad }) { mut v =>
@@ -336,27 +437,10 @@ priv fn drummer_inside(mut v: ui.View<Msg>, m: Model) {
 }
 
 priv fn drummer_part(mut v: ui.View<Msg>, r: DrumRow, index: u64, y: f64) {
-    let small = ui.Font.sized(11.0, 0)
     let called = "Part ${index + 1}, ${r.name}"
-    let levels: [(str, f64, u32); 2] = [("busy", 196.0, r.manner.busy / 25), ("loud", 300.0, r.manner.loud / 25)]
-    for (key, at, now) in levels {
-        placed_at(mut v, key, index, at, y) { mut v => v.row("row", ui.Box { h: px(20.0), gap: 1.0 }) { mut v =>
-            for i in 0..5u32 {
-                let msg: DrummerMsg = if key == "busy" { .Busy { part: r.id, level: i } } else { .Loud { part: r.id, level: i } }
-                v.stack_ix(i.to_u64(), ui.Box { w: px(18.0), h: px(20.0) }) { mut v =>
-                    value_button_with(mut v, "level", "$called: $key ${i + 1} of 5", "", if i <= now { .On } else { .Plain }, 18.0, 20.0, small, Msg.Drummer { msg }) { mut v =>
-                        v.describe(if i == now { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-                    }
-                }
-            }
-        } }
+    placed_at(mut v, "pick", index, 430.0, y) { mut v =>
+        value_button(mut v, "press", called, r.name, .Plain, 120.0, 20.0, ui.Font.aligned(11.0, 0, .Left), Msg.Drummer { msg: .Pick { part: r.id } })
     }
-    placed_at(mut v, "drums", index, 404.0, y) { mut v => v.row("row", ui.Box { h: px(20.0), gap: 3.0 }) { mut v =>
-        for i in 0..5u64 {
-            let name = patterns.DRUM_GROUPS[i]
-            drummer_option(mut v, i, "$called: ${std.text.lower(name)}", name, r.manner.plays[i], if i == 4 { 58.0 } else { 40.0 }, .Drum { part: r.id, drum: i })
-        }
-    } }
     placed_at(mut v, "another", index, 642.0, y) { mut v =>
         value_button(mut v, "press", "$called: another try", "Another", .Plain, 62.0, 20.0, ui.Font.aligned(11.0, 0, .Center), Msg.Drummer { msg: .Another { part: .Some(r.id) } })
     }

@@ -1,0 +1,54 @@
+/// The field of the Drummer, its drag, and the notes it writes.
+namespace app
+
+test "a dot equals the two settings of its part" {
+    let r = drummer_rig()
+    let rows = drum_rows(r.m)
+    assert rows.len() == 3
+    for row in rows {
+        let (across, up) = drummer_dot(row.manner.loud, row.manner.busy)
+        assert across == row.manner.loud.to_f64() / 100.0
+        assert up == 1.0 - row.manner.busy.to_f64() / 100.0
+        let (loud, busy) = drummer_from_place(drummer_place(row.manner.loud, row.manner.busy))
+        assert loud == row.manner.loud && busy == row.manner.busy
+        assert drummer_toward(row.manner.loud, row.manner.loud.to_f32() / 100.0 + 0.01) == std.num.min(100, row.manner.loud + 25)
+    }
+    // Verse is quieter and simpler than chorus, so its dot sits left and below.
+    assert drummer_dot(rows[1].manner.loud, rows[1].manner.busy).0 < drummer_dot(rows[2].manner.loud, rows[2].manner.busy).0
+    assert drummer_dot(rows[1].manner.loud, rows[1].manner.busy).1 > drummer_dot(rows[2].manner.loud, rows[2].manner.busy).1
+}
+
+test "a drag is one undo step" {
+    let r = drummer_rig()
+    r.press_button("Write drums")
+    let before = drum_clips(r.m)
+    let (x, y, w, h) = r.control("Saturation and brightness")
+    // The chosen part starts at loud 75, busy 50: not the centre, where another dot sits.
+    r.drag(0, (x + w * 0.75, y + h * 0.5), (x + w * 0.1, y + h * 0.9))
+    let after = drum_clips(r.m)
+    assert after != before
+    r.key(CTRL, 122.0)
+    assert drum_clips(r.m) == before
+}
+
+test "the notes are the same as with the numbers" {
+    let numbered = drummer_rig()
+    numbered.m.on_drummer(.Busy { part: 0, level: 1 })
+    numbered.m.on_drummer(.Loud { part: 0, level: 1 })
+    numbered.m.on_drummer(.Busy { part: numbered.m.song.project().markers[0].id, level: 0 })
+    numbered.m.on_drummer(.Loud { part: numbered.m.song.project().markers[0].id, level: 4 })
+    numbered.redraw()
+    numbered.press_button("Write drums")
+    let from_numbers = drum_clips(numbered.m)
+
+    let field = drummer_rig()
+    field.m.on_drummer(.Place { colour: drummer_place(25, 25) })
+    field.m.end_drummer_hold()
+    let verse = field.m.song.project().markers[0].id
+    field.m.on_drummer(.Pick { part: verse })
+    field.m.on_drummer(.Place { colour: drummer_place(100, 0) })
+    field.m.end_drummer_hold()
+    field.redraw()
+    field.press_button("Write drums")
+    assert drum_clips(field.m) == from_numbers
+}
