@@ -6,27 +6,30 @@ priv const LANE_HEARD: u64 = 8
 priv const LANE_LOW_HZ: f64 = 40.0
 priv const LANE_HIGH_HZ: f64 = 16000.0
 priv const LANE_NEAR: f64 = 10.0
+priv const MULTIBAND_LANE_GAP: f64 = 1.25
 priv const LANE_NAMES: [str; 4] = ["Lows", "Low mids", "High mids", "Highs"]
 
 /// Draws the lanes of a multiband compressor. Lows lie below, highs above. Width and height are the picture's.
 pub fn draw_multiband_lanes(mut v: ui.View<Msg>, m: Model, stored: session.Device, w: f64, h: f64) {
     let x = m.heard(stored)
     let bands = std.num.min(4, std.num.max(2, x.params[0].to_u64()))
+    let shown = multiband_shown_borders(x, m.rate())
     let quiet = m.effect_meters.device != x.id || m.effect_meters.band_now.len() != LANE_HEARD
         || m.effect_meters.level_in() <= SILENT
     v.stack("lanes", ui.Box { w: px(w), h: px(h) }) { mut v =>
         for band in 0..bands {
-            let top = multiband_lane_top(band, bands, h)
-            let high = multiband_lane_high(bands, h)
+            let (top, high) = multiband_lane_place(band, bands, shown, h)
             draw_multiband_lane(mut v, m, x, band, bands, 0.0, top, w, high, quiet)
         }
         for b in 1..bands {
-            let hz = x.params[b]
+            let hz = shown[b - 1]
             let y = multiband_border_y(hz, h)
             let label = if catalog.param(catalog.MULTIBAND, b.to_u32()) is .Some(p) { "${p.name} in the picture" } else { "Border in the picture" }
-            block(mut v, 0.0, y, w, 2.0, rgb(if x.on { LINK } else { RULE }))
-            write(mut v, "${short_number(hz, 0)} Hz", 8.0, std.f64.clamp(y - 14.0, 0.0, h - 14.0), 72.0, 14.0, TEXT, ui.Font.sized(10.0, ui.FACE_SEMIBOLD))
-            v.describe_label(label)
+            v.stack_at("border", b, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                block(mut v, 0.0, y, w, 2.0, rgb(if x.on { LINK } else { RULE }))
+                write(mut v, "${short_number(hz, 0)} Hz", std.f64.max(8.0, w - 80.0), std.f64.clamp(y - 14.0, 0.0, h - 14.0), 72.0, 14.0, TEXT, ui.Font.sized(10.0, ui.FACE_SEMIBOLD))
+                v.describe_label(label)
+            }
         }
     }
 }
@@ -38,9 +41,11 @@ priv fn draw_multiband_lane(mut v: ui.View<Msg>, m: Model, x: session.Device, ba
     let cut = m.multiband_lane_cut(band)
     let level = m.multiband_lane_level(band)
     v.stack_at("lane", band, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: left.to_f32(), top: top.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
-        v.row("row", ui.Box { w: px(w), h: px(h), align: .Center, gap: 6.0 }) { mut v =>
-            value_button(mut v, "name", "$name of the multiband compressor", name, if solo { .On } else { .Plain }, 72.0, 21.0, ui.Font.sized(11.0, 0),
-                Msg.Device { msg: .Set { index: solo_i, value: if solo { 0.0 } else { 1.0 } } })
+        v.row("row", ui.Box { w: px(w), h: px(std.f64.max(1.0, h)), align: .Center, gap: 6.0 }) { mut v =>
+            if h >= 21.0 {
+                value_button(mut v, "name", "$name of the multiband compressor", name, if solo { .On } else { .Plain }, 72.0, 21.0, ui.Font.sized(11.0, 0),
+                    Msg.Device { msg: .Set { index: solo_i, value: if solo { 0.0 } else { 1.0 } } })
+            }
             let spark_w = std.f64.max(16.0, w - 168.0)
             let spark_h = std.f64.max(8.0, std.f64.min(32.0, h - 8.0))
             let data = multiband_lane_trend(m, band, quiet)
@@ -64,10 +69,29 @@ priv fn multiband_lane_name(band: u64, bands: u64) -> str {
     LANE_NAMES[band].clone()
 }
 
-priv fn multiband_lane_high(bands: u64, h: f64) -> f64 { std.f64.max(24.0, h / bands.to_f64()) }
+/// Borders as the effect uses them: from low to high, each at least 1.25 times the one below.
+priv fn multiband_shown_borders(x: session.Device, rate: f64) -> [f64; 3] {
+    let count = std.num.min(4, std.num.max(2, x.params[0].to_u64()))
+    let top = std.f64.min(LANE_HIGH_HZ, std.f64.max(LANE_LOW_HZ, rate * 0.45))
+    let hz: [f64; 3] = [x.params[1], x.params[2], x.params[3]]
+    for i in 1..4u64 {
+        let lo: f64 = LANE_LOW_HZ
+        let hi = top
+        if i < count {
+            if i > 1 { lo = MULTIBAND_LANE_GAP * hz[i - 2] }
+            for _ in i + 1..count { hi = hi / MULTIBAND_LANE_GAP }
+        }
+        if lo <= hi { hz[i - 1] = std.f64.clamp(hz[i - 1], lo, hi) }
+    }
+    hz
+}
 
-// Band 0 is the lowest, so it lies at the bottom.
-priv fn multiband_lane_top(band: u64, bands: u64, h: f64) -> f64 { (bands - 1 - band).to_f64() * multiband_lane_high(bands, h) }
+// Band 0 is the lowest, so it lies at the bottom. Each lane runs from one border to the next.
+priv fn multiband_lane_place(band: u64, bands: u64, shown: [f64; 3], h: f64) -> (f64, f64) {
+    let top = if band + 1 < bands { multiband_border_y(shown[band], h) } else { 0.0 }
+    let bottom = if band == 0 { h } else { multiband_border_y(shown[band - 1], h) }
+    (top, std.f64.max(1.0, bottom - top))
+}
 
 priv fn multiband_hz_part(hz: f64) -> f64 {
     let lo = std.f64.log10(LANE_LOW_HZ)
@@ -124,10 +148,11 @@ pub fn Model.grab_multiband_border(m: Model, x: f64, y: f64) -> Grab {
     let .Some(c) = m.picture_plot(device) else { return .None }
     if x < c.x - LANE_NEAR || x > c.x + c.w + LANE_NEAR { return .None }
     let bands = device.params[0].to_u64()
+    let shown = multiband_shown_borders(device, m.rate())
     let best: Grab = .None
     let near = LANE_NEAR
     for b in 1..bands {
-        let hy = c.y + multiband_border_y(device.params[b], c.h)
+        let hy = c.y + multiband_border_y(shown[b - 1], c.h)
         let off = std.f64.abs(y - hy)
         if off <= near { near = off; best = .PictureHandle { id: device.id, index: b.to_u32() } }
     }
@@ -137,10 +162,11 @@ pub fn Model.grab_multiband_border(m: Model, x: f64, y: f64) -> Grab {
 /// Moves a border of the multiband picture. Up raises the frequency.
 pub fn Model.drag_multiband_border(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) {
     let .Some(found) = m.song.device(id) else { return }
-    let x = found.to_owned()
+    let x = m.heard(found.to_owned())
     let .Some(c) = m.picture_plot(x) else { return }
     let .Some((p, stored)) = m.setting(id, index) else { return }
-    let old = m.held_from(m.setting_control(id, index)) ?? stored
+    let shown = multiband_shown_borders(x, m.rate())
+    let old = if index >= 1 && index <= 3 { shown[(index - 1).to_u64()] } else { m.held_from(m.setting_control(id, index)) ?? stored }
     if t.y == d.y { return }
     let part = 1.0 - (t.y - c.y) / std.f64.max(1.0, c.h)
     let want = if d.shift {
@@ -149,7 +175,9 @@ pub fn Model.drag_multiband_border(mut m: Model, id: u32, index: u32, d: Drag, t
         multiband_part_hz(from + slow)
     } else { multiband_part_hz(part) }
     let bands = x.params[0].to_u64()
-    let lo = if index > 1 { std.f64.max(p.min, x.params[(index - 1).to_u64()]) } else { p.min }
-    let hi = if index.to_u64() + 1 < bands { std.f64.min(p.max, x.params[(index + 1).to_u64()]) } else { p.max }
-    let _ = write_setting(mut m, id, index, std.f64.clamp(three_digits(want), lo, hi))
+    let lo = if index > 1 { std.f64.max(p.min, MULTIBAND_LANE_GAP * shown[(index - 2).to_u64()]) } else { p.min }
+    let hi = if index.to_u64() + 1 < bands { std.f64.min(p.max, shown[index.to_u64()] / MULTIBAND_LANE_GAP) } else { p.max }
+    let low = std.f64.min(lo, hi)
+    let high = std.f64.max(lo, hi)
+    let _ = write_setting(mut m, id, index, std.f64.clamp(three_digits(want), low, high))
 }

@@ -46,3 +46,43 @@ test "dragging a border is one undo step" {
     let .Some(back) = r.m.song.device(id) else { assert false; return }
     assert back.params[1] == was
 }
+
+test "a border between two that are not in order can be dragged" {
+    let r = effects_rig()
+    add_named(mut r, "Multiband compressor")
+    let id = edited(r)
+    r.m.w = 1920.0
+    for (i, y) in [(1u32, 5500.0f64), (2, 1400.0), (3, 5000.0), (0, 4.0)] { assert r.m.song.set_device_param(id, i, y) }
+    r.redraw()
+    let .Some(x) = r.m.song.device(id) else { assert false; return }
+    let .Some(c) = r.m.picture_plot(x.to_owned()) else { assert false; return }
+    let y: f64 = 0.0
+    for i in 0..c.h.to_u64() {
+        let at = c.y + i.to_f64()
+        if r.m.grab_handle(c.x + 150.0, at) == (.PictureHandle { id, index: 2 }) { y = at }
+    }
+    assert y > 0.0
+    r.drag(0, (c.x + 150.0, y), (c.x + 150.0, y - 20.0))
+    let .Some(now) = r.m.song.device(id) else { assert false; return }
+    assert now.params[0] == 4.0
+}
+
+test "a low border lies on the edge of the lowest lane" {
+    let r = effects_rig()
+    add_named(mut r, "Multiband compressor")
+    let id = edited(r)
+    assert r.m.song.set_device_param(id, 0, 3.0)
+    assert r.m.song.set_device_param(id, 1, 90.0)
+    r.redraw()
+    let .Some(x) = r.m.song.device(id) else { assert false; return }
+    let .Some(c) = r.m.picture_plot(x.to_owned()) else { assert false; return }
+    let y = c.y + multiband_border_y(90.0, c.h)
+    assert r.m.grab_handle(c.x + 150.0, y) == .PictureHandle { id, index: 1 }
+    let lows = r.controls("Lows of the multiband compressor")
+    assert lows.len() == 1
+    let (lx, ly, lw, lh) = lows[0]
+    assert lw > 20.0 && lh > 16.0
+    assert ly >= y - 1.0
+    assert ly + lh <= c.y + c.h + 1.0
+    assert lx >= c.x - 1.0
+}
