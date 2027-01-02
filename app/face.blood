@@ -45,6 +45,7 @@ pub struct FaceNow {
     pub section_stamp: u64 = 0
     pub section_morph: f64 = 1.0
     pub section_from_players: u64 = 0
+    pub section_from_group: u64 = 0
     pub section_from_divide: bool = false
     pub section_from_width: f64 = 0.7
     pub section_to_players: u64 = 0

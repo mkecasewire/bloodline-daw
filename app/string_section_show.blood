@@ -31,7 +31,7 @@ priv fn section_show_stamp(players: u64, divide: bool, width: f64, group: u64) -
     mix(mix(mix(players, if divide { 1u64 } else { 0u64 }), width.to_bits()), group)
 }
 
-priv fn section_show_home(desk: u64, j: u64, players: u64, divide: bool, width: f64) -> (f64, f64) {
+priv fn section_show_home(desk: u64, j: u64, players: u64, divide: bool, width: f64, group: u64) -> (f64, f64) {
     let desks = [(76.0f64, 180.0f64), (190.0, 101.0), (320.0, 71.0), (450.0, 101.0), (564.0, 180.0)]
     let (a, b) = desks[desk]
     let angle = (2.0 - desk.to_f64()) * 0.48
@@ -50,7 +50,10 @@ priv fn section_show_home(desk: u64, j: u64, players: u64, divide: bool, width: 
         let (ac, de) = hall_seat(j, n)
         (ac * spread, de * spread)
     }
-    (a + across * u + depth * w, b - across * w + depth * u)
+    // A featured desk steps forward, toward the conductor. The two
+    // violin desks share group one, as they do when the keys are played.
+    let forward = if group == std.num.max(1u64, desk) { 14.0f64 } else { 0.0 }
+    (a + across * u + (depth + forward) * w, b - across * w + (depth + forward) * u)
 }
 
 priv fn section_show_walk(from: (f64, f64), to: (f64, f64), morph: f64, i: u64) -> (f64, f64) {
@@ -112,12 +115,12 @@ pub fn section_show_heard(m: Model, x: session.Device) -> [bool; 4] {
 
 priv fn section_show_from(m: Model, desk: u64, j: u64, players: u64) -> (f64, f64) {
     let from_players = if m.face.section_from_players == 0 { players } else { m.face.section_from_players }
-    section_show_home(desk, std.num.min(j, from_players - 1), from_players, m.face.section_from_divide, m.face.section_from_width)
+    section_show_home(desk, std.num.min(j, from_players - 1), from_players, m.face.section_from_divide, m.face.section_from_width, m.face.section_from_group)
 }
 
 /// Seat of one player during a walk, without the bow.
 priv fn section_show_seat(m: Model, desk: u64, j: u64, players: u64, divide: bool, width: f64) -> (f64, f64) {
-    let to = section_show_home(desk, j, players, divide, width)
+    let to = section_show_home(desk, j, players, divide, width, m.face.section_to_group)
     if m.rotor.still || m.face.section_morph >= 1.0 { return to }
     let i = desk * 16 + j
     section_show_walk(section_show_from(m, desk, j, players), to, m.face.section_morph, i)
@@ -213,6 +216,7 @@ pub fn Model.advance_section(mut m: Model, passed: f64) {
     if m.face.section_stamp == 0 {
         m.face.section_from_players = players
         m.face.section_from_divide = divide
+        m.face.section_from_group = group
         m.face.section_from_width = width
         m.face.section_stamp = stamp
         m.face.section_morph = 1.0
@@ -223,6 +227,7 @@ pub fn Model.advance_section(mut m: Model, passed: f64) {
         } else if m.face.section_morph >= 1.0 {
             m.face.section_from_players = m.face.section_to_players
             m.face.section_from_divide = m.face.section_to_divide
+            m.face.section_from_group = m.face.section_to_group
             m.face.section_from_width = m.face.section_to_width
             m.face.section_morph = if m.rotor.still { 1.0 } else { 0.0 }
         }

@@ -145,3 +145,22 @@ test "string section a second change during a walk does not move a dot back" {
     let kept = (next.0 - mid.0).abs() + (next.1 - mid.1).abs()
     assert kept < back && kept < 4.0
 }
+
+test "choosing cellos alone brings their desk forward, immediately with less motion" {
+    let m = section_show_ready(8.0)
+    let .Some(x) = m.song.device(m.face.device) else { assert false; return }
+    let before = section_show_at(m, x, 3, 0)
+    assert m.song.set_device_param(m.face.device, catalog.SECTION_GROUP, 3.0)
+    m.advance_section(0.225)
+    let .Some(x) = m.song.device(m.face.device) else { assert false; return }
+    let halfway = section_show_at(m, x, 3, 0)
+    m.advance_section(0.3)
+    let .Some(x) = m.song.device(m.face.device) else { assert false; return }
+    let after = section_show_at(m, x, 3, 0)
+    assert before.1 < halfway.1 && halfway.1 < after.1
+    m.rotor.still = true
+    assert m.song.set_device_param(m.face.device, catalog.SECTION_GROUP, 0.0)
+    m.advance_section(0.01)
+    let .Some(x) = m.song.device(m.face.device) else { assert false; return }
+    assert section_show_at(m, x, 3, 0) == before
+}
