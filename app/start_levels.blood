@@ -382,6 +382,7 @@ pub fn draw_start_levels(mut v: ui.View<Msg>, m: Model) {
                 whole_line(mut v, "about", "A place to start from, not a mix. Correct what each track is, then go on by ear.", 11.0, 0, DIM_TEXT)
                 if s.trial { levels_result(mut v, m, w - 28.0) } else { levels_waiting(mut v, s, w - 28.0) }
             }
+            if s.trial { levels_parts(mut v, m, w - 28.0) }
         }
     }
 }
