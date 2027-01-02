@@ -23,12 +23,16 @@ priv const CHIP_FAINT: u32 = 0x232239
 @derive(Copy)
 struct ChipTone { key: u32 = 0, since: u64 = 0, up: Option<u64> = .None }
 
+/// A key that is down, and when its latest note began.
+@derive(Copy)
+struct ChipKey { key: u32 = 0, hit: u64 = 0 }
+
 /// What the window knows of the notes, and the picture that was drawn last.
 // In lists, which take little room in `State`; see there.
 pub struct ChipShow {
     device: u32 = 0
-    /// The keys that sounded at the last look.
-    held: Vec<u32> = []
+    /// The keys that were down at the last look, also those whose tone has ended.
+    held: Vec<ChipKey> = []
     tones: Vec<ChipTone> = []
     stamp: u64 = 0
 }
@@ -96,30 +100,39 @@ fn Model.advance_chip(mut m: Model) {
     }
     let still = m.rotor.still
     let one = x.params[catalog.CHIP_ONE_VOICE.to_u64()] == 1.0
+    // Only with a glide does one voice go on from key to key. Without it each note starts anew.
+    let slides = one && x.params[catalog.CHIP_GLIDE.to_u64()] > 0.0
     let same = m.chip_show.device == id
     let tones: Vec<ChipTone> = if same { m.chip_show.tones.clone() } else { [] }
-    let held: Vec<u32> = if same { m.chip_show.held.clone() } else { [] }
-    let fresh: Vec<u32> = [k for k in keys if !held.contains(k)]
     for t in mut tones {
-        let on = keys.contains(t.key)
-        if t.up.is_none() && !on {
-            // With one voice a key that is still down takes over.
-            if one && keys.len() > 0 { t.key = keys[keys.len() - 1] } else { t.up = .Some(now) }
-        }
-        if t.up.is_none() && began[t.key.to_u64()] is .Some(ago) && ago + 0.03 < t.held_s(now) && !one && !fresh.contains(t.key) { fresh.push(t.key) }
+        if t.up.is_some() || keys.contains(t.key) { continue }
+        if slides && keys.len() > 0 { t.key = keys[keys.len() - 1] } else { t.up = .Some(now) }
     }
-    for key in fresh {
+    let held: Vec<ChipKey> = []
+    let fresh: Vec<ChipKey> = []
+    for key in keys {
+        let ago = began[key.to_u64()]
+        if same && m.chip_show.held.view_of().find_index({ h => h.key == key }) is .Some(i) {
+            let h = m.chip_show.held[i]
+            // The next note on a key may follow without a gap, also when the tone of the last one has ended.
+            let again = if ago is .Some(s) { s + 0.03 < std.u64.saturating_sub(now, h.hit).to_f64() / CHIP_NS } else { false }
+            if !again { held.push(h); continue }
+        }
         // A note of the song began a little before this frame. One that plays from its middle begins now.
-        let ago = if began[key.to_u64()] is .Some(s) && s < 0.1 { s } else { 0.0 }
-        let t = ChipTone { key, since: std.u64.saturating_sub(now, (ago * CHIP_NS).to_u64()) }
+        let late = if ago is .Some(s) && s < 0.1 { s } else { 0.0 }
+        fresh.push(ChipKey { key, hit: std.u64.saturating_sub(now, (late * CHIP_NS).to_u64()) })
+    }
+    for k in fresh {
+        let t = ChipTone { key: k.key, since: k.hit }
         if one {
-            // One voice goes on from note to note without beginning the list again.
-            if tones.len() > 0 && tones[0].up.is_none() { t.since = tones[0].since }
+            // Beside a key that was down before, the voice slides and its list runs on.
+            if slides && held.len() > 0 && tones.len() > 0 && tones[0].up.is_none() { t.since = tones[0].since }
             tones.clear()
-        } else { tones.retain { a => a.key != key } }
+        } else { tones.retain { a => a.key != k.key } }
         if tones.len() == CHIP_TONES { tones = tones[1..].to_vec() }
         tones.push(t)
     }
+    for k in fresh { held.push(k) }
     let steps = chip_steps(x)
     let moves = false
     let left: Vec<ChipTone> = []
@@ -134,7 +147,7 @@ fn Model.advance_chip(mut m: Model) {
         if t.up.is_some() || !settled || x.params[catalog.CHIP_WAVE.to_u64()] == 2.0 || steps.pitch.len() > 1 && (steps.back.is_some() || step + 1 < steps.pitch.len()) { moves = true }
     }
     if moves && !still { m.rotor.turns = true }
-    m.chip_show = ChipShow { device: id, held: keys, tones: left, stamp: m.chip_show.stamp }
+    m.chip_show = ChipShow { device: id, held, tones: left, stamp: m.chip_show.stamp }
     let stamp = chip_stamp(m.chip_picture(x))
     if stamp != m.chip_show.stamp {
         m.chip_show.stamp = stamp
@@ -259,7 +272,9 @@ fn Model.chip_picture(m: Model, x: session.Device) -> Vec<u8> {
         for k in 0..wide { chip_column(mut cells, left + k, CHIP_ROWS - 2, std.f64.round(heights[k] * 19.0).to_u64(), 19, 0.7, 0.3) }
     } else {
         let room = CHIP_ROWS - CHIP_TOP
-        let high = room / n - 1
+        // An empty row parts the lanes. Eight of them need it for the wave, which takes two rows at least.
+        let lane = room / n
+        let tall = std.num.max(1, std.u64.saturating_sub(lane, 2))
         for i in 0..n {
             let t = tones[i]
             let seconds = t.held_s(now) + t.up_s(now)
@@ -270,10 +285,12 @@ fn Model.chip_picture(m: Model, x: session.Device) -> Vec<u8> {
             let heights = chip_heights(x, pulse, t.key.to_f64() + s.pitch[step], wide, if still { 0 } else { (seconds * 60.0).to_u64() })
             // The list Echo strikes three times. What comes back lies further behind and is paler.
             let echo = if x.params[catalog.CHIP_LIST.to_u64()] != 8.0 || step < 6 { 0u64 } else if step < 12 { 1u64 } else { 2u64 }
-            let base = CHIP_ROWS - 2 - i * (high + 1)
+            let base = CHIP_ROWS - 2 - i * lane
             for k in 4 * echo..wide {
-                let up = std.f64.round(heights[k - 4 * echo] * loud * (high - 1).to_f64()).to_u64()
-                chip_column(mut cells, left + k, base, up, high - 1, if echo == 0 { 1.0 } else { 0.7 }, [0.66f64, 0.3, 0.15][echo])
+                let up = std.f64.round(heights[k - 4 * echo] * loud * tall.to_f64()).to_u64()
+                // In a low lane a quiet wave stays a wave.
+                if up == 0 && loud > CHIP_GONE && heights[k - 4 * echo] >= 0.5 { up = 1 }
+                chip_column(mut cells, left + k, base, up, tall, if echo == 0 { 1.0 } else { 0.7 }, [0.66f64, 0.3, 0.15][echo])
             }
         }
     }
