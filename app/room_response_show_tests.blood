@@ -71,7 +71,7 @@ test "both Room handles follow two moves and undo in one step" {
     let y = c.y + c.h / 2.0
     for i in 0..2u64 {
         let old = shown_value(r, i)
-        let start = left + width * (if i == 0 { 0.0 } else { duration / span })
+        let start = left + width * (if i == 0 { 0.0 } else { duration / span }) + (if i == 0 { 4.0 } else { 0.0 })
         let target = left + width * (if i == 0 { 0.125 } else { duration * 0.5 }) / span
         assert r.m.grab_handle(start, y) == .PictureHandle { id, index: i.to_u32() }
         r.press(0, start, y)
@@ -83,6 +83,10 @@ test "both Room handles follow two moves and undo in one step" {
         r.key(CTRL, 122.0)
         assert shown_value(r, i) == old
     }
+    // With a short Length both handles lie side by side, and a press takes the one under it.
+    assert r.m.song.set_device_param(id, 1, 20.0)
+    assert r.m.grab_handle(left + width * duration * 0.2 / span, y) == .PictureHandle { id, index: 1 }
+    assert r.m.grab_handle(left, y) == .PictureHandle { id, index: 0 }
 }
 
 priv fn room_bin_for_test(env: [f64], duration: f64, t: f64) -> f64 {

@@ -197,6 +197,9 @@ pub fn room_response_show(mut v: ui.View<Msg>, m: Model, stored: session.Device,
         v.decorative()
         poraui.area_chart(mut v, "room-response", "Room response", data, poraui.ChartState.new(), theme, spec) { _ => Msg.Room { msg: .Ignore } }
     }
+    // The chart keeps a press for itself, so this lies over it: a drag can begin anywhere in the picture.
+    v.stack("room-ground", ui.Box { w: px(w), h: px(h), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v => v.decorative() }
+    v.on_input(|move e| { pointer(m, e, .Curve) })
     room_response_handles(mut v, m, x, w, h, span, delay, picture.duration, length)
     // Early reflections as single lines over the area, after the handles so a hit at the start stays visible.
     let ink = rgb(if x.on { TEXT } else { BUTTON_EDGE })
@@ -223,9 +226,13 @@ priv fn room_handle(mut v: ui.View<Msg>, m: Model, x: session.Device, key: str, 
     let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
     v.stack(key, ui.Box { w: .Fill, h: .Fill, style: clear }) { mut v =>
         block(mut v, std.f64.round(at), 0.0, 2.0, h, rgb(if x.on { ON } else { BUTTON_EDGE }))
-        v.row_at(key, 0, ui.Box { w: .Hug, pad: ui.Insets { left: left.to_f32(), top: 0.0 } }) { mut v =>
-            v.button_box("hit", name, px(20.0), px(h), invisible(mut v), Msg.Device { msg: .Set { index, value: x.params[index.to_u64()] } })
+        // Each has one half of the height, so that they never cover each other, however short the response is.
+        let half = std.f64.floor(h / 2.0)
+        v.row_at(key, 0, ui.Box { w: .Hug, pad: ui.Insets { left: left.to_f32(), top: (half * index.to_f64()).to_f32() } }) { mut v =>
+            v.button_box("hit", name, px(20.0), px(half), invisible(mut v), Msg.Device { msg: .Set { index, value: x.params[index.to_u64()] } })
             v.describe(ui.SELECTABLE, name)
+            // A button keeps a press for itself, so it has to hand it on for the drag to begin.
+            v.on_input(|move e| { pointer(m, e, .Curve) })
             for fine in [false, true] {
                 for (key_in, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
                     v.on_key(key_in, ui.Mods { shift: fine }, Msg.Device { msg: .Nudge { index, up, fine } })
@@ -233,7 +240,6 @@ priv fn room_handle(mut v: ui.View<Msg>, m: Model, x: session.Device, key: str, 
             }
         }
     }
-    let _ = m
 }
 
 /// A mark for the level that comes out now. In silence it stays away and asks for no frames.
@@ -267,8 +273,7 @@ pub fn Model.grab_room_response(m: Model, x: f64, y: f64) -> Grab {
     let delay = device.params[0] / 1000.0
     let start = c.x + c.w * delay / span
     let end = c.x + c.w * (delay + duration * device.params[1] / 100.0) / span
-    if std.f64.abs(x - start) <= HANDLE_NEAR { return .PictureHandle { id: device.id, index: 0 } }
-    if std.f64.abs(x - end) <= HANDLE_NEAR { return .PictureHandle { id: device.id, index: 1 } }
+    // The nearer one: a short response has both within a few pixels.
     if std.f64.abs(x - start) < std.f64.abs(x - end) { .PictureHandle { id: device.id, index: 0 } } else { .PictureHandle { id: device.id, index: 1 } }
 }
 

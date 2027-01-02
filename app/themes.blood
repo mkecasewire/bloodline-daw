@@ -335,6 +335,11 @@ pub fn Repaint.strokes(p: Repaint, mut out: [ui.engine.StrokeInst]) {
     for i in 0..out.len() { out[i] = ui.engine.StrokeInst { ink: p.half(out[i].ink), ..out[i] } }
 }
 
+/// Repaints triangles.
+pub fn Repaint.tris(p: Repaint, mut out: [ui.engine.TriInst]) {
+    for i in 0..out.len() { out[i] = ui.engine.TriInst { ink_a: p.half(out[i].ink_a), ink_b: p.half(out[i].ink_b), ink_c: p.half(out[i].ink_c), ..out[i] } }
+}
+
 /// Repaints text.
 pub fn Repaint.runs(p: Repaint, mut out: [ui.engine.TextRun]) {
     for i in 0..out.len() {
