@@ -578,7 +578,7 @@ priv fn groove_panel(mut v: ui.View<Msg>, m: Model) {
             v.rect("inside", ui.Box { w: .Fill, h: .Fill })
             v.on_click(ask_groove(.Ignore))
             v.decorative()
-            v.col("groove", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(12.0), gap: 7.0 }) { mut v =>
+            v.col("groove", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(12.0), gap: 5.0 }) { mut v =>
                 v.text_box("title", if g.counted() > 0 { "Groove: ${g.counted()} ${if g.counted() == 1 { "note" } else { "notes" }}" } else { "Groove" }, .Fill, px(17.0), v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) }))
                 if !g.pads.is_empty() { groove_pads_row(mut v, g) }
                 groove_choices(mut v, g)
@@ -598,7 +598,7 @@ priv fn groove_panel(mut v: ui.View<Msg>, m: Model) {
                         }
                     }
                 }
-                v.col("sliders", ui.Box { h: px(3.0 * 26.0) }) { mut v => for i in 0..3u64 { groove_pora_slider(mut v, m, i) } }
+                v.col("sliders", ui.Box { h: px(3.0 * 24.0) }) { mut v => for i in 0..3u64 { groove_pora_slider(mut v, m, i) } }
                 v.space()
                 v.row("bottom", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
                     v.space()

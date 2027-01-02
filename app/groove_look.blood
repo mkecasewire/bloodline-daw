@@ -206,8 +206,8 @@ pub fn groove_pora_slider(mut v: ui.View<Msg>, m: Model, i: u64) {
     let sliding = g.sliding is .Some(active) && active == i
     let text = "${value.to_u32()}%"
     let t = pora_theme(m)
-    v.row_ix(i, ui.Box { h: px(26.0), align: .Center, gap: 6.0 }) { mut v =>
-        write(mut v, GROOVE_SLIDERS[i].0, 0.0, 6.0, 70.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+    v.row_ix(i, ui.Box { h: px(24.0), align: .Center, gap: 6.0 }) { mut v =>
+        write(mut v, GROOVE_SLIDERS[i].0, 0.0, 4.0, 70.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
         v.space()
         // The press lands on the button inside the PoraUI slider, and the keys land there too. The cover
         // takes the second press of a double click, and the slider steps by 5 so the arrows match.
@@ -228,6 +228,7 @@ pub fn groove_pora_slider(mut v: ui.View<Msg>, m: Model, i: u64) {
             })
             for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] { v.on_key(key, ui.Mods {}, ask_groove(.Step { index: i, up })) }
         }
-        write(mut v, text, 0.0, 6.0, 36.0, 14.0, TEXT, ui.Font.aligned(10.5, 0, .Right))
+        // Text of its own: what is written on the row after the slider is not drawn.
+        v.text_box("value", text, px(36.0), px(14.0), v.style(ui.Style { font: ui.Font.aligned(10.5, 0, .Right), color: .Some(rgb(TEXT)) }))
     }
 }
