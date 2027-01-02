@@ -1,13 +1,8 @@
-/// The steps of the step effect, below its settings: a lane for the levels, one for what they move, and a switch that
-/// ties a step to the one before. Every step is a setting like any other, so it has automation, undo and a typed value.
+/// The steps of the step effect, below its settings: what a pointer and the keyboard do there. `step_effect_rows_show.blood` draws them.
+/// Every step is a setting like any other, so it has automation, undo and a typed value.
 namespace app;
 
 priv const LANE_NAMES_W: f64 = 54.0
-/// The heights of the two lanes and of the switches, and in a low window.
-priv const LEVEL_LANE_H: f64 = 58.0
-priv const LEVEL_LANE_LOW_H: f64 = 42.0
-priv const WAY_LANE_H: f64 = 50.0
-priv const WAY_LANE_LOW_H: f64 = 34.0
 priv const TIE_H: f64 = 18.0
 priv const LANE_GAP: f64 = 5.0
 priv const NUMBERS_H: f64 = 13.0
@@ -19,12 +14,10 @@ pub fn step_settings() -> Vec<u32> { [i for i in 0..catalog.STEP_LEVELS] }
 pub fn step_columns(m: Model) -> u64 { if m.w < 1200.0 { 5 } else { 7 } }
 
 /// The height of the steps.
-pub fn steps_height(m: Model) -> f64 {
-    let low = m.h < LOW_H
-    (if low { LEVEL_LANE_LOW_H + WAY_LANE_LOW_H } else { LEVEL_LANE_H + WAY_LANE_H }) + TIE_H + 4.0 * LANE_GAP + NUMBERS_H
-}
+pub fn steps_height(m: Model) -> f64 { if m.h < LOW_H { STEP_ROWS_LEAST_H } else { STEP_ROWS_H } }
 
-priv fn steps_width(m: Model) -> f64 { std.f64.max(100.0, m.w - FILES_W - 24.0 - m.moving_meter_w() - LANE_NAMES_W) }
+/// Their width, with the names of the rows.
+pub fn steps_width(m: Model) -> f64 { std.f64.max(100.0 + LANE_NAMES_W, m.w - FILES_W - 24.0 - m.moving_meter_w()) }
 
 /// The first setting of a lane.
 priv fn lane_first(ways: bool) -> u32 { if ways { catalog.STEP_WAYS } else { catalog.STEP_LEVELS } }
@@ -105,78 +98,11 @@ pub fn Model.focus_step(m: Model, index: u32, mut cmds: ui.Cmds<Msg>) {
     cmds.focus(steps_id().child(key).child("step").index((index - catalog.STEP_LEVELS).to_u64() % catalog.STEP_MOST.to_u64()).child("press"))
 }
 
-/// Draws the steps of the effect.
-pub fn draw_pattern(mut v: ui.View<Msg>, m: Model, x: session.Device) {
-    let low = m.h < LOW_H
-    let w = steps_width(m)
-    let n = x.params[catalog.STEP_COUNT.to_u64()].to_u64()
-    let moves = x.params[catalog.STEP_MOVES.to_u64()]
-    let playing: Option<u64> = if m.clock.playing && !m.prefs.calm {
-        let step = catalog.step_at(m.playhead(), catalog.STEP_BEATS[x.params[catalog.STEP_LENGTH.to_u64()].to_u64()], x.params[catalog.STEP_SWING.to_u64()])
-        .Some(std.f64.rem_euclid(step, n.to_f64()).to_u64())
-    } else { .None }
-    v.stack("steps", ui.Box { w: .Fill, h: px(steps_height(m)) }) { mut v =>
-        let high = if low { LEVEL_LANE_LOW_H } else { LEVEL_LANE_H }
-        let deep = if low { WAY_LANE_LOW_H } else { WAY_LANE_H }
-        let ways = 2.0 * LANE_GAP + high
-        let ties = ways + deep + LANE_GAP
-        let still = moves == catalog.STEP_NOTHING.to_f64()
-        // The container takes all rectangles before the text, and both before what can be pressed.
-        paint_lane(mut v, m, x, false, w, LANE_GAP, high, playing)
-        paint_lane(mut v, m, x, true, w, ways, deep, playing)
-        paint_ties(mut v, x, n, w, ties)
-        lane_name(mut v, "Level", LANE_GAP + high / 2.0 - 7.0, lane_ink(m, x, false))
-        lane_name(mut v, if still { "Move" } else { catalog.STEP_MOVE_NAMES[moves.to_u64()] }, ways + deep / 2.0 - 7.0, lane_ink(m, x, true))
-        lane_name(mut v, "Tied", ties + 2.0, TEXT)
-        // Every fourth number, and all of them where there is room.
-        let wide = w / n.to_f64()
-        for i in 0..n { if wide >= 22.0 || i % 4 == 0 {
-            write(mut v, "${i + 1}", LANE_NAMES_W + std.f64.round(wide * i.to_f64()), ties + TIE_H + 2.0, std.f64.max(20.0, wide - 1.0), NUMBERS_H, DIM_TEXT, ui.Font.aligned(10.0, 0, if wide >= 22.0 { .Center } else { .Left }))
-        } }
-        press_pattern(mut v, m, x, false, n, w, LANE_GAP, high)
-        press_pattern(mut v, m, x, true, n, w, ways, deep)
-        press_ties(mut v, m, x, n, w, ties)
-        if m.edit is .Some(e) && e.what is .Setting { id, index } && id == x.id && index >= catalog.STEP_LEVELS && index < catalog.STEP_TIES {
-            let at = (index - catalog.STEP_LEVELS) % catalog.STEP_MOST
-            let left = std.f64.min(LANE_NAMES_W + wide * at.to_f64(), LANE_NAMES_W + w - 72.0)
-            let down = if index < catalog.STEP_WAYS { LANE_GAP } else { 2.0 * LANE_GAP + if low { LEVEL_LANE_LOW_H } else { LEVEL_LANE_H } }
-            let name = if catalog.param(x.kind, index) is .Some(p) { p.name } else { "" }
-            placed(mut v, "typing", left, down) { mut v => edit_field(mut v, e, name, 72.0, 20.0) }
-        }
-    }
-}
-
 // Paler while the steps of the lane do nothing, like the name of any other setting.
 priv fn lane_ink(m: Model, x: session.Device, ways: bool) -> u32 { if m.waiting(x, lane_first(ways)).is_some() { OFF_TEXT } else { TEXT } }
 
 priv fn lane_name(mut v: ui.View<Msg>, name: str, top: f64, ink: u32) {
     write(mut v, name, 0.0, top, LANE_NAMES_W - 6.0, 14.0, ink, ui.Font.sized(11.0, 0))
-}
-
-priv fn paint_lane(mut v: ui.View<Msg>, m: Model, x: session.Device, ways: bool, w: f64, top: f64, h: f64, playing: Option<u64>) {
-    let first = lane_first(ways)
-    let n = x.params[catalog.STEP_COUNT.to_u64()].to_u64()
-    let wide = w / n.to_f64()
-    let plain = if x.on && m.waiting(x, first).is_none() { LINK } else { BUTTON_EDGE }
-    let id = x.id
-    block(mut v, LANE_NAMES_W, top, w, h, rgb(TROUGH))
-    for i in 0..n {
-        let value = x.params[first.to_u64() + i]
-        let left = std.f64.round(wide * i.to_f64())
-        let size = std.f64.round(wide * (i + 1).to_f64()) - left - 1.0
-        // Groups of four are easier to count.
-        if i / 4 % 2 == 1 { block(mut v, LANE_NAMES_W + left, top, size + 1.0, h, rgb(MAP_VIEW)) }
-        let ink = if m.control_ink(.Some(m.setting_control(id, first + i.to_u32())), plain) == SIGNAL { SIGNAL } else { plain }
-        if ways {
-            let y = std.f64.round(h / 2.0 * (1.0 - value / 100.0))
-            block(mut v, LANE_NAMES_W + left, top + std.f64.min(y, h / 2.0), size, std.f64.max(2.0, std.f64.abs(y - h / 2.0)), rgb(ink))
-        } else {
-            let high = std.f64.max(2.0, std.f64.round(h * value / 100.0))
-            block(mut v, LANE_NAMES_W + left, top + h - high, size, high, rgb(ink))
-        }
-        if playing == .Some(i) { block(mut v, LANE_NAMES_W + left, top + h, size, 3.0, rgb(SIGNAL)) }
-    }
-    if ways { block(mut v, LANE_NAMES_W, top + h / 2.0, w, 1.0, rgb(DIM_TEXT)) }
 }
 
 priv fn press_pattern(mut v: ui.View<Msg>, m: Model, x: session.Device, ways: bool, n: u64, w: f64, top: f64, h: f64) {

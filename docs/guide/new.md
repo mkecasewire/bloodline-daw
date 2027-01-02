@@ -79,6 +79,9 @@ takes the marks away.
   something failed stays until you close it. **Undo** in a message takes back the step it tells of. Press **Messages** at the
   bottom right to read the last twenty again.
 - **Shape the character of a Bloodsynth sound in one picture.** In its window, drag a corner of the star for Tight, Bright, Warm, Grit or Punch, or drag inside to move the nearest two. The grey shape is the sound as it was made, and **As made** brings it back. The knobs stay for exact values. See [Each instrument](each-instrument.md).
+- **Draw a beat in Step effect.** Drag across the large bars to draw how loud each step is. Tied steps are one wide bar, and a sign
+  below each step shows where it moves the sound. Copy the first half, turn the pattern around, move it by one step or let chance
+  make a new one. See [Each effect](each-effect.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on
