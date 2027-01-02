@@ -1087,6 +1087,10 @@ pub struct Model {
     pub live_reading: Option<LiveReading> = .None
     /// The first line of the report of the last import that shows.
     pub report_top: u64 = 0
+    /// Open groups of the import panel, as `list:part`.
+    pub import_open: Vec<str> = []
+    /// The grouped line whose tracks show, as `list:part:at`, or empty.
+    pub import_bunch: str = ""
     /// The silent samples that the host looks for audio for, see `app_lost_needs`.
     pub lost_asked: Vec<u32> = []
     /// The day by the clock of the person, such as `2026-12-31`; empty until the host tells it.

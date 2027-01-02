@@ -18,6 +18,8 @@ takes the marks away.
 - **Find one plugin among hundreds.** Type a name, a maker or a tag and the list answers at once. Favourites and the
   ones used last stand at the top, makers fold, and a badge says VST3 or CLAP, instrument or effect, and if one failed
   to load. [Add effect: Plugin…](app) See [Plugins](plugins.md).
+- **See first what an import brought.** After an import, and under **Project › What the import changed…**, one sentence
+  and three numbers come first: brought, changed, left out. Each opens its group. [What the import changed…](app)
 - **Try real instruments while the song plays.** Choosing another bass, piano or brass section in the panel of a
   [blood-sound instrument](each-instrument.md) no longer interrupts the music.
 - **Play a piano with strings, or a bass on the left and a piano on the right.** Thirty ready sounds put two to four instruments on your
@@ -1369,6 +1371,11 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
 - **Open the list of an Ableton import again.** The song keeps what came in, what changed and what was left out. Click
   a line to go to its track, or copy the list as text. [What the import changed…](app) See [From Ableton
   Live](ableton.md).
+  you open one. [Look through Ableton sets…](app) See [From Ableton Live](ableton.md).
+- **Open the list of an Ableton import again.** The song keeps what came in, what changed and what was left out. The
+  panel first says how many of each. Click a number to open that group; the same thing is one line with its number.
+  Click a line to see its tracks, then a track to go there, or copy the list as text. [What the import changed…](app)
+  See [From Ableton Live](ableton.md).
 - **Drop a Live clip into your song.** An `.alc` file lands on a track or a launcher cell, or brings its instrument
   and effects below the tracks. Tracks saved as a set can join the open song too. See [From Ableton Live](ableton.md).
 - **Drop a Live preset on a track.** Drop several together to choose sounds for **My sounds**. See [From Ableton

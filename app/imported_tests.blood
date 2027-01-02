@@ -28,6 +28,12 @@ test "the list of an import opens again in the saved song, and its lines go to t
     r.click_on(0, "What the import changed…")
     assert r.m.menu is .LeftOut
     r.redraw()
+    let x = r.m.song.imports()[0]
+    assert r.controls("Brought ${import_part_count(x, .Came)}").len() == 1
+    r.press_button("Left out ${import_part_count(x, .LeftOut)}")
+    r.redraw()
+    r.press_button("Keys: The effect Corpus.")
+    r.redraw()
     r.press_button("Keys: The effect Corpus. Go to Strings")
     assert r.m.menu is .None && r.m.track == .Some(ids[1])
 
@@ -36,7 +42,14 @@ test "the list of an import opens again in the saved song, and its lines go to t
     r.m.on_imported(.Go { track: ids[1] })
     r.m.on_imported(.Open)
     r.redraw()
-    assert r.controls("Keys: The effect Corpus. Go to Strings").is_empty() && r.controls("Keys: The effect Looper. Go to Keys").len() == 1
+    r.press_button("Left out ${import_part_count(r.m.song.imports()[0], .LeftOut)}")
+    r.redraw()
+    r.press_button("Keys: The effect Corpus.")
+    r.redraw()
+    assert r.controls("Keys: The effect Corpus. Go to Strings").is_empty()
+    r.press_button("Keys: The effect Looper.")
+    r.redraw()
+    assert r.controls("Keys: The effect Looper. Go to Keys").len() == 1
     r.press_button("Copy as text")
     let text = r.m.import_text()
     assert r.m.menu is .LeftOut && text.starts_with("“Room” is imported\n\nImported\n- 2 tracks") && text.contains("\nLeft out\n- Keys: The effect Looper.\n- Keys: The effect Corpus.\n")
@@ -95,6 +108,68 @@ test "the missing files of two imports are found by one folder, and undo of the 
     r.redraw()
     r.press_button("Remove the list of Hall")
     assert r.m.menu is .None && !r.m.song.is_imported()
+}
+
+test "the numbers of the panel equal the lists of the import" {
+    let m = Model.new(1440.0, 900.0)
+    assert m.open_live("Room", std.bytes.of_str(twin_set())) && m.build_live([])
+    let x = m.song.imports()[0]
+    let came: u64 = 0
+    let changed: u64 = 0
+    let left: u64 = 0
+    for l in x.lines {
+        if l.part is .Came { came += 1 }
+        if l.part is .Changed { changed += 1 }
+        if l.part is .LeftOut { left += 1 }
+    }
+    assert import_part_count(x, .Came) == came && import_part_count(x, .Changed) == changed && import_part_count(x, .LeftOut) == left
+    let bunches = import_bunches(x, .LeftOut)
+    let n: u64 = 0
+    for b in bunches { n += b.n }
+    assert n == import_part_count(x, .LeftOut)
+    let brought = import_part_count(x, .Came)
+    let changed_n = import_part_count(x, .Changed)
+    let left_out = import_part_count(x, .LeftOut)
+    m.open_imported()
+    let r = Rig.empty()
+    r.m = m
+    r.redraw()
+    assert r.controls("Brought $brought").len() == 1
+    assert r.controls("Changed $changed_n").len() == 1
+    assert r.controls("Left out $left_out").len() == 1
+}
+
+test "every line of the old list can still be reached" {
+    let r = Rig.empty()
+    let report = LiveReport { came: ["2 tracks.", "2 tracks."], changed: ["Reverb became Room."], left_out: ["A plugin.", "A plugin.", "A plugin."] }
+    r.m.keep_import("Song", report.lines([]))
+    r.m.open_imported()
+    r.redraw()
+    r.press_button("Brought 2")
+    r.redraw()
+    assert r.m.menu is .LeftOut
+    assert r.controls("2 tracks. (2)").len() == 1
+    r.press_button("Changed 1")
+    r.redraw()
+    assert r.controls("Reverb became Room.").len() == 1
+    r.press_button("Left out 3")
+    r.redraw()
+    assert r.controls("A plugin. (3)").len() == 1
+    let text = r.m.import_text()
+    assert text.contains("- 2 tracks.\n- 2 tracks.\n") && text.contains("- Reverb became Room.\n") && text.contains("- A plugin.\n- A plugin.\n- A plugin.\n")
+}
+
+test "an import without losses says so" {
+    let r = Rig.empty()
+    r.m.keep_import("Clean", [session.ImportLine { part: .Came, text: "2 tracks." }])
+    assert import_short_answer(r.m.song.imports()[0]) == "The import brought 1, changed 0 and left nothing out."
+    r.m.open_imported()
+    r.redraw()
+    r.press_button("Left out 0")
+    r.redraw()
+    let rows = import_look_rows(r.m)
+    assert rows.view_of().any({ x => x.text == "The import brought 1, changed 0 and left nothing out." })
+    assert rows.view_of().any({ x => x.text == "Nothing was left out." })
 }
 
 test "a pad whose recording is missing gets it when it is found" {
