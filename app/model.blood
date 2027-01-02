@@ -231,6 +231,7 @@ pub struct Edit {
 /// What a control or a key asks for.
 pub enum Msg {
     SynthShow { event: poraui.ChartEvent }
+    BassPath { msg: BassPathMsg }
     Spectrum { on: bool }
     Touch { area: Area, t: Touch }
     Hover { grab: Grab }
@@ -1185,6 +1186,8 @@ pub struct Model {
     pub synth_show: std.Box<SynthShow> = std.Box.new(SynthShow {})
     // In a box: State is already at the 1 MiB swap limit of the browser compiler.
     pub struck_tones: std.Box<StruckTones> = std.Box.new(StruckTones {})
+    /// The open bass players: that of the panel, then that of the window.
+    pub bass_path: Vec<BassPath> = []
     pub chord_pads: ChordPads = ChordPads {}
     pub gamepad: Gamepad = Gamepad {}
     /// The keyboards and controllers that are connected.

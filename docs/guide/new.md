@@ -173,6 +173,8 @@ takes the marks away.
 - **See where the sound stands.** Open the **Stereo tool** and play. A half circle shows how loud each direction is, before the
   effect as a thin line and after it as an area, and a word says whether both sides go together or cancel in mono. Turn a
   side over there, and drag the border on the bar below to keep the lows in the middle. See [stereo](words.md#stereo).
+- **See where the bass is going.** **Bass player** draws its next two bars over the chords, with a button for each style.
+  Drag **Busy** and watch the line change. See [Effects on notes](note-effects.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

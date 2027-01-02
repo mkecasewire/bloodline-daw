@@ -193,6 +193,10 @@ a bass line in its own range (**Low key** to **High key**).
   **Chords of the song**, where it has some, and the **Held keys** alone.
 - The line counts the bars of the song, also in 3/4 or 6/8. **With the kick** needs a kick: where none plays, the panel says so.
 
+The picture beside the settings shows the next two bars of the line as it will play: each step, the chord above it and the notes of
+that chord as lighter lanes. What has played leaves on the left. Choose a style with the buttons above it, or drag **Busy** and watch
+the line change. Below it you read where the chords come from, or why the bass rests. Click **Window** for a larger picture.
+
 It plays the same notes live, in the arrangement, in the launcher, frozen and exported, and stops cleanly when you let go.
 
 ## Ornaments: trills, grace notes and turns
