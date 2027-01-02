@@ -209,6 +209,13 @@ test('the site brings the licences and the credit of the six operators', (t) => 
   assert.match(readFileSync(join(root, 'dist/drip/LICENSE-Apache-2.0.txt'), 'utf8'), /Apache License/)
   assert.match(readFileSync(join(root, 'dist/drip/NOTICE.txt'), 'utf8'), /Copyright 2012-2013 Google Inc\./)
   assert.ok(readFileSync(join(root, 'dist/sw.js'), 'utf8').includes('"drip/LICENSE-Apache-2.0.txt"'))
+})
+
+test('the site brings the licence and the credit of PoraUI', (t) => {
+  const { root, guide, build } = site(t)
+  writeFileSync(join(guide, 'README.md'), '# Guide\n')
+  cpSync(new URL('../poraui', import.meta.url), join(root, 'poraui'), { recursive: true })
+  build()
   assert.match(readFileSync(join(root, 'dist/poraui/LICENSE.txt'), 'utf8'), /Apache License/)
   assert.match(readFileSync(join(root, 'dist/poraui/NOTICE.txt'), 'utf8'), /PoraUI contributors/)
 })

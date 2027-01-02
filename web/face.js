@@ -191,7 +191,8 @@ async function startFace() {
   const labels = new MutationObserver(() => nameButtons(access))
   labels.observe(access, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-label', 'aria-description'] })
   let ui
-  ui = await start({ app, onFrame() {
+  // Small things close together move here, as the marks on the note of the Synth.
+  ui = await start({ app, close: 20000, onFrame() {
     link.onFrame()
     front(ui)
     // The host hides the base controls while a modal is open. Include our toolbar and keyboard.
