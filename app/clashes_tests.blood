@@ -106,7 +106,8 @@ test "overlapping places play the named pair and list changes stop the audition"
     r.redraw()
     r.press_button("Go to ${r.m.clashes.items[1].text}")
     assert r.m.clashes.chosen == 1 && r.m.clashes.listening == .Some(1)
-    assert r.m.clock.playing && r.m.position() == 1.0
+    // The press takes 0.016 seconds and a second passes after it.
+    assert r.m.clock.playing && std.f64.abs(r.m.position() - 2.016) < 1.0e-9
     for t in r.m.song.project().tracks {
         if t.kind == session.TRACK { assert t.solo == (t.id == a || t.id == c) }
     }

@@ -44,7 +44,7 @@ priv fn has_levels(kind: u32) -> bool {
 priv fn goes_round(kind: u32) -> bool { kind == catalog.CHORUS || kind == catalog.FLANGER || kind == catalog.PHASER }
 
 // How wide a picture gets where there is room.
-priv fn picture_most(kind: u32) -> f64 { if has_levels(kind) || kind == catalog.STEREO_TOOL || kind == catalog.BODY { PICTURE_WISH } else if kind == catalog.NOTE_BASSPLAYER { PATH_MOST } else { PICTURE_MOST } }
+priv fn picture_most(kind: u32) -> f64 { if has_levels(kind) || kind == catalog.STEREO_TOOL || kind == catalog.BODY || kind == catalog.BUS_GLUE { PICTURE_WISH } else if kind == catalog.NOTE_BASSPLAYER { PATH_MOST } else { PICTURE_MOST } }
 
 /// How wide each column of settings is beside a picture; `.None` if the effect has none or the window is too narrow.
 pub fn Model.beside_picture(m: Model, kind: u32, columns: u64) -> Option<f64> {

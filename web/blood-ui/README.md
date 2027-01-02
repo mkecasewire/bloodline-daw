@@ -37,6 +37,7 @@ Every change is marked with a `Bloodline:` comment. To update, copy the new file
 | `render.js` | a system font wider than the usual ones is drawn narrower | Blood guesses the width of a text, and DejaVu Sans lost its last letters |
 | `render.js` | a text in a hug box as wide as Blood's guess is drawn narrower | PoraUI sizes a label to that guess, and system-ui lost its last letters |
 | `render.js` | of a text with U+0002 only what stands before it is drawn, in its place in the whole (`paintPart`) | the words that were sung have another colour, and Blood cannot know where they end |
+| `render.js` | what stands between two U+0005 in a text is drawn bold | the matching letters in the search are marked so |
 | `render.js` | triangles are painted on Canvas 2D too, between the rectangles and the strokes of their band (`triangles.js`) | Blood paints them only with WebGPU, and the areas of a chart are made of them |
 | `render.js` | the tabular mono face is semibold | the position display |
 | `render.js` | plain rectangles take a short path on Canvas 2D | a waveform is thousands of them |

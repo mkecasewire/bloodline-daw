@@ -10,14 +10,18 @@ priv fn limiter_rig(reports: [(f64, f64, f64)]) -> Rig {
     r
 }
 
-// How many triangles of the filled area are painted in a visible colour.
+// How many triangles of the filled area are painted in a visible colour. The map of the song above has some of its own.
 priv fn filled_triangles(r: Rig) -> u64 {
     let zero = std.simd.f16x4.splat(0.0)
     let all = Vec.filled<ui.engine.TriInst>(4000, ui.engine.TriInst { a: std.simd.f32x2.splat(0.0), b: std.simd.f32x2.splat(0.0), c: std.simd.f32x2.splat(0.0), ink_a: zero, ink_b: zero, ink_c: zero, meta: std.simd.u32x4.splat(0) })
     let n = r.s.copy_tris(mut all).to_u64()
     assert n <= all.len()
     let count: u64 = 0
-    for t in all[0..n] { if std.simd.f16x4.to_array(t.ink_a)[3] > 0.0 { count += 1 } }
+    let c = history_place(r)
+    for t in all[0..n] {
+        let (x, y) = (std.simd.f32x2.to_array(t.a)[0].to_f64(), std.simd.f32x2.to_array(t.a)[1].to_f64())
+        if x >= c.x && y >= c.y && std.simd.f16x4.to_array(t.ink_a)[3] > 0.0 { count += 1 }
+    }
     count
 }
 

@@ -2261,16 +2261,25 @@ test "a code is exactly six digits" {
     for wrong in ["", "12345", "1234567", "12345a", "-12345", "1.2345"] { assert code_number(wrong) is .None }
 }
 
-test "sixteen devices fit in the smallest window" {
+test "sixteen devices can be reached in the smallest window" {
     let r = Rig { m: Model.new(830.0, 620.0), s: ui.web.Surface.open<Msg>(830.0, 620.0, false), t: 0 }
     let names = "Device 1"
     for i in 2..17 { names = "${names}\nDevice ${i}" }
     assert r.m.set_outputs(2, 0, names)
     on(mut r.m, .Preferences { page: .Audio }, ui.Cmds.new())
     r.redraw()
-    let (_, last, _, h) = r.control("Device 16")
-    let (_, close, _, high) = r.control("Close")
-    assert last + h <= close && close + high <= 620.0
+    // The list shows some of them and scrolls.
+    r.click_on(0, "The computer's default output")
+    r.redraw()
+    let (x, y, w, h) = r.control("Device 1")
+    r.move_to(0, x + w / 2.0, y + h / 2.0)
+    for _ in 0..10 { r.send(6, 0, 0.0, -100.0) }
+    let (left, last, wide, high) = r.control("Device 16")
+    assert last >= 0.0 && last + high <= 620.0
+    r.click(0, left + wide / 2.0, last + high / 2.0)
+    assert r.m.effects.contains((42, 16.0))
+    let (_, close, _, tall) = r.control("Close")
+    assert close + tall <= 620.0
 }
 
 test "device lists and storage that make no sense are refused" {
