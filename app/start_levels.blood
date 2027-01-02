@@ -414,7 +414,7 @@ priv fn levels_result(mut v: ui.View<Msg>, m: Model, w: f64) {
         if end < s.picks.len() { button(mut v, "more", "Next", .Plain, 62.0, 22.0, false, ask_levels(.Page { next: true })) }
     }
     v.row("amount", ui.Box { h: px(50.0), gap: 10.0, align: .Center }) { mut v =>
-        poraui.slider(mut v, "slider", "How much", s.percent.to_f32(), pora_theme(m), poraui.Slider { width: (w - 88.0).to_f32(), step: 5.0 }) { amount =>
+        poraui.slider(mut v, "slider", "How much\u{a0}\u{a0}", s.percent.to_f32(), pora_theme(m), poraui.Slider { width: (w - 88.0).to_f32(), step: 5.0 }) { amount =>
             ask_levels(.Amount { percent: amount.to_f64() })
         }
         button(mut v, "reset", "Reset", .Plain, 72.0, 24.0, false, ask_levels(.Reset))
