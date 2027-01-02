@@ -14,6 +14,7 @@ priv const BG_SCALE: f64 = 744.0
 pub struct BassHand {
     device: u32 = 0
     five: bool = false
+    switched: u64 = 0
     string: u32 = 1
     position: u32 = 5
     down: [bool; 128] = [false; 128]
@@ -74,10 +75,13 @@ fn Model.shake_bass_guitar(mut m: Model, passed: f64) {
     let track = m.track_of(id)
     let keys = if x.on { m.sounding_on(track) } else { [false; 128] }
     if x.on && m.playing(track).now > 0.0 { m.light_from(session.Layer { of: track }, mut keys) }
-    let glide = if !m.rotor.still && x.params[catalog.BG_OVERLAP.to_u64()] == 1.0 { x.params[catalog.BG_SLIDE_MS.to_u64()] / 1000.0 } else { 0.0 }
+    if x.params[catalog.BG_PLAY.to_u64()] == 5.0 {
+        for k in 12..16u64 { if keys[k] && !m.bass_hand.down[k] { m.bass_hand.switched = k - 12 } }
+    }
+    let glide = if !m.prefs.calm && !m.rotor.still && x.params[catalog.BG_OVERLAP.to_u64()] == 1.0 { x.params[catalog.BG_SLIDE_MS.to_u64()] / 1000.0 } else { 0.0 }
     let decay = x.params[catalog.BG_SUSTAIN.to_u64()] * (1.0 - 0.0072 * x.params[catalog.BG_MUTE.to_u64()]) * (1.0 - 0.0028 * x.params[catalog.BG_AGE.to_u64()])
     if keys != m.bass_hand.down { m.stale = true }
-    if m.bass_hand.play_bass(keys, glide, std.f64.max(0.12, decay), passed) && !m.rotor.still {
+    if m.bass_hand.play_bass(keys, glide, std.f64.max(0.12, decay), passed) && !m.prefs.calm && !m.rotor.still {
         m.rotor.turns = true
         m.stale = true
     }
@@ -141,13 +145,14 @@ priv fn bg_strings(mut c: ui.canvas.Ctx, m: Model, x: session.Device, five: bool
     let age = m.travel_now(x, catalog.BG_AGE)
     let wound = x.params[catalog.BG_WINDING.to_u64()] != 0.0
     let steel: u32 = if age > 0.7 { 0xb3906c } else if age > 0.4 { 0xc9b690 } else { 0xe5dbc5 }
+    let lit = bass_light(m.travel_now(x, catalog.BG_MUTE))
     let first = if five { 0u64 } else { 1u64 }
     for i in first..5u64 {
         let y = bg_row(i, five)
         let width = 4.1 - i.to_f64() * 0.54
         let held = m.bass_hand.key[i] != 0
         let at = if held || m.bass_hand.ring[i] > 0.0 { bg_wire(m.bass_hand.fret[i]) } else { bg_wire(0.0) }
-        let swing = if m.rotor.still { 0.0 } else { 6.0 * std.f64.sqrt(m.bass_hand.ring[i]) * std.f64.sin((33.0 + i.to_f64() * 4.0) * m.wood_time()) }
+        let swing = if m.prefs.calm || m.rotor.still { 0.0 } else { 6.0 * std.f64.sqrt(m.bass_hand.ring[i]) * std.f64.sin((33.0 + i.to_f64() * 4.0) * m.wood_time()) }
         bg_line(mut c, 81.0, y, BG_BRIDGE, y, 11.0, 0x4c4138)
         bg_line(mut c, 83.0, y - 1.0, BG_BRIDGE, y - 1.0, 5.0, 0xf3cc87)
         bg_dot(mut c, 871.0, y, 8.0, 0x8d7e6a)
@@ -161,7 +166,7 @@ priv fn bg_strings(mut c: ui.canvas.Ctx, m: Model, x: session.Device, five: bool
             let a = BG_BRIDGE + (at - BG_BRIDGE) * part
             let b = y + swing * std.f64.sin(std.f64.PI * part)
             bg_line(mut c, last, low + 1.5, a, b + 1.5, width + 1.5, 0x241713)
-            bg_line(mut c, last, low, a, b, width, if held { BG_MINT } else { steel })
+            bg_line(mut c, last, low, a, b, width, if held { lit } else { steel })
             last = a
             low = b
         }
@@ -172,11 +177,6 @@ priv fn bg_strings(mut c: ui.canvas.Ctx, m: Model, x: session.Device, five: bool
                 let b = y + swing * std.f64.sin(std.f64.PI * (a - BG_BRIDGE) / (at - BG_BRIDGE))
                 bg_line(mut c, a, b + width / 2.0, a + 1.0, b - width / 2.0, 1.4, 0x7a644e)
             }
-        }
-        if held {
-            bg_dot(mut c, at, y, 8.0, 0x112224)
-            bg_dot(mut c, at, y, 6.0, BG_MINT)
-            bg_dot(mut c, at - 1.0, y - 1.0, 2.5, 0xffffff)
         }
     }
 }
@@ -239,6 +239,7 @@ pub fn draw_bass_guitar_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             }
         })
         v.canvas_static("strings", size, |mut c| { bg_strings(mut c, m, x, five) })
+        bass_highlight_grid(mut v, m, x, five)
         v.canvas_static("touch", size, |mut c| { bg_touch(mut c, std.num.min(5u64, x.params[catalog.BG_PLAY.to_u64()].to_u64())) })
     }
     let id = x.id

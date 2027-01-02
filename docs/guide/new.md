@@ -269,6 +269,8 @@ takes the marks away.
 - **Mix the microphones in the Acoustic drums window.** Drag Close, Above or Room up for more light and sound, down
   for less. The flash on a drum shows where it was struck. [Instrument of the track](app) See [Drums](drums.md).
 
+- **Follow the bass player.** The **Bass guitar** window lights up each fret and follows slides. A pair of dots means fingers,
+  a point means pick, a bar means slap and a ring means pop. Palm mute dulls the light.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on
