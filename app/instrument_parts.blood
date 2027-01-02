@@ -90,7 +90,9 @@ priv fn turning(mut v: ui.View<Msg>, m: Model, x: session.Device, p: catalog.Par
     let what = Editing.Turned { id, index, home: v.scope_id().child("typing") }
     let clear = invisible(mut v)
     v.button_box("press", p.name, .Fill, .Fill, clear, Msg.Edit { what })
-    describe_slider_about(mut v, travel_of(p, value), said_value(m.prefs.notes, x, index, p, value), m.about(.Some(.Setting { id, index })))
+    let about = m.about(.Some(.Setting { id, index }))
+    let help = if x.kind == catalog.PIPES && index < 12 { "${PIPE_WORDS[index.to_u64()]} $about" } else { about }
+    describe_slider_about(mut v, travel_of(p, value), said_value(m.prefs.notes, x, index, p, value), help)
     for fine in [false, true] {
         for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
             v.on_key(key, ui.Mods { shift: fine }, Msg.Device { msg: .Nudge { index, up, fine } })

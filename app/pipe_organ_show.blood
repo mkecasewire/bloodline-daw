@@ -1,0 +1,83 @@
+/// Pipe lights follow the divisions and the wind load in synth/pipe_organ.blood.
+namespace app;
+
+priv const PIPE_WORDS: [str; 12] = [
+    "Deep soft foundation", "Clear steady core", "Warm hollow flute", "Bright singing octave",
+    "Light airy flute", "Ringing high fifth", "Brilliant upper octave", "Sweet high third",
+    "Sparkling layered harmonics", "Bold brassy reed", "Dark buzzing bass", "Soft vocal shimmer",
+]
+
+// The synth approaches its target by 15 percent every eight samples.
+priv fn pipe_sag_after(before: f64, amount: f64, active: u64, ticks: f64) -> f64 {
+    let target = 12.0 * amount * std.f64.min(1.0, active.to_f64() / 16.0)
+    target + (before - target) * std.f64.exp(std.f64.ln(0.85) * ticks)
+}
+
+fn Model.tick_pipe_sag(mut m: Model, passed: f64) {
+    let id = m.face.device
+    if id == 0 { m.clock.pipe_sag = 0.0; return }
+    let .Some(x) = m.song.device(id) else { return }
+    if x.kind != catalog.PIPES || !x.on { m.clock.pipe_sag = 0.0; return }
+    let active = 0u64
+    for down in m.grand_keys_down(x) { if down { active += 1 } }
+    let sag = pipe_sag_after(m.clock.pipe_sag, m.travel_now(x, catalog.PIPES_WIND), active, passed * m.rate() / 8.0)
+    if std.f64.abs(m.clock.pipe_sag - sag) > 0.001 { m.stale = true }
+    m.clock.pipe_sag = sag
+}
+
+priv fn pipe_mouths(stop: u32, notes: [bool; 128], amount: f64) -> [f64; 48] {
+    let lit = [0.0f64; 48]
+    if amount <= 0.0 { return lit }
+    for i in 0..128u64 {
+        if !notes[i] { continue }
+        let at = i % 12
+        if stop == catalog.PIPES_MIXTURE {
+            // The four ranks at 4, 6, 8 and 12 times the fundamental, folded to one octave.
+            for k in 0..4u64 {
+                let column = (at + (k % 2) * 7) % 12
+                lit[k * 12 + column] = amount * [0.14f64, 0.12, 0.10, 0.07][k] / 0.14
+            }
+        } else { lit[at] = amount }
+    }
+    lit
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+// One row of rounded bars per stop. A tall pipe lies at the low end of the octave.
+priv fn pipe_equaliser(mut v: ui.View<Msg>, stop: u32, amount: f64, notes: [bool; 128], sag: f64, swell: f64, pointed: bool) {
+    let lit = pipe_mouths(stop, notes, amount)
+    let reed = stop >= catalog.PIPES_TRUMPET_8
+    let size = ui.Size { w: 88.0, h: 92.0 }
+    let max_h = if amount > 0.0 { 78.0f64 } else { 63.0 }
+    let bar_w = if pointed { 6.5f64 } else { 5.5 }
+    let bottom = if amount > 0.0 { 86.0f64 } else { 79.0 }
+    let colour = if pointed { PO_LIT } else if amount <= 0.0 { 0x514640u32 } else if reed { 0xc99144 } else { 0xb9b8ad }
+    v.stack_at("rank", stop.to_u64(), ui.Box { w: px(88.0), h: px(92.0) }) { mut v =>
+        v.canvas_static("pipes", size, |mut c| {
+            for i in 0..12u64 {
+                let a = 5.5 + 7.0 * i.to_f64()
+                let frac = std.f64.exp2(-i.to_f64() / 12.0)
+                let h = std.f64.max(2.0, frac * max_h)
+                po_pipe_line(mut c, a, bottom - h, bottom, bar_w, colour)
+                po_pipe_line(mut c, a - 1.0, bottom - h, bottom - 14.0, 1.5, if amount <= 0.0 { PO_RAIL } else { PO_INK })
+                po_pipe_line(mut c, a, bottom - 11.0, bottom - 9.0, 4.0, PO_WELL)
+            }
+        })
+        v.canvas_static("mouths", size, |mut c| {
+            for i in 0..48u64 {
+                if lit[i] <= 0.0 { continue }
+                let a = 5.5 + 7.0 * (i % 12).to_f64()
+                let y = bottom - 10.0 - 7.0 * (i / 12).to_f64()
+                let power = lit[i] * (1.0 - 0.6 * sag / 12.0) * (0.45 + 0.55 * swell)
+                // Louder is taller and brighter. The four rows of the mixture lie 7 apart.
+                let ink = ui.Color.mix_srgb(rgb(PO_WELL), rgb(PO_LIT), (0.4 + 0.6 * std.f64.sqrt(power)).to_f32())
+                let tall = if stop == catalog.PIPES_MIXTURE { 3.0 } else { 3.0 + 7.0 * power }
+                c.line(ui.canvas.Pt.new(a.to_f32(), (y - tall).to_f32()), ui.canvas.Pt.new(a.to_f32(), (y + 2.0).to_f32()), ui.canvas.StrokeStyle { width: 6.0, ink })
+            }
+            for k in 0..4u64 {
+                let y = (16.0 + 14.0 * k.to_f64()).to_f32()
+                c.line(ui.canvas.Pt.new(3.0, y), ui.canvas.Pt.new(85.0, y), ui.canvas.StrokeStyle { width: (1.0 + 9.0 * (1.0 - swell)).to_f32(), ink: rgb(PO_RAIL).with_alpha(0.8) })
+            }
+        })
+    }
+}
