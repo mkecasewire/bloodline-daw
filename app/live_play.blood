@@ -48,6 +48,7 @@ pub struct LivePlay {
     pub held: [bool; 128] = [false; 128]
     pub repeat: Repeat = Repeat {}
     canon: CanonHand = CanonHand {}
+    canon_played: CanonPlayed = CanonPlayed {}
 }
 
 // The track that was chosen last, by itself or by one of its clips.

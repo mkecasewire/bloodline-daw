@@ -1,0 +1,94 @@
+/// The keys that are played by hand into the open Canon, kept until its voices are through with them. `app/canon_voices_show.blood` draws them.
+namespace app;
+
+/// The last keys that were played by hand, on the track that they play, in the beats of `canon_beat`. A key that is down has no end.
+struct CanonPlayed { keys: Vec<notes.Note> = [], track: u32 = 0, playing: bool = false, beat: f64 = 0.0 }
+
+// More keys than anybody plays while a voice still needs them.
+priv const CANON_KEPT: u64 = 2048
+
+/// Notes at a beat which keys went down or up. Another track, a start, a stop or a jump back begins anew with the keys that are down.
+pub fn Model.canon_remember(mut m: Model, at: f64) {
+    let track = m.live_track()
+    let held = some_held(m)
+    let x = std.mem.replace(mut m.live_play.canon_played, CanonPlayed {})
+    let count = x.keys.len()
+    if x.playing != m.clock.playing || (count > 0 && at < x.keys[count - 1].start - 0.5) || (held && track != x.track) { x.keys = [] }
+    if x.keys.is_empty() { x.track = track; x.playing = m.clock.playing }
+    for i in 0..128u64 {
+        let open = x.keys.view_of().find_index({ n => n.pitch == i.to_i32() && n.length == std.f64.INFINITY })
+        if m.live_play.held[i] {
+            if open.is_none() { x.keys.push(notes.Note { start: at, length: std.f64.INFINITY, pitch: i.to_i32(), velocity: m.live_play.velocity }) }
+        } else if open is .Some(k) { x.keys[k].length = std.f64.max(0.01, at - x.keys[k].start) }
+    }
+    if x.keys.len() > CANON_KEPT { x.keys = canon_shorter(x.keys) }
+    m.live_play.canon_played = move x
+}
+
+// The later half of the keys. If their line began before them, one long key stands for its beginning: voices turn around the first one.
+priv fn canon_shorter(keys: [notes.Note]) -> Vec<notes.Note> {
+    let lines = canon_begins(keys)
+    let (half, first) = (keys.len / 2, keys[lines[lines.len() - 1]])
+    let out: Vec<notes.Note> = if first.start < keys[half].start { [notes.Note { length: keys[half].start - first.start, ..first }] } else { [] }
+    out.append_move(keys[half..].to_vec())
+    out
+}
+
+/// Keeps the picture going while voices follow keys that were played by hand, a step for each beat, and then lets go of them.
+pub fn Model.advance_canon(mut m: Model) {
+    let count = m.live_play.canon_played.keys.len()
+    if count == 0 { return }
+    let at = m.canon_beat()
+    if m.live_play.canon_played.playing != m.clock.playing || at < m.live_play.canon_played.keys[count - 1].start - 0.5 {
+        m.canon_remember(at)
+        m.stale = true
+        return
+    }
+    let p = canon_settings(m)
+    if p.is_empty() || std.f64.floor(at) == m.live_play.canon_played.beat { return }
+    m.live_play.canon_played.beat = std.f64.floor(at)
+    m.stale = true
+    let until = 0.0f64
+    for line in canon_lines(m.live_play.canon_played.keys) { until = std.f64.max(until, std.f64.max(canon_through(line, p), canon_up(line) + notefx.CANON_PAUSE)) }
+    if at >= until { m.live_play.canon_played = CanonPlayed {} }
+}
+
+// The settings of the canon that is open, as they sound now.
+priv fn canon_settings(m: Model) -> Vec<f64> {
+    if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.NOTE_CANON { m.heard(x).params.clone() } else { [] }
+}
+
+// Where each line begins: the effect starts a new one after a pause.
+priv fn canon_begins(keys: [notes.Note]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let up = -std.f64.INFINITY
+    for i in 0..keys.len {
+        if keys[i].start - up >= notefx.CANON_PAUSE - 0.000001 { out.push(i) }
+        up = std.f64.max(up, keys[i].start + keys[i].length)
+    }
+    out
+}
+
+priv fn canon_lines(keys: [notes.Note]) -> Vec<Vec<notes.Note>> {
+    let begins = canon_begins(keys)
+    [keys[begins[i]..if i + 1 < begins.len() { begins[i + 1] } else { keys.len }].to_vec() for i in 0..begins.len()]
+}
+
+// When the last key of a line goes up.
+priv fn canon_up(keys: [notes.Note]) -> f64 {
+    let up = 0.0f64
+    for n in keys { up = std.f64.max(up, n.start + n.length) }
+    up
+}
+
+// When the last voice is through with a line.
+priv fn canon_through(keys: [notes.Note], p: [f64]) -> f64 {
+    let up = canon_up(keys)
+    let (out, longest) = (up, 0.0f64)
+    for n in keys { longest = std.f64.max(longest, n.length) }
+    for i in 0..3u64 {
+        if p[i * 4 + 2] == 0.0 { continue }
+        out = std.f64.max(out, p[i * 4] + if p[i * 4 + 3] == 2.0 { keys[0].start + 2.0 * std.f64.min(up - keys[0].start, notefx.CANON_HALF + longest) } else { up })
+    }
+    out
+}

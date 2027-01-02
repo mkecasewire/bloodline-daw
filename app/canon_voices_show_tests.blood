@@ -14,6 +14,8 @@ priv fn canon_rig(way: f64, xs: [notes.Note]) -> (Rig, [f64; 13]) {
     (r, p)
 }
 
+priv fn canon_open(r: Rig) -> u32 { if r.m.dock is .Some(d) { d.device } else { 0 } }
+
 priv fn canon_scale_up(count: u64) -> Vec<notes.Note> {
     [notes.Note { start: i.to_f64(), length: 0.9, pitch: 48 + (i / 7 % 3).to_i32() * 12 + [0i32, 2, 4, 5, 7, 9, 11][i % 7] } for i in 0..count]
 }
@@ -70,12 +72,79 @@ test "keys held by hand turn around the key that the line began with" {
     r.m.clock.now += 500_000_000
     r.m.live_play.held[60] = false
     r.m.canon_key(false)
-    r.m.live_play.held[64] = true
+    r.m.live_play.held[65] = true
     r.m.canon_key(true)
     let line = canon_line_now(r.m)
     let seen = canon_voice_notes(r.m.song, line, p, 0, true, line.shown, line.shown + 10.0)
-    let truth = session.play_notes(.Canon, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }, notes.Note { start: 1.0, length: 1.0, pitch: 64 }], p, 0.0, 10.0)
-    assert seen.len() == 1 && truth.view_of().any({ n => n.start == 1.0 + p[0] && n.pitch == seen[0].pitch })
+    let truth = session.play_notes(.Canon, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }, notes.Note { start: 1.0, length: 1.0, pitch: 65 }], p, 0.0, 10.0)
+    assert seen.len() == 2
+    for n in seen { assert truth.view_of().any({ t => std.f64.abs(t.start - n.start + line.shown) < 0.001 && t.pitch == n.pitch }) }
+}
+
+test "the voices of a canon stay in their lanes after a key played by hand went up, until the last one is through" {
+    let (r, p) = canon_rig(0.0, [])
+    r.m.track = .Some(r.m.song.project().tracks[0].id)
+    r.m.picked = []
+    r.m.live_play.held[60] = true
+    r.m.canon_key(true)
+    r.m.tick(r.m.clock.now + 500_000_000)
+    r.m.live_play.held[60] = false
+    r.m.canon_key(false)
+    // One beat played, and the voice comes two beats after it began.
+    for passed in [100_000_000u64, 700_000_000] {
+        r.m.tick(r.m.clock.now + passed)
+        let line = canon_line_now(r.m)
+        let (from, to) = canon_window(line, p)
+        let seen = canon_all_notes(r.m.song, line, p, 0, true, from, to)
+        assert line.keys.len() == 1 && std.f64.abs(line.keys[0].length - 1.0) < 0.001
+        assert seen.len() == 1 && std.f64.abs(seen[0].start - line.keys[0].start - p[0]) < 0.001 && seen[0].pitch == 64
+    }
+    r.m.stale = false
+    r.m.tick(r.m.clock.now + 2_000_000_000)
+    assert r.m.stale && canon_line_now(r.m).keys.is_empty()
+    r.m.stale = false
+    r.m.tick(r.m.clock.now + 2_000_000_000)
+    assert !r.m.stale
+}
+
+test "keys played by hand for a very long time keep the line that they began" {
+    let keys = canon_scale_up(2050)
+    let some = canon_shorter(keys)
+    assert some.len() == 1026 && some[0].pitch == keys[0].pitch && canon_begins(some).len() == 1
+    assert some[1025].start == keys[2049].start
+}
+
+test "the voices of a canon still follow a line when a new one begins" {
+    let xs = [notes.Note { start: 0.0, length: 1.0, pitch: 60 }, notes.Note { start: 1.0, length: 1.0, pitch: 64 }, notes.Note { start: 4.0, length: 1.0, pitch: 67 }]
+    let (r, p) = canon_rig(1.0, xs)
+    p[0] = 4.0
+    assert r.m.song.set_device_param(canon_open(r), catalog.CANON_DELAY, 4.0)
+    r.m.place(session.beats_to_seconds(4.5, r.m.bpm()), true)
+    let line = canon_line_now(r.m)
+    let (from, to) = canon_window(line, p)
+    let truth = session.play_notes(.Canon, xs, p, 0.0, 20.0)
+    let seen = canon_all_notes(r.m.song, line, p, 0, true, from, to)
+    assert [n.start for n in seen] == [4.0, 5.0, 8.0]
+    for n in seen { assert truth.view_of().any({ t => t.start == n.start && t.pitch == n.pitch }) }
+}
+
+test "no voice of a canon has a note after the end of the cell that plays" {
+    let (r, p) = canon_rig(0.0, [])
+    let second = catalog.CANON_PARTS + catalog.CANON_LEVEL
+    assert r.m.song.set_device_param(canon_open(r), second, 80.0)
+    p[second.to_u64()] = 80.0
+    let xs = [notes.Note { start: i.to_f64(), length: 1.0, pitch: [60i32, 62][i % 2] } for i in 0..4u64]
+    let track = r.m.song.project().tracks[0].id
+    let row = r.m.song.add_row("Row") ?? 0
+    let cell = r.m.song.set_cell_notes(row, track, "Cell", 4.0, xs) ?? 0
+    r.m.place(0.0, true)
+    assert r.m.set_playing([track.to_f64(), cell.to_f64(), 0.9, 0.0, 0.0, 0.0])
+    let line = canon_line_now(r.m)
+    let (from, to) = canon_window(line, p)
+    let truth = session.play_notes(.Canon, xs, p, 0.0, 4.0)
+    let seen = canon_all_notes(r.m.song, line, p, 0, true, from, to)
+    assert seen.len() == 2 && canon_all_notes(r.m.song, line, p, 1, true, from, to).is_empty()
+    for n in seen { assert n.start + n.length <= 4.0 && truth.view_of().any({ t => t.start == n.start && t.pitch == n.pitch }) }
 }
 
 test "the picture of a canon takes the notes of the cell that plays, and none while the track is silent" {

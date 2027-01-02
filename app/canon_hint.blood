@@ -1,12 +1,12 @@
 /// What the panel of Canon says while a voice that is half as fast takes no more notes of a line; see `notefx/canon.blood`.
 namespace app
 
-/// The line that is played by hand now, in beats: where it began, on which key, and when a key last went down or up.
+/// The line that is played by hand now, in beats: where it began and when its last key went up.
 @derive(Copy)
-pub struct CanonHand { on: bool = false, from: f64 = 0.0, up: f64 = 0.0, playing: bool = false, pitch: i32 = 60 }
+pub struct CanonHand { on: bool = false, from: f64 = 0.0, up: f64 = 0.0, playing: bool = false }
 
-// The beat for keys played by hand. While the song stands still, time goes on at its tempo.
-priv fn Model.canon_beat(m: Model) -> f64 {
+/// The beat for keys played by hand. While the song stands still, time goes on at its tempo.
+pub fn Model.canon_beat(m: Model) -> f64 {
     if m.clock.playing { m.playhead() } else { m.clock.now.to_f64() / 1000000000.0 * m.bpm().at(m.playhead()) / 60.0 }
 }
 
@@ -18,10 +18,9 @@ pub fn Model.canon_key(mut m: Model, on: bool) -> bool {
     // Another key that is down keeps the line going.
     let down = 0u64
     for h in m.live_play.held { if h { down += 1 } }
-    let anew = on && (again || (down <= 1 && at - x.up >= notefx.CANON_PAUSE))
-    let pitch = x.pitch
-    if anew && m.live_play.held.find_index({ h => h }) is .Some(first) { pitch = first.to_i32() }
-    m.live_play.canon = CanonHand { on: x.on || on, from: if anew { at } else { x.from }, up: at, playing: m.clock.playing, pitch }
+    let from = if on && (again || (down <= 1 && at - x.up >= notefx.CANON_PAUSE)) { at } else { x.from }
+    m.live_play.canon = CanonHand { on: x.on || on, from, up: at, playing: m.clock.playing }
+    m.canon_remember(at)
     m.dock is .Some(d) && m.song.device(d.device) is .Some(e) && e.kind == catalog.NOTE_CANON
 }
 

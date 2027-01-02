@@ -110,6 +110,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.advance_vector(passed)
     m.advance_six(passed)
     m.advance_phase(passed)
+    m.advance_canon()
     tick_practice(mut m)
     m.check_ears()
     m.keep_late()
