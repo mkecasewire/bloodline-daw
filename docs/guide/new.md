@@ -11,6 +11,7 @@ takes the marks away.
 
 ## January 2027
 
+- **Browse folders by sight.** The Sounds list counts files, shows a path back and adds short waveforms as local sounds come into view. Use the arrow keys to listen.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

@@ -68,6 +68,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.scroll_drag(passed)
     m.scroll_notes(passed)
     m.list_files()
+    m.sample_visible()
     m.sync_sample_view()
     m.place_builtins()
     m.place_folder_kit()

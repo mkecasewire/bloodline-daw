@@ -1,0 +1,105 @@
+/// A compact folder trail, tags and measured waveform strips in the existing sounds list.
+namespace app;
+
+priv fn sample_tags(mut v: ui.View<Msg>, m: Model, part: u64) {
+    let selected = poraui.core.SelectedKeys.new()
+    if m.builtin.own.opened[part] { let _ = selected.activate("$part", .Single, .Replace, true) }
+    let items: Vec<poraui.Item> = [poraui.Item { key: "$part", label: HEADINGS[part] }]
+    poraui.tag_group(mut v, "marks", items, selected, pora_theme(m)) { _ =>
+        .Builtin { msg: .Folders { msg: .Part { part } } }
+    }
+}
+
+priv fn sample_disclosure(mut v: ui.View<Msg>, m: Model, at: u64, indent: f64, room: f64, open: bool) {
+    let f: view SampleFolder = m.builtin.own.folders[at]
+    let expanded = poraui.core.SelectedKeys.new()
+    if open { let _ = expanded.activate("$at", .Single, .Replace, true) }
+    let items: Vec<poraui.Item> = [poraui.Item { key: "$at", label: f.name.clone() }]
+    let width = std.f64.max(48.0, room - 4.0)
+    placed(mut v, "nested", indent, 0.0) { mut v =>
+        v.col("name", ui.Box { w: px(width), h: px(FILE_H) }) { mut v =>
+            poraui.disclosure_group(mut v, "toggle", items, expanded, pora_theme(m),
+                poraui.DisclosureGroup { trigger_height: 24.0, width: width.to_f32(), height: 0.0, fixed_height: true, separators: false }) { event =>
+                if event is .Toggle { .. } { .Builtin { msg: .Folders { msg: .Folder { at } } } }
+                else { .Hover { grab: .None } }
+            }
+        }
+    }
+    write(mut v, "${f.count}", indent + width, 5.0, 37.0, 14.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
+}
+
+priv fn sample_path(m: Model) -> Vec<u64> {
+    let path: Vec<u64> = []
+    if !m.filter.value.is_empty() { return path }
+    let up: Option<u64> = .None
+    if m.builtin.at is .Some(.Folder { at }) { up = .Some(at) }
+    else if m.builtin.at is .Some(.Sound { index }) && m.sample_file(index) is .Some(f) { up = .Some(f.folder) }
+    while up is .Some(i) && i < m.builtin.own.folders.len() {
+        path.push(i)
+        up = m.builtin.own.folders[i].parent
+    }
+    path.reverse()
+    path
+}
+
+priv fn sample_back(mut v: ui.View<Msg>, m: Model, path: [u64]) {
+    if m.builtin.own.paths {
+        let items = [poraui.Item { key: "$i", label: m.builtin.own.folders[i].name.clone() } for i in path]
+        let places = poraui.Collection.new(move items, .Single)
+        poraui.list_box(mut v, "ancestor", places, pora_theme(m), poraui.ListBox { rows: std.num.min(6u64, path.len()), row_height: 24.0, surface: false }) { event =>
+            if event is .Pick { index } { .Builtin { msg: .Folders { msg: .Back { at: path[index] } } } }
+            else { .Hover { grab: .None } }
+        }
+        return
+    }
+    v.row("path", ui.Box { w: .Fill, h: px(FILE_H), align: .Center }) { mut v =>
+        let first = std.u64.saturating_sub(path.len(), 3)
+        if first > 0 {
+            button(mut v, "earlier", "…", .Link, 24.0, FILE_H, false, Msg.Builtin { msg: .Folders { msg: .Paths } })
+        }
+        let width = (FILES_W - if first > 0 { 28.0 } else { 4.0 }) / (path.len() - first).to_f64()
+        for i in first..path.len() {
+            let at = path[i]
+            let name = m.builtin.own.folders[at].name
+            value_button(mut v, "to-$i", "Back to $name", "› $name", .Link, width, FILE_H, ui.Font.sized(11.0, 0), Msg.Builtin { msg: .Folders { msg: .Back { at } } })
+        }
+    }
+}
+
+priv fn sample_strip(mut v: ui.View<Msg>, f: SampleFile, name: str, key: str, ink: u32) {
+    let length = if f.seconds > 0.0 { "${short_number(f.seconds, 1)}s" } else { "" }
+    let tempo = if f.bpm > 0.0 { "${short_number(f.bpm, 0)} bpm" } else { "" }
+    write(mut v, name, 30.0, 0.0, 126.0, 12.0, ink, ui.Font.sized(11.0, 0))
+    write(mut v, "$length  $tempo  $key", 30.0, 12.0, 126.0, 12.0, ink, ui.Font.sized(10.0, 0))
+    for i in 0..f.wave.len() {
+        let h = 1.0 + 17.0 * f.wave[i].to_f64() / 255.0
+        block(mut v, 159.0 + i.to_f64() * 2.0, (FILE_H - h) / 2.0, 1.5, h, rgb(ink))
+    }
+}
+
+// Let one file finish before asking for the next. Scrolling past a directory does not queue it.
+fn Model.sample_visible(mut m: Model) {
+    if !m.builtin.shown || m.builtin.own.reading { return }
+    for i in m.builtin.top..std.num.min(m.builtin.rows.len(), m.builtin.top + m.files_fit()) {
+        let index = match m.builtin.rows[i] { .Sound { index } => index, .Again { index, .. } => index, _ => 0u64 }
+        let .Some(f) = m.sample_file(index) else { continue }
+        if f.requested { continue }
+        let file = index - sounds.SOUNDS.len()
+        m.builtin.own.files[file].requested = true
+        m.builtin.own.reading = true
+        m.ask(OPEN_SAMPLES, -2.0 - file.to_f64())
+        return
+    }
+}
+
+/// The host sends 22 peak levels or none on a read failure.
+@export("app_sample_strip")
+pub fn app_sample_strip(handle: u64, file: u32, wave: [u8]) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.builtin.own.reading = false
+    if file.to_u64() < s.model.builtin.own.files.len() && wave.len() == 22 {
+        s.model.builtin.own.files[file.to_u64()].wave = wave.to_vec()
+    }
+    s.model.stale = true
+}

@@ -1,0 +1,22 @@
+namespace app;
+
+test "Folder previews ask for one visible sound at a time and retain a way back" {
+    let r = packs()
+    search(mut r, "zoom")
+    r.m.sample_visible()
+    r.m.sample_visible()
+    assert r.m.builtin.own.files[1].requested && !r.m.builtin.own.files[0].requested
+    search(mut r, "")
+    r.m.select_builtin(own_file(1))
+    assert sample_path(r.m) == [0u64, 1]
+}
+
+test "Folder keyboard selection still auditions the next file" {
+    let r = packs()
+    search(mut r, "deep")
+    r.m.preview.auto = true
+    r.m.builtin.at = .Some(.Folder { at: 1 })
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    r.m.step_builtin(true, mut cmds)
+    assert r.m.preview.sound.is_some() && r.m.preview.playing
+}

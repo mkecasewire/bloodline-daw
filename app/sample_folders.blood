@@ -61,6 +61,8 @@ pub struct SampleFolder {
 }
 
 pub struct SampleFile {
+    wave: Vec<u8> = []
+    requested: bool = false
     name: str
     low: str
     folder: u64
@@ -76,6 +78,8 @@ pub struct SampleFile {
 
 /// Belongs to this window. A folder or file keeps its place in the list for good, so that the host can name it.
 pub struct SampleFolders {
+    reading: bool = false
+    paths: bool = false
     pub roots: Vec<SampleRoot> = []
     pub folders: Vec<SampleFolder> = []
     pub files: Vec<SampleFile> = []
@@ -96,6 +100,8 @@ pub enum FoldersMsg {
     /// Opens or closes a heading or a folder.
     Part { part: u64 }
     Folder { at: u64 }
+    Back { at: u64 }
+    Paths
     Star { index: u64 }
     /// Uses one of the person's instruments and effects.
     Own { id: u32 }
@@ -105,7 +111,9 @@ pub enum FoldersMsg {
 
 /// Handles one message.
 pub fn Model.on_folders(mut m: Model, msg: FoldersMsg, mut cmds: ui.Cmds<Msg>) {
+    m.builtin.own.paths = msg is .Paths
     match msg {
+        .Paths => {}
         .Add => {
             m.mixer = false
             m.show_builtin(true)
@@ -117,6 +125,11 @@ pub fn Model.on_folders(mut m: Model, msg: FoldersMsg, mut cmds: ui.Cmds<Msg>) {
             m.builtin.at = .Some(.Part { part })
             m.builtin.own.opened[part] = !m.builtin.own.opened[part]
             m.list_builtin()
+        }
+        .Back { at } => if m.builtin.rows.find_index({ row => row == .Folder { at } }) is .Some(i) {
+            m.builtin.top = i
+            m.builtin.at = .Some(.Folder { at })
+            m.scroll_builtin(0)
         }
         .Folder { at } => if at < m.builtin.own.folders.len() {
             m.builtin.at = .Some(.Folder { at })
@@ -468,6 +481,7 @@ pub fn Model.sound_indent(m: Model, index: u64) -> f64 {
 pub fn draw_own_part(mut v: ui.View<Msg>, m: Model, part: u64) {
     let open = m.builtin.own.opened[part] || !m.filter.value.trim().is_empty()
     v.stack_at("part", part, ui.Box { h: px(FILE_H) }) { mut v =>
+        if part == STARS || part == RECENT { sample_tags(mut v, m, part); return }
         draw_heading(mut v, HEADINGS[part], 0.0, FILES_W - 40.0, open, Msg.Builtin { msg: .Folders { msg: .Part { part } } })
     }
 }
@@ -499,11 +513,11 @@ pub fn draw_folder(mut v: ui.View<Msg>, m: Model, at: u64) {
     let indent = if searching { 0.0 } else { 10.0 * std.num.min(MAX_INDENT, f.depth).to_f64() }
     let root: Option<u64> = if f.parent.is_none() { m.builtin.own.roots.find_index({ r => r.id == f.root }) } else { .None }
     let state = if root is .Some(i) { m.builtin.own.roots[i].state } else { 0 }
-    let waits = match state { 2 => "Allow", 3 => "Choose", 4 => "Not found", 5 => "Connect", _ => "" }
+    let waits = match state { 2 => "Allow", 3 => "Choose", 4 => "Missing ↻", 5 => "Connect", _ => "" }
     let wide = if waits.is_empty() { 0.0 } else { 58.0 }
     let room = FILES_W - 40.0 - indent - if root.is_some() { 20.0 + wide } else { 0.0 }
     v.stack_at("folder", at, ui.Box { h: px(FILE_H) }) { mut v =>
-        draw_heading(mut v, f.name, indent, room, f.open || searching, Msg.Builtin { msg: .Folders { msg: .Folder { at } } })
+        sample_disclosure(mut v, m, at, indent, room, f.open || searching)
         if root.is_none() { return }
         let pad = ui.Insets { left: (FILES_W - 26.0 - wide).to_f32(), top: 1.0, right: 0.0, bottom: 0.0 }
         v.row("tools", ui.Box { w: .Fill, h: px(FILE_H), pad }) { mut v =>
