@@ -480,6 +480,9 @@ priv struct Distortion {
     level: DMatch
     /// With more than one band.
     shares: [DShare; 3]
+    /// What each band made in the last run, as the sum of its squares, and how far its middle has moved from zero.
+    made: [f64; 3]
+    moved: [simd<f64, 2>; 3]
     output: Glide
     mix: Glide
     ring: Vec<simd<f64, 2>>
@@ -516,7 +519,7 @@ priv fn new_distortion(rate: f64) -> Distortion {
         before: DTilt { gain: one, low: zero }, after: DTilt { gain: one, low: zero }
         low_cut: d_cut(catalog.DIST_LOW_CUT_OFF), high_cut: d_cut(catalog.DIST_HIGH_CUT_OFF)
         gate: DGate { on: false, level: 0.0, open: 1.0, peak: 0.0, hold: 0 }
-        level: d_match(rate), shares: [d_share(), d_share(), d_share()], output: one, mix: one
+        level: d_match(rate), shares: [d_share(), d_share(), d_share()], made: [0.0; 3], moved: [zero; 3], output: one, mix: one
         ring: Vec.filled((rate / 40.0).to_u64() + 2, zero), ring_at: 0, tap: Tap {}, feedback: Glide {}, feed_open: 0.0, heard: 0
         dc_g: d_first(DIST_DC_HZ, rate), tilt_g: d_first(DIST_TILT_HZ, rate), ear_low: d_first(80.0, rate), ear_high: d_first(1800.0, rate)
         soft: 1.0 / (0.03 * rate), fall: decay_of(10.0, rate)
@@ -649,6 +652,8 @@ priv fn distortion_reset(mut u: Distortion) {
     u.gate.hold = 0
     u.level = d_match(u.rate)
     for s in mut u.shares { s = d_share() }
+    u.made = [0.0; 3]
+    u.moved = [d2(0.0); 3]
     exp_glide_to(mut u.output, u.output.target, 0)
     glide_to(mut u.mix, u.mix.target, 0)
     for x in mut u.ring { x = d2(0.0) }
@@ -692,6 +697,7 @@ priv fn distortion_process(mut u: Distortion, mut left: [f32], mut right: [f32])
     let feed_fall = 1.0 / (DIST_FEED_FALL_S * u.rate)
     let feed_rise = 1.0 / (0.005 * u.rate)
     let size = u.ring.len()
+    u.made = [0.0; 3]
     for i in 0..left.len() {
         let dry_left = u.dry_left[u.late]
         let dry_right = u.dry_right[u.late]
@@ -734,6 +740,7 @@ priv fn distortion_process(mut u: Distortion, mut left: [f32], mut right: [f32])
         // The gain of each band and how loud they are together, before and after this step of the levels.
         let own = [1.0f64; 3]
         let share_of = [d2(0.0); 3]
+        let made = [0.0f64; 3]
         let moving = false
         let before = 0.0f64
         let after = 0.0f64
@@ -762,10 +769,10 @@ priv fn distortion_process(mut u: Distortion, mut left: [f32], mut right: [f32])
                 d_band_run(mut u.bands[k], m, u.frame, pieces[k], mut bend)
                 for j in 0..4u64 { bent[j] = bent[j] + bend[j] }
             }
-            if u.count > 1 {
-                let heard = d2(0.25) * (bend[0] + bend[1] + bend[2] + bend[3]) + d2(1.0 - on) * pieces[k]
-                share_of[k] = heard * d2(1.0 / own[k])
-            }
+            let heard = d2(0.25) * (bend[0] + bend[1] + bend[2] + bend[3]) + d2(1.0 - on) * pieces[k]
+            if u.count > 1 { share_of[k] = heard * d2(1.0 / own[k]) }
+            let level_now = heard - d_slow(mut u.moved[k], u.dc_g, heard)
+            made[k] = 0.5 * std.simd.f64x2.reduce_add(level_now * level_now)
             if u.bands[k].fade == 0 && old < 1.0 {
                 u.bands[k].kind[0] = u.bands[k].kind[1]
                 u.bands[k].rest[0] = u.bands[k].rest[1]
@@ -810,6 +817,7 @@ priv fn distortion_process(mut u: Distortion, mut left: [f32], mut right: [f32])
 
         let gain = exp_glide_next(mut u.output) * dip * (1.0 + glide_next(mut u.match_share) * (u.level.gain - 1.0))
         let mix = glide_next(mut u.mix)
+        for k in 0..u.count { u.made[k] += made[k] * (gain * mix) * (gain * mix) }
         if mix == 0.0 {
             left[i] = dry_left
             right[i] = dry_right
@@ -849,8 +857,30 @@ priv fn distortion_settle(mut u: Distortion) {
         s.low = d_settle(s.low)
         s.high = d_settle(s.high)
     }
+    for x in mut u.moved { x = d_settle(x) }
     for i in 0..2u64 {
         u.level.low[i] = d_settle(u.level.low[i])
         u.level.high[i] = d_settle(u.level.high[i])
     }
+}
+
+/// How loud each band of a distortion made the sound in the last run, as sums of squares before the tone after the bend; 0 for the
+/// bands that are not there. `.None` for other effects.
+@budget(max_heap_allocs: 0)
+pub fn Device.distortion_bands(d: Device) -> Option<[f64; 3]> { if d.unit is .Distortion(u) { .Some(u.made) } else { .None } }
+
+/// What the band `band` of a distortion makes of a steady input, `steps` values from -1 to 1, with its level and with the gain that
+/// evens it out if the levels are matched. Straight while the band is switched off.
+pub fn picture_distorted(v: [f64], band: u64, steps: u64) -> Vec<f64> {
+    let at = catalog.DIST_BAND[std.num.min(band, 2)]
+    let kind = v[at[0].to_u64()].to_u64()
+    let drive = db_to_gain(v[at[1].to_u64()])
+    let on = v[at[3].to_u64()] != 0.0
+    let gain = db_to_gain(v[at[2].to_u64()]) * if v[catalog.DIST_MATCH] == 1.0 { d_even(kind, drive) } else { 1.0 }
+    let rest = d_rest(kind)
+    [{
+        let x = 2.0 * i.to_f64() / (steps - 1).to_f64() - 1.0
+        let y = d2(drive * x)
+        if on { gain * std.simd.f64x2.lane(d_bend(kind, y, y) - rest, 0) } else { x }
+    } for i in 0..steps]
 }

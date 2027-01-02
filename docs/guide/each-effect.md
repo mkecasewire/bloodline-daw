@@ -281,6 +281,8 @@ sum is never more than 3 dB louder than what you played.
    With several bands, the level of each says how strong it is beside the others. With one band, **1 Level** is a plain level.
 3. Set **Bands** to **Two** or **Three** to bend only some of the sound. Each band has a kind, a drive, a level and an **On** switch.
    A band that is off stays clean. Keep the lowest one off for a bass with a clean bottom.
+   In a wide window, click a band in the picture or its tab to see only its settings, and drag a border to move it.
+   Blue above the grey spectrum is what the effect added. **General** brings back the settings that all bands share.
 4. **Tone before** and **Low cut** change what gets distorted. **Tone after** and **High cut** tame what comes out.
 5. If the noise between notes gets loud, raise **Gate** from its lowest value, where it is off.
 6. [**Feedback**](words.md#feedback) sends the sound round again, at the note of **Feedback pitch**. It can scream. It stops when nothing comes in.

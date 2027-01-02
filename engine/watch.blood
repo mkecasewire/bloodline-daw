@@ -4,12 +4,18 @@ namespace engine;
 /// Values `Engine.read_watch` writes, in the order of docs/architecture.md.
 pub const WATCHED: u64 = 8 + 2 * meter.SPECTRUM_BANDS
 
+/// How long the levels of the bands of Distortion take to follow, in seconds.
+priv const BANDS_HEARD_S: f64 = 0.15
+
 priv struct Watch {
     id: u64
     before: meter.Meter
     after: meter.Meter
     /// Hears the sound of Phase fit beside the track that it follows. Other effects give it nothing.
     pair: fx.PhaseEar
+    /// How loud each band of Distortion made the sound lately, as a mean square. 0 for other effects.
+    bands: [f64; 3] = [0.0; 3]
+    rate: f64
     /// The most it turned down since the last read, in dB, and the peak of the sound it goes by.
     cut: f32 = 0.0
     peak: f32 = 0.0
@@ -31,7 +37,7 @@ pub fn Engine.set_watch(mut e: Engine, id: u64) {
     let .Some(before) = move meter.Meter.new(rate) else { return }
     let .Some(after) = move meter.Meter.new(rate) else { return }
     let .Some(pair) = move fx.PhaseEar.new(rate) else { return }
-    e.watch.push(Watch { id, before: move before, after: move after, pair: move pair })
+    e.watch.push(Watch { id, before: move before, after: move after, pair: move pair, rate: e.rate })
     e.watch_patch(true)
 }
 
@@ -58,6 +64,17 @@ priv fn leave_watch(mut w: Watch, left: [f32], right: [f32], cut: f32) {
     w.cut = std.num.max(w.cut, cut)
 }
 
+/// Hears the bands of Distortion over `n` frames, in which each had this sum of squares.
+@budget(max_heap_allocs: 0)
+priv fn watch_bands(mut w: Watch, sums: [f64; 3], n: u64) {
+    let frames = std.num.max(n, 1).to_f64()
+    let part = std.num.min(1.0, frames / (BANDS_HEARD_S * w.rate))
+    for i in 0..3u64 {
+        let x = w.bands[i] + part * (sums[i] / frames - w.bands[i])
+        w.bands[i] = if x > 1.0e-20 && x.is_finite() { x } else { 0.0 }
+    }
+}
+
 @budget(max_heap_allocs: 0)
 priv fn watched_peak(left: [f32], right: [f32]) -> f32 {
     let most: f32 = 0.0
@@ -75,6 +92,7 @@ priv fn settle_watch(mut w: Watch, n: u64) {
     let count = std.num.min(missing, STEP)
     let _ = w.before.feed(silence[0..count], silence[0..count])
     let _ = w.after.feed(silence[0..count], silence[0..count])
+    watch_bands(mut w, [0.0; 3], count)
 }
 
 @budget(max_heap_allocs: 0)
@@ -83,6 +101,7 @@ priv fn rest_watch(mut w: Watch) {
     w.before.reset()
     w.after.reset()
     w.pair.reset()
+    w.bands = [0.0; 3]
     w.cut = 0.0
     w.peak = 0.0
     w.peak_in = 0.0
@@ -101,6 +120,7 @@ priv fn peak_db(peak: f32) -> f32 {
 
 /// Writes what the watched effect does and begins its peaks anew, if `out` holds it. Returns the values needed, 0 without one.
 /// For Phase fit, what `fx.PhaseEar` heard since the last read comes behind them.
+/// For Distortion, the level of each of its three bands in dB comes there.
 /// For a sampler or a granular instrument it writes where each voice or grain is in the recording, from 0 to 1.
 pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
     if e.watch.is_empty() { return 0 }
@@ -113,9 +133,11 @@ pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
     }
     let id = e.watch[0].id
     let fits = e.units.find_index({ u => u.id == id && u.kind == catalog.PHASEFIT }).is_some()
-    let need = if fits { WATCHED + fx.PHASE_HEARD } else { WATCHED }
+    let distorts = e.units.find_index({ u => u.id == id && u.kind == catalog.DISTORTION }).is_some()
+    let need = WATCHED + if fits { fx.PHASE_HEARD } else if distorts { 3 } else { 0 }
     if out.len() < need { return need }
     if fits { e.watch[0].pair.read(mut out[WATCHED..]) }
+    if distorts { for i in 0..3u64 { out[WATCHED + i] = peak_db(std.f64.sqrt(e.watch[0].bands[i]).to_f32()) } }
     let before = e.watch[0].before.read()
     let after = e.watch[0].after.read()
     let cut = std.mem.replace(mut e.watch[0].cut, 0.0)

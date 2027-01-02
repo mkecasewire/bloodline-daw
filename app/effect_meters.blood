@@ -39,6 +39,10 @@ pub struct EffectMeters {
     /// Its settings, and the reports since they changed.
     pub settings: Vec<f64> = []
     pub steady: u64 = 0
+    /// How loud each range of Distortion is, in dB; empty for others and until the engine has reported.
+    pub ranges: Vec<f32> = []
+    /// What the pointer or the arrow keys read in its picture.
+    pub chart: poraui.ChartState = poraui.ChartState.new()
 }
 
 priv fn watch_instrument(kind: u32) -> bool { kind == catalog.PATCHWORK || has_sample_view(kind) }
@@ -71,6 +75,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
             m.effect_meters.values = []
             m.effect_meters.recent = []
             m.effect_meters.steady = 0
+            m.effect_meters.ranges = []
             m.stale = true
         }
         return true
@@ -85,8 +90,9 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     }
     if values.len() < WATCHED { return false }
     let x = found.to_owned()
-    // What Phase fit heard comes behind the others.
-    if values.len() != WATCHED && !(x.kind == catalog.PHASEFIT && values.len() == WATCHED + fx.PHASE_HEARD) { return false }
+    // What Phase fit heard comes behind the others, and so do the levels of the ranges of Distortion.
+    if values.len() != WATCHED && !(x.kind == catalog.PHASEFIT && values.len() == WATCHED + fx.PHASE_HEARD)
+        && !(x.kind == catalog.DISTORTION && values.len() == WATCHED + 3) { return false }
     for y in values[..WATCHED] { if !(y.abs() <= 1000.0) { return false } }
     for y in values[WATCHED..] { if !y.is_finite() { return false } }
     let settings = x.params.clone()
@@ -99,6 +105,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     if !quiet { recent.push(values[CUT]) }
     m.effect_meters.recent = move recent
     m.effect_meters.values = values[..WATCHED].to_vec()
+    m.effect_meters.ranges = if x.kind == catalog.DISTORTION { values[WATCHED..].to_vec() } else { [] }
     m.hear_noise(device, values)
     m.measured_ears(device)
     m.hear_phase(x, values[WATCHED..])

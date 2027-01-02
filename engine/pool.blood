@@ -316,7 +316,10 @@ priv fn run_chain(
             units[slot].begun = true
             leave_unit(mut units[slot], dry, mut left[at..to], mut right[at..to])
             units[slot].cut = std.num.max(units[slot].cut, units[slot].device.reduction())
-            if watched { leave_watch(mut watch[0], left[at..to], right[at..to], units[slot].device.reduction()) }
+            if watched {
+                leave_watch(mut watch[0], left[at..to], right[at..to], units[slot].device.reduction())
+                if units[slot].device.distortion_bands() is .Some(sums) { watch_bands(mut watch[0], sums, to - at) }
+            }
         }
         if !forks.is_empty() { end_fork(mut forks, c.limit, slots, mut units, mut watch, mut left[at..to], mut right[at..to]) }
         last = std.num.max(last, sound_end(left[at..to], right[at..to], QUIET))

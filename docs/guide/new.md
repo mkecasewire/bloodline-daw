@@ -11,6 +11,8 @@ takes the marks away.
 
 ## January 2027
 
+- **See what every band of Distortion adds.** A picture shows the bands beside each other, each with its curve and its level.
+  What was added to your sound stands out in colour. Drag a border to move it, or click a band to see only its settings.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

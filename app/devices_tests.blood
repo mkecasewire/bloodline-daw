@@ -119,6 +119,8 @@ test "every setting of every effect reaches both ends" {
             if kind == catalog.STEP_FX && i >= catalog.STEP_LEVELS { continue }
             if kind == catalog.TAPS && i >= catalog.TAPS_TIMES { continue }
             if kind == catalog.EQUALISER && i.to_u64() % catalog.BAND_PARAMS == 1 { continue }
+            // The settings of a range are behind its tab.
+            if kind == catalog.DISTORTION { r.m.dock = .Some(Dock { track, device: id, band: if catalog.DIST_BAND.find_index({ b => b.any({ y => y == i }) }) is .Some(k) { k + 1 } else { 0 } }); r.redraw() }
             // A cut has no gain, and a steep one no width.
             if kind == catalog.LARGE_EQ && r.m.song.device(id) is .Some(d) && large_idle(d.params, i.to_u64()) { continue }
             if kind == catalog.EQUALISER || kind == catalog.LARGE_EQ && i.to_u64() < catalog.LARGE_SLOPE { r.m.dock = .Some(Dock { track, device: id, band: i.to_u64() / catalog.BAND_PARAMS }); r.redraw() }

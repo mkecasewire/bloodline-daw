@@ -498,6 +498,10 @@ pub enum Msg {
     Layers { msg: LayersMsg }
     /// How far the pitch wheel bends a track; see `on_bend_range`.
     BendRange { msg: BendRangeMsg }
+    /// Reads a bar in the picture of the open effect.
+    EffectBars { event: poraui.ChartEvent }
+    /// Opens the settings of a range of Distortion, or those that all share.
+    EffectTab { to: poraui.Navigation }
     /// For tracks edited as one; see `on_together`.
     Together { msg: TogetherMsg }
     /// For the tuning of the song; see `on_tuning`.
