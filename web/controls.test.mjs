@@ -605,3 +605,29 @@ test('saved pads wait for permission and hot-plug, restore playing and recording
   clock.advance(20)
   assert.equal(second.sent.at(-1)[2], 0)
 })
+
+test('controller activity follows the latest value on the right port and undo restores the binding', async () => {
+  const midi = fakeMidi()
+  midi.addInput('first', 'Same name')
+  const knob = midi.addInput('second', 'Same name')
+  const app = fakeApp()
+  const clock = fakeClock()
+  const events = []
+  const controls = createControls({
+    navigator: midi.navigator, readSnapshot: app.snapshot, gesture: app.gesture, clock,
+    activity: (row, text) => events.push([row, text]),
+  })
+  await controls.learn('track.id.1.gain')
+  knob.send([0xb0, 3, 62])
+  knob.send([0xb0, 3, 64])
+  clock.advance(45)
+  assert.deepEqual(events, [[1, 'Knob 3: 64']])
+  clock.advance(500)
+  assert.deepEqual(events.at(-1), [1, ''])
+  const before = controls.assignments()
+  await controls.remove(0)
+  assert.equal(controls.assignments().length, 0)
+  await controls.undoRemove()
+  assert.deepEqual(controls.assignments(), before)
+  controls.close()
+})

@@ -1,0 +1,29 @@
+namespace app;
+
+test "MIDI activity follows the physical row, keeps the last message and resets on unplug" {
+    let m = Model.new(1024.0, 720.0)
+    assert m.set_controllers(1, "IKeys\nIKeys\nX\nAVolume (CC 3, ch 1)\nAPan (CC 5, ch 1)")
+    assert m.controllers.duplicate == [true, false]
+    assert m.set_controllers(101, "Knob 3: 64")
+    assert m.controllers.active == [false, true] && m.controllers.last[1] == "Knob 3: 64"
+    assert m.set_controllers(101, "") && !m.controllers.active[1] && m.controllers.last[1] == "Knob 3: 64"
+    assert m.set_controllers(0, "U") && m.controllers.restore && m.controllers.last.is_empty()
+    assert !m.set_controllers(101, "Knob 3: 0")
+}
+
+test "MIDI refusal shows permission help and retry for both browsers" {
+    let r = Rig.new()
+    r.m.menu = .Preferences { page: .Controllers }
+    assert r.m.set_controllers(2, "EPermission denied")
+    r.redraw()
+    let text = painted_text(r)
+    assert text.contains("Firefox") && text.contains("Chromium") && !r.controls("Try again").is_empty()
+}
+
+test "the page with eight assigned knobs of one box fits in a window of a small laptop" {
+    let m = Model.new(1024.0, 650.0)
+    let text: str = "IKeys\nOKeys"
+    for i in 1..9u64 { text.push("\nAVolume (CC $i, ch 1)") }
+    assert m.set_controllers(1, text)
+    assert controllers_page_h(m) <= 650.0
+}

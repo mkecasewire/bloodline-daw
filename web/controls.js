@@ -274,10 +274,44 @@ export function createControls({
   readSnapshot,
   gesture,
   report = () => {},
+  activity,
   navigator = globalThis.navigator,
   clock = realtime,
 } = {}) {
   let saved = parseSaved(settings?.get?.(SETTINGS_KEY))
+  let removal = null
+  const pending = new Map()
+  // Coalesce bursts per physical input. Resolve the row when reporting, since ports can move.
+  function observe(port, data) {
+    if (!activity || data.length < 2 || data[0] < 128 || data[0] >= 240) return
+    const type = data[0] >> 4
+    const label = type === 11 ? `Knob ${data[1]}: ${data[2]}`
+      : type === 8 || (type === 9 && !data[2]) ? `Released note ${data[1]}`
+        : type === 9 ? `Note ${data[1]}: ${data[2]}`
+          : type === 14 ? `Pitch bend ${(data[2] << 7) + data[1] - 8192}`
+            : type === 12 ? `Program ${data[1]}` : `Pressure ${data.at(-1)}`
+    const item = pending.get(port) ?? {}
+    item.label = label
+    const send = (text) => {
+      if (!connected || access?.inputs.get(port.id) !== port) return
+      const row = inputs.findIndex((input) => input.id === port.id)
+      if (row >= 0) activity(row, text)
+    }
+    if (item.flush == null) item.flush = clock.setTimeout(() => {
+      item.flush = null
+      send(item.label)
+    }, 40)
+    if (item.end != null) clock.clearTimeout(item.end)
+    item.end = clock.setTimeout(() => { send(''); pending.delete(port) }, 450)
+    pending.set(port, item)
+  }
+  function stopActivity() {
+    for (const item of pending.values()) {
+      if (item.flush != null) clock.clearTimeout(item.flush)
+      clock.clearTimeout(item.end)
+    }
+    pending.clear()
+  }
   let connected = null
   let access = null
   let inputs = []
@@ -479,8 +513,11 @@ export function createControls({
     lines.push(`B${saved.surfaces.length}`)
     if (suggestion) lines.push('N' + pairIndices(suggestion).join(' '))
     lines.push(`F${saved.knobs.list.length} ${saved.knobs.here ? 1 : 0} ${saved.knobs.macros ? 1 : 0}`)
+    if (removal && removal.after === saved.assignments) lines.push('U')
     for (const list of listed()) {
       const [a] = list
+      const duplicate = list.some(item => saved.assignments.some(b => !list.includes(b) && sameControl(item, b)) || saved.knobs.list.some(b => sameControl(item, b)))
+      if (duplicate) lines.push('X')
       const name = waits(a) ? a.input.slice(BY_NAME.length) : access?.inputs.get(a.input)?.name ?? 'a box'
       const later = waits(a) ? ', once it is connected' : ''
       lines.push(list.length > 1 ? `A${list.length} pads of ${name} for cells${later}` : `A${formatTarget(snap, a.parameter)} (${formatBinding(a)}${later && ` of ${name}${later}`})`)
@@ -668,6 +705,7 @@ export function createControls({
         // A stick moves a value while it is pushed, like an endless knob.
         if (port.id === GAMEPAD && learningKey && event.data[0] >> 4 === 11) connected?.learn(learningKey, 'twos-complement')
         original(event)
+        observe(port, event.data)
         if (learningKey) persistLearnedIfDone()
       }
       wrapped._bloodlineWrapped = true
@@ -780,6 +818,7 @@ export function createControls({
       emitState()
     },
     disconnect() {
+      stopActivity()
       flushCoalescing()
       endTurn()
       learningKey = null
@@ -817,13 +856,20 @@ export function createControls({
       connected?.learn(null)
       settled()
     },
+    undoRemove() {
+      if (!removal || removal.after !== saved.assignments) return
+      saved = { ...saved, assignments: removal.before }
+      removal = null
+      save()
+      if (connected) return reconnect()
+      emitState()
+    },
     remove(index) {
       const gone = listed()[index]
       if (!gone) return
-      saved = {
-        ...saved,
-        assignments: saved.assignments.filter((a) => !gone.includes(a)),
-      }
+      const after = saved.assignments.filter((a) => !gone.includes(a))
+      removal = { before: saved.assignments, after }
+      saved = { ...saved, assignments: after }
       save()
       if (connected) return reconnect()
       emitState()
@@ -870,6 +916,7 @@ export function createControls({
     },
     refresh: emitState,
     close() {
+      stopActivity()
       flushCoalescing()
       endTurn()
       if (connected) {

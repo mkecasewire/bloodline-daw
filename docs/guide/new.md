@@ -308,6 +308,8 @@ takes the marks away.
   drag across the curve for cutoff, or drag up and down at the bottom for resonance.
 - **See the noise that Noise remover learned.** Its picture shows what comes in, the noise, and what goes out, over frequency.
   While it learns, the noise grows and the time left is named. If much of a voice is taken away, a sentence says which setting to turn back.
+- **Check a controller.** In **Preferences › Controllers**, move a knob or press a key. Its row lights up and keeps the
+  last message. **Used twice** flags a shared control. **Undo removal** brings the last removed assignment back.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on
