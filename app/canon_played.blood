@@ -53,6 +53,13 @@ pub fn Model.advance_canon(mut m: Model) {
     if at >= until { m.live_play.canon_played = CanonPlayed {} }
 }
 
+/// When the picture goes on while the song stands still: at the next beat, as long as voices may follow. Nothing else draws a frame then.
+pub fn Model.canon_wake(m: Model) -> Option<ui.Wakeup> {
+    if m.clock.playing || m.live_play.canon_played.keys.is_empty() || canon_settings(m).is_empty() { return .None }
+    let beat = std.f64.floor(m.canon_beat()) + 1.0
+    .Some(.At { deadline_ns: std.f64.ceil(beat * 60000000000.0 / m.bpm().at(m.playhead())).to_u64() + 1000 })
+}
+
 // The settings of the canon that is open, as they sound now.
 priv fn canon_settings(m: Model) -> Vec<f64> {
     if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.NOTE_CANON { m.heard(x).params.clone() } else { [] }

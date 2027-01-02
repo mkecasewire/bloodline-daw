@@ -99,9 +99,16 @@ test "the voices of a canon stay in their lanes after a key played by hand went 
         assert line.keys.len() == 1 && std.f64.abs(line.keys[0].length - 1.0) < 0.001
         assert seen.len() == 1 && std.f64.abs(seen[0].start - line.keys[0].start - p[0]) < 0.001 && seen[0].pitch == 64
     }
-    r.m.stale = false
-    r.m.tick(r.m.clock.now + 2_000_000_000)
-    assert r.m.stale && canon_line_now(r.m).keys.is_empty()
+    // Nothing but this asks for a frame now, at each beat of half a second.
+    let count = 0u64
+    while r.m.canon_wake() is .Some(.At { deadline_ns }) {
+        assert deadline_ns > r.m.clock.now && deadline_ns < r.m.clock.now + 501_000_000
+        r.m.stale = false
+        r.m.tick(deadline_ns)
+        assert r.m.stale
+        count += 1
+    }
+    assert count > 0 && count < 3 && canon_line_now(r.m).keys.is_empty()
     r.m.stale = false
     r.m.tick(r.m.clock.now + 2_000_000_000)
     assert !r.m.stale
