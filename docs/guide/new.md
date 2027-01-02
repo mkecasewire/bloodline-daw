@@ -11,6 +11,9 @@ takes the marks away.
 
 ## January 2027
 
+- **Browse sounds by their character.** **Find a sound** shows a small picture of every built-in sound. Choose **Warm**, **Short**,
+  **Bass** or **Moving**, and click **Like this** beside a sound to list the ones nearest to it.
+  See [Find a sound](instruments.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

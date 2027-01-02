@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { CTRL_OVERLAY } from './blood-ui/abi.js'
+import { A11Y_FLAG, CTRL_OVERLAY } from './blood-ui/abi.js'
+import { forKeys } from './blood-ui/host.js'
 import { settling } from './blood-ui/settle.js'
 
 const button = { id: 1n, flags: 0, name: 'Play', value: '', rect: [0, 0, 9, 9] }
@@ -124,4 +125,11 @@ test('values that go on changing follow four times a second, but at once when th
   assert.equal(at('m'), 'l')
   time += 230
   assert.equal(at('m'), 'm', 'the last one comes too')
+})
+
+test('a tab or a choice that has only a value is named after it, and a bare area stays out', () => {
+  const plain = { id: 1n, role: 0, flags: 0, name: '', value: 'not a name' }
+  const tab = { ...plain, id: 2n, flags: A11Y_FLAG.selectable, value: 'Audio' }
+  const clip = { ...tab, id: 3n, value: '\u0001clip' }
+  assert.deepEqual(forKeys([plain, tab, clip]).map((c) => c.name), ['Audio'])
 })

@@ -88,8 +88,9 @@ pub fn Rig.controls(r: Rig, name: str) -> Vec<(f64, f64, f64, f64)> {
     assert count <= nodes.len() && r.s.copy_names(mut names).to_u64() <= names.len()
     let out: Vec<(f64, f64, f64, f64)> = []
     for n in nodes[0..count] {
-        let at = n.label_at.to_u64()
-        if name.is_empty() || names[at..at + n.label_len.to_u64()] == std.bytes.of_str(name) {
+        // PoraUI gives tabs and the choices of a list only a value, as `forKeys` in web/blood-ui/host.js knows.
+        let (at, len) = if n.label_len == 0 { (n.value_at.to_u64(), n.value_len.to_u64()) } else { (n.label_at.to_u64(), n.label_len.to_u64()) }
+        if name.is_empty() || names[at..at + len] == std.bytes.of_str(name) {
             out.push((n.x.to_f64(), n.y.to_f64(), n.w.to_f64(), n.h.to_f64()))
         }
     }
