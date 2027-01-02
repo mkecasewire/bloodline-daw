@@ -53,6 +53,9 @@ pub struct OwnSound {
     /// What makes it several instruments on the same notes, one for each device.
     @std.Json(omit_empty)
     pub layers: Option<KeptLayers> = .None
+    /// The positions of those macros.
+    @std.Json(omit_empty)
+    pub positions: Vec<session.MacroPosition> = []
 }
 
 /// All sounds, by name. This is also what is stored and put into files.
@@ -440,13 +443,14 @@ fn Model.save_sound(mut m: Model, name: str, chain: bool, over: u32) {
             }
         }
     }
+    let positions = if m.dock is .Some(d) { positions_for(m.song.positions(d.track), macros) } else { [] }
     let previous = m.own_sound(over)
     m.own.book.sounds.retain { s => s.id != id }
     m.own.book.sounds.push(OwnSound { id, name: name.clone(), chain, devices,
         favourite: if previous is .Some(p) { p.favourite } else { false }
         folder: if previous is .Some(p) { p.folder.clone() } else { "" }
         tags: if previous is .Some(p) { p.tags.clone() } else { "" }
-        macros, follows })
+        macros, positions, follows })
     m.own.picked = id
     m.store_sounds()
     m.ask(STORE_SOUNDS, 0.0)
@@ -529,14 +533,28 @@ priv fn place_sampled(mut m: Model, track: u32, from: session.Device, pairs: [(u
 }
 
 // The session can omit assignments that do not fit. Roll the whole placement back in that case.
-priv fn Model.add_sound_macros(mut m: Model, track: u32, macros: Vec<session.Macro>) -> bool {
-    let count = m.song.macros(track).len() + macros.len()
+priv fn Model.add_sound_macros(mut m: Model, track: u32, macros: Vec<session.Macro>, positions: [session.MacroPosition]) -> bool {
+    let had = [k.slot for k in m.song.macros(track)]
+    let count = had.len() + macros.len()
     if count > session.MAX_MACROS.to_u64() || !m.song.add_macros(track, macros) { return false }
     if m.song.macros(track).len() != count { return false }
     for k in macros { for x in k.moves {
         if m.song.mover(session.Control { track, target: x.target, param: x.param }).is_none() { return false }
     } }
+    // The new ones have the free places, in this order.
+    let new = [k.slot for k in m.song.macros(track) if !had.contains(k.slot)]
+    let _ = m.song.add_positions(track, positions, [(macros[i].slot, new[i]) for i in 0..macros.len()])
     true
+}
+
+// What positions say about these macros.
+priv fn positions_for(all: [session.MacroPosition], macros: [session.Macro]) -> Vec<session.MacroPosition> {
+    let out: Vec<session.MacroPosition> = []
+    for x in all {
+        let values = [v for v in x.values if macros.any({ k => k.slot == v.slot })]
+        if !values.is_empty() { out.push(session.MacroPosition { values, ..x.clone() }) }
+    }
+    out
 }
 
 // The device that shows the sound afterwards; none if it does not fit.
@@ -557,7 +575,7 @@ priv fn place_devices(mut m: Model, s: OwnSound, goal: SoundGoal, pairs: [(u32, 
         }
         if !s.macros.is_empty() {
             let macros = [session.Macro { moves: [session.Moved { target: ids[(x.target - 1).to_u64()], ..x.clone() } for x in k.moves if x.target > 0 && x.target.to_u64() <= ids.len()], ..k.clone() } for k in s.macros]
-            if !m.add_sound_macros(goal.track, macros) { return .None }
+            if !m.add_sound_macros(goal.track, macros, s.positions) { return .None }
         }
         return .Some(shown)
     }
@@ -623,7 +641,7 @@ pub fn Model.place_sound(mut m: Model, s: OwnSound, goal: SoundGoal, pairs: [(u3
             }
         } }
         let macros = [session.Macro { moves: [session.Moved { target: device, ..x.clone() } for x in k.moves], ..k.clone() } for k in s.macros]
-        if !m.add_sound_macros(placed.track, macros) { m.not_placed(trying); m.notice = "These macros do not fit on this track."; return false }
+        if !m.add_sound_macros(placed.track, macros, s.positions) { m.not_placed(trying); m.notice = "These macros do not fit on this track."; return false }
     }
     if placed.source != 0 {
         let ids: Vec<u32> = if s.chain { [d.id for d in m.chain(placed.track)] } else { [device] }
@@ -1257,7 +1275,7 @@ priv fn read_book(json: [u8]) -> Option<SoundBook> {
         seen.insert(s.id, true)
         if s.devices.is_empty() || s.devices.len() > (if s.chain { session.MAX_EFFECTS } else if s.layers.is_some() { MOST_KEPT } else { 1 }) || !valid_layers(s) { return .None }
         if !session.branches_in_order(s.devices) { return .None }
-        if s.follows.len() > session.MAX_MOTIONS || s.macros.len() > session.MAX_MACROS.to_u64() { return .None }
+        if s.follows.len() > session.MAX_MOTIONS || s.macros.len() > session.MAX_MACROS.to_u64() || !session.positions_whole(s.positions) { return .None }
         if s.follows.view_of().any({ f => f.position >= s.devices.len() || f.motion.shape != catalog.FOLLOW || f.motion.track != 0 }) { return .None }
         for d in mut s.devices {
             d = session.fill_instrument(d.clone())
@@ -1286,7 +1304,7 @@ priv fn read_book(json: [u8]) -> Option<SoundBook> {
 
 // Recording ids are local to a file. Across files only the host can verify equal audio.
 priv fn same_sound(a: SoundBook, x: OwnSound, b: SoundBook, y: OwnSound, matches: Map<u32, u32>) -> bool {
-    if x.name != y.name || x.follows != y.follows || x.macros != y.macros || x.layers != y.layers || x.chain != y.chain || x.devices.len() != y.devices.len() { return false }
+    if x.name != y.name || x.follows != y.follows || x.macros != y.macros || x.layers != y.layers || x.positions != y.positions || x.chain != y.chain || x.devices.len() != y.devices.len() { return false }
     for i in 0..x.devices.len() {
         let (d, e) = (x.devices[i].clone(), y.devices[i].clone())
         if d.on != e.on || d.branch != e.branch || !same_state(d, e) || plugin_state(d) != plugin_state(e) { return false }

@@ -129,6 +129,7 @@ pub fn commands_on(m: Model, id: u32) -> Vec<Command> {
     // Last, so that what people know stays where it is in the search.
     all.append_move(style_commands(m))
     all.append_move(quick_commands(id))
+    all.append_move(position_commands(m))
     all
 }
 
@@ -263,6 +264,9 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Mixer or arrangement", keys: "M", msg: .ToggleMixer },
         Command { name: "Mixes of the song", msg: .Mixes { msg: .Toggle } },
         Command { name: "Keep this mix", msg: .Mixes { msg: .Keep } },
+        Command { name: "Macros: Positions…", msg: .Macro { msg: .Position { msg: .Toggle } }, words: "scene snapshot" },
+        Command { name: "Macros: Keep this position…", msg: .Macro { msg: .Position { msg: .Keep } }, words: "scene snapshot" },
+        Command { name: "Macros: New position by chance", msg: .Macro { msg: .Position { msg: .Chance } }, words: "random dice" },
         Command { name: "Narrow or wide strips in the mixer", msg: .Strips { msg: .Narrow } },
         Command { name: "Narrow or wide strip of the selected track", msg: .Strips { msg: .NarrowChosen } },
         Command { name: "Reset the peaks of the mixer", msg: .Strips { msg: .ResetPeaks } },

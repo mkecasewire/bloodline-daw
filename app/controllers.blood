@@ -49,6 +49,8 @@ pub enum ControllerMsg {
     /// The panel of what a pad can do, and the choice there.
     Pads
     LearnPad { pad: BoxPad }
+    /// Waits for a pad or a key that goes to a position of macros.
+    LearnPosition { track: u32, number: u32 }
     Remove { index: u32 }
     PickIn
     PickOut
@@ -106,6 +108,13 @@ pub fn Model.on_controllers(mut m: Model, msg: ControllerMsg) {
         .LearnPad { pad } => if m.pad_key(pad) is .Some((key, label)) {
             m.controllers.learn_key = key
             m.controllers.learning = if pad is .Fill | .Teach { FIRST_CORNER } else { label }
+            m.controllers.state = .Learning
+            m.ask(CONTROLLER_LEARN, 0.0)
+            m.notice = pad_notice(m)
+        }
+        .LearnPosition { track, number } => if m.position_pad(track, number) is .Some((key, label)) {
+            m.controllers.learn_key = key
+            m.controllers.learning = label
             m.controllers.state = .Learning
             m.ask(CONTROLLER_LEARN, 0.0)
             m.notice = pad_notice(m)
@@ -408,6 +417,7 @@ pub fn Model.control_snapshot(m: Model) -> str {
         let value = m.led(macro_control(id, x.slot)) ?? x.value
         out.push("\nK\t${id}\t${x.slot}\t${value}\t${clean_name(x.name)}")
     } }
+    out.push(m.position_lines())
     out
 }
 
@@ -496,7 +506,7 @@ pub fn Model.control_gesture(mut m: Model, op: u32, kind: u32, track_id: u32, va
     if m.trying_blend() && (op == 0 || op == 5 || (op == 3 && kind < 2)) { m.close_blend() }
     if m.end_fill_by_hand(op == 3 && kind == 4) { return true }
     // A change from a controller takes back what is only being tried, or it would be lost or kept with it. Pads and the transport may play it.
-    if op < 3 || op == 5 || (op == 3 && kind != 4 && kind != 5 && kind < 8) { m.end_similar_by_hand(); m.end_tries() }
+    if op < 3 || op == 5 || (op == 4 && kind == POSITION_PAD) || (op == 3 && kind != 4 && kind != 5 && kind < 8) { m.end_similar_by_hand(); m.end_tries() }
     if kind >= SEND_KIND && op < 3 { return m.send_gesture(op, kind, track_id, value) }
     if kind == FADE_KIND && op < 3 { return m.fade_gesture(op, value) }
     if kind == LINK_KIND && op < 3 { return m.link_gesture(op, track_id, value) }

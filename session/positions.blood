@@ -1,0 +1,208 @@
+/// Positions of the macros of a track, a group, a return or the main track: where all of them stand, under a name.
+///
+/// A position is only a list of values. Using one turns the macros, and putting one into the song writes points into their lanes.
+namespace session
+
+/// Most positions that a track keeps, and the highest number of one.
+pub const MAX_POSITIONS: u32 = 16
+
+/// Where a macro stands, by its place among the macros.
+@derive(Copy, Eq, std.Json)
+pub struct PositionValue { pub slot: u32, pub value: f64 }
+
+/// One position. The values of a macro that is gone stay until another macro takes its place.
+@derive(Eq, std.Json)
+pub struct MacroPosition {
+    /// From 1, the lowest that was free. Pads and keys go by it.
+    pub number: u32
+    pub name: str
+    pub values: Vec<PositionValue>
+}
+
+/// The positions of a track, or of the main track for 0, by their numbers.
+pub fn Session.positions(s: Session, track: u32) -> Vec<MacroPosition> { positions_of(s.p, track) }
+
+priv fn positions_of(p: Project, track: u32) -> Vec<MacroPosition> {
+    if track == 0 { return p.main_positions.clone() }
+    if track_index(p, track) is .Some(i) { p.tracks[i].positions.clone() } else { [] }
+}
+
+priv fn edit_positions(mut p: Project, track: u32, f: (mut Vec<MacroPosition>) -> ()) {
+    if track == 0 { f(mut p.main_positions) } else if track_index(p, track) is .Some(i) { f(mut p.tracks[i].positions) }
+}
+
+priv fn find_position(p: Project, track: u32, number: u32) -> Option<MacroPosition> {
+    for x in positions_of(p, track) { if x.number == number { return .Some(x.clone()) } }
+    .None
+}
+
+priv fn free_position(all: [MacroPosition]) -> u32 {
+    let n = 1u32
+    while all.any({ x => x.number == n }) { n += 1 }
+    n
+}
+
+/// Keeps where the macros stand under a name. `heard` says where those are that something else moves now. Returns its number.
+/// `.None` for a blank name, without macros, and with `MAX_POSITIONS`.
+pub fn Session.keep_position(mut s: Session, track: u32, name: str, heard: [PositionValue]) -> Option<u32> {
+    let own = clean_name(name) ?? return .None
+    let values: Vec<PositionValue> = []
+    for m in macros_of(s.p, track) {
+        let value = if heard.find_index({ x => x.slot == m.slot && x.value.is_finite() }) is .Some(i) { std.f64.clamp(heard[i].value, 0.0, 1.0) } else { m.value }
+        values.push(PositionValue { slot: m.slot, value })
+    }
+    let number = free_position(positions_of(s.p, track))
+    if values.is_empty() || number > MAX_POSITIONS { return .None }
+    let before = s.p.clone()
+    edit_positions(mut s.p, track) { mut all => place_position(mut all, MacroPosition { number, name: own.clone(), values: values.clone() }) }
+    if finish(mut s, move before) { .Some(number) } else { .None }
+}
+
+priv fn place_position(mut all: Vec<MacroPosition>, x: MacroPosition) {
+    all.push(x.clone())
+    all.sort_by { a, b => a.number.cmp(b.number) }
+}
+
+/// Renames a position. False for a blank name or an unknown one.
+pub fn Session.rename_position(mut s: Session, track: u32, number: u32, name: str) -> bool {
+    let own = clean_name(name) ?? return false
+    if find_position(s.p, track, number).is_none() { return false }
+    let before = s.p.clone()
+    edit_positions(mut s.p, track) { mut all => for x in mut all { if x.number == number { x.name = own.clone() } } }
+    finish(mut s, move before)
+}
+
+/// Forgets a position. What it put into the song stays. False for an unknown one.
+pub fn Session.delete_position(mut s: Session, track: u32, number: u32) -> bool {
+    if find_position(s.p, track, number).is_none() { return false }
+    let before = s.p.clone()
+    edit_positions(mut s.p, track) { mut all => all.retain { x => x.number != number } }
+    finish(mut s, move before)
+}
+
+/// Turns macros of a track to places, as one undo step. One that follows a lane of its own keeps following it. False if there is
+/// nothing to turn, and if it would change a device on a frozen track.
+pub fn Session.turn_macros(mut s: Session, track: u32, values: [PositionValue]) -> bool {
+    let free = [v for v in values if v.value.is_finite() && s.lane(Control { track, target: 0, param: MACRO + v.slot }).is_none() && find_macro(s.p, Control { track, target: 0, param: MACRO + v.slot }).is_some()]
+    if free.is_empty() { return false }
+    let before = s.p.clone()
+    edit_macros(mut s.p, track) { mut macros => for m in mut macros { for v in free { if v.slot == m.slot { m.value = std.f64.clamp(v.value, 0.0, 1.0) } } } }
+    finish(mut s, move before)
+}
+
+/// Places for the macros of a track that are not locked. They depend on `seed` alone.
+pub fn Session.chance_position(s: Session, track: u32, seed: u32) -> Vec<PositionValue> {
+    [PositionValue { slot: m.slot, value: std.f64.clamp((catalog.chance(seed, m.slot.to_u64()) + 1.0) / 2.0, 0.0, 1.0) } for m in macros_of(s.p, track) if !m.is_locked()]
+}
+
+/// Whether `chance_position` leaves this macro out.
+pub fn Macro.is_locked(m: Macro) -> bool { m.locked == .Some(true) }
+
+/// Locks a macro for `chance_position`, or not. False for an unknown one.
+pub fn Session.lock_macro(mut s: Session, id: Control, on: bool) -> bool { edit_macro(mut s, id, { mut m => m.locked = if on { .Some(true) } else { .None } }) }
+
+/// Writes places into the lanes of macros, as one undo step: from `beat` on they go there within `glide` beats. What was level
+/// behind that is level at the new value until the next point, and later points stay. False without such macros, for numbers out
+/// of range, and without room for the points.
+pub fn Session.lay_macros(mut s: Session, track: u32, values: [PositionValue], beat: f64, glide: f64) -> bool {
+    if !within(beat, 0.0, MAX_BEATS) || !within(glide, 0.0, MAX_BEATS) || !values.all({ v => v.value.is_finite() }) { return false }
+    let before = s.p.clone()
+    let any = false
+    for v in values {
+        let id = Control { track, target: 0, param: MACRO + v.slot }
+        let m = find_macro(s.p, id) ?? continue
+        let old: Vec<Point> = if s.lane(id) is .Some(l) { l.points.clone() } else { [] }
+        let xs = tidy_points(ControlRange { min: 0.0, max: 1.0, whole: false }, glided(old, m.value, beat, std.f64.min(MAX_BEATS, beat + glide), v.value))
+        if track == 0 { put_lane(mut s.p.main_lanes, id, move xs) } else if track_index(s.p, track) is .Some(i) { put_lane(mut s.p.tracks[i].lanes, id, move xs) }
+        any = true
+    }
+    any && finish(mut s, move before)
+}
+
+// A lane that goes from where it is at a beat to a value at `end`. `now` is where it stands without points.
+priv fn glided(old: [Point], now: f64, beat: f64, end: f64, value: f64) -> Vec<Point> {
+    let out = head(old, beat)
+    if out.is_empty() { out.push(Point { beat, value: if old.is_empty() { now } else { leaving(old, beat) } }) }
+    out.push(Point { beat: end, value })
+    if old.is_empty() { return out }
+    let rest = old[first_after(old, end)..]
+    let was = leaving(old, end)
+    // A jump just where this ends is the next change.
+    if end > beat && arriving(old, end) != was {
+        out.push(Point { beat: end, value: was, bend: cut_bends(old, end).1 })
+        for x in rest { out.push(x) }
+        return out
+    }
+    // Only the next point: behind it may lie a position that has the value from before.
+    for i in 0..rest.len() { out.push(if i == 0 && rest[i].value == was { Point { value, ..rest[i] } } else { rest[i] }) }
+    out
+}
+
+/// Gives a track positions made elsewhere, as far as there is room. `slots` has pairs of the place of a macro there and here.
+/// Returns how many were left out.
+pub fn Session.add_positions(mut s: Session, track: u32, positions: [MacroPosition], slots: [(u32, u32)]) -> u64 {
+    let before = s.p.clone()
+    let known = [m.slot for m in macros_of(s.p, track)]
+    let left = 0u64
+    for x in positions {
+        let values: Vec<PositionValue> = []
+        for v in x.values {
+            let to = slots.find_index({ y => y.0 == v.slot }) ?? continue
+            let slot = slots[to].1
+            if has(known, slot) && !values.view_of().any({ y => y.slot == slot }) { values.push(PositionValue { slot, value: finite(v.value, 0.0, 1.0) }) }
+        }
+        if values.is_empty() { continue }
+        values.sort_by { a, b => a.slot.cmp(b.slot) }
+        let number = free_position(positions_of(s.p, track))
+        if number > MAX_POSITIONS { left += 1; continue }
+        let name = clean_name(x.name) ?? "Position $number"
+        edit_positions(mut s.p, track) { mut all => place_position(mut all, MacroPosition { number, name: name.clone(), values: values.clone() }) }
+    }
+    if finish(mut s, move before) { left } else { positions.len() }
+}
+
+// A new macro has nothing to do with the one that had its place before.
+priv fn forget_position_slot(mut p: Project, track: u32, slot: u32) {
+    edit_positions(mut p, track) { mut all =>
+        for x in mut all { x.values.retain { v => v.slot != slot } }
+        all.retain { x => !x.values.is_empty() }
+    }
+}
+
+/// Whether positions are as `keep_position` makes them. For what comes out of a file.
+pub fn positions_whole(all: [MacroPosition]) -> bool {
+    if all.len() > MAX_POSITIONS.to_u64() { return false }
+    for i in 0..all.len() {
+        let x: view MacroPosition = all[i]
+        if x.number == 0 || x.number > MAX_POSITIONS || (i > 0 && x.number <= all[i - 1].number) || !valid_name(x.name) { return false }
+        if x.values.is_empty() || x.values.len() > MAX_MACROS.to_u64() { return false }
+        for k in 0..x.values.len() {
+            let v = x.values[k]
+            if v.slot >= MAX_MACROS || (k > 0 && v.slot <= x.values[k - 1].slot) || !within(v.value, 0.0, 1.0) { return false }
+        }
+    }
+    true
+}
+
+priv fn check_positions(p: Project) fails { LoadError } {
+    check(positions_whole(p.main_positions) && p.tracks.view_of().all({ t => positions_whole(t.positions) }), "invalid position of macros")?
+}
+
+// The name of a step that turned macros to a position. Where a macro follows a lane, its value does not count.
+priv fn position_turn(a: Vec<Macro>, b: Vec<Macro>, lanes: [Lane], positions: [MacroPosition], of: str) -> Option<str> {
+    if a.len() != b.len() || a.view_of().all({ m => b.view_of().any({ n => n.slot == m.slot && n.value == m.value }) }) { return .None }
+    for x in positions {
+        let stands = b.view_of().all({ m => lanes.any({ l => l.target == 0 && l.param == MACRO + m.slot }) || match x.values.find_index({ v => v.slot == m.slot }) {
+            .Some(i) => x.values[i].value == m.value
+            .None => a.view_of().any({ n => n.slot == m.slot && n.value == m.value })
+        } })
+        if stands { return .Some("Use position “${x.name}” of $of") }
+    }
+    .None
+}
+
+priv fn position_change(a: [MacroPosition], b: [MacroPosition], of: str) -> str {
+    for x in b { if b.len() > a.len() && !a.any({ y => y.number == x.number }) { return "Keep position “${x.name}” of $of" } }
+    for x in a { if b.len() < a.len() && !b.any({ y => y.number == x.number }) { return "Delete position “${x.name}” of $of" } }
+    "Change the positions of $of"
+}

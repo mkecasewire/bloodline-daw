@@ -81,6 +81,7 @@ pub fn Model.setting_control(m: Model, id: u32, index: u32) -> session.Control {
 pub fn Model.led(m: Model, of: session.Control) -> Option<f64> {
     if m.held_value(of) is .Some(value) { return .Some(value) }
     if m.ridden(of) is .Some(value) { return .Some(value) }
+    if m.on_its_way(of) is .Some(value) { return .Some(value) }
     let .Some(l) = m.song.lane(of) else { return m.led_by_macro(of) }
     let value = l.value_at(m.playhead())
     let .Some(r) = m.song.control_range(of) else { return .Some(value) }

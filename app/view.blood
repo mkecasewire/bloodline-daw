@@ -62,6 +62,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
         if !m.reduced() { draw_eq_points_panel(mut v, m) }
         if !m.mixer && !m.launch.open { draw_loudness(mut v, m); draw_ideas(mut v, m); draw_drummer(mut v, m); draw_notepad(mut v, m) }
         draw_mixes(mut v, m)
+        draw_positions(mut v, m)
         if !m.mixer && !m.launch.open { draw_take_panel(mut v, m) }
         draw_mix_view(mut v, m)
         draw_lyrics(mut v, m)
@@ -366,6 +367,7 @@ priv fn edit_id(m: Model, what: Editing) -> ui.Id {
         .Part { id } => page.child("middle").child("timeline").child("ruler").child("part").index(id.to_u64())
         .ClipName { id } if m.song.cell_of(id).is_some() => if m.menu is .CellDetails { cell_settings_id().child("title") } else { page.child("middle").child("launcher").child("title") }
         .Mix { id } => ui.Id.root().child("root").child("mixes").child("box").child("content").child("list").child("mix-$id").child("footer").index(id.to_u64())
+        .MacroPlace { number, .. } => ui.Id.root().child("root").child("positions").child("box").child("content").child("list").index(number.to_u64())
         .Tidy { id } => m.tidy_field(id)
         .TakeName { take, .. } => ui.Id.root().child("root").child("take-panel").child("box").child("content").child("list").index(take.to_u64())
         .Box { .. } => page.child("middle").child("timeline").child("lanes-box").child("box-name")
@@ -383,7 +385,7 @@ priv fn edit_id(m: Model, what: Editing) -> ui.Id {
 /// The text field that stands in for a name or value while it is typed.
 pub fn edit_field(mut v: ui.View<Msg>, e: Edit, label: str, w: f64, h: f64) {
     let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
-    let spec = ui.FieldSpec { w: px(w), h: px(h), style, font: .Some(ui.Font.sized(12.0, if e.what is .Name | .Row { .. } | .Track { .. } | .Part { .. } | .ClipName { .. } | .Box { .. } | .Macro { .. } | .Pad { .. } | .Mix { .. } | .Tidy { .. } | .TakeName { .. } { 0 } else { ui.FACE_MONO })) }
+    let spec = ui.FieldSpec { w: px(w), h: px(h), style, font: .Some(ui.Font.sized(12.0, if e.what is .Name | .Row { .. } | .Track { .. } | .Part { .. } | .ClipName { .. } | .Box { .. } | .Macro { .. } | .Pad { .. } | .Mix { .. } | .MacroPlace { .. } | .Tidy { .. } | .TakeName { .. } { 0 } else { ui.FACE_MONO })) }
     v.text_field("edit", label, e.field, spec, |move change| Msg.Typed { change })
     v.on_key(.Enter, ui.Mods {}, Msg.EditEntered)
     v.on_key(.Escape, ui.Mods {}, Msg.Escape)

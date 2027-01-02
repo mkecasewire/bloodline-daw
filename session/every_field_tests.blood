@@ -9,6 +9,8 @@ priv fn field_motion(depth: f64) -> Motion { Motion { param: 0, shape: 0, beats:
 
 priv fn field_macro(value: f64) -> Macro { Macro { slot: 0, name: "M", value, moves: [] } }
 
+priv fn field_position(n: u32) -> MacroPosition { MacroPosition { number: n, name: "N", values: [PositionValue { slot: 0, value: 0.5 }] } }
+
 // A track with something in every field. Another `n` changes them all.
 priv fn full_track(n: u32) -> Track {
     let x = n.to_f64()
@@ -29,6 +31,7 @@ priv fn full_track(n: u32) -> Track {
         lanes: [field_lane(x)]
         motions: [field_motion(x)]
         macros: [field_macro(x)]
+        positions: [field_position(n)]
         delay: x / 100.0
         frozen: .Some(Frozen { sample: n, seconds: 1.0, bpm: Tempo.steady(90.0) })
         side: .Some(if n == 1 { .A } else { .B })
@@ -60,6 +63,7 @@ priv fn full_project(n: u32) -> Project {
         main_lanes: [field_lane(x)]
         main_motions: [field_motion(x)]
         main_macros: [field_macro(x)]
+        main_positions: [field_position(n)]
         rows: [Row { id: n, name: "R" }]
         cells: [Cell { row: n, track: 1, clip: .None }]
         markers: [Marker { id: n, beat: x, name: "V", colour: 0 }]
@@ -94,7 +98,7 @@ priv fn bare_project() -> Project {
 priv fn each_track_field(t: Track, other: Track) -> Vec<(str, Track)> {
     let Track {
         id, name, colour, gain, pan, mute, solo, solo_safe, kind, group, sends, instrument, effects, lanes, motions, macros, delay, frozen, side, layer
-        output, bend_range, joined, locked
+        output, bend_range, joined, locked, positions
     } = other.clone()
     [
         ("id", Track { id, ..t.clone() })
@@ -113,6 +117,7 @@ priv fn each_track_field(t: Track, other: Track) -> Vec<(str, Track)> {
         ("lanes", Track { lanes, ..t.clone() })
         ("motions", Track { motions, ..t.clone() })
         ("macros", Track { macros, ..t.clone() })
+        ("positions", Track { positions, ..t.clone() })
         ("delay", Track { delay, ..t.clone() })
         ("frozen", Track { frozen, ..t.clone() })
         ("side", Track { side, ..t.clone() })
@@ -128,7 +133,7 @@ priv fn each_track_field(t: Track, other: Track) -> Vec<(str, Track)> {
 priv fn each_project_field(p: Project, other: Project) -> Vec<(str, Project)> {
     let Project {
         name, bpm, beats_per_bar, loop_on, loop_start, loop_end, metronome, master_gain, tracks, clips, main_effects, main_lanes, main_motions
-        main_macros, rows, cells, markers, tuning, others, throws, video, key, crossfader, links, chords, lyrics, details, credits, to_dos, mixes
+        main_macros, main_positions, rows, cells, markers, tuning, others, throws, video, key, crossfader, links, chords, lyrics, details, credits, to_dos, mixes
         mix_devices, last_mix, sheet, take_books, imports, next_id
     } = other.clone()
     [
@@ -146,6 +151,7 @@ priv fn each_project_field(p: Project, other: Project) -> Vec<(str, Project)> {
         ("main_lanes", Project { main_lanes, ..p.clone() })
         ("main_motions", Project { main_motions, ..p.clone() })
         ("main_macros", Project { main_macros, ..p.clone() })
+        ("main_positions", Project { main_positions, ..p.clone() })
         ("rows", Project { rows, ..p.clone() })
         ("cells", Project { cells, ..p.clone() })
         ("markers", Project { markers, ..p.clone() })

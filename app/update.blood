@@ -227,6 +227,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             else if m.gamepad.on { m.use_gamepad(false) }
             else if m.notes_h() > 0.0 { m.notes = .None }
             else if m.eq_points_open() { m.close_eq_points() }
+            else if m.positions.open && m.macros_h() > 0.0 { m.positions.open = false }
             else if m.dock.is_some() { m.dock = .None }
             else if m.rec.open { m.rec.open = false }
             else if m.mixing.open { m.mixing.open = false }
@@ -403,7 +404,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     }
     m.reduce()
     // Not in `open_export`: the versions call that in the open dialog, and nobody would look at the video again.
-    if !exporting && m.menu is .Export { m.set_export_film(0.0, "") }
+    if !exporting && m.menu is .Export { m.end_ways(); m.set_export_film(0.0, "") }
     if exporting != (m.menu is .Export) && m.song.project().video.is_some() {
         m.ask(CHECK_FILM, if exporting { -1.0 } else { 0.0 })
     }
@@ -1193,6 +1194,7 @@ pub fn Model.start_edit(mut m: Model, what: Editing) {
         .Delay { id } => shift_text(m.delay_of(id))
         .Pad { id, pad, .. } => if m.song.device(id) is .Some(x) { m.pad_names(x)[pad.to_u64()].clone() } else { return }
         .Mix { id } => m.mix_name(id)
+        .MacroPlace { track, number } => m.position_name(track, number) ?? return
         .Tidy { id } => m.tidy_name(id) ?? return
         .TakeName { clip, take } => if m.song.clip(clip) is .Some(c) { m.song.take_name(c.sample, take) } else { return }
         .Setting { id, index } | .Turned { id, index, .. } => if m.setting(id, index) is .Some((p, value)) { if m.song.device(id) is .Some(x) && patch_text(m.prefs.notes, x, index, value) is .Some(text) { text } else { setting_text(m.prefs.notes, p, value) } } else { return }
@@ -1246,6 +1248,7 @@ pub fn Model.finish_edit(mut m: Model) {
         }
         .Tidy { id } => m.set_tidy_name(id, text)
         .TakeName { clip, take } => { let _ = m.song.name_take(clip, take, text) }
+        .MacroPlace { track, number } => if !m.song.rename_position(track, number, text) { m.notice = "Enter a name for this position." }
         .Mix { id } => if !m.song.rename_mix(id, text) { m.notice = "Enter a name for this mix." }
         .Delay { id } => if text.trim() != shift_text(m.delay_of(id)) { m.type_delay(id, text) }
         .Tempo => {

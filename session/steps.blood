@@ -101,6 +101,7 @@ priv fn compare_songs(lists: Vec<NoteList>, a: Project, b: Project) -> Step {
     if compare_clips(lists, a, b) is .Some(x) { return move x }
     if compare_cells(lists, a, b) is .Some(x) { return move x }
     for i in 0..b.tracks.len() { if a.tracks[i] != b.tracks[i] { return compare_track(a, a.tracks[i], b.tracks[i]) } }
+    if position_turn(a.main_macros, b.main_macros, b.main_lanes, b.main_positions, "Main") is .Some(x) { return step(x) }
     if macro_turn(a.main_macros, b.main_macros, "Main") is .Some(x) { return step(x) }
     if a.fader().place != b.fader().place { return step("Move the crossfader") }
     if a.crossfader != b.crossfader { return step("Change the curve of the crossfader") }
@@ -109,6 +110,7 @@ priv fn compare_songs(lists: Vec<NoteList>, a: Project, b: Project) -> Step {
     if a.main_lanes != b.main_lanes { return compare_lanes(a.main_lanes, b.main_lanes, "Main") }
     if a.main_motions != b.main_motions { return step("Change how the main volume moves") }
     if a.main_macros != b.main_macros { return step(macro_change(a.main_macros.len(), b.main_macros.len(), "Main")) }
+    if a.main_positions != b.main_positions { return step(position_change(a.main_positions, b.main_positions, "Main")) }
     compare_settings(a, b)
 }
 
@@ -404,6 +406,7 @@ priv fn compare_track(p: Project, a: Track, b: Track) -> Step {
         let into = [t.name.clone() for t in p.tracks if t.id == b.group]
         return step(if into.is_empty() { "Take $name out of its group" } else { "Move $name into “${into[0]}”" })
     }
+    if position_turn(a.macros, b.macros, b.lanes, b.positions, name) is .Some(x) { return step(x) }
     if macro_turn(a.macros, b.macros, name) is .Some(x) { return step(x) }
     if a.side != b.side { return step(if b.side is .Some(x) { "Put $name on side ${if x == .A { "A" } else { "B" }}" } else { "Take $name off the crossfader" }) }
     if a.name != b.name { return step("Rename “${a.name}” to $name") }
@@ -429,6 +432,7 @@ priv fn compare_track(p: Project, a: Track, b: Track) -> Step {
     if a.delay != b.delay { return step("Change the delay of $name") }
     if a.motions != b.motions { return step("Change how $name moves by itself") }
     if a.macros != b.macros { return step(macro_change(a.macros.len(), b.macros.len(), name)) }
+    if a.positions != b.positions { return step(position_change(a.positions, b.positions, name)) }
     step("Change $name")
 }
 

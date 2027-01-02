@@ -302,4 +302,24 @@ A setting that a macro moves is blue, and you change it with the macro. Right-cl
 automation lane or to assign it to a knob of your MIDI controller. A setting that has a lane of its own follows that
 instead, and the macro says so. For a plugin, open its list of settings for automation and click **Macro** beside one.
 
-A chain that you save in **Chains** keeps the macros that move its effects, and a copied track has macros of its own.
+A chain that you save in **Chains** keeps the macros that move its effects, with their positions, and a copied track has macros of its own.
+
+## Keep positions of the macros and switch between them
+
+1. Turn the macros until you like the sound. Click **Positions** below the word **Macros**, then **Keep this position**, and type a name.
+2. Turn them to something else and keep that too. A track keeps up to 16 positions.
+3. Click the name of a position to go back to it. That is one step for undo.
+
+- **Get there** says how long it takes: at once, or within 1, 2, 4 or 8 [beats](words.md#beat). The knobs move with it. If you turn
+  a macro meanwhile, it stays in your hand.
+- **New by chance** turns the macros to other places. Click the name of a macro below the list to lock it, so that it stays. Keep the
+  position if you like it, or undo it.
+- **In the song** writes a position into the [automation](automation.md) of the macros, from the playhead on and with the time beside
+  **Get there**. There you can see it, move it and change it like all automation. Each position holds until the next point.
+  With **Write** on, clicking a name while the song plays does the same.
+- A macro that has automation goes on following it when you click a position. The panel names those macros.
+- **Pad…** waits for a pad or a key of your [MIDI](words.md#midi) controller, which then goes to that position. For a key of
+  the computer, search **Go to position** in [Shortcuts](shortcuts.md). Those keys work on the track whose effects are open, or
+  else on the selected one.
+
+The positions are saved with the song. A new macro is in no position until you keep one again.

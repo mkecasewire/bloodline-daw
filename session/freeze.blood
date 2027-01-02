@@ -483,6 +483,7 @@ priv fn song_of(p: Project, track: u32, ids: Vec<u32>) -> Project {
         if !has(ids, t.id) { continue }
         t.lanes = track_lanes_until(t, macro_end(p))
         t.macros = []
+        t.positions = []
         t.effects = used_devices(t.effects)
         if t.instrument is .Some(d) && !d.on { t.instrument = .None }
         t.sends.retain { x => has(ids, x.to) }

@@ -43,7 +43,8 @@ pub struct TuneDrums {
     problem: str = ""
     revision: u64 = 0
     /// The track alone, where the host has each drum played.
-    source: Option<session.Session> = .None
+    // In a box: Blood cannot build the app once `State` in `frame.blood` takes 128 KiB or more.
+    source: Option<std.Box<session.Session>> = .None
     rows: Vec<RungDrum> = []
     /// Which drums were heard, or how many hits of the kick.
     heard: u64 = 0
@@ -150,7 +151,7 @@ priv fn Model.open_drum_tuning(mut m: Model, track: u32) {
     if t.frozen.is_some() { m.notice = "Unfreeze the track first, then tune its drums."; return }
     let .Some(source) = m.song.source_of(track, false) else { m.notice = "Switch the instrument on first, then tune its drums."; return }
     m.stop_ringing()
-    m.tune_drums = TuneDrums { track, device: x.id, running: true, revision: m.song.revision(), source: .Some(move source), rows }
+    m.tune_drums = TuneDrums { track, device: x.id, running: true, revision: m.song.revision(), source: .Some(std.Box.new(move source)), rows }
     m.menu = .TuneDrums
     m.ask(RING_DRUMS, 1.0)
 }
@@ -206,10 +207,11 @@ pub fn Model.ring_request(m: Model) -> str {
 pub fn Model.ring_input(mut m: Model, key: u32, mut out: [f64]) -> u64 {
     if !m.tune_drums.running || key > 127 { return 0 }
     let held = std.mem.replace(mut m.tune_drums.source, .None)
-    let .Some(source) = move held else { return 0 }
+    let .Some(boxed) = move held else { return 0 }
+    let source = std.Box.into_inner(move boxed)
     let hit = notes.Note { start: RING_LEAD_S, length: RING_SECONDS, pitch: key.to_i32(), velocity: 100.0 / 127.0 }
     let size = if source.play_notes([hit], RING_LEAD_S + RING_SECONDS) { source.render_input(.Track { id: m.tune_drums.track }, mut out) } else { 0 }
-    m.tune_drums.source = .Some(move source)
+    m.tune_drums.source = .Some(std.Box.new(move source))
     size
 }
 
