@@ -15,7 +15,7 @@ priv const RIDE_HIGH: f64 = 12.0
 priv const RIDE_GOAL_LOW: f64 = -36.0
 priv const RIDE_GOAL_HIGH: f64 = -10.0
 /// Room for the sentence under the chart.
-priv const RIDE_TEXT_H: f64 = 28.0
+priv const RIDE_TEXT_H: f64 = 34.0
 
 /// One report of the ride.
 @derive(Copy)
@@ -109,17 +109,17 @@ fn Model.see_ride(mut m: Model, x: session.Device, values: [f32]) {
     m.ride_seen.set(move seen)
 }
 
-/// Where a value of the chart's axis lies in the plot, from the top.
-pub fn ride_goal_y(c: Frame, goal: f64) -> f64 {
-    let part = (RIDE_HIGH - std.f64.clamp(goal, RIDE_LOW, RIDE_HIGH)) / (RIDE_HIGH - RIDE_LOW)
-    c.y + c.h * part
+// PoraUI 0.4.0 Cartesian.margins for a line without built-in axes, legend or values.
+// Keep the labels in the footer, so their measurements never change the scale of a drag.
+priv fn ride_plot(x: f64, y: f64, w: f64, h: f64) -> Frame {
+    Frame { x, y: y + 8.0, w: std.f64.max(96.0, w) - 6.0, h: std.f64.max(64.0, h - RIDE_TEXT_H) - 14.0 }
 }
 
-/// The goal that a height in the plot stands for, kept in the range of the setting.
-pub fn ride_goal_at(c: Frame, y: f64) -> f64 {
-    let part = std.f64.clamp((y - c.y) / std.f64.max(1.0, c.h), 0.0, 1.0)
-    std.f64.clamp(RIDE_HIGH - part * (RIDE_HIGH - RIDE_LOW), RIDE_GOAL_LOW, RIDE_GOAL_HIGH)
+priv fn ride_delta(old: f64, pixels: f64, height: f64, fine: bool) -> f64 {
+    let each = (RIDE_HIGH - RIDE_LOW) / height
+    old - pixels * each * (if fine { 0.1 } else { 1.0 })
 }
+
 
 /// Draws the ride in a box of this size.
 pub fn draw_steady_level_ride_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
@@ -127,29 +127,35 @@ pub fn draw_steady_level_ride_show(mut v: ui.View<Msg>, m: Model, x: session.Dev
     let seen = m.ride_seen.view()
     let goal = heard.params[catalog.LVL_GOAL]
     let limit = if x.on { ride_limit_text(seen.steps, heard.params[catalog.LVL_RAISE], heard.params[catalog.LVL_LOWER]) } else { "" }
-    let chart_h = std.f64.max(40.0, h - RIDE_TEXT_H)
+    let plot = ride_plot(0.0, 0.0, w, h)
+    let chart_h = plot.h + 14.0
     v.stack("steady ride", ui.Box { w: px(w), h: px(h) }) { mut v =>
         // Pauses, where it holds still, as bands behind the chart.
         if !seen.steps.is_empty() {
             let n = seen.steps.len().to_f64()
             for i in 0..seen.steps.len() {
                 if !seen.steps[i].pause { continue }
-                let x0 = 8.0 + (w - 16.0) * i.to_f64() / n
-                let x1 = 8.0 + (w - 16.0) * (i + 1).to_f64() / n
-                block(mut v, x0, 4.0, std.f64.max(1.0, x1 - x0), chart_h - 8.0, rgb(TROUGH))
+                let pitch = plot.w / std.f64.max(1.0, n - 1.0)
+                let x0 = std.f64.max(0.0, (i.to_f64() - 0.5) * pitch)
+                let x1 = if n == 1.0 { plot.w } else { std.f64.min(plot.w, (i.to_f64() + 0.5) * pitch) }
+                let left = if v.rtl() { w - x1 } else { x0 }
+                block(mut v, left, plot.y, x1 - x0, plot.h, rgb(TROUGH))
             }
         }
+        for (i, label, colour) in [(0.0f64, "Fader", LINK), (1.0, "Before", DIM_TEXT), (2.0, "After", TEXT)] {
+            write(mut v, label, i * w / 3.0, h - 32.0, w / 3.0, 13.0, colour, ui.Font.aligned(10.0, ui.FACE_SEMIBOLD, .Center))
+        }
+        let said = if !limit.is_empty() { limit } else if seen.steps.is_empty() { "Play to see the fader." } else { "Drag the goal. Shaded: a pause." }
+        write(mut v, said, 8.0, h - 18.0, w - 16.0, 14.0, if limit.is_empty() { DIM_TEXT } else { RED }, ui.Font.sized(10.0, if limit.is_empty() { 0 } else { ui.FACE_SEMIBOLD }))
         let spec = poraui.Chart {
             width: w.to_f32(), height: chart_h.to_f32(), stretch: true, curve: .Linear, from_zero: false
-            legend: w >= 220.0, tooltip: true, axes: h >= 90.0, points: false, grid: true
-            animate: !m.prefs.calm && x.on && !seen.steps.is_empty()
+            legend: false, tooltip: true, axes: false, points: false, grid: true
+            animate: false
             ground: .Some(pora(FIELD)), disabled: !x.on
         }
         // The goal comes from the settings as they sound now, so a drag moves the line at once.
         let data = ride_chart(seen.steps, goal)
         poraui.line_chart(mut v, "ride", "Steady level, the last ten seconds", data, seen.state, pora_theme(m), spec, { event => Msg.RideChart { event } })
-        let said = if !limit.is_empty() { limit } else if seen.steps.is_empty() { "Play to see the fader." } else { "Drag the goal. Shaded: a pause." }
-        write(mut v, said, 8.0, h - 18.0, w - 16.0, 14.0, if limit.is_empty() { DIM_TEXT } else { RED }, ui.Font.sized(10.0, if limit.is_empty() { 0 } else { ui.FACE_SEMIBOLD }))
         // On top of the chart: PoraUI's plot is a button, so a drag of the goal needs a hit target of its own.
         v.stack("goal drag", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             let clear = invisible(mut v)

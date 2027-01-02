@@ -115,8 +115,12 @@ pub fn Model.grab_handle(m: Model, x: f64, y: f64) -> Grab {
     if d.instrument || !(has_levels(found.kind) || found.kind == catalog.LEVELLER) { return .None }
     let device = m.heard(found.to_owned())
     let .Some(c) = m.picture_plot(device) else { return .None }
+    if device.kind == catalog.LEVELLER {
+        let plot = ride_plot(c.x - PLOT_X, c.y - PLOT_Y, c.w + PLOT_X + 8.0, c.h + PLOT_Y + 20.0)
+        if x < plot.x || x > plot.x + plot.w + 6.0 || y < plot.y - HANDLE_NEAR || y > plot.y + plot.h + HANDLE_NEAR { return .None }
+        return .PictureHandle { id: device.id, index: catalog.LVL_GOAL.to_u32() }
+    }
     if x < c.x - HANDLE_NEAR || x > c.x + c.w + HANDLE_NEAR || y < c.y - HANDLE_NEAR || y > c.y + c.h + HANDLE_NEAR { return .None }
-    if device.kind == catalog.LEVELLER { return .PictureHandle { id: device.id, index: catalog.LVL_GOAL.to_u32() } }
     if strength_of(device.kind) is .Some(index) {
         let (low, high) = level_range(device.kind)
         let (before, after) = strength_spot(device.kind, device.params)
@@ -134,7 +138,9 @@ pub fn Model.drag_picture(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) 
     let .Some(c) = m.picture_plot(x) else { return }
     let .Some((p, stored)) = m.setting(id, index) else { return }
     if x.kind == catalog.LEVELLER {
-        let want = ride_goal_at(c, t.y)
+        let old = m.held_from(m.setting_control(id, index)) ?? stored
+        let plot = ride_plot(c.x - PLOT_X, c.y - PLOT_Y, c.w + PLOT_X + 8.0, c.h + PLOT_Y + 20.0)
+        let want = ride_delta(old, t.y - d.y, plot.h, d.shift)
         let _ = write_setting(mut m, id, index, std.f64.clamp(three_digits(want), p.min, p.max))
         return
     }

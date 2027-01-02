@@ -8,7 +8,10 @@ priv fn ride_report(before: f64, after: f64) -> Vec<f32> {
 priv fn ride_goal_spot(r: Rig, goal: f64) -> (f64, f64) {
     let .Some(x) = r.m.song.device(edited(r)) else { return (0.0, 0.0) }
     let .Some(c) = r.m.picture_plot(x.to_owned()) else { return (0.0, 0.0) }
-    (c.x + c.w / 2.0, ride_goal_y(c, goal))
+    // The actual PoraUI margins, independently of the pointer conversion.
+    let top = c.y - 6.0 + 8.0
+    let height = std.f64.max(64.0, c.h + 26.0 - 34.0) - 8.0 - 6.0
+    (c.x + c.w / 2.0, top + (12.0 - goal) * height / 60.0)
 }
 
 test "a loud word pulls the line down" {
@@ -54,4 +57,18 @@ test "standing at a limit for three seconds is said in a sentence" {
     assert ride_limit_text(r.m.ride_seen.view().steps, 12.0, 12.0).contains("Lower at most")
     r.redraw()
     assert painted_text(r).contains("Lower at most")
+}
+
+test "grabbing the displayed goal keeps it under the hand and Shift reduces the change" {
+    let r = effects_rig()
+    add_named(mut r, "Steady level")
+    r.redraw()
+    let old = shown_value(r, catalog.LVL_GOAL)
+    let start = ride_goal_spot(r, old)
+    r.drag(0, start, (start.0, start.1 + 1.0))
+    let delta = old - shown_value(r, catalog.LVL_GOAL)
+    assert delta > 0.0 && delta < 1.0
+    r.key(CTRL, 122.0)
+    r.drag(SHIFT, start, (start.0, start.1 + 10.0))
+    assert std.f64.abs(old - shown_value(r, catalog.LVL_GOAL) - delta) < 0.01
 }
