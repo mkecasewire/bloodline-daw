@@ -173,7 +173,9 @@ priv fn draw_rhythm_row(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64
                     if span > here { block(mut v, 0.0, top + row_h * 2.0 - high - 4.0, each * (span - here).to_f64() - 2.0, high, rgb(LINK)) }
                 }
                 if x.on && i == now && !keys.is_empty() { block(mut v, left, top + row_h - 4.0, each - 2.0, 3.0, rgb(SIGNAL)) }
-                write(mut v, "${i + 1}", left, top, each, 12.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Center))
+                let control = m.setting_control(x.id, catalog.RHYTHM_STEP_1 + i.to_u32())
+                let moved = custom && (m.song.lane(control).is_some() || m.song.mover(control).is_some())
+                write(mut v, "${i + 1}", left, top, each, 12.0, if moved { LINK } else { DIM_TEXT }, ui.Font.aligned(10.0, 0, .Center))
             }
             for i in 0..count {
                 let left = (i % columns).to_f64() * each
@@ -192,7 +194,8 @@ priv fn draw_rhythm_row(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64
                             .Move if held => .Send(rhythm_ask(.Extend { at: std.num.min(count - 1, row * columns + column) }))
                             .Up { .. } if held => .Send(rhythm_ask(.Finish))
                             .Cancel if held => .Send(rhythm_ask(.Cancel))
-                            _ => .Pass
+                            // Right-click to automate a step, and its explanation. A ready pattern does not use the own steps.
+                            _ => if custom { heed(m, e, .Setting { id: x.id, index: catalog.RHYTHM_STEP_1 + i.to_u32() }) } else { .Pass }
                         }
                     })
                 }

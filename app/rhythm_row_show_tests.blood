@@ -58,3 +58,19 @@ test "a chord by hand lights the steps of a rhythm from the first one on" {
     r.m.tick(now + 12_000_000_000)
     assert !r.m.rotor.turns
 }
+
+test "a step of one's own rhythm keeps the menu of the right button and its explanation" {
+    let r = effects_rig()
+    let id = r.m.song.add_effect(r.m.song.project().tracks[0].id, catalog.NOTE_RHYTHM, 0) ?? 0
+    assert r.m.song.set_device_param(id, catalog.RHYTHM_PATTERN, 0.0)
+    r.m.check_dock()
+    r.m.explain.on = true
+    r.redraw()
+    rest_on(mut r, "Step 5")
+    assert shown_text(r) == (catalog.explain(catalog.NOTE_RHYTHM, catalog.RHYTHM_STEP_1 + 4) ?? "?")
+    let before = rhythm_value(r, id, catalog.RHYTHM_STEP_1 + 4)
+    let (x, y, w, h) = r.control("Step 5")
+    r.click(RIGHT_BUTTON, x + w / 2.0, y + h / 2.0)
+    assert rhythm_value(r, id, catalog.RHYTHM_STEP_1 + 4) == before
+    assert r.m.menu is .Control { .. }
+}
