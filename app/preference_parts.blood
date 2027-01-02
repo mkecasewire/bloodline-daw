@@ -37,7 +37,8 @@ pub struct PrefParts {
     /// The setting that the search led to.
     pub led: Option<Setting> = .None
     /// The open list, and of which setting it is.
-    pub open: Option<(Setting, poraui.PickerState)> = .None
+    // In a box: Blood cannot build the page once the state of the app is over 128 KB, and it is almost there.
+    pub open: Option<(Setting, std.Box<poraui.PickerState>)> = .None
     /// The size under the slider while a button of the pointer is down. The interface changes when it is released.
     pub size: Option<u32> = .None
     pub held: bool = false
@@ -389,19 +390,25 @@ pub fn draw_pref_lines(mut v: ui.View<Msg>, m: Model, page: Page, x: f64, y: f64
         }
         at += pref_line_h(lines[i])
     }
-    at = y
-    for i in top..top + shown {
-        v.stack_ix(i, ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            match lines[i] {
-                .Buttons { all } => draw_pref_buttons(mut v, all, x, at)
-                .Set { of } => {
-                    draw_back(mut v, m, of, x, at, w - CONTROL_W - 12.0)
-                    draw_control(mut v, m, of, t, x + w - CONTROL_W, at, panel_y)
+    // The line with the open list comes last: of two things at one place the later one gets the click.
+    for last in [false, true] {
+        at = y
+        for i in top..top + shown {
+            let listed = lines[i] is .Set { of } && m.prefs.parts.open is .Some(open) && open.0 == of
+            if listed == last {
+                v.stack_ix(i, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    match lines[i] {
+                        .Buttons { all } => draw_pref_buttons(mut v, all, x, at)
+                        .Set { of } => {
+                            draw_back(mut v, m, of, x, at, w - CONTROL_W - 12.0)
+                            draw_control(mut v, m, of, t, x + w - CONTROL_W, at, panel_y)
+                        }
+                        _ => ()
+                    }
                 }
-                _ => ()
             }
+            at += pref_line_h(lines[i])
         }
-        at += pref_line_h(lines[i])
     }
 }
 
@@ -460,7 +467,7 @@ pub fn draw_select(mut v: ui.View<Msg>, m: Model, s: Setting, t: poraui.theme.Th
     let spec = poraui.Picker { anchor: .Some(ui.Rect.new(x.to_f32(), y.to_f32(), w.to_f32(), SELECT_H.to_f32())), width: w.to_f32(), rows, row_height: OPTION_H.to_f32() }
     let name = pref_name(m, s)
     if m.prefs.parts.open is .Some(open) && open.0 == s {
-        poraui.select(mut v, "select", name, open.1, t, spec) { move event => Msg.Pref { msg: .Pick { of: s, event } } }
+        poraui.select(mut v, "select", name, std.Box.view(open.1), t, spec) { move event => Msg.Pref { msg: .Pick { of: s, event } } }
     } else {
         poraui.select(mut v, "select", name, picker_of(m, s), t, spec) { move event => Msg.Pref { msg: .Pick { of: s, event } } }
     }
@@ -624,11 +631,11 @@ pub fn Model.on_pref(mut m: Model, move msg: PrefMsg, mut cmds: ui.Cmds<Msg>) ->
         .Turn { down } => { m.scroll_prefs(if down { 4 } else { -4 }); .None }
         .Pick { of, event } => {
             let state = match std.mem.replace(mut m.prefs.parts.open, .None) {
-                .Some((was, s)) if was == of => s
+                .Some((was, s)) if was == of => std.Box.into_inner(move s)
                 _ => picker_of(m, of)
             }
             let picked = state.apply(event, mut cmds)
-            if state.overlay.open { m.prefs.parts.open = .Some((of, move state)) }
+            if state.overlay.open { m.prefs.parts.open = .Some((of, std.Box.new(move state))) }
             if picked is .Some(at) { pref_msg(m, of, at) } else { .None }
         }
     }

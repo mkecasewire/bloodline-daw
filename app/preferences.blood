@@ -130,6 +130,9 @@ pub fn draw_preferences(mut v: ui.View<Msg>, m: Model, page: Page) {
         if column { draw_pref_search(mut v, m, 10.0, if narrow { 78.0 } else { 34.0 }, PAGES_W - 20.0) }
         else { draw_pref_search(mut v, m, PAGES_W + 10.0, 36.0, 200.0) }
         if !narrow { draw_pref_tabs(mut v, m, 10.0, 76.0, PAGES_W - 20.0) }
+        // What comes last gets the click, so an open list comes after what it may cover.
+        let listed = m.prefs.parts.open.is_some()
+        if listed { draw_pref_end(mut v, m, page, x, w, h) }
         // A container of its own: text is painted before the controls of its container.
         v.stack("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             if finds { draw_pref_places(mut v, m, x, y, w - x - 16.0, h - y - END_H) }
@@ -142,11 +145,16 @@ pub fn draw_preferences(mut v: ui.View<Msg>, m: Model, page: Page) {
                 .Keyboard => keys_page(mut v, m, w)
             } }
         }
-        if !finds && has_lines(page) { draw_pref_turns(mut v, m, page, x, h - 38.0, pref_room(m)) }
-        placed(mut v, "close", w - 96.0, h - 38.0) { mut v => button(mut v, "press", tr(m.prefs.lang, "prefs.close"), .Plain, 80.0, 24.0, false, Msg.Escape) }
+        if !listed { draw_pref_end(mut v, m, page, x, w, h) }
         // Last, so that its list lies over the page.
         if narrow { v.stack("sections", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_select(mut v, m, .Section, pora_theme(m), 10.0, 34.0, PAGES_W - 20.0, m.prefs_y()) } }
     }
+}
+
+// The buttons below a page.
+priv fn draw_pref_end(mut v: ui.View<Msg>, m: Model, page: Page, x: f64, w: f64, h: f64) {
+    if m.prefs.parts.find.is_empty() && has_lines(page) { draw_pref_turns(mut v, m, page, x, h - 38.0, pref_room(m)) }
+    placed(mut v, "close", w - 96.0, h - 38.0) { mut v => button(mut v, "press", tr(m.prefs.lang, "prefs.close"), .Plain, 80.0, 24.0, false, Msg.Escape) }
 }
 
 /// Whether the window has no room for the sections beside a page.
