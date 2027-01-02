@@ -24,6 +24,8 @@ priv const PHRASE_S: f64 = 6.0
 /// How long the engine takes at most to have a new instrument, and one with recordings.
 priv const READY_S: f64 = 0.1
 priv const RECORDINGS_S: f64 = 0.4
+/// The same for another instrument of a blood-sound family, while the one before still rings. The harps take longest.
+priv const FAMILY_READY_S: f64 = 0.2
 
 priv const BROWSER_W: f64 = 740.0
 priv const SOUND_GROUPS_W: f64 = 144.0
@@ -658,7 +660,7 @@ pub fn Model.sound_phrase(m: Model) -> Vec<f64> {
     if m.trying_blend() { return m.phrase_on(m.blend.track, READY_S, trial_phrase(m.blend.group)) }
     if !m.trying_sound() {
         if m.bloodsound_find.listen is .Some((track, key)) && m.song.track(track).is_some() {
-            return [track.to_f64(), 0.0, 0.0, LISTEN_S, key.to_f64(), LISTEN_VELOCITY]
+            return [track.to_f64(), FAMILY_READY_S, 0.0, LISTEN_S, key.to_f64(), LISTEN_VELOCITY]
         }
         return m.bloodsynth_note()
     }

@@ -72,5 +72,7 @@ test "bs_find stepping through a filtered family auditions the first match on th
     let words = r.m.sound_phrase()
     let (low, high) = catalog.playable_range(catalog.BS_PIANOS, 3)
     assert words.len() == 6 && words[0] == d.track.to_f64()
+    // The engine gets the new instrument after this request, and the swap ends every note that began before it.
+    assert words[1] == 0.2
     assert words[4] >= low.to_f64() && words[4] <= high.to_f64()
 }

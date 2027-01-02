@@ -2226,7 +2226,7 @@ pub fn bloodsound_group(kind: u32, index: u64) -> Option<u64> {
         BS_BOWED => if index <= 3 { 0 } else { 1 }
         BS_HORNS => if index <= 4 || index == 9 { 0 } else { 1 }
         BS_WOODWINDS => if index is 0 | 1 | 5 | 6 { 0 } else { 1 }
-        BS_MALLETS => if index <= 4 { 0 } else if index <= 9 { 1 } else { 2 }
+        BS_MALLETS => if index <= 4 { 0 } else if index <= 8 { 1 } else { 2 }
         BS_ORGANS => if index == 3 { 1 } else { 0 }
         _ => return .None
     })

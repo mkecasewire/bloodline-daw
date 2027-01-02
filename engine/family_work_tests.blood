@@ -45,3 +45,33 @@ test "boundary held piano key strikes the next model and still lifts" {
     assert e.render(mut l, mut r) == 512 && !silent(l)
     assert e.play_live(1, 60, 0.0, false) && !e.live_held()
 }
+
+// The page asks for the note when the choice is made, sends the plan up to a frame later, and waits 0.2 s before the note.
+test "every other blood-sound instrument sounds when its note waits for the swap, also while the old one rings" {
+    for kind in catalog.BS_PLUCKED..catalog.BS_ORGANS + 1 {
+        for to in 0..catalog.bloodsound_count(kind) {
+            let from = if to == 0 { 1u64 } else { to - 1 }
+            let assert .Some(old) = catalog.bloodsound_at(kind, from)
+            let assert .Some(chosen) = catalog.bloodsound_at(kind, to)
+            let e = open()
+            let words = with_devices(plan([1.0], []), [(10.0, 0.0, kind)])
+            words[settings_at(1)] = from.to_f64()
+            assert e.set_plan(words) == PLAN_OK && e.play_live(1, old.home, 0.8, true)
+            let _ = render(mut e, 4800, 128)
+            assert e.play_live(1, old.home, 0.0, false)
+            let _ = render(mut e, 768, 128)
+            words[settings_at(1)] = to.to_f64()
+            assert e.set_plan(words) == PLAN_OK
+            let (l, r) = ([0.0f32; 128], [0.0f32; 128])
+            // 0.2 s less that frame, in whole blocks.
+            for _ in 0..69u64 {
+                if family_busy(e.families) { assert e.warm_step() }
+                assert e.render(mut l, mut r) == 128
+            }
+            assert !family_busy(e.families) && !e.pending
+            assert e.play_live(1, chosen.home, 0.8, true)
+            let (heard, _) = render(mut e, 4800, 128)
+            assert loudest(heard) > 0.001
+        }
+    }
+}
