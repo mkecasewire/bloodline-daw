@@ -11,6 +11,8 @@ takes the marks away.
 
 ## January 2027
 
+- **See where a chorus, flanger or phaser is at this moment.** Rings drift apart and together, lines spread, and dark gaps
+  move through the frequencies, in step with the sound. Left and right stand one above the other where they differ.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

@@ -194,19 +194,19 @@ priv fn Plot.ink(g: Plot, colour: u32) -> u32 { if g.on { colour } else { BUTTON
 /// Draws the picture of an effect, if it has one and there is room.
 priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Device) {
     let .Some(c) = m.picture_plot(stored) else { return }
-    let x = m.moved(stored)
+    let x = m.moved(if goes_round(stored.kind) { m.heard(stored) } else { stored })
     let g = Plot { w: c.w + PLOT_X + 8.0, h: c.h + PLOT_Y + 20.0, x: PLOT_X, y: PLOT_Y, wide: c.w, high: c.h, on: x.on }
     v.col("picture", ui.Box { w: px(g.w + 12.0), h: .Fill }) { mut v =>
         let bg = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(RULE)), corners: .Sharp, clip_children: true })
         v.stack("box", ui.Box { w: px(g.w), h: px(g.h), style: bg }) { mut v =>
+            if goes_round(x.kind) { draw_moving_copies(mut v, m, x, g.w, g.h); return }
             v.decorative()
             if has_levels(x.kind) { draw_levels(mut v, m, g, x, stored) }
             else if x.kind == catalog.DELAY { draw_echoes(mut v, m, g, x.params) }
             else if x.kind == catalog.REVERB { draw_tail(mut v, m, g, x.params) }
             else if x.kind == catalog.SATURATOR || x.kind == catalog.BITCRUSHER { draw_wave(mut v, m, g, x) }
             else if x.kind == catalog.TRANSIENT_SHAPER { draw_hit(mut v, g, x.params) }
-            else if x.kind == catalog.STEREO_TOOL { draw_width(mut v, g, x.params) }
-            else { draw_rounds(mut v, m, g, x) }
+            else { draw_width(mut v, g, x.params) }
         }
         if has_levels(x.kind) { v.on_input(|move e| { pointer(m, e, .Curve) }) }
     }
@@ -452,44 +452,3 @@ priv fn draw_width(mut v: ui.View<Msg>, g: Plot, p: [f64]) {
 
 // Even steps from 0, or even octaves from anything else.
 priv fn scale_part(value: f64, low: f64, high: f64) -> f64 { if low > 0.0 { 1.0 - std.f64.ln(value / low) / std.f64.ln(high / low) } else { 1.0 - value / high } }
-
-/// How the chorus, flanger or phaser moves on each side: how late the sound is, or which frequencies it takes away.
-priv fn draw_rounds(mut v: ui.View<Msg>, m: Model, g: Plot, x: session.Device) {
-    let p = x.params
-    let bpm = m.tempo_now()
-    let turns = fx.picture_turns(p, bpm)
-    // Beats if it keeps to them, else seconds.
-    let sync = p[catalog.CHORUS_SYNC] >= 0.5
-    let total: f64 = if sync { 8.0 } else { 4.0 }
-    let unit = if sync { 60.0 / bpm } else { 1.0 }
-    if turns * total * unit > 10.0 { total /= 4.0 }
-    for i in 0..5 {
-        let at = total * i.to_f64() / 4.0
-        post(mut v, g, i.to_f64() / 4.0, if i == 4 { if sync { "${short_number(at, 0)} beats" } else { "${short_number(at, 0)} s" } } else if g.wide < 220.0 && i % 2 == 1 { "" } else { short_number(at, 2) })
-    }
-    let phaser = x.kind == catalog.PHASER
-    let marks: Vec<(f64, str)> = if phaser { [(20.0, "20"), (200.0, "200"), (2000.0, "2k"), (20000.0, "Hz")] }
-        else if x.kind == catalog.FLANGER { [(0.25, ""), (0.5, "0.5"), (1.0, "1"), (2.0, "2"), (4.0, "4"), (8.0, "ms")] }
-        else { [(0.0, "0"), (5.0, "5"), (10.0, "10"), (15.0, "15"), (20.0, "ms")] }
-    let (low, high) = (marks[0].0, marks[marks.len() - 1].0)
-    for (value, text) in marks { rung(mut v, g, scale_part(value, low, high), text) }
-    let rate = m.rate()
-    let ahead = p[catalog.CHORUS_SPREAD] / 200.0
-    let steps: u64 = if phaser { 120 } else { STROKES }
-    // Left last, on top.
-    for right in [true, false] {
-        if right && ahead == 0.0 { continue }
-        let lines: Vec<Vec<(f64, f64)>> = []
-        for i in 0..steps + 1 {
-            let part = i.to_f64() / steps.to_f64()
-            let turn = part * total * unit * turns + if right { ahead } else { 0.0 }
-            let values: Vec<f64> = if phaser { fx.picture_notches(p, turn, rate) } else { [fx.picture_lag(x.kind, p, turn, rate)] }
-            for k in 0..values.len() {
-                if lines.len() == k { lines.push([]) }
-                lines[k].push((g.across(part), g.down(scale_part(values[k], low, high))))
-            }
-        }
-        for k in 0..lines.len() { effect_line(mut v, "${if right { "right" } else { "left" }}$k", g, lines[k], if right { FILL } else { g.ink(LINK) }, if right { 1.0 } else { 2.0 }) }
-    }
-    if ahead > 0.0 { legend(mut v, g, "Right", "Left") }
-}

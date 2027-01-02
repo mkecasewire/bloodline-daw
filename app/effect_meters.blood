@@ -39,6 +39,8 @@ pub struct EffectMeters {
     /// Its settings, and the reports since they changed.
     pub settings: Vec<f64> = []
     pub steady: u64 = 0
+    /// Where a chorus, flanger or phaser is in its round.
+    pub copies: MovingCopies = MovingCopies {}
 }
 
 priv fn watch_instrument(kind: u32) -> bool { kind == catalog.PATCHWORK || has_sample_view(kind) }
@@ -85,8 +87,8 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     }
     if values.len() < WATCHED { return false }
     let x = found.to_owned()
-    // What Phase fit heard comes behind the others.
-    if values.len() != WATCHED && !(x.kind == catalog.PHASEFIT && values.len() == WATCHED + fx.PHASE_HEARD) { return false }
+    // What Phase fit heard, or the place in the round, comes behind the others.
+    if values.len() != WATCHED && !(goes_round(x.kind) && values.len() == WATCHED + 1) && !(x.kind == catalog.PHASEFIT && values.len() == WATCHED + fx.PHASE_HEARD) { return false }
     for y in values[..WATCHED] { if !(y.abs() <= 1000.0) { return false } }
     for y in values[WATCHED..] { if !y.is_finite() { return false } }
     let settings = x.params.clone()
@@ -99,6 +101,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     if !quiet { recent.push(values[CUT]) }
     m.effect_meters.recent = move recent
     m.effect_meters.values = values[..WATCHED].to_vec()
+    if goes_round(x.kind) && values.len() > WATCHED { m.take_turn(values[WATCHED].to_f64(), !quiet || values[LEVEL_OUT] > SILENT.to_f32()) }
     m.hear_noise(device, values)
     m.measured_ears(device)
     m.hear_phase(x, values[WATCHED..])

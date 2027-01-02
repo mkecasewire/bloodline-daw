@@ -1428,6 +1428,16 @@ pub fn Device.latency(d: Device) -> u32 {
     }
 }
 
+/// Where the slow wave of a chorus, flanger or phaser is on the left, from 0 to 1 of a round; `.None` for other kinds.
+pub fn Device.turn(d: Device) -> Option<f64> {
+    match d.unit {
+        .Chorus(u) => .Some(u.phase)
+        .Flanger(u) => .Some(u.phase)
+        .Phaser(u) => .Some(u.phase)
+        _ => .None
+    }
+}
+
 /// How far the dynamics device is turning the sound down right now, in dB, 0 or more; 0 for other kinds.
 /// For Width it is how much would be lost in mono.
 pub fn Device.reduction(d: Device) -> f32 {

@@ -126,3 +126,22 @@ test "Patchwork lamps measure disconnected boxes without changing the sound" {
     e.set_watch(0)
     assert e.read_watch(mut out) == 0
 }
+
+test "a watched chorus, flanger or phaser says where it is in its round" {
+    for kind in [catalog.CHORUS, catalog.FLANGER, catalog.PHASER] {
+        let e = open()
+        assert e.begin_sample(1, 1, 40_000)
+        assert e.write_sample(1, 0, 0, Vec.from_fn(40_000) { i => if i / 4 % 2 == 0 { 0.5f32 } else { -0.5 } })
+        assert e.set_plan(with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 40_000.0)]), [(5.0, 0.0, kind)])) == PLAN_OK
+        e.set_watch(5)
+        let small: Vec<f32> = Vec.filled(WATCHED, 9.0)
+        assert e.read_watch(mut small) == WATCHED + 1 && small[0] == 9.0
+        let out: Vec<f32> = Vec.filled(WATCHED + 1, 9.0)
+        assert e.play(0.0)
+        let _ = render(mut e, 4000, 128)
+        assert e.read_watch(mut out) == WATCHED + 1
+        let first = out[WATCHED]
+        let _ = render(mut e, 4000, 128)
+        assert e.read_watch(mut out) == WATCHED + 1 && first > 0.0 && out[WATCHED] > first && out[WATCHED] < 1.0
+    }
+}
