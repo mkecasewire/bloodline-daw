@@ -11,10 +11,18 @@ pub fn alike_describe(rate: f32, left: [f32], right: [f32], mut out: [f32]) -> u
     FEATURES.to_u32()
 }
 
-/// Writes the numbers of the rows of `all` that are nearest to `want`, the nearest first, as many as fit. Returns how many.
+/// The rows of `all` that are nearest to `want`, the nearest first, as many as fit. Writes four numbers for each: its place in `all`, how
+/// far it is from `want`, and how many octaves it is longer and brighter. Returns how many rows.
 @export("alike_nearest")
 pub fn alike_nearest(want: [f32], all: [f32], mut out: [f64]) -> u32 {
-    let found = nearest(want, all, std.num.min(out.len(), 1000))
-    for i in 0..found.len() { out[i] = found[i].0.to_f64() }
+    let found = nearest(want, all, std.num.min(out.len() / 4, 1000))
+    for i in 0..found.len() {
+        let (row, far) = found[i]
+        let (longer, brighter) = beside(want, all[row * FEATURES..(row + 1) * FEATURES])
+        out[4 * i] = row.to_f64()
+        out[4 * i + 1] = far.to_f64()
+        out[4 * i + 2] = longer.to_f64()
+        out[4 * i + 3] = brighter.to_f64()
+    }
     found.len().to_u32()
 }

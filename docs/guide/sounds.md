@@ -125,7 +125,10 @@ once, in the companion's window. **Forget sound folders…** there takes it back
 
 Right-click a sound in the list and choose **Find similar…**. The nearest thirty appear, from the built-in sounds and your own folders.
 
-- The arrow keys play one after the other. **More like this** goes on from the one you chose, and **Add to song** places it
+- On the map your sound is in the middle. The nearer another one is, the more alike they are. Up is brighter, down is darker, and
+  longer sounds are on the right. Rest the pointer on a point to hear it, and click it to take it.
+- The list beside the map has the same sounds, the nearest first. The slider below sets how many are shown.
+- The arrow keys play one after the other, and **Enter** takes the chosen one. **More like this** goes on from the one you chose, and **Add to song** places it
   at the start marker.
 - For a clip, right-click it and choose **Sound › Find similar…**. Only the part that the clip plays is compared.
 - For a drum, right-click its pad in the **Drum machine**. **Find similar…** shows the list, and **Try the next one** also puts the

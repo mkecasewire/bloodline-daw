@@ -2059,7 +2059,7 @@ app_samples_key(h, file: u32, tonic: i32, minor: bool, clear: f64, next: f64) ->
 app_samples_shift(h, file: u32) -> i32    semitones to move a file that is about to be heard
 app_samples_beat(h, at_s: f64) -> f64            the beat of the song at a time
 app_similar_ask(h, mut out: [u8]) -> u32         JSON of the search that is wanted; bytes needed, writes only if `out` is large enough, 0 for none
-app_similar_found(h, turn: u32, words: [f64]) -> bool    news of a search; false if it is no longer wanted or the words are damaged
+app_similar_found(h, turn: u32, words: [f64], spots: [f64]) -> bool    news of a search; false if it is no longer wanted or the numbers are damaged
 app_idea_place(h, samples: [u32]) -> bool        one sample for each part of the request, on new tracks, as one undo step
 app_save(h, mut out: [u8]) -> u32                bytes needed; writes only if `out` is large enough
 app_save_apart(h, mut out: [u8]) -> u32          the same with keys for very long settings of plugins, see “Several songs”; `app_load` refuses it if it has any
@@ -3743,7 +3743,7 @@ until a sound is placed.
 
 ```
 alike_describe(rate: f32, left: [f32], right: [f32], mut out: [f32]) -> u32    writes 23 numbers; 0 for silence or a refusal
-alike_nearest(want: [f32], all: [f32], mut out: [f64]) -> u32                  places of the nearest rows of `all`, the nearest first
+alike_nearest(want: [f32], all: [f32], mut out: [f64]) -> u32                  the nearest rows of `all`, the nearest first, 4 numbers each
 ```
 
 - The numbers say how long a sound is, how fast it begins and fades, how bright it is over time, how much is noise, its pitch and its low end,
@@ -3753,7 +3753,8 @@ alike_nearest(want: [f32], all: [f32], mut out: [f64]) -> u32                  p
   a recording (`sample`, `offset`, `dur`), or the plan of a song that plays a calculated drum once (`plan`, `bpm`, `beats`).
   `sounds` are the built-in ones, the likely ones first. `first` plus the number of a file is its number as a sound.
 - News go to `app_similar_found`: how many are known, how many there are, 1 at the end, then the nearest thirty by their numbers. None at all
-  ends a search that failed.
+  ends a search that failed. `spots` has three numbers for each of these sounds, as `alike_nearest` writes them behind its place: how far it is, and how
+  many octaves it is longer and brighter. The map of the panel (`app/similar_sounds_look.blood`) puts it that far from the middle, in that direction.
 - Three workers: one makes and describes built-in sounds at 48,000 Hz, one describes files, two of which are read at a time, and one ranks. The
   page itself only decodes. Closing the panel stops after the files under way.
 - Descriptions stay in the database `bloodline-alike-2`, a file by its path with size and date. It is described anew if those have changed,

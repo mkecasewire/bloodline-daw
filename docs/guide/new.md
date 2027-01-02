@@ -58,6 +58,8 @@ takes the marks away.
   **Hear** plays the exported sound once and reports a sharp seam. The strip shows recording peaks or note velocities.
   If a loop falls between bars, trim it or extend it before exporting.
 
+- **See how sounds are similar.** [Find similar…](sounds.md) now puts the sound in the middle of a map and the others around it. Nearer is
+  more alike, up is brighter and right is longer. Rest the pointer on one to hear it, and click to take it.
 - **Try real instruments while the song plays.** Choosing another bass, piano or brass section in the panel of a
   [blood-sound instrument](each-instrument.md) no longer interrupts the music.
 - **Play a piano with strings, or a bass on the left and a piano on the right.** Thirty ready sounds put two to four instruments on your

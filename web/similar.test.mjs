@@ -63,8 +63,9 @@ function host(files, storage = memory()) {
           if (size >= json.length) new Uint8Array(memoryOf.memory.buffer, ptr, json.length).set(json)
           return json.length
         },
-        app_similar_found(handle, turn, ptr, n) {
+        app_similar_found(handle, turn, ptr, n, spots, count) {
           log.news.push([...new Float64Array(memoryOf.memory.buffer, ptr, n)])
+          log.spots = [...new Float64Array(memoryOf.memory.buffer, spots, count)]
           return true
         },
       },
@@ -105,6 +106,13 @@ test('invented kicks, hats and tones are nearest to their own kind, and a louder
     assert.ok(!found.includes('silence') && !found.includes(`${kind} a`))
   }
   assert.equal((await page.find('kick a'))[0], 'kick a, louder')
+  // How far each is, and how much longer and brighter.
+  const found = await page.find('kick a')
+  const spots = new Map(found.map((name, i) => [name, page.log.spots.slice(3 * i, 3 * i + 3)]))
+  assert.equal(page.log.spots.length, 3 * found.length)
+  const far = [...spots.values()].map(([one]) => one)
+  assert.deepEqual(far, far.toSorted((a, b) => a - b))
+  assert.ok(spots.get('hat a')[1] < -1 && spots.get('hat a')[2] > 1 && spots.get('tone a')[1] > 1)
 })
 
 test('each file is read once for all searches, also after a reload, and again when it has changed', async () => {
@@ -154,7 +162,7 @@ test('the app says what is looked for only while it is, and refuses damaged news
   const handle = x.open_surface(1440, 900, 0)
   assert.equal(pull(x, Uint8Array, (ptr, n) => x.app_similar_ask(handle, ptr, n)).length, 0)
   for (const words of [[], [1, 1, 1], [NaN, Infinity, -1, 1e300]]) {
-    assert.ok(!lend(x, [Float64Array.from(words)], (...parts) => x.app_similar_found(handle, 1, ...parts)))
+    assert.ok(!lend(x, [Float64Array.from(words), new Float64Array(0)], (...parts) => x.app_similar_found(handle, 1, ...parts)))
   }
 })
 

@@ -18,14 +18,16 @@ export function describe(x, { rate, channels: [left, right = new Float32Array(0)
   }
 }
 
-/** The places in `all`, rows of `FEATURES` numbers, that are nearest to `want`, the nearest first. */
+/** The rows of `all`, each `FEATURES` numbers, that are nearest to `want`, the nearest first: `[place, distance, octaves longer, octaves brighter]`. */
 export function nearest(x, want, all, most) {
-  const ptr = alloc(x, most * 8)
+  const size = most * 4 * 8
+  const ptr = alloc(x, size)
   try {
-    const n = lend(x, [want, all], (...parts) => x.alike_nearest(...parts, ptr, most))
-    return [...new Float64Array(x.memory.buffer, ptr, n)]
+    const n = lend(x, [want, all], (...parts) => x.alike_nearest(...parts, ptr, most * 4))
+    const found = new Float64Array(x.memory.buffer, ptr, 4 * n)
+    return Array.from({ length: n }, (_, i) => [...found.subarray(4 * i, 4 * i + 4)])
   } finally {
-    x.blood_free(ptr, most * 8)
+    x.blood_free(ptr, size)
   }
 }
 

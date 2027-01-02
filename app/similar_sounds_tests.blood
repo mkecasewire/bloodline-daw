@@ -6,7 +6,7 @@ namespace app;
 priv fn similar_answer(mut r: Rig, words: [f64]) -> bool {
     let turn = [x.1 for x in r.m.effects if x.0 == FIND_SIMILAR]
     r.m.effects.clear()
-    let ok = !turn.is_empty() && r.m.similar_found(turn[turn.len() - 1].to_u32(), words)
+    let ok = !turn.is_empty() && r.m.similar_found(turn[turn.len() - 1].to_u32(), words, [])
     if r.m.next_waits() { r.m.choose_similar(0) }
     r.redraw()
     ok
@@ -70,12 +70,12 @@ test "try the next one swaps the sound of the pad while the beat plays, and all 
     let first_id = r.m.similar_ask().split("\"id\":\"")[1].split("\"")[0]
     assert sounds.SOUNDS.any({ s => s.id == first_id && s.category == sounds.Category.Snare })
     assert similar_answer(mut r, [2.0, 700.0, 0.0, 9.0]) && r.m.builtin.wishes.is_empty()
-    assert r.m.similar_found(r.m.similar.turn, [600.0, 700.0, 0.0, 5.0, 1.0, 7.0])
+    assert r.m.similar_found(r.m.similar.turn, [600.0, 700.0, 0.0, 5.0, 1.0, 7.0], [])
     if r.m.next_waits() { r.m.choose_similar(0) }
     let first = similar_bring(mut r, "First")
     assert tried_sample(r) == first && r.m.clock.playing && !r.m.preview.playing
     // Nearer sounds that are found later do not move the one that plays.
-    assert r.m.similar_found(r.m.similar.turn, [700.0, 700.0, 1.0, 8.0, 5.0, 1.0]) && r.m.similar.found == [5, 8, 1]
+    assert r.m.similar_found(r.m.similar.turn, [700.0, 700.0, 1.0, 8.0, 5.0, 1.0], []) && r.m.similar.found == [5, 8, 1]
     r.redraw()
     r.press_button("Try the next one")
     let second = similar_bring(mut r, "Second")
@@ -135,7 +135,7 @@ test "the played part of a clip is compared, and the chosen sound comes into the
     assert r.m.similar_ask().contains("\"sample\":${c.sample}") && r.m.similar.pad.is_none()
     // Damaged and late news change nothing.
     let turn = r.m.similar.turn
-    assert !r.m.similar_found(turn, [std.f64.NAN, 1.0, 1.0]) && !r.m.similar_found(turn + 1, [1.0, 1.0, 1.0])
+    assert !r.m.similar_found(turn, [std.f64.NAN, 1.0, 1.0], []) && !r.m.similar_found(turn + 1, [1.0, 1.0, 1.0], [])
     assert similar_answer(mut r, [700.0, 700.0, 1.0, 1.0e9, 5.0]) && r.m.similar.found == [5]
     r.press_button(r.m.sound_title(5))
     r.key(0, 13.0)
@@ -213,4 +213,97 @@ test "a sound that cannot be read is not kept, and can be tried again" {
     r.press_button("Keep it")
     assert tried_sample(r) == second && !r.m.song.in_gesture()
     assert r.m.song.undo() && r.m.song.project() == before
+}
+
+// The panel with five sounds: near and longer, brighter, shorter, darker, far.
+priv fn similar_map_rig(pad: bool) -> Rig {
+    let r = pads_rig(1280.0, 720.0)
+    if pad {
+        r.press_button("Pad 3")
+        r.press_button("Edit…")
+        r.press_button("Find similar…")
+    } else {
+        let _ = on(mut r.m, ask_similar(.Sound { index: 0 }), ui.Cmds.new())
+        r.redraw()
+    }
+    let turn = r.m.similar.turn
+    assert r.m.similar_found(turn, [700.0, 700.0, 1.0, 5.0, 1.0, 7.0, 8.0, 9.0], [1.0, 2.0, 0.0, 2.0, 0.0, 1.0, 3.0, -1.0, 0.0, 4.0, 0.0, -2.0, 5.0, 1.0, 1.0])
+    r.redraw()
+    r
+}
+
+// Where a sound of the list lies on the page, by its place.
+priv fn similar_point_at(r: Rig, at: u64) -> (f64, f64) {
+    let side = similar_room(r.m).map
+    let (_, x, y) = r.m.similar_points(side)[at]
+    // The map begins 10 from the left edge of the panel, and under its title and its state.
+    ((r.m.w - SIMILAR_W) / 2.0 + 10.0 + x, similar_top(r) + y)
+}
+
+priv fn similar_top(r: Rig) -> f64 {
+    let room = similar_room(r.m)
+    let h = room.around + room.rows.to_f64() * ITEM_H
+    std.f64.max(4.0, (r.m.h - h) / 3.0) + 10.0 + 17.0 + 6.0 + 15.0 + 6.0
+}
+
+test "on the map the nearest is the first of the list, up is brighter and right is longer" {
+    let r = similar_map_rig(false)
+    let side = 288.0
+    let points = r.m.similar_points(side)
+    assert [p.0 for p in points] == [0, 1, 2, 3, 4]
+    let last = 0.0f64
+    for (_, x, y) in points {
+        let far = std.f64.hypot(x - side / 2.0, y - side / 2.0)
+        assert far > last && far <= side / 2.0
+        last = far
+    }
+    assert points[0].1 > side / 2.0 && points[1].2 < side / 2.0 && points[2].1 < side / 2.0 && points[3].2 > side / 2.0
+    // Fewer are shown in both, and the others stay where they are.
+    r.m.similar.most = 3
+    assert r.m.similar_points(side) == points[..3].to_vec() && r.m.similar_shown() == 3
+    // Damaged news change nothing.
+    r.m.similar.searching = true
+    let bad: Vec<Vec<f64>> = [[1.0, 2.0], [1.0, 2.0, std.f64.NAN], [1.0, 2.0, 1.0e9]]
+    for spots in bad { assert !r.m.similar_found(r.m.similar.turn, [1.0, 1.0, 1.0, 5.0], spots) }
+    assert r.m.similar.found.len() == 5
+}
+
+test "pointing plays a sound after a moment, and nothing is taken without a click" {
+    for pad in [false, true] {
+        let r = similar_map_rig(pad)
+        let before = r.m.song.project().to_owned()
+        let (x, y) = similar_point_at(r, 2)
+        r.move_to(0, x, y)
+        assert r.m.similar.pointed == .Some(7) && !r.m.preview.playing && r.m.similar.at.is_none()
+        // The moment is over, but for one that the pointer has left nothing happens.
+        let none: ui.Cmds<Msg> = ui.Cmds.new()
+        r.m.on_similar(.Rest { index: 9 }, mut none)
+        assert r.m.similar.at.is_none()
+        r.m.on_similar(.Rest { index: 7 }, mut none)
+        r.redraw()
+        assert r.m.similar.at == .Some(2) && r.m.preview.playing && r.m.preview.sound == .Some(7)
+        assert r.m.menu is .Similar && r.m.song.project() == before
+        if pad { let _ = similar_bring(mut r, "Tried") } else { r.m.builtin.wishes.clear() }
+        r.press(0, x, y)
+        assert r.m.menu is .None
+        if pad { assert !r.m.song.in_gesture() && r.m.song.project() != before && r.m.song.undo() && r.m.song.project() == before }
+        else { assert r.m.builtin.wishes.len() == 1 && r.m.builtin.wishes[0].goal is .Lane { .. } }
+    }
+}
+
+test "the keyboard goes through the list without the map, and Enter takes the chosen one" {
+    // So low and narrow that the map has no room.
+    let r = similar_map_rig(false)
+    r.m.w = 500.0
+    r.m.h = 400.0
+    r.redraw()
+    assert similar_room(r.m).map == 0.0
+    for at in 0..5u64 { r.key(0, 63233.0); assert r.m.similar.at == .Some(at) && r.m.menu is .Similar }
+    r.tab_to("Close")
+    r.key(0, 13.0)
+    assert r.m.menu is .None && r.m.builtin.wishes.is_empty()
+    let r = similar_map_rig(false)
+    r.key(0, 63233.0)
+    r.key(0, 13.0)
+    assert r.m.menu is .None && r.m.builtin.wishes.len() == 1
 }

@@ -1,0 +1,202 @@
+/// How the panel "Find similar" looks: a map with the sound in the middle and the others around it, and the same ones in a list.
+/// What the panel does is in app/similar_sounds.blood.
+namespace app;
+
+priv const SIMILAR_W: f64 = 620.0
+priv const SIMILAR_NARROW_W: f64 = 330.0
+// Title, state, the rows of buttons and the room between them.
+priv const SIMILAR_AROUND_H: f64 = 126.0
+priv const SIMILAR_MOST_ROWS: f64 = 12.0
+priv const SIMILAR_NARROW_MAP: f64 = 200.0
+priv const SIMILAR_SLIDER_W: f64 = 120.0
+// The room for where a sound comes from, with the gap before it.
+priv const SIMILAR_FROM_W: f64 = 102.0
+// Room at the edge of the map for its words.
+priv const MAP_EDGE: f64 = 22.0
+// The nearest sound still lies beside the one in the middle.
+priv const MAP_HOLE: f64 = 0.14
+// How near the pointer must come to a point.
+priv const MAP_REACH: f64 = 14.0
+
+/// What has room in the panel: the rows of the list, the side of the map or 0, and whether they lie below each other.
+@derive(Copy)
+struct SimilarRoom { rows: u64, map: f64, narrow: bool, around: f64 }
+
+fn similar_room(m: Model) -> SimilarRoom {
+    let narrow = m.w < SIMILAR_W + 20.0
+    let around = SIMILAR_AROUND_H + if narrow { 30.0 } else { 0.0 }
+    let high = m.h - 20.0 - around
+    // In a low and narrow window the list is worth more.
+    let map = if narrow && high >= SIMILAR_NARROW_MAP + 6.0 + 4.0 * ITEM_H { SIMILAR_NARROW_MAP } else { 0.0 }
+    let rows = std.f64.clamp(std.f64.floor((high - if map > 0.0 { map + 6.0 } else { 0.0 }) / ITEM_H), 3.0, SIMILAR_MOST_ROWS)
+    SimilarRoom { rows: rows.to_u64(), map: if narrow { map } else { rows * ITEM_H }, narrow, around }
+}
+
+fn similar_row_id(at: u64) -> ui.Id { box_id().child("similar").child("both").child("list").child("place").index(at).child("row").child("press") }
+
+/// Where a sound lies on a map with this side, from its upper left corner. `most` is the distance at the edge. None if nothing is known about it.
+fn similar_spot(x: SimilarSpot, most: f64, side: f64) -> Option<(f64, f64)> {
+    if x.far < 0.0 { return .None }
+    let out = (side / 2.0 - MAP_EDGE) * (MAP_HOLE + (1.0 - MAP_HOLE) * std.f64.clamp(x.far / std.f64.max(1.0e-9, most), 0.0, 1.0))
+    let way = std.f64.sqrt(x.longer * x.longer + x.brighter * x.brighter)
+    let (right, up) = if way < 1.0e-9 { (1.0f64, 0.0f64) } else { (x.longer / way, x.brighter / way) }
+    .Some((side / 2.0 + out * right, side / 2.0 - out * up))
+}
+
+// The points of the sounds that are shown, by their places in the list. The farthest of all found lies at the edge, however many are shown.
+fn Model.similar_points(m: Model, side: f64) -> Vec<(u64, f64, f64)> {
+    let most = 0.0f64
+    for x in m.similar.spots { most = std.f64.max(most, x.far) }
+    let out: Vec<(u64, f64, f64)> = []
+    for i in 0..std.num.min(m.similar_shown(), m.similar.spots.len()) {
+        if similar_spot(m.similar.spots[i], most, side) is .Some((x, y)) { out.push((i, x, y)) }
+    }
+    out
+}
+
+/// The sound of the map that is nearest to a place, by its number.
+fn Model.similar_under(m: Model, side: f64, x: f64, y: f64) -> Option<u64> {
+    let best: Option<u64> = .None
+    let near = MAP_REACH
+    for (i, px_x, px_y) in m.similar_points(side) {
+        let far = std.f64.hypot(px_x - x, px_y - y)
+        if far < near { near = far; best = .Some(m.similar.found[i]) }
+    }
+    best
+}
+
+priv fn similar_panel(mut v: ui.View<Msg>, m: Model) {
+    let x: view Similar = m.similar
+    let room = similar_room(m)
+    let w = if room.narrow { SIMILAR_NARROW_W } else { SIMILAR_W }
+    let list_h = room.rows.to_f64() * ITEM_H
+    let h = room.around + list_h + if room.narrow && room.map > 0.0 { room.map + 6.0 } else { 0.0 }
+    panel(mut v, m, (m.w - w) / 2.0, std.f64.max(4.0, (m.h - h) / 3.0), w, h) { mut v =>
+        for (key, by) in [(ui.KeyIn.Down, 1i64), (.Up, -1), (.Right, 1), (.Left, -1)] { v.key(key, ui.Mods {}, ask_similar(.Step { by })) }
+        if x.trying { v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, Msg.Undo) }
+        v.col("similar", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(10.0), gap: 6.0 }) { mut v =>
+            whole_line(mut v, "title", "Similar to ${x.name}", 13.0, ui.FACE_SEMIBOLD, TEXT)
+            whole_line(mut v, "state", m.similar_state(), 11.0, 0, DIM_TEXT)
+            let inner = w - 20.0
+            if room.narrow && room.map > 0.0 { similar_map(mut v, m, inner, room.map) }
+            v.row("both", ui.Box { w: .Fill, h: px(list_h), gap: 12.0 }) { mut v =>
+                if !room.narrow { similar_map(mut v, m, room.map, room.map) }
+                similar_list(mut v, m, room.rows, if room.narrow { inner } else { inner - room.map - 12.0 })
+            }
+            v.space()
+            let chosen = x.at.is_some()
+            if room.narrow { v.row("how many", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v => similar_count(mut v, m) } }
+            v.row("go", ui.Box { h: px(24.0), gap: 8.0 }) { mut v =>
+                if x.pad.is_some() { button(mut v, "next", "Try the next one", if x.found.is_empty() { .Off } else { .Plain }, 118.0, 24.0, false, ask_similar(.Step { by: 1 })) }
+                button(mut v, "more", "More like this", if chosen { .Plain } else { .Off }, 100.0, 24.0, false, ask_similar(.More))
+                v.describe(if chosen { 0 } else { ui.DISABLED }, "Looks for sounds like the chosen one")
+                if !room.narrow { v.space(); similar_count(mut v, m) }
+            }
+            v.row("foot", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                if x.pad.is_some() { button(mut v, "play", if m.clock.playing { "Stop song" } else { "Play song" }, .Plain, 76.0, 26.0, false, Msg.PlayStop) }
+                v.space()
+                button(mut v, "no", if x.pad.is_some() { "Cancel" } else { "Close" }, .Plain, 70.0, 26.0, false, Msg.Escape)
+                button(mut v, "yes", if x.pad.is_some() { "Keep it" } else { "Add to song" }, if chosen { .On } else { .Off }, 90.0, 26.0, false, ask_similar(.Use))
+                v.describe(if chosen { 0 } else { ui.DISABLED }, if x.pad.is_some() { "Keeps the chosen sound on the pad" } else { "Places the chosen sound at the start marker" })
+            }
+        }
+    }
+}
+
+priv fn similar_count(mut v: ui.View<Msg>, m: Model) {
+    v.stack("count", ui.Box { w: px(70.0), h: px(24.0) }) { mut v => v.decorative(); write(mut v, "Nearest ${m.similar.most}", 0.0, 5.0, 70.0, 14.0, TEXT, ui.Font.aligned(11.0, 0, .Right)) }
+    let spec = poraui.Slider { min: 5.0, max: MOST_SIMILAR.to_f32(), step: 5.0, width: SIMILAR_SLIDER_W.to_f32(), show_label: false }
+    poraui.slider(mut v, "most", "How many are shown", m.similar.most.to_f32(), pora_theme(m), spec) { count => ask_similar(.Most { count }) }
+}
+
+priv fn similar_list(mut v: ui.View<Msg>, m: Model, rows: u64, w: f64) {
+    let x: view Similar = m.similar
+    let shown = m.similar_shown()
+    if shown == 0 { v.stack("list", ui.Box { w: px(w), h: .Fill }) { _ => }; return }
+    let items = [poraui.Item { key: "$i", label: m.sound_title(x.found[i]) } for i in 0..shown]
+    let c = poraui.Collection.new(move items, .Single)
+    // The panel holds what is chosen and where the list stands, so these only go in.
+    let none: ui.Cmds<Msg> = ui.Cmds.new()
+    if x.at is .Some(at) { let _ = c.apply(.Pick { index: at }, mut none) }
+    let _ = c.apply(.Scroll { offset: (x.top.to_f64() * ITEM_H).to_f32() }, mut none)
+    c.mode = .None
+    v.stack("list", ui.Box { w: px(w), h: .Fill }) { mut v =>
+        // The rows of PoraUI have no name that the page could give to a screen reader, and the page leaves out what has none. So they
+        // are only drawn, and a clear button over each takes the press and the keys.
+        v.stack("drawn", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            let spec = poraui.ListBox { width: px(w - SIMILAR_FROM_W), row_height: ITEM_H.to_f32(), rows, checkmarks: false, surface: false }
+            poraui.list_box(mut v, "box", c, pora_theme(m), spec) { _ => ask_similar(.Step { by: 0 }) }
+        }
+        let clear = invisible(mut v)
+        for i in x.top..std.num.min(shown, x.top + rows) {
+            let y = (i - x.top).to_f64() * ITEM_H
+            let side = m.similar_side(x.found[i])
+            at_place(mut v, i, 0.0, y) { mut v => v.stack("row", ui.Box { w: px(w), h: px(ITEM_H) }) { mut v =>
+                write(mut v, side, w - SIMILAR_FROM_W + 8.0, 5.0, SIMILAR_FROM_W - 8.0, 14.0, DIM_TEXT, ui.Font.aligned(10.5, 0, .Right))
+                v.button_box("press", m.sound_title(x.found[i]), .Fill, .Fill, clear, ask_similar(.Pick { at: i }))
+                v.describe(if x.at == .Some(i) { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, side)
+                v.on_key(.Enter, ui.Mods {}, ask_similar(.Use))
+            } }
+        }
+    }
+}
+
+// The map. The list beside it says and does the same for the keyboard and for screen readers.
+priv fn similar_map(mut v: ui.View<Msg>, m: Model, w: f64, side: f64) {
+    let x: view Similar = m.similar
+    let left = (w - side) / 2.0
+    let middle = side / 2.0
+    let points = m.similar_points(side)
+    v.stack("map", ui.Box { w: px(w), h: px(side) }) { mut v =>
+        block(mut v, 0.0, 0.0, w, side, rgb(RULE))
+        block(mut v, 1.0, 1.0, w - 2.0, side - 2.0, rgb(FIELD))
+        let centred = ui.Font.aligned(10.0, 0, .Center)
+        write(mut v, "Brighter", 0.0, 4.0, w, 13.0, DIM_TEXT, centred)
+        write(mut v, "Darker", 0.0, side - 17.0, w, 13.0, DIM_TEXT, centred)
+        write(mut v, "Shorter", 6.0, side - 17.0, 60.0, 13.0, DIM_TEXT, ui.Font.sized(10.0, 0))
+        write(mut v, "Longer", w - 66.0, side - 17.0, 60.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
+        v.decorative()
+        v.canvas_static("points", ui.Size { w: w.to_f32(), h: side.to_f32() }, |mut c| {
+            let ring = ui.canvas.StrokeStyle { width: 1.0, ink: rgb(SOFT_RULE) }
+            for part in [0.5f64, 1.0] { c.arc(map_at(left + middle, middle), ((middle - MAP_EDGE) * part).to_f32(), 0.0, 6.2832, ring) }
+            dot(mut c, left + middle, middle, 6.0, TEXT)
+            for (i, a, b) in points {
+                let chosen = x.at == .Some(i)
+                if chosen { dot(mut c, left + a, b, 9.0, ON_EDGE) }
+                if chosen || x.pointed == .Some(x.found[i]) { dot(mut c, left + a, b, 7.0, ON) } else { dot(mut c, left + a, b, 4.5, LINK) }
+            }
+        })
+        // The name of the one under the pointer, or of the chosen one.
+        let named = if x.pointed is .Some(index) { points.find_index({ p => x.found[p.0] == index }) } else if x.at is .Some(at) { points.find_index({ p => p.0 == at }) } else { Option<u64>.None }
+        if named is .Some(n) { v.stack("name", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            let (i, a, b) = points[n]
+            let text = m.sound_title(x.found[i])
+            let long = std.f64.min(w - 8.0, text_width(text) + 12.0)
+            let at = std.f64.round(std.f64.clamp(left + a - long / 2.0, 4.0, w - 4.0 - long))
+            let top = std.f64.round(if b > 34.0 { b - 30.0 } else { b + 12.0 })
+            block(mut v, at - 1.0, top - 1.0, long + 2.0, 20.0, rgb(BUTTON_EDGE))
+            block(mut v, at, top, long, 18.0, rgb(FIELD))
+            write(mut v, text, at + 4.0, top + 2.0, long - 8.0, 14.0, TEXT, ui.Font.aligned(11.0, 0, .Center))
+        } }
+        v.rect("touch", ui.Box { w: .Fill, h: .Fill })
+        v.decorative()
+        v.on_input(|move e| {
+            let under = m.similar_under(side, e.x.to_f64() - left, e.y.to_f64())
+            match e.kind {
+                .Move => if under == m.similar.pointed { .Pass } else { .Send(ask_similar(.Point { index: under })) }
+                .Leave => if m.similar.pointed.is_none() { .Pass } else { .Send(ask_similar(.Point { index: .None })) }
+                .Down { button: .Left, .. } => if under is .Some(index) { .Send(ask_similar(.Take { index })) } else { .Take }
+                _ => .Pass
+            }
+        })
+    }
+}
+
+priv fn map_at(x: f64, y: f64) -> ui.canvas.Pt { ui.canvas.Pt.new(x.to_f32(), y.to_f32()) }
+
+// A full circle: a ring as wide as it is round. The page paints no triangles.
+priv fn dot(mut c: ui.canvas.Ctx, x: f64, y: f64, r: f64, ink: u32) {
+    c.arc(map_at(x, y), (r / 2.0).to_f32(), 0.0, 6.2832, ui.canvas.StrokeStyle { width: r.to_f32(), ink: rgb(ink) })
+}
