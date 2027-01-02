@@ -1,0 +1,140 @@
+/// The picture of Volume shape against the effect itself.
+namespace app;
+
+priv fn volume_shape_defaults() -> Vec<f64> { [p.default for p in catalog.params(catalog.VOLUME_SHAPE)] }
+
+// Gain of the effect on a steady 1, after it has settled, over one Every from `beat`.
+priv fn volume_shape_heard(p: [f64], rate: f64, bpm: f64, beat: f64) -> Vec<f64> {
+    let .Some(d) = move fx.Device.new(catalog.VOLUME_SHAPE, rate.to_f32()) else { assert false; return [] }
+    for i in 0..p.len() { assert d.set(i.to_u32(), p[i]) }
+    let every = volume_shape_every(p)
+    let frames = std.f64.ceil(every * 60.0 * rate / bpm).to_u64()
+    // Two rounds to settle Smooth, then one round to read. The device takes at most one block at a time.
+    let block = 512u64
+    for r in 0..3u64 {
+        let left = Vec.filled(frames, 1.0f32)
+        let right = left.clone()
+        let at = 0u64
+        while at < frames {
+            let n = std.num.min(block, frames - at)
+            let here = beat + r.to_f64() * every + at.to_f64() * bpm / (60.0 * rate)
+            d.process_at(mut left[at..at + n], mut right[at..at + n], here, bpm)
+            at += n
+        }
+        if r == 2 {
+            let n = VOLUME_SHAPE_LINE_N
+            let out: Vec<f64> = []
+            for i in 0..n {
+                let sample = std.num.min(frames - 1, i * (frames - 1) / (n - 1))
+                out.push(left[sample].to_f64())
+            }
+            return out
+        }
+    }
+    []
+}
+
+test "volume shape: the point is at the start on the beat, also after a tempo change" {
+    assert volume_shape_along(0.0, 1.0) == 0.0
+    assert volume_shape_along(4.0, 1.0) == 0.0
+    assert volume_shape_along(8.0, 4.0) == 0.0
+    assert std.f64.abs(volume_shape_along(2.5, 1.0) - 0.5) < 1.0e-12
+    let r = effects_rig()
+    add_named(mut r, "Volume shape")
+    let p = if r.m.song.device(edited(r)) is .Some(d) { d.params.clone() } else { [] }
+    r.m.place(session.beats_to_seconds(4.0, r.m.bpm()), false)
+    assert r.m.volume_shape_place(p) == 0.0
+    assert r.m.song.set_bpm(90.0)
+    r.m.place(session.beats_to_seconds(4.0, r.m.bpm()), false)
+    assert r.m.playhead() == 4.0 && r.m.volume_shape_place(p) == 0.0
+    assert r.m.song.set_bpm(140.0)
+    r.m.place(session.beats_to_seconds(8.0, r.m.bpm()), false)
+    assert r.m.volume_shape_place(p) == 0.0
+}
+
+test "volume shape: the line equals the gain of the effect" {
+    let cases: [(f64, f64, f64, f64, f64); 5] = [(100.0, 4.0, 0.0, 2.0, 120.0), (50.0, 4.0, 0.0, 2.0, 120.0), (100.0, 40.0, 3.0, 1.0, 120.0), (80.0, 10.0, 5.0, 3.0, 120.0), (100.0, 4.0, 3.0, 4.0, 60.0)]
+    for (amount, smooth, curve, every, bpm) in cases {
+        let p = volume_shape_defaults()
+        p[catalog.VSHAPE_AMOUNT.to_u64()] = amount
+        p[catalog.VSHAPE_SMOOTH.to_u64()] = smooth
+        p[catalog.VSHAPE_CURVE.to_u64()] = curve
+        p[catalog.VSHAPE_EVERY.to_u64()] = every
+        let drawn = volume_shape_gains(p, bpm)
+        let heard = volume_shape_heard(p, 48000.0, bpm, 0.0)
+        assert drawn.len() == heard.len()
+        for i in 0..drawn.len() {
+            assert std.f64.abs(drawn[i] - heard[i]) < 0.02
+        }
+    }
+    // Amount 0 leaves the line at full gain; Smooth changes the line.
+    let open = volume_shape_defaults()
+    open[catalog.VSHAPE_AMOUNT.to_u64()] = 0.0
+    for g in volume_shape_gains(open, 120.0) { assert std.f64.abs(g - 1.0) < 1.0e-9 }
+    let sharp = volume_shape_defaults()
+    sharp[catalog.VSHAPE_SMOOTH.to_u64()] = 1.0
+    let slow = volume_shape_defaults()
+    slow[catalog.VSHAPE_SMOOTH.to_u64()] = 100.0
+    let a = volume_shape_gains(sharp, 120.0)
+    let b = volume_shape_gains(slow, 120.0)
+    let differ = false
+    for i in 0..a.len() { if std.f64.abs(a[i] - b[i]) > 0.01 { differ = true } }
+    assert differ
+}
+
+test "volume shape: the other curves can be chosen from the picture, and the line can be read with the keyboard" {
+    let r = effects_rig()
+    add_named(mut r, "Volume shape")
+    r.redraw()
+    let .Some(found) = r.m.song.device(edited(r)) else { assert false; return }
+    assert r.m.picture_plot(found.to_owned()).is_some()
+    press_on(mut r, "Chop curve", 0)
+    assert r.m.song.device(edited(r)) is .Some(d) && d.params[catalog.VSHAPE_CURVE.to_u64()] == 3.0
+    press_on(mut r, "Volume over Every", 0)
+    command(mut r.m, Msg.VolumeShapeLine { event: poraui.ChartEvent.Inspect { index: 0 } })
+    r.redraw()
+    assert spoken_value(r, "Volume over Every").contains("Gain") || painted_text(r).contains("Volume over Every")
+}
+
+// A report of the open effect, with what `fx.Device.shape_hits` says.
+priv fn volume_shape_says(mut r: Rig, found: f64, loud: f64, since: f64) {
+    let report = report_of(0.0, -12.0, -12.0, -9.0)
+    for x in [found, loud, since] { report.push(x.to_f32()) }
+    assert r.m.measured_effect(edited(r), report)
+}
+
+test "volume shape: each hit that the effect found is a mark, as loud as it was, and the point starts there" {
+    let r = effects_rig()
+    add_named(mut r, "Volume shape")
+    let id = edited(r)
+    let _ = on(mut r.m, .Device { msg: .Set { index: catalog.VSHAPE_START, value: 1.0 } }, ui.Cmds.new())
+    r.m.place(10.0, false)
+    volume_shape_says(mut r, 7.0, 0.5, 2.0)
+    assert r.m.volume_shape_line.view().hits == [0.5]
+    volume_shape_says(mut r, 8.0, 0.25, 0.125)
+    // It grows louder, and the next report brings two more.
+    volume_shape_says(mut r, 8.0, 0.75, 0.125)
+    assert r.m.volume_shape_line.view().hits == [0.5, 0.75]
+    let .Some(found) = r.m.song.device(id) else { assert false; return }
+    let p = found.params.clone()
+    let span = volume_shape_every(p) * 60.0 / r.m.bpm().at(r.m.playhead())
+    assert std.f64.abs(r.m.volume_shape_place(p) - 0.125 / span) < 1.0e-6
+    volume_shape_says(mut r, 10.0, 0.5, 0.0)
+    assert r.m.volume_shape_line.view().hits.len() == 4 && r.m.volume_shape_place(p) == 0.0
+    // After a stop it counts anew.
+    volume_shape_says(mut r, 1.0, 0.5, 0.0)
+    assert r.m.volume_shape_line.view().hits == [0.5]
+}
+
+test "volume shape: all curves can be clicked in a window 1024 wide" {
+    let r = effects_rig()
+    r.m.w = 1024.0
+    add_named(mut r, "Volume shape")
+    r.redraw()
+    for i in 0..catalog.VSHAPE_CURVES.len() + 1 {
+        let (x, _, w, _) = r.control("${volume_shape_curve_name(i)} curve")
+        assert w >= 18.0 && x + w <= 1024.0
+    }
+    press_on(mut r, "Own points curve", 0)
+    assert r.m.song.device(edited(r)) is .Some(d) && d.params[catalog.VSHAPE_CURVE.to_u64()] == catalog.VSHAPE_OWN.to_f64()
+}

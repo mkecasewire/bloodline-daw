@@ -199,6 +199,9 @@ takes the marks away.
 - **See the echo of a Room.** Its picture shows the response over time: early reflections as lines, the tail behind them, and in pale what **Length** and **Fade-out** take away. Drag the start for **Pre-delay** and the end for **Length**. See [Each effect in detail](each-effect.md).
 - **See the peaks that Clipper takes away.** Drag the flat part up or down for the ceiling and the left side for the knee.
   Below it the red tips show the difference between the input and output peaks over three seconds.
+- **See the curve of Volume shape with the beat that runs through it.** The picture shows the gain over **Every**, the lines of the beats, and a
+  point that follows the song. **Amount** and **Smooth** change the line as they change the sound. If hits start the curve, each hit is
+  a mark above it, as loud as it was. Click a small picture to choose another curve. See [Effects](effects.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

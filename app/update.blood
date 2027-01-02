@@ -782,6 +782,11 @@ priv fn command(mut m: Model, move msg: Msg) {
             seen.state.apply(event)
             m.width_seen.set(move seen)
         }
+        .VolumeShapeLine { event } => {
+            let seen = m.volume_shape_line.take()
+            seen.state.apply(event)
+            m.volume_shape_line.set(move seen)
+        }
         .Finish { action } => m.on_finish(action)
         .Match { action } => m.on_match(action)
         .References { action } => m.on_reference(action)
