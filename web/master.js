@@ -39,13 +39,11 @@ export function fairGains(report) {
 
 /** Linear gains that keep the real loudness, and still keep both under full level. */
 export function realGains(report) {
-  const over = Math.max(0, report[BEFORE.peak], report[AFTER.peak])
-  const gain = 10 ** (-over / 20)
-  return [gain, gain]
+  return [BEFORE, AFTER].map(({ peak }) => 10 ** (-Math.max(0, report[peak]) / 20))
 }
 
 /** Bass of a stereo pair, in dB, from a one-pole low pass near 120 Hz. */
-export function bassDb(channels, rate) {
+export function bassDb(channels, rate, peak = 0) {
   const a = Math.exp((-2 * Math.PI * 120) / rate)
   let sum = 0
   let n = 0
@@ -58,7 +56,7 @@ export function bassDb(channels, rate) {
     }
   }
   const rms = Math.sqrt(sum / Math.max(1, n))
-  return rms > 1e-12 ? 20 * Math.log10(rms) : UNHEARD
+  return rms > 1e-12 ? 20 * Math.log10(rms) + turnedDown(peak) : UNHEARD
 }
 
 /**
@@ -229,7 +227,7 @@ export function createFinish({ context, sample, readPlan, readSpan = () => ({}),
       // An export turns a mix down that is over full level, and what is said of the mix is what its file has.
       send(3, [
         ...made.report.map((x, i) => (i < 2 ? x + turnedDown(made.peak) : x)),
-        bassDb(made.before, rate),
+        bassDb(made.before, rate, made.peak),
         bassDb(made.after, rate),
       ])
     } catch (error) {

@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { afterEach, test } from 'node:test'
 import { active } from './thread-worker.mjs'
-import { createFinish, fairGains, finishedFile, finishMix, longest, realGains } from './master.js'
+import { bassDb, createFinish, fairGains, finishedFile, finishMix, longest, realGains } from './master.js'
 import { readTags } from './tags.js'
 import { alloc, chunks, instantiate, lend, pull } from './wasm.js'
 import { encodeWav } from './wav.js'
@@ -224,12 +224,22 @@ test('both versions are compared at the same loudness and stay under full level'
   }
 })
 
+test('real loudness and bass use the file gain of each mix independently', () => {
+  const report = [-8, 6, -8, -14, -1, -14, -14, -1, 0, 1]
+  const [before, after] = realGains(report).map((gain) => 20 * Math.log10(gain))
+  assert.ok(Math.abs(report[2] + before - (report[5] + after)) < 1e-9)
+  assert.equal(after, 0)
+  const signal = [Float32Array.of(1, 1), Float32Array.of(1, 1)]
+  assert.ok(Math.abs(bassDb(signal, 48000, 10 ** (6 / 20)) - bassDb(signal, 48000) + 6) < 1e-9)
+  assert.equal(bassDb([new Float32Array(2)], 48000, 2), -70)
+})
+
 test('real loudness keeps the files as they are, and switching does not start the sound again', () => {
   const report = [-24, -8, -24, -14, -1.2, -14, -14, -1, 0, 1]
   const fair = fairGains(report)
   const real = realGains(report)
   assert.ok(Math.abs(20 * Math.log10(fair[0]) - 20 * Math.log10(fair[1]) - (report[5] - report[2])) < 0.2)
-  assert.equal(real[0], real[1])
+  assert.deepEqual(real, [1, 1])
   const starts = []
   const gains = []
   class FakeGain {
