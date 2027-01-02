@@ -11,6 +11,10 @@ takes the marks away.
 
 ## January 2027
 
+- **Check loops before packing.** In **Pack of loops to give away**, select a row or tick its track to include the whole track.
+  **Hear** plays the exported sound once and reports a sharp seam. The strip shows recording peaks or note velocities.
+  If a loop falls between bars, trim it or extend it before exporting.
+
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

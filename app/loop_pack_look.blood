@@ -1,0 +1,93 @@
+/// The pack list uses the same filtering and numbering as the archive.
+namespace app;
+
+priv fn pack_in_zip(m: Model, chosen: Vec<PackLoop>) -> Vec<PackLoop> {
+    [x.clone() for x in chosen if !(m.song.loop_trouble(x.of, !m.loop_pack.effects) is .Some(.Plugin { .. }))]
+}
+
+priv fn pack_bars(m: Model, x: PackLoop) -> str {
+    let (a, b) = m.song.loop_span(x.of) ?? (0.0, 0.0)
+    let n = m.bars().bars(b) - m.bars().bars(a)
+    if (n - std.f64.round(n)).abs() > 0.00001 { "${short_number(n, 2)} · trim to bars" } else { short_number(n, 0) }
+}
+
+// Source peaks, or note velocities for an instrument. Keep the positions of clips within named parts.
+priv fn pack_wave(mut v: ui.View<Msg>, m: Model, x: PackLoop) {
+    let (a, b) = m.song.loop_span(x.of) ?? (0.0, 0.0)
+    let scale = 30.0 / std.f64.max(0.0001, b - a)
+    let values = Vec.filled(30, 0.0f64)
+    for c in m.song.loop_clips(x.of) {
+        if m.song.holds_notes(c) {
+            for n in m.song.placed_notes(c) {
+                let i = std.num.min(29, (std.f64.max(0.0, n.start) * scale).to_u64())
+                values[i] = std.f64.max(values[i], n.velocity)
+            }
+        } else {
+            let first = std.num.min(29, (c.start * scale).to_u64())
+            let count = std.num.min(30 - first, std.num.max(1, ((c.end(m.bpm()) - c.start) * scale).to_u64()))
+            let peaks = Vec.filled(count, session.Peak { min: 0.0, max: 0.0 })
+            if m.song.peaks(c.sample, c.offset, c.offset + c.dur, mut peaks) {
+                for i in 0..count {
+                    values[first + i] = std.f64.max(values[first + i], std.f64.max(peaks[i].max.to_f64(), -peaks[i].min.to_f64()))
+                }
+            }
+        }
+    }
+    v.stack("wave", ui.Box { w: px(60.0), h: px(24.0) }) { mut v =>
+        for i in 0..values.len() {
+            let h = 1.0 + std.f64.min(1.0, values[i]) * 22.0
+            block(mut v, 2.0 * i.to_f64(), (24.0 - h) / 2.0, 1.5, h, rgb(LINK))
+        }
+    }
+}
+
+priv fn pack_table(mut v: ui.View<Msg>, m: Model, list: Vec<PackLoop>, actual: Vec<PackLoop>, running: bool) {
+    let theme = pora_theme(m)
+    let paths = m.pack_paths(actual)
+    let top = m.loop_pack.top
+    let end = std.num.min(list.len(), top + PACK_ROWS)
+    let items: Vec<poraui.Item> = []
+    let on: Vec<str> = []
+    let ids: Vec<u32> = []
+    for i in top..end {
+        let x = list[i]
+        ids.push(x.id)
+        let label = x.name.clone()
+        if !m.loop_pack.out.contains(x.id) {
+            on.push("${x.id}")
+            label = "Bounce first"
+            for j in 0..actual.len() { if x.id == actual[j].id { label = "${paths[j]}.wav"; break } }
+        }
+        if m.loop_pack.seams.contains(x.id) { label = "Fade ends · $label" }
+        items.push(poraui.Item { key: "${x.id}", label, cells: [pack_bars(m, x)] })
+    }
+    let table = poraui.Collection.new(move items, .Multiple)
+    table.selected = poraui.core.SelectedKeys.from_keys(on, .Multiple)
+    let cols = [poraui.TableColumn { title: "File in ZIP", sortable: false }, poraui.TableColumn { title: "Bars", width: px(154.0), sortable: false }]
+    v.row("loops", ui.Box { h: px(54.0 + PACK_ROW_H * PACK_ROWS.to_f64()), gap: 6.0 }) { mut v =>
+        poraui.table(mut v, "files", table, cols, theme, poraui.ListBox { width: px(378.0), rows: PACK_ROWS, row_height: PACK_ROW_H.to_f32(), disabled: running }) { event =>
+            if event is .Pick { index } && index < ids.len() { pack_msg(.Toggle { id: ids[index] }) } else { pack_msg(.Stay) }
+        }
+        v.col("actions", ui.Box { w: px(248.0) }) { mut v =>
+            v.row("heading", ui.Box { h: px(44.0), align: .Center }) { mut v =>
+                whole_line(mut v, "title", "Source                     Select track", 11.0, ui.FACE_SEMIBOLD, DIM_TEXT)
+            }
+            for i in top..end {
+                let x = list[i]
+                let id = x.id
+                let track = x.track
+                let name = if m.song.track(track) is .Some(t) { t.name.clone() } else { "Parts" }
+                let selected = !list.view_of().any({ k => k.track == track && m.loop_pack.out.contains(k.id) })
+                let keys = poraui.core.SelectedKeys.new()
+                if selected { let _ = keys.activate("track", .Single, .Replace, true) }
+                v.row_ix(i, ui.Box { h: px(PACK_ROW_H), gap: 6.0, align: .Center }) { mut v =>
+                    pack_wave(mut v, m, x)
+                    value_button(mut v, "hear", "Hear ${x.name} once", "Hear", if running { .Off } else { .Plain }, 44.0, 24.0, ui.Font.aligned(11.0, 0, .Center), pack_msg(.Hear { id }))
+                    v.col("track", ui.Box { w: px(130.0) }) { mut v =>
+                        poraui.checkbox_group(mut v, "by", [poraui.Item { key: "track", label: name }], keys, theme, poraui.Choice { size: .Sm, disabled: running }) { _ => pack_msg(.Track { id: track }) }
+                    }
+                }
+            }
+        }
+    }
+}
