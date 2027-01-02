@@ -1,0 +1,16 @@
+namespace app;
+
+test "the Chord keyboard adds a minor third, names the chord and reports a full row" {
+    let r = effects_rig()
+    add_named(mut r, "Chord")
+    r.m.on_chord_keys(.Toggle { index: 3 })
+    r.m.on_chord_keys(.Toggle { index: 2 })
+    assert shown_value(r, 0) == 3.0
+    let p = [shown_value(r, i) for i in 0..15u64]
+    let keys = [false; 128]
+    for n in chord_preview(p, 60) { keys[n.pitch.to_u64()] = true }
+    assert keys[60] && keys[63] && keys[67]
+    assert name_held(keys, .None) is .Some(c) && c.name == "Cm"
+    for i in [0u64, 1, 3, 4, 5] { r.m.on_chord_keys(.Toggle { index: i }) }
+    assert r.m.notice == "All six notes are in use. Remove one first."
+}

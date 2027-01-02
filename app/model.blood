@@ -737,6 +737,8 @@ pub enum Msg {
     /// For playing by hand; see `on_live`.
     Live { msg: LiveMsg }
     PanelKeys { msg: PanelKeysMsg }
+    /// A key of Chord, from its keyboard; see `on_chord_keys`.
+    ChordKeys { event: poraui.ToggleGroupEvent }
     /// For the named parts of the song; see `on_part`.
     Part { msg: PartMsg }
     /// For the search; see `on_find`.

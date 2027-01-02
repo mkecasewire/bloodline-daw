@@ -1,0 +1,78 @@
+/// A one-key preview using the same note effect as playback.
+namespace app;
+
+priv fn chord_preview(p: [f64], root: i32) -> Vec<notes.Note> {
+    session.play_notes(.Chord, [notes.Note { start: 0.0, length: 1.0, pitch: root, velocity: 1.0 }], p, 0.0, 2.0)
+}
+
+priv fn chord_input(m: Model, x: session.Device) -> i32 {
+    let down = m.sounding_on(m.track_of(x.id))
+    for i in 0..128u64 { if down[i] { return i.to_i32() } }
+    60
+}
+
+priv fn chord_key_pitch(p: [f64], root: i32, away: u64) -> i32 {
+    if p[notefx.CHORD_FOLLOW.to_u64()] == 0.0 { return root + away.to_i32() }
+    notefx.walk(root.to_i64(), away.to_i64(), p[notefx.CHORD_TONIC.to_u64()], p[notefx.CHORD_SCALE.to_u64()]).to_i32()
+}
+
+priv fn Model.on_chord_keys(mut m: Model, event: poraui.ToggleGroupEvent) {
+    let .Toggle { index } = event else { return }
+    if index >= 12 { return }
+    let .Some(d) = m.dock else { return }
+    let .Some(found) = m.song.device(d.device) else { return }
+    if found.kind != catalog.NOTE_CHORD { return }
+    let x = found.to_owned()
+    let away = (index + 1).to_f64()
+    let empty: Option<u32> = .None
+    for i in 0..6u32 {
+        let value = x.params[i.to_u64()]
+        if value == away { let _ = write_setting(mut m, x.id, i, 0.0); return }
+        if value == 0.0 && empty.is_none() { empty = .Some(i) }
+    }
+    let .Some(i) = empty else { m.notice = "All six notes are in use. Remove one first."; return }
+    let _ = write_setting(mut m, x.id, i, away)
+}
+
+priv fn chord_notes_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let root = chord_input(m, x)
+    let played = chord_preview(x.params, root)
+    let keys = [false; 128]
+    let level = [0.0f64; 128]
+    for n in played {
+        keys[n.pitch.to_u64()] = true
+        level[n.pitch.to_u64()] = n.velocity
+    }
+    let name = if name_held(keys, m.song.song_key()) is .Some(c) { m.prefs.notes.shown(c.name) } else { m.pitch_text(root) }
+    let theme = pora_theme(m)
+    let spec = poraui.ToggleButtonGroup { selection_mode: .Multiple, detached: true, separators: false, full_width: true, size: .Sm, radius: .Sm }
+    let selected = poraui.core.SelectedKeys.from_keys(["${x.params[i].to_u64()}" for i in 0..6u64 if x.params[i] > 0.0], .Multiple)
+    v.col("chord-notes", ui.Box { w: px(w), h: px(h), gap: 4.0 }) { mut v =>
+        poraui.chip(mut v, "name", name, theme, poraui.Chip { color: .Accent, size: .Sm })
+        let high = std.f64.max(18.0, h - 106.0)
+        v.stack("keys", ui.Box { w: px(w), h: px(high) }) { mut v =>
+            v.describe_image("Played key ${m.pitch_text(root)}, chord $name")
+            let slot = w / 13.0
+            for i in 0..13u64 {
+                let pitch = if i == 0 { root } else { chord_key_pitch(x.params, root, i) }
+                if pitch > 127 { continue }
+                let dark = (0x54au32 >> (pitch.to_u32() % 12)) & 1 == 1
+                let paper = rgb(if dark { EBONY } else { IVORY })
+                let ink = if i == 0 { rgb(SIGNAL) } else { ui.Color.mix_srgb(paper, rgb(LINK), level[pitch.to_u64()].to_f32()) }
+                block(mut v, slot * i.to_f64(), 0.0, slot - 1.0, if dark { high * 0.65 } else { high }, ink)
+            }
+        }
+        for row in 0..2u64 {
+            let from = row * 6
+            let items = [poraui.Item { key: "$i", label: m.tone(chord_key_pitch(x.params, root, i)) } for i in from + 1..from + 7]
+            v.col_ix(row, ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                poraui.toggle_button_group(mut v, "notes", items, selected, theme, spec) { e =>
+                    match e {
+                        .Toggle { index } => Msg.ChordKeys { event: .Toggle { index: from + index } }
+                        .Focus { nav } => Msg.ChordKeys { event: .Focus { nav } }
+                    }
+                }
+            }
+        }
+    }
+}
