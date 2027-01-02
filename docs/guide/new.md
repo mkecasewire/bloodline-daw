@@ -11,6 +11,7 @@ takes the marks away.
 
 ## January 2027
 
+- **Watch the bellows move in Accordion.** Hold a note and turn Bellows or Shake. The lights below the folds show which reeds the current register opens for each key.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

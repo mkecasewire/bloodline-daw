@@ -1,0 +1,13 @@
+namespace app;
+
+test "accordion bellows travel faster at high pressure and rest without keys" {
+    let slow = reed_advance(0.0, 0.5, 0.3, true)
+    assert slow > 0.0 && reed_advance(0.0, 0.5, 0.9, true) > slow
+    assert reed_advance(slow, 0.5, 1.0, false) == slow
+}
+
+test "accordion lights the three open reeds of the sixth index" {
+    let lamps = reed_lamps(6)
+    assert lamps.len() == 3 && lamps[0] == 1 && lamps[1] == 2 && lamps[2] == 3
+    assert reed_lamps(0).len() == 1 && reed_lamps(7).len() == 4
+}
