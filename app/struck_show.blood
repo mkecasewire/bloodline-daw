@@ -47,6 +47,7 @@ pub struct StruckShowPartial {
 @derive(Copy)
 pub struct StruckTones {
     pub device: u32 = 0
+    pending: Option<(u32, f64)> = .None
     pub down: [u64; 2] = [0; 2]
     pub age: f64 = 0.0
     pub pitch: u32 = 69
@@ -198,6 +199,17 @@ fn Model.struck_show_body(m: Model, x: session.Device) -> StruckShowBody {
 }
 
 // Read the velocity once, on the attack. The same pitch can have a different velocity in each clip.
+// The MIDI velocity belongs to this hit. It leaves the computer keyboard setting alone.
+fn Model.note_struck_velocity(mut m: Model, pitch: u32, velocity: f64) {
+    let id = m.face.device
+    let .Some(x) = m.song.device(id) else { return }
+    if x.kind != catalog.STRUCK || !x.on || m.live_track() != m.track_of(id) { return }
+    let tones = m.struck_tones.get()
+    if tones.device != id { tones = StruckTones { device: id } }
+    tones.pending = .Some((pitch, velocity))
+    m.struck_tones.set(tones)
+}
+
 priv fn Model.struck_velocity(m: Model, track: u32, pitch: u64) -> f64 {
     if m.live_track() == track && m.live_play.held[pitch] { return m.live_play.velocity }
     let beat = m.playhead()
@@ -244,6 +256,13 @@ pub fn Model.shake_struck(mut m: Model, seconds: f64) {
         }
         tones.down = struck_set_key(mut tones.down, k, keys[k])
     }
+    // Repeated taps and even a whole short note may have arrived between paints.
+    if x.on && tones.pending is .Some((pitch, velocity)) {
+        hit = true
+        tones.pitch = pitch
+        tones.velocity = velocity
+    }
+    tones.pending = .None
     if !hit && !tones.ringing { m.struck_tones.set(tones); return }
     let body = StruckShowBody { pitch: tones.pitch, velocity: tones.velocity, ..m.struck_show_body(x) }
     let (amps, t60s) = struck_show_modes(body)

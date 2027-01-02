@@ -45,6 +45,7 @@ test "Struck keeps the hit pitch and velocity and damps only by hand" {
         let r = wood_rig(catalog.STRUCK)
         let id = edited(r)
         r.m.face.playing = r.m.track_of(id)
+        r.m.face.device = id
         let _ = r.m.song.set_device_param(id, catalog.STRK_DAMP, damp)
         let _ = r.m.song.set_device_param(id, catalog.STRK_RELEASE, 0.25)
         r.m.live_play.velocity = 0.2
@@ -66,4 +67,23 @@ test "Struck keeps the hit pitch and velocity and damps only by hand" {
         if damp == 1.0 { assert after.live[0] <= hard * 0.0011 }
         else { assert after.live[0] > hard * 0.1 }
     }
+}
+
+test "Struck receives live velocity even with step entry off and two hits on the same key" {
+    let r = wood_rig(catalog.STRUCK)
+    let id = edited(r)
+    r.m.face.playing = r.m.track_of(id)
+    r.m.face.device = id
+    r.m.live_play.velocity = 0.6
+    r.m.live_play.held[72] = true
+    assert !r.m.step_note(72, 0.2, true)
+    r.m.shake_struck(0.01)
+    let soft = r.m.struck_tones.get()
+    assert soft.velocity == 0.2 && soft.pitch == 72
+    assert !r.m.step_note(72, 0.0, false)
+    assert !r.m.step_note(72, 0.95, true)
+    r.m.shake_struck(0.01)
+    let hard = r.m.struck_tones.get()
+    assert hard.velocity == 0.95 && hard.live[0] > soft.live[0]
+    assert r.m.live_play.velocity == 0.6
 }
