@@ -254,7 +254,7 @@ priv fn paint_slices(mut v: ui.View<Msg>, m: Model, c: session.Clip, cuts: [sess
             let left = cuts[i].inside / c.dur * w
             let end = if i + 1 < cuts.len() { cuts[i + 1].inside / c.dur * w } else { w }
             if i % 2 == 1 { block(mut v, left, 0.0, end - left, h, rgb(BUTTON)) }
-            if i == chosen { block(mut v, left, h - 3.0, end - left, 3.0, rgb(ON)) }
+            if i == chosen { block(mut v, left, h - 3.0, end - left, 3.0, rgb(LINK)) }
             if end - left > 20.0 { write(mut v, "${i + 1}", left + 4.0, 4.0, end - left - 4.0, 13.0, TEXT, ui.Font.sized(10.5, 0)) }
         }
     }

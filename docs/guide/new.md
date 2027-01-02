@@ -1113,8 +1113,6 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
 - **See the mix.** The new **Meters** show one large view that can be read from two metres: the [stereo](words.md#stereo) picture, the
   spectrum, or the loudness of the last minutes. The other two stay small beside it. Put a second track beside it to see where
   the two fight. [Meters](app) See [Measure, check and compare a mix](check-mix.md).
-- **Check the mix.** Bloodline listens to the song and lists what could be a problem. [Check the mix](app) See
-  [Measure, check and compare a mix](check-mix.md).
 - **Check the mix.** Bloodline listens to the song and shows each finding as a card, most important first, with
   **Listen** and **Change it**. [Check the mix](app) See [Measure, check and compare a mix](check-mix.md).
 - **Mix with knobs and faders.** Connect a MIDI controller or a Mackie Control desk, then right-click a volume or pan
@@ -1564,12 +1562,11 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   together an album…](app) Each file has the ISRC and the credits of its song. See [Put together an album](album.md).
 - **Finish a song for release.** Three steps: choose the goal, listen, save. Before and after play equally loud unless you
   ask for the real loudness, and the panel says what changed, such as 2 dB more bass or 4 dB louder. [Finish for release…](app) See
+  [Finish for release](finish.md).
 - **See whether the songs of an album fit together.** Each song shows its loudness over time and its loudness on one
   scale. A song that is far from the others is marked. Drag a song or a gap, and hear the last ten seconds of one with
   the first ten of the next. The whole length is below, with a mark at 74 minutes if you make a CD. [Put together an
   album…](app) See [Put together an album](album.md).
-- **Finish a song for release.** Choose a loudness and compare before and after. [Finish for release…](app) See
-  [Finish for release](finish.md).
 - **Take an arrangement to Ableton Live 12.** Save a set with its recordings and optional sound beside the notes.
   [Export for Ableton Live…](app) See [Export](export.md).
 - **Keep every move of your fingers between Live and Bloodline.** The slide and pressure of single notes now come in from a
