@@ -1,0 +1,143 @@
+/// The ring of sparks in the window of Drone. Each layer has as many sparks as its level, in its own colour, and the ring turns
+/// and grows while the track sounds.
+namespace app;
+
+/// The side of the square that the ring is drawn for.
+pub const DRONE_SHOW: f64 = 388.0
+
+// Sparks of a layer at its full level. A canvas takes 256 strokes, so two layers share one.
+priv const DRONE_FULL: f64 = 120.0
+// From the middle to the middle of the tube, and the tube itself.
+priv const DRONE_MEAN: f64 = 146.0
+priv const DRONE_TUBE: f64 = 17.0
+priv const DRONE_TILT: f64 = 0.35
+// The pace of each layer in seconds, as in `synth/drone.blood`.
+priv const DRONE_PERIODS: [f64; 4] = [31.83, 13.71, 54.73, 7.47]
+priv const DRONE_SIZES: [f64; 4] = [1.7, 1.4, 2.4, 1.55]
+// A track is silent for the picture at 48 decibels below full level.
+priv const DRONE_RANGE: f64 = 48.0
+
+/// Where the ring is. Only the song page moves it on.
+@derive(Copy)
+pub struct DroneShow {
+    /// Seconds that the track has sounded. They stand still in silence and for people who asked for less motion.
+    pub at: f64 = 0.0
+    /// How loud it is, from 0 to 1, followed slowly.
+    pub loud: f64 = 0.0
+}
+
+/// One spark: its middle, half its height, its colour and how much it covers.
+@derive(Copy)
+struct DroneSpark { x: f64, y: f64, half: f64, ink: u32, alpha: f64, layer: u64 }
+
+/// Moves the ring of the open window on by `passed` seconds, and asks for another frame only while something changes.
+fn Model.advance_drone(mut m: Model, passed: f64) {
+    if m.face.device == 0 { return }
+    let tracks = m.song.project().tracks.view_of()
+    for i in 0..tracks.len() {
+        let .Some(x) = tracks[i].instrument else { continue }
+        if x.id != m.face.device { continue }
+        if x.kind != catalog.DRONE { return }
+        let goal = 0.0f64
+        if x.on && 2 * i + 3 < m.levels.len() {
+            let peak = std.f64.max(m.levels[2 * i + 2].now, m.levels[2 * i + 3].now)
+            if peak > 0.0 { goal = std.f64.clamp(1.0 + 20.0 * std.f64.log10(peak) / DRONE_RANGE, 0.0, 1.0) }
+        }
+        let was = m.face.drone
+        let now = was
+        if m.rotor.still {
+            // Without motion it is either lit or not.
+            now.loud = if goal > 0.0 { 1.0 } else { 0.0 }
+            if now.loud != was.loud { m.face.drone = now; m.ticked = true }
+            return
+        }
+        now.loud += (goal - was.loud) * (1.0 - std.f64.exp(-passed / 0.9))
+        if goal == 0.0 && now.loud < 0.004 { now.loud = 0.0 }
+        if now.loud == 0.0 && was.loud == 0.0 { return }
+        now.at += passed * std.f64.min(1.0, 4.0 * now.loud)
+        m.face.drone = now
+        m.rotor.turns = true
+        m.ticked = true
+        return
+    }
+}
+
+// The next four are from SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi: `h1`, `sample_torus`, `paint_particles` and
+// `paint_embers` of its `src/particles.blood`, as `particle_torus` uses them. Changed here: the ring turns in its own plane, and the
+// settings of the synth give the number of sparks, their colours and their paths.
+
+// A number from 0 to 1 that always belongs to the same seed.
+priv fn drone_hash(x: f64) -> f64 { std.f64.fract(std.f64.sin(x * 12.9898 + 4.1414) * 43758.5453 + 50000.0) }
+
+// A place on the torus, as its angle around the ring, its distance from the middle and its height.
+priv fn drone_torus(fi: f64) -> (f64, f64, f64) {
+    let v = std.f64.fract(fi * 0.7548776662 + 0.13) * std.f64.TAU
+    let tube = DRONE_TUBE * (0.94 + 0.12 * drone_hash(fi * 3.9 + 0.4)) * (0.35 + 0.65 * drone_hash(fi * 2.2 + 0.9))
+    (fi * 2.39996323, DRONE_MEAN + tube * std.f64.cos(v), tube * std.f64.sin(v))
+}
+
+/// The sparks for the settings `p`, in the same order each time.
+fn drone_sparks(p: [f64], show: DroneShow, flies: bool, on: bool) -> Vec<DroneSpark> {
+    let out: Vec<DroneSpark> = []
+    let wander = p[catalog.DRONE_WANDER.to_u64()]
+    let threat = p[catalog.DRONE_THREAT.to_u64()]
+    let (ct, st) = (std.f64.cos(DRONE_TILT), std.f64.sin(DRONE_TILT))
+    let turn = 0.16 * show.at
+    for layer in 0..4u64 {
+        let count = std.f64.ceil(DRONE_FULL * std.f64.clamp(p[DRONE_LAYERS[layer].0.to_u64()], 0.0, 1.0)).to_u64()
+        let strong = std.f64.sqrt(std.f64.clamp(drone_level(p, layer, show.at), 0.0, 1.0))
+        for i in 0..count {
+            let fi = (4 * i + layer).to_f64()
+            let (u, far, high) = drone_torus(fi)
+            far *= 1.0 + 0.09 * threat * (std.f64.sin(3.0 * u) + 0.6 * std.f64.sin(5.0 * u + 1.0))
+            let sway = std.f64.TAU * (show.at / DRONE_PERIODS[layer] + drone_hash(fi * 1.91))
+            far += 12.0 * wander * std.f64.sin(sway)
+            high += 12.0 * wander * std.f64.cos(sway)
+            let fade = 1.0f64
+            let half = DRONE_SIZES[layer] * (0.7 + 0.7 * drone_hash(fi * 0.77 + 0.4))
+            if layer == 3 && flies {
+                // An ember leaves the ring, the further the louder the track, and goes out.
+                let age = std.f64.fract(0.3 * show.at + drone_hash(fi * 1.31 + 0.7))
+                far += show.loud * 80.0 * age * (1.0 - 0.45 * age) * (0.6 + 0.9 * drone_hash(fi * 3.1 + 0.2))
+                fade = 1.0 - show.loud * (1.0 - std.f64.sin(std.f64.PI * age))
+                half *= 1.0 - 0.4 * show.loud * age
+            }
+            far *= 0.84 + 0.16 * show.loud
+            let (x, y) = (far * std.f64.cos(u + turn), far * std.f64.sin(u + turn))
+            let deep = (y * st + high * ct) / DRONE_MEAN
+            let near = 1.0 / (1.0 + 0.16 * deep)
+            let front = std.f64.clamp(0.5 - 1.1 * deep, 0.0, 1.0)
+            out.push(DroneSpark {
+                x: DRONE_SHOW / 2.0 + x * near, y: DRONE_SHOW / 2.0 - (y * ct - high * st) * near, half: half * near * (0.85 + 0.35 * front)
+                ink: if on { DRONE_COLOURS[layer] } else { 0x526276 }
+                alpha: fade * (0.45 + 0.55 * front) * (0.5 + 0.5 * strong) * (0.5 + 0.5 * show.loud), layer
+            })
+        }
+    }
+    out
+}
+
+/// Draws the ring `w` wide and `h` high with its middle in the middle, on a faint light in the colour of the strongest layer.
+fn drone_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let show = m.face.drone
+    let sparks = drone_sparks(x.params, show, !m.rotor.still, x.on)
+    let scale = std.f64.min(w, h) / DRONE_SHOW
+    let strongest = 0u64
+    for i in 1..4u64 { if x.params[DRONE_LAYERS[i].0.to_u64()] > x.params[DRONE_LAYERS[strongest].0.to_u64()] { strongest = i } }
+    for half in 0..2u64 {
+        v.canvas_static(if half == 0 { "sparks" } else { "more sparks" }, ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
+            if half == 0 && !sparks.is_empty() && x.on {
+                let middle = ui.canvas.Pt.new((w / 2.0).to_f32(), (h / 2.0 + 3.0 * scale).to_f32())
+                let radius = (scale * DRONE_MEAN * (0.84 + 0.16 * show.loud)).to_f32()
+                for i in 1..9u64 { drone_band(mut c, middle, radius, (scale * 9.0 * i.to_f64()).to_f32(), DRONE_COLOURS[strongest], (0.004 + 0.01 * show.loud).to_f32()) }
+            }
+            for s in sparks {
+                if s.layer / 2 != half { continue }
+                let (left, top, d) = (w / 2.0 + scale * (s.x - DRONE_SHOW / 2.0), h / 2.0 + scale * (s.y - DRONE_SHOW / 2.0), 0.7071 * scale * s.half)
+                // A stroke as wide as it is long is a small square on its corner. The page paints no triangles.
+                c.line(ui.canvas.Pt.new((left - d).to_f32(), (top - d).to_f32()), ui.canvas.Pt.new((left + d).to_f32(), (top + d).to_f32())
+                    ui.canvas.StrokeStyle { width: (2.0 * 1.4142 * d).to_f32(), ink: ui.Color.from_rgb(s.ink, s.alpha.to_f32()) })
+            }
+        })
+    }
+}
