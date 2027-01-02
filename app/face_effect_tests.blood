@@ -165,3 +165,29 @@ test "a tab shows its band, and a band chosen in the picture opens its tab" {
     r.click(0, bx, by)
     assert r.m.dock is .Some(d) && d.band == 1 && !r.controls("Band 2 gain").is_empty()
 }
+
+test "a band grabbed in the picture opens its tab, also from that of the whole effect" {
+    let (r, _) = effect_window(catalog.LARGE_EQ)
+    let .Some((x, y)) = tab_at(r, "Whole effect\u{a0}") else { assert false; return }
+    r.click(0, x, y)
+    assert r.controls("Band 2 gain").is_empty()
+    let (bx, by) = r.m.handle(r.m.song.project().tracks[0].effects[0].clone(), 1)
+    r.click(0, bx, by)
+    assert !r.controls("Band 2 gain").is_empty()
+}
+
+test "the lists of sounds fit in the window of every effect" {
+    for kind in with_a_window() {
+        let (r, _) = effect_window(kind)
+        let (w, h) = face_size(kind)
+        for menu in [effect_sounds_menu(kind), Menu.MySounds { view: .All }] {
+            r.m.menu = menu
+            r.redraw()
+            let all = r.controls("")
+            assert !all.is_empty()
+            for (a, b, cw, ch) in all {
+                if !(a >= 0.0 && b >= 0.0 && a + cw <= w && b + ch <= h) { std.test.fail_msg("${catalog.kind_name(kind) ?? ""}: a control at $a, $b, $cw wide and $ch high") }
+            }
+        }
+    }
+}

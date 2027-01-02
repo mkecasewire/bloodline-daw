@@ -5,8 +5,8 @@ namespace app;
 
 /// The size that the front of an effect is drawn for.
 pub const EFFECT_FACE: (f64, f64) = (960.0, 600.0)
-/// The same for an effect on notes, which has neither a picture nor a sound to measure.
-pub const NOTE_EFFECT_FACE: (f64, f64) = (960.0, 310.0)
+/// The same for an effect on notes, which has neither a picture nor a sound to measure. It is as high as its tallest list, "My sounds".
+pub const NOTE_EFFECT_FACE: (f64, f64) = (960.0, 414.0)
 
 priv const FRONT_EDGE: f64 = 16.0
 priv const FRONT_TOP: f64 = 14.0
