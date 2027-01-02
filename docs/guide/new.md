@@ -11,6 +11,9 @@ takes the marks away.
 
 ## January 2027
 
+- **Follow a beat on the pads of the Drum synth.** Open its [window](each-instrument.md): a light runs to the pad that was hit last, brighter for
+  louder hits, and goes out as the drum dies away. The row below the pads shows the hits of the last two bars, the newest on the
+  right. See [Drums](drums.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
