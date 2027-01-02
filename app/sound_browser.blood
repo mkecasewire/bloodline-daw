@@ -280,9 +280,13 @@ priv fn Model.show_sounds(mut m: Model) {
     if d.instrument { m.open_sounds_on(d) }
 }
 
-/// The instrument track that was chosen last, if there is one.
+/// The instrument track that was chosen last, if there is one. For a track without an instrument, the first that plays its notes.
 priv fn Model.sound_track(m: Model) -> Option<session.Track> {
-    if chosen_track(m) is .Some(id) && m.song.track(id) is .Some(t) && t.kind == session.TRACK && t.instrument.is_some() { .Some(t.to_owned()) } else { .None }
+    let id = chosen_track(m)?
+    let ids: Vec<u32> = [id]
+    ids.append_move(m.song.layers_of(id))
+    for x in ids { if m.song.track(x) is .Some(t) && t.kind == session.TRACK && t.instrument.is_some() { return .Some(t.to_owned()) } }
+    .None
 }
 
 /// Makes the list once for the search with Ctrl+K, which `sounds_with` then looks through at every letter.

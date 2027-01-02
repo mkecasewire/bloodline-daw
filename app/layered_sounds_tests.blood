@@ -207,3 +207,21 @@ test "one's own layers are kept with their levels and keys, and replace others i
     assert !other.m.load_sounds(std.bytes.of_str(kept.replace("\"low\":54", "\"low\":540")))
     assert !other.m.load_sounds(std.bytes.of_str(kept.replace("\"name\":\"Tines\"", "\"name\":\"\"")))
 }
+
+test "after one that divides the keyboard, Ctrl+K still replaces it, and a double click on the track with the notes writes notes" {
+    let r = Rig.empty()
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    r.m.search_sounds("upright bass and piano", mut cmds)
+    r.redraw()
+    r.press_button("Upright bass and piano")
+    r.key(0, 13.0)
+    // Row 0 is the group.
+    r.twice((at(1.0), LANES_Y + 66.0 + 30.0))
+    let clips = r.m.song.project().clips
+    assert clips.len() == 1 && clips[0].track == track_by_name(r.m, "Notes")
+    r.m.search_sounds("cellos and piano", mut cmds)
+    r.redraw()
+    r.press_button("Cellos and piano")
+    r.key(0, 13.0)
+    assert layered_text(r.m) == ["[Cellos and piano]", "Notes:none", "Cellos:Cello song 0-59 -2", "Piano:Concert grand 60-127 0"]
+}

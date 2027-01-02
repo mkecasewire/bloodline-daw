@@ -32,7 +32,7 @@ priv fn first_sound(mut m: Model, track: u32) -> bool {
 /// False anywhere else.
 pub fn Model.notes_at(mut m: Model, x: f64, y: f64) -> bool {
     let .Some(track) = m.track_at(y) else { return false }
-    if !(m.song.track(track) is .Some(t) && t.instrument.is_some()) { return false }
+    if !m.song.plays_notes(track) { return false }
     let beat = std.f64.clamp(m.beat_at(x), 0.0, session.MAX_BEATS)
     let from = m.bars().beat_of(std.f64.floor(m.bars().bars(beat)))
     for c in m.song.project().clips {
@@ -79,7 +79,7 @@ priv fn paint_hints(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
     for row in rows {
         if !row_visible(row, m.lanes_h()) { continue }
         let t = p.tracks[row.ix]
-        if t.instrument.is_none() || p.clips.view_of().any({ c => c.track == t.id }) { continue }
+        if !m.song.plays_notes(t.id) || p.clips.view_of().any({ c => c.track == t.id }) { continue }
         write(mut v, "Double-click to write notes", 12.0, row.y + std.f64.floor((row.h - 15.0) / 2.0), m.timeline_w() - 24.0, 14.0, DARK, ui.Font.sized(11.0, 0))
     }
 }
