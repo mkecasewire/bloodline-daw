@@ -2,7 +2,7 @@
 namespace app
 
 /// The front at its natural size.
-pub const JUNEBUG_FACE: (f64, f64) = (1060.0, 540.0)
+pub const JUNEBUG_FACE: (f64, f64) = (1060.0, 652.0)
 
 priv const JUNE_INK: u32 = 0x163336
 priv const JUNE_CASE: u32 = 0xeee9d9
@@ -26,7 +26,7 @@ priv fn june_group(mut v: ui.View<Msg>, name: str, left: f64, w: f64) {
 }
 
 // The engraved marks have their own canvas. They do not follow the oscillator.
-priv fn june_case(mut v: ui.View<Msg>, play: bool) {
+priv fn june_case(mut v: ui.View<Msg>, play: bool, focus: u32) {
     block(mut v, 0.0, 0.0, 1060.0, 540.0, rgb(0xbcb9aa))
     june_plate(mut v, 2.0, 0.0, 1056.0, 535.0, JUNE_CASE, 13.0)
     for i in 0..5u64 {
@@ -56,6 +56,12 @@ priv fn june_case(mut v: ui.View<Msg>, play: bool) {
     write(mut v, "CHORUS", 34.0, 487.0, 73.0, 18.0, JUNE_FACE, ui.Font.sized(13.0, ui.FACE_BOLD))
     write(mut v, "Synthin by binpas", 650.0, 477.0, 384.0, 18.0, JUNE_INK, ui.Font.aligned(13.0, ui.FACE_BOLD, .Right))
     write(mut v, "https://github.com/binpas/synthin", 650.0, 497.0, 384.0, 16.0, JUNE_TEAL, ui.Font.aligned(12.0, 0, .Right))
+    if !play && focus == 4 { june_plate(mut v, 162.0, 247.0, 260.0, 4.0, JUNE_TEAL, 2.0) }
+    if focus == 11 {
+        june_plate(mut v, 544.0, 58.0, 360.0, 4.0, JUNE_TEAL, 2.0)
+        if !play { june_plate(mut v, 552.0, 247.0, 128.0, 4.0, JUNE_TEAL, 2.0) }
+    }
+    if focus == 23 { june_plate(mut v, 116.0, 518.0, 504.0, 4.0, JUNE_MINT, 2.0) }
     v.canvas_static("engraving", ui.Size { w: 1060.0, h: 540.0 }, |mut c| {
         let pen = ui.canvas.StrokeStyle { width: 1.0, ink: rgb(0x2a4b4c) }
         for i in 0..13u64 {
@@ -73,7 +79,8 @@ priv fn june_case(mut v: ui.View<Msg>, play: bool) {
 // The oscillator shapes and four low-pass stages follow junebug/voice.blood.
 // Solve the four stages with linear feedback for a small, bounded drawing.
 // With the sub turned up one full cycle includes two turns of the upper wave.
-priv fn june_cycle(m: Model, x: session.Device, pitch: i32, active: bool) -> Vec<(f64, f64)> {
+priv fn june_cycle(m: Model, x: session.Device, note: JuneNote) -> Vec<(f64, f64)> {
+    let (pitch, active) = (note.pitch, note.active)
     let phase = if active { std.f64.fract(m.air_time() * m.value_now(x, 0)) } else { 0.25 }
     let sway = 1.0 - (phase * 4.0 - 2.0).abs()
     let width = 0.5 + 0.45 * m.value_now(x, 4) * (if m.value_now(x, 5) > 0.5 { 1.0 } else { 0.5 + 0.5 * sway })
@@ -85,9 +92,7 @@ priv fn june_cycle(m: Model, x: session.Device, pitch: i32, active: bool) -> Vec
     let pitch_hz = 440.0 * std.f64.pow(2.0, (pitch.to_f64() - 69.0 + m.value_now(x, 36) / 100.0) / 12.0 + octave)
     let turns = if sub > 0.0 { 2.0f64 } else { 1.0f64 }
     let rate = 128.0 * pitch_hz / turns
-    let env = m.value_now(x, 14) * m.value_now(x, 21) * (if m.value_now(x, 13) > 0.5 { -10.0 } else { 10.0 })
-    let follow = (pitch.to_f64() - 60.0) * m.value_now(x, 16) / 12.0
-    let hz = m.value_now(x, 11) * std.f64.pow(2.0, env + follow + 4.0 * sway * m.value_now(x, 15) * m.value_now(x, 15))
+    let hz = june_cutoff(m, x, note, sway)
     let k = std.f64.tan(std.f64.PI * std.f64.min(0.4, hz / rate))
     let a = k / (1.0 + k)
     let peak = std.f64.min(3.94, 4.5 * m.value_now(x, 12))
@@ -122,16 +127,12 @@ priv fn june_cycle(m: Model, x: session.Device, pitch: i32, active: bool) -> Vec
     [(38.0 + 468.0 * i.to_f64() / 127.0, 140.0 - wave[i] * scale) for i in 0..128u64]
 }
 
-priv fn june_scope(mut v: ui.View<Msg>, m: Model, x: session.Device) {
-    let .Some(d) = m.dock else { return }
-    let keys = m.sounding_on(d.track)
-    let pitch = 60i32
-    let active = false
-    for i in 0..128u64 { if keys[i] { pitch = i.to_i32(); active = true } }
+priv fn june_scope(mut v: ui.View<Msg>, m: Model, x: session.Device, note: JuneNote) {
+    let (pitch, active) = (note.pitch, note.active)
     write(mut v, "FILTERED WAVE", 38.0, 65.0, 180.0, 16.0, JUNE_MINT, ui.Font.sized(11.0, ui.FACE_BOLD))
     let label = if active { "Playing" } else { "Preview" }
     write(mut v, "$label   ·   ${m.pitch_text(pitch)}", 306.0, 65.0, 200.0, 16.0, JUNE_FACE, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Right))
-    let wave = june_cycle(m, x, pitch, active)
+    let wave = june_cycle(m, x, note)
     v.canvas_static("cycle", ui.Size { w: 524.0, h: 208.0 }, |mut c| {
         for i in 0..64u64 {
             let (a, b) = wave[i * 2]
@@ -233,15 +234,27 @@ priv fn june_play(mut v: ui.View<Msg>, m: Model, x: session.Device) {
 
 /// The moving wave shows the oscillator after filtering and before the chorus.
 pub fn draw_junebug_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let .Some(dock) = m.dock else { return }
+    let note = june_note(m, dock.track)
+    june_path(mut v, m, x, note)
+    at_place(mut v, 6000, 0.0, 112.0) { mut v =>
+        v.stack("controls", ui.Box { w: px(1060.0), h: px(540.0) }) { mut v =>
+            june_controls(mut v, m, x, note)
+        }
+    }
+}
+
+priv fn june_controls(mut v: ui.View<Msg>, m: Model, x: session.Device, note: JuneNote) {
+    let focus = if m.hover is .Setting { id, index, .. } && id == x.id { index } else { 0u32 }
     let play = m.dock is .Some(d) && d.page == 1
     v.stack("case", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.decorative()
         if !play { write(mut v, "Range", 166.0, 265.0, 55.0, 16.0, JUNE_INK, ui.Font.sized(11.0, 0)) }
-        june_case(mut v, play)
+        june_case(mut v, play, focus)
     }
     v.stack("preview", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.decorative()
-        june_scope(mut v, m, x)
+        june_scope(mut v, m, x, note)
     }
     for i in 0..2u64 {
         at_place(mut v, 10 + i, 772.0 + 136.0 * i.to_f64(), 12.0) { mut v =>

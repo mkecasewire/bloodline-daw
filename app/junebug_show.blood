@@ -1,0 +1,103 @@
+/// Junebug signal path, modelled from the newest held note and the current controls.
+namespace app;
+
+@derive(Copy)
+struct JuneNote { pitch: i32 = 60, age: f64 = 0.0, active: bool = false }
+
+fn june_note(m: Model, track: u32) -> JuneNote {
+    let newest = JuneNote {}
+    if m.live_track() == track {
+        for (key, at) in m.live_play.pressed_at {
+            if m.live_play.held[key.to_u64()] {
+                newest = JuneNote { pitch: key.to_i32(), age: if at < m.clock.now { (m.clock.now - at).to_f64() / 1.0e9 } else { 0.0 }, active: true }
+            }
+        }
+    }
+    if !m.clock.playing || m.playing(track).now != 0.0 { return newest }
+    let beat = m.playhead()
+    for c in m.song.project().clips {
+        if c.track != track || c.mute.is_some() || beat < c.start || beat >= c.start + c.dur { continue }
+        let at = beat - c.start + c.offset
+        for n in m.song.clip_notes(c.id) ?? [] {
+            if n.mute || n.start > at || at >= n.start + n.length { continue }
+            let age = session.beats_to_seconds(at - n.start, m.bpm())
+            if !newest.active || age < newest.age { newest = JuneNote { pitch: n.pitch, age, active: true } }
+        }
+    }
+    newest
+}
+
+fn june_pulse(t: f64, width: f64) -> f64 { (if t < width { 2.0 } else { 0.0 }) - 2.0 * width }
+
+fn june_cutoff(m: Model, x: session.Device, note: JuneNote, sway: f64) -> f64 {
+    let base = m.value_now(x, 11)
+    if !note.active { return base }
+    let attack = std.f64.max(0.0001, 0.62 * m.value_now(x, 19))
+    let decay = std.f64.max(0.0001, 0.33 * m.value_now(x, 20))
+    let peak = 1.609438 * attack
+    let hold = m.value_now(x, 21)
+    let level = if m.rotor.still { hold } else if note.age < peak { 1.25 * (1.0 - std.f64.exp(-note.age / attack)) }
+        else { hold + (1.0 - hold) * std.f64.exp((peak - note.age) / decay) }
+    let wait = m.value_now(x, 1)
+    let late = if wait <= 0.0011 { 1.0 } else { std.f64.clamp(2.0 * note.age / wait - 1.0, 0.0, 1.0) }
+    let env = m.value_now(x, 14) * level * (if m.value_now(x, 13) > 0.5 { -10.0 } else { 10.0 })
+    let follow = (note.pitch.to_f64() - 60.0) * m.value_now(x, 16) / 12.0
+    std.f64.clamp(base * std.f64.pow(2.0, env + follow + 4.0 * late * sway * m.value_now(x, 15) * m.value_now(x, 15)), 1.0, 20000.0)
+}
+
+// Delay in milliseconds in the two bucket brigades, from synthkit/effects.blood.
+fn june_sides(mode: u32, time: f64) -> (f64, f64) {
+    if mode == 0 { return (0.0, 0.0) }
+    let rate = match mode { 1 => 0.513f64, 2 => 0.863, _ => 9.75 }
+    let turn = (1.0 - (std.f64.fract(time * rate) * 4.0 - 2.0).abs()) * 1.845 * (if mode == 3 { 0.108 } else { 1.0 })
+    (3.505 + turn, if mode == 3 { 3.505 + turn } else { 3.505 - turn })
+}
+
+priv fn june_plot(mut v: ui.View<Msg>, m: Model, id: u32, index: u32, left: f64, title: str, data: poraui.ChartData) {
+    at_place(mut v, 5000 + index.to_u64(), left, 6.0) { mut v =>
+        v.col("plot", ui.Box { w: px(336.0), h: px(102.0) }) { mut v =>
+            line(mut v, "title", title, 12.0, ui.FACE_SEMIBOLD, TEXT)
+            poraui.line_chart(mut v, "curve", title, data, poraui.ChartState.new(), pora_theme(m), poraui.Chart {
+                width: 336.0, height: 80.0, axes: false, grid: false, legend: false, curve: .Linear, tooltip: false, animate: false
+            }) { event => .Hover { grab: if event is .Inspect { .. } { .Setting { id, index, strip: false } } else { .None } } }
+        }
+    }
+}
+
+fn june_path(mut v: ui.View<Msg>, m: Model, x: session.Device, note: JuneNote) {
+    let time = if note.active { m.air_time() } else { 0.0 }
+    let sway = if note.active { 1.0 - (std.f64.fract(time * m.value_now(x, 0)) * 4.0 - 2.0).abs() } else { 0.0 }
+    let width = 0.5 + 0.45 * m.value_now(x, 4) * (if m.value_now(x, 5) > 0.5 { 1.0 } else { 0.5 + 0.5 * sway })
+    let saw = 0.5 * m.value_now(x, 7)
+    let pulse = 0.5 * m.value_now(x, 6)
+    let sub = 0.65 * m.value_now(x, 8) * m.value_now(x, 8)
+    let noise = 0.8 * m.value_now(x, 9) * m.value_now(x, 9)
+    let cutoff = june_cutoff(m, x, note, sway)
+    let peak = 4.5 * m.value_now(x, 12)
+    let mode = m.value_now(x, 23).to_u32()
+    let wave: Vec<f64> = []
+    let response: Vec<f64> = []
+    let left: Vec<f64> = []
+    let right: Vec<f64> = []
+    for i in 0..96u64 {
+        let t = i.to_f64() / 96.0
+        let p = std.f64.fract(2.0 * t)
+        wave.push(saw * (2.0 * p - 1.0) + pulse * june_pulse(p, width)
+            + sub * (if t < 0.5 { 1.0 } else { -1.0 }) + noise * std.f64.sin(i.to_f64() * i.to_f64() * 1.71))
+        // Magnitude of 1 / ((1 + j f/fc)^4 + resonance).
+        let f = 20.0 * std.f64.pow(1000.0, t) / cutoff
+        let a = 1.0 - 6.0 * f * f + f * f * f * f + peak
+        let b = 4.0 * f * (1.0 - f * f)
+        response.push(1.0 / std.f64.sqrt(std.f64.max(0.01, a * a + b * b)))
+        let (l, r) = june_sides(mode, time + t)
+        left.push(l)
+        right.push(r)
+    }
+    let labels = ["$i" for i in 0..96u64]
+    june_plot(mut v, m, x.id, 4, 14.0, "Oscillator · ${m.pitch_text(note.pitch)} · ${std.f64.round(width * 100.0).to_u32()}% pulse width",
+        poraui.ChartData.new(labels.clone(), [poraui.ChartSeries { label: "Mix", values: wave }], .Decimal).with_range(.Some(-2.0), .Some(2.0)))
+    june_plot(mut v, m, x.id, 11, 362.0, "Filter · ${std.f64.round(cutoff).to_u32()} Hz",
+        poraui.ChartData.new(labels.clone(), [poraui.ChartSeries { label: "Gain", values: response }], .Decimal))
+    june_plot(mut v, m, x.id, 23, 710.0, if mode == 0 { "Chorus · off" } else { "Chorus · left and right delay (ms)" },
+        poraui.ChartData.new(move labels, [poraui.ChartSeries { label: "Left", values: left }, poraui.ChartSeries { label: "Right", values: right, dashed: true }], .Decimal).with_range(.Some(0.0), .Some(5.5)))
+}

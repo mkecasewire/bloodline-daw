@@ -46,6 +46,8 @@ pub struct LivePlay {
     /// How the fingers of a MIDI keyboard are told apart; see `LiveMsg.Fingers`.
     pub fingers: u32 = 0
     pub held: [bool; 128] = [false; 128]
+    /// Held keys in press order, with the face clock at the start of each note.
+    pub pressed_at: Vec<(u32, u64)> = []
     pub repeat: Repeat = Repeat {}
     canon: CanonHand = CanonHand {}
 }
@@ -258,6 +260,8 @@ pub fn app_live_note(handle: u64, pitch: u32, on: bool) -> bool {
     defer { std.hot.box_put<State>(handle, move s) }
     if pitch > 127 { return false }
     s.model.live_play.held[pitch.to_u64()] = on
+    s.model.live_play.pressed_at.retain({ k => k.0 != pitch })
+    if on { s.model.live_play.pressed_at.push((pitch, s.model.clock.now)) }
     if on { s.model.press_style(pitch); s.model.explain_silent_key(pitch) }
     if s.model.canon_key(on) || s.model.live_play.on || s.model.panel_keys_h() > 0.0 || s.model.open_drums().is_some() { s.model.stale = true }
     true

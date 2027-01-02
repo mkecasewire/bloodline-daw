@@ -11,6 +11,9 @@ takes the marks away.
 
 ## January 2027
 
+- **Follow a note through Junebug.** Point at the oscillator, filter or chorus preview to find its controls.
+  The lines show the wave, the filter response and the delay on each side. [Instrument of the track](app)
+
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
