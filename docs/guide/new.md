@@ -11,6 +11,8 @@ takes the marks away.
 
 ## January 2027
 
+- **See and hear a template before you start.** **New from template…** shows a card for each one, by kind of music, with its tracks, tempo and instruments. **Listen** plays four bars. Your own templates have a tab of their own, and **Empty song** is always one click away. [New from template…](app) See [Start from a template](templates.md).
+
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
@@ -62,8 +64,8 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
 - **Learn Bloodline with short tours.** A small box says one thing to do in the real app and goes on once you've done
   it. [First steps…](app) See [Your first song](README.md).
 - **Start in a style.** Begin with a [beat](words.md#beat), a whole song, a voice track, empty [loops](words.md#loop) or one of eight styles, from house
-  and lo-fi to a band to play along to and a podcast. Click **Listen** to hear one first. [New from template…](app)
-  See [Start from a template](templates.md).
+  and lo-fi to a band to play along to and a podcast. Each card shows the tracks, the tempo and the instruments. Click **Listen** to hear four bars first. [New from template…](app)
+  See [Start from a template](templates.md). An empty song is the first choice on that list.
 - **Get drums, chords, a bass and a melody with a button.** Choose a style, listen, and add what you like as notes or
   audio. **More like this** changes a few accents, and **Surprise me** makes a new part. [Ideas](app) See [Ideas,
   drummer and drum steps](ideas.md).

@@ -16,6 +16,7 @@ test "every style is chosen from the list, saved and opened, and undone in one s
         let r = laptop()
         let empty = r.m.song.save()
         r.click_on(0, "More styles…")
+        r.click_on(0, KIND_NAMES[template_kind_of(which)])
         r.click_on(0, "$name template")
         answer(mut r)
         let saved = r.m.song.save()
@@ -110,12 +111,15 @@ test "a template can be heard before it is chosen, and falls silent with the lis
     r.click_on(0, "More styles…")
     r.m.effects.clear()
     let before = r.m.song.save()
+    r.click_on(0, "Dance")
     r.click_on(0, "Listen to House")
     assert asked_to_play(mut r) == [5.0] && r.m.menu is .Templates
+    r.click_on(0, "Chill")
     r.click_on(0, "Listen to Lo-fi")
-    assert asked_to_play(mut r) == [9.0] && !r.controls("Listen to House").is_empty()
+    assert asked_to_play(mut r) == [9.0]
     r.click_on(0, "Stop Lo-fi")
     assert asked_to_play(mut r) == [0.0]
+    r.click_on(0, "Play along")
     r.click_on(0, "Listen to Podcast")
     r.key(0, 27.0)
     assert asked_to_play(mut r) == [12.0, 0.0] && r.m.menu is .None
@@ -124,6 +128,7 @@ test "a template can be heard before it is chosen, and falls silent with the lis
     r.click_on(0, "More styles…")
     assert r.controls("Listen to Voice").is_empty() && r.controls("Listen to Loops").is_empty()
     // Choosing it ends the sound too, before the new song is made.
+    r.click_on(0, "Dance")
     r.click_on(0, "Listen to Trap")
     r.click_on(0, "Trap template")
     assert r.m.template_heard is .None
@@ -134,6 +139,8 @@ test "listening stops the song, and waits for the end of a take" {
     r.m.make_template(.Beat)
     r.m.clock.playing = true
     r.m.menu = .Templates
+    r.redraw()
+    r.m.template_kind = template_kind_of(.Techno)
     r.redraw()
     r.click_on(0, "Listen to Techno")
     assert !r.m.clock.playing && r.m.template_heard == .Some(.Techno)

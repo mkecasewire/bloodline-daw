@@ -62,7 +62,13 @@ test "the list of templates fits a wide, a narrow and a low window" {
         let r = Rig { m: Model.new(w, h), s: ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false), t: 0 }
         r.m.menu = .Templates
         r.redraw()
-        for t in TEMPLATES { assert !r.controls("${template_name(t)} template").is_empty() }
+        for t in TEMPLATES {
+            r.m.template_kind = template_kind_of(t)
+            r.redraw()
+            assert !r.controls("${template_name(t)} template").is_empty()
+        }
+        r.m.template_kind = template_kind_of(.Interview)
+        r.redraw()
         r.click_on(0, "Interview template")
         assert (r.m.effects.pop() ?? (0, 0.0)) == (NEW_PROJECT, 18.0)
     }
