@@ -109,7 +109,7 @@ test('settings are saved, emptied and brought in the same', async (t) => {
   // The app itself has them too, not only the storage.
   assert.equal(fresh.text('app_key_changes'), mine.shortcuts)
   assert.deepEqual([fresh.x.app_notes_height(fresh.handle, -1), fresh.x.app_ruler_mode(fresh.handle, 3), fresh.x.app_explain(fresh.handle, 2)], [333, 1, 0])
-  assert.deepEqual(JSON.parse(fresh.text('app_sound_marks')), { stars: [5], used: [3] })
+  assert.deepEqual(JSON.parse(fresh.text('app_sound_marks')), { stars: [5], starts: [], used: [3] })
   // And after a reload.
   assert.deepEqual(openSettings(() => fresh.storage).get('clicks'), mine.clicks)
 })

@@ -847,7 +847,7 @@ async function hearSlice(play) {
   sliceVoice = undefined
   if (!play) return
   const { exports: x, handle } = ui
-  const [sample, offset, duration, speed] = pull(x, Float64Array, (p, n) => x.app_slice_preview(handle, p, n))
+  const [sample, offset, duration, speed, gain] = pull(x, Float64Array, (p, n) => x.app_slice_preview(handle, p, n))
   if (!sample || !(duration > 0)) return
   const ctx = audio.context()
   audio.resume()
@@ -863,9 +863,11 @@ async function hearSlice(play) {
   const voice = ctx.createBufferSource()
   voice.buffer = buffer
   voice.playbackRate.value = speed
-  voice.connect(ctx.destination)
+  const level = ctx.createGain()
+  level.gain.value = gain
+  voice.connect(level).connect(ctx.destination)
   voice.onended = () => {
-    voice.disconnect()
+    level.disconnect()
     if (sliceVoice === voice) sliceVoice = undefined
   }
   sliceVoice = voice
@@ -3952,9 +3954,9 @@ let inputs = []
 // The name of the open input. Measured delays are kept by it.
 let inputName = ''
 let inputRequest = 0
-// Whether the app wants an input, and what was said when they went away by themselves.
+// Whether the app wants an input, and what was said when it went away by itself, with `cut` if that ended a recording.
 let inputWanted = false
-let inputLost = ''
+let inputLost = null
 let countIn = 4
 // What the next take has of played notes: 0 none, 1 beside audio, 2 nothing else, and 2 more if they join the clips that are there.
 let takeNotes = 0
@@ -4038,7 +4040,7 @@ function makeRecorder() {
     context: audio.context(), driver: audio.driver?.(), onLevel, onProblem: onRecordingProblem, listen: audio.connectInput, listenToSong: audio.connectSong,
     beforeRecord: talkback.record,
     onSolved: takeBack,
-    onLost: () => (inputLost = lastProblem),
+    onLost: (cut) => (inputLost = { text: lastProblem, cut }),
   })
 }
 
@@ -4054,7 +4056,7 @@ function songSources() {
 /** Opens the chosen input, or closes it. */
 async function openInput(wanted) {
   inputWanted = wanted
-  inputLost = ''
+  inputLost = null
   const mine = ++inputRequest
   if (!wanted) return recorder?.close()
   let state = INPUT.refused
@@ -4106,7 +4108,8 @@ async function reopenInput() {
   const { id } = inputSettings()
   if (inputLost !== said || take || !(id ? found.includes(id) : found.length)) return
   await openInput(inputWanted)
-  if (recorder?.opened()) takeBack(said)
+  // Who was recording must still read that it ended.
+  if (recorder?.opened() && !said.cut) takeBack(said.text)
 }
 
 /** The driver reports the trip in frames. A saved browser measurement belongs only to the browser input. */
@@ -4268,6 +4271,7 @@ async function keepTake() {
       for (const [id] of made) ui.exports.app_import_cancel(ui.handle, id)
       endTake([])
     }
+    store.rescue.hold()
     show(`The recording was not kept: ${error.message}.${store.writable() ? ' Restart Bloodline to try once more.' : ''}`)
   }
 }
@@ -4316,6 +4320,7 @@ async function placePiece({ rate, channels, gaps = [], error }, last) {
     else {
       if (!handed) for (const [id] of made) ui.exports.app_import_cancel(ui.handle, id)
       if (last && take === mine) endTake([])
+      store.rescue.hold()
       show(`The recording was not kept: ${problem.message}.${store.writable() ? ' Restart Bloodline to try once more.' : ''}`)
     }
     throw problem
@@ -4372,7 +4377,8 @@ async function keepRecordings(made, ends = true) {
   }
   refreshReload()
   const saved = await saveNow(true)
-  if (saved && ends) store.rescue.end()
+  if (!saved && made.length && store.writable()) store.rescue.hold(made.map(([id]) => id), ends)
+  else if (saved && ends) store.rescue.end()
   return saved
 }
 
@@ -4458,6 +4464,7 @@ async function recover(starting = false) {
     else if (await saveNow(true)) store.rescue.end()
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
+    store.rescue.hold()
     show(`A recording that was cut off could not be brought back: ${error.message}.`)
   }
 }

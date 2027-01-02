@@ -338,6 +338,8 @@ pub enum Msg {
     EditSound { edit: SoundEdit }
     /// For the panel that cuts a clip at its hits; see `on_slices`.
     Slices { msg: SliceMsg }
+    /// Its choice of where to cut; see `on_slice_places`.
+    SlicePlaces { event: poraui.ToggleGroupEvent }
     /// For the panel that cuts out silent pauses; see `on_cut_pauses`.
     CutPauses { msg: CutPausesMsg }
     Quick { msg: QuickMsg }
@@ -728,6 +730,8 @@ pub enum Msg {
     Drummer { msg: DrummerMsg }
     /// For "Add a fill"; see `on_fill`.
     Fill { msg: FillMsg }
+    /// The ruler of Transitions; see `on_sweep`.
+    Sweep { fit: Option<SweepFit> }
     /// For the Ideas panel; see `on_idea`.
     Idea { action: IdeaAction }
     /// For the Meters panel and listening in mono; see `on_mix_view`.
@@ -1066,9 +1070,18 @@ pub struct Model {
     pub play_surface: PlaySurface = PlaySurface {}
     pub panel_keys: PanelKeys = PanelKeys {}
     pub rotor: Rotor = Rotor {}
+    pub rotary: RotaryShow = RotaryShow {}
     pub piano: PianoStrings = PianoStrings {}
+    pub choir: ChoirShow = ChoirShow {}
     pub bass_hand: BassHand = BassHand {}
+    pub six_show: SixShow = SixShow {}
     pub mallets: MalletMotion = MalletMotion {}
+    pub partials: HarmonicsMotion = HarmonicsMotion {}
+    pub kick: KickShow = KickShow {}
+    /// Only while the window of a Drum synth is open.
+    pub drum_light: Option<std.Box<DrumLight>> = .None
+    /// The notes in the picture of Chip's window.
+    pub chip_show: ChipShow = ChipShow {}
     pub chord_pads: ChordPads = ChordPads {}
     pub gamepad: Gamepad = Gamepad {}
     /// The keyboards and controllers that are connected.

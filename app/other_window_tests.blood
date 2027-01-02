@@ -1,0 +1,120 @@
+/// The lists of sounds, with messages from the other surface in between: the page or the window of an instrument.
+namespace app;
+
+// Adds a track with the first sound of an instrument, as a person does, and opens the panel of that in the page.
+priv fn with_panel(h: u64, kind: u32) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(h) else { return 0 }
+    defer { std.hot.box_put<State>(h, move s) }
+    let track = s.model.song.add_track("Mine") ?? 0
+    let _ = on(mut s.model, .Instrument { msg: .Open { track } }, ui.Cmds.new())
+    let _ = on(mut s.model, .Instrument { msg: .Choose { kind } }, ui.Cmds.new())
+    if s.model.dock is .Some(d) { d.device } else { 0 }
+}
+
+// Sends a message to the window or to the page, as the host does, and gives what `look` finds there afterwards.
+priv fn tell<T>(h: u64, window: bool, move msg: Msg, look: |mut Model| -> T) -> Option<T> {
+    let .Some(s) = std.hot.try_box_take<State>(h) else { return .None }
+    defer { std.hot.box_put<State>(h, move s) }
+    s.in_front(window)
+    let _ = on(mut s.model, move msg, ui.Cmds.new())
+    let found = look(mut s.model)
+    s.in_front(false)
+    .Some(found)
+}
+
+// Turns a knob of the synth a little, as a drag does.
+priv fn turn_beside(h: u64, window: bool, id: u32) -> f64 {
+    let now = tell(h, window, .EditDone, { mut m =>
+        m.song.begin()
+        let _ = m.song.set_device_param(id, catalog.SYNTH_CUTOFF, 432.0)
+        m.song.commit()
+        if m.song.device(id) is .Some(x) { x.params[catalog.SYNTH_CUTOFF.to_u64()] } else { 0.0 }
+    })
+    now ?? 0.0
+}
+
+test "the list of sounds goes on after a click in the other window, and cancelling leaves the song as it was" {
+    let h = open_surface(1280.0, 720.0, false)
+    let id = with_panel(h, catalog.SYNTH)
+    assert app_face_open(h, id, 900.0, 520.0, true)
+    for window in [false, true] {
+        let before = tell(h, window, .Browse { msg: .Open }, { mut m => m.song.save() }) ?? ""
+        assert tell(h, window, .Browse { msg: .Pick { at: 3 } }, { mut m => m.trying_sound() && m.song.save() != before }) == .Some(true)
+        // The other surface finds the song as it was, and keeps its own panel below.
+        assert tell(h, !window, .EditDone, { mut m => m.song.save() == before && m.menu is .None && m.dock.is_some() }) == .Some(true)
+        assert tell(h, window, .Browse { msg: .Pick { at: 5 } }, { mut m =>
+            let heard = effect_now(mut m).contains((HEAR_PHRASE, 1.0))
+            heard && m.menu is .SoundBrowser && m.trying_sound() && m.browse.at == .Some(5) && m.song.save() != before
+        }) == .Some(true)
+        let _ = tell(h, !window, .EditDone, { _ => () })
+        // The arrow keys go on from the row that was chosen.
+        assert tell(h, window, .Browse { msg: .Step { by: 1 } }, { mut m => m.trying_sound() && m.browse.at == .Some(6) }) == .Some(true)
+        assert tell(h, window, .Escape, { mut m => m.song.save() == before && m.menu is .None && m.dock.is_some() }) == .Some(true)
+    }
+    assert close_surface(h)
+}
+
+test "a knob turned in the other window while a sound is tried is kept alone, as one undo step" {
+    let h = open_surface(1280.0, 720.0, false)
+    let id = with_panel(h, catalog.SYNTH)
+    assert app_face_open(h, id, 900.0, 520.0, true)
+    for window in [false, true] {
+        let before = tell(h, window, .Browse { msg: .Open }, { mut m => m.song.save() }) ?? ""
+        let _ = tell(h, window, .Browse { msg: .Pick { at: 3 } }, { _ => () })
+        assert turn_beside(h, !window, id) == 432.0
+        let turned = tell(h, window, .Hover { grab: .None }, { mut m => m.song.save() }) ?? ""
+        assert turned != before
+        // The next sound would lose the knob now, so Enter asks. Cancelling keeps the knob.
+        let _ = tell(h, window, .Browse { msg: .Pick { at: 5 } }, { _ => () })
+        assert tell(h, window, .Browse { msg: .Enter }, { mut m => m.browse.asking && m.trying_sound() }) == .Some(true)
+        assert tell(h, window, .Escape, { mut m => m.song.save() == turned && m.song.undo() && m.song.save() == before }) == .Some(true)
+    }
+    assert close_surface(h)
+}
+
+test "Enter keeps the chosen sound after a click in the other window, as one undo step" {
+    let h = open_surface(1280.0, 720.0, false)
+    let id = with_panel(h, catalog.SYNTH)
+    assert app_face_open(h, id, 900.0, 520.0, true)
+    let before = tell(h, false, .Browse { msg: .Open }, { mut m => m.song.save() }) ?? ""
+    let _ = tell(h, false, .Browse { msg: .Pick { at: 3 } }, { _ => () })
+    let _ = tell(h, true, .EditDone, { _ => () })
+    assert tell(h, false, .Browse { msg: .Enter }, { mut m => m.trying_sound() }) == .Some(true)
+    assert tell(h, false, .Browse { msg: .Enter }, { mut m => m.menu is .None && !m.song.in_gesture() && m.song.save() != before && m.song.undo() && m.song.save() == before }) == .Some(true)
+    assert close_surface(h)
+}
+
+test "a list that the other window closes or opens does not stay as a dead picture" {
+    let h = open_surface(1280.0, 720.0, false)
+    let id = with_panel(h, catalog.SYNTH)
+    assert app_face_open(h, id, 900.0, 520.0, true)
+    let before = tell(h, false, .Browse { msg: .Open }, { mut m => m.song.save() }) ?? ""
+    let _ = tell(h, false, .Browse { msg: .Pick { at: 3 } }, { _ => () })
+    assert tell(h, true, .Browse { msg: .Open }, { mut m => m.menu is .SoundBrowser && !m.trying_sound() && m.song.save() == before }) == .Some(true)
+    assert tell(h, false, .Hover { grab: .None }, { mut m => m.menu is .None && m.browse.open && m.dock.is_some() }) == .Some(true)
+    // A fader of a controller belongs to the page.
+    let _ = tell(h, true, .Browse { msg: .Pick { at: 3 } }, { _ => () })
+    assert tell(h, false, .Hover { grab: .None }, { mut m => m.control_gesture(0, 0, m.song.project().tracks[0].id, 0.5) && !m.browse.open }) == .Some(true)
+    assert tell(h, true, .Hover { grab: .None }, { mut m => m.menu is .None && m.dock.is_some() }) == .Some(true)
+    assert close_surface(h)
+}
+
+test "similar sounds go on after a click in the other window" {
+    let h = open_surface(1280.0, 720.0, false)
+    let id = with_panel(h, catalog.DRUMS)
+    assert app_face_open(h, id, 900.0, 520.0, true)
+    for window in [false, true] {
+        let _ = tell(h, window, .Similar { msg: .Pad { pad: 2, next: false } }, { mut m => m.similar_found(m.similar.turn, [50.0, 100.0, 1.0, 5.0, 6.0]) })
+        let before = tell(h, window, .Hover { grab: .None }, { mut m => m.song.save() }) ?? ""
+        for at in 0..2u64 {
+            // The same sound can be chosen again, too.
+            for _ in 0..2u64 {
+                assert tell(h, window, .Similar { msg: .Pick { at } }, { mut m => m.similar.at == .Some(at) && m.similar_waits() }) == .Some(true)
+                let _ = tell(h, !window, .EditDone, { _ => () })
+                assert tell(h, window, .Hover { grab: .None }, { mut m => m.menu is .Similar && m.similar.open && !m.similar_waits() && m.song.save() == before }) == .Some(true)
+            }
+        }
+        assert tell(h, window, .Escape, { mut m => m.menu is .None && !m.similar.open && m.song.save() == before }) == .Some(true)
+    }
+    assert close_surface(h)
+}

@@ -95,26 +95,66 @@ test "closing the panel or changing the clip stops the listening, and bad or lat
     assert p.m.song.trim_end(clip, 10.0) && !take_hits(mut p.m, clip, LOOP_ROWS) && p.m.menu is .None
 }
 
-test "a dragged slice stays put when sensitivity changes, and starts a clip there" {
+// The place of each cut in the clip, in milliseconds.
+priv fn cut_places(m: Model) -> str { std.text.join([short_number(s.inside * 1000.0, 1) for s in slices_of_clip(m)], " ") }
+
+test "a line pulled with the pointer stays when the sensitivity moves, and a clip begins there" {
     let (r, id) = cutting()
     assert take_hits(mut r.m, id, LOOP_ROWS)
-    r.m.edit_cut(0.26, 0.01, 0)
-    r.m.edit_cut(0.30, 0.01, 2)
-    r.m.edit_cut(0.30, 0.01, 3)
+    r.redraw()
+    let (x, y, w, h) = r.control("Pieces")
+    assert w > 200.0 && cut_places(r.m) == "0 520 980"
+    r.drag(0, (x + w * 0.26, y + 4.0), (x + w * 0.3, y + 4.0))
+    assert cut_places(r.m) == "0 600 980" && r.m.slicing.edits.get().held.is_none()
+    // A pointer that only passes changes nothing.
+    r.move_to(0, x + w * 0.4, y + 4.0)
     r.m.on_slices(.Sensitivity { value: 0 })
+    assert cut_places(r.m) == "0 600"
+    r.m.on_slices(.Sensitivity { value: 10 })
+    assert cut_places(r.m) == "0 600 980 1500"
     let cuts = slices_of_clip(r.m)
-    assert cuts.len() == 2 && cuts[1].inside == 0.6
-    r.m.on_slices(.Apply)
+    r.redraw()
+    r.press_button("Cut")
     assert r.m.picked.len() == cuts.len()
-    assert r.m.song.clip(r.m.picked[1]) is .Some(c) && c.start == cuts[1].start
+    for i in 0..cuts.len() { assert r.m.song.clip(r.m.picked[i]) is .Some(c) && c.start == cuts[i].start }
 }
 
-test "a very short slice can be heard from its body below the drag handles" {
+test "a click plays the piece under it, a short one too, and a double click and the right button change the lines" {
     let (r, id) = cutting()
     assert take_hits(mut r.m, id, LOOP_ROWS)
-    r.m.edit_cut(0.263, 0.0, 1)
-    r.m.edit_cut(0.261, 0.0, 0)
-    assert r.m.slicing.audition.len() == 4 && r.m.slicing.audition[2] < 0.007
-    r.m.edit_cut(0.263, 0.001, 4)
-    assert slices_of_clip(r.m).len() == 3
+    r.m.on_slices(.AddAt { at: 0.263 })
+    assert cut_places(r.m) == "0 520 526 980"
+    r.redraw()
+    let (x, y, w, h) = r.control("Pieces")
+    r.click(0, x + w * 0.2615, y + h - 10.0)
+    assert asked(mut r) == "976:1"
+    let heard = r.m.slicing.edits.get().heard
+    assert heard.len() == 5 && (heard[2] - 0.006).abs() < 0.000001
+    r.m.on_slices(.RemoveAt { at: 0.263, near: 0.001 })
+    assert cut_places(r.m) == "0 520 980"
+    // The beginning of the clip stays, and so does a line without room.
+    r.m.on_slices(.RemoveAt { at: 0.0, near: 0.01 })
+    for at in [0.0f64, 0.26, 1.0, std.f64.NAN] { r.m.on_slices(.AddAt { at }) }
+    assert cut_places(r.m) == "0 520 980"
+    r.press_button("Cancel")
+    assert r.m.slicing.edits.get().lines.is_empty()
+}
+
+test "the keys choose, play and pull the pieces, and buttons add a line and take it away" {
+    let (r, id) = cutting()
+    assert take_hits(mut r.m, id, LOOP_ROWS)
+    r.redraw()
+    r.key(0, 51.0)
+    assert r.m.slicing.edits.get().chosen == 2 && asked(mut r) == "976:1"
+    r.m.on_slices(.Step { later: false })
+    r.m.on_slices(.Nudge { later: true })
+    assert cut_places(r.m) == "0 525 980"
+    r.redraw()
+    r.press_button("Add line")
+    assert cut_places(r.m) == "0 525 752.5 980" && r.m.slicing.edits.get().chosen == 2
+    r.press_button("Remove line")
+    assert cut_places(r.m) == "0 525 980"
+    for _ in 0..5 { r.m.on_slices(.Step { later: false }) }
+    r.m.on_slices(.Remove)
+    assert cut_places(r.m) == "0 525 980" && r.m.slicing.edits.get().chosen == 0
 }

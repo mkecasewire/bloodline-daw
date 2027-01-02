@@ -1,0 +1,378 @@
+/// Layered sounds: two or more instruments that go on tracks of their own beside the notes, as "Add a layer" puts them. The ready ones
+/// are in `catalog/layered_sounds.blood`, and a person keeps others among their own sounds. See "Layered sounds" in docs/architecture.md.
+namespace app;
+
+/// What stands in the lists in place of a kind of instrument.
+pub const LAYERED_KIND: u32 = 999
+/// The most instruments of a sound that a person keeps.
+priv const MOST_KEPT: u64 = 16
+// The track with the notes, where no instrument plays all of them.
+priv const NOTES_NAME: str = "Notes"
+
+/// What belongs to one device of a kept layered sound. `layer` is none for the one on the track with the notes.
+@derive(Eq, std.Json)
+pub struct KeptPart { pub name: str, pub gain: f64, pub pan: f64, pub layer: Option<session.Layer> = .None }
+
+/// What makes an own sound a layered one: the level of its group, and a part for each of its devices.
+@derive(Eq, std.Json)
+pub struct KeptLayers { pub level: f64, pub parts: Vec<KeptPart> }
+
+priv enum PartSound { Ready { kind: u32, index: u32 }, Kept { device: session.Device } }
+
+priv struct LayeredPlan { of: SoundOf, name: str, level: f64, parts: Vec<(PartSound, KeptPart)> }
+
+// The tracks of a layered sound that are in the song, each with its place among the parts.
+priv struct FoundLayers { plan: LayeredPlan, tracks: Vec<(u32, u64)> }
+
+priv fn from_db(db: f64) -> f64 { std.f64.pow(10.0, db / 20.0) }
+
+priv fn PartSound.kind(p: PartSound) -> u32 { match p { .Ready { kind, .. } => kind, .Kept { device } => device.kind } }
+
+// Whether no instrument is on the track with the notes.
+priv fn LayeredPlan.divided(p: LayeredPlan) -> bool { p.parts[0].1.layer.is_some() }
+
+priv fn ready_plan(index: u32) -> Option<LayeredPlan> {
+    let s = catalog.layered_sound(index)?
+    let parts: Vec<(PartSound, KeptPart)> = []
+    for p in s.parts {
+        let layer: Option<session.Layer> = if parts.is_empty() && !s.divided { .None } else { .Some(session.Layer { of: 0, low: p.low, high: p.high, soft: p.soft, loud: p.loud, transpose: p.transpose }) }
+        parts.push((.Ready { kind: p.kind, index: p.index()? }, KeptPart { name: p.name.clone(), gain: from_db(p.level), pan: p.pan, layer }))
+    }
+    .Some(LayeredPlan { of: .Factory { kind: LAYERED_KIND, index }, name: s.name.clone(), level: from_db(s.level), parts })
+}
+
+fn own_plan(s: OwnSound) -> Option<LayeredPlan> {
+    let .Some(k) = s.layers else { return .None }
+    let parts: Vec<(PartSound, KeptPart)> = []
+    for i in 0..s.devices.len() { parts.push((.Kept { device: s.devices[i].clone() }, k.parts[i].clone())) }
+    .Some(LayeredPlan { of: .Own { id: s.id }, name: s.name.clone(), level: k.level, parts })
+}
+
+/// Whether the layers of a stored sound fit its devices.
+pub fn valid_layers(s: OwnSound) -> bool {
+    let .Some(k) = s.layers else { return true }
+    if s.chain || s.devices.len() < 2 || s.devices.len() > MOST_KEPT || k.parts.len() != s.devices.len() || !s.macros.is_empty() || !s.follows.is_empty() { return false }
+    if !(k.level >= 0.0 && k.level <= session.MAX_GAIN) { return false }
+    for i in 0..k.parts.len() {
+        let p: view KeptPart = k.parts[i]
+        if !catalog.is_instrument(s.devices[i].kind) || p.name.trim().is_empty() || p.name.len() > MAX_SOUND_NAME { return false }
+        if !(p.gain >= 0.0 && p.gain <= session.MAX_GAIN && p.pan >= -1.0 && p.pan <= 1.0) { return false }
+        if if p.layer is .Some(l) { !l.is_valid() } else { i > 0 } { return false }
+    }
+    true
+}
+
+/// Whether a sound of the list is a layered one.
+pub fn Model.is_layered(m: Model, of: SoundOf) -> bool {
+    match of {
+        .Factory { kind, .. } => kind == LAYERED_KIND
+        .Own { id } => m.own.book.sounds.view_of().any({ s => s.id == id && s.layers.is_some() })
+        .File { .. } => false
+    }
+}
+
+/// The rows of the ready ones for the list of sounds.
+pub fn layered_rows(group: u64) -> Vec<ListedSound> {
+    let rows: Vec<ListedSound> = []
+    for index in 0..catalog.LAYERED_COUNT {
+        let .Some(s) = catalog.layered_sound(index) else { continue }
+        let row = listed_sound(.Factory { kind: LAYERED_KIND, index }, s.name, LAYERED_KIND, group)
+        for p in s.parts { row.low = "${row.low} ${std.text.lower(p.name)}" }
+        if s.divided { row.low = "${row.low} split left hand right hand" }
+        row.layers = s.parts.len()
+        rows.push(row)
+    }
+    rows
+}
+
+/// The phrase that lets a layered sound be heard.
+fn Model.layered_group(m: Model, of: SoundOf) -> str {
+    match of {
+        .Factory { index, .. } => if catalog.layered_sound(index) is .Some(s) { s.group.clone() } else { "Keys" }
+        .Own { id } => if m.own_sound(id) is .Some(s) && s.layers is .Some(k) && k.parts[0].layer.is_some() { catalog.BOTH_HANDS } else { "Keys" }
+        .File { .. } => "Keys"
+    }
+}
+
+// Finding the layers that are there
+
+/// The track that has the notes of a layer, or the track itself.
+priv fn Model.notes_root(m: Model, track: u32) -> u32 {
+    if m.song.track(track) is .Some(t) && t.layer is .Some(l) && m.song.track(l.of) is .Some(s) && s.group != 0 && s.group == t.group { l.of } else { track }
+}
+
+priv fn plays_part(t: session.Track, kind: u32, p: KeptPart) -> bool {
+    let .Some(now) = t.layer else { return false }
+    let .Some(l) = p.layer else { return false }
+    if without_number(t.name) != p.name || !(t.instrument is .Some(x) && x.kind == kind) { return false }
+    // Where the keyboard divides may have been moved.
+    (l.low > 0) == (now.low > 0) && (l.high < 127) == (now.high < 127) && l.soft == now.soft && l.loud == now.loud && l.transpose == now.transpose
+}
+
+// Nothing in a song says where its layers came from, so they are found by what they are, like the name of a sound. All parts must be
+// there, or the group must still have the name of the sound.
+priv fn Model.found_layers(m: Model, root: u32) -> Option<FoundLayers> {
+    let .Some(r) = m.song.track(root) else { return .None }
+    let .Some(group) = m.song.track(r.group) else { return .None }
+    let beside = [t.clone() for t in m.song.project().tracks if t.group == r.group && t.layer is .Some(l) && l.of == root]
+    if beside.is_empty() { return .None }
+    let title = without_number(group.name)
+    let best: Option<FoundLayers> = .None
+    let plans: Vec<LayeredPlan> = []
+    for s in m.own.book.sounds { if own_plan(s) is .Some(p) { plans.push(p) } }
+    for i in 0..catalog.LAYERED_COUNT { if ready_plan(i) is .Some(p) { plans.push(p) } }
+    for plan in move plans {
+        let tracks: Vec<(u32, u64)> = []
+        let wanted: u64 = 0
+        for i in 0..plan.parts.len() {
+            if plan.parts[i].1.layer.is_none() { continue }
+            wanted += 1
+            let kind = plan.parts[i].0.kind()
+            if beside.view_of().find_index({ t => plays_part(t, kind, plan.parts[i].1) && !tracks.any({ x => x.0 == t.id }) }) is .Some(k) { tracks.push((beside[k].id, i)) }
+        }
+        let named = plan.name == title
+        if tracks.is_empty() || !(named || tracks.len() == wanted) { continue }
+        if named { return .Some(FoundLayers { plan, tracks }) }
+        if best is .Some(b) && b.tracks.len() >= tracks.len() { continue }
+        best = .Some(FoundLayers { plan, tracks })
+    }
+    best
+}
+
+// Whether a track has more than the instrument, the fader and the limits that came with it, or something else in the song needs it.
+priv fn Model.has_own_things(m: Model, id: u32) -> bool {
+    let .Some(t) = m.song.track(id) else { return true }
+    let side: Option<session.Side> = if t.layer is .Some(l) && m.song.track(l.of) is .Some(s) { s.side } else { .None }
+    let bare = session.Track { id: t.id, name: t.name.clone(), colour: t.colour, gain: t.gain, pan: t.pan, mute: t.mute, solo: t.solo, group: t.group, instrument: t.instrument.clone(), layer: t.layer, side: if t.side == side { side } else { .None } }
+    if t != bare { return true }
+    let .Some(x) = t.instrument else { return true }
+    if x != (session.Device { id: x.id, kind: x.kind, on: true, params: x.params.clone(), samples: x.samples.clone() }) { return true }
+    let p = m.song.project()
+    if p.clips.view_of().any({ c => c.track == id }) || p.cells.view_of().any({ c => c.track == id }) || !m.song.layers_of(id).is_empty() { return true }
+    if p.links.view_of().any({ l => l.tracks.contains(id) }) || p.main_motions.view_of().any({ y => y.track == id }) { return true }
+    if needs_track(p.main_effects, id) { return true }
+    for o in p.tracks {
+        if o.motions.view_of().any({ y => y.track == id }) || needs_track(o.effects, id) { return true }
+        if o.instrument is .Some(d) && needs_track([d.clone()], id) { return true }
+    }
+    false
+}
+
+priv fn needs_track(devices: [session.Device], id: u32) -> bool { devices.any({ d => d.key == id || d.motions.view_of().any({ y => y.track == id }) }) }
+
+// Whether the settings or the fader of a layer were changed by hand.
+priv fn Model.turned(m: Model, id: u32, sound: PartSound, p: KeptPart, over: f64) -> bool {
+    let .Some(t) = m.song.track(id) else { return false }
+    let .Some(x) = t.instrument else { return true }
+    if (t.gain - std.f64.min(session.MAX_GAIN, p.gain * over)).abs() > 0.001 || t.pan != p.pan || t.mute || t.solo { return true }
+    match sound {
+        .Ready { kind, index } => !(m.start_of(kind, index) is .Some(s) && same_settings(kind, s.values, x.params)) || x.samples.view_of().any({ s => s != 0 })
+        .Kept { device } => !m.holds(x, device)
+    }
+}
+
+/// Whether another layered sound on this track destroys settings changed by hand or files. Notes, clips and effects always stay.
+pub fn Model.layers_lose(m: Model, track: u32) -> bool {
+    let root = m.notes_root(track)
+    let .Some(r) = m.song.track(root) else { return false }
+    if r.instrument is .Some(x) && m.work_in(x).1 { return true }
+    let .Some(f) = m.found_layers(root) else { return false }
+    f.tracks.view_of().any({ x => !m.has_own_things(x.0) && m.turned(x.0, f.plan.parts[x.1].0, f.plan.parts[x.1].1, r.gain) })
+}
+
+/// Which layered sound a track and its layers have.
+pub fn Model.layered_now(m: Model, track: u32) -> Option<SoundOf> { if m.found_layers(m.notes_root(track)) is .Some(f) { .Some(f.plan.of) } else { .None } }
+
+// Putting them in
+
+// An instrument with the settings of a part. `device` is the one on the track, or 0. False if it does not fit.
+priv fn put_part(mut m: Model, track: u32, device: u32, sound: PartSound, pairs: [(u32, u32)]) -> bool {
+    match sound {
+        .Ready { kind, index } => put_sound(mut m, Dock { track, device, instrument: true }, kind, index)
+        .Kept { device: saved } => {
+            if saved.kind == catalog.SAMPLED { return place_sampled(mut m, track, saved, pairs).is_some() }
+            let id = if m.song.device(device) is .Some(x) && same_kind(x, saved) { device } else { m.song.set_instrument(track, saved.kind) ?? return false }
+            fill_device(mut m, track, id, saved, pairs)
+        }
+    }
+}
+
+/// Puts a ready layered sound on a track and beside it. `new` says that the track was made for it.
+fn Model.put_ready_layers(mut m: Model, track: u32, index: u32, new: bool) -> bool {
+    let .Some(p) = ready_plan(index) else { return false }
+    m.put_layers(track, p, [], new)
+}
+
+/// Puts an instrument on the track that has the notes and the others below it, in place of the layers that came with the sound before.
+/// A layer with clips, effects or other things of its own stays. Call it within a gesture; false after a notice if there is no room.
+fn Model.put_layers(mut m: Model, track: u32, plan: LayeredPlan, pairs: [(u32, u32)], new: bool) -> bool {
+    let root = m.notes_root(track)
+    if !m.song.frozen_tracks(root).is_empty() { m.notice = "The track with the notes is frozen. Unfreeze it to choose another sound."; return false }
+    let .Some(found) = m.song.track(root) else { return false }
+    let (name, gain, group) = (found.name.clone(), found.gain, found.group)
+    let device = if found.instrument is .Some(x) { x.id } else { 0 }
+    let old = m.found_layers(root)
+    let first = plan.parts[0].1.name.clone()
+    let lead = if plan.divided() { NOTES_NAME } else { first }
+    // Unless somebody gave it a name.
+    let called = without_number(name)
+    let ours = new || unnamed(name) || (old is .Some(o) && called == (if o.plan.divided() { NOTES_NAME } else { o.plan.parts[0].1.name.clone() }))
+    if !plan.divided() {
+        if !put_part(mut m, root, device, plan.parts[0].0, pairs) { return m.no_room_for_layers() }
+    } else if device != 0 && !m.song.remove_device(device) { return m.no_room_for_layers() }
+    let made: Vec<u32> = []
+    for (sound, p) in plan.parts {
+        let .Some(l) = p.layer else { continue }
+        let .Some(id) = m.song.add_layer(root, p.name) else { return m.no_room_for_layers() }
+        let fits = put_part(mut m, id, 0, sound, pairs) && m.song.set_layer(id, .Some(session.Layer { of: root, ..l }))
+            && m.song.set_track_gain(id, p.gain * gain) && m.song.set_track_pan(id, p.pan)
+        if !fits { return m.no_room_for_layers() }
+        made.push(id)
+    }
+    let kept: Vec<str> = []
+    if old is .Some(o) {
+        for (id, _) in o.tracks { if m.has_own_things(id) || !m.song.delete_track(id) { kept.push("“${track_name(m, id)}”") } }
+    }
+    let parts = [p.1.name.clone() for p in plan.parts if p.1.layer.is_some()]
+    for i in 0..made.len() { name_after(mut m, made[i], parts[i]) }
+    if ours { name_after(mut m, root, lead) }
+    let around = if m.song.track(root) is .Some(t) { t.group } else { 0 }
+    if around != group {
+        name_after(mut m, around, plan.name)
+        let _ = m.song.set_track_gain(around, plan.level)
+    } else if old is .Some(o) && m.song.track(around) is .Some(g) {
+        let (level, same) = (g.gain, without_number(g.name) == o.plan.name)
+        if same { name_after(mut m, around, plan.name) }
+        if o.plan.level > 0.0 { let _ = m.song.set_track_gain(around, level * plan.level / o.plan.level) }
+    }
+    m.browse.on = root
+    m.browse.layers = made.clone()
+    m.dock = .Some(Dock { track: if plan.divided() { made[0] } else { root }, instrument: true })
+    m.check_dock()
+    let dry = plan.divided() && m.song.track(root) is .Some(t) && t.effects.view_of().any({ x => !catalog.is_note_effect(x.kind) })
+    m.notice = if !kept.is_empty() { "${std.text.join(kept, " and ")} ${if kept.len() == 1 { "has" } else { "have" }} clips, effects or settings of your own and stayed. Delete what you do not need." }
+        else if dry { "The effects on “${track_name(m, root)}” stayed there. Move them to the group to hear them on all its instruments." } else { "" }
+    true
+}
+
+priv fn Model.no_room_for_layers(mut m: Model) -> bool {
+    m.notice = "There is no room for these instruments, or a recording of them is missing. A project holds up to ${session.MAX_TRACKS} tracks and ${session.MAX_DEVICES} devices."
+    false
+}
+
+/// Shows the tracks of a layered sound that has just come to stay, and the first instrument that sounds.
+pub fn Model.show_layers(mut m: Model) {
+    let d = m.dock
+    m.rows_added(m.browse.layers.clone())
+    choose_track(mut m, m.browse.on)
+    m.show_track(m.browse.on)
+    m.rec.open = false
+    m.dock = d
+    m.check_dock()
+    m.auto_window()
+}
+
+/// Previous and Next in the group of layered sounds. False if the track has none of the ready ones, or work would be lost.
+fn Model.skip_layers(mut m: Model, track: u32, down: bool) -> bool {
+    let .Some(.Factory { index, .. }) = m.layered_now(track) else { return false }
+    if m.layers_lose(track) { return false }
+    let next = (index + if down { 1 } else { catalog.LAYERED_COUNT - 1 }) % catalog.LAYERED_COUNT
+    m.song.begin()
+    if m.put_ready_layers(track, next, false) { m.song.commit(); m.show_layers() } else { m.song.cancel(); m.check_dock() }
+    true
+}
+
+// Keeping
+
+// The instruments on the track with the notes and on its layers in the same group.
+priv fn Model.kept_tracks(m: Model, track: u32) -> Vec<u32> {
+    let root = m.notes_root(track)
+    let .Some(r) = m.song.track(root) else { return [] }
+    [t.id for t in m.song.project().tracks if t.instrument.is_some() && (t.id == root || r.group != 0 && t.group == r.group && t.layer is .Some(l) && l.of == root)]
+}
+
+/// How many instruments "Save sound…" can keep together for the open instrument; 0 if it stands alone.
+pub fn Model.layers_to_keep(m: Model) -> u64 {
+    let .Some(d) = m.dock else { return 0 }
+    let n = if d.instrument { m.kept_tracks(d.track).len() } else { 0 }
+    if n > 1 { n } else { 0 }
+}
+
+/// The name of the group around the open instrument.
+pub fn Model.layers_name(m: Model) -> str {
+    if m.dock is .Some(d) && m.song.track(m.notes_root(d.track)) is .Some(r) && m.song.track(r.group) is .Some(g) { without_number(g.name) } else { "" }
+}
+
+/// Keeps the open instrument and those that play the same notes as one of the person's sounds, over the one `over` if that is not 0.
+fn Model.save_layers(mut m: Model, name: str, over: u32) {
+    let .Some(d) = m.dock else { return }
+    let ids = m.kept_tracks(d.track)
+    if ids.len() < 2 { return }
+    if ids.len() > MOST_KEPT { m.notice = "A sound can have up to $MOST_KEPT layers."; return }
+    if over == 0 && m.own.book.sounds.len() >= MAX_SOUNDS { m.notice = "You can keep up to $MAX_SOUNDS sounds. Delete one first."; return }
+    let root = m.notes_root(d.track)
+    let (own, from, parts): (f64, Vec<session.Device>, Vec<KeptPart>) = (if m.song.track(root) is .Some(r) { r.gain } else { 1.0 }, [], [])
+    let level = if m.song.track(root) is .Some(r) && m.song.track(r.group) is .Some(g) { g.gain } else { 1.0 }
+    for id in ids {
+        let .Some(t) = m.song.track(id) else { return }
+        let .Some(x) = t.instrument else { return }
+        if !catalog.is_instrument(x.kind) { m.notice = "“${t.name}” plays a plugin or a hardware synth, which cannot be kept with layers. Save it alone."; return }
+        from.push(x.clone())
+        let layer: Option<session.Layer> = if id != root && t.layer is .Some(l) { .Some(session.Layer { of: 0, ..l }) } else { .None }
+        // The fader of the track with the notes counts for all.
+        let gain = if id == root { 1.0 } else if own > 0.0 { std.f64.min(session.MAX_GAIN, t.gain / own) } else { t.gain }
+        parts.push(KeptPart { name: sound_name(without_number(t.name)) ?? "Layer", gain, pan: if id == root { 0.0 } else { t.pan }, layer })
+    }
+    if !m.sounds_fit(std.json.encode(from).len()) { return }
+    let devices = m.take_devices(from, false)
+    let id = if over == 0 { m.new_sound_id() } else { over }
+    let old = m.own_sound(over)
+    m.own.book.sounds.retain { s => s.id != id }
+    m.own.book.sounds.push(OwnSound { id, name: name.clone(), chain: false, devices, layers: .Some(KeptLayers { level, parts })
+        favourite: if old is .Some(p) { p.favourite } else { false }
+        folder: if old is .Some(p) { p.folder.clone() } else { "" }
+        tags: if old is .Some(p) { p.tags.clone() } else { "" } })
+    m.own.picked = id
+    m.store_sounds()
+    m.ask(STORE_SOUNDS, 0.0)
+    m.notice = "Saved “$name” with ${ids.len()} instruments in your sounds."
+}
+
+// The place where the keyboard divides
+
+/// The first key of the right side, if a layer and another one with the same notes lie side by side.
+pub fn Model.divides_at(m: Model, track: u32) -> Option<u32> {
+    let .Some(t) = m.song.track(track) else { return .None }
+    let .Some(l) = t.layer else { return .None }
+    let others = [k for x in m.song.project().tracks if x.id != track && x.layer is .Some(k) && k.of == l.of]
+    if l.low > 0 && others.view_of().any({ k => k.high + 1 == l.low }) { return .Some(l.low) }
+    if l.high < 127 && others.view_of().any({ k => k.low == l.high + 1 }) { return .Some(l.high + 1) }
+    .None
+}
+
+/// Moves that place by semitones, for the layers on both sides at once.
+pub fn Model.move_divide(mut m: Model, track: u32, by: i32) {
+    let .Some(at) = m.divides_at(track) else { return }
+    let of = if m.song.track(track) is .Some(t) && t.layer is .Some(l) { l.of } else { return }
+    let around = [(t.id, l) for t in m.song.project().tracks if t.layer is .Some(l) && l.of == of && (l.high + 1 == at || l.low == at)]
+    let (least, most) = (1u32, 127u32)
+    for (_, l) in around { if l.low == at { most = std.num.min(most, l.high) } else { least = std.num.max(least, l.low + 1) } }
+    let to = std.num.clamp(at.to_i32() + std.num.clamp(by, -127, 127), least.to_i32(), most.to_i32()).to_u32()
+    m.song.begin()
+    for (id, l) in around { let _ = m.song.set_layer(id, .Some(if l.low == at { session.Layer { low: to, ..l } } else { session.Layer { high: to - 1, ..l } })) }
+    m.song.commit()
+}
+
+/// A layer beside the place where the keyboard of a track divides.
+pub fn Model.divided_layer(m: Model, track: u32) -> Option<u32> {
+    if m.divides_at(track).is_some() { return .Some(track) }
+    for id in m.song.layers_of(track) { if m.divides_at(id).is_some() { return .Some(id) } }
+    .None
+}
+
+// A kept layered sound with this name.
+fn Model.layers_named(m: Model, name: str) -> Option<u32> {
+    let low = std.text.lower(name)
+    for s in m.own.book.sounds { if s.layers.is_some() && std.text.lower(s.name) == low { return .Some(s.id) } }
+    .None
+}
