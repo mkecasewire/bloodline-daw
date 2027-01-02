@@ -74,3 +74,31 @@ test "the bands can be read with the keyboard, and silence rests" {
     let (inn, noise, out) = noise_print_of(r.m.noise_print.view().heard, 8)
     assert inn <= SILENT && noise <= SILENT && out <= SILENT
 }
+
+test "the picture stays in a laptop window when the noise is learned, and a button shows the levels" {
+    let (r, id) = metered("Noise remover")
+    teach_print(mut r, id, [-40.0f64 for _ in 0..catalog.CLEAN_BANDS.to_u64()])
+    let .Some(x) = r.m.song.device(id) else { assert false; return }
+    let taught = x.to_owned()
+    assert r.m.w == 1440.0 && taught.params[catalog.CLEAN_FOLLOW.to_u64()] == 0.0
+    assert r.m.picture_plot(taught).is_some() && !r.m.shows_noise_levels(taught)
+    press_on(mut r, "Learned levels", 0)
+    assert r.m.shows_noise_levels(taught) && painted_text(r).contains("1.6 kHz")
+    // The sound stops: what is chosen stays.
+    assert r.m.measured_effect(0, [])
+    assert r.m.shows_noise_levels(taught)
+    press_on(mut r, "Learned levels", 0)
+    assert r.m.picture_plot(taught).is_some()
+}
+
+test "with Follow on the picture shows the noise that the effect reports, not the learned one" {
+    let (r, id) = metered("Noise remover")
+    teach_print(mut r, id, [-40.0f64 for _ in 0..catalog.CLEAN_BANDS.to_u64()])
+    let _ = r.m.song.set_device_param(id, catalog.CLEAN_FOLLOW, 1.0)
+    for level in [-70.0f32, -50.0] {
+        let report = print_report(-20.0, -28.0)
+        for _ in 0..catalog.CLEAN_BANDS { report.push(level) }
+        hear_reports(mut r, id, report, 2)
+        assert (noise_print_of(r.m.noise_print.view().heard, 3).1 - level.to_f64()).abs() < 0.01
+    }
+}

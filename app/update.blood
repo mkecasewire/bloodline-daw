@@ -708,8 +708,21 @@ priv fn command(mut m: Model, move msg: Msg) {
         .LearnNoise => m.learn_noise()
         .Looper { msg: asked } => m.on_looper(asked)
         .FitPhase { track } => m.fit_phase(track)
+        .NoiseLevels => {
+            let seen = m.noise_print.take()
+            seen.levels = !seen.levels
+            m.noise_print.set(move seen)
+        }
         .NoisePrint { event } => {
             let seen = m.noise_print.take()
+            match event {
+                .Inspect { .. } => { m.explain.over = .Some(.NoisePicture); m.explain.focus = .Some(.NoisePicture) }
+                .Leave => {
+                    if m.explain.over == .Some(.NoisePicture) { m.explain.over = .None }
+                    if m.explain.focus == .Some(.NoisePicture) { m.explain.focus = .None }
+                }
+                _ => ()
+            }
             seen.state.apply(event)
             m.noise_print.set(move seen)
         }

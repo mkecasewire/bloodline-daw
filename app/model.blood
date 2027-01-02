@@ -565,6 +565,8 @@ pub enum Msg {
     LearnNoise
     /// For the pedals of a looper; see `on_looper`.
     Looper { msg: LooperMsg }
+    /// Shows the learned levels of the open Noise remover as settings, or its picture again.
+    NoiseLevels
     /// Fits the open Phase fit to this track. For 0 it asks which one, or stops listening.
     FitPhase { track: u32 }
     /// A band of the noise print; see `draw_noise_print_show`.

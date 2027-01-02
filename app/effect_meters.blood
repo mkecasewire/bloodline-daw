@@ -51,7 +51,8 @@ pub fn Model.check_watch(mut m: Model) {
     m.effect_meters = EffectMeters { device: open }
     m.learning = NoiseLearning {}
     m.fitting = PhaseFitting {}
-    m.noise_print.set(NoisePrintSeen.new())
+    let levels = m.noise_print.view().levels
+    m.noise_print.set(NoisePrintSeen { levels, ..NoisePrintSeen.new() })
     m.ask(WATCH, open.to_f64())
 }
 
@@ -72,7 +73,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
             m.effect_meters.values = []
             m.effect_meters.recent = []
             m.effect_meters.steady = 0
-            m.noise_print.set(NoisePrintSeen.new())
+            m.rest_noise_print()
             m.stale = true
         }
         return true
@@ -87,8 +88,9 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     }
     if values.len() < WATCHED { return false }
     let x = found.to_owned()
-    // What Phase fit heard comes behind the others.
-    if values.len() != WATCHED && !(x.kind == catalog.PHASEFIT && values.len() == WATCHED + fx.PHASE_HEARD) { return false }
+    // What Phase fit heard and the noise that the noise remover uses come behind the others.
+    let more = if x.kind == catalog.PHASEFIT { fx.PHASE_HEARD } else if x.kind == catalog.LIVE_CLEAN { catalog.CLEAN_BANDS.to_u64() } else { 0 }
+    if values.len() != WATCHED && values.len() != WATCHED + more { return false }
     for y in values[..WATCHED] { if !(y.abs() <= 1000.0) { return false } }
     for y in values[WATCHED..] { if !y.is_finite() { return false } }
     let settings = x.params.clone()
@@ -104,7 +106,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     m.hear_noise(device, values)
     m.measured_ears(device)
     m.hear_phase(x, values[WATCHED..])
-    m.see_noise_print(x)
+    m.see_noise_print(x, values[WATCHED..])
     m.effect_meters.passed.push(Passed { before: values[PEAK_IN].to_f64(), after: values[PEAK_OUT].to_f64(), cut: values[CUT].to_f64() })
     if m.effect_meters.passed.len() > KEPT_CUTS { m.effect_meters.passed = m.effect_meters.passed[m.effect_meters.passed.len() - KEPT_CUTS..].to_vec() }
     m.stale = true

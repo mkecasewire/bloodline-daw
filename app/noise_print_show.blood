@@ -27,6 +27,8 @@ pub struct NoisePrintSeen {
     pub chart: poraui.ChartData
     /// The band that the pointer or the keyboard is at.
     pub state: poraui.ChartState
+    /// Whether the learned levels are shown as settings where the window has no room for them and the picture.
+    pub levels: bool = false
 }
 
 /// Nothing was heard yet.
@@ -58,33 +60,17 @@ pub fn noise_print_of(heard: [f64], band: u64) -> (f64, f64, f64) {
     (heard[band], heard[n + band], heard[2 * n + band])
 }
 
-// Levels of the taught or growing noise, one for each of the fifteen bands. `was` is the noise last shown.
-priv fn print_noise(m: Model, x: session.Device, was: [f64], inn: [f64]) -> Vec<f64> {
+// Levels of the noise in the fifteen bands: what it has learned so far, or the noise that the effect takes away, which the engine reports.
+priv fn print_noise(m: Model, x: session.Device, used: [f32]) -> Vec<f64> {
     let n = catalog.CLEAN_BANDS.to_u64()
-    let out: Vec<f64> = Vec.filled(n, SILENT)
     if m.learning.device == x.id {
-        let done = if m.learning.reports <= LEARN_SKIPPED { 0 } else { m.learning.reports - LEARN_SKIPPED }
+        let done = std.u64.saturating_sub(m.learning.reports, LEARN_SKIPPED)
+        if done == 0 { return Vec.filled(n, SILENT) }
         let grow = std.f64.min(1.0, done.to_f64() / LEARN_REPORTS.to_f64())
-        if done > 0 {
-            for b in 0..n {
-                let level = m.learning.sums[b] / done.to_f64()
-                out[b] = SILENT + grow * (std.f64.clamp(level, catalog.CLEAN_NONE, 0.0) - SILENT)
-            }
-        }
-        return out
+        return [SILENT + grow * (std.f64.clamp(m.learning.sums[b] / done.to_f64(), catalog.CLEAN_NONE, 0.0) - SILENT) for b in 0..n]
     }
-    if x.params[catalog.CLEAN_FOLLOW.to_u64()] == 0.0 {
-        for b in 0..n { out[b] = x.params[catalog.CLEAN_NOISE.to_u64() + b] }
-        return out
-    }
-    // Follow finds the noise by itself. Until it has, the quietest heard in each band stands in.
-    for b in 0..n {
-        let taught = x.params[catalog.CLEAN_NOISE.to_u64() + b]
-        if taught > catalog.CLEAN_NONE { out[b] = taught }
-        else if was[b] <= SILENT { out[b] = inn[b] }
-        else { out[b] = std.f64.min(was[b], inn[b]) }
-    }
-    out
+    if x.params[catalog.CLEAN_FOLLOW.to_u64()] == 0.0 { return x.params[catalog.CLEAN_NOISE.to_u64()..catalog.CLEAN_PARAMS.to_u64()].to_vec() }
+    if used.len() == n { [used[b].to_f64() for b in 0..n] } else { Vec.filled(n, SILENT) }
 }
 
 /// If much is taken from the range of a voice, which setting to turn back, or an empty text.
@@ -118,7 +104,7 @@ priv fn print_reading(heard: [f64], band: u64) -> str {
 priv fn print_db(db: f64) -> str { if db <= SILENT { "silent" } else { "${std.f64.round(db).to_i32()} dB" } }
 
 /// Takes what the engine measured of the open noise remover; see `Model.measured_effect`.
-fn Model.see_noise_print(mut m: Model, x: session.Device) {
+fn Model.see_noise_print(mut m: Model, x: session.Device, used: [f32]) {
     if x.kind != catalog.LIVE_CLEAN { return }
     let n = catalog.CLEAN_BANDS.to_u64()
     let seen = m.noise_print.take()
@@ -127,17 +113,42 @@ fn Model.see_noise_print(mut m: Model, x: session.Device) {
     let heard = m.heard(x)
     let same = heard.params[catalog.CLEAN_AMOUNT.to_u64()] == 0.0 || heard.params[catalog.CLEAN_MIX.to_u64()] == 0.0
     let inn: Vec<f64> = [if quiet { SILENT } else { values[BANDS_IN + print_meter_band(b)].to_f64() } for b in 0..n]
-    let was: Vec<f64> = [seen.heard[n + b] for b in 0..n]
-    let noise = print_noise(m, heard, was, inn)
+    let noise = print_noise(m, heard, used)
     for b in 0..n {
         let out = if quiet { SILENT } else if same { inn[b] } else { values[BANDS_OUT + print_meter_band(b)].to_f64() }
         seen.heard[b] = if quiet { SILENT } else { PRINT_KEPT * seen.heard[b] + (1.0 - PRINT_KEPT) * inn[b] }
-        seen.heard[n + b] = if quiet { SILENT } else { noise[b] }
+        // The noise that it knows stays in silence.
+        seen.heard[n + b] = noise[b]
         seen.heard[2 * n + b] = if quiet { SILENT } else { PRINT_KEPT * seen.heard[2 * n + b] + (1.0 - PRINT_KEPT) * out }
     }
     let series = print_series(seen.heard)
     seen.chart.update([name.clone() for name in PRINT_NAMES], move series)
     m.noise_print.set(move seen)
+}
+
+/// Nothing is heard any more. What is open and chosen stays.
+fn Model.rest_noise_print(mut m: Model) {
+    let seen = m.noise_print.take()
+    let rest = NoisePrintSeen.new()
+    m.noise_print.set(NoisePrintSeen { state: move seen.state, levels: seen.levels, ..rest })
+}
+
+// Whether the learned levels fit beside the picture.
+priv fn Model.noise_levels_fit(m: Model) -> bool {
+    let rows = std.f64.floor((m.editor_h() - 1.0 - TABS_H - TITLE_H) / CELL_H).to_u64()
+    m.w - FILES_W - 24.0 - rows_of(catalog.CLEAN_PARAMS.to_u64(), rows).to_f64() * (PICTURE_CELL + CELL_GAP) >= PICTURE_LEAST
+}
+
+/// Whether the fifteen learned levels stand among the settings. In a narrow window the picture comes first, and a button shows them.
+pub fn Model.shows_noise_levels(m: Model, x: session.Device) -> bool {
+    x.params[catalog.CLEAN_FOLLOW.to_u64()] == 0.0 && (m.noise_print.view().levels || m.noise_levels_fit())
+}
+
+priv fn draw_noise_levels_button(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    if x.params[catalog.CLEAN_FOLLOW.to_u64()] != 0.0 || m.noise_levels_fit() { return }
+    let on = m.noise_print.view().levels
+    button(mut v, "levels", "Learned levels", if on { .On } else { .Plain }, 92.0, 23.0, false, Msg.NoiseLevels)
+    teach_title(mut v, m, .LearnedLevels, if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
 }
 
 /// Seconds of learning that are left, or 0 when it is not learning.
