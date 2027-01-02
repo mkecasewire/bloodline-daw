@@ -1,0 +1,19 @@
+# The bar at the top: play, record, loop, metronome and the others.
+chevron-down
+check
+follow
+help
+metronome
+metronome-left
+metronome-right
+pause
+piano
+play
+record
+record-high
+record-low
+redo
+repeat
+settings
+stop
+undo

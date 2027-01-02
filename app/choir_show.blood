@@ -1,0 +1,175 @@
+/// The singers of Voices as a sphere of dots: one band for each, moved by what they do to the sound.
+namespace app;
+
+/// The stage that the sphere is drawn for.
+pub const CHOIR_SHOW: (f64, f64) = (368.0, 270.0)
+
+priv const CHOIR_SHOW_MOST: u64 = 8
+priv const CHOIR_SHOW_ROWS: u64 = 2
+/// Dots in a row, all around the sphere.
+priv const CHOIR_SHOW_DOTS: u64 = 24
+/// The radius at rest, and the pixels that a band rises by for a cent.
+priv const CHOIR_SHOW_R: f64 = 92.0
+priv const CHOIR_SHOW_CENT: f64 = 0.12
+/// How far the sphere leans towards the eye, so that a band is seen as a ring.
+priv const CHOIR_SHOW_LEAN: f64 = 0.2
+/// Below this level nobody sings.
+priv const CHOIR_SHOW_REST: f64 = 0.01
+/// How wide and how high the lips make the sphere for A, E, I, O and U.
+priv const CHOIR_SHOW_LIPS: [(f64, f64); 5] = [(1.35, 0.95), (1.22, 0.86), (1.06, 0.78), (0.86, 1.0), (0.62, 0.92)]
+
+/// What the singers of the open window have done since their newest note began.
+@derive(Copy)
+pub struct ChoirShow {
+    pub device: u32 = 0
+    pub sings: bool = false
+    /// Where the mouths are, on the way to the next vowel.
+    pub vowel: f64 = 0.0
+    /// The newest note, and the seconds since it began.
+    pub pitch: u32 = 60
+    pub time: f64 = 0.0
+    /// Rounds of the vibrato since then.
+    pub swing: f64 = 0.0
+    /// Turns that a singer out of tune by the whole of Detune has drifted away.
+    pub turned: f64 = 0.0
+    pub keys: [bool; 128] = [false; 128]
+}
+
+/// One singer: how far its band has turned, in radians, its pitch in cents from the note, and how loud it is.
+@derive(Copy)
+priv struct ChoirBand { turn: f64 = 0.0, cents: f64 = 0.0, loud: f64 = 0.0 }
+
+@derive(Copy)
+priv struct ChoirSphere { singers: u64, width: f64, vowel: f64, bands: [ChoirBand; 8] = [ChoirBand {}; 8] }
+
+// Only the song page moves time on. Its panel may belong to another track, so the track is that of the window.
+fn Model.advance_choir(mut m: Model, passed: f64) {
+    if m.face.device == 0 { return }
+    let next = {
+        let .Some(dev) = m.song.device(m.face.device) else { return }
+        if dev.kind != catalog.CHOIR { return }
+        let x = dev.to_owned()
+        let s = if m.choir.device == x.id { m.choir } else { ChoirShow { device: x.id } }
+        for t in m.song.project().tracks {
+            if !(t.instrument is .Some(own) && own.id == x.id) { continue }
+            let (to, _) = m.choir_vowel(x, t.id)
+            s.sings = x.on && m.level_of(t.id) >= CHOIR_SHOW_REST
+            let keys = m.sounding_on(t.id)
+            if m.playing(t.id).now > 0.0 { m.light_from(session.Layer { of: t.id }, mut keys) }
+            if t.layer is .Some(l) { m.light_from(l, mut keys) }
+            let begins = false
+            for k in 0..128u64 { if keys[k] && !s.keys[k] { begins = true; s.pitch = k.to_u32() } }
+            s.keys = keys
+            if begins { s.time = 0.0; s.swing = 0.0 }
+            if begins || !s.sings || m.rotor.still { s.vowel = to } else { s.vowel = choir_show_glide(s.vowel, to, passed, m.value_now(x, catalog.VOICES_SLIDE)) }
+            if s.sings && !begins && !m.rotor.still {
+                s.time += passed
+                s.swing += passed * m.value_now(x, catalog.VOICES_RATE)
+                s.turned += passed * m.value_now(x, catalog.VOICES_DETUNE) / 50.0
+            }
+            break
+        }
+        s
+    }
+    let moves = next.sings && !m.rotor.still
+    if moves { m.rotor.turns = true }
+    if moves || next.sings != m.choir.sings || next.vowel != m.choir.vowel || next.device != m.choir.device { m.stale = true }
+    m.choir = next
+}
+
+/// A vowel on its way to the next one, as `ChoirVoice.aim` of `synth/voices.blood` moves it: nearly there after `slide` seconds.
+priv fn choir_show_glide(from: f64, to: f64, passed: f64, slide: f64) -> f64 {
+    if slide <= 0.0 { to } else { to + (from - to) * std.f64.exp(-3.0 * passed / slide) }
+}
+
+priv fn choir_show_trait(pitch: u32, singer: u64, which: u64) -> f64 { catalog.chance(pitch + 1130, singer * 16 + which) }
+
+// What the singers do now. Their differences are those that `Choir.start` of `synth/voices.blood` gives to the singers of this note.
+fn Model.choir_sphere(m: Model, x: session.Device, vowel: f64) -> ChoirSphere {
+    let count = std.num.clamp(std.f64.round(m.value_now(x, catalog.VOICES_SINGERS)).to_u64(), 1, CHOIR_SHOW_MOST)
+    let out = ChoirSphere { singers: count, width: m.value_now(x, catalog.VOICES_WIDTH), vowel }
+    let s = m.choir
+    if s.device != x.id || !s.sings { return out }
+    out.vowel = s.vowel
+    // For people who asked for less motion the sphere only swells once.
+    if m.rotor.still {
+        for k in 0..count { out.bands[k].loud = 0.7 }
+        return out
+    }
+    let level = m.air_level()
+    let human = 1.0 - m.value_now(x, catalog.VOICES_ROBOT)
+    for k in 0..count {
+        let half = (count + 1) / 2
+        let place = if k < half { 2 * k } else { 2 * (k - half) + 1 }
+        let tune = if count == 1 { 0.0 } else { 2.0 * place.to_f64() / (count - 1).to_f64() - 1.0 }
+        let (late, begun, hurry): (f64, f64, f64) = if k == 0 { (0.0, 0.0, 0.0) } else { (std.f64.abs(choir_show_trait(s.pitch, k, 2)) * m.value_now(x, catalog.VOICES_TIMING) * human / 1000.0, 0.15 * choir_show_trait(s.pitch, k, 3), 0.07 * choir_show_trait(s.pitch, k, 4)) }
+        let time = s.time - late
+        let grown = std.f64.clamp((time - m.value_now(x, catalog.VOICES_DELAY)) / 0.6, 0.0, 1.0)
+        let shake = m.value_now(x, catalog.VOICES_VIBRATO) * grown * grown * std.f64.sin(std.f64.TAU * (begun + s.swing * (1.0 + hurry)))
+        let (slow, quick) = (0.5 + 0.5 * choir_show_trait(s.pitch, k, 5) + (0.7 + 0.3 * choir_show_trait(s.pitch, k, 7)) * s.time, 0.5 + 0.5 * choir_show_trait(s.pitch, k, 6) + (3.1 + 0.9 * choir_show_trait(s.pitch, k, 8)) * s.time)
+        let stray = m.value_now(x, catalog.VOICES_DRIFT) * (0.6 * std.f64.sin(std.f64.TAU * slow) + 0.4 * std.f64.sin(std.f64.TAU * quick))
+        out.bands[k] = ChoirBand { turn: std.f64.TAU * tune * s.turned, cents: human * (shake + stray), loud: if late == 0.0 { level } else { level * std.f64.clamp(time / 0.02, 0.0, 1.0) } }
+    }
+    out
+}
+
+/// How wide and how high the sphere is for a vowel from 0 to 4.
+priv fn choir_show_lips(vowel: f64) -> (f64, f64) {
+    let at = std.f64.clamp(vowel, 0.0, 4.0)
+    let i = std.num.min(at.to_u64(), 3)
+    let part = at - i.to_f64()
+    let ((w0, h0), (w1, h1)) = (CHOIR_SHOW_LIPS[i], CHOIR_SHOW_LIPS[i + 1])
+    (w0 + (w1 - w0) * part, h0 + (h1 - h0) * part)
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi: the next three functions, after `seeded` and `rotate` of `src/agent_dots.blood`
+// and `dot_sphere_orb` of `src/components/dot_sphere_orb.blood`. The bands follow the singers here, and nothing in them runs by a counter.
+
+priv fn choir_show_seeded(i: u64) -> f64 { std.f64.fract(std.f64.fract(std.f64.sin(i.to_f64() * 12.9898 + 78.233) * 43758.5453) + 1.0) }
+
+priv fn choir_show_rotate(y: f64, z: f64, lean: f64) -> (f64, f64) {
+    let (c, s) = (std.f64.cos(lean), std.f64.sin(lean))
+    (y * c - z * s, y * s + z * c)
+}
+
+/// Where a dot of a band lies, in pixels from the middle of the stage, and how near it is, from 0 to 1.
+priv fn choir_show_dot(s: ChoirSphere, band: u64, row: u64, i: u64) -> (f64, f64, f64) {
+    let b = s.bands[band]
+    let (wide, high) = choir_show_lips(s.vowel)
+    // Eight bands reach nearly from pole to pole. The width of the choir moves them apart without changing them.
+    let middle = (band.to_f64() - (s.singers - 1).to_f64() / 2.0) * 0.225
+    let y0 = middle + (row.to_f64() - 0.5) * 0.07
+    let ring = std.f64.sqrt(std.f64.max(0.01, 1.0 - y0 * y0))
+    let a = std.f64.TAU * (i.to_f64() + 0.5 * row.to_f64()) / CHOIR_SHOW_DOTS.to_f64() + band.to_f64() * 0.4 + b.turn
+    // It swells with the level, each dot a little differently.
+    let swell = 0.82 + b.loud * (0.2 + 0.1 * choir_show_seeded(band * 97 + row * 31 + i))
+    let (x, z) = (std.f64.cos(a) * ring * swell * wide, std.f64.sin(a) * ring * swell)
+    let (y, near) = choir_show_rotate((y0 + middle * (0.55 * s.width - 0.3)) * swell * high, z, CHOIR_SHOW_LEAN)
+    (x * CHOIR_SHOW_R, -y * CHOIR_SHOW_R - b.cents * CHOIR_SHOW_CENT, std.f64.clamp((near + 1.0) * 0.5, 0.0, 1.0))
+}
+
+/// The sphere, `CHOIR_SHOW` large.
+priv fn choir_show(mut v: ui.View<Msg>, m: Model, x: session.Device, look: AirLook, vowel: f64) {
+    let s = m.choir_sphere(x, vowel)
+    let (w, h) = CHOIR_SHOW
+    v.stack("sphere", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        v.decorative()
+        for band in 0..s.singers {
+            let loud = s.bands[band].loud
+            // Every other singer is light, so that they can be counted.
+            let ink = if loud == 0.0 { rgb(if band % 2 == 0 { look.dim } else { look.ink }) }
+                else if band % 2 == 0 { ui.Color.mix_srgb(rgb(look.dim), rgb(look.glow), std.f64.min(1.0, 0.35 + loud).to_f32()) }
+                else { ui.Color.mix_srgb(rgb(look.ink), rgb(look.glow), (0.1 * loud).to_f32()) }
+            v.canvas_static("band$band", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
+                for row in 0..CHOIR_SHOW_ROWS { for i in 0..CHOIR_SHOW_DOTS {
+                    let (left, down, near) = choir_show_dot(s, band, row, i)
+                    let at = ui.canvas.Pt.new((w / 2.0 + left).to_f32(), (h / 2.0 + down).to_f32())
+                    // A line without a length is a round dot. The Canvas 2D of the page draws no triangles.
+                    // In few steps, because each other colour takes the browser time.
+                    let front = std.f64.round(near * near * 7.0) / 7.0
+                    c.line(at, at, ui.canvas.StrokeStyle { width: (2.2 + 2.4 * near + loud).to_f32(), ink: ink.with_alpha((0.1 + 0.9 * front).to_f32()), caps: ui.CAP_ROUND })
+                } }
+            })
+        }
+    }
+}

@@ -1,17 +1,16 @@
 /// Where six bands go through Shifter. The same scale above and below makes a straight line mean no change.
 namespace app;
 
-// Follow the law in fx/shifter.blood. The meter supplies the input peak, not the sample-by-sample envelope.
-// A free LFO follows seconds on the ruler, and one in sync follows beats.
-priv fn shifter_share(p: [f64], peak: f64, seconds: f64, beat: f64) -> f64 {
-    let mode = p[catalog.SHIFT_MOVE]
-    if mode == 0.0 || peak <= SILENT { return 1.0 }
-    let amount = p[catalog.SHIFT_AMOUNT] / 100.0
+/// Above so many rounds of the LFO in a second the beams do not swing: both ends are shown instead.
+priv const SHIFTER_FASTEST: f64 = 8.0
+
+/// How much of the shift to draw: what the engine reports, or both ends of an LFO that is too fast to follow or may not move.
+priv fn shifter_shares(p: [f64], heard: f64, bpm: f64, calm: bool) -> Vec<f64> {
+    if p[catalog.SHIFT_MOVE] != 1.0 { return [heard] }
     let time = p[catalog.SHIFT_TIME].to_u64()
-    let cycles = if time == 0 { seconds * p[catalog.SHIFT_RATE] } else { beat / (catalog.SHIFT_BEATS[time - 1] * catalog.SHIFT_FEELS[p[catalog.SHIFT_FEEL].to_u64()]) }
-    let loud = std.f64.clamp(1.0 + peak / 48.0, 0.0, 1.0)
-    let depth = std.f64.abs(amount)
-    1.0 - depth + if mode == 1.0 { amount * std.f64.sin(std.f64.TAU * cycles) } else { depth * (if amount < 0.0 { 1.0 - loud } else { loud }) }
+    let a_second = if time == 0 { p[catalog.SHIFT_RATE] } else { bpm / (60.0 * catalog.SHIFT_BEATS[time - 1] * catalog.SHIFT_FEELS[p[catalog.SHIFT_FEEL].to_u64()]) }
+    if !calm && a_second <= SHIFTER_FASTEST { return [heard] }
+    [1.0, 1.0 - 2.0 * std.f64.abs(p[catalog.SHIFT_AMOUNT]) / 100.0]
 }
 
 // Ring gives a sum and a difference. At full width the right channel shifts the other way.
@@ -53,8 +52,11 @@ priv fn draw_shifter_beams(mut v: ui.View<Msg>, m: Model, x: session.Device, w: 
     let p = m.heard(x).params
     let e = m.effect_meters
     let peak = if x.on && e.device == x.id { e.at(PEAK_IN) } else { SILENT }
-    let share = shifter_share(p, peak, m.position(), m.playhead())
-    let shifts: Vec<f64> = if x.on { shifter_offsets(p, share) } else { let dry: Vec<f64> = [0.0]; dry }
+    let shifts: Vec<f64> = []
+    if x.on {
+        let shares: Vec<f64> = if peak > SILENT { shifter_shares(p, e.shift_share, m.bpm().at(m.playhead()), m.prefs.calm || m.rotor.still) } else { [1.0] }
+        for share in shares { for shift in shifter_offsets(p, share) { if !shifts.contains(shift) { shifts.push(shift) } } }
+    } else { shifts.push(0.0) }
     let feedback = if x.on && p[catalog.SHIFT_MIX] > 0.0 { p[catalog.SHIFT_FEEDBACK] / 100.0 } else { 0.0 }
     for (label, y) in [("In", 3.0f64), ("Out", h - 16.0)] {
         write(mut v, label, 4.0, y, 24.0, 13.0, TEXT, ui.Font.sized(10.0, ui.FACE_SEMIBOLD))

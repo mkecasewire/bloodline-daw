@@ -185,3 +185,18 @@ test "ten seconds of full noise at both ends of every setting stay finite and wi
         assert peak(l) < 40.0 && peak(r) < 40.0
     }
 }
+
+test "a shifter says how far it shifts at this moment, with its own LFO from its start and with the loudness" {
+    let d = device(SHIFTER, 48_000.0, [(catalog.SHIFT_MOVE, 1.0), (catalog.SHIFT_AMOUNT, 100.0), (catalog.SHIFT_RATE, 1.0)])
+    assert d.shift_share() == 1.0
+    // A quarter of a round up, then half a round on to the other end.
+    let _ = both(mut d, sine(12_001, 440.0, 0.5, 48_000.0))
+    assert (d.shift_share() - 1.0).abs() < 1.0e-6
+    let _ = both(mut d, sine(24_000, 440.0, 0.5, 48_000.0))
+    assert (d.shift_share() + 1.0).abs() < 1.0e-6
+    d.reset()
+    assert d.shift_share() == 1.0
+    let follow = device(SHIFTER, 48_000.0, [(catalog.SHIFT_MOVE, 2.0), (catalog.SHIFT_AMOUNT, 100.0)])
+    let _ = both(mut follow, Vec.filled(48_000, std.f64.pow(10.0, -24.0 / 20.0).to_f32()))
+    assert (follow.shift_share() - 0.5).abs() < 0.01
+}

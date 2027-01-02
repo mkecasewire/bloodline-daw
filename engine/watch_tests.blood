@@ -126,3 +126,141 @@ test "Patchwork lamps measure disconnected boxes without changing the sound" {
     e.set_watch(0)
     assert e.read_watch(mut out) == 0
 }
+
+test "a watched rotating speaker says where it points and how fast it turns, and rests with the song" {
+    let e = open()
+    assert e.begin_sample(1, 1, 40_000)
+    assert e.write_sample(1, 0, 0, Vec.from_fn(40_000) { i => if i / 40 % 2 == 0 { 0.5f32 } else { -0.5 } })
+    assert e.set_plan(with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 40_000.0)]), [(5.0, 0.0, catalog.ROTARY)])) == PLAN_OK
+    e.set_watch(5)
+    assert e.play(0.0)
+    let out: Vec<f32> = Vec.filled(WATCHED + fx.ROTORS, 9.0)
+    let _ = render(mut e, 4000, 128)
+    assert e.read_watch(mut out) == WATCHED + fx.ROTORS
+    // Half a second at the slow speeds of 0.8 and 0.65 turns.
+    let want = [0.4f64, 0.325, 0.8, 0.65]
+    for i in 0..4u64 { assert about(out[WATCHED + i], want[i]) }
+    e.stop()
+    let _ = render(mut e, 80_000, 128)
+    let _ = e.read_watch(mut out)
+    assert out[WATCHED + 2] == 0.0 && out[WATCHED + 3] == 0.0
+    let rested = out.clone()
+    let _ = render(mut e, 4800, 128)
+    assert e.read_watch(mut out) == WATCHED + fx.ROTORS && out == rested
+}
+
+test "a watched gate says behind the others how often it opened and how long, from when it is watched" {
+    let e = open()
+    assert e.begin_sample(1, 1, 40_000)
+    // The first half is loud, the rest silent.
+    assert e.write_sample(1, 0, 0, Vec.from_fn(40_000) { i => if i >= 20_000 { 0.0 } else if i / 4 % 2 == 0 { 0.5f32 } else { -0.5 } })
+    assert e.set_plan(with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 40_000.0)]), [(5.0, 0.0, catalog.GATE)])) == PLAN_OK
+    e.set_watch(5)
+    assert e.play(0.0)
+    let _ = render(mut e, 12_800, 128)
+    let out: Vec<f32> = Vec.filled(WATCHED + 2, 9.0)
+    assert e.read_watch(mut out) == WATCHED + 2 && out[WATCHED] == 1.0 && out[WATCHED + 1] > 0.99
+    let _ = render(mut e, 1280, 128)
+    assert e.read_watch(mut out) == WATCHED + 2 && out[WATCHED] == 0.0 && out[WATCHED + 1] == 1.0
+    let _ = render(mut e, 12_800, 128)
+    let _ = e.read_watch(mut out)
+    assert out[WATCHED] == 0.0 && out[WATCHED + 1] > 0.0 && out[WATCHED + 1] < 1.0
+    // What it did before it was watched is left out.
+    e.set_watch(0)
+    assert e.play(0.0)
+    let _ = render(mut e, 12_800, 128)
+    e.set_watch(5)
+    let _ = e.read_watch(mut out)
+    assert out[WATCHED] == 0.0 && out[WATCHED + 1] == 0.0
+}
+
+test "Bad line says when a packet was missing, and nothing when Gaps are 0" {
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 40_000.0)]), [(5.0, 0.0, catalog.BADLINE)])
+    let at = settings_at(1)
+    words[at] = 1.0
+    words[at + 1] = 40.0
+    words[at + 2] = 100.0
+    words[at + 3] = 5.0
+    words[at + 4] = 80.0
+    words[at + 5] = 0.0
+    words[at + 6] = 0.0
+    let e = open()
+    assert e.begin_sample(1, 1, 40_000)
+    assert e.write_sample(1, 0, 0, Vec.filled<f32>(40_000, 0.35))
+    assert e.set_plan(words) == PLAN_OK
+    e.set_watch(5)
+    assert e.play(0.0)
+    let small = [9.0f32]
+    assert e.read_watch(mut small) == WATCHED + 1 && small[0] == 9.0
+    let heard = false
+    for _ in 0..80u64 {
+        let _ = render(mut e, 400, 128)
+        let out: Vec<f32> = Vec.filled(WATCHED + 1, 9.0)
+        assert e.read_watch(mut out) == WATCHED + 1
+        if out[WATCHED] > 0.5 { heard = true }
+    }
+    assert heard
+    words[at + 3] = 0.0
+    assert e.set_plan(words) == PLAN_OK
+    e.set_watch(5)
+    assert e.play(0.0)
+    for _ in 0..40u64 {
+        let _ = render(mut e, 400, 128)
+        let out: Vec<f32> = Vec.filled(WATCHED + 1, 9.0)
+        assert e.read_watch(mut out) == WATCHED + 1
+        assert out[WATCHED] == 0.0
+    }
+}
+
+test "an open wooden body also reports the whistle that it cuts, until the song stops" {
+    let e = open()
+    assert e.begin_sample(1, 1, 40_000)
+    assert e.write_sample(1, 0, 0, Vec.from_fn(40_000) { i => (0.5 * std.f64.sin(std.f64.TAU * i.to_f64() / 8.0)).to_f32() })
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 40_000.0)]), [(5.0, 0.0, catalog.BODY)])
+    // Auto.
+    words[32 + catalog.BODY_NOTCH.to_u64()] = 2.0
+    assert e.set_plan(words) == PLAN_OK
+    e.set_watch(5)
+    let out: Vec<f32> = Vec.filled(WATCHED + 1, 9.0)
+    assert e.read_watch(mut out) == WATCHED + 1 && out[WATCHED] == 0.0
+    assert e.play(0.0)
+    let _ = render(mut e, 8000, 128)
+    assert e.read_watch(mut out) == WATCHED + 1 && (out[WATCHED] - 1000.0).abs() < 10.0
+}
+
+test "a watched Shifter says how far its LFO lets it shift, wherever the song began, and the full shift at rest" {
+    let e = open()
+    assert e.begin_sample(1, 1, 40_000)
+    assert e.write_sample(1, 0, 0, Vec.from_fn(40_000) { i => if i / 4 % 2 == 0 { 0.5f32 } else { -0.5 } })
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 40_000.0)]), [(5.0, 0.0, catalog.SHIFTER)])
+    words[32 + catalog.SHIFT_MOVE] = 1.0
+    words[32 + catalog.SHIFT_AMOUNT] = 100.0
+    words[32 + catalog.SHIFT_RATE] = 1.0
+    assert e.set_plan(words) == PLAN_OK
+    e.set_watch(5)
+    let out: Vec<f32> = Vec.filled(WATCHED + 1, 9.0)
+    assert e.read_watch(mut out) == WATCHED + 1 && out[WATCHED] == 1.0
+    assert e.play(0.3)
+    // Three quarters of a second from its start, whatever the place in the song.
+    let _ = render(mut e, 6000, 128)
+    assert e.read_watch(mut out) == WATCHED + 1 && (out[WATCHED] + 1.0).abs() < 0.01
+}
+
+test "a watched chorus, flanger or phaser says where it is in its round" {
+    for kind in [catalog.CHORUS, catalog.FLANGER, catalog.PHASER] {
+        let e = open()
+        assert e.begin_sample(1, 1, 40_000)
+        assert e.write_sample(1, 0, 0, Vec.from_fn(40_000) { i => if i / 4 % 2 == 0 { 0.5f32 } else { -0.5 } })
+        assert e.set_plan(with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 40_000.0)]), [(5.0, 0.0, kind)])) == PLAN_OK
+        e.set_watch(5)
+        let small: Vec<f32> = Vec.filled(WATCHED, 9.0)
+        assert e.read_watch(mut small) == WATCHED + 1 && small[0] == 9.0
+        let out: Vec<f32> = Vec.filled(WATCHED + 1, 9.0)
+        assert e.play(0.0)
+        let _ = render(mut e, 4000, 128)
+        assert e.read_watch(mut out) == WATCHED + 1
+        let first = out[WATCHED]
+        let _ = render(mut e, 4000, 128)
+        assert e.read_watch(mut out) == WATCHED + 1 && first > 0.0 && out[WATCHED] > first && out[WATCHED] < 1.0
+    }
+}

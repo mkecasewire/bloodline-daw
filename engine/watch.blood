@@ -10,12 +10,16 @@ priv struct Watch {
     after: meter.Meter
     /// Hears the sound of Phase fit beside the track that it follows. Other effects give it nothing.
     pair: fx.PhaseEar
+    /// The most that each band of a Vocoder had since the last read.
+    bands: [f32; 64] = [0.0; 64]
     /// The most it turned down since the last read, in dB, and the peak of the sound it goes by.
     cut: f32 = 0.0
     peak: f32 = 0.0
     /// The peaks before and after it since the last read.
     peak_in: f32 = 0.0
     peak_out: f32 = 0.0
+    /// 1 when Bad line missed a packet since the last read.
+    gap: f32 = 0.0
     /// Frames that went through it in this run. For the others it had silence.
     fed: u64 = 0
     /// Nothing came since everything was cleared.
@@ -31,6 +35,8 @@ pub fn Engine.set_watch(mut e: Engine, id: u64) {
     let .Some(before) = move meter.Meter.new(rate) else { return }
     let .Some(after) = move meter.Meter.new(rate) else { return }
     let .Some(pair) = move fx.PhaseEar.new(rate) else { return }
+    // What a gate did before nobody looked at.
+    for u in mut e.units { if u.id == id { let _ = u.device.gate_marks() } }
     e.watch.push(Watch { id, before: move before, after: move after, pair: move pair })
     e.watch_patch(true)
 }
@@ -83,10 +89,12 @@ priv fn rest_watch(mut w: Watch) {
     w.before.reset()
     w.after.reset()
     w.pair.reset()
+    w.bands = [0.0; 64]
     w.cut = 0.0
     w.peak = 0.0
     w.peak_in = 0.0
     w.peak_out = 0.0
+    w.gap = 0.0
     w.rested = true
 }
 
@@ -99,8 +107,25 @@ priv fn peak_db(peak: f32) -> f32 {
     if peak.is_finite() { std.f64.max(meter.FLOOR_DB.to_f64(), 20.0 * std.f64.log10(std.f64.max(1.0e-6, peak.to_f64()))).to_f32() } else { 0.0 }
 }
 
+// How many numbers of its own an effect writes behind the others.
+priv fn numbers_behind(kind: u32) -> u64 {
+    match kind {
+        catalog.PHASEFIT => fx.PHASE_HEARD
+        catalog.VOCODER => fx.VOCODER_SHOWN
+        catalog.ROTARY => fx.ROTORS
+        catalog.SINGBACK => fx.SUNG
+        catalog.GATE => 2
+        catalog.BADLINE | catalog.BODY | catalog.CHORUS | catalog.FLANGER | catalog.PHASER | catalog.SHIFTER => 1
+        _ => 0
+    }
+}
+
 /// Writes what the watched effect does and begins its peaks anew, if `out` holds it. Returns the values needed, 0 without one.
-/// For Phase fit, what `fx.PhaseEar` heard since the last read comes behind them.
+/// Behind them come for Phase fit what `fx.PhaseEar` heard since the last read; for a Vocoder the levels of its bands in dB,
+/// see `vocoder.Device.watch`; for the rotating speaker `Device.rotors`; for Sing back `Device.sung`; for a gate how often it
+/// opened since then and for which part of that time it was open; for Bad line 1 when a packet was missing since then, else 0;
+/// for a chorus, flanger or phaser the place in its round, from 0 to 1; for Wooden body the frequency that it takes out now;
+/// for Shifter how much of its shift it has now, from -1 to 1, and 1 at rest.
 /// For a sampler or a granular instrument it writes where each voice or grain is in the recording, from 0 to 1.
 pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
     if e.watch.is_empty() { return 0 }
@@ -112,10 +137,27 @@ pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
         return p.instrument.heads(r.left.len(), mut out)
     }
     let id = e.watch[0].id
-    let fits = e.units.find_index({ u => u.id == id && u.kind == catalog.PHASEFIT }).is_some()
-    let need = if fits { WATCHED + fx.PHASE_HEARD } else { WATCHED }
+    let unit = e.units.find_index({ u => u.id == id })
+    let kind = if unit is .Some(i) { e.units[i].kind } else { 0 }
+    let need = WATCHED + numbers_behind(kind)
     if out.len() < need { return need }
-    if fits { e.watch[0].pair.read(mut out[WATCHED..]) }
+    if kind == catalog.PHASEFIT { e.watch[0].pair.read(mut out[WATCHED..]) }
+    if kind == catalog.VOCODER { for i in 0..fx.VOCODER_SHOWN { out[WATCHED + i] = peak_db(std.mem.replace(mut e.watch[0].bands[i], 0.0)) } }
+    if kind == catalog.BADLINE { out[WATCHED] = std.mem.replace(mut e.watch[0].gap, 0.0) }
+    if unit is .Some(i) {
+        // It keeps its speed for the next sound, but while everything rests it does not turn.
+        if e.units[i].device.rotors() is .Some(now) { for k in 0..fx.ROTORS { out[WATCHED + k] = if k >= 2 && e.watch[0].rested { 0.0 } else { now[k].to_f32() } } }
+        // While everything rests nothing sounds.
+        if e.units[i].device.sung() is .Some(now) { for k in 0..fx.SUNG { out[WATCHED + k] = if e.watch[0].rested { 0.0 } else { now[k].to_f32() } } }
+        if e.units[i].device.turn() is .Some(at) { out[WATCHED] = at.to_f32() }
+        if kind == catalog.BODY { out[WATCHED] = e.units[i].device.whistle() }
+        if kind == catalog.SHIFTER { out[WATCHED] = if e.watch[0].rested { 1.0 } else { e.units[i].device.shift_share().to_f32() } }
+        if kind == catalog.GATE {
+            let (openings, open) = e.units[i].device.gate_marks()
+            out[WATCHED] = openings
+            out[WATCHED + 1] = open
+        }
+    }
     let before = e.watch[0].before.read()
     let after = e.watch[0].after.read()
     let cut = std.mem.replace(mut e.watch[0].cut, 0.0)

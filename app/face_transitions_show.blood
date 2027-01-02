@@ -1,0 +1,252 @@
+/// The ruler above the curves of Transitions: the bars and the named parts of the song while the sweep sounds, and where it ends.
+namespace app;
+
+/// How high the ruler is.
+pub const TRANSITIONS_RULER_H: f64 = 68.0
+
+// The curves below have the same left edge and the same width.
+priv const TRANSITIONS_RULER_X: f64 = 14.0
+priv const TRANSITIONS_RULER_W: f64 = 732.0
+priv const TRANSITIONS_RULER_LINE: f64 = 29.0
+// More ticks than this cannot be told apart.
+priv const TRANSITIONS_RULER_TICKS: f64 = 64.0
+priv const TRANSITIONS_PLACE_X: f64 = 436.0
+// An end this close to a part, in beats, is at the part. Notes are no finer.
+priv const TRANSITIONS_NEAR: f64 = 0.001
+
+/// The note that sounds, with its place in the song in beats. `start` and `length` are as its clip has them.
+@derive(Copy, Eq)
+pub struct SweepNote { pub clip: u32, pub start: f64, pub length: f64, pub from: f64, pub to: f64 }
+
+/// A note that is to end at a part of the song, in beats.
+@derive(Copy, Eq)
+pub struct SweepFit { pub note: SweepNote, pub part: f64 }
+
+// A part near the end of the sweep.
+priv struct SweepPart {
+    name: str
+    beat: f64
+    // What is between the note and the part, if anything.
+    blocked: str = ""
+}
+
+// The most recent attack still sounding on this track.
+fn Model.sweep_source(m: Model, at: f64) -> Option<SweepNote> {
+    let .Some(d) = m.dock else { return .None }
+    let found: Option<SweepNote> = .None
+    let p = m.song.project()
+    for clip in p.clips {
+        if clip.track != d.track || clip.mute.is_some() || clip.start > at || clip.end(m.bpm()) <= at { continue }
+        let .Some(notes) = m.song.clip_notes(clip.id) else { continue }
+        for n in notes {
+            if n.mute || n.start < clip.offset { continue }
+            let from = clip.beat_at(n.start - clip.offset, m.bpm())
+            if from > at { break }
+            let end = clip.beat_at(std.f64.min(clip.dur, n.start + n.length - clip.offset), m.bpm())
+            let to = if p.loop_on && p.loop_end > at { std.f64.min(end, p.loop_end) } else { end }
+            if to > at && !(found is .Some(x) && x.from > from) { found = .Some(SweepNote { clip: clip.id, start: n.start, length: n.length, from, to }) }
+        }
+    }
+    found
+}
+
+// The part whose beginning is nearest to the end of the note, if that is less than a bar away.
+priv fn Model.sweep_part(m: Model, x: SweepNote) -> Option<SweepPart> {
+    let p = m.song.project()
+    let end = m.bars().bars(x.to)
+    let best: Option<(f64, u64)> = .None
+    for i in 0..p.markers.len() {
+        let beat = p.markers[i].beat
+        // Nothing after the end of a loop that goes round is heard.
+        if beat < x.from + 0.01 || p.loop_on && p.loop_end >= x.to && beat > p.loop_end + TRANSITIONS_NEAR { continue }
+        let far = std.f64.abs(m.bars().bars(beat) - end)
+        if far < 0.999999 && !(best is .Some((other, _)) && other < far) { best = .Some((far, i)) }
+    }
+    let .Some((_, at)) = best else { return .None }
+    let beat = p.markers[at].beat
+    .Some(SweepPart { name: p.markers[at].name.clone(), beat, blocked: m.sweep_blocked(x, beat) })
+}
+
+// What a longer note would cut off or bring to light.
+priv fn Model.sweep_blocked(m: Model, x: SweepNote, part: f64) -> str {
+    let .Some(c) = m.song.clip(x.clip) else { return "" }
+    let end = c.end(m.bpm())
+    if part > end + TRANSITIONS_NEAR && m.song.project().clips.view_of().any({ o => o.id != c.id && o.track == c.track && o.start >= end - TRANSITIONS_NEAR && o.start < part - TRANSITIONS_NEAR }) { return "another clip" }
+    let notes = m.song.clip_notes(x.clip) ?? return ""
+    let keys = [n.pitch for n in notes if sweep_same(n, x)]
+    let to = c.offset + c.inside(part, m.bpm())
+    for n in notes {
+        if n.mute || n.start <= x.start || n.start >= to - TRANSITIONS_NEAR { continue }
+        if keys.contains(n.pitch) { return "another note" }
+        // The clip gets longer too, and would then play what it hides now.
+        if n.start >= c.offset + c.dur { return "a hidden note" }
+    }
+    ""
+}
+
+// A chord is one sweep.
+priv fn sweep_same(n: notes.Note, x: SweepNote) -> bool { !n.mute && n.start == x.start && n.length == x.length }
+
+/// Makes the note end where a part begins, with its clip if that is too short, as one undo step. Without `wanted` it says in the bottom
+/// line what the ruler shows.
+pub fn Model.on_sweep(mut m: Model, wanted: Option<SweepFit>) {
+    let .Some(fit) = wanted else {
+        m.notice = m.sweep_told()
+        return
+    }
+    let clip = if m.song.clip(fit.note.clip) is .Some(c) { c.to_owned() } else { return }
+    let length = clip.offset + clip.inside(fit.part, m.bpm()) - fit.note.start
+    let made = (m.song.clip_notes(clip.id) ?? return).to_vec()
+    for i in 0..made.len() { if sweep_same(made[i], fit.note) { made[i].length = length } }
+    m.song.begin()
+    let long = clip.end(m.bpm()) < fit.part - TRANSITIONS_NEAR
+    let ok = m.song.set_clip_notes(clip.id, made) && (!long || m.song.trim_end(clip.id, fit.part))
+    // A clip with takes may not be able to get longer.
+    if !ok || (m.song.clip(clip.id) is .Some(now) && now.end(m.bpm()) < fit.part - TRANSITIONS_NEAR) {
+        m.song.cancel()
+        m.notice = "This note cannot end there. Change its clip first."
+        return
+    }
+    m.song.commit()
+    m.notice = "The sweep in “${clip.name}” now ends at ${place_text(fit.part, m.bars())}. Undo takes it back."
+}
+
+// How far apart two beats are, in the beats that the bar counts.
+priv fn sweep_gap(m: Model, a: f64, b: f64) -> str {
+    let beats = std.f64.abs(a - b) / m.bars().change(std.f64.min(a, b)).note()
+    if beats < 0.01 { return "less than 0.01 beats" }
+    let text = short_number(beats, 2)
+    "$text ${if text == "1" { "beat" } else { "beats" }}"
+}
+
+// The stretch that the window shows: the note that sounds, or else the live length from the marker on.
+fn Model.sweep_span(m: Model, x: session.Device) -> (Option<SweepNote>, f64, f64) {
+    let note = m.sweep_source(m.key_beat())
+    if note is .Some(n) { return (note, n.from, n.to) }
+    (note, m.marker, m.bpm().after(m.marker, m.value_now(x, catalog.TRANSITION_TIME)))
+}
+
+// All that the ruler shows, in words.
+priv fn Model.sweep_told(m: Model) -> str {
+    let .Some(d) = m.dock else { return "" }
+    let .Some(x) = m.song.device(d.device) else { return "" }
+    let (note, from, to) = m.sweep_span(x)
+    let part: Option<SweepPart> = if note is .Some(n) { m.sweep_part(n) } else { .None }
+    let names = [name.clone() for (_, name) in sweep_parts(m, from, to, std.f64.max(0.000001, m.bpm().between(from, to)))]
+    let told = if names.is_empty() { "" } else { " Parts during the sweep: ${std.text.join(names, ", ")}." }
+    "${sweep_end_text(m, to, part, 1000.0)}.$told"
+}
+
+// Where the sweep ends, in words.
+priv fn sweep_end_text(m: Model, to: f64, part: Option<SweepPart>, room: f64) -> str {
+    let .Some(x) = part else { return "Ends at ${place_text(to, m.bars())}" }
+    let name = sweep_short(x.name, room)
+    if std.f64.abs(x.beat - to) < TRANSITIONS_NEAR { return "Arrives at $name" }
+    "Ends ${sweep_gap(m, to, x.beat)} ${if to < x.beat { "before" } else { "after" }} $name"
+}
+
+priv fn sweep_short(name: str, room: f64) -> str {
+    if text_width(name) <= room { name.clone() } else { "${cut_name(name, (room - 14.0) * 10.0 / 11.0)}…" }
+}
+
+// The bar lines between two beats as shares of the time between them, with their numbers, at most so many.
+fn sweep_bars(m: Model, from: f64, to: f64, seconds: f64, most: f64) -> Vec<(f64, i64)> {
+    let meter = m.bars()
+    let first = std.f64.ceil(meter.bars(from) - 0.000001)
+    let last = meter.bars(to) + 0.000001
+    let step = 1.0
+    while (last - first) / step >= most { step *= 2.0 }
+    let out: Vec<(f64, i64)> = []
+    let bar = first
+    while bar <= last {
+        out.push((std.f64.clamp(sweep_bar_t(m, from, seconds, std.f64.max(0.0, bar - meter.bars(from))), 0.0, 1.0), meter.number(bar.to_u64())))
+        bar += step
+    }
+    out
+}
+
+// How far the light is. With less motion it goes from bar to bar.
+fn sweep_light(m: Model, from: f64, to: f64, seconds: f64, progress: f64) -> f64 {
+    if !m.prefs.calm || progress <= 0.0 || progress >= 1.0 { return progress }
+    let light: f64 = 0.0
+    for (at, _) in sweep_bars(m, from, to, seconds, TRANSITIONS_RULER_TICKS) { if at <= progress { light = at } }
+    light
+}
+
+// The parts that are heard between two beats: the one that lasts already, and those that begin. Each has its share of the time.
+fn sweep_parts(m: Model, from: f64, to: f64, seconds: f64) -> Vec<(f64, str)> {
+    let out: Vec<(f64, str)> = []
+    for x in m.song.project().markers {
+        if x.beat > to + TRANSITIONS_NEAR { break }
+        if x.beat <= from { out.clear() }
+        out.push((std.f64.clamp(m.bpm().between(from, std.f64.max(from, x.beat)) / seconds, 0.0, 1.0), x.name.clone()))
+    }
+    out
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi: a hairline with ticks, and a light that fills it. Here the ticks lie where
+// the bars do, `w` wide, in the colours that it is given. The line runs through `y`.
+priv fn transitions_ruler(mut v: ui.View<Msg>, progress: f64, ticks: [(f64, i64)], x: f64, y: f64, w: f64, accent: u32, subtle: u32) {
+    let t = if progress.is_finite() { std.f64.clamp(progress, 0.0, 1.0) } else { 0.0 }
+    for (at, number) in ticks {
+        let active = t > 0.0 && at <= t
+        let tick_h = if number % 4 == 1 { 9.0 } else { 5.0 }
+        block(mut v, x + std.f64.round(w * at), y - tick_h, 1.0, tick_h, rgb(if active { accent } else { subtle }))
+    }
+    block(mut v, x, y, w, 2.0, rgb(subtle))
+    block(mut v, x, y, std.f64.round(w * t), 2.0, rgb(accent))
+}
+
+/// Draws the ruler, 760 wide. `progress` is the share of the time that has sounded, below 0 while nothing does.
+pub fn draw_transitions_show(mut v: ui.View<Msg>, m: Model, note: Option<SweepNote>, from: f64, to: f64, seconds: f64, progress: f64) {
+    let ticks = sweep_bars(m, from, to, seconds, TRANSITIONS_RULER_TICKS)
+    let parts = sweep_parts(m, from, to, seconds)
+    let part: Option<SweepPart> = if note is .Some(x) { m.sweep_part(x) } else { .None }
+    let end = sweep_end_text(m, to, part, 110.0)
+    v.stack("ruler", ui.Box { w: px(760.0), h: px(TRANSITIONS_RULER_H) }) { mut v =>
+        block(mut v, 0.0, 0.0, 760.0, TRANSITIONS_RULER_H, rgb(0x071522))
+        v.stack("bars", ui.Box { w: px(760.0), h: px(TRANSITIONS_RULER_H) }) { mut v =>
+            // The button below says all of it.
+            v.decorative()
+            transitions_ruler(mut v, progress, ticks, TRANSITIONS_RULER_X, TRANSITIONS_RULER_LINE, TRANSITIONS_RULER_W, SWEEP_LEVEL, 0x4a6175)
+            for i in 0..parts.len() {
+                let left = TRANSITIONS_RULER_X + TRANSITIONS_RULER_W * parts[i].0
+                let next = TRANSITIONS_RULER_X + TRANSITIONS_RULER_W * if i + 1 < parts.len() { parts[i + 1].0 } else { 1.0 }
+                if left > TRANSITIONS_RULER_X { block(mut v, std.f64.round(left), 4.0, 1.0, TRANSITIONS_RULER_LINE - 4.0, rgb(SWEEP_PITCH)) }
+                let room = next - left - 10.0
+                if room >= 24.0 { write(mut v, sweep_short(parts[i].1, room), left + 5.0, 3.0, room, 14.0, SWEEP_PITCH, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) }
+            }
+            // Numbers need 34 pixels, and keep clear of the end.
+            let free = -100.0
+            for (at, number) in ticks {
+                let left = TRANSITIONS_RULER_X + TRANSITIONS_RULER_W * at
+                if left < free + 34.0 || left > 706.0 { continue }
+                free = left
+                write(mut v, "$number", left, 34.0, 34.0, 14.0, 0x99aec2, ui.Font.sized(11.0, 0))
+            }
+            // Where the sweep ends.
+            let right = TRANSITIONS_RULER_X + TRANSITIONS_RULER_W
+            block(mut v, right - 1.0, 4.0, 3.0, TRANSITIONS_RULER_H - 9.0, rgb(SWEEP_INK))
+        }
+        let fit: Option<SweepFit> = .None
+        let (text, name, ink) = (end.clone(), "Where the sweep ends", if part.is_some() { SWEEP_LEVEL } else { SWEEP_INK })
+        if note is .Some(x) && part is .Some(near) && std.f64.abs(near.beat - to) >= TRANSITIONS_NEAR {
+            ink = SWEEP_INK
+            if near.blocked.is_empty() {
+                text = "$end  ·  click to ${if near.beat > to { "lengthen" } else { "shorten" }}"
+                name = "End the sweep at ${near.name}"
+                fit = .Some(SweepFit { note: x, part: near.beat })
+            } else { text = "$end  ·  ${near.blocked} is in the way" }
+        }
+        placed(mut v, "end", TRANSITIONS_PLACE_X, 18.0) { mut v =>
+            v.stack("tick", ui.Box { w: px(760.0 - TRANSITIONS_PLACE_X), h: px(TRANSITIONS_RULER_H - 18.0) }) { mut v =>
+                write(mut v, text, 0.0, 32.0, TRANSITIONS_RULER_X + TRANSITIONS_RULER_W - TRANSITIONS_PLACE_X - 8.0, 14.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Right))
+                let clear: Option<ui.Color> = .Some(ui.Color.clear())
+                let over: Option<ui.Color> = .Some(rgb(SWEEP_INK).with_alpha(0.12))
+                let style = v.style(ui.Style { font: ui.Font.sized(0.0, 0), corners: .Sharp, bg: clear, hover_bg: over, pressed_bg: over })
+                v.button_box("press", name, .Fill, .Fill, style, Msg.Sweep { fit })
+                v.describe(0, m.sweep_told())
+            }
+        }
+    }
+}

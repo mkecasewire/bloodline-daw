@@ -178,6 +178,7 @@ priv fn current_sound(x: session.Device) -> Option<u32> {
         if sound(x.kind, index) is .Some(p) && same_settings(x.kind, sound_values(x.kind, p.values, x.params), x.params) { return .Some(index) }
         // Songs from before the sounds had one level.
         if catalog.first_preset(x.kind, index) is .Some(p) && same_settings(x.kind, sound_values(x.kind, p.values, x.params), x.params) { return .Some(index) }
+        if catalog.earlier_presets(x.kind, index).view_of().any({ p => same_settings(x.kind, p.values, x.params) }) { return .Some(index) }
     }
     .None
 }
@@ -227,7 +228,12 @@ priv fn put_sound(mut m: Model, d: Dock, kind: u32, index: u32) -> bool {
     }
     if kind == catalog.DRUMS {
         // Names were for the sounds before.
-        for pad in 0..catalog.DRUM_PADS { let _ = m.song.rename_pad(id, pad, ""); let _ = m.song.set_pad_borders(id, pad, [], false); let _ = m.song.set_layer_mixes(id, pad, []) }
+        for pad in 0..catalog.DRUM_PADS {
+            let _ = m.song.rename_pad(id, pad, "")
+            let _ = m.song.set_pad_borders(id, pad, [], false)
+            let _ = m.song.set_layer_mixes(id, pad, [])
+            if m.song.device(id) is .Some(kit) && kit.as_recorded(pad) { let _ = m.song.set_as_recorded(id, pad, false) }
+        }
         m.fill_kit(id, index)
     }
     // Keep Room outside the organ so a player can move it or turn it off.
