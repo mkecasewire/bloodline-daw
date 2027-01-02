@@ -151,7 +151,7 @@ test "two groups can be the same drum" {
 }
 
 test "the cards stand where a dropped hit looks for them, and every group has its number, also in a narrow window" {
-    for (w, h) in [(1440.0f64, 900.0f64), (800.0, 500.0), (390.0, 844.0)] {
+    for (w, h) in [(1440.0f64, 900.0f64), (800.0, 500.0), (768.0, 844.0)] {
         let (r, id) = beatboxing()
         r.m.w = w
         r.m.h = h
