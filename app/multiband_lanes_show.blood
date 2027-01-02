@@ -40,24 +40,37 @@ priv fn draw_multiband_lane(mut v: ui.View<Msg>, m: Model, x: session.Device, ba
     let solo = x.params[solo_i.to_u64()] == 1.0
     let cut = m.multiband_lane_cut(band)
     let level = m.multiband_lane_level(band)
+    // Reserve both readings before measuring the sparkline. A stretching chart
+    // takes the rest of the row, even when a smaller width was requested.
+    let stacked = w < 194.0 && h >= 30.0
+    let compact = w < 194.0 && !stacked
+    let readings = if stacked { 52.0 } else if compact { 70.0 } else { 96.0 }
+    let name_w = if h < 21.0 { 0.0 } else { std.f64.min(72.0, w - readings - 24.0) }
+    let short = if name_w < 60.0 && bands == 4 { ["Low", "Lo mid", "Hi mid", "High"][band].clone() } else { name.clone() }
     v.stack_at("lane", band, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: left.to_f32(), top: top.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
-        v.row("row", ui.Box { w: px(w), h: px(std.f64.max(1.0, h)), align: .Center, gap: 6.0 }) { mut v =>
+        v.row("row", ui.Box { w: px(w), h: px(std.f64.max(1.0, h)), align: .Center, gap: 3.0 }) { mut v =>
             if h >= 21.0 {
-                value_button(mut v, "name", "$name of the multiband compressor", name, if solo { .On } else { .Plain }, 72.0, 21.0, ui.Font.sized(11.0, 0),
+                value_button(mut v, "name", "$name of the multiband compressor", short, if solo { .On } else { .Plain }, name_w, 21.0, ui.Font.sized(if name_w < 48.0 { 9.0 } else { 11.0 }, 0),
                     Msg.Device { msg: .Set { index: solo_i, value: if solo { 0.0 } else { 1.0 } } })
             }
-            let spark_w = std.f64.max(16.0, w - 168.0)
+            let spark_w = std.f64.max(16.0, w - name_w - readings - 8.0)
             let spark_h = std.f64.max(8.0, std.f64.min(32.0, h - 8.0))
             let data = multiband_lane_trend(m, band, quiet)
             poraui.sparkline(mut v, "spark", "$name, taken away in the last three seconds", data, pora_theme(m), poraui.Sparkline {
-                width: spark_w.to_f32(), height: spark_h.to_f32(), stretch: true, fill: true, endpoint: !quiet
+                width: spark_w.to_f32(), height: spark_h.to_f32(), stretch: false, fill: true, endpoint: !quiet
                 animate: !quiet && !m.rotor.still, color: .Some(.Accent)
             })
             let said = if quiet || level <= SILENT { "\u{2013}" } else { "${signed(level)} dB" }
             let cut_said = if quiet { "0.0 dB" } else { "${short_number(cut, 1)} dB" }
-            v.stack("now", ui.Box { w: px(96.0), h: px(16.0) }) { mut v =>
-                write(mut v, said, 0.0, 0.0, 52.0, 16.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
-                write(mut v, cut_said, 56.0, 0.0, 40.0, 16.0, TEXT, ui.Font.sized(10.0, 0))
+            v.stack("now", ui.Box { w: px(readings), h: px(if stacked { 28.0 } else { 15.0 }) }) { mut v =>
+                if compact {
+                    let both = if quiet { "–   0.0 dB" } else { "${signed(level)}  $cut_said" }
+                    write(mut v, both, 0.0, 0.0, readings, 15.0, TEXT, ui.Font.aligned(9.0, 0, .Right))
+                } else {
+                    write(mut v, said, 0.0, 0.0, 52.0, 14.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
+                    write(mut v, cut_said, if stacked { 0.0 } else { 56.0 }, if stacked { 14.0 } else { 0.0 },
+                        if stacked { 52.0 } else { 40.0 }, 14.0, TEXT, ui.Font.aligned(10.0, 0, .Right))
+                }
             }
         }
     }

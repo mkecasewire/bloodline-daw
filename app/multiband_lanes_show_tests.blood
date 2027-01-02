@@ -86,3 +86,29 @@ test "a low border lies on the edge of the lowest lane" {
     assert ly + lh <= c.y + c.h + 1.0
     assert lx >= c.x - 1.0
 }
+
+test "the level and the cut fit inside the multiband picture" {
+    let r = effects_rig()
+    add_named(mut r, "Multiband compressor")
+    let id = edited(r)
+    let report = multiband_report([7.5f32, 0.0, 0.0, 0.0], [-16.5f32, -120.0, -120.0, -120.0], -6.0)
+    for _ in 0..10u64 { assert r.m.measured_effect(id, report) }
+    r.redraw()
+    let c = plot_of(r)
+    let bytes = Vec.filled<u8>(262144, 0)
+    let _ = r.s.copy_text(mut bytes)
+    let level = false
+    let cut = false
+    for run in r.s.shell.core.fb.runs {
+        let x = std.simd.f32x4.lane(run.rect, 0).to_f64()
+        let y = std.simd.f32x4.lane(run.rect, 1).to_f64()
+        if x < c.x || y < c.y || x >= c.x + c.w || y >= c.y + c.h { continue }
+        let from = run.byte_off.to_u64()
+        let text = std.text.from_utf8_slice(bytes[from..from + run.byte_len.to_u64()]) catch { std.Malformed => "" }
+        if !text.contains("16.5") && !text.contains("7.5") { continue }
+        assert x + std.simd.f32x4.lane(run.rect, 2).to_f64() <= c.x + c.w + 1.0
+        if text.contains("16.5") { level = true }
+        if text.contains("7.5") { cut = true }
+    }
+    assert level && cut
+}
