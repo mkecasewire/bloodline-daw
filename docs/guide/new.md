@@ -238,6 +238,8 @@ takes the marks away.
   another beat. The last six beats stay as cards, so you can go back.
 - **See each range of the Multiband compressor.** The picture beside its settings has a lane for the lows, the middles and the highs. Each lane shows what that range took away in the last three seconds and its level now. Drag a border to move it, or click the name of a lane to hear only that range. See [Each effect](each-effect.md).
 - **Answer a question with the same look everywhere.** The safe answer has the focus, and Escape chooses it. What deletes for good is red and says what it does, such as **Delete song**.
+- **See the repeats in Note echo.** Drag the first bar sideways for Step or its top up and down for Fall.
+  The bars show how loud each repeat is after a full-strength key press. A light runs along them after each key, and after each note while the song plays.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

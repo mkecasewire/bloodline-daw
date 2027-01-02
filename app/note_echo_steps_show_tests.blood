@@ -1,0 +1,81 @@
+namespace app;
+
+test "note echo shows three repeats at their played velocity and delay" {
+    let p = defaults(catalog.NOTE_ECHO)
+    p[notefx.ECHO_FALL.to_u64()] = 0.5
+    assert note_echo_levels(p) == [0.5, 0.25, 0.125]
+    assert echo_step_beats(p) == 0.5
+    p[notefx.ECHO_FEEL.to_u64()] = 2.0
+    assert echo_step_beats(p) == 0.75
+    p[notefx.ECHO_FALL.to_u64()] = 0.0
+    assert note_echo_levels(p).is_empty()
+}
+
+// Note echo on the track of a clip with these notes, with the picture open. A beat is half a second.
+priv fn echo_rig(xs: [notes.Note]) -> Rig {
+    let r = instrument_rig(catalog.ORGAN)
+    let track = if r.m.dock is .Some(d) { d.track } else { 0 }
+    r.m.song.delete_clips([c.id for c in r.m.song.project().clips])
+    assert r.m.song.set_bpm(120.0) && r.m.song.add_note_clip(track, "Notes", 0.0, 4.0, xs).is_some()
+    let .Some(id) = r.m.song.add_effect(track, catalog.NOTE_ECHO, 0) else { assert false; return r }
+    r.m.dock = .Some(Dock { track, device: id, instrument: false })
+    r.redraw()
+    r
+}
+
+// The bars that are lit after each twentieth of a second.
+priv fn echo_lit(mut r: Rig, steps: u64) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for _ in 0..steps { r.m.tick(r.m.clock.now + 50_000_000); out.push(r.m.live_play.echoes.lit) }
+    out
+}
+
+test "the repeats of a note of the song light their bars while it plays" {
+    let r = echo_rig([notes.Note { start: 0.0, length: 0.25, pitch: 60 }, notes.Note { start: 0.25, length: 0.25, pitch: 62, mute: true }])
+    assert echo_lit(mut r, 20).all({ x => x == 0 })
+    r.m.place(0.0, true)
+    // Half a beat, a quarter of a second, lies between two of them.
+    let lit = echo_lit(mut r, 20)
+    assert lit[3] == 0 && lit[5] == 1 && lit[8] == 0 && lit[10] == 2 && lit[13] == 0 && lit[15] == 4 && lit[18] == 0
+    // A jump and a stop end them.
+    r.m.place(0.0, true)
+    assert echo_lit(mut r, 6)[5] == 1
+    r.m.place(0.0, false)
+    assert echo_lit(mut r, 20).all({ x => x == 0 })
+}
+
+test "a soft note lights fewer bars, and a silent track none" {
+    let r = echo_rig([notes.Note { start: 0.0, length: 1.0, pitch: 60, velocity: 0.02 }])
+    assert r.m.song.set_device_param(edited(r), notefx.ECHO_FALL, 0.5)
+    r.m.place(0.0, true)
+    let lit = echo_lit(mut r, 20)
+    assert lit[5] == 1 && lit[10] == 0 && lit[15] == 0
+    let track = if r.m.dock is .Some(d) { d.track } else { 0 }
+    assert r.m.song.set_track_mute(track, true)
+    r.m.place(0.0, true)
+    assert echo_lit(mut r, 20).all({ x => x == 0 })
+}
+
+test "a key played by hand lights the bars after a rest, and the page wakes for them" {
+    let r = echo_rig([])
+    r.m.add_echo_key(EchoKey { device: edited(r) })
+    // No frame was drawn for ten seconds.
+    r.m.tick(r.m.clock.now + 10_000_000_000)
+    assert r.m.echo_wake() == .Some(.At { deadline_ns: r.m.clock.now + 250_000_000 })
+    let lit = echo_lit(mut r, 20)
+    assert lit[3] == 0 && lit[4] == 1 && lit[9] == 2 && lit[14] == 4 && lit[19] == 0
+    assert r.m.echo_wake() is .None
+}
+
+test "the first bar sets the step sideways and its top the fall, as one undo step" {
+    let r = echo_rig([])
+    let (c, fall, step) = (plot_of(r), shown_value(r, notefx.ECHO_FALL.to_u64()), shown_value(r, notefx.ECHO_STEP.to_u64()))
+    let x = c.x + c.w / 6.0
+    let top = c.y + c.h * (1.0 - fall)
+    r.drag(0, (x, top), (x, top + 0.25 * c.h))
+    assert std.f64.abs(shown_value(r, notefx.ECHO_FALL.to_u64()) - fall + 0.25) < 0.01 && shown_value(r, notefx.ECHO_STEP.to_u64()) == step
+    r.key(CTRL, 122.0)
+    assert shown_value(r, notefx.ECHO_FALL.to_u64()) == fall
+    r.drag(0, (x, c.y + c.h - 4.0), (x + 24.0, c.y + c.h - 4.0))
+    assert shown_value(r, notefx.ECHO_STEP.to_u64()) == step - 1.0 && shown_value(r, notefx.ECHO_FALL.to_u64()) == fall
+}

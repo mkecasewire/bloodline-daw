@@ -389,6 +389,14 @@ pub fn Repaint.tris(p: Repaint, mut out: [ui.engine.TriInst]) {
     }
 }
 
+/// Repaints triangles.
+pub fn Repaint.tris(p: Repaint, mut out: [ui.engine.TriInst]) {
+    for i in 0..out.len() {
+        let t = out[i]
+        out[i] = ui.engine.TriInst { ink_a: p.half(t.ink_a), ink_b: p.half(t.ink_b), ink_c: p.half(t.ink_c), ..t }
+    }
+}
+
 /// Repaints text.
 pub fn Repaint.runs(p: Repaint, mut out: [ui.engine.TextRun]) {
     for i in 0..out.len() {
