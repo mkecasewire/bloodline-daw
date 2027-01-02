@@ -20,6 +20,11 @@ pub fn Model.apply_harsh(mut m: Model, event: poraui.ChartEvent) {
 /// Lowest and highest frequency of the bars, in Hz.
 priv const HARSH_LOW: f64 = 20.0
 priv const HARSH_HIGH: f64 = 20_000.0
+/// What PoraUI leaves above its bars, and below and right of them, when it draws no numbers of its own.
+priv const HARSH_ABOVE: f64 = 8.0
+priv const HARSH_EDGE: f64 = 6.0
+/// The bars go up to this, in dB.
+priv const HARSH_TOP: f64 = 24.0
 /// How near a press must be to take a border.
 priv const HARSH_NEAR: f64 = 10.0
 /// Names of the twelve tones.
@@ -132,12 +137,12 @@ pub fn Model.hear_harsh(mut m: Model, x: session.Device, values: [f32]) {
             data.set_notes(notes)
             h.data = .Some(move data)
         } else {
-            h.data = .Some(poraui.ChartData.new(labels, series, poraui.core.ChartFormat.Fixed { places: 1 }).with_unit("", " dB").with_notes(notes).with_range(.Some(0.0), .Some(24.0)))
+            h.data = .Some(poraui.ChartData.new(labels, series, poraui.core.ChartFormat.Fixed { places: 1 }).with_unit("", " dB").with_notes(notes).with_range(.Some(0.0), .Some(HARSH_TOP)))
         }
         h.names = move names
         m.harsh = .Some(std.Box.new(move h))
     } else {
-        let data = poraui.ChartData.new(labels, series, poraui.core.ChartFormat.Fixed { places: 1 }).with_unit("", " dB").with_notes(notes).with_range(.Some(0.0), .Some(24.0))
+        let data = poraui.ChartData.new(labels, series, poraui.core.ChartFormat.Fixed { places: 1 }).with_unit("", " dB").with_notes(notes).with_range(.Some(0.0), .Some(HARSH_TOP))
         m.harsh = .Some(std.Box.new(HarshChart { data: .Some(move data), names: move names }))
     }
 }
@@ -208,16 +213,24 @@ pub fn draw_harsh_bars(mut v: ui.View<Msg>, m: Model, stored: session.Device, w:
     let x = m.heard(stored)
     let t = pora_theme(m)
     let bg = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(RULE)), corners: .Sharp, clip_children: true })
+    // The numbers are ours and not PoraUI's, whose bars would begin after a margin as wide as its longest number. So the bars, the
+    // borders and a drag have one scale, that of `harsh_x`.
+    let g = Plot { w, h, x: PLOT_X, y: HARSH_ABOVE, wide: c_w(w), high: std.f64.max(1.0, h - HARSH_ABOVE - 20.0), on: x.on }
     v.stack("harsh-bars", ui.Box { w: px(w), h: px(h), style: bg }) { mut v =>
+        for i in 0..5 { rung(mut v, g, 1.0 - i.to_f64() / 4.0, "${i * 6}") }
+        for (hz, text) in [(100.0f64, "100"), (1000.0, "1k"), (10_000.0, "10k")] { post(mut v, g, harsh_part(hz), text) }
         if m.harsh is .Some(kept) {
             let chart = kept.view()
             if chart.data is .Some(data) {
+                // Gliding from one report to the next would show heights that never were, and two colours in one bar.
                 let spec = poraui.Chart {
-                    width: w.to_f32(), height: h.to_f32(), stretch: true, stack: .Sum, grid: true, axes: true, legend: false
-                    tooltip: true, bar_width: 4.0, bar_radius: 0.0, animate: !m.prefs.calm, values: false
+                    width: (g.wide + HARSH_EDGE).to_f32(), height: (g.y + g.high + HARSH_EDGE).to_f32(), stack: .Sum, grid: false, axes: false, legend: false
+                    tooltip: true, bar_width: 4.0, bar_radius: 0.0, animate: false, values: false
                     ground: .Some(pora(FIELD))
                 }
-                poraui.bar_chart(mut v, "harsh", "Tones that stick out", data, chart.state, t, spec) { event => .HarshChart { event } }
+                v.row("harsh-plot", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: g.x.to_f32(), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                    poraui.bar_chart(mut v, "harsh", "Tones that stick out", data, chart.state, t, spec) { event => .HarshChart { event } }
+                }
             } else { harsh_rest(mut v, w, h) }
         } else { harsh_rest(mut v, w, h) }
         // The chart is a button that fills the picture, so the borders and names sit in a layer above it.
@@ -227,17 +240,16 @@ pub fn draw_harsh_bars(mut v: ui.View<Msg>, m: Model, stored: session.Device, w:
             v.on_input(|move e| { pointer(m, e, .Curve) })
             v.stack("harsh-marks", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.decorative()
-                let from = PLOT_X + c_w(w) * harsh_part(x.params[catalog.SOFT_FROM_HZ])
-                let to = PLOT_X + c_w(w) * harsh_part(x.params[catalog.SOFT_TO_HZ])
-                block(mut v, from, PLOT_Y, 1.0, std.f64.max(1.0, h - PLOT_Y - 20.0), rgb(LINK))
-                block(mut v, to, PLOT_Y, 1.0, std.f64.max(1.0, h - PLOT_Y - 20.0), rgb(LINK))
+                let from = g.x + g.wide * harsh_part(x.params[catalog.SOFT_FROM_HZ])
+                let to = g.x + g.wide * harsh_part(x.params[catalog.SOFT_TO_HZ])
+                block(mut v, from, g.y, 1.0, g.high, rgb(LINK))
+                block(mut v, to, g.y, 1.0, g.high, rgb(LINK))
                 let name_w = 66.0
                 let from_at = std.f64.clamp(from + 3.0, 4.0, w - name_w - 4.0)
                 let to_at = std.f64.clamp(to - name_w - 2.0, 4.0, w - name_w - 4.0)
-                if from_at + name_w + 4.0 <= to_at {
-                    write(mut v, "Works from", from_at, 4.0, name_w, 12.0, DIM_TEXT, ui.Font.sized(10.0, 0))
-                    write(mut v, "Works up to", to_at, 16.0, name_w, 12.0, DIM_TEXT, ui.Font.sized(10.0, 0))
-                }
+                // One below the other, so they never touch.
+                write(mut v, "Works from", from_at, 4.0, name_w, 12.0, DIM_TEXT, ui.Font.sized(10.0, 0))
+                write(mut v, "Works up to", to_at, 16.0, name_w, 12.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
                 if m.harsh is .Some(kept) {
                     let chart = kept.view()
                     for i in 0..chart.names.len() {
@@ -254,6 +266,6 @@ priv fn c_w(w: f64) -> f64 { std.f64.max(1.0, w - PLOT_X - 8.0) }
 /// What the picture says before anything has been heard. Two short lines, so a narrow panel can hold them.
 priv fn harsh_rest(mut v: ui.View<Msg>, w: f64, h: f64) {
     let y = std.f64.clamp(h * 0.42, 28.0, h - 40.0)
-    write(mut v, "Play to see", 8.0, y, w - 16.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
-    write(mut v, "which tones stick out", 8.0, y + 14.0, w - 16.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+    write(mut v, "Play to see", PLOT_X + 8.0, y, w - PLOT_X - 16.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+    write(mut v, "which tones stick out", PLOT_X + 8.0, y + 14.0, w - PLOT_X - 16.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
 }

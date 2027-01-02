@@ -71,3 +71,32 @@ test "a peak changing pitch within its bar invalidates its cached name" {
     assert harsh_unchanged(r.m, bars, ["1000 Hz B5"])
     assert !harsh_unchanged(r.m, bars, ["1100 Hz C#6"])
 }
+
+test "a bar stands where a border of the same frequency stands" {
+    let r = effects_rig()
+    add_named(mut r, "Harshness")
+    let id = edited(r)
+    r.m.w = 1440.0
+    r.m.h = 900.0
+    r.m.prefs.calm = true
+    r.redraw()
+    let ink = rgb(MUTE)
+    for bar in [24u64, 30, 40] {
+        let hz = harsh_bar_hz(bar)
+        let values: Vec<f32> = Vec.filled(WATCHED + fx.SOFTEN_HEARD, -30.0)
+        for i in 0..fx.SOFTEN_BARS { for k in 0..3u64 { values[WATCHED + 3 * i + k] = 0.0 } }
+        values[WATCHED + 3 * bar] = 20.0
+        values[WATCHED + 3 * bar + 2] = hz.to_f32()
+        assert r.m.measured_effect(id, values)
+        r.redraw()
+        let found: Vec<f64> = []
+        // PoraUI paints thin bars as upright lines.
+        for q in r.s.shell.core.fb.strokes {
+            let (from, c) = (std.simd.f32x4.to_array(q.ctrl), std.simd.f16x4.to_array(q.ink))
+            if (c[0].to_f32() - ink.r).abs() < 0.01 && (c[1].to_f32() - ink.g).abs() < 0.01 && (c[2].to_f32() - ink.b).abs() < 0.01 { found.push(from[0].to_f64()) }
+        }
+        let .Some(x) = r.m.song.device(id) else { assert false; return }
+        let .Some(c) = r.m.picture_plot(x.to_owned()) else { assert false; return }
+        assert found.len() == 1 && (found[0] - harsh_x(c, hz)).abs() < 1.5
+    }
+}
