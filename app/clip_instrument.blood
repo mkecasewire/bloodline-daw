@@ -216,7 +216,14 @@ priv fn fill_pad(mut m: Model, clip: u32, id: u32, pad: u32) -> bool {
     let .Some(found) = m.song.clip(clip) else { return false }
     let c = found.to_owned()
     let .Some((start, end)) = clip_part(m, c) else { return false }
-    sound_on_pad(mut m, c.sample, id, pad, c.pitch, start, end, c.gain)
+    let pitch = if c.stretch_mode == session.STRETCH_TAPE { 12.0 * std.f64.log2(c.speed(m.bpm())) } else { c.pitch }
+    let level = std.f64.min(c.gain, catalog.PAD_LOUD)
+    if !sound_on_pad(mut m, c.sample, id, pad, pitch, start, end, level) { return false }
+    // Replace the first layer's trim too. A clip can go just above the pad's +12 dB limit.
+    let .Some(d) = m.song.device(id) else { return false }
+    let mixes = session.layer_mixes(d.to_owned(), pad)
+    mixes[0] = session.LayerMix { level: ratio_db(c.gain, level) }
+    m.song.set_layer_mixes(id, pad, mixes) && m.song.set_as_recorded(id, pad, true)
 }
 
 /// Has a pad play a part of a recording, from 0 to 1, as it is.
@@ -233,7 +240,7 @@ fn sound_on_pad(mut m: Model, sample: u32, id: u32, pad: u32, pitch: f64, start:
             // The longest, so that a hit keeps its own decay.
             4 => p.max
             5 => 0.0
-            6 => 0.7 * gain
+            6 => gain
             9 => 0.0
             _ => p.default
         }

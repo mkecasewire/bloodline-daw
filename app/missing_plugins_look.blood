@@ -96,8 +96,8 @@ priv fn stand_table(mut v: ui.View<Msg>, m: Model, all: [Lost], start: u64, end:
     }
     let table = poraui.Collection.new(move items, .Single)
     if picked is .Some(i) {
-        table.current = .Some(i)
-        let _ = table.selected.activate(all[start + i].key, poraui.core.SelectionMode.Single, poraui.core.SelectionBehavior.Replace, true)
+        let cmds = ui.Cmds.new<Msg>()
+        let _ = table.apply(.Pick(i), mut cmds)
     }
     let cols = [
         poraui.TableColumn { title: "Plugin", sortable: false }, poraui.TableColumn { title: "Uses", width: px(66.0), sortable: false }

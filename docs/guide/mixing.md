@@ -40,14 +40,14 @@ the mixer, or draw them in a lane. See [Automation](automation.md).
 Select several tracks with **Shift-click**, **Ctrl-click**, or **Shift+Left** and **Shift+Right** in the mixer.
 Dragging a volume, pan, [send](words.md#send) or header moves all of them together, keeping their distances even if one hits an end.
 A slider that starts at silence moves only those that are silent too. Dragged headers end up side by side.
-Hold **Alt** to move one alone. Press **R** to arm all chosen tracks that have a free input, and no others. Choose
+Hold **Alt** to move one alone. Press **●** to arm all chosen tracks that have a free input, and no others. Choose
 **Send and delay › Even spread** (or search **Even spread**) to fan their pans from left to right.
 
 ## See more of the mixer
 
 - **Narrow** at the top makes all strips narrow, so that about 40 fit on a wide screen. To change just one, click
   the number in its title, or **↔** when it is narrow. Point at anything in a narrow strip to read its full name.
-  A narrow strip has no **R** button. Above a send it shows the beginning of the name of the return, or the level if you never named it.
+  A narrow strip has no **●** button. Above a send it shows the beginning of the name of the return, or the level if you never named it.
 - Click the triangle of a group to hide its tracks, here and in the arrangement.
 - **Show** chooses what the strips show: [**Effects**](words.md#effect), **Effects on notes**, **Sends** and **Track delay**. What you leave out gives its
   room to the faders, and still sounds. These choices last until you close the page.

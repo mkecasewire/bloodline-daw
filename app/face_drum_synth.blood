@@ -1,13 +1,16 @@
 /// The face of the Drum synth in its window: a coloured strip for each drum with a pad that lights up and four knobs, and all settings of
-/// the chosen drum below. Its parts that begin with `hit_` are in `face_drums.blood`. See `face.blood`.
+/// the chosen drum below. The light over the pads and the row below them are in `face_drum_synth_show.blood`. Its parts that begin with `hit_` are in `face_drums.blood`. See `face.blood`.
 namespace app;
 
 /// The width and height that it is drawn for.
-pub const DRUM_SYNTH_FACE: (f64, f64) = (980.0, 604.0)
+pub const DRUM_SYNTH_FACE: (f64, f64) = (980.0, 604.0 + DRUM_ROW_H)
 
 priv const HIT_STRIP_W: f64 = 59.0
 priv const HIT_STRIP_TOP: f64 = 44.0
-priv const HIT_STRIP_H: f64 = 404.0
+priv const HIT_STRIP_H: f64 = 404.0 + DRUM_ROW_H
+// The knobs of the strips, and the chosen drum.
+priv const HIT_KNOB_TOP: f64 = HIT_STRIP_TOP + 76.0 + DRUM_ROW_H
+priv const HIT_SYNTH_PANEL: f64 = 458.0 + DRUM_ROW_H
 // One for each drum, dark enough for white texts, and the bright one for its edge and lamp.
 priv const HIT_STRIP_COLOURS: [(u32, u32); 16] = [
     (0x4a1f1f, 0xff6b5e), (0x4a2a1a, 0xff8c4a), (0x463214, 0xffb03b), (0x3f3a12, 0xf0cf3f), (0x333d14, 0xc8dc4c), (0x233f1c, 0x8fdc5c), (0x174029, 0x55dc8a), (0x123f38, 0x43dcbc)
@@ -18,42 +21,63 @@ pub fn draw_drum_synth_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let .Some(d) = m.dock else { return }
     let (w, h) = DRUM_SYNTH_FACE
     let names = m.pad_names(x)
-    let lit = m.lit_pads(d.track)
     block(mut v, 0.0, 0.0, w, h, rgb(HIT_GROUND))
     write(mut v, "Drum synth", 22.0, 13.0, 200.0, 18.0, HIT_INK, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
     for pad in 0..catalog.DRUM_PADS {
         let (dark, bright) = HIT_STRIP_COLOURS[pad.to_u64()]
         let left = 18.0 + HIT_STRIP_W * pad.to_f64()
-        let shown = lit[pad.to_u64()]
         if d.pad == pad { hit_box(mut v, left - 1.0, HIT_STRIP_TOP - 3.0, HIT_STRIP_W, HIT_STRIP_H + 6.0, 8.0, rgb(HIT_INK)) }
         hit_box(mut v, left + 1.0, HIT_STRIP_TOP, HIT_STRIP_W - 4.0, HIT_STRIP_H, 6.0, rgb(dark))
-        hit_box(mut v, left + 6.0, HIT_STRIP_TOP + 5.0, HIT_STRIP_W - 14.0, 6.0, 3.0, if shown { rgb(0xffffff) } else { rgb(bright) })
-        if shown { hit_box(mut v, left + 1.0, HIT_STRIP_TOP, HIT_STRIP_W - 4.0, 72.0, 6.0, rgb(bright).with_alpha(0.45)) }
+        hit_box(mut v, left + 6.0, HIT_STRIP_TOP + 5.0, HIT_STRIP_W - 14.0, 6.0, 3.0, rgb(bright))
     }
     for pad in 0..catalog.DRUM_PADS {
         let left = 18.0 + HIT_STRIP_W * pad.to_f64()
-        let shown = lit[pad.to_u64()]
-        at_place(mut v, HIT_PAD_PLACE + pad.to_u64(), left + 1.5, HIT_STRIP_TOP + 16.0) { mut v => hit_pad(mut v, m, d, x, pad, names[pad.to_u64()], shown, 52.0, 0) { _ => () } }
+        let count = if m.drum_light is .Some(l) { l.view().count(pad) } else { 0u64 }
         let first = pad * catalog.SYNTH_PAD_PARAMS
         let of = " of ${names[pad.to_u64()]}, pad ${pad + 1}"
-        for (i, index, name) in [(0u32, catalog.PAD_PITCH, "Pitch"), (1, catalog.PAD_DECAY, "Decay"), (2, catalog.PAD_TONE, "Tone"), (3, catalog.PAD_LEVEL, "Level")] {
-            hit_knobs(mut v, m, x, first, of, [(index, name.clone())], left - 1.0, HIT_STRIP_TOP + 76.0 + 82.0 * i.to_f64(), HIT_STRIP_W, 42.0)
+        // The pad and its knobs are kept while only the light moves.
+        if v.begin_memo_prefixed("strip", pad.to_u64(), mix(drum_knobs_stamp(m, x, pad), count)) is .Some(memo) {
+            v.stack_at("strip", pad.to_u64(), ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                at_place(mut v, HIT_PAD_PLACE + pad.to_u64(), left + 1.5, HIT_STRIP_TOP + 16.0) { mut v => hit_pad(mut v, m, d, x, pad, names[pad.to_u64()], false, 52.0, 0, if count == 0 { "" } else { ", ${counted(count, "hit")} in the last two bars" }) { _ => () } }
+                for (i, index, name) in [(0u32, catalog.PAD_PITCH, "Pitch"), (1, catalog.PAD_DECAY, "Decay"), (2, catalog.PAD_TONE, "Tone"), (3, catalog.PAD_LEVEL, "Level")] {
+                    hit_knobs(mut v, m, x, first, of, [(index, name.clone())], left - 1.0, HIT_KNOB_TOP + 82.0 * i.to_f64(), HIT_STRIP_W, 42.0)
+                }
+            }
+            v.end_memo(move memo)
         }
     }
-    drum_synth_pad(mut v, m, d, x, names[d.pad.to_u64()])
+    if m.drum_light is .Some(l) {
+        drum_synth_row(mut v, l.view(), 16.0, HIT_STRIP_TOP + 76.0, w - 32.0)
+        let plates = drum_plates(l.view().hits, l.view().shown, m.rotor.still)
+        for i in 0..plates.len() {
+            let p = plates[i]
+            drum_synth_plate(mut v, 2000 + i, 18.0 + HIT_STRIP_W * p.place, HIT_STRIP_TOP - 1.0, HIT_STRIP_W - 2.0, 75.0, rgb(HIT_STRIP_COLOURS[p.pad.to_u64()].1), p.strength)
+        }
+    } else { drum_synth_row(mut v, DrumLight {}, 16.0, HIT_STRIP_TOP + 76.0, w - 32.0) }
+    if v.begin_memo("chosen", drum_knobs_stamp(m, x, d.pad)) is .Some(memo) {
+        v.stack("chosen", ui.Box { w: .Hug, h: .Hug }) { mut v => drum_synth_pad(mut v, m, d, x, names[d.pad.to_u64()]) }
+        v.end_memo(move memo)
+    }
+}
+
+// Everything that the settings of a pad are drawn from. Messages move `still` on, and automation the values.
+priv fn drum_knobs_stamp(m: Model, x: session.Device, pad: u32) -> u64 {
+    let h = mix(mix(mix(1, m.still), m.song.revision()), x.id.to_u64() * 16 + pad.to_u64())
+    for k in 0..catalog.SYNTH_PAD_PARAMS { h = mix(h, m.value_now(x, pad * catalog.SYNTH_PAD_PARAMS + k).to_bits()) }
+    h
 }
 
 // The chosen drum: what makes its sound, and everything that has no room in its strip.
 priv fn drum_synth_pad(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, name: str) {
     let first = d.pad * catalog.SYNTH_PAD_PARAMS
-    hit_panel(mut v, 18.0, 458.0, 944.0, 134.0, "Pad ${d.pad + 1} \u{b7} $name")
-    hit_sheet(mut v, 18.0, 459.0, 5.0, 132.0) { mut v => hit_box(mut v, 0.0, 0.0, 5.0, 132.0, 2.5, rgb(HIT_STRIP_COLOURS[d.pad.to_u64()].1)) }
+    hit_panel(mut v, 18.0, HIT_SYNTH_PANEL, 944.0, 134.0, "Pad ${d.pad + 1} \u{b7} $name")
+    hit_sheet(mut v, 18.0, HIT_SYNTH_PANEL + 1.0, 5.0, 132.0) { mut v => hit_box(mut v, 0.0, 0.0, 5.0, 132.0, 2.5, rgb(HIT_STRIP_COLOURS[d.pad.to_u64()].1)) }
     let index = first + catalog.PAD_MODEL
     let now = m.value_now(x, index)
     for i in 0..catalog.DRUM_MODELS.len() {
-        hit_button(mut v, 60 + i, catalog.DRUM_MODELS[i], now == i.to_f64(), 32.0 + 96.0 * (i % 4).to_f64(), 486.0 + 32.0 * (i / 4).to_f64(), 92.0, Msg.Device { msg: .Set { index, value: i.to_f64() } }, "Model")
+        hit_button(mut v, 60 + i, catalog.DRUM_MODELS[i], now == i.to_f64(), 32.0 + 96.0 * (i % 4).to_f64(), HIT_SYNTH_PANEL + 28.0 + 32.0 * (i / 4).to_f64(), 92.0, Msg.Device { msg: .Set { index, value: i.to_f64() } }, "Model")
     }
     hit_knobs(mut v, m, x, first, "", [
         (catalog.PAD_FALL, "Fall"), (catalog.PAD_NOISE, "Noise"), (catalog.PAD_SNAP, "Snap"), (catalog.PAD_DRIVE, "Drive"), (catalog.PAD_CHARACTER, "Character"), (catalog.PAD_PAN, "Pan"), (catalog.PAD_CHOKE, "Choke")
-    ], 432.0, 484.0, 74.0, 58.0)
+    ], 432.0, HIT_SYNTH_PANEL + 26.0, 74.0, 58.0)
 }

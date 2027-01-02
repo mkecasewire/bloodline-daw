@@ -70,6 +70,9 @@ pub fn Session.taken_from(s: Session, track: u32) -> Vec<u32> { note_sources(s.p
 /// The tracks that take their notes straight from this one.
 pub fn Session.layers_of(s: Session, track: u32) -> Vec<u32> { [t.id for t in s.p.tracks if t.layer is .Some(l) && l.of == track] }
 
+/// Whether notes on a track are heard: it has an instrument, or other tracks play its notes.
+pub fn Session.plays_notes(s: Session, track: u32) -> bool { s.track(track) is .Some(t) && t.kind == TRACK && (t.instrument.is_some() || !s.layers_of(track).is_empty()) }
+
 /// Adds a track that plays the notes of this one, without an instrument yet. Both go into a new group in its place, unless the
 /// track is in one with another layer already. One undo step. `.None` for a group, a return, an unknown track and in a full project.
 pub fn Session.add_layer(mut s: Session, track: u32, name: str) -> Option<u32> {

@@ -2,7 +2,7 @@
 namespace app;
 
 /// The width and height that it is drawn for.
-pub const KICK_FACE: (f64, f64) = (760.0, 400.0)
+pub const KICK_FACE: (f64, f64) = (1060.0, 400.0)
 
 priv const KICK_CASE: u32 = 0x191b1f
 priv const KICK_EDGE: u32 = 0x32363e
@@ -74,8 +74,8 @@ pub fn draw_kick_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let level = m.dock is .Some(d) && d.layer == 1
     let first = if level { catalog.KICK_SHAPE } else { catalog.KICK_PITCH }
     let bend = if level { catalog.KICK_SHAPE_CURVE } else { catalog.KICK_PITCH_CURVE }
-    block(mut v, 0.0, 0.0, 760.0, 400.0, rgb(KICK_CASE))
-    block(mut v, 0.0, 0.0, 760.0, 3.0, rgb(KICK_GLOW))
+    block(mut v, 0.0, 0.0, 1060.0, 400.0, rgb(KICK_CASE))
+    block(mut v, 0.0, 0.0, 1060.0, 3.0, rgb(KICK_GLOW))
     block(mut v, 532.0, 14.0, 1.0, 211.0, rgb(KICK_EDGE))
     write(mut v, "KICK MAKER", 18.0, 13.0, 134.0, 18.0, KICK_INK, ui.Font.sized(14.0, ui.FACE_BOLD))
     write(mut v, "PITCH", 172.0, 15.0, 60.0, 14.0, KICK_GLOW, ui.Font.sized(11.0, ui.FACE_BOLD))
@@ -91,6 +91,7 @@ pub fn draw_kick_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     }
     write(mut v, "Drag the squares to shape the selected curve.", 362.0, 367.0, 378.0, 16.0, KICK_INK, ui.Font.aligned(11.0, 0, .Right))
     at_place(mut v, 1, 18.0, 39.0) { mut v => kick_scope(mut v, m, x) }
+    at_place(mut v, 30, 760.0, 14.0) { mut v => draw_kick_show(mut v, m, x) }
     at_place(mut v, 2, 425.0, 56.0) { mut v => kick_buttons(mut v, m, x) }
     at_place(mut v, 3, 18.0, 193.0) { mut v =>
         v.row("points", ui.Box { h: px(NUMBERED_H) }) { mut v =>

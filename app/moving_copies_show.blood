@@ -1,0 +1,215 @@
+/// The pictures of Chorus, Flanger and Phaser. Chorus: a ring for the sound that goes in and one for each later copy of it.
+/// Flanger: lines as far apart as the delay is at this moment. Phaser: what passes at each frequency, with a dark gap at each
+/// notch. A bar below each says how far the effect moves it. The place in the round comes from the engine with the meters, so
+/// the picture is where the sound is, also after a jump in the song.
+namespace app;
+
+/// Above so many rounds in a second nothing moves: both ends are shown instead.
+pub const COPIES_FASTEST: f64 = 8.0
+/// The same with less motion, where the picture takes a new place so many seconds after the last.
+priv const COPIES_FASTEST_CALM: f64 = 1.0
+priv const COPIES_CALM_S: f64 = 0.5
+/// Above so many seconds without a report it is not known where the effect is, and the picture waits.
+priv const COPIES_AHEAD_S: f64 = 0.1
+/// The ends of the scales, in milliseconds.
+priv const CHORUS_LATEST: f64 = 20.0
+priv const FLANGER_LATEST: f64 = 8.0
+/// Copies quieter than this are not drawn.
+priv const COPIES_FAINT: f64 = 0.03
+priv const COPIES_RINGS: u64 = 6
+priv const COPIES_RIBS: u64 = 100
+/// The levels of the phaser's picture, in dB.
+priv const COPIES_LOUD: f64 = 12.0
+priv const COPIES_QUIET: f64 = -24.0
+
+/// Where the open effect is in its round.
+@derive(Copy)
+pub struct MovingCopies {
+    /// From 0 to 1, on the left.
+    pub turn: f64 = 0.0
+    /// When the engine said so, on the UI clock.
+    pub since: u64 = 0
+    /// Whether sound goes through. In silence the picture rests.
+    pub sounds: bool = false
+}
+
+/// Takes the place in the round from a report of the engine.
+pub fn Model.take_turn(mut m: Model, turn: f64, sounds: bool) {
+    let was = m.effect_meters.copies
+    m.effect_meters.copies.sounds = sounds
+    if !sounds { return }
+    if m.copies_calm() && was.since != 0 && m.clock.now >= was.since && (m.clock.now - was.since).to_f64() < COPIES_CALM_S * 1.0e9 { return }
+    m.effect_meters.copies = MovingCopies { turn: std.f64.fract(std.f64.clamp(turn, 0.0, 1.0)), since: m.clock.now, sounds }
+}
+
+priv fn Model.copies_calm(m: Model) -> bool { m.prefs.calm || m.rotor.still }
+
+/// The places in the round to draw on the left: where the effect is, or both ends if it is too fast to follow.
+pub fn Model.copies_turns(m: Model, x: session.Device) -> Vec<f64> {
+    if x.params[catalog.CHORUS_DEPTH] == 0.0 { return [0.0] }
+    let a_second = fx.picture_turns(x.params, m.bpm().at(m.playhead()))
+    if a_second > (if m.copies_calm() { COPIES_FASTEST_CALM } else { COPIES_FASTEST }) { return [0.25, 0.75] }
+    let s = m.effect_meters.copies
+    if m.effect_meters.device != x.id { return [0.0] }
+    // Between two reports it goes on as fast as the effect does.
+    let passed = if s.sounds && !m.copies_calm() && m.clock.now > s.since { std.f64.min(COPIES_AHEAD_S, (m.clock.now - s.since).to_f64() / 1.0e9) } else { 0.0 }
+    [std.f64.fract(s.turn + a_second * passed)]
+}
+
+/// What a chorus or flanger makes of a click: how late each copy is in milliseconds and how loud. The sound itself is first.
+pub fn copies_of(kind: u32, v: [f64], turn: f64, rate: f64) -> Vec<(f64, f64)> {
+    let late = fx.picture_lag(kind, v, turn, rate)
+    let latest = if kind == catalog.CHORUS { CHORUS_LATEST } else { FLANGER_LATEST }
+    let gain = v[catalog.CHORUS_MIX] / 100.0
+    let out: Vec<(f64, f64)> = [(0.0, 1.0 - gain)]
+    let at = late
+    while at <= latest && std.f64.abs(gain) >= COPIES_FAINT {
+        out.push((at, std.f64.abs(gain)))
+        at += late
+        gain *= v[catalog.CHORUS_FEEDBACK] / 100.0
+    }
+    out
+}
+
+/// What a phaser lets through, as a part from 0 to 1 for each of `n` columns from 20 Hz to 20 kHz. Over several turns, their mean.
+/// A column with a notch in it has the level at the notch, which would otherwise fall between two columns.
+pub fn copies_through(v: [f64], turns: [f64], rate: f64, n: u64) -> Vec<f64> {
+    let out: Vec<f64> = Vec.filled(n, 0.0)
+    for turn in turns {
+        let at: Vec<f64> = [20.0 * std.f64.pow(1000.0, (i.to_f64() + 0.5) / n.to_f64()) for i in 0..n]
+        for hz in fx.picture_notches(v, turn, rate) { at[copies_column(hz, n)] = hz }
+        for i in 0..n {
+            let db = db_of(fx.picture_phased(v, std.f64.min(at[i], 0.49 * rate), turn, rate))
+            out[i] += std.f64.clamp((db - COPIES_QUIET) / (COPIES_LOUD - COPIES_QUIET), 0.0, 1.0) / turns.len().to_f64()
+        }
+    }
+    out
+}
+
+/// The column of a frequency.
+priv fn copies_column(hz: f64, n: u64) -> u64 { std.f64.clamp(n.to_f64() * (1.0 - scale_part(hz, 20.0, 20000.0)), 0.0, n.to_f64() - 1.0).to_u64() }
+
+/// The picture in words.
+pub fn Model.copies_words(m: Model, x: session.Device) -> str {
+    let p = x.params
+    let rate = m.rate()
+    let what = if x.kind == catalog.PHASER { "${fx.picture_notches(p, 0.0, rate).len()} gaps" } else {
+        let (low, high) = (fx.picture_lag(x.kind, p, 0.75, rate), fx.picture_lag(x.kind, p, 0.25, rate))
+        if high - low < 0.05 { "${short_number(low, 1)} ms late" } else { "${short_number(low, 1)} to ${short_number(high, 1)} ms late" }
+    }
+    if p[catalog.CHORUS_DEPTH] == 0.0 { return "$what, standing still" }
+    let round = if p[catalog.CHORUS_SYNC] >= 0.5 { "${short_number(p[catalog.CHORUS_BEATS], 2)} beats" } else { "${short_number(1.0 / p[catalog.CHORUS_RATE], if p[catalog.CHORUS_RATE] > 1.0 { 2 } else { 1 })} s" }
+    "$what, a round in $round${if m.copies_turns(x).len() > 1 { if x.kind == catalog.PHASER { ", on average" } else { ", both ends" } } else { "" }}"
+}
+
+// Painting
+
+priv fn copies_line(mut c: ui.canvas.Ctx, ax: f64, ay: f64, bx: f64, by: f64, width: f64, ink: ui.Color) {
+    c.line(ui.canvas.Pt.new(ax.to_f32(), ay.to_f32()), ui.canvas.Pt.new(bx.to_f32(), by.to_f32()), ui.canvas.StrokeStyle { width: width.to_f32(), ink })
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+// The petals of `hypnotic_pattern`, as lines and not as triangles, which the page does not paint. They turn by two petals, after
+// which the pattern is the same again, in one round of the effect. The circle around them is ours.
+priv fn copies_ring(mut c: ui.canvas.Ctx, cx: f64, cy: f64, radius: f64, turn: f64, ink: ui.Color) {
+    let (petals, ribs) = (8u64, 3u64)
+    let spin = turn * std.f64.TAU * 2.0 / petals.to_f64()
+    for pi in 0..petals {
+        let a0 = pi.to_f64() / petals.to_f64() * std.f64.TAU + spin
+        let a1 = (pi + 1).to_f64() / petals.to_f64() * std.f64.TAU + spin
+        for ri in 0..ribs {
+            let f = (ri + 1).to_f64() / ribs.to_f64()
+            let amp = 0.45 + 0.55 * std.f64.sin((f + (pi % 2).to_f64() * 0.5) * std.f64.PI)
+            let r = radius * (0.08 + 0.9 * f * amp)
+            if r > 1.0 { copies_line(mut c, cx + std.f64.cos(a0) * r, cy + std.f64.sin(a0) * r, cx + std.f64.cos(a1) * r, cy + std.f64.sin(a1) * r, 1.0, ink) }
+        }
+    }
+    c.arc(ui.canvas.Pt.new(cx.to_f32(), cy.to_f32()), radius.to_f32(), 0.0, std.f32.TAU, ui.canvas.StrokeStyle { width: 1.5, ink })
+}
+
+// How strong the ink of a copy is. Each has some, or the faint ones could not be seen.
+priv fn copies_ink(colour: u32, gain: f64, share: f64) -> ui.Color { rgb(colour).with_alpha(((0.2 + 0.8 * std.f64.min(1.0, gain)) * share).to_f32()) }
+
+/// Draws the picture of a chorus, flanger or phaser in a place of this size. `x` has the settings as they sound now.
+pub fn draw_moving_copies(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let p = x.params
+    let rate = m.rate()
+    let phaser = x.kind == catalog.PHASER
+    let chorus = x.kind == catalog.CHORUS
+    let ahead = p[catalog.CHORUS_SPREAD] / 200.0
+    let turns = m.copies_turns(x)
+    // Left and right only where they differ. Both reach the same ends.
+    let sides: u64 = if ahead > 0.0 && p[catalog.CHORUS_DEPTH] > 0.0 && turns.len() == 1 { 2 } else { 1 }
+    let top: f64 = 18.0
+    let bottom: f64 = 20.0
+    let tall = std.f64.floor((h - top - bottom) / sides.to_f64())
+    let radius = if chorus { std.f64.clamp((tall - 8.0) / 2.0, 4.0, 60.0) } else { 0.0 }
+    let from = (if sides == 2 { 36.0 } else { 10.0 }) + radius
+    let plot = Plot { w, h, x: from, y: top, wide: w - from - 12.0 - radius, high: h - top - bottom, on: x.on }
+    let ink = if x.on { LINK } else { BUTTON_EDGE }
+    let words = m.copies_words(x)
+    v.stack("copies", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        v.decorative()
+        write(mut v, words, 6.0, 3.0, w - 12.0, 13.0, DIM_TEXT, ui.Font.sized(10.0, 0))
+        let latest = if chorus { CHORUS_LATEST } else { FLANGER_LATEST }
+        if phaser {
+            for (hz, text) in [(20.0f64, "20"), (200.0, "200"), (2000.0, "2k"), (20000.0, "20k Hz")] { post(mut v, plot, 1.0 - scale_part(hz, 20.0, 20000.0), text) }
+        } else {
+            for i in 0..5 { post(mut v, plot, i.to_f64() / 4.0, if i == 4 { "${short_number(latest, 0)} ms" } else { short_number(latest * i.to_f64() / 4.0, 0) }) }
+        }
+        for side in 0..sides {
+            let y = top + side.to_f64() * tall
+            if sides == 2 { write(mut v, if side == 0 { "Left" } else { "Right" }, 6.0, y + tall / 2.0 - 7.0, 30.0, 13.0, DIM_TEXT, ui.Font.sized(10.0, 0)) }
+            // How far each gap or the first copy goes, both ways.
+            let ends: Vec<(f64, f64)> = if phaser {
+                let (low, high) = (fx.picture_notches(p, 0.75, rate), fx.picture_notches(p, 0.25, rate))
+                [(1.0 - scale_part(low[k], 20.0, 20000.0), 1.0 - scale_part(high[k], 20.0, 20000.0)) for k in 0..low.len()]
+            } else { [(fx.picture_lag(x.kind, p, 0.75, rate) / latest, fx.picture_lag(x.kind, p, 0.25, rate) / latest)] }
+            for k in 0..ends.len() {
+                let (a, b) = (std.f64.round(plot.x + plot.wide * std.f64.clamp(ends[k].0, 0.0, 1.0)), std.f64.round(plot.x + plot.wide * std.f64.clamp(ends[k].1, 0.0, 1.0)))
+                block(mut v, a, y + tall - 2.0 - 2.0 * k.to_f64(), std.f64.max(2.0, b - a), if phaser { 1.0 } else { 2.0 }, rgb(if x.on { FILL } else { BUTTON_EDGE }))
+            }
+        }
+        let size = ui.Size { w: w.to_f32(), h: h.to_f32() }
+        for side in 0..sides {
+            let here = [std.f64.fract(t + if side == 1 { ahead } else { 0.0 }) for t in turns]
+            let y = top + side.to_f64() * tall
+            let middle = y + tall / 2.0
+            let share = 1.0 / std.f64.sqrt(here.len().to_f64())
+            if phaser {
+                let n = std.num.min(COPIES_RIBS, (plot.wide / 3.0).to_u64())
+                // Both ends as they are would show twice the gaps, so the mean of the whole round stands there.
+                let parts = copies_through(p, if here.len() > 1 { [i.to_f64() / 8.0 for i in 0..8u64] } else { here }, rate, n)
+                let each = plot.wide / n.to_f64()
+                let reach = (tall - 16.0) / 2.0
+                v.canvas_static("side$side", size, |mut c| {
+                    for i in 0..n {
+                        let at = plot.x + (i.to_f64() + 0.5) * each
+                        let long = std.f64.max(0.5, reach * parts[i])
+                        copies_line(mut c, at, middle - 5.0 - long, at, middle - 5.0 + long, std.f64.max(1.0, each - 1.0), copies_ink(ink, parts[i], 1.0))
+                    }
+                })
+                continue
+            }
+            v.canvas_static("side$side", size, |mut c| {
+                let drawn = 0u64
+                for t in here {
+                    let copies = copies_of(x.kind, p, t, rate)
+                    for i in 0..copies.len() {
+                        let (late, gain) = copies[i]
+                        if gain < COPIES_FAINT { continue }
+                        // The sound itself is there once and does not turn.
+                        if i == 0 && t != here[0] { continue }
+                        let at = plot.x + plot.wide * late / latest
+                        let pen = if i == 0 { rgb(if x.on { FILL } else { BUTTON_EDGE }).with_alpha((0.2 + 0.8 * gain).to_f32()) } else { copies_ink(ink, gain, share) }
+                        if chorus {
+                            if drawn >= COPIES_RINGS { break }
+                            copies_ring(mut c, at, middle - 1.0, radius, if i == 0 || p[catalog.CHORUS_DEPTH] == 0.0 { 0.0 } else { t }, pen)
+                            drawn += 1
+                        } else { copies_line(mut c, at, y + 3.0, at, y + tall - 7.0, 2.0, pen) }
+                    }
+                }
+            })
+        }
+    }
+}
