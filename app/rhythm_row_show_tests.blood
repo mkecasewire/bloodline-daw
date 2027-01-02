@@ -14,9 +14,10 @@ test "choosing a rhythm and drawing across it each take one undo" {
     r.redraw()
     press_on(mut r, "Every beat", 0)
     assert rhythm_value(r, id, catalog.RHYTHM_PATTERN) == 3.0
-    r.m.rhythm_action(.Start { at: 2 }, ui.Cmds.new())
-    r.m.rhythm_action(.Extend { at: 4 }, ui.Cmds.new())
-    r.m.rhythm_action(.Finish, ui.Cmds.new())
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    r.m.rhythm_action(.Start { at: 2 }, mut cmds)
+    r.m.rhythm_action(.Extend { at: 4 }, mut cmds)
+    r.m.rhythm_action(.Finish, mut cmds)
     assert rhythm_value(r, id, catalog.RHYTHM_PATTERN) == 0.0
     for i in 2..5u32 { assert rhythm_value(r, id, catalog.RHYTHM_STEP_1 + i) == 1.0 }
     r.key(CTRL, 122.0)
