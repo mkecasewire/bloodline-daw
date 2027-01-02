@@ -435,6 +435,7 @@ priv struct HornWarm {
     part: HornPart = .Blank
 }
 
+@derive(Copy)
 priv enum HornPart { Blank, Rows, Body, Decoded, Polished }
 
 priv const H2_ROWS_STEP: u64 = 24
