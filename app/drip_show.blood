@@ -71,11 +71,8 @@ priv fn drip_stage(input: [f64], stage: u64, amount: f64) -> Vec<f64> {
     out
 }
 
-priv fn drip_shape(mut v: ui.View<Msg>, m: Model, x: session.Device, p: [f64]) {
+priv fn drip_shape(mut v: ui.View<Msg>, m: Model, x: session.Device, p: [f64], note: drip.NoteShape) {
     let (a, d, s, r) = (p[drip.P_ATK], p[drip.P_DEC], p[drip.P_SUS], p[drip.P_REL])
-    let attack = 0.0015 + 4.0 * a * a * a
-    let decay = 0.03 + 14.0 * d * d * d
-    let release = 0.02 + 12.0 * r * r * r
     let sustain = 356.0 - 220.0 * s
     let points = [(64.0f64, 356.0f64), (108.0 + a * 176.0, 136.0), (340.0 + d * 176.0, sustain), (678.0, sustain), (808.0 + r * 176.0, 356.0)]
     v.canvas_static("note", ui.Size { w: 1080.0, h: 504.0 }, |mut c| {
@@ -90,7 +87,7 @@ priv fn drip_shape(mut v: ui.View<Msg>, m: Model, x: session.Device, p: [f64]) {
         let index = catalog.DRIP_ATTACK + i.to_u32()
         let unit = if i == 2 { "%" } else { " s" }
         let name = catalog.DRIP_PARAMS[index.to_u64()].name
-        let value = [attack, decay, s * 100.0, release][i]
+        let value = [note.attack, note.decay, s * 100.0, note.release][i]
         at_place(mut v, 80 + i, 50.0 + i.to_f64() * 253.0, 393.0) { mut v =>
             v.stack("setting", ui.Box { w: px(220.0), h: px(80.0) }) { mut v =>
                 write(mut v, "$name  ${short_number(value, 3)}$unit", 0.0, 0.0, 220.0, 20.0, DRIP_NAVY, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
@@ -119,42 +116,31 @@ priv fn drip_show(mut v: ui.View<Msg>, m: Model, x: session.Device, page: u64) {
         poraui.tabs(mut v, "curves", items, page, theme, poraui.Tabs { size: .Sm, item_width: 144.0 },
             |nav| Msg.Instrument { msg: .Page { page: 2 + nav.index } })
     }
-    let base = [0.0f32; 74]
-    let _ = drip.preset(sound.number.to_i32(), mut base)
-    let p = [value.to_f64() for value in base]
-    for (index, at) in [(catalog.DRIP_ATTACK, drip.P_ATK), (catalog.DRIP_DECAY, drip.P_DEC), (catalog.DRIP_SUSTAIN, drip.P_SUS), (catalog.DRIP_RELEASE, drip.P_REL),
-        (catalog.DRIP_VIBRATO, drip.P_VIB), (catalog.DRIP_GLIDE, drip.P_GLIDE), (catalog.DRIP_DRIVE, drip.P_DRIVE), (catalog.DRIP_CRUSH, drip.P_CRUSH),
-        (catalog.DRIP_WOBBLE, drip.P_WOBBLE), (catalog.DRIP_ECHO, drip.P_ECHO), (catalog.DRIP_SPACE, drip.P_SPACE)] {
-        p[at] = std.f64.clamp(p[at] + m.value_now(x, index), 0.0, 1.0)
-    }
-    for (index, at) in [(catalog.DRIP_CHORD, drip.P_CHORD), (catalog.DRIP_ARPEGGIO, drip.P_ARP), (catalog.DRIP_CHORUS, drip.P_CHORUS)] {
-        let choice = m.value_now(x, index).to_i32()
-        if choice > 0 { p[at] = drip.choice_value(choice - 1, 4).to_f64() }
-    }
-    if m.value_now(x, catalog.DRIP_EFFECTS) < 0.5 {
-        for at in [drip.P_DRIVE, drip.P_CRUSH, drip.P_CHORUS, drip.P_WOBBLE, drip.P_ECHO, drip.P_SPACE] { p[at] = 0.0 }
-    }
+    let settings = [0.0f64; 22]
+    for i in 0..22u64 { settings[i] = m.value_now(x, i.to_u32()) }
+    settings[catalog.DRIP_SOUND.to_u64()] = sound.number.to_f64()
+    let (values, note) = drip.shown(settings)
+    let p = [value.to_f64() for value in values]
     if page == 0 {
         at_place(mut v, 52, 0.0, 0.0) { mut v =>
             v.stack("shape", ui.Box { w: px(1080.0), h: px(504.0) }) { mut v =>
                 write(mut v, "Pull the first two points and the last sideways, or pull sustain up and down.", 48.0, 78.0, 952.0, 20.0, DRIP_NAVY, ui.Font.sized(14.0, 0))
-                drip_shape(mut v, m, x, p)
+                drip_shape(mut v, m, x, p, note)
             }
         }
     } else if page == 1 {
         let notes = drip_held(m.sounding_keys(), drip.choice(p[drip.P_CHORD].to_f32(), 4))
         let mode = drip.choice(p[drip.P_ARP].to_f32(), 4)
         let tempo = m.bpm().at(m.key_beat())
-        let rate = 0.08 * std.f64.exp2(7.6 * p[drip.P_RATE])
         let rows = ["Vibrato", "Tape wobble", "Glide", if mode == 0 { "Arpeggio off" } else if notes.is_empty() { "Hold a chord" } else { catalog.DRIP_ARPEGGIOS[mode.to_u64() + 1] }]
         for i in 0..4u64 {
             let data: Vec<f64> = []
             for j in 0..128u64 {
                 let seconds = j.to_f64() / 32.0 * 60.0 / tempo
                 data.push(match i {
-                    0 => 1.5 * p[drip.P_VIB] * p[drip.P_VIB] * std.f64.sin(std.f64.TAU * rate * seconds)
+                    0 => note.vibrato * note.wave.at(note.vibrato_hz * seconds)
                     1 => p[drip.P_WOBBLE] * p[drip.P_WOBBLE] * std.f64.sin(std.f64.TAU * seconds)
-                    2 => std.f64.exp(-seconds / (0.001 + p[drip.P_GLIDE] * p[drip.P_GLIDE]))
+                    2 => if note.glide > 0.0 { std.f64.exp2(-seconds / note.glide) } else { 0.0 }
                     _ => drip_step(notes, mode, j / 8).to_f64()
                 })
             }
@@ -168,6 +154,7 @@ priv fn drip_show(mut v: ui.View<Msg>, m: Model, x: session.Device, page: u64) {
         }
     } else {
         let data = [std.f64.sin(std.f64.TAU * i.to_f64() / 64.0) for i in 0..64u64]
+        write(mut v, "One period of a wave through each effect. Wobble, Chorus, Echo and Space last longer, so theirs is only a sketch.", 48.0, 60.0, 952.0, 20.0, DRIP_NAVY, ui.Font.sized(13.0, 0))
         let names = ["Crush", "Drive", "Wobble", "Chorus", "Echo", "Space"]
         let stages = [drip.P_CRUSH, drip.P_DRIVE, drip.P_WOBBLE, drip.P_CHORUS, drip.P_ECHO, drip.P_SPACE]
         for i in 0..6u64 {

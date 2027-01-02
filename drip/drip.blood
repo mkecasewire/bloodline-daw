@@ -95,46 +95,10 @@ priv fn Instrument.choose(mut i: Instrument, number: i32) {
 // How loud it plays: the setting with the correction of the sound.
 priv fn Instrument.goal(i: Instrument) -> f32 { i.value(catalog.DRIP_LEVEL).to_f32() * i.trim }
 
-// The engine's own value for a setting that says "as the sound" at 0.
-priv fn Instrument.chosen(i: Instrument, index: u32, at: u64, choices: i32) -> f32 {
-    let v = i.value(index)
-    if v == 0.0 { i.sound[at] } else { choice_value(v.to_i32() - 1, choices) }
-}
-
-// The sound's own value, moved by a setting.
-priv fn Instrument.moved(i: Instrument, index: u32, at: u64) -> f32 {
-    std.f32.clamp(i.sound[at] + i.value(index).to_f32(), 0.0, 1.0)
-}
-
 // Gives the engine the sound together with what the settings change in it.
 priv fn Instrument.shape(mut i: Instrument) {
-    let to = i.sound
-    to[P_BRIGHT] = i.moved(catalog.DRIP_TONE, P_BRIGHT)
-    to[P_CUTOFF] = i.moved(catalog.DRIP_TONE, P_CUTOFF)
-    to[P_RESO] = i.moved(catalog.DRIP_RESONANCE, P_RESO)
-    to[P_MORPH] = i.moved(catalog.DRIP_MORPH, P_MORPH)
-    to[P_GATK] = i.moved(catalog.DRIP_ATTACK, P_GATK)
-    to[P_ATK] = i.moved(catalog.DRIP_ATTACK, P_ATK)
-    to[P_GDEC] = i.moved(catalog.DRIP_DECAY, P_GDEC)
-    to[P_DEC] = i.moved(catalog.DRIP_DECAY, P_DEC)
-    to[P_SUS] = i.moved(catalog.DRIP_SUSTAIN, P_SUS)
-    to[P_GREL] = i.moved(catalog.DRIP_RELEASE, P_GREL)
-    to[P_REL] = i.moved(catalog.DRIP_RELEASE, P_REL)
-    to[P_VIB] = i.moved(catalog.DRIP_VIBRATO, P_VIB)
-    to[P_GLIDE] = i.moved(catalog.DRIP_GLIDE, P_GLIDE)
-    to[P_MONO] = i.chosen(catalog.DRIP_PLAYING, P_MONO, 3)
-    to[P_CHORD] = i.chosen(catalog.DRIP_CHORD, P_CHORD, 4)
-    to[P_ARP] = i.chosen(catalog.DRIP_ARPEGGIO, P_ARP, 4)
-    to[P_CHORUS] = i.chosen(catalog.DRIP_CHORUS, P_CHORUS, 4)
-    to[P_DRIVE] = i.moved(catalog.DRIP_DRIVE, P_DRIVE)
-    to[P_CRUSH] = i.moved(catalog.DRIP_CRUSH, P_CRUSH)
-    to[P_WOBBLE] = i.moved(catalog.DRIP_WOBBLE, P_WOBBLE)
-    to[P_ECHO] = i.moved(catalog.DRIP_ECHO, P_ECHO)
-    to[P_SPACE] = i.moved(catalog.DRIP_SPACE, P_SPACE)
-    i.shape_drums(mut to)
-    if i.value(catalog.DRIP_EFFECTS) == 0.0 {
-        for at in [P_CHORUS, P_DRIVE, P_CRUSH, P_WOBBLE, P_ECHO, P_SPACE] { to[at] = 0.0 }
-    }
+    let to = sound_with(i.sound, i.values)
+    i.e.rings = drum_ends(i.sound, i.values, mut to)
     if i.mono.on == 1 { i.shape_mono(mut to) }
     i.e.gesture = if small_gesture(i.value(catalog.DRIP_SOUND).to_u32()) { 1.0 + std.f32.min(i.value(catalog.DRIP_RELEASE).to_f32(), 0.0) } else { 0.0 }
     i.e.tone = i.value(catalog.DRIP_TONE).to_f32()

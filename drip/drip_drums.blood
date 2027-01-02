@@ -6,15 +6,17 @@ fn drum_rings(number: u32) -> bool {
     number >= 444 && number < 480 && ![448u32, 449, 476, 479].any({ n => n == number })
 }
 
-fn Instrument.shape_drums(mut i: Instrument, mut to: [f32; 74]) {
-    if i.sound[P_KIT] > 0.0 {
+// Returns whether the sound is a drum that rings out by itself.
+fn drum_ends(sound: [f32; 74], v: [f64; 22], mut to: [f32; 74]) -> bool {
+    if sound[P_KIT] > 0.0 {
         // The keys choose the drum, so Octave tunes all of them.
-        to[P_RANGE] = choice_value(2 + i.values[catalog.DRIP_OCTAVE.to_u64()].to_i32(), 5)
+        to[P_RANGE] = choice_value(2 + v[catalog.DRIP_OCTAVE.to_u64()].to_i32(), 5)
     }
-    i.e.rings = drum_rings(i.values[catalog.DRIP_SOUND.to_u64()].to_u32())
-    if i.e.rings {
+    let rings = drum_rings(v[catalog.DRIP_SOUND.to_u64()].to_u32())
+    if rings {
         // A drum has no end apart from its fall, so Sustain may not stop that.
-        to[P_SUS] = i.sound[P_SUS]
-        for at in [P_DEC, P_GDEC] { to[at] = unit(to[at] + i.values[catalog.DRIP_RELEASE.to_u64()].to_f32()) }
+        to[P_SUS] = sound[P_SUS]
+        for at in [P_DEC, P_GDEC] { to[at] = unit(to[at] + v[catalog.DRIP_RELEASE.to_u64()].to_f32()) }
     }
+    rings
 }

@@ -1,0 +1,106 @@
+/// What a sound does with its settings, in seconds and semitones, for a picture of it.
+namespace drip
+
+/// One note of a sound. The times are measured alike for both kinds of sounds, which have different formulas.
+@derive(Copy)
+pub struct NoteShape {
+    /// Seconds to the top.
+    pub attack: f64
+    /// Seconds until a hundredth is left of the way down to the sustain, and after the key goes up to silence.
+    pub decay: f64
+    /// From 0 to 1.
+    pub sustain: f64
+    pub release: f64
+    /// How far the slow wave bends the note to either side, in semitones, and its rounds in a second.
+    pub vibrato: f64
+    pub vibrato_hz: f64
+    pub wave: SlowWave
+    /// Seconds for half of the way from the last note, or 0.
+    pub glide: f64
+}
+
+/// The forms of the slow wave.
+@derive(Copy, Eq)
+pub enum SlowWave { Sine, Triangle, Square }
+
+/// The value of a wave at a part of its round, from -1 to 1.
+pub fn SlowWave.at(w: SlowWave, turns: f64) -> f64 {
+    let part = turns - std.f64.floor(turns)
+    match w {
+        .Sine => std.f64.sin(std.f64.TAU * part)
+        .Triangle => if part < 0.25 { 4.0 * part } else if part < 0.75 { 2.0 - 4.0 * part } else { 4.0 * part - 4.0 }
+        .Square => if part < 0.5 { 1.0 } else { -1.0 }
+    }
+}
+
+// The engine's own value for a setting that says "as the sound" at 0.
+fn chosen(own: f32, setting: f64, choices: i32) -> f32 { if setting == 0.0 { own } else { choice_value(setting.to_i32() - 1, choices) } }
+
+// The sound's own value, moved by a setting.
+fn moved(own: f32, setting: f64) -> f32 { std.f32.clamp(own + setting.to_f32(), 0.0, 1.0) }
+
+// The values of a sound as the settings change them, before what only drums and mono sounds have.
+fn sound_with(sound: [f32; 74], v: [f64; 22]) -> [f32; 74] {
+    let to = sound
+    to[P_BRIGHT] = moved(sound[P_BRIGHT], v[catalog.DRIP_TONE.to_u64()])
+    to[P_CUTOFF] = moved(sound[P_CUTOFF], v[catalog.DRIP_TONE.to_u64()])
+    to[P_RESO] = moved(sound[P_RESO], v[catalog.DRIP_RESONANCE.to_u64()])
+    to[P_MORPH] = moved(sound[P_MORPH], v[catalog.DRIP_MORPH.to_u64()])
+    to[P_GATK] = moved(sound[P_GATK], v[catalog.DRIP_ATTACK.to_u64()])
+    to[P_ATK] = moved(sound[P_ATK], v[catalog.DRIP_ATTACK.to_u64()])
+    to[P_GDEC] = moved(sound[P_GDEC], v[catalog.DRIP_DECAY.to_u64()])
+    to[P_DEC] = moved(sound[P_DEC], v[catalog.DRIP_DECAY.to_u64()])
+    to[P_SUS] = moved(sound[P_SUS], v[catalog.DRIP_SUSTAIN.to_u64()])
+    to[P_GREL] = moved(sound[P_GREL], v[catalog.DRIP_RELEASE.to_u64()])
+    to[P_REL] = moved(sound[P_REL], v[catalog.DRIP_RELEASE.to_u64()])
+    to[P_VIB] = moved(sound[P_VIB], v[catalog.DRIP_VIBRATO.to_u64()])
+    to[P_GLIDE] = moved(sound[P_GLIDE], v[catalog.DRIP_GLIDE.to_u64()])
+    to[P_MONO] = chosen(sound[P_MONO], v[catalog.DRIP_PLAYING.to_u64()], 3)
+    to[P_CHORD] = chosen(sound[P_CHORD], v[catalog.DRIP_CHORD.to_u64()], 4)
+    to[P_ARP] = chosen(sound[P_ARP], v[catalog.DRIP_ARPEGGIO.to_u64()], 4)
+    to[P_CHORUS] = chosen(sound[P_CHORUS], v[catalog.DRIP_CHORUS.to_u64()], 4)
+    to[P_DRIVE] = moved(sound[P_DRIVE], v[catalog.DRIP_DRIVE.to_u64()])
+    to[P_CRUSH] = moved(sound[P_CRUSH], v[catalog.DRIP_CRUSH.to_u64()])
+    to[P_WOBBLE] = moved(sound[P_WOBBLE], v[catalog.DRIP_WOBBLE.to_u64()])
+    to[P_ECHO] = moved(sound[P_ECHO], v[catalog.DRIP_ECHO.to_u64()])
+    to[P_SPACE] = moved(sound[P_SPACE], v[catalog.DRIP_SPACE.to_u64()])
+    if v[catalog.DRIP_EFFECTS.to_u64()] == 0.0 {
+        for at in [P_CHORUS, P_DRIVE, P_CRUSH, P_WOBBLE, P_ECHO, P_SPACE] { to[at] = 0.0 }
+    }
+    to
+}
+
+/// What the engine plays with these settings, by the numbers of its `P_` values, and the shape of a note.
+pub fn shown(v: [f64; 22]) -> ([f32; 74], NoteShape) {
+    let number = v[catalog.DRIP_SOUND.to_u64()].to_i32()
+    let sound = [0.0f32; 74]
+    let _ = preset(number, mut sound)
+    let to = sound_with(sound, v)
+    let _ = drum_ends(sound, v, mut to)
+    // A poly sound would need a third branch, with the times of `poly_block`. The library has none.
+    let m = Mono {}
+    let (attack, decay) = (to[P_ATK], to[P_DEC])
+    let glide = to[P_GLIDE]
+    let left = std.f64.ln(100.0)
+    if sound_mono(number, mut m) {
+        mono_ends(sound, m.v, v, mut to)
+        let bends = mono_bends(m.v, v) >= 0.5 && m.v[X_MIX_B] >= 0.5
+        // As in `mono_block`.
+        let least = if m.v[X_DECAY] >= 0.5 { 0.0 } else { 0.0035f32 }
+        return (to, NoteShape {
+            attack: seconds(RISES, attack).to_f64(), decay: seconds(FALLS, decay).to_f64() / 3.0 * left, sustain: to[P_SUS].to_f64()
+            release: std.f32.max(seconds(FALLS, to[P_REL]) / 3.0, least).to_f64() * left
+            vibrato: if bends { 12.0 * (to[P_VIB] * to[P_VIB] * m.v[X_MIX]).to_f64() } else { 0.0 }
+            vibrato_hz: 0.05 * std.f64.exp2(to[P_RATE].to_f64() * 12.0)
+            wave: if m.v[X_LFO] >= 0.5 { .Square } else { .Triangle }
+            glide: if glide > 0.01 { 0.004 + 2.0 * (glide * glide * glide).to_f64() } else { 0.0 }
+        })
+    }
+    let slide = if glide > 0.01 { 0.004 + 0.35 * (glide * glide).to_f64() } else { 0.0 }
+    let (a, d, r) = (attack.to_f64(), decay.to_f64(), to[P_REL].to_f64())
+    (to, NoteShape {
+        // It heads for 1.25 and turns round at 1.
+        attack: (0.0015 + 4.0 * a * a * a) * std.f64.ln(5.0), decay: 0.03 + 14.0 * d * d * d, sustain: to[P_SUS].to_f64(), release: 0.02 + 12.0 * r * r * r
+        vibrato: 1.5 * (to[P_VIB] * to[P_VIB]).to_f64(), vibrato_hz: 0.08 * std.f64.exp2(to[P_RATE].to_f64() * 7.6), wave: .Sine, glide: slide
+    })
+}
