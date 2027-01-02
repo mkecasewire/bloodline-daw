@@ -1,0 +1,290 @@
+/// The Dynamic EQ curve as it is at this moment: the limit of each band, pale, and the change it makes now, strong.
+/// The engine reports what each band hears and how far it has gone, only while this effect is open.
+namespace app;
+
+/// How many frequencies the two lines use. Fill uses two triangles for each step, under the canvas limit.
+priv const DYNEQ_CURVE_STEPS: u64 = 32
+priv const DYNEQ_CURVE_DB: f64 = 24.0
+/// Room for the numbers of the axes, around the chart.
+priv const DYNEQ_PLOT_LEFT: f64 = 32.0
+priv const DYNEQ_PLOT_TOP: f64 = 4.0
+priv const DYNEQ_PLOT_RIGHT: f64 = 6.0
+priv const DYNEQ_PLOT_BOTTOM: f64 = 40.0
+/// `line_chart` without axes keeps this much above and below its plot, and this much at the right.
+priv const DYNEQ_CHART_TOP: f64 = 8.0
+priv const DYNEQ_CHART_BOTTOM: f64 = 6.0
+priv const DYNEQ_CHART_RIGHT: f64 = 6.0
+priv const DYNEQ_NEAR: f64 = 14.0
+priv const DYNEQ_HANDLE: f64 = 18.0
+
+/// A band of the Dynamic EQ with these settings and this gain, in dB; none if it is off.
+fn dyneq_band_filter(v: [f64], b: u64, rate: f64, gain: f64) -> Option<BandFilter> {
+    let at = b * catalog.DYNEQ_BAND_PARAMS
+    if at + catalog.DYNEQ_BAND_PARAMS > v.len() || v[at + catalog.BAND_ON] == 0.0 { return .None }
+    let w = warped(std.f64.min(v[at + catalog.BAND_FREQ], 0.49 * rate), rate)
+    let k = 1.0 / v[at + catalog.BAND_Q]
+    let a = std.f64.pow(10.0, gain / 40.0)
+    .Some(match v[at + catalog.BAND_SHAPE].to_u32() {
+        catalog.LOW_SHELF => BandFilter { g: w / std.f64.sqrt(a), damp: k, dry: 1.0, band: k * (a - 1.0), low: a * a - 1.0 }
+        catalog.HIGH_SHELF => BandFilter { g: w * std.f64.sqrt(a), damp: k, dry: a * a, band: k * (1.0 - a) * a, low: 1.0 - a * a }
+        _ => BandFilter { g: w, damp: k / a, dry: 1.0, band: k / a * (a * a - 1.0), low: 0.0 }
+    })
+}
+
+/// How much a Dynamic EQ with these settings and these band gains changes a frequency, in decibels.
+pub fn dynamic_eq_db(v: [f64], gains: [f64], hz: f64, rate: f64) -> f64 {
+    let at = warped(hz, rate)
+    let sum: f64 = 0.0
+    for b in 0..catalog.DYNEQ_BANDS {
+        let g = if b < gains.len() { gains[b] } else { 0.0 }
+        if dyneq_band_filter(v, b, rate, g) is .Some(f) { sum += 10.0 * std.f64.log10(std.f64.max(1e-12, f.power(at))) }
+    }
+    sum
+}
+
+/// The curve at the gain limit of every band that is on.
+pub fn dynamic_eq_limit_db(v: [f64], hz: f64, rate: f64) -> f64 {
+    let gains: Vec<f64> = []
+    for b in 0..catalog.DYNEQ_BANDS {
+        let at = b * catalog.DYNEQ_BAND_PARAMS + catalog.BAND_GAIN
+        gains.push(if at < v.len() { v[at] } else { 0.0 })
+    }
+    dynamic_eq_db(v, gains, hz, rate)
+}
+
+/// The curve of this moment, from the gain each band applies now.
+pub fn dynamic_eq_now_db(v: [f64], now: [f64], hz: f64, rate: f64) -> f64 { dynamic_eq_db(v, now, hz, rate) }
+
+/// What each band applies now, in dB: six zeros when the engine has not reported, or when it is silent.
+pub fn Model.dyneq_now_gains(m: Model, id: u32) -> Vec<f64> {
+    let out: Vec<f64> = Vec.filled(6, 0.0)
+    let e = m.effect_meters
+    if e.device != id || e.dyneq.len() != fx.DYNEQ_HEARD { return out }
+    if e.values.len() == 70 && e.values[2] <= -119.0 { return out }
+    for b in 0..catalog.DYNEQ_BANDS { out[b] = e.dyneq[2 * b + 1].to_f64() }
+    out
+}
+
+/// The level a band hears, in dB, or −120 when nothing is reported.
+pub fn Model.dyneq_heard_level(m: Model, id: u32, band: u64) -> f64 {
+    let e = m.effect_meters
+    if e.device != id || e.dyneq.len() != fx.DYNEQ_HEARD || band >= catalog.DYNEQ_BANDS { return -120.0 }
+    e.dyneq[2 * band].to_f64()
+}
+
+priv fn dyneq_hz(step: u64) -> f64 { 20.0 * std.f64.pow(1000.0, step.to_f64() / DYNEQ_CURVE_STEPS.to_f64()) }
+
+/// The chart itself, without the numbers around it.
+priv fn dyneq_chart_box(width: f64, height: f64) -> Frame {
+    Frame { x: DYNEQ_PLOT_LEFT, y: DYNEQ_PLOT_TOP, w: std.f64.max(1.0, width - DYNEQ_PLOT_LEFT - DYNEQ_PLOT_RIGHT), h: std.f64.max(1.0, height - DYNEQ_PLOT_TOP - DYNEQ_PLOT_BOTTOM) }
+}
+
+/// The plot `line_chart` uses when its axes are off, in the picture.
+priv fn dyneq_plot(width: f64, height: f64) -> Frame {
+    let box = dyneq_chart_box(width, height)
+    Frame { x: box.x, y: box.y + DYNEQ_CHART_TOP, w: std.f64.max(1.0, box.w - DYNEQ_CHART_RIGHT), h: std.f64.max(1.0, box.h - DYNEQ_CHART_TOP - DYNEQ_CHART_BOTTOM) }
+}
+
+priv fn dyneq_x(c: Frame, hz: f64) -> f64 { c.x + c.w * std.f64.log10(std.f64.clamp(hz, 20.0, 20000.0) / 20.0) / 3.0 }
+
+priv fn dyneq_y(c: Frame, db: f64) -> f64 { c.y + c.h * (0.5 - std.f64.clamp(db, -DYNEQ_CURVE_DB, DYNEQ_CURVE_DB) / DYNEQ_CURVE_DB / 2.0) }
+
+/// Where a band's point sits on a drawing of this size.
+pub fn dynamic_eq_point(x: session.Device, band: u64, now: [f64], rate: f64, width: f64, height: f64) -> (f64, f64) {
+    let c = dyneq_plot(width, height)
+    let hz = if band * catalog.DYNEQ_BAND_PARAMS + catalog.BAND_FREQ < x.params.len() { x.params[band * catalog.DYNEQ_BAND_PARAMS + catalog.BAND_FREQ] } else { 1000.0 }
+    (dyneq_x(c, hz), dyneq_y(c, dynamic_eq_limit_db(x.params, hz, rate)))
+}
+
+/// The Dynamic EQ curve, its fill, its points and the threshold marks. `width` and `height` are the drawing.
+pub fn draw_dynamic_eq_curve_show(mut v: ui.View<Msg>, m: Model, stored: session.Device, width: f64, height: f64) {
+    let x = m.heard(stored)
+    let now = m.dyneq_now_gains(x.id)
+    let rate = m.rate()
+    let c = dyneq_plot(width, height)
+    let labels: Vec<str> = []
+    let limit: Vec<f64> = []
+    let moment: Vec<f64> = []
+    for i in 0..DYNEQ_CURVE_STEPS + 1 {
+        let hz = dyneq_hz(i)
+        labels.push(if hz >= 1000.0 { "${short_number(hz / 1000.0, 0)}k" } else { short_number(hz, 0) })
+        limit.push(dynamic_eq_limit_db(x.params, hz, rate))
+        moment.push(dynamic_eq_now_db(x.params, now, hz, rate))
+    }
+    let data = poraui.ChartData.new(move labels, [
+        poraui.ChartSeries { label: "Limit", values: move limit, color: .Some(pora(OFF_TEXT)), dashed: true },
+        poraui.ChartSeries { label: "Now", values: move moment, color: .Some(pora(if x.on { LINK } else { BUTTON_EDGE })) },
+    ], .Fixed { places: 1 }).with_unit("", " dB").with_range(.Some(-DYNEQ_CURVE_DB), .Some(DYNEQ_CURVE_DB))
+    // Live values jump to what the engine reports. Less motion is the same: nothing flies.
+    // Axes stay off: the numbers around the plot are ours, so the fill and the points share this plot.
+    let chart = dyneq_chart_box(width, height)
+    let spec = poraui.Chart { width: chart.w.to_f32(), height: chart.h.to_f32(), stretch: true, curve: .Linear, points: false, grid: false, axes: false, legend: false, tooltip: false, from_zero: false, animate: false, line_width: 2.0, ground: .None }
+    v.stack("dyneq-curve", ui.Box { w: px(width), h: px(height) }) { mut v =>
+        for i in 0..5 {
+            let db = DYNEQ_CURVE_DB - i.to_f64() * DYNEQ_CURVE_DB / 2.0
+            let y = std.f64.round(dyneq_y(c, db))
+            block(mut v, c.x, y, c.w, 1.0, rgb(if i == 2 { RULE } else { MAP_VIEW }))
+            let text = if db > 0.0 { "+${short_number(db, 0)}" } else if db < 0.0 { "\u{2212}${short_number(-db, 0)}" } else { "0" }
+            write(mut v, text, 0.0, std.f64.clamp(y - 6.0, 0.0, height - 13.0), c.x - 4.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
+        }
+        let marks: [(f64, str); 6] = [(20.0, "20"), (100.0, "100"), (500.0, "500"), (1000.0, "1k"), (5000.0, "5k"), (20000.0, "20k")]
+        for (hz, text) in marks {
+            let xhz = std.f64.round(dyneq_x(c, hz))
+            block(mut v, xhz, c.y, 1.0, c.h, rgb(MAP_VIEW))
+            write(mut v, text, xhz - 14.0, height - 38.0, 28.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Center))
+        }
+        let fill_limit = [dynamic_eq_limit_db(x.params, dyneq_hz(i), rate) for i in 0..DYNEQ_CURVE_STEPS + 1]
+        let fill_now = [dynamic_eq_now_db(x.params, now, dyneq_hz(i), rate) for i in 0..DYNEQ_CURVE_STEPS + 1]
+        v.canvas_static("dyneq-fill", ui.Size { w: width.to_f32(), h: height.to_f32() }, |mut ctx| {
+            ctx.set_alpha(0.28)
+            let ink = rgb(if x.on { FILL } else { BUTTON_EDGE })
+            for i in 0..DYNEQ_CURVE_STEPS {
+                let x0 = dyneq_x(c, dyneq_hz(i)).to_f32()
+                let x1 = dyneq_x(c, dyneq_hz(i + 1)).to_f32()
+                let a0 = dyneq_y(c, fill_limit[i]).to_f32()
+                let a1 = dyneq_y(c, fill_limit[i + 1]).to_f32()
+                let b0 = dyneq_y(c, fill_now[i]).to_f32()
+                let b1 = dyneq_y(c, fill_now[i + 1]).to_f32()
+                ctx.tri_solid(ui.canvas.Pt.new(x0, a0), ui.canvas.Pt.new(x1, a1), ui.canvas.Pt.new(x1, b1), ink, 0)
+                ctx.tri_solid(ui.canvas.Pt.new(x0, a0), ui.canvas.Pt.new(x1, b1), ui.canvas.Pt.new(x0, b0), ink, 0)
+            }
+        })
+        // A canvas lies over later paint of the same stack, so the lines sit in a stack of their own.
+        placed(mut v, "dyneq-chart", chart.x, chart.y) { mut v =>
+            v.stack("dyneq-chart-box", ui.Box { w: px(chart.w), h: px(chart.h) }) { mut v =>
+                poraui.line_chart(mut v, "dyneq-lines", "Dynamic EQ curve", data, m.dyneq_chart, pora_theme(m), spec) { event => .DyneqChart { event } }
+            }
+        }
+        // A canvas lies over later paint of the same stack, so the points sit in a stack of their own.
+        v.stack("dyneq-points", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            for band in 0..catalog.DYNEQ_BANDS {
+                let at = band * catalog.DYNEQ_BAND_PARAMS
+                let on = x.params[at + catalog.BAND_ON] != 0.0
+                let (px_, py) = dynamic_eq_point(x, band, now, rate, width, height)
+                let heard = m.dyneq_heard_level(x.id, band)
+                let thresh = x.params[at + catalog.DYNEQ_THRESHOLD]
+                // Threshold beside the level the band hears: two small marks on a short stem at the band's frequency.
+                let tx = dyneq_x(c, x.params[at + catalog.BAND_FREQ])
+                let hy = dyneq_y(c, heard)
+                let ty = dyneq_y(c, thresh)
+                block(mut v, tx, std.f64.min(hy, ty), 1.0, std.f64.abs(hy - ty) + 1.0, rgb(RULE))
+                block(mut v, tx - 3.0, hy - 1.0, 7.0, 3.0, rgb(if on { TEXT } else { DIM_TEXT }))
+                block(mut v, tx - 4.0, ty - 1.0, 9.0, 2.0, rgb(MUTE))
+                let chosen = m.dock is .Some(d) && d.band == band
+                let a = std.f64.round(px_) - DYNEQ_HANDLE / 2.0
+                let b = std.f64.round(py) - DYNEQ_HANDLE / 2.0
+                block(mut v, a, b, DYNEQ_HANDLE, DYNEQ_HANDLE, rgb(if on { LINK } else if chosen { OFF_TEXT } else { BUTTON_EDGE }))
+                if !chosen { block(mut v, a + 1.0, b + 1.0, DYNEQ_HANDLE - 2.0, DYNEQ_HANDLE - 2.0, rgb(WHITE)) }
+                write(mut v, "${band + 1}", a, b + 2.0, DYNEQ_HANDLE, 13.0, if chosen { ON_LINK } else if on { LINK } else { DIM_TEXT }, ui.Font.aligned(10.5, ui.FACE_BOLD, .Center))
+            }
+        }
+        for band in 0..catalog.DYNEQ_BANDS {
+            let at = band * catalog.DYNEQ_BAND_PARAMS
+            let name = "Band ${band + 1}, ${short_number(x.params[at + catalog.BAND_FREQ], 0)} Hz, limit ${short_number(x.params[at + catalog.BAND_GAIN], 1)} dB"
+            let chosen = m.dock is .Some(d) && d.band == band
+            // The chart is one control of its own, so the named keys of a band sit under the plot.
+            let gap = std.f64.max(2.0, (width - 8.0 - catalog.DYNEQ_BANDS.to_f64() * DYNEQ_HANDLE) / 5.0)
+            let kx = 4.0 + band.to_f64() * (DYNEQ_HANDLE + gap)
+            let ky = height - DYNEQ_HANDLE - 2.0
+            placed(mut v, "dyneq-band-${band}", kx, ky) { mut v =>
+                v.stack("hit", ui.Box { w: px(DYNEQ_HANDLE), h: px(DYNEQ_HANDLE) }) { mut v =>
+                    block(mut v, 0.0, 0.0, DYNEQ_HANDLE, DYNEQ_HANDLE, rgb(if chosen { LINK } else { BUTTON }))
+                    write(mut v, "${band + 1}", 0.0, 2.0, DYNEQ_HANDLE, 13.0, if chosen { ON_LINK } else { TEXT }, ui.Font.aligned(10.5, ui.FACE_BOLD, .Center))
+                    let clear = invisible(mut v)
+                    v.button_box("press", name, px(DYNEQ_HANDLE), px(DYNEQ_HANDLE), clear, Msg.DyneqBand { band })
+                    v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, name)
+                    v.on_key(.Left, ui.Mods {}, Msg.DyneqNudge { band, way: 0 })
+                    v.on_key(.Right, ui.Mods {}, Msg.DyneqNudge { band, way: 1 })
+                    v.on_key(.Up, ui.Mods {}, Msg.DyneqNudge { band, way: 2 })
+                    v.on_key(.Down, ui.Mods {}, Msg.DyneqNudge { band, way: 3 })
+                }
+            }
+        }
+    }
+}
+
+/// The handle of the Dynamic EQ under a point of the surface.
+pub fn Model.grab_dyneq_band(m: Model, x: f64, y: f64) -> Grab {
+    let .Some(dock) = m.dock else { return .None }
+    let .Some(found) = m.song.device(dock.device) else { return .None }
+    if found.kind != catalog.DYNAMIC_EQ { return .None }
+    let d = m.heard(found.to_owned())
+    let .Some(plot) = m.picture_plot(d) else { return .None }
+    let now = m.dyneq_now_gains(d.id)
+    let best: Grab = .None
+    let near = DYNEQ_NEAR
+    for band in 0..catalog.DYNEQ_BANDS {
+        let (hx, hy) = dynamic_eq_point(d, band, now, m.rate(), plot.w + PLOT_X + 8.0, plot.h + PLOT_Y + 20.0)
+        let off = std.f64.max(std.f64.abs(x - (plot.x - PLOT_X + hx)), std.f64.abs(y - (plot.y - PLOT_Y + hy)))
+        if off < near || (off == near && band == dock.band) {
+            near = off
+            best = .Band { id: dock.device, band }
+        }
+    }
+    best
+}
+
+/// Moves a Dynamic EQ band: sideways its frequency, up and down its gain limit.
+pub fn Model.drag_dyneq_band(mut m: Model, id: u32, band: u64, d: Drag, t: Touch) {
+    let .Some(found) = m.song.device(id) else { return }
+    let .Some(plot) = m.picture_plot(found.to_owned()) else { return }
+    let slow = if d.shift { 0.1 } else { 1.0 }
+    let first = (band * catalog.DYNEQ_BAND_PARAMS).to_u32()
+    let freq = first + catalog.BAND_FREQ.to_u32()
+    let gain = first + catalog.BAND_GAIN.to_u32()
+    if m.setting(id, freq) is .Some((p, stored)) {
+        let old = m.held_from(m.setting_control(id, freq)) ?? stored
+        let to = std.f64.clamp(old * std.f64.pow(10.0, (t.x - d.x) * slow * 3.0 / std.f64.max(1.0, plot.w)), p.min, p.max)
+        let _ = write_setting(mut m, id, freq, if t.x == d.x { old } else { three_digits(to) })
+    }
+    if m.setting(id, gain) is .Some((_, stored)) {
+        let old = m.held_from(m.setting_control(id, gain)) ?? stored
+        let to = old + (d.y - t.y) * slow * DYNEQ_CURVE_DB / (std.f64.max(1.0, plot.h) / 2.0)
+        let _ = write_setting(mut m, id, gain, if t.y == d.y { old } else { std.f64.round(to * 10.0) / 10.0 })
+    }
+}
+
+/// The wheel over the Dynamic EQ picture sets the width of the chosen band.
+pub fn Model.wheel_dyneq(mut m: Model, x: f64, y: f64, dy: f64, fine: bool) -> bool {
+    let .Some(dock) = m.dock else { return false }
+    let .Some(found) = m.song.device(dock.device) else { return false }
+    if found.kind != catalog.DYNAMIC_EQ { return false }
+    let .Some(plot) = m.picture_plot(found.to_owned()) else { return false }
+    if x < plot.x - 30.0 || y < plot.y - 6.0 || x > plot.x + plot.w + 8.0 || y > plot.y + plot.h + 20.0 { return false }
+    let index = (dock.band * catalog.DYNEQ_BAND_PARAMS + catalog.BAND_Q).to_u32()
+    let .Some((p, stored)) = m.setting(dock.device, index) else { return false }
+    let step: f64 = if fine { 0.05 } else { 0.15 }
+    let to = std.f64.clamp(stored + if dy < 0.0 { step } else { -step }, p.min, p.max)
+    m.song.begin()
+    let _ = write_setting(mut m, dock.device, index, std.f64.round(to * 100.0) / 100.0)
+    m.song.commit()
+    true
+}
+
+/// Chooses a Dynamic EQ band from its point.
+pub fn Model.pick_dyneq_band(mut m: Model, band: u64) {
+    if m.dock is .Some(d) { m.dock = .Some(Dock { band, ..d }); m.stale = true }
+}
+
+/// Moves the chosen band from the keyboard: frequency left and right, limit up and down.
+pub fn Model.nudge_dyneq_band(mut m: Model, band: u64, way: u32) {
+    m.pick_dyneq_band(band)
+    let .Some(dock) = m.dock else { return }
+    let first = (band * catalog.DYNEQ_BAND_PARAMS).to_u32()
+    m.song.begin()
+    if way <= 1 {
+        let index = first + catalog.BAND_FREQ.to_u32()
+        if m.setting(dock.device, index) is .Some((p, stored)) {
+            let to = std.f64.clamp(stored * if way == 0 { 0.97 } else { 1.03 }, p.min, p.max)
+            let _ = write_setting(mut m, dock.device, index, three_digits(to))
+        }
+    } else {
+        let index = first + catalog.BAND_GAIN.to_u32()
+        if m.setting(dock.device, index) is .Some((p, stored)) {
+            let to = std.f64.clamp(stored + if way == 2 { 0.5 } else { -0.5 }, p.min, p.max)
+            let _ = write_setting(mut m, dock.device, index, std.f64.round(to * 10.0) / 10.0)
+        }
+    }
+    m.song.commit()
+}

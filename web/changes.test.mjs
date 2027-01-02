@@ -153,6 +153,19 @@ test('the page and what floats above it are compared apart', () => {
   assert.equal(changes.inside(whole, 0, [0, 0, 500, 9], 1).count, 1)
 })
 
+test('a changed triangle paints the page whole', () => {
+  const first = frame(wave)
+  first.tris = new Uint8Array(STRIDE.tri)
+  first.triCount = 1
+  const second = frame(wave)
+  second.tris = new Uint8Array(STRIDE.tri)
+  second.tris[0] = 1
+  second.triCount = 1
+  const changes = createChanges()
+  changes.next(first, ['a', 'a'], 1000, 500, 1)
+  assert.deepEqual(changes.next(second, ['a', 'a'], 1000, 500, 1), [null, null])
+})
+
 test('a shape that moves after a picture has loaded is painted where it was and where it is', () => {
   const changes = createChanges()
   const at = (y) => changes.next(frame([[10, y, 5, 5]]), ['a', 'a'], 1000, 500, 1)

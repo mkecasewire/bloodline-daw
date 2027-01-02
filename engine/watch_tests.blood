@@ -126,3 +126,32 @@ test "Patchwork lamps measure disconnected boxes without changing the sound" {
     e.set_watch(0)
     assert e.read_watch(mut out) == 0
 }
+
+test "an open Dynamic EQ reports each band, and the sound stays the same" {
+    let e = open()
+    let plain = open()
+    assert e.begin_sample(1, 1, 40_000) && plain.begin_sample(1, 1, 40_000)
+    let wave = Vec.from_fn(40_000) { i => if i / 4 % 2 == 0 { 0.5f32 } else { -0.5 } }
+    assert e.write_sample(1, 0, 0, wave.clone()) && plain.write_sample(1, 0, 0, wave)
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 40_000.0)]), [(7.0, 0.0, catalog.DYNAMIC_EQ)])
+    // Band 1 on, threshold below the square wave, so it hears the sound and cuts.
+    words[settings_at(1) + catalog.BAND_ON] = 1.0
+    words[settings_at(1) + catalog.DYNEQ_THRESHOLD] = -48.0
+    assert e.set_plan(words.clone()) == PLAN_OK && plain.set_plan(words) == PLAN_OK
+    e.set_watch(7)
+    assert e.play(0.0) && plain.play(0.0)
+    let sound = render(mut e, 16_000, 128)
+    assert sound == render(mut plain, 16_000, 128)
+    let small: Vec<f32> = [1.0]
+    assert e.read_watch(mut small) == WATCHED + fx.DYNEQ_HEARD && small[0] == 1.0
+    let out: Vec<f32> = Vec.filled(WATCHED + fx.DYNEQ_HEARD, 9.0)
+    assert e.read_watch(mut out) == out.len()
+    assert out[WATCHED] > -120.0 && out[WATCHED + 1] < -0.5
+    for b in 1..6u64 { assert out[WATCHED + 2 * b + 1].abs() < 0.05 }
+    assert render_without_heap(mut e, 8) == 1024
+    e.stop()
+    let _ = render(mut e, 80_000, 128)
+    let rested: Vec<f32> = Vec.filled(WATCHED + fx.DYNEQ_HEARD, 9.0)
+    assert e.read_watch(mut rested) == rested.len()
+    for b in 0..6u64 { assert rested[WATCHED + 2 * b] == meter.FLOOR_DB && rested[WATCHED + 2 * b + 1] == 0.0 }
+}

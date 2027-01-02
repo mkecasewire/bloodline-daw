@@ -777,6 +777,7 @@ pub fn Model.grab_band(m: Model, x: f64, y: f64) -> Grab {
         }
         return best
     }
+    if m.grab_dyneq_band(x, y) is .Band { id, band } { return .Band { id, band } }
     m.grab_handle(x, y)
 }
 
@@ -1279,6 +1280,10 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
     } else if x.kind == catalog.DYNAMIC_EQ {
         let band = index.to_u64() / catalog.DYNEQ_BAND_PARAMS + 1
         if index.to_u64() % catalog.DYNEQ_BAND_PARAMS == catalog.BAND_ON { "Band $band" }
+        else if index.to_u64() % catalog.DYNEQ_BAND_PARAMS == catalog.BAND_FREQ { "Freq" }
+        else if index.to_u64() % catalog.DYNEQ_BAND_PARAMS == catalog.BAND_GAIN { "Limit" }
+        else if index.to_u64() % catalog.DYNEQ_BAND_PARAMS == catalog.DYNEQ_THRESHOLD { "Thr" }
+        else if index.to_u64() % catalog.DYNEQ_BAND_PARAMS == catalog.DYNEQ_RELEASE { "Rel" }
         else { p.name.replace("Band $band ", "") }
     } else if x.kind == catalog.NOTE_SCALE && index >= catalog.SCALE_MAP {
         "${scale_note(m.prefs.notes, x.params[catalog.SCALE_TONIC.to_u64()], (index - catalog.SCALE_MAP).to_u64())} plays"

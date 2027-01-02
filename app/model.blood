@@ -392,6 +392,12 @@ pub enum Msg {
     Kick { msg: KickMsg }
     /// Finds a loop for the open sampler, or the next one.
     FindLoop
+    /// The Dynamic EQ chart; see `draw_dynamic_eq_curve_show`.
+    DyneqChart { event: poraui.ChartEvent }
+    /// Chooses a band of the Dynamic EQ curve.
+    DyneqBand { band: u64 }
+    /// Moves a band of the Dynamic EQ curve from the keyboard.
+    DyneqNudge { band: u64, way: u32 }
     Cleanup { msg: CleanupMsg }
     Ride { msg: RideMsg }
     Speakers { msg: SpeakersMsg }
@@ -1031,6 +1037,8 @@ pub struct Model {
     pub locked: LockOffer = LockOffer {}
     pub loudness: Option<Loudness> = .None
     pub effect_meters: EffectMeters = EffectMeters {}
+    /// What the Dynamic EQ chart is looking at.
+    pub dyneq_chart: poraui.ChartState = poraui.ChartState.new()
     pub learning: NoiseLearning = NoiseLearning {}
     /// The loopers that have memory in the engine.
     pub loops: Vec<LoopNow> = []

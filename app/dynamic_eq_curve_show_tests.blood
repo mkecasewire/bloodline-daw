@@ -1,0 +1,30 @@
+/// The Dynamic EQ curve at rest and at its limit.
+namespace app;
+
+priv fn dyneq_on() -> Vec<f64> {
+    let v = [p.default for p in catalog.params(catalog.DYNAMIC_EQ)]
+    for b in 0..catalog.DYNEQ_BANDS { v[b * catalog.DYNEQ_BAND_PARAMS + catalog.BAND_ON] = 1.0 }
+    v
+}
+
+test "a quiet sound has a flat strong line" {
+    let v = dyneq_on()
+    let now = [0.0f64; 6]
+    for i in 0..17u64 {
+        let hz = 20.0 * std.f64.pow(1000.0, i.to_f64() / 16.0)
+        assert dynamic_eq_now_db(v, now, hz, 48000.0).abs() < 0.05
+    }
+}
+
+test "at full effect both lines are the same" {
+    let v = dyneq_on()
+    let now = [v[b * catalog.DYNEQ_BAND_PARAMS + catalog.BAND_GAIN] for b in 0..catalog.DYNEQ_BANDS]
+    for i in 0..17u64 {
+        let hz = 20.0 * std.f64.pow(1000.0, i.to_f64() / 16.0)
+        let a = dynamic_eq_now_db(v, now, hz, 48000.0)
+        let b = dynamic_eq_limit_db(v, hz, 48000.0)
+        assert (a - b).abs() < 1.0e-9
+        // The defaults cut, so the limit is not a flat line.
+        if i == 8 { assert b < -1.0 }
+    }
+}

@@ -256,7 +256,10 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         if grab is .Setting { id, index, .. } | .PictureHandle { id, index } { m.start_edit(.Setting { id, index }); return }
         if grab is .Pattern { id, ways } && m.step_under(id, ways, t.x, t) is .Some(index) { m.start_edit(.Setting { id, index }); return }
         if grab is .Taps { id, lane } { m.reset_echo(id, lane, t); return }
-        if grab is .Band { id, band } { m.start_edit(.Setting { id, index: (band * catalog.BAND_PARAMS + catalog.BAND_FREQ).to_u32() }); return }
+        if grab is .Band { id, band } {
+            let stride = if m.song.device(id) is .Some(x) && x.kind == catalog.DYNAMIC_EQ { catalog.DYNEQ_BAND_PARAMS } else { catalog.BAND_PARAMS }
+            m.start_edit(.Setting { id, index: (band * stride + catalog.BAND_FREQ).to_u32() }); return
+        }
         if grab is .Part { id } { m.start_edit(.Part { id }); return }
         if area is .Chords { m.open_chord(m.beat_at(t.x), true); return }
         if area is .Lyrics { m.open_lyrics(if grab is .Lyric { at } { .Some(at) } else { .None }); return }
@@ -523,7 +526,7 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         .Room { id, width } => m.drag_room(id, width, d, t)
         .Drawbar { id, index } => m.pull_drawbar(id, index, d, t)
         .PadBorder { id, pad, layer } => m.move_border(id, pad, layer, std.f64.round((t.x - d.x) / std.f64.max(1.0, t.width) * 127.0).to_i32())
-        .Band { id, band } => m.drag_band(id, band, d, t)
+        .Band { id, band } => if m.song.device(id) is .Some(x) && x.kind == catalog.DYNAMIC_EQ { m.drag_dyneq_band(id, band, d, t) } else { m.drag_band(id, band, d, t) }
         .PictureHandle { id, index } => m.drag_picture(id, index, d, t)
         .Device { .. } => if !m.drag_to_track(t) { m.drag_device(t.y) }
         .StripEffect { .. } => { let _ = m.drag_to_track(t) }
