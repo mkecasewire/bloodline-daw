@@ -159,6 +159,13 @@ pub fn Device.reduction(d: Device, band: u32) -> f32 {
     if b.up { -b.now.to_f32() } else { b.now.to_f32() }
 }
 
+/// Peak of this band in the last block, in dB. −120 for silence or an inactive band.
+pub fn Device.band_level(d: Device, band: u32) -> f32 {
+    if band.to_u64() >= d.active.count { return -120.0 }
+    let peak = d.active.bands[band.to_u64()].shown
+    if peak < 1.0e-6 { -120.0 } else { (20.0 * std.f64.log10(peak)).to_f32() }
+}
+
 priv fn Bank.run(mut bank: Bank, input: simd<f64, 2>, fade: f64) -> simd<f64, 2> {
     let pieces: [simd<f64, 2>; 4] = [input; 4]
     for i in 0..bank.count - 1 { split(mut bank.borders[i], mut pieces, i) }
@@ -179,6 +186,7 @@ priv fn audible(x: f64) -> f32 { if x.abs() < 1.0e-30 { 0.0 } else { x.to_f32() 
 pub fn Device.process(mut d: Device, mut left: [f32], mut right: [f32]) {
     if left.len() != right.len() || left.len() == 0 || left.len() > MAX_BLOCK { return }
     d.fresh = false
+    for i in 0..4u64 { d.active.bands[i].shown = 0.0; d.old.bands[i].shown = 0.0 }
     let fade = d.fade.to_f64()
     for i in 0..left.len() {
         let input = std.simd.f64x2.from_array([clean(left[i]), clean(right[i])])

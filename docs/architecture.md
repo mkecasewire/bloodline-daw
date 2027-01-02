@@ -1721,6 +1721,7 @@ loudness before and after over three seconds, −120 until those have passed; th
 and 31 after it, and the peaks before and after it since the last call. Levels are in dB, −120 for silence. Only one effect is watched; the app asks the host for it with request 227 when
 another effect is opened, and with 0 when none is. `bl_watch` allocates, `bl_render` does not. At rest every level
 goes to −120. `web/worklet.js` sends the numbers with its reports, about 30 times a second.
+For a multiband compressor (18) eight more follow, only while it is open: the most each of four bands turned down since the last call, in dB, then the peak of each band, −120 for silence or an unused band. `app/multiband_lanes_show.blood` draws one lane for each range from these.
 For Phase fit (53) 386 more follow, added up since the last call and only while it follows a track (`fx.PhaseEar`): the seconds in which both could be heard,
 the distance between two frequencies in Hz, then for 96 frequencies from the fourth on the energy of its sound, that of the other
 track, and the real and imaginary part of the two together. `app/phase_fit.blood` adds them up over eight seconds, and `fx.best_phase_fit`
@@ -2425,7 +2426,7 @@ own, which repeats the formula of `fx/equaliser.blood`.
 
 The pictures of the other effects are in `app/effect_pictures.blood`. What they show comes from `fx/pictures.blood`, which runs an effect on
 a short sound or uses its formulas, so `app` depends on `fx` for these functions only. Its tests hold them to what the effects do.
-Handles go through `write_setting`, like the sliders.
+Handles go through `write_setting`, like the sliders. The multiband compressor draws its lanes in `app/multiband_lanes_show.blood`.
 
 `app/moving_meter.blood` draws the meter at the right of every built-in effect from the last 90 reports; whatever else lies beside
 the settings must leave it `moving_meter_w()`. A picture comes first, and the meter stands beside it where there is room.

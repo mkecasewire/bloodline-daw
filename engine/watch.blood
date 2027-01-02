@@ -20,7 +20,13 @@ priv struct Watch {
     fed: u64 = 0
     /// Nothing came since everything was cleared.
     rested: bool = true
+    /// For a multiband compressor: the most each band turned down, and its loudest peak, since the last read.
+    band_cut: [f32; 4] = [0.0; 4]
+    band_level: [f32; 4] = [-120.0; 4]
 }
+
+/// Extra values `read_watch` writes behind the others for a multiband compressor: four cuts, then four levels.
+pub const MULTIBAND_HEARD: u64 = 8
 
 /// Watches the effect with this id, from nothing if it already did, or none for 0. Frees or takes the memory at once.
 pub fn Engine.set_watch(mut e: Engine, id: u64) {
@@ -87,7 +93,18 @@ priv fn rest_watch(mut w: Watch) {
     w.peak = 0.0
     w.peak_in = 0.0
     w.peak_out = 0.0
+    w.band_cut = [0.0; 4]
+    w.band_level = [-120.0; 4]
     w.rested = true
+}
+
+/// Keeps the most each band of a multiband compressor did since the last read.
+@budget(max_heap_allocs: 0)
+priv fn hear_bands(mut w: Watch, d: fx.Device) {
+    for band in 0..4u32 {
+        w.band_cut[band.to_u64()] = std.num.max(w.band_cut[band.to_u64()], std.num.max(0.0, d.band_cut(band)))
+        w.band_level[band.to_u64()] = std.num.max(w.band_level[band.to_u64()], d.band_level(band))
+    }
 }
 
 priv fn both_sides(r: meter.Reading) -> f32 {
@@ -113,9 +130,16 @@ pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
     }
     let id = e.watch[0].id
     let fits = e.units.find_index({ u => u.id == id && u.kind == catalog.PHASEFIT }).is_some()
-    let need = if fits { WATCHED + fx.PHASE_HEARD } else { WATCHED }
+    let bands = e.units.find_index({ u => u.id == id && u.kind == catalog.MULTIBAND }).is_some()
+    let need = if fits { WATCHED + fx.PHASE_HEARD } else if bands { WATCHED + MULTIBAND_HEARD } else { WATCHED }
     if out.len() < need { return need }
     if fits { e.watch[0].pair.read(mut out[WATCHED..]) }
+    if bands {
+        for i in 0..4u64 {
+            out[WATCHED + i] = std.mem.replace(mut e.watch[0].band_cut[i], 0.0)
+            out[WATCHED + 4 + i] = std.mem.replace(mut e.watch[0].band_level[i], -120.0)
+        }
+    }
     let before = e.watch[0].before.read()
     let after = e.watch[0].after.read()
     let cut = std.mem.replace(mut e.watch[0].cut, 0.0)

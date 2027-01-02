@@ -1,0 +1,48 @@
+/// The lanes of the multiband compressor, driven with real events and the engine's reports.
+namespace app;
+
+priv fn multiband_report(cuts: [f32; 4], levels: [f32; 4], before: f32) -> Vec<f32> {
+    let out: Vec<f32> = [cuts[0], -6.0f32, before, before, before, before]
+    for _ in 0..62u64 { out.push(-60.0) }
+    out.push(before + 3.0)
+    out.push(before + 3.0)
+    for c in cuts { out.push(c) }
+    for y in levels { out.push(y) }
+    out
+}
+
+test "only the bass loud means only the lowest lane moves" {
+    let r = effects_rig()
+    add_named(mut r, "Multiband compressor")
+    let id = edited(r)
+    let report = multiband_report([9.0f32, 0.0, 0.0, 0.0], [-6.0f32, -120.0, -120.0, -120.0], -6.0)
+    for _ in 0..10u64 { assert r.m.measured_effect(id, report) }
+    r.redraw()
+    assert r.m.multiband_lane_cut(0) > 8.0
+    assert r.m.multiband_lane_cut(1) == 0.0 && r.m.multiband_lane_cut(2) == 0.0
+    assert r.m.multiband_lane_level(0) > -12.0
+    assert r.m.multiband_lane_level(1) <= SILENT && r.m.multiband_lane_level(2) <= SILENT
+    assert r.controls("Lows of the multiband compressor").len() == 1
+    assert r.controls("Mids of the multiband compressor").len() == 1
+    assert r.controls("Highs of the multiband compressor").len() == 1
+}
+
+test "dragging a border is one undo step" {
+    let r = effects_rig()
+    add_named(mut r, "Multiband compressor")
+    let id = edited(r)
+    let .Some(old) = r.m.song.device(id) else { assert false; return }
+    let was = old.params[1]
+    r.redraw()
+    let .Some(d) = r.m.song.device(id) else { assert false; return }
+    let .Some(c) = r.m.picture_plot(d.to_owned()) else { assert false; return }
+    let x = c.x + c.w / 2.0
+    let y = c.y + multiband_border_y(was, c.h)
+    assert r.m.grab_handle(x, y) == .PictureHandle { id, index: 1 }
+    r.drag(0, (x, y), (x, y - 40.0))
+    let .Some(now) = r.m.song.device(id) else { assert false; return }
+    assert now.params[1] != was
+    r.key(CTRL, 122.0)
+    let .Some(back) = r.m.song.device(id) else { assert false; return }
+    assert back.params[1] == was
+}

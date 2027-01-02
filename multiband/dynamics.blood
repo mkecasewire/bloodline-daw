@@ -17,6 +17,8 @@ priv struct Band {
     gain: f64 = 1.0
     from: f64 = 1.0
     left: u64 = 0
+    /// Peak of this band in the last block, for the picture of the open effect.
+    shown: f64 = 0.0
 }
 
 priv fn configure(mut b: Band, v: [f64], rate: f64, mix: f64, solo: bool, frames: u64) {
@@ -68,9 +70,10 @@ priv fn peak_db(x: f64) -> f64 {
 @inline(always)
 priv fn apply(mut b: Band, x: simd<f64, 2>, fade: f64) -> simd<f64, 2> {
     let gain = b.dry + b.wet
+    let channels = std.simd.f64x2.to_array(x)
+    let peak = std.num.max(channels[0].abs(), channels[1].abs())
+    b.shown = std.num.max(b.shown, peak)
     if b.slope != 0.0 || b.held != 0.0 || b.now != 0.0 {
-        let channels = std.simd.f64x2.to_array(x)
-        let peak = std.num.max(channels[0].abs(), channels[1].abs())
         // Upwards compression must not mistake each zero crossing for a quiet passage.
         if b.up {
             b.peak = std.num.max(peak, b.peak * b.release)
