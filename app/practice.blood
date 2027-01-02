@@ -323,12 +323,11 @@ pub fn on_practice(mut m: Model, action: PracticeAction) {
         }
         .Slower => {
             let rps = std.num.max(m.practice.rounds_per_step, 1)
-            if m.practice.ramp && m.practice.completed_rounds >= rps {
-                let step_ix = m.practice.completed_rounds / rps
-                m.practice.completed_rounds = (step_ix - 1) * rps
-            } else {
-                m.practice.completed_rounds = 0
-            }
+            // Rounds at the last speed are no further steps, or the first presses after them would change nothing.
+            let step = std.num.max(m.practice.step_pct, 1)
+            let most = (std.u32.saturating_sub(m.practice.to_speed, m.practice.from_speed) + step - 1) / step
+            let at = std.num.min(m.practice.completed_rounds / rps, most)
+            m.practice.completed_rounds = if m.practice.ramp && at > 0 { (at - 1) * rps } else { 0 }
             m.practice.current_speed = next_practice_speed(
                 m.practice.from_speed, m.practice.to_speed, m.practice.step_pct,
                 m.practice.rounds_per_step, m.practice.completed_rounds, m.practice.ramp

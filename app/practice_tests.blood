@@ -483,3 +483,20 @@ test "Slower goes one step back without leaving the loop" {
     let beat = r.m.playhead()
     assert beat >= r.m.song.project().loop_start && beat < r.m.song.project().loop_end
 }
+
+test "Slower goes one step back at once, however many rounds were played at the last speed" {
+    let r = Rig.new()
+    assert r.m.song.set_bpm(120.0) && r.m.song.set_loop(0.0, 8.0) && r.m.song.set_loop_on(true)
+    r.m.practice.from_speed = 85
+    r.m.practice.to_speed = 100
+    r.m.practice.step_pct = 10
+    r.m.practice.rounds_per_step = 2
+    r.m.practice.ramp = true
+    open_practice(mut r.m)
+    r.m.clock.playing = true
+    for _ in 0..11u32 { r.m.end_round() }
+    assert r.m.practice.current_speed == 100
+    let heard: Vec<u32> = []
+    for _ in 0..3u32 { on_practice(mut r.m, .Slower); heard.push(r.m.practice.current_speed) }
+    assert heard == [95, 85, 85]
+}
