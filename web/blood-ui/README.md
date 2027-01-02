@@ -1,6 +1,6 @@
 # Blood UI browser host
 
-`abi.js`, `editor.js`, `host.js`, `render.js`, `trap.js` and `window.js` are copies of `pkg/ui/web/js` from Blood 0.0.28,
+`abi.js`, `editor.js`, `host.js`, `render.js`, `trap.js` and `window.js` are copies of `pkg/ui/web/js` from Blood 0.0.30,
 and `ui.wgsl` is its `pkg/ui/linux/shaders.wgsl.inc`. They are under Blood's MIT license, in `LICENSE`.
 
 `changes.js`, `from-here.js`, `icons.js`, `pictures.js` and `settle.js` are Bloodline's own. `tools/icons.mjs` makes `icon-shapes.js`.

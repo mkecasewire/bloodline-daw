@@ -122,7 +122,7 @@ test "the snare answers a tom, and harder hits are brighter" {
 }
 
 priv fn high_power(xs: [f32]) -> f64 {
-    let filter = audio.CytomicSvf.new_at_sr(2500.0, 0.7, 48_000.0)
+    let filter = audio.CytomicSvf.new(2500.0, 0.7, 48_000.0)
     power([filter.step(.HighPass, x) for x in xs])
 }
 

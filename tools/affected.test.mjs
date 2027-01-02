@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { toCompare, toTest } from './affected.mjs'
 
-const workspace = (members, toolchain = '0.0.28') =>
+const workspace = (members, toolchain = '0.0.30') =>
   `Workspace { members: [${members.map((name) => `"${name}"`).join(', ')}], toolchain: "${toolchain}" }\n`
 const pkg = (name, deps = '') => `/// About it.\nPackage {\n    name: "${name}"\n    caps: []\n${deps}}\n`
 const dep = (name) => `Dep { name: "${name}", caps: [.Fs] }`

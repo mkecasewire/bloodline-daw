@@ -341,7 +341,7 @@ priv fn kit_start(mut a: AcousticKit, slot: u64, n: Note, v: Values) {
     }
     if !metal { h.centre_end = h.centre }
     h.turn = kit_pitch(n, h, v)
-    h.filter.set_params_at_sr(std.f64.min(h.centre, 0.42 * a.rate).to_f32(), if h.band { 0.55 } else { 0.7 }, a.rate.to_f32())
+    h.filter.set_params(std.f64.min(h.centre, 0.42 * a.rate).to_f32(), if h.band { 0.55 } else { 0.7 }, a.rate.to_f32())
     h.set_modes(m, frames, a.rate)
     // A modest change of level, on top of what the velocity does.
     h.gain = s.gain * (1.0 + 0.1 * chance[5])
@@ -420,7 +420,7 @@ priv fn KitHit.aim(mut h: KitHit, rate: f64, turned: bool) {
     if h.centre != h.centre_end {
         h.centre += (h.centre_end - h.centre) * (1.0 - std.f64.exp(-KIT_STEP.to_f64() / (0.35 * rate)))
         if h.centre - h.centre_end < 1.0 { h.centre = h.centre_end }
-        h.filter.set_params_at_sr(std.f64.min(h.centre, 0.42 * rate).to_f32(), if h.band { 0.55 } else { 0.7 }, rate.to_f32())
+        h.filter.set_params(std.f64.min(h.centre, 0.42 * rate).to_f32(), if h.band { 0.55 } else { 0.7 }, rate.to_f32())
     }
     if h.wash <= KIT_FLOOR { h.wash = 0.0 }
 }

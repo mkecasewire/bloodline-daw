@@ -400,7 +400,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     if (rooms) opt.push('--symbols')
     const args = ['build', name, '--cdylib', '--target', 'wasm32-unknown-unknown', ...opt, '-o', out]
     const { error, status } = spawnSync('blood', args, { cwd: root, env, stdio: 'inherit' })
-    if (error?.code === 'ENOENT') stop('blood was not found on PATH. Install Blood 0.0.28.')
+    if (error?.code === 'ENOENT') stop('blood was not found on PATH. Install Blood 0.0.30.')
     if (error) stop(`blood could not be started: ${error.message}`)
     if (status !== 0) stop(`Building ${name} failed.`)
     if (rooms) writeFileSync(join(root, out), linkRooms(readFileSync(join(root, out)), { keepNames: name === 'engine' }))

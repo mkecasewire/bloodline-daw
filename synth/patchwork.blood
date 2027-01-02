@@ -344,7 +344,7 @@ priv fn patch_box(mut s: PatchState, x: PatchBox, ins: [[f32; 8]; 3], n: Note, v
             let lift = std.f64.clamp(x.knob[1] + patch_mean(ins[2]), 0.0, 1.0)
             let q = (0.707 * std.f64.pow(60.0, lift)).to_f32()
             if hz != s.hz || q != s.q {
-                if x.picks[2] == 0 { s.low = tune_low(mut s.filter, hz, q, rate.to_f32()) } else { s.filter.set_params_at_sr(hz, q, rate.to_f32()) }
+                if x.picks[2] == 0 { s.low = tune_low(mut s.filter, hz, q, rate.to_f32()) } else { s.filter.set_params(hz, q, rate.to_f32()) }
                 s.hz = hz
                 s.q = q
             }

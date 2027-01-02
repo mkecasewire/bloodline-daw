@@ -224,9 +224,9 @@ priv fn new_space(rate: f64) -> Space {
     }
     let air = std.num.min(6500.0, 0.2 * rate).to_f32()
     for side in 0..2u64 {
-        s.grain_filters[3 * side].set_params_at_sr(air, 0.5412, rate.to_f32())
-        s.grain_filters[3 * side + 1].set_params_at_sr(air, 1.3066, rate.to_f32())
-        s.grain_filters[3 * side + 2].set_params_at_sr(120.0, FLAT_Q, rate.to_f32())
+        s.grain_filters[3 * side].set_params(air, 0.5412, rate.to_f32())
+        s.grain_filters[3 * side + 1].set_params(air, 1.3066, rate.to_f32())
+        s.grain_filters[3 * side + 2].set_params(120.0, FLAT_Q, rate.to_f32())
     }
     s
 }
@@ -358,8 +358,8 @@ priv fn Space.finish_taps(mut s: Space) {
 
 priv fn Space.tune(mut s: Space) {
     let hz = s.low_cut.now.to_f32()
-    s.cut_l.set_params_at_sr(hz, FLAT_Q, s.rate.to_f32())
-    s.cut_r.set_params_at_sr(hz, FLAT_Q, s.rate.to_f32())
+    s.cut_l.set_params(hz, FLAT_Q, s.rate.to_f32())
+    s.cut_r.set_params(hz, FLAT_Q, s.rate.to_f32())
 }
 
 @budget(max_heap_allocs: 0)

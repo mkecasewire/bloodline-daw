@@ -8,7 +8,7 @@ The scenes are ours, so the pictures are too. Do not model a product that exists
 
 ## Set up, on Ubuntu 24.04 (about five minutes)
 
-Bloodshot brings its own Blood (0.0.23) in its folder `.toolchain`. It does not touch the 0.0.28 that Bloodline needs.
+Bloodshot brings its own Blood (0.0.23) in its folder `.toolchain`. It does not touch the 0.0.30 that Bloodline needs.
 
 ```sh
 sudo apt-get update && sudo apt-get install -y clang-19 lld-19 glslc ffmpeg unzip pkg-config mesa-vulkan-drivers libvulkan-dev \
