@@ -112,6 +112,8 @@ priv fn strength_spot(kind: u32, v: [f64]) -> (f64, f64) {
 pub fn Model.grab_handle(m: Model, x: f64, y: f64) -> Grab {
     let .Some(d) = m.dock else { return .None }
     let .Some(found) = m.song.device(d.device) else { return .None }
+    // Only the bar below the half circle takes the pointer there.
+    if !d.instrument && found.kind == catalog.STEREO_TOOL { return .PictureHandle { id: found.id, index: catalog.ST_MONO_BELOW.to_u32() } }
     if d.instrument || !has_levels(found.kind) { return .None }
     let device = m.heard(found.to_owned())
     let .Some(c) = m.picture_plot(device) else { return .None }
@@ -130,6 +132,7 @@ pub fn Model.grab_handle(m: Model, x: f64, y: f64) -> Grab {
 pub fn Model.drag_picture(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) {
     let .Some(found) = m.song.device(id) else { return }
     let x = found.to_owned()
+    if x.kind == catalog.STEREO_TOOL { m.drag_mono_below(id, d, t); return }
     let .Some(c) = m.picture_plot(x) else { return }
     let .Some((p, stored)) = m.setting(id, index) else { return }
     let old = m.held_from(m.setting_control(id, index)) ?? stored
@@ -170,7 +173,7 @@ pub fn Model.drag_picture(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) 
 pub fn Model.picture_hint(m: Model, index: u32) -> str {
     let kind = if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) { x.kind } else { 0 }
     let name = if catalog.param(kind, index) is .Some(p) { std.text.lower(p.name) } else { "" }
-    "Drag ${if index == threshold_of(kind) || kind == catalog.GATE { "sideways" } else { "up or down" }} for the $name. Hold Shift first for fine changes."
+    "Drag ${if index == threshold_of(kind) || kind == catalog.GATE || kind == catalog.STEREO_TOOL { "sideways" } else { "up or down" }} for the $name. Hold Shift first for fine changes."
 }
 
 // Drawing
@@ -197,6 +200,7 @@ priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Devic
     let x = m.moved(stored)
     let g = Plot { w: c.w + PLOT_X + 8.0, h: c.h + PLOT_Y + 20.0, x: PLOT_X, y: PLOT_Y, wide: c.w, high: c.h, on: x.on }
     v.col("picture", ui.Box { w: px(g.w + 12.0), h: .Fill }) { mut v =>
+        if x.kind == catalog.STEREO_TOOL { draw_stereo_field(mut v, m, x, g.w, g.h); return }
         let bg = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(RULE)), corners: .Sharp, clip_children: true })
         v.stack("box", ui.Box { w: px(g.w), h: px(g.h), style: bg }) { mut v =>
             v.decorative()
@@ -205,7 +209,6 @@ priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Devic
             else if x.kind == catalog.REVERB { draw_tail(mut v, m, g, x.params) }
             else if x.kind == catalog.SATURATOR || x.kind == catalog.BITCRUSHER { draw_wave(mut v, m, g, x) }
             else if x.kind == catalog.TRANSIENT_SHAPER { draw_hit(mut v, g, x.params) }
-            else if x.kind == catalog.STEREO_TOOL { draw_width(mut v, g, x.params) }
             else { draw_rounds(mut v, m, g, x) }
         }
         if has_levels(x.kind) { v.on_input(|move e| { pointer(m, e, .Curve) }) }
@@ -425,29 +428,6 @@ priv fn draw_hit(mut v: ui.View<Msg>, g: Plot, p: [f64]) {
     effect_line(mut v, "before", g, [(g.across(i.to_f64() / frames.to_f64()), g.down(hit_part(fx.picture_hit(i.to_f64() / fx.HIT_RATE - HIT_BEFORE)))) for i in at], FILL, 1.5)
     effect_line(mut v, "after", g, [(g.across(i.to_f64() / frames.to_f64()), g.down(hit_part(after[i]))) for i in at], g.ink(LINK), 2.0)
     legend(mut v, g, "Before", "After")
-}
-
-// Left and right as a place around the middle: what both share goes up, what differs goes to its side.
-priv fn side_spot(x: f64, y: f64, radius: f64, l: f64, r: f64) -> (f64, f64) { (x + (r - l) * radius * 0.3536, y - (l + r) * radius * 0.3536) }
-
-/// What becomes of sound that comes evenly from everywhere: a circle before the stereo tool, and its shape after it.
-priv fn draw_width(mut v: ui.View<Msg>, g: Plot, p: [f64]) {
-    let (x, y) = (g.x + g.wide / 2.0, g.y + g.high / 2.0)
-    // Twice the width of the circle fits, which is the widest it gets.
-    let radius = std.f64.min(g.wide, g.high) / 2.0 - 2.0
-    block(mut v, std.f64.round(x), g.y, 1.0, g.high, rgb(MAP_VIEW))
-    block(mut v, g.x, std.f64.round(y), g.wide, 1.0, rgb(MAP_VIEW))
-    let small = ui.Font.sized(10.0, 0)
-    write(mut v, "Middle", x + 4.0, g.y, 50.0, 13.0, DIM_TEXT, small)
-    write(mut v, "Left", 6.0, y - 14.0, 40.0, 13.0, DIM_TEXT, small)
-    write(mut v, "Right", g.w - 46.0, y - 14.0, 40.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
-    let hz = p[catalog.ST_MONO_BELOW]
-    write(mut v, if hz > 0.0 { "Only the middle below ${short_number(std.f64.max(10.0, hz), 0)} Hz" } else { "" }, 8.0, g.h - 17.0, g.w - 16.0, 13.0, DIM_TEXT, small)
-    let turned = [std.f64.TAU * i.to_f64() / 72.0 for i in 0..73u64]
-    let after = fx.picture_width(p, 72)
-    let around = [side_spot(x, y, radius, after[i % 72].0, after[i % 72].1) for i in 0..73u64]
-    effect_line(mut v, "before", g, [side_spot(x, y, radius, std.f64.cos(a), std.f64.sin(a)) for a in turned], FILL, 1.0)
-    effect_line(mut v, "after", g, around, g.ink(LINK), 2.0)
 }
 
 // Even steps from 0, or even octaves from anything else.

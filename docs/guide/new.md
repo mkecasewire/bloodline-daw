@@ -11,6 +11,9 @@ takes the marks away.
 
 ## January 2027
 
+- **See where the sound stands.** Open the **Stereo tool** and play. A half circle shows how loud each direction is, before the
+  effect as a thin line and after it as an area, and a word says whether both sides go together or cancel in mono. Turn a
+  side over there, and drag the border on the bar below to keep the lows in the middle. See [stereo](words.md#stereo).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
