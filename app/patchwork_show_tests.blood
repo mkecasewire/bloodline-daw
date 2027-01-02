@@ -30,6 +30,7 @@ test "a slow wave draws its curve from the last three seconds" {
     let .Some(dev) = r.m.song.device(id) else { assert false; return }
     assert patch_show_reason(r.m, dev.to_owned(), 0).is_empty()
     r.redraw()
+    assert painted_text(r).contains("no cable")
     assert !r.controls("Box 1 last three seconds").is_empty()
 }
 
@@ -44,10 +45,12 @@ test "a box without a cable stays flat and names the reason" {
     let .Some(dev) = r.m.song.device(id) else { assert false; return }
     assert patch_show_reason(r.m, dev.to_owned(), 0) == "no cable"
     r.redraw()
+    assert !painted_text(r).contains("no cable")
     let (x, y, w, h) = r.control("Box 1 last three seconds, no cable")
     r.move_to(0, x + w / 2.0, y + h / 2.0)
     assert r.m.hover is .PatchShow { id: over, pad } && over == id && pad == 0
     r.redraw()
+    assert painted_text(r).contains("no cable")
     assert !r.controls("Box 1 last three seconds, no cable").is_empty()
 }
 

@@ -102,7 +102,6 @@ pub fn draw_patch_show(mut v: ui.View<Msg>, m: Model, x: session.Device, b: u32,
     let data = patch_show_data(row, b)
     let why = patch_show_reason(m, x, b)
     let over = m.hover is .PatchShow { id, pad } && id == x.id && pad == b
-    let chosen = m.dock is .Some(d) && patch_chosen(d) == b
     let label = if why.is_empty() { "Box ${b + 1} last three seconds" } else { "Box ${b + 1} last three seconds, $why" }
     let t = pora_theme(m)
     v.stack_at("show", b.to_u64(), ui.Box { w: .Fixed(w.to_f32()), h: .Fixed(h.to_f32()) }) { mut v =>
@@ -112,13 +111,16 @@ pub fn draw_patch_show(mut v: ui.View<Msg>, m: Model, x: session.Device, b: u32,
             animate: false, color: .Some(.Accent), ground: .Some(pora(0x10191d))
         })
     }
+    if over && !why.is_empty() {
+        v.stack("reason", ui.Box { w: px(w), h: px(h) }) { mut v =>
+            v.decorative()
+            write(mut v, why, 4.0, (h - 12.0) / 2.0, w - 8.0, 12.0, 0xf1f0e7, ui.Font.sized(10.0, 0))
+        }
+    }
     let clear = invisible(mut v)
     v.button_box("shown", label, px(w), px(h), clear, Msg.Instrument { msg: .Pad { pad: b } })
     let id = x.id
     v.on_input(|move e| { patch_show_hover(m, e, id, b) })
-    if (over || chosen) && !why.is_empty() {
-        write(mut v, why, 4.0, h + 1.0, w - 8.0, 12.0, 0xf1f0e7, ui.Font.sized(10.0, 0))
-    }
 }
 
 /// How brightly a cable should be drawn, from what ran through its source.
