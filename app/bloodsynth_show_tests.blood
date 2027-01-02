@@ -1,0 +1,73 @@
+namespace app;
+
+priv fn star_model() -> Model {
+    let m = Model.new(1280.0, 720.0)
+    let track = m.song.add_track("Keys") ?? 0
+    let id = m.song.set_instrument(track, catalog.BLOODSYNTH) ?? 0
+    m.dock = .Some(Dock { track, device: id, instrument: true })
+    m
+}
+
+priv fn star_param(m: Model, index: u32) -> f64 {
+    if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) { x.params[index.to_u64()] } else { -1.0 }
+}
+
+test "a corner of the Bloodsynth star equals its setting" {
+    let (x, y) = bloodsynth_star_at(1, 0.75)
+    assert std.f64.abs(bloodsynth_star_value(1, x, y) - 0.75) < 0.0001
+    let made = bloodsynth_star_made()
+    assert made[0] == catalog.BLOODSYNTH_PARAMS[catalog.BLOODSYNTH_TIGHT.to_u64()].default
+    assert made[1] == catalog.BLOODSYNTH_PARAMS[catalog.BLOODSYNTH_BRIGHT.to_u64()].default
+    let (cx, cy) = bloodsynth_star_at(0, made[0])
+    assert std.f64.abs(bloodsynth_star_value(0, cx, cy) - made[0]) < 0.0001
+}
+
+test "a drag of a Bloodsynth star corner is one undo step" {
+    let m = star_model()
+    let cmds = ui.Cmds.new()
+    let before = m.song.save()
+    let bright = star_param(m, catalog.BLOODSYNTH_BRIGHT)
+    let (x0, y0) = bloodsynth_star_at(1, bright)
+    let (x1, y1) = bloodsynth_star_at(1, 0.95)
+    m.on_bloodsynth(.StarDown { x: x0, y: y0 }, mut cmds)
+    m.on_bloodsynth(.StarMove { x: x1, y: y1 }, mut cmds)
+    m.on_bloodsynth(.StarUp, mut cmds)
+    let after = star_param(m, catalog.BLOODSYNTH_BRIGHT)
+    assert after > bright
+    let saved = m.song.save()
+    assert saved != before
+    assert m.song.undo() && m.song.save() == before
+    assert star_param(m, catalog.BLOODSYNTH_BRIGHT) == bright
+    assert m.song.redo() && m.song.save() == saved
+}
+
+test "automation moves the Bloodsynth star" {
+    let m = star_model()
+    let .Some(d) = m.dock else { assert false; return }
+    let .Some(x) = m.song.device(d.device) else { assert false; return }
+    let of = m.setting_control(d.device, catalog.BLOODSYNTH_BRIGHT)
+    assert m.song.set_device_param(d.device, catalog.BLOODSYNTH_BRIGHT, 0.2)
+    assert m.song.set_lane_points(of, [session.Point { beat: 0.0, value: 0.9 }])
+    let .Some(heard) = m.song.device(d.device) else { assert false; return }
+    let device = heard.to_owned()
+    let values = bloodsynth_star_values(m, device)
+    assert std.f64.abs(m.value_now(device, catalog.BLOODSYNTH_BRIGHT) - 0.9) < 0.0001
+    assert std.f64.abs(values[1] - 0.9) < 0.0001
+    let (ax, ay) = bloodsynth_star_at(1, values[1])
+    let (bx, by) = bloodsynth_star_at(1, 0.2)
+    assert std.f64.hypot(ax - bx, ay - by) > 10.0
+}
+
+test "As made puts the Bloodsynth star back in one undo step" {
+    let m = star_model()
+    let cmds = ui.Cmds.new()
+    let .Some(d) = m.dock else { assert false; return }
+    assert m.song.set_device_param(d.device, catalog.BLOODSYNTH_BRIGHT, 0.1)
+    assert m.song.set_device_param(d.device, catalog.BLOODSYNTH_GRIT, 0.8)
+    let before = m.song.save()
+    m.on_bloodsynth(.AsMade, mut cmds)
+    let made = bloodsynth_star_made()
+    assert star_param(m, catalog.BLOODSYNTH_BRIGHT) == made[1]
+    assert star_param(m, catalog.BLOODSYNTH_GRIT) == made[3]
+    assert m.song.undo() && m.song.save() == before
+}
