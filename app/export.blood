@@ -540,11 +540,10 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
                 return
             }
             m.open_export()
+            m.apply_export_purpose(2)
+            // Also before the page has looked at the video.
             m.export_ui.with_film = true
-            m.export_ui.stems = false
-            m.export_ui.purpose = .Video
             m.export_ui.more = true
-            try_finer(mut m)
         }
         .Details { on } => {
             m.menu = if !on && m.export_ui.for_finish { .Finish } else { .Export }

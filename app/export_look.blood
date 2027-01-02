@@ -62,8 +62,13 @@ pub fn draw_export_progress(mut v: ui.View<Msg>, m: Model) {
     v.col("progress", ui.Box { h: px(PROGRESS_H), gap: 4.0 }) { mut v =>
         let style = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) })
         let note = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(DIM_TEXT)) })
-        v.text("steps", export_steps_line(e), style)
-        poraui.progress_bar(mut v, "bar", stage, .Some(e.progress.to_f32()), t, poraui.Progress { width: 516.0, height: 8.0, show_value: true })
+        v.row("now", ui.Box { h: px(16.0), align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.text("steps", export_steps_line(e), style)
+            // A fixed width: the measured one cuts the sign off.
+            let right = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Right), color: .Some(rgb(TEXT)) })
+            v.text_box("percent", "${std.f64.round(e.progress * 100.0).to_u32()}%", px(48.0), px(16.0), right)
+        }
+        poraui.progress_bar(mut v, "bar", stage, .Some(e.progress.to_f32()), t, poraui.Progress { width: 516.0, height: 8.0, show_value: false })
         if !left.is_empty() { v.text("left", left, note) }
     }
 }

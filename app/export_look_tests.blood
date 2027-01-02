@@ -71,7 +71,7 @@ test "progress names the step, and Stop still ends the export" {
     r.m.set_export_state(1, 0.5, -200.0, -200.0, 0, "Exporting\u{2026}")
     r.redraw()
     assert r.m.export_ui.note.contains("Exporting")
-    assert !export_time_left(r.m).is_empty()
+    assert !export_time_left(r.m).is_empty() && painted_text(r).contains("50%")
     r.click_on(0, "Stop")
     assert r.m.effects.view_of().any({ e => e.0 == 16 })
 }
@@ -85,4 +85,18 @@ test "earlier loop, tail and location choices never masquerade as a release" {
     }
     assert r.m.load_export_prefs(std.bytes.of_str("{}"))
     assert r.m.export_ui.purpose is .Release && r.m.export_effective_range() is .Song
+}
+
+test "the video command takes the whole song, also the next time" {
+    let r = look_dialog()
+    assert r.m.song.set_loop(0.0, 4.0) && r.m.song.set_loop_on(true) && r.m.song.set_video("Film.mp4", 9.0e6, 0.0)
+    r.m.on_export(.Range { range: .Loop })
+    r.m.on_export(.Speech { goal: .Podcast })
+    r.m.on_export(.WithFilm)
+    r.m.set_export_film(12.0, "")
+    assert r.m.export_is_film() && r.m.export_ui.goal is .Off
+    let other = look_dialog()
+    assert other.m.song.set_loop(0.0, 4.0) && other.m.song.set_loop_on(true)
+    assert other.m.load_export_prefs(std.bytes.of_str(r.m.export_settings_json()))
+    assert other.m.export_ui.purpose is .Video && other.m.export_effective_range() is .Song
 }
