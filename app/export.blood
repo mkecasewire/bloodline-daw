@@ -417,7 +417,9 @@ pub fn Model.load_export_prefs(mut m: Model, json: [u8]) -> bool {
     m.export_ui.bitrate = bitrate
     m.export_ui.rate = rate
     // Choices saved before there was a purpose keep what they had, as an own choice.
-    if saved.purpose == "release" && !(format is .Wav && bits == 24 && rate == 0 && !saved.stems && !saved.normalize) {
+    if saved.purpose == "release" && !(saved.format == "wav" && bits == 24 && rate == 0 && !saved.stems && !saved.normalize
+        && saved.range == "song" && !saved.fold_tail && !saved.rings && saved.place && saved.also.is_empty()
+        && !saved.with_film && !saved.finer && !saved.groups && saved.effects && !saved.film_plain) {
         m.export_ui.purpose = .Own
     }
     m.export_ui.normalize = saved.normalize

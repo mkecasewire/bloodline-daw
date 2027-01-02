@@ -75,3 +75,14 @@ test "progress names the step, and Stop still ends the export" {
     r.click_on(0, "Stop")
     assert r.m.effects.view_of().any({ e => e.0 == 16 })
 }
+
+test "earlier loop, tail and location choices never masquerade as a release" {
+    let r = Rig.new()
+    assert r.m.load_export_prefs(std.bytes.of_str("{\"range\":\"loop\"}"))
+    assert r.m.export_ui.purpose is .Own && r.m.export_effective_range() is .Loop
+    for json in ["{\"range\":\"parts\"}", "{\"range\":\"selection\"}", "{\"fold_tail\":true}", "{\"rings\":true}", "{\"place\":false}", "{\"finer\":true}"] {
+        assert r.m.load_export_prefs(std.bytes.of_str(json)) && r.m.export_ui.purpose is .Own
+    }
+    assert r.m.load_export_prefs(std.bytes.of_str("{}"))
+    assert r.m.export_ui.purpose is .Release && r.m.export_effective_range() is .Song
+}

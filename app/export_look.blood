@@ -37,8 +37,19 @@ pub fn draw_export_purpose(mut v: ui.View<Msg>, m: Model, running: bool) {
 /// Opens or closes the rest of the choices.
 pub fn draw_export_more(mut v: ui.View<Msg>, m: Model, running: bool) {
     let t = pora_theme(m)
-    v.row("more", ui.Box { h: px(MORE_H), align: .Center }) { mut v =>
+    v.row("more", ui.Box { h: px(MORE_H), gap: 12.0, align: .Center }) { mut v =>
         poraui.switch(mut v, "toggle", "More", m.export_ui.more, t, poraui.Choice { disabled: running, size: .Sm, min_height: 24.0 }, Msg.ExportAct { act: .More { on: !m.export_ui.more } })
+        if m.export_ui.purpose is .Own && !m.export_ui.more {
+            let range = match m.export_effective_range() {
+                .Song => "whole song"
+                .Loop => "loop only"
+                .Selection => "selection only"
+                .Parts => "named parts"
+            }
+            let format = m.export_effective_format()
+            let detail = if format is .Wav | .Flac | .Aiff { ", ${m.export_ui.bits}-bit" } else { "" }
+            whole_line(mut v, "summary", "Own choice · ${format_label(format)}$detail · $range", 11.0, 0, DIM_TEXT)
+        }
     }
 }
 
