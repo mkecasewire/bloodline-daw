@@ -1,0 +1,12 @@
+namespace app;
+
+test "random dots stay at zero without chance and mark pitches outside the keyboard" {
+    let keys = [notes.Note { pitch, start: 0.0, length: 1.0 } for pitch in [60i32, 64, 127]]
+    let p = [0.0f64, 2.0, 5.0, 0.0, 1.0, 0.0]
+    let still = random_dice_moves(keys, p)
+    assert still.len() == 3 && still.view_of().all({ n => n == .Some(0) })
+    p[0] = 100.0
+    let moves = random_dice_moves(keys, p)
+    assert moves.len() == 3 && moves[0] == .Some(5) && moves[1] == .Some(10)
+    assert random_dice_text(moves[2]) == "Left out"
+}
