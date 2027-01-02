@@ -210,7 +210,7 @@ test "unknown kinds and rates are refused" {
 test "parameter lists keep their order and accept their own defaults" {
     assert params(SYNTH).len() == 47
     assert params(SAMPLER).len() == 32
-    assert params(DRUMS).len() == 208 && DRUMS == 103
+    assert params(DRUMS).len() == 240 && DRUMS == 103
     assert params(FM).len() == 60 && FM == 104
     // Saved projects will hold these numbers.
     for case in [

@@ -164,7 +164,7 @@ fn solo_button(mut v: ui.View<Msg>, m: Model, t: session.Track, w: f64, h: f64) 
     let id = t.id
     let how = if t.solo_safe { "Always heard with a solo unless muted. Ctrl+click to turn this off." } else { "Ctrl+click to keep this track with solos." }
     letter_button_with(mut v, "solo", "Solo ${t.name}", if t.solo_safe { "S+" } else { "S" }, if t.solo { .On } else { .Plain }, w, h, Msg.ToggleSolo { id }) { mut v =>
-        v.describe(if t.solo { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, m.taught(.Solo, how))
+        v.describe(if t.solo { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, m.taught(.Solo, m.with_own_keys(how)))
         v.on_key(.Enter, ui.Mods { cmd: true }, Msg.ToggleSoloSafe { id })
         v.on_input(|move e| {
             if e.kind is .Down { button: .Left, .. } && (e.mods.cmd || e.mods.ctrl) { .Send(.ToggleSoloSafe { id }) } else { heed(m, e, .Solo) }
