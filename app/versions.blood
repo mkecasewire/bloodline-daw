@@ -33,6 +33,8 @@ priv struct VersionBits {
     looking: Option<u64> = .None
     /// Track lines of the version Look is showing.
     look_tracks: Vec<str> = []
+    /// The first line of tracks that Look shows.
+    look_first: u64 = 0
     /// The newer of two songs, as the host gave it, while the one before it is still being read.
     pending_id: u64 = 0
     pending_json: Vec<u8> = []
@@ -58,13 +60,15 @@ pub enum VersionAction {
     Compare { id: u64 }
     /// Shows the tracks of a version beside those of now, before going back.
     Look { id: u64 }
+    /// Shows the next or the earlier tracks in Look.
+    LookTurn { down: bool }
     /// Opens or closes the day at this index of the accordion.
     ToggleDay { index: u64 }
     /// Leaves the Look of a version and returns to the list.
     Back
 }
 
-priv fn Versions.bits(v: Versions) -> view VersionBits from { v } { v.extra.view() }
+fn Versions.bits(v: Versions) -> view VersionBits from { v } { v.extra.view() }
 
 priv fn Versions.bits_mut(mut v: Versions) -> [VersionBits] from { v } { v.extra.view_of_mut() }
 
@@ -114,12 +118,20 @@ pub fn Model.version(mut m: Model, move action: VersionAction, mut cmds: ui.Cmds
             bits[0].pending_json = []
         }
         .ToggleDay { index } => m.versions.toggle_day(index)
+        .LookTurn { down } => {
+            let fit = m.look_fit()
+            let most = std.num.max(m.versions.shown_tracks().len(), track_lines(m.song).len())
+            let bits = m.versions.bits_mut()
+            let first = bits[0].look_first
+            if !down { bits[0].look_first = std.u64.saturating_sub(first, fit) } else if first + fit < most { bits[0].look_first = first + fit }
+        }
         .Look { id } => {
             m.versions.settle()
             m.versions.clear_pending()
             let bits = m.versions.bits_mut()
             bits[0].looking = .Some(id)
             bits[0].look_tracks = []
+            bits[0].look_first = 0
             if !m.versions.busy {
                 let again = m.versions.bits_mut()
                 again[0].waiting = .Some(.Look { id })
@@ -135,7 +147,7 @@ pub fn Model.version(mut m: Model, move action: VersionAction, mut cmds: ui.Cmds
             cmds.focus(box.child("versions").index(id).child("field"))
         }
         .SaveName => if writable && m.versions.naming is .Some(id) && m.versions.field.value.len() <= MOST_VERSION_NAME {
-            m.versions.busy = true
+            m.versions.hold()
             m.ask(NAME_VERSION, id.to_f64())
         }
         .Compare { id } => {
@@ -146,7 +158,7 @@ pub fn Model.version(mut m: Model, move action: VersionAction, mut cmds: ui.Cmds
             m.ask(COMPARE, id.to_f64())
         }
         .Keep => if writable && valid_name(m.versions.field.value) {
-            m.versions.busy = true
+            m.versions.hold()
             m.versions.first = 0
             m.ask(KEEP, 0.0)
         }
@@ -154,15 +166,23 @@ pub fn Model.version(mut m: Model, move action: VersionAction, mut cmds: ui.Cmds
             if m.taking() { m.notice = stop_first("open another project"); return }
             // Also from the panel that says what changed.
             m.menu = .Versions
-            m.versions.busy = true
+            m.versions.hold()
             m.ask(RESTORE, id.to_f64())
         }
         .Delete => if writable && m.versions.deleting is .Some(id) {
-            m.versions.busy = true
+            m.versions.hold()
             m.ask(DELETE_VERSION, id.to_f64())
         }
         .Open | .Variants => ()
     }
+}
+
+// Waits for a change in the storage. A song that was asked for before is not needed any more, and its reply must not end this wait.
+priv fn Versions.hold(mut v: Versions) {
+    v.busy = true
+    v.clear_pending()
+    let bits = v.bits_mut()
+    bits[0].waiting = .None
 }
 
 priv const MOST_VERSION_NAME: u64 = 256
@@ -301,7 +321,6 @@ pub fn Model.compare_version(mut m: Model, id: u64, json: [u8]) -> bool {
     let start = m.versions.bits_mut()
     start[0].waiting = .None
     if wait is .Some(.Words { id: wanted }) {
-        m.versions.busy = false
         let pending = m.versions.bits().pending_id
         if pending != 0 && wanted == Versions.older_id(history, pending) {
             let held = m.versions.bits_mut()

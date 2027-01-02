@@ -49,10 +49,10 @@ priv fn Model.offers(m: Model, p: Pick) -> bool {
     m.rec.channels == 0 || p.last() <= m.rec.channels
 }
 
-/// The R of a track, on its header and its strip. Ctrl+click arms it beside the others.
+/// The record mark of a track, on its header and its strip. Ctrl+click arms it beside the others.
 pub fn arm_button(mut v: ui.View<Msg>, m: Model, id: u32, name: str, w: f64, h: f64) {
     let armed = m.is_armed(id)
-    letter_button_with(mut v, "arm", "Arm $name for recording", "R", if armed { .Record } else { .Plain }, w, h, Msg.Arm { id }) { mut v =>
+    glyph_button_with(mut v, "arm", "Arm $name for recording", "record", if armed { .Record } else { .Plain }, w, h, Msg.Arm { id }) { mut v =>
         v.describe(if armed { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, m.about(.Some(.Arm)))
         v.on_key(.Enter, ui.Mods { cmd: true }, Msg.ArmMore { id })
         v.on_input(|move e| { arm_pointer(m, e, id) })

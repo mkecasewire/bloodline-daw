@@ -38,6 +38,23 @@ test "a song from before the sounds had one level keeps its settings and still n
     assert synth(r).params == written.values && r.m.sound_label(synth(r)) == now.name
 }
 
+test "a song with a real instrument from before they were equally loud keeps its level and its name" {
+    let saved: [(u32, u32, f64); 3] = [(catalog.BS_PIANOS, 0, 0.435), (catalog.BS_BOWED, 1, 0.298), (catalog.BS_MALLETS, 9, 0.112)]
+    for (kind, index, level) in saved {
+        let r = instrument_rig(kind)
+        let id = edited(r)
+        let .Some(now) = catalog.preset(kind, index) else { assert false; return }
+        for i in 0..now.values.len() { r.m.song.set_device_param(id, i.to_u32(), now.values[i]) }
+        // As the song saved it, and louder since.
+        r.m.song.set_device_param(id, catalog.BS_LEVEL, level)
+        assert now.values[catalog.BS_LEVEL.to_u64()] > level
+        let other = instrument_rig(catalog.SYNTH)
+        assert (try other.m.song.load(std.bytes.of_str(r.m.song.save()))).is_ok()
+        let .Some(x) = other.m.song.device(id) else { assert false; return }
+        assert x.kind == kind && x.params[catalog.BS_LEVEL.to_u64()] == level && other.m.sound_label(x) == now.name
+    }
+}
+
 test "a changed synth is saved and used in another song, as one undo step" {
     let r = synth_rig()
     let id = synth(r).id
@@ -376,4 +393,28 @@ test "an own Distortion from before its level counted stays as loud as it was" {
     assert r.m.own.book.plain_levels && kept.devices[0].params[10] == 0.0 && kept.devices[0].id == 0
     // Its macro stays and holds the level at 0 dB.
     assert kept.macros[0].moves[0].low == kept.macros[0].moves[0].high && kept.macros[0].moves[1] == sound.macros[0].moves[1]
+}
+
+test "own sounds and starting settings with a Bad line from before its output level are read" {
+    let r = synth_rig()
+    let all = [x.default for x in catalog.params(catalog.BADLINE)]
+    let sound = OwnSound { id: 1, name: "Taxi", chain: true, devices: [session.Device { id: 0, kind: catalog.BADLINE, on: true, params: all[..7].to_vec() }], macros: [] }
+    let old = std.json.encode(SoundBook { version: 1, plain_levels: true, sounds: [sound], samples: [] })
+    assert r.m.load_sounds(std.bytes.of_str(old)) && r.m.own.book.sounds[0].devices[0].params == all
+    let starts = read_starts([std.json.encode(DeviceStart { version: 1, kind: catalog.BADLINE, values: all[..7].to_vec() })])
+    assert starts.len() == 1 && starts[0].values == all
+}
+
+test "recalling a kit restores As recorded and older kits clear it" {
+    let r = Rig.empty()
+    let track = r.m.song.add_track("Drums") ?? 0
+    let id = r.m.song.set_instrument(track, catalog.DRUMS) ?? 0
+    let assert .Some(d) = r.m.song.device(id)
+    let old = d.to_owned()
+    let saved = old.clone()
+    saved.set_as_recorded(3, true)
+    assert fill_device(mut r.m, track, id, saved, [])
+    assert r.m.song.device(id) is .Some(a) && a.as_recorded(3) && !a.as_recorded(2)
+    assert fill_device(mut r.m, track, id, old, [])
+    assert r.m.song.device(id) is .Some(b) && !b.as_recorded(3)
 }

@@ -413,3 +413,15 @@ pub fn PianoBook.upright() -> PianoBook {
     pq_laws(mut out)
     out
 }
+
+priv fn upright_empty() -> PianoBook { pq_empty(26, 2934, [0.35, 0.60, 0.85]) }
+
+priv fn upright_step(mut out: PianoBook, mut chunk: u64, mut k: u64, mut at: u64) -> bool {
+    let more = match chunk {
+        0 => pq_append_step(mut out, PQ_UPRIGHT_LOW_KEYS, PQ_UPRIGHT_LOW_MODES, mut k, mut at, 2)
+        1 => pq_append_step(mut out, PQ_UPRIGHT_HIGH_KEYS, PQ_UPRIGHT_HIGH_MODES, mut k, mut at, 2)
+        _ => { pq_laws(mut out); return false }
+    }
+    if !more { chunk += 1; k = 0; at = 0 }
+    true
+}

@@ -2903,7 +2903,7 @@ test "playback or an input that ends by itself keeps the take, and disarming clo
     r.push("A is armed")
     assert asked(mut r) == "8:0" && !r.m.rec.open && r.m.rec.armed.is_empty()
     r.push("Record")
-    assert r.m.rec.open && !r.m.taking() && r.m.notice.contains("Press R")
+    assert r.m.rec.open && !r.m.taking() && r.m.notice.contains("Press ●")
     // The effects and the recording panel take each other's place, and the panel also shows under the mixer.
     r.push("Effects of A")
     assert !r.m.rec.open && r.m.dock.is_some()

@@ -122,3 +122,35 @@ test "an unreadable version lets the next row ask for words" {
     assert r.m.versions.change_words(40) == "Cannot read this change"
     assert r.m.effects.view_of().any({ e => e.0 == 54 && e.1 == 39.0 })
 }
+
+test "a late reply for words does not end the wait for a restore" {
+    let r = Rig.new()
+    r.versions(true)
+    r.m.tick_versions()
+    let saved = r.m.song.save()
+    on(mut r.m, .Version { action: .Restore { id: 38 } }, ui.Cmds.new())
+    r.m.effects.clear()
+    assert r.m.compare_version(40, std.bytes.of_str(saved))
+    assert r.m.versions.busy && r.m.effects.is_empty()
+}
+
+priv fn versions_seen(r: Rig) -> str {
+    let bytes = Vec.filled(65536, 0u8)
+    let n = r.s.copy_text(mut bytes).to_u64()
+    assert n <= bytes.len()
+    std.text.from_utf8_slice(bytes[..n]) ?? ""
+}
+
+test "Look shows all of forty tracks, a page at a time" {
+    let r = Rig.new()
+    r.versions(true)
+    while r.m.song.project().tracks.len() < 40 { let _ = r.m.song.add_track("Part ${r.m.song.project().tracks.len() + 1}") }
+    on(mut r.m, .Version { action: .Look { id: 38 } }, ui.Cmds.new())
+    assert r.m.compare_version(38, std.bytes.of_str(r.m.song.save()))
+    r.redraw()
+    assert !versions_seen(r).contains("Part 40    0 clips")
+    for _ in 0..40 / r.m.look_fit() { r.press_button("More tracks") }
+    assert versions_seen(r).contains("Part 40    0 clips") && !versions_seen(r).contains("Part 3    0 clips")
+    let (_, y, _, h) = r.control("Back to the list")
+    assert y + h < r.m.h
+}

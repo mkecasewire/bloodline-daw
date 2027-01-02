@@ -94,7 +94,7 @@ priv fn Model.ask_tidy(mut m: Model) {
 // Whether something is ticked at first. An empty track with an instrument or effects was perhaps made ready to play.
 priv fn Model.is_plain_mess(m: Model, x: session.Mess) -> bool {
     if x.kind != .Empty { return true }
-    m.song.track(x.track) is .Some(t) && t.instrument.is_none() && t.effects.is_empty() && !m.is_armed(t.id)
+    m.song.track(x.track) is .Some(t) && !m.song.plays_notes(t.id) && t.effects.is_empty() && !m.is_armed(t.id)
 }
 
 // Suggests names and colours for the tracks that stay.

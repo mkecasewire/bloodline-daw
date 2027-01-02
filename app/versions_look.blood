@@ -95,20 +95,29 @@ fn track_lines(s: session.Session) -> Vec<str> {
     lines
 }
 
+priv fn Model.versions_h(m: Model) -> f64 { std.f64.min(520.0, std.f64.max(280.0, m.h - 16.0)) }
+
+/// How many tracks Look has room for.
+fn Model.look_fit(m: Model) -> u64 { std.f64.floor((m.versions_h() - 130.0) / 18.0).to_u64() }
+
+priv fn look_side(mut v: ui.View<Msg>, key: str, name: str, lines: [str], from: u64, fit: u64) {
+    v.col(key, ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+        label(mut v, "name", name, true)
+        for i in from..std.num.min(lines.len(), from + fit) { v.col_ix(i, ui.Box { w: .Fill, h: px(16.0) }) { mut v => label(mut v, "track", lines[i], false) } }
+    }
+}
+
 priv fn draw_look(mut v: ui.View<Msg>, m: Model, id: u64) {
     v.col("look", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
         label(mut v, "look-title", "Look before going back", true)
         let then_tracks = m.versions.shown_tracks()
+        let now_tracks = track_lines(m.song)
+        let (from, fit) = (m.versions.bits().look_first, m.look_fit())
+        let most = std.num.max(then_tracks.len(), now_tracks.len())
         if !then_tracks.is_empty() {
             v.row("sides", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
-                v.col("then", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
-                    label(mut v, "then-h", "That version", true)
-                    for line in then_tracks { label(mut v, "then-t", line, false) }
-                }
-                v.col("now", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
-                    label(mut v, "now-h", "Now", true)
-                    for line in track_lines(m.song) { label(mut v, "now-t", line, false) }
-                }
+                look_side(mut v, "then", "That version", then_tracks, from, fit)
+                look_side(mut v, "now", "Now", now_tracks, from, fit)
             }
         } else {
             label(mut v, "look-wait", "Reading that version…", false)
@@ -118,6 +127,11 @@ priv fn draw_look(mut v: ui.View<Msg>, m: Model, id: u64) {
             if m.versions.writable() {
                 button(mut v, "restore", "Restore", .Plain, 68.0, 26.0, false, Msg.Version { action: .Restore { id } })
             }
+            if !then_tracks.is_empty() && most > fit {
+                v.space()
+                button(mut v, "earlier", "Earlier tracks", if from > 0 { .Plain } else { .Off }, 100.0, 26.0, false, Msg.Version { action: .LookTurn { down: false } })
+                button(mut v, "more", "More tracks", if from + fit < most { .Plain } else { .Off }, 92.0, 26.0, false, Msg.Version { action: .LookTurn { down: true } })
+            }
         }
     }
 }
@@ -126,7 +140,7 @@ priv fn draw_look(mut v: ui.View<Msg>, m: Model, id: u64) {
 pub fn draw_versions(mut v: ui.View<Msg>, m: Model) {
     let state = m.versions
     let w = std.f64.min(VERSIONS_W, std.f64.max(320.0, m.w - 16.0))
-    let h = std.f64.min(520.0, std.f64.max(280.0, m.h - 16.0))
+    let h = m.versions_h()
     let narrow = w < 640.0
     let theme = pora_theme(m)
     panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
