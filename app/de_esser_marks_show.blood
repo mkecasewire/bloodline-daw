@@ -115,7 +115,8 @@ pub fn draw_de_esser_marks(mut v: ui.View<Msg>, m: Model, x: session.Device, sto
     v.stack("drawn", ui.Box { w: px(w), h: px(h) }) { mut v =>
         v.decorative()
         draw_ear(mut v, m, x, stored, ear)
-        draw_caught(mut v, x, stored, passed, caught, level)
+        // What is painted behind a closed part needs one of its own.
+        v.stack("caught", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_caught(mut v, x, stored, passed, caught, level) }
     }
     v.stack("line", ui.Box { w: px(w), h: px(h), pad: ui.Insets { left: level.x.to_f32(), top: (level.y - CHART_TOP).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
         draw_level_line(mut v, m, x, stored, passed, level)
@@ -128,7 +129,7 @@ pub fn draw_de_esser_marks(mut v: ui.View<Msg>, m: Model, x: session.Device, sto
     v.row("head", ui.Box { w: px(w), h: px(MARKS_HEAD_H), align: .Center, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
         let most: f64 = 0.0
         for c in caught { most = std.f64.max(most, c.most) }
-        let words = if listens && x.on { "Only what it takes away" } else if !x.on { "Switched off" } else if passed.is_empty() { "Play to see it" }
+        let words = if listens && x.on { "Only what it takes away" } else if !x.on { "Switched off" } else if !passed.view_of().any({ p => p.before > MARKS_LOW }) { "Play to see it" }
             else if caught.is_empty() { "No \u{201C}s\u{201D} caught" } else { "${caught.len()} caught, most ${short_number(most, 1)} dB" }
         line(mut v, "words", words, 11.0, if listens { ui.FACE_SEMIBOLD } else { 0 }, if listens && x.on { LINK } else { TEXT })
         v.space()
@@ -201,7 +202,7 @@ priv fn draw_caught(mut v: ui.View<Msg>, x: session.Device, stored: session.Devi
         }
         let from = std.f64.round(f.x + (first + c.from).to_f64() * each)
         let to = std.f64.round(f.x + (first + c.to).to_f64() * each)
-        block(mut v, from, std.f64.round(marks_y(f, MARKS_LOW + c.most)) - 1.0, std.f64.max(3.0, to - from), 2.0, rgb(ink))
+        block(mut v, from, std.f64.round(marks_y(f, MARKS_LOW + c.most)) - 1.0, std.f64.max(2.0, to - from - 2.0), 2.0, rgb(ink))
     }
     let y = marks_y(f, MARKS_LOW + stored.params[catalog.DE_ESS_RANGE])
     block(mut v, f.x + f.w - 40.0, std.f64.round(y), 36.0, 1.0, rgb(ink))
@@ -212,7 +213,7 @@ priv fn draw_caught(mut v: ui.View<Msg>, x: session.Device, stored: session.Devi
 priv fn draw_level_line(mut v: ui.View<Msg>, m: Model, x: session.Device, stored: session.Device, passed: [Passed], f: Frame) {
     let first = MARKED - passed.len()
     let levels = [if i < first { MARKS_LOW } else { std.f64.clamp(passed[i - first].before, MARKS_LOW, 0.0) } for i in 0..MARKED]
-    let data = poraui.ChartData.new(["" for _ in 0..MARKED], [poraui.ChartSeries { label: "Level", values: move levels, color: .Some(pora(if x.on { TEXT } else { BUTTON_EDGE })) }], .Fixed { places: 0 })
+    let data = poraui.ChartData.new(["" for _ in 0..MARKED], [poraui.ChartSeries { label: "Level", values: move levels, color: .Some(pora(if x.on { RULE } else { BUTTON_EDGE })) }], .Fixed { places: 0 })
         .with_unit("", " dB").with_range(.Some(MARKS_LOW), .Some(0.0))
         .with_targets([poraui.ChartTarget { value: stored.params[catalog.DE_ESS_THRESHOLD], label: "Threshold", color: .Some(pora(SIGNAL)) }])
     let theme = poraui.theme.Theme { disabled_opacity: 1.0, ..pora_theme(m) }
