@@ -248,6 +248,21 @@ pub fn Model.track_glyph(m: Model, t: session.Track) -> str {
     if t.kind == session.RETURN { return "arrow-u-turn" }
     let .Some(x) = t.instrument else { return "waveform" }
     if x.kind == catalog.HARDWARE { return "plug" }
+    // Colour can follow the name of a track. Its icon describes the player.
+    if hue_of_instrument(x.kind) is .Some(family) { return hue_glyph(family) }
+    match x.kind {
+        catalog.EKEYS | catalog.PIPES | catalog.BS_PIANOS | catalog.BS_ORGANS => return hue_glyph(.Keys)
+        catalog.STRUMMED | catalog.BS_PLUCKED => return hue_glyph(.Guitar)
+        catalog.BASSGUITAR => return hue_glyph(.Bass)
+        catalog.STRINGS_SECTION | catalog.BS_BOWED => return hue_glyph(.Strings)
+        catalog.BS_HORNS | catalog.BS_WOODWINDS => return hue_glyph(.Wind)
+        catalog.BS_DRUMS => return hue_glyph(.Drums)
+        catalog.BS_MALLETS => return hue_glyph(.Percussion)
+        catalog.SYNTH | catalog.FM | catalog.WAVETABLE | catalog.ADDITIVE | catalog.CHIP | catalog.DRONE
+        | catalog.PHASEBEND | catalog.DRIP | catalog.SIX | catalog.VECTOR | catalog.PATCHWORK | catalog.JUNEBUG
+        | catalog.SYNTH80 | catalog.JUNIPER | catalog.MINNOW | catalog.SIBYL => return hue_glyph(.Synth)
+        _ => ()
+    }
     if m.hues.kinds.view_of().find_index({ k => k.0 == t.id }) is .Some(i) { hue_glyph(m.hues.kinds[i].1) } else { "piano" }
 }
 
