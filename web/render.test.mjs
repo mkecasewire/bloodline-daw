@@ -450,3 +450,24 @@ test('a triangle of a canvas is filled on Canvas 2D', async (t) => {
   }, 500, 500, 1, { baseInk, overlayInk })
   assert.equal([back, baseInk].some((ink) => ink.calls.some(([name]) => name === 'fill')), true, 'the triangle is painted')
 })
+
+test('a triangle of a canvas is filled on Canvas 2D', async (t) => {
+  set(t, 'location', { search: '' })
+  const [back, over, baseInk, overlayInk] = [ink(), ink(), ink(), ink()]
+  const canvas = (context) => ({ getContext: () => context, cloneNode: () => canvas(context), replaceWith() {} })
+  const [, draw] = await renderer(canvas(back), () => {}, canvas(over))
+  const data = new DataView(new ArrayBuffer(STRIDE.tri))
+  ;[10, 10, 30, 10, 20, 28].forEach((v, k) => data.setFloat32(TRI.a + 4 * k, v, true))
+  for (const off of [TRI.inkA, TRI.inkB, TRI.inkC]) {
+    data.setUint16(off, 0x3c00, true)
+    data.setUint16(off + 2, 0x3c00, true)
+    data.setUint16(off + 4, 0x3c00, true)
+    data.setUint16(off + 6, 0x3c00, true)
+  }
+  data.setUint32(TRI.meta, NO_CLIP, true)
+  draw({
+    quads: new Uint8Array(0), count: 0, clips: new Uint8Array(0), clipCount: 0,
+    strokes: new Uint8Array(0), strokeCount: 0, tris: new Uint8Array(data.buffer), triCount: 1, runs: [],
+  }, 500, 500, 1, { baseInk, overlayInk })
+  assert.equal([back, baseInk].some((ink) => ink.calls.some(([name]) => name === 'fill')), true, 'the triangle is painted')
+})

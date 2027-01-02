@@ -843,7 +843,7 @@ const spectrum = clipSpectrum(surface, store, show)
 const hearNotes = tool(show, async () => (await import('./hear-notes.js')).createHearNotes({ ui: () => ui, store, report: show }), 'stop')
 const findPitch = tool(show, async () => (await import('./clip-pitch.js')).createClipPitch({ ui: () => ui, store }))
 const findLoop = tool(show, async () => (await import('./find-loop.js')).createFindLoop({ ui: () => ui, store }))
-const takeApart = tool(show, async () => (await import('./note-tones.js')).createNoteTones({ ui: () => ui, store }))
+const takeApart = tool(show, async () => (await import('./note-tones.js')).createNoteTones({ ui: () => ui, store, context: () => audio.context() }))
 const lendSound = tool(show, async () => (await import('./sample-lend.js')).createSampleLend({ ui: () => ui, store }))
 const slicing = tool(show, async () => (await import('./slice-worker.js')).createSlicing({ ui: () => ui, store, report: show }), 'stop')
 // Not loaded late: what is dropped on the panel is gone after the event.

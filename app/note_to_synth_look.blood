@@ -1,0 +1,65 @@
+/// Compare the measured harmonics and the part that goes into the instrument.
+namespace app;
+
+fn kept_tones(t: resynth.Tones, count: u64) -> resynth.Tones {
+    let n = std.num.clamp(count, 1, t.count)
+    let levels: Vec<f32> = []
+    for row in 0..t.steps() {
+        for i in 0..n { levels.push(t.levels[row * t.count + i]) }
+    }
+    resynth.Tones { hz: t.hz, seconds: t.seconds, attack: t.attack, release: t.release, held: t.held,
+        noise: t.noise, stray: t.stray, wobble: t.wobble, count: n, levels: move levels }
+}
+
+fn tone_rows(t: resynth.Tones, keep: u64) -> Vec<u64> {
+    let mean = t.mean(0.0, 1.0)
+    let most = 1.0e-9f64
+    for a in mean { most = std.f64.max(most, a) }
+    [i for i in 0..std.num.min(keep, t.count) if tone_height(mean[i] / most) > 0.0]
+}
+
+fn tones_history(mut v: ui.View<Msg>, m: Model, t: resynth.Tones, w: f64, h: f64) {
+    let theme = pora_theme(m)
+    let keep = m.tones.keep
+    let rows = tone_rows(t, keep)
+    let most = 1.0e-9f64
+    for a in t.levels { most = std.f64.max(most, a.to_f64()) }
+    let lost = std.f64.clamp(t.noise + t.stray, 0.0, 1.0)
+    let envelope = [{
+        let sum = 0.0f64
+        for i in 0..t.count { let a = t.levels[k * t.count + i].to_f64(); sum += a * a }
+        std.f64.min(1.0, std.f64.sqrt(sum) * lost / most)
+    } for k in 0..t.steps()]
+    let data = poraui.ChartData.new(["" for _ in envelope], [poraui.ChartSeries {
+        label: "Estimated noise", values: move envelope, color: .Some(pora(BUTTON_EDGE))
+    }], .Decimal).with_range(.Some(0.0), .Some(1.0))
+    v.stack("picture", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        v.decorative()
+        paper(mut v, w, h)
+        poraui.area_chart(mut v, "noise", "Estimated noise", data, poraui.ChartState.new(), theme, poraui.Chart {
+            width: w.to_f32(), height: h.to_f32(), legend: false, axes: false, animate: false, tooltip: false, disabled: true
+        }) { _ => .Hover { grab: .None } }
+        v.stack("lines", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            let step = (w - 8.0) / t.steps().to_f64()
+            let last = if rows.is_empty() { 1u64 } else { rows[rows.len() - 1] + 1 }
+            let dy = (h - 8.0) / last.to_f64()
+            for i in rows {
+                for k in 0..t.steps() {
+                    let level = tone_height(t.levels[k * t.count + i].to_f64() / most)
+                    if level > 0.0 {
+                        let thick = std.f64.min(5.0, dy * 0.8) * (0.4 + 0.6 * level)
+                        block(mut v, 4.0 + step * k.to_f64(), h - 4.0 - (i.to_f64() + 0.5) * dy - thick / 2.0, step, thick, rgb(LINK).with_alpha(level.to_f32()))
+                    }
+                }
+            }
+        }
+    }
+    whole_line(mut v, "key", "Low tones below, strong ones darker. Grey estimates the noise left out.", 10.0, 0, DIM_TEXT)
+    poraui.progress_bar(mut v, "retained", "", .Some(keep.to_f32() / t.count.to_f32()), theme, poraui.Progress { width: w.to_f32(), height: 4.0 })
+    v.row("listen", ui.Box { w: .Fill, h: px(52.0), gap: 10.0, align: .Center }) { mut v =>
+        poraui.slider(mut v, "count", "Tones to keep", keep.to_f32(), theme, poraui.Slider {
+            min: 1.0, max: std.f32.max(2.0, t.count.to_f32()), step: 1.0, width: 286.0, disabled: t.count == 1
+        }) { value => Msg.NoteTones { msg: .Keep { count: value.to_u64() } } }
+        button(mut v, "compare", if m.tones.original { "Hear recording" } else { "Hear tones" }, .Plain, 136.0, 26.0, false, Msg.NoteTones { msg: .Compare })
+    }
+}

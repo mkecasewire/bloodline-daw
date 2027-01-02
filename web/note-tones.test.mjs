@@ -62,3 +62,15 @@ test('noise gives one number, and a missing recording none', async () => {
     assert.deepEqual(answers, [want])
   }
 })
+
+test('the tone limit removes the upper partial and the comparison matches loudness', async () => {
+  const { tonePreview } = await import('./note-tones.js')
+  const { measureAudio } = await import('./wav.js')
+  const original = signal(1, t => 0.04 * Math.sin(440 * Math.PI * t))
+  const rows = [220, 1, 0, 0, 1, 0, 0, 0, 2, 1, 0.5, 1, 0.5]
+  const [one, both, source] = [1, 2, 129].map(n => tonePreview(rows, original, rate, n))
+  const loud = x => measureAudio({ blocks: [[x, x]] }, rate).lufs
+  const upper = x => x.reduce((sum, v, i) => sum + v * Math.sin(880 * Math.PI * i / rate), 0)
+  assert.ok(Math.abs(upper(one)) < Math.abs(upper(both)) / 100)
+  assert.ok(Math.abs(loud(both) - loud(source)) < 0.2)
+})
