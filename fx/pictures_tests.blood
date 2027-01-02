@@ -45,7 +45,7 @@ test "the picture of the saturator is the wave that comes out" {
 test "the picture of the bitcrusher is the wave that comes out" {
     for (bits, rate, mix) in [(3.0f64, 12_000.0f64, 100.0f64), (24.0, 4000.0, 100.0), (4.0, 192_000.0, 50.0)] {
         let (d, v) = effect_with(BITCRUSHER, 44100.0, [(CRUSH_BITS, bits), (CRUSH_RATE, rate), (CRUSH_MIX, mix)])
-        let shown = picture_crushed(v, 44100.0)
+        let shown = picture_crushed(v, 44100.0, PICTURE_PEAK)
         let (left, _) = ran(mut d, [picture_wave(i.to_f64() * PICTURE_HZ / 44100.0).to_f32() for i in 0..shown.len()])
         for i in 0..shown.len() { assert shown[i] == left[i].to_f64() }
     }

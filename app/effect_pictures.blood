@@ -178,10 +178,10 @@ pub fn Model.picture_hint(m: Model, index: u32) -> str {
 
 /// The box of a picture, with the place of its plot inside.
 @derive(Copy)
-priv struct Plot { w: f64, h: f64, x: f64, y: f64, wide: f64, high: f64, on: bool }
+struct Plot { w: f64, h: f64, x: f64, y: f64, wide: f64, high: f64, on: bool }
 
-priv fn Plot.across(g: Plot, part: f64) -> f64 { g.x + g.wide * std.f64.clamp(part, 0.0, 1.0) }
-priv fn Plot.down(g: Plot, part: f64) -> f64 { g.y + g.high * std.f64.clamp(part, 0.0, 1.0) }
+fn Plot.across(g: Plot, part: f64) -> f64 { g.x + g.wide * std.f64.clamp(part, 0.0, 1.0) }
+fn Plot.down(g: Plot, part: f64) -> f64 { g.y + g.high * std.f64.clamp(part, 0.0, 1.0) }
 
 // A place in the picture of a level in and out.
 priv fn Plot.level_at(g: Plot, kind: u32, before: f64, after: f64) -> (f64, f64) {
@@ -190,7 +190,7 @@ priv fn Plot.level_at(g: Plot, kind: u32, before: f64, after: f64) -> (f64, f64)
 }
 
 // A colour for the result, which is grey while the effect is off.
-priv fn Plot.ink(g: Plot, colour: u32) -> u32 { if g.on { colour } else { BUTTON_EDGE } }
+fn Plot.ink(g: Plot, colour: u32) -> u32 { if g.on { colour } else { BUTTON_EDGE } }
 
 /// Draws the picture of an effect, if it has one and there is room.
 priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Device) {
@@ -205,7 +205,8 @@ priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Devic
             if has_levels(x.kind) { draw_levels(mut v, m, g, x, stored) }
             else if x.kind == catalog.DELAY { draw_echoes(mut v, m, g, x.params) }
             else if x.kind == catalog.REVERB { draw_tail(mut v, m, g, x.params) }
-            else if x.kind == catalog.SATURATOR || x.kind == catalog.BITCRUSHER { draw_wave(mut v, m, g, x) }
+            else if x.kind == catalog.BITCRUSHER { draw_bitcrusher(mut v, m, x, g.w, g.h) }
+            else if x.kind == catalog.SATURATOR { draw_wave(mut v, g, x) }
             else if x.kind == catalog.TRANSIENT_SHAPER { draw_hit(mut v, g, x.params) }
             else if x.kind == catalog.STEREO_TOOL { draw_width(mut v, g, x.params) }
             else if x.kind == catalog.GRAINS { draw_grain_cloud(mut v, m, x, g.w, g.h) }
@@ -384,30 +385,14 @@ priv fn draw_tail(mut v: ui.View<Msg>, m: Model, g: Plot, p: [f64]) {
 // Full level is a little inside, because the output can go above it.
 priv fn wave_part(value: f64) -> f64 { 0.5 - value * 0.42 }
 
-/// Two periods of a wave before and after the saturator or the bitcrusher.
-priv fn draw_wave(mut v: ui.View<Msg>, m: Model, g: Plot, x: session.Device) {
-    let steps = x.kind == catalog.BITCRUSHER
-    let wave = if steps { fx.picture_crushed(x.params, m.rate()) } else { fx.picture_saturated(x.params, STROKES / 2) }
+/// Two periods of a wave before and after the saturator.
+priv fn draw_wave(mut v: ui.View<Msg>, g: Plot, x: session.Device) {
+    let wave = fx.picture_saturated(x.params, STROKES / 2)
     for (value, text) in [(1.0f64, "0 dB"), (0.0, ""), (-1.0, "0 dB")] { rung(mut v, g, wave_part(value), text) }
     let n = wave.len()
     let last = n - 1
     effect_line(mut v, "before", g, [(g.across(i.to_f64() / 200.0), g.down(wave_part(fx.picture_wave(2.0 * i.to_f64() / 200.0)))) for i in 0..201u64], FILL, 1.0)
-    if steps {
-        // Steps stay sharp as columns, and any number of them fits.
-        let columns = g.wide.to_u64()
-        v.stack("after", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            let was = std.f64.round(g.down(wave_part(wave[0])))
-            let from: u64 = 0
-            for c in 1..columns + 1 {
-                let now = std.f64.round(g.down(wave_part(wave[std.num.min(last, c * n / columns)])))
-                if now == was && c < columns { continue }
-                block(mut v, g.x + from.to_f64(), was - 1.0, (c - from).to_f64(), 2.0, rgb(g.ink(LINK)))
-                block(mut v, g.x + c.to_f64() - 1.0, std.f64.min(was, now) - 1.0, 2.0, std.f64.abs(was - now) + 2.0, rgb(g.ink(LINK)))
-                was = now
-                from = c
-            }
-        }
-    } else { effect_line(mut v, "after", g, [(g.across(i.to_f64() / last.to_f64()), g.down(wave_part(wave[i]))) for i in 0..n], g.ink(LINK), 2.0) }
+    effect_line(mut v, "after", g, [(g.across(i.to_f64() / last.to_f64()), g.down(wave_part(wave[i]))) for i in 0..n], g.ink(LINK), 2.0)
     legend(mut v, g, "Before", "After")
 }
 
