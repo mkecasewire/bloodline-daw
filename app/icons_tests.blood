@@ -1,0 +1,44 @@
+/// The icons in the bar: what they show, and when they move.
+namespace app;
+
+test "a button of the bar has its icon filled only while it is on" {
+    let r = Rig.new()
+    assert painted_text(r).contains("\u{4}repeat") && !painted_text(r).contains("\u{4}repeat on")
+    let _ = r.m.song.set_loop(0.0, 4.0)
+    let _ = r.m.song.set_loop_on(true)
+    r.redraw()
+    assert painted_text(r).contains("\u{4}repeat on")
+    assert painted_text(r).contains("\u{4}play") && !painted_text(r).contains("\u{4}pause")
+    r.m.place(0.0, true)
+    r.redraw()
+    assert painted_text(r).contains("\u{4}pause on")
+}
+
+priv fn glyph_at(mut m: Model, beat: f64) -> str {
+    m.place(session.beats_to_seconds(beat, m.bpm()), true)
+    m.metronome_glyph()
+}
+
+test "the metronome is at one side on a beat and at the other on the next, and only while it clicks" {
+    let r = Rig.new()
+    let _ = r.m.song.set_metronome(true)
+    assert [glyph_at(mut r.m, x) for x in [0.0f64, 0.5, 1.0, 1.5, 2.0]] == ["metronome-left", "metronome", "metronome-right", "metronome", "metronome-left"]
+    r.m.place(0.0, false)
+    assert r.m.metronome_glyph() == "metronome"
+    r.m.place(0.0, true)
+    r.m.prefs.calm = true
+    assert r.m.metronome_glyph() == "metronome"
+    r.m.prefs.calm = false
+    r.m.clicks.in_song = false
+    assert r.m.metronome_glyph() == "metronome"
+}
+
+test "the mark for recording grows on a beat, and holds still for less motion" {
+    let r = Rig.new()
+    r.m.place(0.0, true)
+    assert r.m.record_glyph(true) == "record-high" && r.m.record_glyph(false) == "record"
+    r.m.place(session.beats_to_seconds(0.75, r.m.bpm()), true)
+    assert r.m.record_glyph(true) == "record-low"
+    r.m.prefs.calm = true
+    assert r.m.record_glyph(true) == "record"
+}

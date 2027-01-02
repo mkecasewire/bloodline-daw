@@ -2504,6 +2504,18 @@ is made once when the search opens; Enter on one tries and keeps it as that pane
 - A new effect goes into `effect_group`. Without that it is under "More".
 - In tests, `click_on` opens the group by itself, and `listed` tells whether an entry can be used.
 
+### Icons
+
+`icon` in `app/icons.blood` paints an icon in a colour of the theme, `icon_within` in the middle of a box and `icon_on_button` on a
+button, filled while that is on. The page has the shapes in `web/blood-ui/icon-shapes.js` and paints them (`icons.js`). To add one:
+
+- Install [Hemoglyph](https://github.com/Abaans/hemoglyph/releases/tag/v0.7.2) 0.7.2. `hemoglyph list bundled metronome` searches its library.
+- Write the name into the list of your part of the app in `art/icons/`, such as `bar.txt`. The same name may be in several lists.
+- If the library has none, draw one with `hemoglyph apply art/icons/own.gly --strict`. Look at it with `hemoglyph sheet`.
+- Run `node tools/icons.mjs`, which writes the shapes sorted by name. After a conflict in that file, run it again.
+- Name the icon in a call, or in a function whose name ends in `_glyph`, and run `node --test tools/icons.test.mjs`: it fails for a name
+  without a shape. The button keeps its name for screen readers and its hint. Icons that move have a name for each picture.
+
 ## Keyboard and screen readers
 
 `app/access.blood` is what the arrangement offers to those who do not see it or do not use a pointer.
