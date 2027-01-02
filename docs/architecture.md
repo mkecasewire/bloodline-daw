@@ -1544,6 +1544,11 @@ Chrome offers two channels at most, and Firefox what the system gives it. When a
 take does not start and the app says so. Eight channels for ten minutes are 922 MB, held once by the recorder and once by
 the engine. The recorder lets go of its blocks channel by channel while it joins them, so there is never a second copy.
 
+Firefox on Linux keeps what came from an input while the computer was too busy, and from then on all of it arrives later: measured
+up to 180 ms, against which a measured delay does not help. So after a stall of more than 10 ms `freshen` in `web/recorder.js` closes the device and opens it again
+half a second later, which asks nobody. Opened at once it kept the lag. Opening can itself stall the sound,
+measured up to two seconds, so stalls count only after one second of sound. A recording under way is left alone, and what follows the stall in it is late.
+
 Request `271` opens the microphone check for the armed track named by its argument, or shows how to arm one for 0.
 It uses the same input and test sweeps as delay measurement. The ten seconds stay in memory for one playback and
 never go to recovery storage. The dialog uses `app_run` for changes to the recording setup and the track.
@@ -1643,7 +1648,9 @@ lead-in comes to the app as none. `end_takes` cuts it to the marks and blends it
 
 While it records, `web/recorder.js` hands over a copy of the sound every half second, and `rescue` in `web/store.js` keeps it
 among the samples, one entry for each channel, where the clean-up leaves it alone. It is deleted once the project is saved with the recording. If the
-page finds one when it starts, it imports it, reading one channel at a time, and calls `app_rescue`, which makes a track
+browser has no room for that, `rescue.hold(ids)` keeps the copy until a save has those samples: the next recording then goes on without a copy,
+and says so. The song is saved without audio that finds no room. After a write that found the disk full, Firefox lets the next
+transaction only delete, so `pastFull` in the store does it again. If the page finds one when it starts, it imports it, reading one channel at a time, and calls `app_rescue`, which makes a track
 for each recording. `app_idea_track` names the track of an idea when it begins; if that is still empty, it goes in the same undo step. `web/live-take.js` hands over the
 played notes in the same way, a quarter of a second after they were played, and `app_rescue_notes` puts them on their track.
 
