@@ -461,6 +461,8 @@ pub enum Msg {
     Hardware { msg: HardwareMsg }
     HardwareTrack { track: u32, msg: ProgramMsg }
     Instrument { msg: InstrumentMsg }
+    /// An arrow key in a group of PoraUI goes to another of its buttons.
+    PoraFocus { nav: poraui.Navigation }
     /// For the pads of a drum machine; see `on_drum`.
     Drum { msg: DrumMsg }
     /// A ring of the Drum machine window; the charts take no input.
