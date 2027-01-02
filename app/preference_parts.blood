@@ -384,7 +384,7 @@ pub fn draw_pref_lines(mut v: ui.View<Msg>, m: Model, page: Page, x: f64, y: f64
                 let text_w = w - CONTROL_W - 12.0
                 if m.prefs.parts.led == .Some(of) { block(mut v, x - 10.0, at + 4.0, 3.0, 32.0, rgb(LINK)) }
                 write(mut v, pref_name(m, of), x, at + 4.0, text_w, 16.0, TEXT, bold)
-                write(mut v, pref_about(m, of), x, at + 22.0, text_w, 14.0, DIM_TEXT, small)
+                write(mut v, pref_says(m, of, panel_y + at + 2.0), x, at + 22.0, text_w, 14.0, DIM_TEXT, small)
                 if of is .Size { write(mut v, "${m.prefs.parts.size ?? m.prefs.size}%", x + w - 42.0, at + 11.0, 42.0, 14.0, TEXT, ui.Font.aligned(11.0, 0, .Right)) }
             }
         }
@@ -439,10 +439,11 @@ priv fn draw_control(mut v: ui.View<Msg>, m: Model, s: Setting, t: poraui.theme.
     let name = pref_name(m, s)
     if radio_count(s) > 0 {
         let items = pref_items(m, s)
+        let from = v.decl.kind.len()
         placed(mut v, "radio", x, y + 2.0) { mut v =>
             poraui.radio_group(mut v, "all", items, pref_now(m, s) ?? items.len(), t, poraui.Choice {}) { to => Msg.Pref { msg: .Radio { of: s, to } } }
-            v.describe_label(name)
         }
+        name_states(mut v, from, name)
         return
     }
     // Neutral parts of a switch and a slider need an edge that stands out from the page.
@@ -461,20 +462,45 @@ priv fn draw_control(mut v: ui.View<Msg>, m: Model, s: Setting, t: poraui.theme.
     }
 }
 
+// The sentence of a setting. While its list is open and does not show all, that there are more.
+priv fn pref_says(m: Model, s: Setting, y: f64) -> str {
+    let count = pref_choices(m, s).len()
+    if m.prefs.parts.open is .Some(open) && open.0 == s && count > list_rows(m, y) { "$count choices. Scroll in the list for the others." } else { pref_about(m, s) }
+}
+
+// How many choices a list shows at once, for a select at this height of the window.
+priv fn list_rows(m: Model, y: f64) -> u64 { std.f64.clamp((m.h - y - SELECT_H - 30.0) / OPTION_H, 2.0, 10.0).to_u64() }
+
+// PoraUI tells a screen reader the choice of a select or a radio button and its state, but not which setting it is. This puts the name
+// of the setting into the descriptions of all that was drawn since the node `from`.
+priv fn name_states(mut v: ui.View<Msg>, from: u64, name: str) {
+    for i in 0..v.decl.marks.len() {
+        let k = v.decl.marks[i]
+        if k.node.to_u64() < from { continue }
+        let at = k.value_at.to_u64()
+        let was = (std.text.from_utf8_slice(v.decl.bytes[at..at + k.value_len.to_u64()]) ?? "").clone()
+        if was != "Radio option" && was != "Collapsed" && was != "Expanded" { continue }
+        let says = if was == "Radio option" { name.clone() } else { "$name, $was" }
+        v.decl.marks[i].value_at = v.decl.bytes.len().to_u32()
+        v.decl.marks[i].value_len = says.len().to_u32()
+        v.decl.bytes.push_bytes(says)
+    }
+}
+
 /// Draws the select of a setting at a place of the panel. Its list lies over the rest.
 pub fn draw_select(mut v: ui.View<Msg>, m: Model, s: Setting, t: poraui.theme.Theme, x: f64, y: f64, w: f64, panel_y: f64) {
-    let below = m.h - panel_y - y - SELECT_H - 30.0
-    let rows = std.f64.clamp(below / OPTION_H, 2.0, 10.0).to_u64()
+    let rows = list_rows(m, panel_y + y)
     let spec = poraui.Picker { anchor: .Some(ui.Rect.new(x.to_f32(), y.to_f32(), w.to_f32(), SELECT_H.to_f32())), width: w.to_f32(), menu_width: std.f64.max(w, 170.0).to_f32(), rows, row_height: OPTION_H.to_f32() }
     // PoraUI mixes the ground of the chosen one from the accent, and blue on that is hard to read in the dark themes.
     let plain = poraui.theme.Theme { accent: pora(TEXT), ..t.clone() }
     let name = pref_name(m, s)
+    let from = v.decl.kind.len()
     if m.prefs.parts.open is .Some(open) && open.0 == s {
         poraui.select(mut v, "select", name, std.Box.view(open.1), plain, spec) { move event => Msg.Pref { msg: .Pick { of: s, event } } }
     } else {
         poraui.select(mut v, "select", name, picker_of(m, s), plain, spec) { move event => Msg.Pref { msg: .Pick { of: s, event } } }
     }
-    v.describe_label(name)
+    name_states(mut v, from, name)
 }
 
 // The choices for PoraUI, with their numbers as keys.
@@ -650,6 +676,14 @@ pub fn Model.on_pref(mut m: Model, move msg: PrefMsg, mut cmds: ui.Cmds<Msg>) ->
             if picked is .Some(at) { pref_msg(m, of, at) } else { .None }
         }
     }
+}
+
+/// The browser took the pointer away: the size under it does not count.
+pub fn Model.pref_cancel(mut m: Model) {
+    if !m.prefs.parts.held { return }
+    m.prefs.parts.held = false
+    m.prefs.parts.size = .None
+    m.stale = true
 }
 
 /// Follows the button of the pointer. When it is released, the size that was chosen with the slider counts.
