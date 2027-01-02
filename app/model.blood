@@ -1072,6 +1072,8 @@ pub struct Model {
     pub mallets: MalletMotion = MalletMotion {}
     pub partials: HarmonicsMotion = HarmonicsMotion {}
     pub kick: KickShow = KickShow {}
+    /// Only while the window of a Drum synth is open.
+    pub drum_light: Option<std.Box<DrumLight>> = .None
     pub chord_pads: ChordPads = ChordPads {}
     pub gamepad: Gamepad = Gamepad {}
     /// The keyboards and controllers that are connected.

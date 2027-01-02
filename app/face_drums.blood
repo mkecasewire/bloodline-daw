@@ -40,7 +40,7 @@ pub fn draw_drums_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         let (left, top) = (20.0 + HIT_PAD * (pad % 4).to_f64(), 44.0 + HIT_PAD * (pad / 4).to_f64())
         at_place(mut v, HIT_PAD_PLACE + pad.to_u64(), left, top) { mut v =>
             let group = x.params[(pad * catalog.PAD_PARAMS + DRUM_PAD_CHOKE).to_u64()].to_u32()
-            hit_pad(mut v, m, d, x, pad, names[pad.to_u64()], lit[pad.to_u64()], HIT_PAD, group) { mut v =>
+            hit_pad(mut v, m, d, x, pad, names[pad.to_u64()], lit[pad.to_u64()], HIT_PAD, group, "") { mut v =>
                 write(mut v, "${catalog.DRUM_FIRST + pad}", 18.0, 16.0, 30.0, 15.0, HIT_INK, ui.Font.sized(11.0, 0))
                 if group > 0 { write(mut v, "Choke $group", 46.0, 16.0, 48.0, 15.0, HIT_INK, ui.Font.aligned(11.0, 0, .Right)) }
             }
@@ -116,14 +116,14 @@ priv fn drums_mixer(mut v: ui.View<Msg>, m: Model, x: session.Device, names: Vec
 
 // Parts for both faces
 
-// A pad that plays while it is held, louder nearer to its middle. `more` writes on it.
-priv fn hit_pad(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, pad: u32, name: str, lit: bool, size: f64, group: u32, more: |mut ui.View<Msg>| -> ()) {
+// A pad that plays while it is held, louder nearer to its middle. `told` is read aloud after its name, and `more` writes on it.
+priv fn hit_pad(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, pad: u32, name: str, lit: bool, size: f64, group: u32, told: str, more: |mut ui.View<Msg>| -> ()) {
     let chosen = d.pad == pad
     v.stack("pad", ui.Box { w: px(size), h: px(size) }) { mut v =>
         picture(mut v, "drum-pad-3", if lit { 2 } else if chosen { 1 } else { 0 }, 0.0, 0.0, size, size)
         let clear = invisible(mut v)
         v.button_box("press", "Pad ${pad + 1}", .Fill, .Fill, clear, Msg.Drum { msg: .Tap { pad } })
-        v.describe(pressed(chosen), "$name, MIDI key ${catalog.DRUM_FIRST + pad}${if group == 0 { "" } else { ", choke group $group" }}")
+        v.describe(pressed(chosen), "$name, MIDI key ${catalog.DRUM_FIRST + pad}${if group == 0 { "" } else { ", choke group $group" }}$told")
         let kit = x.kind == catalog.DRUMS
         v.on_input(|move e| {
             match e.kind {

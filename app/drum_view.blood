@@ -324,6 +324,7 @@ priv fn Model.sound_drum_key(mut m: Model, key: u32, velocity: f64) {
         m.on_track = false
     }
     if m.live_track() != d.track { m.notice = "This track is frozen. Unfreeze it to play its pads."; return }
+    m.light_struck(key, velocity)
     m.ask(SOUND_NOTE, key.to_f64() * 128.0 + std.f64.clamp(std.f64.round(velocity * 127.0), 1.0, 127.0))
 }
 

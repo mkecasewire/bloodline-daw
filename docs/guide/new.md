@@ -26,6 +26,9 @@ takes the marks away.
 - **See each kick hit.** In the window of the **Kick maker**, every hit from the song or the keys sends out rings. They lie close
   together while the pitch is high and far apart in the low end. In silence they show the whole kick while you drag its curves.
   See [Drums](drums.md).
+- **Follow a beat on the pads of the Drum synth.** Open its [window](each-instrument.md): a light runs to the pad that was hit last, brighter for
+  louder hits, and goes out as the drum dies away. The row below the pads shows the hits of the last two bars, the newest on the
+  right. See [Drums](drums.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on
