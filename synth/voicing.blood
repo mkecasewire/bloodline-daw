@@ -251,8 +251,8 @@ fn Tone4.aim(mut t: Tone4, hz: f32, q: f32, rate: f32, wide: bool, match_low: bo
         t.low[0] = tune_low(mut t.parts[0], hz, first, rate)
         if t.steep { t.low[1] = tune_low(mut t.parts[1], hz, 1.3066, rate) }
     } else {
-        t.parts[0].set_params_at_sr(hz, first, rate)
-        if t.steep { t.parts[1].set_params_at_sr(hz, 1.3066, rate) }
+        t.parts[0].set_params(hz, first, rate)
+        if t.steep { t.parts[1].set_params(hz, 1.3066, rate) }
     }
     if !wide { return }
     for i in 0..2 {
@@ -274,11 +274,11 @@ struct LowShares { band: f32 = 0.0, high: f32 = 0.0 }
 /// Tunes a low pass that sounds the same at 96,000 Hz as at 48,000 Hz.
 fn tune_low(mut f: audio.CytomicSvf, hz: f32, q: f32, rate: f32) -> LowShares {
     if rate.to_f64() < rates.FINE_RATE {
-        f.set_params_at_sr(hz, q, rate)
+        f.set_params(hz, q, rate)
         return LowShares {}
     }
     let low = rates.low_pass(hz.to_f64(), q.to_f64(), rate.to_f64())
-    f.set_params_at_sr(low.hz.to_f32(), low.q.to_f32(), rate)
+    f.set_params(low.hz.to_f32(), low.q.to_f32(), rate)
     LowShares { band: low.band.to_f32(), high: low.high.to_f32() }
 }
 

@@ -405,7 +405,7 @@ priv fn WaveVoice.aim(mut v: WaveVoice, bank: WaveBank, own: [OwnTable], ranges:
     let high_hz = std.f64.exp2(p[catalog.WT_HIGH_PASS.to_u64()]).to_f32()
     let high_q = (0.707 + 3.0 * p[catalog.WT_HIGH_RESONANCE.to_u64()]).to_f32()
     if jump || high_hz != v.high_hz || high_q != v.high_q {
-        for s in 0..2 { v.high[s].set_params_at_sr(high_hz, high_q, rate.to_f32()) }
+        for s in 0..2 { v.high[s].set_params(high_hz, high_q, rate.to_f32()) }
         v.high_hz = high_hz
         v.high_q = high_q
     }

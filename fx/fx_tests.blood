@@ -1008,7 +1008,7 @@ test "set_tempo validates bpm, survives reset, and glides without clicks" {
 
 /// The peak of what lies above 3 kHz (24 dB per octave), after the first 4000 frames.
 priv fn above_3k(xs: [f32]) -> f32 {
-    let a = audio.CytomicSvf.new_at_sr(3000.0, 0.7071, RATE)
+    let a = audio.CytomicSvf.new(3000.0, 0.7071, RATE)
     let b = a
     let most: f32 = 0.0
     for i in 0..xs.len() {

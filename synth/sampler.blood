@@ -217,8 +217,8 @@ priv fn Reader.aim(mut r: Reader, n: Note, v: Values, rate: f64, tone: u32) {
     // Q from 0.71, which has no peak, to 16. Two filters share it as in a Butterworth filter of fourth order.
     let q = audio.fast_exp2((4.5 * v.now(catalog.SAMPLER_RESONANCE) - 0.5).to_f32())
     let steep = tone > 8
-    r.tone[0].set_params_at_sr(hz, if steep { q * 0.7654 } else { q }, rate.to_f32())
-    r.tone[1].set_params_at_sr(hz, 1.3066, rate.to_f32())
+    r.tone[0].set_params(hz, if steep { q * 0.7654 } else { q }, rate.to_f32())
+    r.tone[1].set_params(hz, 1.3066, rate.to_f32())
     for i in 0..2 {
         let t = r.tone[i]
         r.tone[i + 2] = audio.CytomicSvf { ic1eq: r.tone[i + 2].ic1eq, ic2eq: r.tone[i + 2].ic2eq, ..t }

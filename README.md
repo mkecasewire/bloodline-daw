@@ -42,8 +42,8 @@ You need this only to change the code, or to work without the website.
 1. Install [Git](https://git-scm.com), [Node.js](https://nodejs.org) 20 or newer, and Clang 16 or newer with `wasm-ld`, which is part
    of LLVM's `lld`. On Ubuntu 24.04, run `sudo apt install clang-18 lld-18` and then `export PATH=/usr/lib/llvm-18/bin:$PATH`.
    On Windows, [LLVM's installer](https://github.com/llvm/llvm-project/releases) has both.
-2. Download Blood **0.0.28**, exactly this version, for your system from its
-   [release page](https://github.com/anomalyco/blood/releases/tag/v0.0.28). Unpack it, keep `blood` and its `std-store` folder
+2. Download Blood **0.0.30**, exactly this version, for your system from its
+   [release page](https://github.com/anomalyco/blood/releases/tag/v0.0.30). Unpack it, keep `blood` and its `std-store` folder
    together, and add that folder to your `PATH`.
 3. Get Bloodline and build it. This takes a few minutes.
 

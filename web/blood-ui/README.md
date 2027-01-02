@@ -1,6 +1,6 @@
 # Blood UI browser host
 
-`abi.js`, `editor.js`, `host.js`, `render.js`, `trap.js` and `window.js` are copies of `pkg/ui/web/js` from Blood 0.0.28,
+`abi.js`, `editor.js`, `host.js`, `render.js`, `trap.js` and `window.js` are copies of `pkg/ui/web/js` from Blood 0.0.30,
 and `ui.wgsl` is its `pkg/ui/linux/shaders.wgsl.inc`. They are under Blood's MIT license, in `LICENSE`.
 
 `changes.js`, `from-here.js`, `pictures.js` and `settle.js` are Bloodline's own.
@@ -12,7 +12,7 @@ Every change is marked with a `Bloodline:` comment. To update, copy the new file
 | `window.js` | `openWindow` also returns `exports` and `handle` | the page calls the `app_*` functions |
 | `window.js`, `host.js` | `openWindow` also takes a compiled module, and `start` a promise of one as `wasmModule` | `web/app-module.js` compiles it while the scripts load |
 | `window.js`, `host.js` | `openWindow` also takes the functions of an app that runs already, and `start` as `app` | the window of an instrument (`web/face.js`) draws a second surface of the page that opened it |
-| `render.js`, `host.js` | a text that starts with U+0003 is a picture of `web/art/` (`pictures.js`) | Blood 0.0.28 has 64 pictures at most in the browser, and none in the Canvas 2D drawing |
+| `render.js`, `host.js` | a text that starts with U+0003 is a picture of `web/art/` (`pictures.js`) | Blood 0.0.30 has 64 pictures at most in the browser, and none in the Canvas 2D drawing |
 | `host.js` | `start({ wasmUrl, onFrame })` returns `{ exports, handle, wake }` and does not run by itself | same |
 | `host.js` | `start` calls `beforeFirst({ exports, handle })` before the first frame | what the bar shows depends on the computer, and its buttons moved under the pointer after the first picture |
 | `host.js` | an empty text field shows no label as a placeholder | the app draws its own hint in the same place |
@@ -21,7 +21,7 @@ Every change is marked with a `Bloodline:` comment. To update, copy the new file
 | `host.js` | sends the shortcuts that `app_shortcuts` lists (`listenFor`, `shortcutCode`), except in text fields; the browser keeps all others. A letter of another layout counts as the one printed on that key, and held keys repeat only for a few | the app's table of commands decides, and a person can change it; the stock host drops keys with Ctrl or Alt, Home, Delete and the arrows |
 | `host.js` | in text fields, only shortcuts with a 1 or 2 in that list reach the app, and in those of a menu also Up, Down and the page keys (`worksWhileTyping`). Down also does if the field has a list below it (`fieldHasList`) | the search opens from anywhere, and its list is chosen from while typing |
 | `host.js` | keys without a target do not reach the app while a panel of the page is open (`isRootTarget`) | a button that is switched off loses the focus, and the keys then changed the song behind the panel |
-| `host.js` | a value that starts with U+0001 makes a control a slider with its value, or a clip (`controlRole`) | Blood 0.0.28 has no such roles for the browser |
+| `host.js` | a value that starts with U+0001 makes a control a slider with its value, or a clip (`controlRole`) | Blood 0.0.30 has no such roles for the browser |
 | `host.js` | `start` also returns `announce`, which speaks a text in the live region | a screen reader hears what changed |
 | `host.js` | a control without a name that is not a text field has no element (`forKeys`) | Blood lists every area that takes the pointer, and Tab stopped at each |
 | `host.js` | after a press on a place without a control, Tab goes on from the closest one (`tabFromHere`, `from-here.js`) | the surface had the focus, and Tab began at the first button of the page |

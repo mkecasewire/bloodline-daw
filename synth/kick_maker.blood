@@ -97,7 +97,7 @@ fn KickMaker.start(mut m: KickMaker, slot: u64, n: Note, v: Values, tuning: Opti
         click_step: std.f64.min(0.45, hz / m.rate)
         random: audio.hash_event_seed(NOISE_SEED, 127, 0)
     }
-    h.band.set_params_at_sr(std.f64.min(hz, 0.42 * clock).to_f32(), 0.8, clock.to_f32())
+    h.band.set_params(std.f64.min(hz, 0.42 * clock).to_f32(), 0.8, clock.to_f32())
     if h.noise > 0.0 { for _ in 0..3 { h.draw() } }
     h.step = h.pace(n, v, m.rate)
     m.hits[slot] = h

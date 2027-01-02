@@ -121,7 +121,7 @@ pub fn Tracker.new(rate: f64) -> Tracker {
     let lags = (slow / 37.0).to_u64() + 2
     let span = width + lags
     Tracker {
-        step, rate: slow, width, span, low: audio.CytomicSvf.new_at_sr(3300.0, 0.7071, rate.to_f32())
+        step, rate: slow, width, span, low: audio.CytomicSvf.new(3300.0, 0.7071, rate.to_f32())
         xs: Vec.filled(span / 2, 0.0), d: Vec.filled(lags, 0.0)
     }
 }

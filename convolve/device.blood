@@ -57,8 +57,8 @@ priv struct Cuts {
 
 priv fn cuts(rate: f32, s: Settings) -> Cuts {
     Cuts {
-        low: audio.CytomicSvf.new_at_sr(s.low_cut.to_f32(), 0.70710678, rate)
-        high: audio.CytomicSvf.new_at_sr(s.high_cut.to_f32(), 0.70710678, rate)
+        low: audio.CytomicSvf.new(s.low_cut.to_f32(), 0.70710678, rate)
+        high: audio.CytomicSvf.new(s.high_cut.to_f32(), 0.70710678, rate)
     }
 }
 

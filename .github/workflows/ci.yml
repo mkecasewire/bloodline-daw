@@ -61,7 +61,7 @@ jobs:
         name: Check CPU support
         run: |
           if ! /lib64/ld-linux-x86-64.so.2 --help | grep -F 'x86-64-v3 (supported'; then
-            echo "::error::Blood 0.0.28 for Linux requires an x86-64-v3 CPU."
+            echo "::error::Blood 0.0.30 for Linux requires an x86-64-v3 CPU."
             exit 1
           fi
 
@@ -105,8 +105,8 @@ jobs:
         name: Cache Blood archive
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          path: ${{ runner.temp }}/blood-0.0.28-linux-x86_64.tar.gz
-          key: blood-0.0.28-linux-x86_64
+          path: ${{ runner.temp }}/blood-0.0.30-linux-x86_64.tar.gz
+          key: blood-0.0.30-linux-x86_64
 
       - &blood
         name: Verify and install Blood
@@ -114,8 +114,8 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/blood"
           cd "$RUNNER_TEMP"
-          archive=blood-0.0.28-linux-x86_64.tar.gz
-          url=https://github.com/anomalyco/blood/releases/download/v0.0.28
+          archive=blood-0.0.30-linux-x86_64.tar.gz
+          url=https://github.com/anomalyco/blood/releases/download/v0.0.30
           if [[ ! -f "$archive" ]]; then
             curl -fsSL --retry 3 "$url/$archive" -o "$archive"
           fi
@@ -129,7 +129,7 @@ jobs:
         uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: ~/.cache/blood/v1/pkgs
-          key: blood-pkgs-0.0.28-linux-x86_64-${{ hashFiles('package.lock') }}
+          key: blood-pkgs-0.0.30-linux-x86_64-${{ hashFiles('package.lock') }}
 
       - name: Build and test WebAssembly
         # Compiling app/ with one job per processor needs more than the 16 GB of the machine.
