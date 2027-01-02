@@ -170,6 +170,9 @@ takes the marks away.
 - **See what live tuning did with a sung note.** Open **Live tuning**. Two lines show the last four seconds: thin for what was sung, strong for what came out. The name of the tone stands at the right, with how many hundredths it was off. Tones outside the scale are grey. With **Own notes**, click the button beside a lane to leave that tone out or take it in again.
 - **See which notes get through.** [Which notes](note-effects.md) has a field of keys and strengths. Drag it,
   a side or a corner, and what lies in it plays. Each note lights up, and a sentence says why the last one was left out.
+- **See where the sound stands.** Open the **Stereo tool** and play. A half circle shows how loud each direction is, before the
+  effect as a thin line and after it as an area, and a word says whether both sides go together or cancel in mono. Turn a
+  side over there, and drag the border on the bar below to keep the lows in the middle. See [stereo](words.md#stereo).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

@@ -296,9 +296,12 @@ priv fn run_chain(
             if shapes { watch[0].hits.before(left[at..to], right[at..to]) }
             let widens = watched && units[slot].kind == catalog.SURROUND_WIDTH
             if widens { watch[0].wide[0].feed(left[at..to], right[at..to]) }
+            let wide = watched && units[slot].kind == catalog.STEREO_TOOL
+            if wide { watch[0].sides.feed(false, left[at..to], right[at..to]) }
             if !enter_unit(mut units[slot], mut dry, mut left[at..to], mut right[at..to]) {
                 if watched { leave_watch(mut watch[0], left[at..to], right[at..to], 0.0) }
                 if shapes { watch[0].hits.after(left[at..to], right[at..to], (0.0, 0.0)) }
+                if wide { watch[0].sides.feed(true, left[at..to], right[at..to]) }
                 continue
             }
             if key_of[i] != NO_UNIT {
@@ -333,6 +336,7 @@ priv fn run_chain(
             }
             if shapes { watch[0].hits.after(left[at..to], right[at..to], units[slot].device.shaped()) }
             if widens { watch[0].wide[1].feed(left[at..to], right[at..to]) }
+            if wide { watch[0].sides.feed(true, left[at..to], right[at..to]) }
         }
         if !forks.is_empty() { end_fork(mut forks, c.limit, slots, mut units, mut watch, mut left[at..to], mut right[at..to]) }
         last = std.num.max(last, sound_end(left[at..to], right[at..to], QUIET))

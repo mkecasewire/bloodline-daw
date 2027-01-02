@@ -1,0 +1,241 @@
+/// Where the sound stands before and after the stereo tool: a half circle with the loudness of each direction, how well both sides go
+/// together, switches that turn a side over, and the frequencies with the border below which everything is in the middle.
+namespace app;
+
+/// The spokes of the chart go all the way round; only the upper half of them is used.
+priv const FIELD_SPOKES: u64 = 2 * fx.STEREO_PLACES
+/// This much quieter than the loudest direction lies in the centre, in dB.
+priv const FIELD_RANGE: f64 = 36.0
+/// What is left of the past after each report, of which there are about 29 a second.
+priv const FIELD_KEPT: f64 = 0.8
+priv const FIELD_BAR_H: f64 = 18.0
+/// The line of text below the bar, and the row of switches above it.
+priv const FIELD_WORDS_H: f64 = 16.0
+priv const FIELD_ROW_H: f64 = 26.0
+/// PoraUI leaves this between its chart and the edge.
+priv const FIELD_CHART_EDGE: f64 = 6.0
+priv const FIELD_LOW_HZ: f64 = 20.0
+priv const FIELD_HIGH_HZ: f64 = 20000.0
+
+/// What was heard of the open stereo tool, and the direction that is being read.
+pub struct StereoField {
+    /// The layout of `fx.StereoEar.read`, or empty without sound.
+    priv heard: Vec<f64> = []
+    /// The same after the effect, as it is drawn: none or one.
+    priv charts: Vec<poraui.ChartData> = []
+    priv state: poraui.ChartState = poraui.ChartState.new()
+}
+
+/// Forgets the sound. What was being read stays.
+pub fn StereoField.clear(mut f: StereoField) {
+    f.heard = []
+    f.charts = []
+}
+
+/// Takes what the engine heard since its last report; see `Model.measured_effect`.
+pub fn StereoField.hear(mut f: StereoField, more: [f32]) {
+    if more.len() != fx.STEREO_HEARD { return }
+    if f.heard.is_empty() { f.heard = Vec.filled(fx.STEREO_HEARD, 0.0) }
+    for i in 0..more.len() { f.heard[i] = FIELD_KEPT * f.heard[i] + more[i].to_f64() }
+    f.charts = [field_chart(f.heard)]
+}
+
+/// Moves to a direction, over the lower half, which has none.
+pub fn StereoField.show(mut f: StereoField, event: poraui.ChartEvent) {
+    let (right, left) = (fx.STEREO_PLACES / 2, FIELD_SPOKES - fx.STEREO_PLACES / 2)
+    f.state.apply(if event is .Inspect { index } && index > right && index < left {
+        poraui.ChartEvent.Inspect { index: if index == right + 1 || (index >= fx.STEREO_PLACES && index != left - 1) { left } else { right } }
+    } else { event })
+}
+
+/// The level of each direction in dB, as `fx.StereoEar` orders them, before or after the effect. 0 is the loudest of both.
+priv fn field_levels(heard: [f64], after: bool) -> Vec<f64> {
+    let most: f64 = 0.0
+    for side in 0..2u64 { for i in 0..fx.STEREO_PLACES { most = std.f64.max(most, heard[side * fx.STEREO_EACH + i]) } }
+    let at = if after { fx.STEREO_EACH } else { 0u64 }
+    [if most > 0.0 && heard[at + i] > 0.0 { std.f64.max(-FIELD_RANGE, 10.0 * std.f64.log10(heard[at + i] / most)) } else { -FIELD_RANGE } for i in 0..fx.STEREO_PLACES]
+}
+
+/// How well both sides go together, from 1 for the same to -1 for the opposite. None if only one of them sounds.
+pub fn field_agrees(heard: [f64]) -> Option<f64> {
+    if heard.len() != fx.STEREO_HEARD { return .None }
+    let at = fx.STEREO_EACH + fx.STEREO_PLACES
+    let (left, right) = (heard[at], heard[at + 1])
+    // 60 dB less is no sound of its own.
+    if !(left > 1.0e-6 * right && right > 1.0e-6 * left) { return .None }
+    .Some(std.f64.clamp(heard[at + 2] / std.f64.sqrt(left) / std.f64.sqrt(right), -1.0, 1.0))
+}
+
+/// The same in a word. The last one means trouble: in mono the sides take each other away.
+pub fn agrees_word(c: Option<f64>) -> str {
+    let .Some(x) = c else { return "One side" }
+    if x < -0.05 { "Cancels" } else if x < 0.3 { "Very wide" } else if x < 0.9 { "Wide" } else { "Together" }
+}
+
+// Where a spoke points, in words.
+priv fn field_place(spoke: u64) -> str {
+    let side = if spoke < fx.STEREO_PLACES { "right" } else { "left" }
+    let out = std.num.min(spoke, FIELD_SPOKES - spoke)
+    if out == 0 { return "Middle" }
+    if out > fx.STEREO_PLACES / 2 { return "" }
+    if out == fx.STEREO_PLACES / 2 { return "Opposite sides" }
+    let speaker = fx.STEREO_PLACES / 4
+    if out == speaker { "Only $side" } else if out < speaker { "${short_number(100.0 * out.to_f64() / speaker.to_f64(), 0)} % $side" } else { "Beyond $side" }
+}
+
+// The level of each direction after the effect. What it was before comes with the one that is being read.
+priv fn field_chart(heard: [f64]) -> poraui.ChartData {
+    let (before, after) = (field_levels(heard, false), field_levels(heard, true))
+    let around = [if field_place(i).is_empty() { std.f64.NAN } else { after[i % fx.STEREO_PLACES] } for i in 0..FIELD_SPOKES]
+    poraui.ChartData.new([field_place(i) for i in 0..FIELD_SPOKES],
+        [poraui.ChartSeries { label: "After", values: move around, color: .Some(pora(LINK)) }],
+        .Fixed { places: 0 }).with_unit("", " dB").with_range(.Some(-FIELD_RANGE), .Some(0.0))
+        .with_notes(["Before: ${short_number(std.f64.round(before[i % fx.STEREO_PLACES]), 0)} dB" for i in 0..FIELD_SPOKES])
+}
+
+/// Without sound: what these settings make of sound that comes evenly from everywhere.
+pub fn field_example(settings: [f64]) -> Vec<f64> {
+    let v = settings.to_vec()
+    // The border needs real frequencies; the bar shows it.
+    v[catalog.ST_MONO_BELOW] = 0.0
+    let ear = fx.StereoEar.new()
+    // Three in each direction, none between two of them.
+    let points = 3 * FIELD_SPOKES
+    let even = [std.f64.TAU * i.to_f64() / points.to_f64() for i in 0..points]
+    ear.feed(false, [std.f64.cos(a).to_f32() for a in even], [std.f64.sin(a).to_f32() for a in even])
+    let after = fx.picture_width(v, points)
+    ear.feed(true, [x.0.to_f32() for x in after], [x.1.to_f32() for x in after])
+    let out: Vec<f32> = Vec.filled(fx.STEREO_HEARD, 0.0)
+    ear.read(mut out)
+    [x.to_f64() for x in out]
+}
+
+// The border
+
+/// Where a frequency lies on the bar, from 0 to 1.
+priv fn field_part(hz: f64) -> f64 { std.f64.clamp(std.f64.ln(std.f64.max(FIELD_LOW_HZ, hz) / FIELD_LOW_HZ) / std.f64.ln(FIELD_HIGH_HZ / FIELD_LOW_HZ), 0.0, 1.0) }
+
+/// Brings the border to the pointer. At the left end of the bar it is off.
+pub fn Model.drag_mono_below(mut m: Model, id: u32, d: Drag, t: Touch) {
+    let index = catalog.ST_MONO_BELOW.to_u32()
+    let .Some((p, stored)) = m.setting(id, index) else { return }
+    let old = m.held_from(m.setting_control(id, index)) ?? stored
+    let w = std.f64.max(1.0, t.width)
+    // A press on the border holds it, one beside it brings it there.
+    let held = d.shift || std.f64.abs(d.x - t.left - w * field_part(old)) <= HANDLE_NEAR
+    if held && t.x == d.x { return }
+    let at = if held { field_part(old) + (t.x - d.x) / w * if d.shift { 0.1 } else { 1.0 } } else { (t.x - t.left) / w }
+    let want = if at <= 0.0 { 0.0 } else { FIELD_LOW_HZ * std.f64.pow(FIELD_HIGH_HZ / FIELD_LOW_HZ, at) }
+    let _ = write_setting(mut m, id, index, std.f64.clamp(three_digits(want), p.min, p.max))
+}
+
+// Drawing
+
+/// Draws the stereo tool `x`, with its settings as they sound now, in a box of this size.
+pub fn draw_stereo_field(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let f = m.effect_meters.field
+    if x.on && m.effect_meters.device == x.id && !f.charts.is_empty() { draw_field_box(mut v, m, x, true, f.heard, f.charts[0], w, h); return }
+    let heard = field_example(x.params)
+    draw_field_box(mut v, m, x, false, heard, field_chart(heard), w, h)
+}
+
+// The picture of this sound, which is an example if it is not live.
+priv fn draw_field_box(mut v: ui.View<Msg>, m: Model, x: session.Device, live: bool, heard: [f64], after: poraui.ChartData, w: f64, h: f64) {
+    let bg = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(RULE)), corners: .Sharp, clip_children: true })
+    v.col("field", ui.Box { w: px(w), h: px(h), style: bg }) { mut v =>
+        let top = h - FIELD_ROW_H - FIELD_BAR_H - FIELD_WORDS_H - 2.0
+        draw_field_circle(mut v, m, live, heard, after, w - 2.0, top)
+        draw_field_switches(mut v, m, x, m.effect_meters.field.state, after, w - 2.0)
+        draw_field_bar(mut v, m, x, w - 2.0)
+        let small = ui.Font.sized(10.0, 0)
+        v.stack("words", ui.Box { w: .Fill, h: px(FIELD_WORDS_H) }) { mut v =>
+            v.decorative()
+            let hz = x.params[catalog.ST_MONO_BELOW]
+            write(mut v, if hz > 0.0 { "Mono below ${hz_text(std.f64.max(10.0, hz))}" } else { "No mono below" }, 8.0, 1.0, w - 70.0, 13.0, DIM_TEXT, small)
+            write(mut v, "20 kHz", w - 58.0, 1.0, 48.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
+        }
+    }
+}
+
+// The half circle, with the word in its empty upper corners.
+priv fn draw_field_circle(mut v: ui.View<Msg>, m: Model, live: bool, heard: [f64], after: poraui.ChartData, w: f64, h: f64) {
+    let r = std.f64.floor(std.f64.max(16.0, std.f64.min(w / 2.0 - 8.0, h - 18.0)))
+    let (cx, cy) = (w / 2.0, h - 2.0)
+    let size = 2.0 * (r + FIELD_CHART_EDGE)
+    let clip = v.style(ui.Style { clip_children: true })
+    v.stack("circle", ui.Box { w: px(w), h: px(h), style: clip }) { mut v =>
+        // What is painted comes before the parts inside.
+        let side = r * 0.7071
+        let small = ui.Font.sized(10.0, 0)
+        write(mut v, "Middle", cx - 25.0, cy - r - 15.0, 50.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Center))
+        write(mut v, "Left", cx - side - 36.0, cy - side - 13.0, 30.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
+        write(mut v, "Right", cx + side + 6.0, cy - side - 13.0, 34.0, 13.0, DIM_TEXT, small)
+        let bold = ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
+        if live {
+            let c = field_agrees(heard)
+            let word = agrees_word(c)
+            write(mut v, word, 6.0, 2.0, 70.0, 14.0, if word == "Cancels" { RED } else { TEXT }, bold)
+            if c is .Some(n) { write(mut v, signed(n), w - 48.0, 2.0, 42.0, 14.0, TEXT, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Right)) }
+        } else { write(mut v, "Example", 6.0, 2.0, 70.0, 14.0, TEXT, bold) }
+        v.canvas_static("rings", ui.Size { w: w.to_f32(), h: h.to_f32() }) { mut ctx =>
+            let middle = ui.canvas.Pt.new(cx.to_f32(), cy.to_f32())
+            let line = ui.canvas.StrokeStyle { width: 1.0, ink: rgb(MAP_VIEW) }
+            for k in 1..4u64 { ctx.arc(middle, (r * k.to_f64() / 3.0).to_f32(), std.f32.PI, std.f32.TAU, line) }
+            // Both edges, both speakers and the middle.
+            for k in 0..5u64 {
+                let (sin, cos) = (std.f64.sin(std.f64.PI * k.to_f64() / 4.0), std.f64.cos(std.f64.PI * k.to_f64() / 4.0))
+                ctx.line(middle, ui.canvas.Pt.new((cx - r * cos).to_f32(), (cy - r * sin).to_f32()), line)
+            }
+        }
+        let look = poraui.Radar {
+            size: size.to_f32(), width: size.to_f32(), grid: false, axes: false, points: false, legend: false, tooltip: false, animate: false
+            ground: .Some(pora(FIELD))
+        }
+        let place = ui.Box { w: px(cx + size / 2.0), h: px(cy + size / 2.0), pad: ui.Insets { left: (cx - size / 2.0).to_f32(), top: (cy - size / 2.0).to_f32(), right: 0.0, bottom: 0.0 } }
+        let t = pora_theme(m)
+        let was = field_levels(heard, false)
+        let quarter = (fx.STEREO_PLACES / 2).to_f64()
+        let line: Vec<(f32, f32)> = []
+        for i in 0..fx.STEREO_PLACES + 1 {
+            // From the left edge over the middle to the right one.
+            let turn = (i.to_f64() - quarter) / quarter * std.f64.PI / 2.0
+            let out = r * (1.0 + was[(i + fx.STEREO_PLACES / 2) % fx.STEREO_PLACES] / FIELD_RANGE)
+            line.push(((cx + out * std.f64.sin(turn)).to_f32(), (cy - out * std.f64.cos(turn)).to_f32()))
+        }
+        v.canvas_static("before", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut ctx| { trace(mut ctx, line, 1.0, rgb(TEXT)) })
+        v.stack("after", place) { mut v => poraui.radar_chart(mut v, "chart", "Directions after the effect", after, m.effect_meters.field.state, t, look, { event => Msg.Device { msg: .Field { event } } }) }
+    }
+}
+
+// A switch for each side, and between them the direction that is being read.
+priv fn draw_field_switches(mut v: ui.View<Msg>, m: Model, x: session.Device, state: poraui.ChartState, after: poraui.ChartData, w: f64) {
+    v.row("turn", ui.Box { w: px(w), h: px(FIELD_ROW_H), align: .Center, pad: ui.Insets { left: 6.0, top: 0.0, right: 6.0, bottom: 0.0 } }) { mut v =>
+        let t = pora_theme(m)
+        for (key, name, index) in [("left", "Turn the left side over", catalog.ST_INVERT_L), ("right", "Turn the right side over", catalog.ST_INVERT_R)] {
+            if index == catalog.ST_INVERT_R {
+                let text = if state.active is .Some(i) && !after.category(i).is_empty() { "${after.category(i)}: ${after.text(after.value(0, i))}" } else if w >= 240.0 { "Turn a side over" } else { "" }
+                v.stack("read", ui.Box { w: .Fill, h: px(14.0) }) { mut v => write(mut v, text, 0.0, 0.0, w - 76.0, 14.0, TEXT, ui.Font.aligned(11.0, 0, .Center)) }
+            }
+            let on = x.params[index] >= 0.5
+            poraui.switch(mut v, key, name, on, t, poraui.Choice { size: .Sm, compact: true }, Msg.Device { msg: .Set { index: index.to_u32(), value: if on { 0.0 } else { 1.0 } } })
+        }
+    }
+}
+
+// How wide each frequency is. Only the lows are narrow, left of the border.
+priv fn draw_field_bar(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64) {
+    v.row("bar", ui.Box { w: px(w), h: px(FIELD_BAR_H), pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 0.0 } }) { mut v =>
+        let wide = w - 16.0
+        v.stack("frequencies", ui.Box { w: px(wide), h: .Fill }) { mut v =>
+            v.decorative()
+            let border = std.f64.round(wide * field_part(x.params[catalog.ST_MONO_BELOW]))
+            let tall = 2.0 + std.f64.round((FIELD_BAR_H - 6.0) * x.params[catalog.ST_WIDTH] / 200.0)
+            let ink = rgb(if x.on { LINK } else { BUTTON_EDGE })
+            block(mut v, 0.0, 0.0, wide, FIELD_BAR_H, rgb(TROUGH))
+            block(mut v, 0.0, FIELD_BAR_H / 2.0 - 1.0, border, 2.0, ink)
+            block(mut v, border, std.f64.round((FIELD_BAR_H - tall) / 2.0), wide - border, tall, ink)
+            block(mut v, std.f64.max(0.0, border - 1.0), 0.0, 3.0, FIELD_BAR_H, rgb(TEXT))
+        }
+        v.on_input(|move e| { pointer(m, e, .Curve) })
+    }
+}

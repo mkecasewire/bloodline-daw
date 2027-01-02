@@ -1316,8 +1316,8 @@ export async function renderer(back, fail, overlay = null, problems, close) { //
     const strokeData = strokeCount > 0 ? new DataView(frame.strokes.buffer, frame.strokes.byteOffset, strokeCount * STRIDE.stroke) : null
     // Bloodline: triangles lie between the rectangles and the strokes of their band.
     const [triData, tris] = trianglesOf(frame, fbClipCount)
-    const baseShapeCount = part.baseCount + strokePart.baseCount + tris[0].count + triPart.base + tris[0].count
-    const ovShapeCount = part.overlayCount + strokePart.overlayCount + tris[1].count + triPart.ov + tris[1].count
+    const baseShapeCount = part.baseCount + strokePart.baseCount + tris[0].count + triPart.base + tris[0].count + tris[0].count
+    const ovShapeCount = part.overlayCount + strokePart.overlayCount + tris[1].count + triPart.ov + tris[1].count + tris[1].count
     const baseBandMax = Math.max(part.baseMaxBand, strokePart.baseMaxBand, tris[0].maxBand)
     const ovBandMax = Math.max(part.ovMaxBand, strokePart.ovMaxBand, tris[1].maxBand)
     let quadBuckets = null
@@ -1344,6 +1344,7 @@ export async function renderer(back, fail, overlay = null, problems, close) { //
       const hasRuns = !!(runsInfo && runsInfo.count > 0)
       const tri = tris[wantOverlay ? 1 : 0]
       const tTotal = wantOverlay ? triPart.ov : triPart.base
+      const tri = tris[wantOverlay ? 1 : 0]
       const tri = tris[wantOverlay ? 1 : 0]
       if (!qTotal && !sTotal && !tri.count && !hasRuns && !tTotal) return
       const qBase = wantOverlay ? part.baseCount : 0
@@ -1502,8 +1503,9 @@ export async function renderer(back, fail, overlay = null, problems, close) { //
       for (let i = 0; i < tris; i++) if (triData.getUint32(i * STRIDE.tri + 52, true) & QUAD_OVERLAY) triOv++
     }
     const [, tris] = trianglesOf(frame, clips)
-    const hasBase = quads.baseCount + strokes.baseCount + tris[0].count + tris - triOv + tris[0].count > 0
-    const hasOv = quads.overlayCount + strokes.overlayCount + tris[1].count + triOv + tris[1].count > 0
+    const [, tris] = trianglesOf(frame, clips)
+    const hasBase = quads.baseCount + strokes.baseCount + tris[0].count + tris - triOv + tris[0].count + tris[0].count > 0
+    const hasOv = quads.overlayCount + strokes.overlayCount + tris[1].count + triOv + tris[1].count + tris[1].count > 0
     const crosses = (ink, shapes, name, overlay) =>
       !!ink && needsInterleave(+shapes, Math.max(quads[name], strokes[name], tris[+overlay].maxBand), scanRuns(frame.runs, overlay))
     const whole = {

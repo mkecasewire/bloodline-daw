@@ -1,0 +1,35 @@
+namespace fx
+
+priv fn stereo_heard(left: [f32], right: [f32]) -> Vec<f32> {
+    let e = StereoEar {}
+    e.feed(false, left, right)
+    e.feed(true, right, left)
+    let out: Vec<f32> = Vec.filled(STEREO_HEARD, 9.0)
+    e.read(mut out)
+    out
+}
+
+test "the stereo ear puts each sound where it stands" {
+    let x = noise(2000, 0.5, 7)
+    let none: Vec<f32> = Vec.filled(2000, 0.0)
+    let turned = [-s for s in x]
+    for (left, right, place) in [(x.clone(), x.clone(), 0u64), (none.clone(), x.clone(), 8), (x.clone(), turned, 16), (x.clone(), none, 24)] {
+        let heard = stereo_heard(left, right)
+        let whole = heard[STEREO_PLACES] + heard[STEREO_PLACES + 1]
+        for i in 0..STEREO_PLACES { if i == place { assert std.f32.abs(heard[i] / whole - 1.0) < 1.0e-4 } else { assert heard[i] == 0.0 } }
+        // With the sides exchanged it stands on the other side.
+        assert heard[STEREO_EACH + (STEREO_PLACES - place) % STEREO_PLACES] == heard[place]
+    }
+}
+
+test "the stereo ear begins anew after each read and stands bad numbers" {
+    let e = StereoEar {}
+    e.feed(false, [std.f32.NAN, std.f32.INFINITY, std.f32.MAX], [1.0, -std.f32.INFINITY, std.f32.MAX])
+    e.feed(true, [1.0, 1.0], [1.0])
+    let out: Vec<f32> = Vec.filled(STEREO_HEARD, 9.0)
+    e.read(mut out)
+    for y in out { assert y.is_finite() }
+    assert out[STEREO_EACH + STEREO_PLACES] == 0.0
+    e.read(mut out)
+    for y in out { assert y == 0.0 }
+}
