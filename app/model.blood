@@ -240,6 +240,7 @@ pub struct Edit {
 pub enum Msg {
     SynthShow { event: poraui.ChartEvent }
     BassPath { msg: BassPathMsg }
+    InspectHarmony { event: poraui.ChartEvent }
     Spectrum { on: bool }
     Touch { area: Area, t: Touch }
     Hover { grab: Grab, at: ui.Rect = ui.Rect.zero() }

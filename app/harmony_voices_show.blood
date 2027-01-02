@@ -1,0 +1,88 @@
+/// Pitch and harmony, four seconds of the input and both copies, in half steps.
+namespace app;
+
+priv const STAFF_POINTS: u64 = 81
+priv const STAFF_GAP: [f64; 3] = [-1.0, -1.0, -1.0]
+
+priv struct HarmonyStaff {
+    notes: Vec<[f64; 3]> = []
+    time: f64 = 0.0
+    chart: poraui.ChartState = poraui.ChartState.new()
+}
+
+// One column per 50 ms of engine time, regardless of sample rate or extra host reports.
+priv fn harmony_listen(mut s: HarmonyStaff, heard: [f32], quiet: bool) {
+    let time = std.f64.floor(heard[0].to_f64() * 20.0)
+    if time < s.time || time - s.time >= STAFF_POINTS.to_f64() { s.notes.clear() }
+    if s.notes.is_empty() { s.notes = Vec.filled(STAFF_POINTS, STAFF_GAP) }
+    else if time > s.time {
+        let step = (time - s.time).to_u64()
+        for i in 0..STAFF_POINTS - step { s.notes[i] = s.notes[i + step] }
+        for i in STAFF_POINTS - step..STAFF_POINTS { s.notes[i] = STAFF_GAP }
+    }
+    s.time = time
+    s.notes[STAFF_POINTS - 1] = if quiet { STAFF_GAP } else { [heard[1].to_f64(), heard[2].to_f64(), heard[3].to_f64()] }
+}
+
+priv fn harmony_chip(p: [f64], voice: u64) -> str {
+    let keyed = p[catalog.PITCHER_IN_KEY] != 0.0
+    let up = if keyed { p[catalog.PITCHER_STEPS_1 + voice] } else { p[2 * voice] }
+    let side = p[catalog.PITCHER_PAN_1 + voice]
+    let pan = if side == 0.0 { "C" } else if side < 0.0 { "L${(-side).to_i32()}" } else { "R${side.to_i32()}" }
+    let unit = if keyed { "steps" } else { "st" }
+    let sign = if up > 0.0 { "+" } else { "" }
+    "${voice + 1}  $sign${up.to_i32()} $unit  $pan  ${p[catalog.PITCHER_DELAY_1 + voice].to_i32()} ms"
+}
+
+priv fn draw_harmony_voices(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let s = m.effect_meters.harmony
+    let t = pora_theme(m)
+    let high = h - 68.0
+    let colours = [TEXT, LINK, RED]
+    let names = ["In", "1", "2"]
+    let at = s.chart.active ?? (STAFF_POINTS - 1)
+    let now = if m.effect_meters.device == x.id && at < s.notes.len() { s.notes[at] } else { STAFF_GAP }
+    let lo: f64 = 151.0
+    let hi: f64 = -1.0
+    for row in s.notes { for note in row { if note >= 0.0 { lo = std.f64.min(lo, note); hi = std.f64.max(hi, note) } } }
+    let empty = hi < 0.0
+    if empty { lo = 60.0; hi = 72.0 }
+    lo = std.f64.floor(lo) - 2.0
+    hi = std.f64.max(lo + 12.0, std.f64.ceil(hi) + 2.0)
+    v.col("voices", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        v.row("notes", ui.Box { w: .Fill, h: px(22.0), align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
+            for i in 0..3u64 {
+                let note = if now[i] < 0.0 { "–" } else { m.pitch_text(std.f64.round(now[i]).to_i32()) }
+                line(mut v, "voice$i", "${names[i]} $note", 11.0, 0, colours[i])
+            }
+        }
+        v.stack("staff", ui.Box { w: px(w), h: px(high) }) { mut v =>
+            let keyed = x.params[catalog.PITCHER_IN_KEY] != 0.0
+            let step = (high - 14.0) / (hi - lo)
+            for n in lo.to_i64()..=hi.to_i64() {
+                let y = 8.0 + (hi - n.to_f64()) * step
+                let in_key = keyed && catalog.scale_note_near(x.params[catalog.PITCHER_SCALE].to_u32(), x.params[catalog.PITCHER_KEY].to_u32(), n.to_f64()) == n
+                if in_key { block(mut v, 6.0, y - step * 0.45, w - 12.0, step * 0.9, rgb(WHITE)) }
+                if n % 12 == 0 || (!keyed && n % 3 == 0) { block(mut v, 6.0, y, w - 12.0, 1.0, rgb(SOFT_RULE)) }
+            }
+            if empty {
+                write(mut v, "Play one clear note", 10.0, high / 2.0 - 7.0, w - 20.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Center))
+            } else {
+                let series: Vec<poraui.ChartSeries> = []
+                for i in 0..3u64 {
+                    let values = [if row[i] < 0.0 { std.f64.NAN } else { row[i] } for row in s.notes]
+                    series.push(poraui.ChartSeries { label: names[i].clone(), values, color: .Some(pora(colours[i])) })
+                }
+                let data = poraui.ChartData.new(["${(STAFF_POINTS - i - 1) * 50} ms ago" for i in 0..STAFF_POINTS], move series, .Decimal).with_range(.Some(lo), .Some(hi))
+                let spec = poraui.Chart { width: w.to_f32(), height: high.to_f32(), curve: .Linear, axes: false, grid: false, legend: false, tooltip: false, animate: false, from_zero: false }
+                poraui.line_chart(mut v, "trail", "Pitch and harmony over four seconds", data, s.chart, t, spec) { event => .InspectHarmony { event } }
+            }
+        }
+        for voice in 0..2u64 {
+            let off = !x.on || x.params[2 * voice + 1] == 0.0 || x.params[catalog.PITCHER_MIX] == 0.0
+            v.row_ix(voice, ui.Box { w: .Fill, h: px(22.0), justify: .Center }) { mut v =>
+                poraui.chip(mut v, "settings", harmony_chip(x.params, voice), t, poraui.Chip { color: if voice == 0 { .Accent } else { .Danger }, size: .Sm, disabled: off })
+            }
+        }
+    }
+}

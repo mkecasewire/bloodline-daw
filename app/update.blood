@@ -524,6 +524,7 @@ priv fn command(mut m: Model, move msg: Msg) {
     }
     if m.cell_taking() && cell_refusal(msg) is .Some(why) { m.notice = why; return }
     match move msg {
+        .InspectHarmony { event } => m.effect_meters.harmony.chart.apply(event)
         .Spectrum { on } => m.spectrum = on
         .Edit { what } => m.start_edit(what)
         .Open { menu } => {
