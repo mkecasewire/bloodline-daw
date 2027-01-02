@@ -1,5 +1,11 @@
 Bloodline is under the MIT licence, see LICENSE. This file names work of others that it learned from.
 
+PoraUI 0.4.0
+Copyright 2026 Porabuild / PoraUI contributors, Apache License 2.0
+https://github.com/Porabuild/PoraUI
+  `app/` is built with its packages `poraui`, `poraui.core` and `poraui.theme`, unchanged. `poraui/` has its licence and its NOTICE, which go
+  into the site as `dist/poraui/`.
+
 neural-amp-modeler 0.13.0, 0.12.2, 0.12.0 and 0.10.0 (Python packages on PyPI)
 Copyright (c) 2019-2025 Steven Atkinson, MIT licence
 https://pypi.org/project/neural-amp-modeler/

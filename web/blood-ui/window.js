@@ -123,6 +123,7 @@ export async function openWindow(bytes, width, height, reduced) {
   if (typeof e.__wasm_call_ctors === 'function') callExport(() => e.__wasm_call_ctors())
   const handle = callExport(() => e.open_surface(width, height, reduced ? 1 : 0))
   if (!handle) throw Error('Failed to open window')
+  if (typeof e.app_wall === 'function') callExport(() => e.app_wall(handle, Date.now()))
 
   let headerPtr
   try {

@@ -977,6 +977,7 @@ const CALLS = {
     app_mix_job: ['h', 'out8'],
     app_mix_show: ['h', 'channel'],
     app_mix_done: ['h', 'f32'],
+    app_wall: ['h', 'time'],
     app_versions: ['h', 'json'],
     app_version_name: ['h', 'out8'],
     app_version_compare: ['h', 'id', 'json'],

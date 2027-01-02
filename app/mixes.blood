@@ -4,8 +4,9 @@ namespace app;
 
 /// Asks the host to do what `app_mix_job` says.
 priv const MIX_JOB: u32 = 250
-priv const MIXES_W: f64 = 392.0
+priv const MIXES_W: f64 = 420.0
 priv const MIX_ROW_H: f64 = 24.0
+priv const MIX_CARD_H: f64 = 92.0
 /// How much of the song is measured to compare two mixes, in seconds.
 priv const MIX_SPAN_S: f64 = 30.0
 /// Quieter than this, in LUFS, is silence.
@@ -29,6 +30,12 @@ pub enum MixMsg {
     Export
     /// A click inside the panel.
     Ignore
+    /// Chooses which mix is A or B.
+    Side { other: bool }
+    /// Turns both equally loud, or leaves them as they are.
+    Even { on: bool }
+    /// A press or a key in the A/B group.
+    Heard { event: poraui.ToggleGroupEvent }
 }
 
 @derive(Copy, Eq)
@@ -42,14 +49,20 @@ pub struct Mixing {
     volumes: bool = false
     some: bool = false
     stage: MixStage = .Idle
-    // The mix that is compared, and whether it is the one that is heard.
+    // A is the song now (0) or a kept mix; B is `other`. `hears` is true when B is heard.
+    side_a: u32 = 0
     other: u32 = 0
     hears: bool = false
-    // How much each is turned down so that both are equally loud: the song's own and the other. `.None` if one was silent.
+    /// Whether the louder of the two is turned down.
+    even: bool = true
+    // How much each is turned down so that both are equally loud: A and B. `.None` if one was silent.
     levels: Option<(f64, f64)> = .None
     // Counts what the host was asked for, and the seconds of the song to measure.
     turn: u32 = 0
     span: Option<(f64, f64)> = .None
+    /// Wall clock in milliseconds since 1970, and the UI clock when that was told.
+    wall: f64 = 0.0
+    wall_at: u64 = 0
 }
 
 /// Whether the song holds a mix that is only listened to.
@@ -77,51 +90,124 @@ priv fn Model.stop_mix(mut m: Model) {
 fn Model.check_mix(mut m: Model) { if !(m.mixing.stage is .Idle) && !m.song.in_trial() { m.stop_mix() } }
 
 /// Handles a message of the panel.
-pub fn Model.on_mixes(mut m: Model, msg: MixMsg) {
-    if msg is .Ignore { return }
+pub fn Model.on_mixes(mut m: Model, msg: MixMsg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if msg is .Ignore { return cmds }
     m.finish_edit()
     m.check_mix()
+    if msg is .Heard { event } {
+        if m.mixing.stage is .Comparing {
+            let items = m.mix_hear_items()
+            let selected = poraui.core.SelectedKeys.from_keys([if m.mixing.hears { "b" } else { "a" }], .Single)
+            let spec = poraui.ToggleButtonGroup { selection_mode: .Single, required: true, radius: .Sm }
+            if spec.apply(items.view_of(), mut selected, event, mut cmds) {
+                m.hear_mix(selected.contains("b"))
+            }
+        }
+        return cmds
+    }
     if msg is .Hear { other } {
         if m.mixing.stage is .Comparing { m.hear_mix(other) }
-        return
+        return cmds
+    }
+    if msg is .Even { on } {
+        m.mixing.even = on
+        if m.mixing.stage is .Comparing { m.hear_mix(m.mixing.hears) }
+        return cmds
+    }
+    if msg is .Side { other } {
+        m.pick_mix_side(other)
+        return cmds
     }
     m.stop_mix()
     m.notice = ""
-    if m.taking() && !(msg is .Toggle | .Volumes { .. } | .Some { .. } | .End) { m.notice = stop_first("change the mix"); return }
+    if m.taking() && !(msg is .Toggle | .Volumes { .. } | .Some { .. } | .End) { m.notice = stop_first("change the mix"); return cmds }
     match msg {
         .Toggle => m.mixing.open = !m.mixing.open
         .Volumes { on } => m.mixing.volumes = on
         .Some { on } => m.mixing.some = on
         .Keep => {
             m.mixing.open = true
-            if m.song.project().tracks.is_empty() { m.notice = "Add a track first."; return }
-            if m.song.mixes().len() >= session.MAX_MIXES { m.notice = "A song keeps up to ${session.MAX_MIXES} mixes. Delete one first."; return }
+            if m.song.project().tracks.is_empty() { m.notice = "Add a track first."; return cmds }
+            if m.song.mixes().len() >= session.MAX_MIXES { m.notice = "A song keeps up to ${session.MAX_MIXES} mixes. Delete one first."; return cmds }
             // Its name is there to be typed over.
-            if m.song.keep_mix(m.next_mix_name()) is .Some(id) { m.start_edit(.Mix { id }) } else { m.notice = "The settings of the plugins need too much room for another mix." }
+            if m.song.keep_mix_at(m.next_mix_name(), m.mix_wall()) is .Some(id) { m.start_edit(.Mix { id }) } else { m.notice = "The settings of the plugins need too much room for another mix." }
         }
         .Use { id } => {
-            if m.no_mix_tracks() { return }
+            if m.no_mix_tracks() { return cmds }
             let name = m.mix_name(id)
-            let .Some(gaps) = m.song.use_mix(id, m.mixing.volumes, m.mix_tracks()) else { m.notice = "“$name” does not fit into the song: it has too many effects now."; return }
+            let .Some(gaps) = m.song.use_mix(id, m.mixing.volumes, m.mix_tracks()) else { m.notice = "“$name” does not fit into the song: it has too many effects now."; return cmds }
             m.prune()
             m.notice = gaps_text(name, gaps)
         }
         .Compare { id } => {
-            if m.no_mix_tracks() { return }
+            if m.no_mix_tracks() { return cmds }
+            m.mixing.side_a = 0
             m.mixing.other = id
             m.mixing.levels = .None
-            m.start_job(if m.song.project().clips.is_empty() { .Comparing } else { .Measuring })
+            let measure = m.mixing.even && !m.song.project().clips.is_empty()
+            m.start_job(if measure { .Measuring } else { .Comparing })
             if m.mixing.stage is .Comparing { m.hear_mix(true) }
         }
         .Export => {
-            if m.song.mixes().is_empty() { m.notice = "There is nothing to export yet."; return }
+            if m.song.mixes().is_empty() { m.notice = "There is nothing to export yet."; return cmds }
             let silent = m.silent_export()
-            if !silent.is_empty() { m.notice = silent; return }
+            if !silent.is_empty() { m.notice = silent; return cmds }
             m.start_job(.Exporting)
         }
         .Rename { id } => m.start_edit(.Mix { id })
         .Delete { id } => if m.song.delete_mix(id) { m.notice = "Deleted a mix. Undo brings it back." }
-        .End | .Hear { .. } | .Ignore => ()
+        .End | .Hear { .. } | .Ignore | .Side { .. } | .Even { .. } | .Heard { .. } => ()
+    }
+    cmds
+}
+
+priv fn Model.mix_wall(m: Model) -> u64 {
+    if m.mixing.wall <= 0.0 { return 0 }
+    let extra = if m.clock.now > m.mixing.wall_at { (m.clock.now - m.mixing.wall_at).to_f64() / 1000000.0 } else { 0.0 }
+    (m.mixing.wall + extra).to_u64()
+}
+
+/// Tells the panel the wall clock, in milliseconds since 1970. False for a time that is not a number.
+@export("app_wall")
+pub fn app_wall(handle: u64, ms: f64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if !ms.is_finite() || ms < 0.0 { return false }
+    s.model.mixing.wall = ms
+    s.model.mixing.wall_at = s.model.clock.now
+    true
+}
+
+fn Model.mix_hear_items(m: Model) -> Vec<poraui.Item> {
+    let a = m.mix_side_name(m.mixing.side_a)
+    let b = m.mix_side_name(m.mixing.other)
+    [
+        poraui.Item { key: "a", label: if m.mixing.side_a == 0 { "Hear the song as it is" } else { "Hear $a" } }
+        poraui.Item { key: "b", label: "Hear $b" }
+    ]
+}
+
+fn Model.mix_side_name(m: Model, id: u32) -> str { if id == 0 { "The song now" } else { m.mix_name(id) } }
+
+priv fn Model.pick_mix_side(mut m: Model, other: bool) {
+    let all = m.song.mixes()
+    if all.is_empty() { return }
+    let ids: Vec<u32> = [0]
+    for (id, _) in all { ids.push(id) }
+    let now = if other { m.mixing.other } else { m.mixing.side_a }
+    let at = ids.find_index({ x => x == now }) ?? 0
+    let next = ids[(at + 1) % ids.len()]
+    if other { m.mixing.other = next } else { m.mixing.side_a = next }
+    if m.mixing.side_a == m.mixing.other && m.mixing.other != 0 {
+        let again = (ids.find_index({ x => x == next }) ?? 0) + 1
+        m.mixing.other = ids[again % ids.len()]
+    }
+    if !(m.mixing.stage is .Idle | .Exporting) && m.mixing.other != 0 {
+        m.mixing.levels = .None
+        let measure = m.mixing.even && !m.song.project().clips.is_empty()
+        if m.trying_mix() { m.song.restart(); m.song.turn_down(1.0) } else { m.start_job(if measure { .Measuring } else { .Comparing }) }
+        if measure && m.trying_mix() { m.mixing.stage = .Measuring; m.mixing.turn = std.u32.wrapping_add(m.mixing.turn, 1); m.mixing.span = .Some(m.mix_span()); m.ask(MIX_JOB, 0.0) }
+        else if m.mixing.stage is .Comparing { m.hear_mix(m.mixing.hears) }
     }
 }
 
@@ -176,7 +262,7 @@ fn Model.show_mix(mut m: Model, place: u64) -> bool {
     if !m.trying_mix() || place > all.len() { return false }
     let _ = m.song.restart()
     m.song.turn_down(1.0)
-    m.mixing.hears = place > 0
+    m.mixing.hears = place == m.mix_place(m.mixing.other) && m.mixing.other != 0
     // What is written to a file is whole.
     let whole = m.mixing.stage is .Exporting
     let ok = place == 0 || m.song.use_mix(all[place - 1].0, !whole && m.mixing.volumes, if whole { .None } else { m.mix_tracks() }).is_some()
@@ -185,15 +271,20 @@ fn Model.show_mix(mut m: Model, place: u64) -> bool {
     ok
 }
 
+priv fn Model.mix_place(m: Model, id: u32) -> u64 {
+    if id == 0 { return 0 }
+    (m.song.mixes().find_index({ x => x.0 == id }) ?? return 0) + 1
+}
+
 priv fn Model.hear_mix(mut m: Model, other: bool) {
-    let id = m.mixing.other
-    let at = m.song.mixes().find_index({ x => x.0 == id }) ?? return
-    if !m.show_mix(if other { at + 1 } else { 0 }) {
+    let id = if other { m.mixing.other } else { m.mixing.side_a }
+    if !m.show_mix(m.mix_place(id)) {
         m.stop_mix()
         m.notice = "This mix does not fit into the song: it has too many effects now."
         return
     }
-    if m.mixing.levels is .Some((own, its)) { m.song.turn_down(if other { its } else { own }) }
+    m.mixing.hears = other
+    if m.mixing.even && m.mixing.levels is .Some((own, its)) { m.song.turn_down(if other { its } else { own }) }
 }
 
 // The seconds of the song that are measured: the loop, or what comes from the playhead on.
@@ -213,8 +304,8 @@ fn Model.mix_job(m: Model) -> str {
     if !m.trying_mix() || m.mixing.stage is .Comparing { return "" }
     let all = m.song.mixes()
     let export = m.mixing.stage is .Exporting
-    let other = m.mixing.other
-    let places: Vec<u64> = if export { [i + 1 for i in 0..all.len()] } else { [0, (all.find_index({ x => x.0 == other }) ?? return "") + 1] }
+    let places: Vec<u64> = if export { [i + 1 for i in 0..all.len()] } else { [m.mix_place(m.mixing.side_a), m.mix_place(m.mixing.other)] }
+    if !export && (places[1] == 0 && m.mixing.other != 0) { return "" }
     let (start_s, end_s) = m.mixing.span ?? (0.0, 0.0)
     std.json.encode(MixJob { turn: m.mixing.turn, export, song: m.song.project().name.clone(), places, names: [x.1.clone() for x in all], start_s, end_s })
 }
@@ -259,101 +350,4 @@ pub fn app_mix_done(handle: u64, loud: [f32]) -> bool {
     s.model.end_mix_job(loud)
 }
 
-// Drawing
-
 priv fn ask_mix(msg: MixMsg) -> Msg { Msg.Mixes { msg } }
-
-priv fn mix_choice(mut v: ui.View<Msg>, name: str, on: bool, w: f64, msg: MixMsg) {
-    button(mut v, name, name, if on { .On } else { .Plain }, w, 22.0, false, ask_mix(msg))
-    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-}
-
-/// Draws the panel beside the main track. Everything around it stays in use.
-pub fn draw_mixes(mut v: ui.View<Msg>, m: Model) {
-    if !m.mixing.open { return }
-    let x = m.mixing
-    let all = m.song.mixes()
-    let rows = std.num.max(1, all.len()).to_f64() * MIX_ROW_H
-    let h = rows + if x.stage is .Idle { 124.0 } else { 180.0 }
-    let over = v.style(ui.Style { overlay: true, blocks_input: false })
-    let left = std.f64.max(0.0, m.w - HEADS_W - MIXES_W - 10.0)
-    let pad = ui.Insets { left: left.to_f32(), top: std.f64.clamp(m.h - STATUS_H - h - 8.0, 0.0, LANES_Y + 6.0).to_f32(), right: 0.0, bottom: 0.0 }
-    v.stack("mixes", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
-        let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DETAIL_RULE)), corners: .Sharp, pad: ui.Insets.all(1.0), overlay: true, blocks_input: true })
-        v.stack("box", ui.Box { w: px(MIXES_W), h: px(h), style: frame }) { mut v =>
-            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
-            v.on_click(ask_mix(.Ignore))
-            v.decorative()
-            v.col("content", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(12.0), gap: 7.0 }) { mut v =>
-                v.row("top", ui.Box { h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
-                    whole_line(mut v, "title", "Mixes", 14.0, ui.FACE_SEMIBOLD, TEXT)
-                    button(mut v, "keep", "Keep this mix", .On, 98.0, 24.0, false, ask_mix(.Keep))
-                    button(mut v, "export", "Export each as WAV", if all.is_empty() { .Off } else { .Plain }, 126.0, 24.0, false, ask_mix(.Export))
-                    v.describe(if all.is_empty() { ui.DISABLED } else { 0 }, "Writes the whole song once for every mix, in one ZIP.")
-                    close_button(mut v, "the mixes", "Close", 50.0, 24.0, ask_mix(.Toggle))
-                }
-                v.col("about", ui.Box { h: px(30.0) }) { mut v =>
-                    whole_line(mut v, "first", "Volume, pan, mute, sends, effects and macros of all tracks and Main.", 11.0, 0, DIM_TEXT)
-                    whole_line(mut v, "second", "Clips, notes, instruments and automation are the same in all mixes.", 11.0, 0, DIM_TEXT)
-                }
-                v.row("choices", ui.Box { h: px(22.0), gap: 10.0 }) { mut v =>
-                    group(mut v, "what") { mut v =>
-                        mix_choice(mut v, "Everything", !x.volumes, 82.0, .Volumes { on: false })
-                        mix_choice(mut v, "Only volumes", x.volumes, 92.0, .Volumes { on: true })
-                    }
-                    group(mut v, "where") { mut v =>
-                        mix_choice(mut v, "All tracks", !x.some, 74.0, .Some { on: false })
-                        mix_choice(mut v, "Selected tracks", x.some, 104.0, .Some { on: true })
-                    }
-                }
-                v.col("list", ui.Box { h: px(rows) }) { mut v =>
-                    if all.is_empty() { whole_line(mut v, "none", "Keep a mix, go on working, and click its name to have it back.", 11.0, 0, TEXT) }
-                    for (id, name) in all { mix_row(mut v, m, id, name) }
-                }
-                if !(x.stage is .Idle) { mix_bar(mut v, m) }
-            }
-        }
-    }
-}
-
-priv fn mix_row(mut v: ui.View<Msg>, m: Model, id: u32, name: str) {
-    v.row_ix(id.to_u64(), ui.Box { h: px(MIX_ROW_H), gap: 4.0, align: .Center }) { mut v =>
-        if m.edit is .Some(e) && e.what == (Editing.Mix { id }) { edit_field(mut v, e, "Name of the mix", 178.0, 22.0) } else {
-            let compared = !(m.mixing.stage is .Idle | .Exporting) && m.mixing.other == id
-            value_button(mut v, "use", "Use the mix $name", name, if compared && m.mixing.hears { .On } else { .Field }, 178.0, 22.0, ui.Font.sized(11.0, ui.FACE_SEMIBOLD), ask_mix(.Use { id }))
-        }
-        button(mut v, "compare", "Compare", .Plain, 64.0, 22.0, false, ask_mix(.Compare { id }))
-        v.describe(0, "Goes back and forth between the song as it is and $name.")
-        button(mut v, "rename", "Rename", .Plain, 58.0, 22.0, false, ask_mix(.Rename { id }))
-        v.describe(0, name)
-        button(mut v, "delete", "Delete", .Plain, 50.0, 22.0, false, ask_mix(.Delete { id }))
-        v.describe(0, name)
-    }
-}
-
-// What is heard while two are compared, or how far the host is.
-priv fn mix_bar(mut v: ui.View<Msg>, m: Model) {
-    let x = m.mixing
-    let name = m.mix_name(x.other)
-    let text = match x.stage {
-        .Exporting => "Exporting. If the song plays, you hear the mixes in turn."
-        .Measuring => "Measuring how loud both are…"
-        _ => if x.levels is .Some((own, its)) { if std.f64.min(own, its) > 0.994 { "Both are equally loud as they are." } else { "Equally loud: ${if own < its { "the song now" } else { "“$name”" }} is ${short_number(-20.0 * std.f64.log10(std.f64.min(own, its)), 1)} dB lower." } } else { "Not equally loud: there was no sound to measure here." }
-    }
-    v.col("bar", ui.Box { h: px(49.0), gap: 5.0 }) { mut v =>
-        whole_line(mut v, "state", text, 11.0, 0, TEXT)
-        v.row("sides", ui.Box { h: px(24.0), gap: 8.0 }) { mut v =>
-            if x.stage is .Comparing {
-                group(mut v, "heard") { mut v =>
-                    for other in [false, true] {
-                        let on = x.hears == other
-                        value_button_with(mut v, if other { "other" } else { "now" }, if other { "Hear $name" } else { "Hear the song as it is" }, if other { name } else { "The song now" }, if on { .On } else { .Plain }, if other { 150.0 } else { 100.0 }, 24.0, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center), ask_mix(.Hear { other })) { mut v =>
-                            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-                        }
-                    }
-                }
-            }
-            button(mut v, "end", "Stop", .Plain, 50.0, 24.0, false, ask_mix(.End))
-        }
-    }
-}

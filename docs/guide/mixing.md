@@ -211,8 +211,9 @@ and track delay are not part of a mix and stay as they are. A setting that autom
 - A track that came after the mix was kept stays as it is, and one that was deleted stays away. The line at the bottom names both.
 - A frozen track has its effects in its audio, so only its volume, pan, mute and sends change.
 
-**Compare** goes back and forth between the song now and a mix. Bloodline first measures up to 30 seconds from the playhead, or the
-[loop](words.md#loop), and turns the louder one down, because louder often seems better. What you compare is not kept: press **Stop** and click the
+**Compare** puts the song now on **A** and that mix on **B**. Choose another mix for either side, press **A** or **B** to hear it
+without a gap, and read what differs, the largest first. Bloodline first measures up to 30 seconds from the playhead, or the
+[loop](words.md#loop), and turns the louder one down if **Equally loud** is on, because louder often seems better. What you compare is not kept: press **Stop** and click the
 name if you want it. Any other change ends comparing too, and your song is as before.
 
 **Export each as WAV** writes the whole song once for every mix, in one ZIP.

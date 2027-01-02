@@ -312,7 +312,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Grouped { msg: asked } => m.on_grouped(asked)
         .Shortcuts { msg: asked } => if m.drag.is_none() { m.on_shortcuts(asked) }
         .Chains { msg: asked } => if m.drag.is_none() { cmds = m.on_chains(move asked, move cmds) }
-        .Mixes { msg: asked } => if m.drag.is_none() { m.on_mixes(asked) }
+        .Mixes { msg: asked } => if m.drag.is_none() { cmds = m.on_mixes(asked, move cmds) }
         .Sheet { msg: asked } => if m.drag.is_none() { m.notice = ""; m.finish_edit(); on_sheet(mut m, asked) }
         .Heavy { msg: asked } => if m.drag.is_none() { m.on_heavy(asked) }
         .Hues { msg: asked } => if m.drag.is_none() { m.on_hues(asked) }
