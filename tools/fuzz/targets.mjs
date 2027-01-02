@@ -1199,6 +1199,7 @@ const CALLS = {
     app_idea_track: ['h'],
     app_cursor: ['h'],
     app_page_waits: ['h'],
+    app_floating_panels: ['h', 'out64'],
     app_face_info: ['h'],
     app_face_keys: ['h'],
     app_face_layout: ['h'],

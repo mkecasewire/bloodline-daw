@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import test from 'node:test'
-import { close, drag, facing, openFace, resized } from './face-window.js'
+import { beside, cutOut, close, drag, facing, openFace, resized } from './face-window.js'
 
 const storage = () => ({ items: {}, getItem(key) { return this.items[key] ?? null }, setItem(key, value) { this.items[key] = value } })
 
@@ -84,7 +84,7 @@ test('open, detach, return, detach, close and reopen, with no hidden-page frame 
     app_face_front(h, on) { front = on; return true },
     app_face_open: () => true, app_face_close() { retired++ },
     app_face_size: () => (800 << 16) + 400, app_face_selected: () => 1, app_shortcuts: () => 0,
-    app_page_waits: () => false,
+    app_page_waits: () => false, app_floating_panels: () => 0,
     app_face_waits: () => !!front, app_face_keys: () => 5n, app_face_layout: () => 27n,
     app_face_info(h, ptr) {
       const data = new TextEncoder().encode('1 5 3\nKick maker\nBright')
@@ -150,7 +150,7 @@ test('pinned face key switches the shared live route to A and restores selected 
   const b = { id: 2, effects: ['Chord'], layers: [1], fingers: false }
   let route = b
   const x = {
-    app_page_waits: () => false, app_face_selected: () => b.id, app_face_size: () => (900 << 16) + 520,
+    app_page_waits: () => false, app_floating_panels: () => 0, app_face_selected: () => b.id, app_face_size: () => (900 << 16) + 520,
     app_face_key(h, down) { route = down ? a : b; return true },
   }
   const played = []
@@ -181,7 +181,7 @@ test('automatic windows fit above the panel, respect Pin and leave the keyboard 
   const x = {
     memory: { buffer: new ArrayBuffer(512) }, blood_alloc: () => 8, blood_free() {},
     app_face_space: () => 40 * 2 ** 32 + 1032 * 65536 + available,
-    app_page_waits: () => false,
+    app_page_waits: () => false, app_floating_panels: () => 0,
     app_face_size: (_, id) => id === 2 ? (1000 << 16) + 446 : (1152 << 16) + 700, app_face_selected: () => selected,
     app_face_front: () => true, app_shortcuts: () => 0,
     app_face_info(h, ptr) {
@@ -255,6 +255,7 @@ test('a page question gets focus and Escape without retiring or moving the float
   t.after(() => { for (const key of Object.keys(setup)) delete globalThis[key] })
   const x = {
     app_face_size: () => (800 << 16) + 400, app_face_selected: () => 1,
+    memory: { buffer: new ArrayBuffer(1024) }, blood_alloc: () => 8, blood_free() {}, app_floating_panels: () => 0,
     app_page_waits: () => waiting, app_face_key: () => true,
   }
   const notes = []
@@ -334,4 +335,75 @@ test('each front lies inside a small page with readable texts, and a window put 
   song.dispatchEvent(new Event('resize'))
   assert.deepEqual(box(), put)
   song.faceLink.close()
+})
+
+// Whether a point of the window shows the window and not the hole in it.
+function covers(shape, x, y) {
+  if (!shape) return true
+  const boxes = [...shape.matchAll(/M(-?\d+) (-?\d+)H(-?\d+)V(-?\d+)/g)].map(m => m.slice(1).map(Number))
+  return boxes.filter(([l, t, r, b]) => x >= l && x < r && y >= t && y < b).length % 2 === 1
+}
+
+test('crossing panels are both seen through the window', () => {
+  const box = { width: 400, height: 300, left: 100, top: 50 }
+  const shape = cutOut(box, [{ left: 150, top: 100, right: 300, bottom: 200 }, { left: 250, top: 150, right: 600, bottom: 260 }])
+  for (const [x, y, seen] of [[10, 10, true], [60, 60, false], [170, 120, false], [380, 200, false], [420, 200, false], [60, 180, true]]) assert.equal(covers(shape, x, y), seen)
+  assert.equal(cutOut(box, [{ left: 600, top: 100, right: 700, bottom: 200 }]), '')
+  const page = { top: 60, width: 1000, height: 700 }
+  const keys = [{ left: 50, top: 400, right: 950, bottom: 690 }]
+  assert.deepEqual(beside({ left: 200, top: 200, width: 500, height: 300 }, keys, page), { left: 200, top: 92, right: 700, bottom: 392 })
+  assert.equal(beside({ left: 200, top: 200, width: 500, height: 500 }, keys, page), undefined)
+})
+
+test('what was opened last lies in front, and a press on the window or on a panel changes that', t => {
+  const song = new EventTarget(), inside = new EventTarget()
+  const frame = { style: {}, remove() {}, contentWindow: inside }
+  let drawn = [], film
+  const setup = {
+    window: song, innerWidth: 1280, innerHeight: 720, localStorage: { getItem: () => '{"1":{"left":200,"top":300}}', setItem() {} },
+    document: { activeElement: null, createElement: () => frame, body: { append() {} }, getElementById: id => id === 'film' ? film : null },
+  }
+  Object.assign(globalThis, setup)
+  t.after(() => { for (const key of Object.keys(setup)) delete globalThis[key] })
+  const x = {
+    memory: { buffer: new ArrayBuffer(2048) }, blood_alloc: () => 8, blood_free() {},
+    app_page_waits: () => false, app_face_size: () => (800 << 16) + 300, app_face_selected: () => 1,
+    app_face_front: () => true, app_shortcuts: () => 0, app_face_key: () => true,
+    app_face_keys: () => 0n, app_face_layout: () => 0n, app_face_waits: () => false,
+    app_face_info(h, ptr) {
+      const data = new TextEncoder().encode('1 1 1\nPiano\nSound')
+      new Uint8Array(x.memory.buffer, ptr, data.length).set(data)
+      return data.length
+    },
+    app_floating_panels(h, ptr) {
+      if (ptr) new Float64Array(x.memory.buffer, ptr, drawn.length).set(drawn)
+      return drawn.length
+    },
+  }
+  const notes = []
+  openFace({ exports: x, handle: 2n, wake() {} }, 1, { press: pitch => notes.push(pitch) })
+  const link = song.faceLink
+  link.ready({ listenFor() {}, close() {} }, { title() {}, keys() {}, focus() {} })
+  link.wake()
+  const seen = (px, py) => covers(frame.style.clipPath, px - 200, py - 300)
+  const press = (at, clientX, clientY) => at.dispatchEvent(Object.assign(new Event('pointerdown'), { clientX, clientY }))
+  assert.ok(seen(500, 500))
+  link.play(60)
+  drawn = [0, 190, 430, 900, 260]
+  link.wake()
+  assert.ok(!seen(500, 500) && seen(500, 350), 'the keyboard is in front where it lies')
+  assert.equal(frame.style.left, '200px', 'a window put by hand stays')
+  link.wake()
+  press(inside, 10, 10)
+  assert.ok(seen(500, 500), 'the window is back in front')
+  link.wake()
+  assert.ok(seen(500, 500))
+  press(song, 1050, 500)
+  assert.ok(!seen(500, 500), 'a press on the rest of the keyboard brings it back')
+  drawn = []
+  film = { hidden: false, getBoundingClientRect: () => ({ left: 300, top: 320, right: 600, bottom: 420 }) }
+  link.wake()
+  assert.ok(seen(500, 500) && !seen(500, 350), 'the keyboard is gone and the video is in front')
+  assert.deepEqual(notes, [60], 'the held key still sounds')
+  link.close()
 })

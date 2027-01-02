@@ -421,6 +421,38 @@ pub fn app_page_waits(handle: u64) -> bool {
     false
 }
 
+// Every panel that floats over the song, by its box in `draw`. Menus and questions are in `app_page_waits`.
+priv const FLOATING: [(str, str); 15] = [
+    ("live", "box"), ("play-surface", "box"), ("chord-pads", "box"), ("gamepad", "box"), ("lyrics", "box"), ("large", "sheet"),
+    ("meters", "box"), ("loudness", "box"), ("ideas", "box"), ("drummer", "box"), ("notepad", "box"), ("mixes", "box"),
+    ("take-panel", "box"), ("to-do", "box"), ("chord-shapes", "sheet")
+]
+
+/// The panels that float over the song, as they were drawn last: five numbers for each, its number in `FLOATING`, then left, top,
+/// width and height in page pixels. Returns how many numbers there are. 0 while the window is in front.
+@export("app_floating_panels")
+pub fn app_floating_panels(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if s.model.face.front || s.model.stage.on { return 0 }
+    let scale = s.model.prefs.size.to_f64() / 100.0
+    let root = ui.Id.root().child("root")
+    let n = 0u64
+    for i in 0..FLOATING.len() {
+        let (name, box) = FLOATING[i]
+        let .Some(r) = s.surface.win.rect_of(root.child(name).child(box)) else { continue }
+        if n + 5 <= out.len() {
+            out[n] = i.to_f64()
+            out[n + 1] = r.x.to_f64() * scale
+            out[n + 2] = r.y.to_f64() * scale
+            out[n + 3] = r.w.to_f64() * scale
+            out[n + 4] = r.h.to_f64() * scale
+        }
+        n += 5
+    }
+    n.to_u32()
+}
+
 /// Whether the surface that is not in front has to be stepped, because something changed through this one.
 @export("app_face_waits")
 pub fn app_face_waits(handle: u64) -> bool {
