@@ -95,8 +95,8 @@ test "closing the panel or changing the clip stops the listening, and bad or lat
     assert p.m.song.trim_end(clip, 10.0) && !take_hits(mut p.m, clip, LOOP_ROWS) && p.m.menu is .None
 }
 
-// The place of each cut in the clip, in milliseconds.
-priv fn cut_places(m: Model) -> str { std.text.join([short_number(s.inside * 1000.0, 1) for s in slices_of_clip(m)], " ") }
+// The place of each cut in the clip, in whole milliseconds: the pointer has steps of a 16th of a pixel.
+priv fn cut_places(m: Model) -> str { std.text.join([short_number(std.f64.round(s.inside * 1000.0), 0) for s in slices_of_clip(m)], " ") }
 
 test "a line pulled with the pointer stays when the sensitivity moves, and a clip begins there" {
     let (r, id) = cutting()
@@ -151,7 +151,7 @@ test "the keys choose, play and pull the pieces, and buttons add a line and take
     assert cut_places(r.m) == "0 525 980"
     r.redraw()
     r.press_button("Add line")
-    assert cut_places(r.m) == "0 525 752.5 980" && r.m.slicing.edits.get().chosen == 2
+    assert cut_places(r.m) == "0 525 753 980" && r.m.slicing.edits.get().chosen == 2
     r.press_button("Remove line")
     assert cut_places(r.m) == "0 525 980"
     for _ in 0..5 { r.m.on_slices(.Step { later: false }) }
