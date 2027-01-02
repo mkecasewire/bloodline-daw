@@ -567,6 +567,7 @@ pub enum Msg {
     Looper { msg: LooperMsg }
     /// Fits the open Phase fit to this track. For 0 it asks which one, or stops listening.
     FitPhase { track: u32 }
+    GluePoint { event: poraui.ChartEvent }
     /// For the panel that finishes a mix; see `on_finish`.
     Finish { action: FinishAction }
     /// For the panel that matches a song; see `on_match`.
@@ -1037,6 +1038,8 @@ pub struct Model {
     /// The person's foot switch stays down until the next press; see `by_foot`.
     pub loop_stays: bool = false
     pub fitting: PhaseFitting = PhaseFitting {}
+    // In a box: the compiler for the browser refuses a `State` that is much larger.
+    pub glue_seen: std.Box<GlueSeen> = std.Box.new(GlueSeen.new())
     /// The picture of the open Sampler or Granular.
     pub sample_view: SampleView = SampleView {}
     pub ideas: Ideas = Ideas {}

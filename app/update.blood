@@ -708,6 +708,11 @@ priv fn command(mut m: Model, move msg: Msg) {
         .LearnNoise => m.learn_noise()
         .Looper { msg: asked } => m.on_looper(asked)
         .FitPhase { track } => m.fit_phase(track)
+        .GluePoint { event } => {
+            let seen = m.glue_seen.take()
+            seen.state.apply(event)
+            m.glue_seen.set(move seen)
+        }
         .Finish { action } => m.on_finish(action)
         .Match { action } => m.on_match(action)
         .References { action } => m.on_reference(action)

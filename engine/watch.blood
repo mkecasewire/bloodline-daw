@@ -13,6 +13,8 @@ priv struct Watch {
     /// The most it turned down since the last read, in dB, and the peak of the sound it goes by.
     cut: f32 = 0.0
     peak: f32 = 0.0
+    /// For Glue, the most that the middle and the sides lost since the last read, in dB.
+    glue: [f32; 2] = [0.0; 2]
     /// The peaks before and after it since the last read.
     peak_in: f32 = 0.0
     peak_out: f32 = 0.0
@@ -84,6 +86,7 @@ priv fn rest_watch(mut w: Watch) {
     w.after.reset()
     w.pair.reset()
     w.cut = 0.0
+    w.glue = [0.0; 2]
     w.peak = 0.0
     w.peak_in = 0.0
     w.peak_out = 0.0
@@ -101,6 +104,7 @@ priv fn peak_db(peak: f32) -> f32 {
 
 /// Writes what the watched effect does and begins its peaks anew, if `out` holds it. Returns the values needed, 0 without one.
 /// For Phase fit, what `fx.PhaseEar` heard since the last read comes behind them.
+/// For Glue, what the middle and the sides lost comes there.
 /// For a sampler or a granular instrument it writes where each voice or grain is in the recording, from 0 to 1.
 pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
     if e.watch.is_empty() { return 0 }
@@ -113,9 +117,14 @@ pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
     }
     let id = e.watch[0].id
     let fits = e.units.find_index({ u => u.id == id && u.kind == catalog.PHASEFIT }).is_some()
-    let need = if fits { WATCHED + fx.PHASE_HEARD } else { WATCHED }
+    let glues = e.units.find_index({ u => u.id == id && u.kind == catalog.BUS_GLUE }).is_some()
+    let need = if fits { WATCHED + fx.PHASE_HEARD } else if glues { WATCHED + 2 } else { WATCHED }
     if out.len() < need { return need }
     if fits { e.watch[0].pair.read(mut out[WATCHED..]) }
+    if glues {
+        for i in 0..2u64 { out[WATCHED + i] = if e.watch[0].glue[i].is_finite() { std.num.max(0.0, e.watch[0].glue[i]) } else { 0.0 } }
+        e.watch[0].glue = [0.0; 2]
+    }
     let before = e.watch[0].before.read()
     let after = e.watch[0].after.read()
     let cut = std.mem.replace(mut e.watch[0].cut, 0.0)
