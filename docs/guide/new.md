@@ -34,6 +34,9 @@ takes the marks away.
 - **See which operator changes which in Six operators.** While a note sounds, a light runs along each line of its window, from the operator
   that sends to the one that is changed. The line is bright while the sender is loud, and the light is quick at a high ratio. See
   [Each instrument](each-instrument.md).
+- **Let a sweep arrive exactly where the next part begins.** The window of **Transitions** now has a ruler with the bars and
+  the named parts of your song. If the note ends less than a bar before or after a part, the ruler says by how much. Click
+  the mark at its end to make the note fit. See [Each instrument in detail](each-instrument.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on
