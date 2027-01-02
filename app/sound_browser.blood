@@ -71,6 +71,8 @@ pub struct SoundBrowser {
     sign: SoundSign = SoundSign {}
     /// The key that is being handled is Escape, with which the search of PoraUI would only empty itself.
     escape: bool = false
+    /// Timestamp of the surface displaying the list, including a separate instrument window.
+    surface_ns: u64 = 0
     /// When a sound of the list was last clicked.
     clicked: Option<u64> = .None
     /// The keyboard is at another control of the panel than the search.
@@ -298,8 +300,8 @@ priv fn Model.in_sounds(mut m: Model, move msg: BrowseMsg, mut cmds: ui.Cmds<Msg
         }
         .Pick { at } => {
             // PoraUI's list tells of single clicks only.
-            let now = m.clock.now
-            let twice = m.browse.at == .Some(at) && m.browse.clicked is .Some(t) && now - t < TWICE_NS
+            let now = m.browse.surface_ns
+            let twice = m.browse.at == .Some(at) && m.browse.clicked is .Some(t) && now.saturating_sub(t) < TWICE_NS
             m.browse.clicked = .Some(now)
             if twice {
                 if !m.browse.asking { m.enter_sound() }

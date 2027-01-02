@@ -101,7 +101,9 @@ fn Model.like_sound(mut m: Model, of: SoundOf) {
 
 /// Moves the sign beside the sound that is heard, and takes it away after the phrase. Says when to come back.
 pub fn Model.pace_sign(mut m: Model, now: u64) -> Option<ui.Wakeup> {
-    if !m.browse.sign.on || !m.sounds_here() { return .None }
+    if !m.sounds_here() { return .None }
+    m.browse.surface_ns = now
+    if !m.browse.sign.on { return .None }
     let since = m.browse.sign.since ?? now
     m.browse.sign.since = .Some(since)
     if !m.browse.trying || (!m.clock.playing && now >= since + SIGN_NS) {
