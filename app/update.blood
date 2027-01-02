@@ -57,7 +57,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     // Looking at a control closes, ends and clears nothing.
     if msg is .NoisePrint { .. } { command(mut m, move msg); return cmds }
     if msg is .Explain { msg: asked } {
-        if asked is .Over { .. } | .Focus { .. } | .Rest { .. } | .Cool { .. } | .Card { .. } {
+        if asked is .Over { .. } | .Inside { .. } | .Focus { .. } | .Rest { .. } | .Cool { .. } | .Card { .. } {
             m.on_explain(asked)
             match asked {
                 .Over { topic, .. } => arm_look(mut m, mut cmds, topic.is_some(), false)
@@ -762,7 +762,15 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Lock { msg: asked } => m.on_lock(asked)
         .ClipSound { msg: asked } => m.on_clip_sound(asked)
         .Kick { msg: asked } => m.on_kick(asked)
-        .DyneqChart { event } => { m.dyneq_chart.apply(event); m.stale = true }
+        .DyneqChart { event } => {
+            match event {
+                .Inspect { .. } => m.on_explain(.Inside { kind: .Some(catalog.DYNAMIC_EQ) })
+                .Leave => m.on_explain(.Inside { kind: .None })
+                _ => ()
+            }
+            m.dyneq_chart.apply(event)
+            m.stale = true
+        }
         .DyneqBand { band } => m.pick_dyneq_band(band)
         .DyneqNudge { band, way } => m.nudge_dyneq_band(band, way)
         .FindLoop => m.find_loop()

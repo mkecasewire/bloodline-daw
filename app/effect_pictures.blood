@@ -16,8 +16,8 @@ priv const ECHO_LOW: f64 = -48.0
 priv const TAIL_LOW: f64 = -60.0
 /// How near a press must be to take a handle.
 priv const HANDLE_NEAR: f64 = 10.0
-/// Dynamic EQ has six columns, so they yield more.
-priv fn picture_cell(kind: u32) -> f64 { if kind == catalog.DYNAMIC_EQ { 88.0 } else { PICTURE_CELL } }
+/// Dynamic EQ has six columns, so they yield more. Filter and Harmony yield a little, which keeps the level meter at 1280.
+priv fn picture_cell(kind: u32) -> f64 { if kind == catalog.DYNAMIC_EQ { 88.0 } else if kind == catalog.FILTER || kind == catalog.PITCHER { 180.0 } else { PICTURE_CELL } }
 
 /// Whether a drawing stands right of the settings.
 priv fn has_drawing(kind: u32) -> bool {

@@ -125,7 +125,7 @@ pub fn draw_limiter_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f6
             let words = if passed.is_empty() { "" } else if w >= 220.0 { "Held back $both" } else if w >= 160.0 { both } else { "${std.text.fmt_f64_fixed(most, 1)} dB, ${share_text(share)}" }
             let style = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(BUTTON_HOVER)), corners: .Sharp, font: ui.Font.sized(0.0, 0), pad: ui.Insets.all(0.0) })
             v.button_box("say", "What the Limiter held back", px(wide), px(METER_NAMES_H), style, Msg.SayLimited)
-            v.describe(0, words)
+            teach(mut v, m, .Drawing { kind: catalog.LIMITER }, 0, words)
             v.text_box("words", words, px(wide), px(METER_NAMES_H), v.style(ui.Style { color: .Some(rgb(TEXT)), font: ui.Font.sized(10.0, 0) }))
             v.decorative()
         }
