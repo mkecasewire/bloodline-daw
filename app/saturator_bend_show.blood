@@ -114,8 +114,8 @@ priv fn saturator_line(mut v: ui.View<Msg>, m: Model, x: session.Device, peak: f
     write(mut v, if w < 130.0 { "$said dB" } else { "After Drive: $said dB" }, 6.0, h - SATURATOR_TEXT_H, w - 8.0, 13.0, DIM_TEXT, ui.Font.sized(10.0, 0))
     let n = SATURATOR_PLACES
     let data = poraui.ChartData.new([saturator_level(saturator_place(i, n)) for i in 0..n], [
-        poraui.ChartSeries { label: "Out", values: saturator_curve(p[catalog.SAT_CURVE].to_u64(), n), color: .Some(pora(FILL)) }
-        poraui.ChartSeries { label: "Used now", values: saturator_used(p, peak, n), color: .Some(pora(if x.on { LINK } else { BUTTON_EDGE })) }
+        poraui.ChartSeries { label: "Out", values: saturator_curve(p[catalog.SAT_CURVE].to_u64(), n), color: .Some(pora(BUTTON_EDGE)) }
+        poraui.ChartSeries { label: "Used now", values: saturator_used(p, peak, n), color: .Some(pora(if x.on { LINK } else { FILL })) }
     ], poraui.core.ChartFormat.Fixed { places: 2 }).with_range(.Some(-SATURATOR_TALL), .Some(SATURATOR_TALL)).with_titles("Out", "In, after Drive")
     poraui.line_chart(mut v, "curve", "Saturator, from in to out", data, m.saturator_chart.get(), pora_theme(m), poraui.Chart {
         width: w.to_f32(), height: low.to_f32(), stretch: true, curve: .Linear, grid: false, axes: false, legend: false, from_zero: false
@@ -137,7 +137,8 @@ priv fn saturator_wave(mut v: ui.View<Msg>, x: session.Device, peak: f64, w: f64
     let wave = fx.picture_saturated(x.params, STROKES, high)
     effect_line(mut v, "before", g, [saturator_at(g, i.to_f64() / 100.0, high * std.f64.sin(std.f64.TAU * i.to_f64() / 100.0)) for i in 0..101u64], FILL, 1.0)
     effect_line(mut v, "after", g, [saturator_at(g, i.to_f64() / STROKES.to_f64(), wave[i]) for i in 0..STROKES + 1], if x.on { LINK } else { BUTTON_EDGE }, 2.0)
-    if w >= 130.0 { legend(mut v, g, "Before", "After") }
+    let under = Plot { w, h, x: left, y: h - SATURATOR_TEXT_H - 2.0, wide: g.wide, high: SATURATOR_TEXT_H, on: x.on }
+    if w >= 130.0 { legend(mut v, under, "Before", "After") }
 }
 
 // The four curves as small pictures. The arrow keys go from one to the next.
@@ -151,11 +152,15 @@ priv fn saturator_picks(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64
             let edge: f64 = if on { 2.0 } else { 1.0 }
             block(mut v, 2.0 + edge, 1.0 + edge, wide - 4.0 - 2.0 * edge, SATURATOR_ROW_H - 3.0 - 2.0 * edge, rgb(FIELD))
             write(mut v, SATURATOR_NAMES[i], 2.0, SATURATOR_SMALL_H + 2.0, wide - 4.0, 12.0, if on { TEXT } else { DIM_TEXT }, ui.Font.aligned(10.0, if on { ui.FACE_SEMIBOLD } else { 0 }, .Center))
-            placed(mut v, "small", 6.0, 3.0) { mut v =>
+            let values = saturator_curve(i, SATURATOR_SMALL_PLACES)
+            let (low, high) = (values.fold(0.0, |a, y| std.f64.min(a, y)), values.fold(0.0, |a, y| std.f64.max(a, y)))
+            // A sparkline stretches over its box, 2 pixels from its edge. Each box is as high as its curve, so that all four have one scale.
+            let scale = (SATURATOR_SMALL_H - 4.0) / (2.0 * SATURATOR_TALL)
+            placed(mut v, "small", 6.0, 3.0 + scale * (SATURATOR_TALL - high)) { mut v =>
                 let ink = pora(if on && x.on { LINK } else { FILL })
-                let data = poraui.ChartData.new(["" for _ in 0..SATURATOR_SMALL_PLACES], [poraui.ChartSeries { label: "Out", values: saturator_curve(i, SATURATOR_SMALL_PLACES), color: .Some(ink) }], .Decimal)
+                let data = poraui.ChartData.new(["" for _ in 0..SATURATOR_SMALL_PLACES], [poraui.ChartSeries { label: "Out", values: values.clone(), color: .Some(ink) }], .Decimal)
                 poraui.sparkline(mut v, "line", "", data, pora_theme(m), poraui.Sparkline {
-                    width: (wide - 12.0).to_f32(), height: SATURATOR_SMALL_H.to_f32(), curve: .Linear, fill: false, endpoint: false, animate: false, ground: .Some(pora(FIELD))
+                    width: (wide - 12.0).to_f32(), height: (4.0 + scale * (high - low)).to_f32(), curve: .Linear, fill: false, endpoint: false, animate: false, ground: .Some(pora(FIELD))
                 })
                 v.decorative()
             }
