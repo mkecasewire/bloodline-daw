@@ -26,6 +26,10 @@ A branch begun with an older Blood needs `main` merged into it. Then run `blood 
 - A package whose code names another package must list it in its own `package.blood`, also one it got through a third.
 - `ui.FieldSelection` is `ui.doc.Selection`.
 - Filters of `audio` no longer have functions ending in `_at_sr`: `audio.CytomicSvf.new_at_sr(hz, q, rate)` is `audio.CytomicSvf.new(hz, q, rate)`, and `set_params_at_sr` is `set_params`.
+- A conflict in `package.lock`: take the one of `main`. If your branch adds PoraUI, write `allow_ffi: true` on `Dep { name: "poraui", … }` in
+  `app/package.blood` (0.4.0 and 0.5.0 both work). Then run `blood pkg update`.
+- `swap temporary exceeds the fixed 1 MiB` comes only from `node tools/build.mjs app`: an export that holds `State` swaps too much. Move that
+  work into an `@inline(never)` function of `Model`, as `Model.keep_texts` in `app/plugin_lanes.blood`, and put large new parts of `Model` in `std.Box`.
 - For `call_aliases` where a text is a borrowed value in one branch and made in another, `.clone()` the borrowed one.
 
 ## Pick up work
