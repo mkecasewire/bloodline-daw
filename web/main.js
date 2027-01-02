@@ -1549,6 +1549,7 @@ const controls = createControls({
     return ok
   },
   report: sendControllers,
+  activity: (row, text) => sendControllers(100 + row, text),
 })
 addEventListener('keyup', (event) => {
   if (event.code === 'KeyL' && ui && !appFailed && ui.exports.app_control_gesture(ui.handle, 4, 14, 0, 0)) {
@@ -2900,6 +2901,7 @@ function perform(effect, argument) {
       if (argument === 6) return controls.forgetKnobs()
       if (argument === 7 || argument === 8) return controls.chooseKnobs({ here: argument === 8 })
       if (argument === 9 || argument === 10) return controls.chooseKnobs({ macros: argument === 10 })
+      if (argument === 11) return settle(Promise.resolve(controls.undoRemove()))
       if (argument >= 100) return settle(Promise.resolve(controls.remove(Math.floor(argument - 100))))
       return
     case EFFECT.controllerLearn: {

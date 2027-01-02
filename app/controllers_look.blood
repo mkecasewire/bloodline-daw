@@ -1,0 +1,43 @@
+/// The MIDI event belongs to the input row, even if two devices have the same name.
+namespace app;
+
+priv fn controller_row(mut v: ui.View<Msg>, c: Controllers, i: u64, x: f64, y: f64, w: f64) {
+    let show = c.monitor && i < c.last.len() && !c.last[i].is_empty()
+    let active = show && c.active[i]
+    if active { block(mut v, x, y, w, 19.0, rgb(ON)) }
+    let ink = if active { CHALK } else { TEXT }
+    write(mut v, "In: ${c.inputs[i]}", x + 4.0, y + 2.0, w - (if show { 150.0 } else { 8.0 }), 15.0, ink, ui.Font.sized(11.0, 0))
+    if show { write(mut v, c.last[i], x + w - 144.0, y + 2.0, 140.0, 15.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Right)) }
+}
+
+priv fn controller_help(mut v: ui.View<Msg>, m: Model, width: f64) {
+    v.col("access", ui.Box { w: px(width), h: px(110.0) }) { mut v =>
+        poraui.alert(mut v, "blocked", pora_theme(m), poraui.Alert {
+            title: "Allow MIDI for this site", color: .Warning
+            description: "Firefox · Clear the MIDI block by the address bar, then try again. Chromium · Open Site settings by the address bar and allow MIDI."
+        }, .None)
+    }
+}
+
+priv fn controller_table(mut v: ui.View<Msg>, m: Model, c: Controllers, width: f64) {
+    let items: Vec<poraui.Item> = []
+    for i in 0..c.assigned.len() {
+        let label = if i < c.duplicate.len() && c.duplicate[i] { "Used twice · ${c.assigned[i]}" } else { c.assigned[i].clone() }
+        items.push(poraui.Item { key: "$i", label })
+    }
+    let table = poraui.Collection.new(move items, .Single)
+    let cols = [poraui.TableColumn { title: "Assignment and control", sortable: false }]
+    v.row("grid", ui.Box { w: px(width), h: px(48.0 + 32.0 * c.assigned.len().to_f64()), gap: 4.0 }) { mut v =>
+        poraui.table(mut v, "mapping", table, cols, pora_theme(m), poraui.ListBox {
+            width: px(width - 68.0), rows: c.assigned.len(), row_height: 32.0, checkmarks: false, disabled: true
+        }) { _ => Msg.Hover { grab: .None } }
+        v.col("remove", ui.Box { w: px(64.0), pad: ui.Insets { top: 40.0, bottom: 0.0, left: 0.0, right: 0.0 } }) { mut v =>
+            for i in 0..c.assigned.len() {
+                v.row_ix(i, ui.Box { h: px(32.0), align: .Center }) { mut v =>
+                    button(mut v, "remove", "Remove", .Plain, 64.0, 22.0, false, Msg.Controllers { msg: .Remove { index: i.to_u32() } })
+                    v.describe(0, c.assigned[i])
+                }
+            }
+        }
+    }
+}

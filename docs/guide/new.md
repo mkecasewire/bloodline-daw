@@ -11,6 +11,8 @@ takes the marks away.
 
 ## January 2027
 
+- **Check a controller.** In **Preferences › Controllers**, move a knob or press a key. Its row lights up and keeps the
+  last message. **Used twice** flags a shared control. **Undo removal** brings the last removed assignment back.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
