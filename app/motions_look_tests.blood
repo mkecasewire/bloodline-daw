@@ -49,7 +49,7 @@ test "a moving macro and a motion of the control meet where the control is" {
     let of = r.m.setting_control(edited(r), catalog.FLT_CUTOFF.to_u32())
     let .Some(by) = r.m.song.move_by(of, .None, .None) else { assert false; return }
     assert r.m.song.set_way(of, 0.2, 0.45)
-    assert r.m.song.set_motion(by, session.Motion { param: 0, shape: 0, beats: 4.0, depth: 0.4 })
+    assert r.m.song.set_motion(by, session.Motion { param: 0, shape: 0, beats: 8.0, depth: 0.4 })
     assert r.m.song.set_motion(of, session.Motion { param: 0, shape: 0, beats: 4.0, depth: 0.25 })
     r.m.place(session.beats_to_seconds(2.0, r.m.bpm()), false)
     let .Some(here) = r.m.motion_here(of) else { assert false; return }
@@ -89,4 +89,16 @@ test "the running point stands still while the song is stopped" {
     r.redraw()
     let .Some(again) = r.m.motion_here(of) else { assert false; return }
     assert first.0 == again.0 && first.1 == again.1
+}
+
+test "a Random turn uses its own round at the playhead" {
+    let r = effects_rig()
+    add_named(mut r, "Filter")
+    let of = r.m.setting_control(edited(r), catalog.FLT_CUTOFF.to_u32())
+    assert r.m.song.set_motion(of, session.Motion { param: 0, shape: catalog.RANDOM, beats: 4.0, depth: 0.25, seed: 17 })
+    r.m.place(session.beats_to_seconds(6.0, r.m.bpm()), false)
+    let .Some(here) = r.m.motion_here(of) else { assert false; return }
+    let .Some(slider) = r.m.song.slider(of) else { assert false; return }
+    let drawn = r.m.motion_drawn(of)
+    assert std.f64.abs(drawn[16] - slider.travel(here.1)) < 1e-6
 }

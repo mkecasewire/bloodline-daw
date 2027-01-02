@@ -73,7 +73,7 @@ pub fn Model.swing(m: Model, of: session.Control, value: f64) -> Option<Swing> {
         let other = if x.shape == catalog.BY_BEND || x.shape == catalog.BY_KEY || x.shape == catalog.BY_CHANCE { b } else { value }
         return .Some(Swing { low: std.f64.min(a, other), now: .None, high: std.f64.max(a, other) })
     }
-    let now = catalog.swing(x.shape, x.beats, x.seed, x.values(), m.playhead(), 0.0)
+    let now = motion_sample(m, of, x, m.playhead())
     .Some(Swing { low: s.moved(value, -x.depth), now: if x.notes { .None } else { .Some(s.moved(value, x.depth * now)) }, high: s.moved(value, x.depth) })
 }
 
@@ -131,7 +131,7 @@ pub fn motion_panel(mut v: ui.View<Msg>, m: Model, of: session.Control, x: f64, 
     let follows = now.shape == catalog.FOLLOW
     let played = catalog.is_played(now.shape)
     let hands = played || m.song.can_be_played(of)
-    let w = std.f64.max(LOOK_W, (if follows { 4.0 } else if played { 2.0 } else { 3.0 } + if hands { 1.0 } else { 0.0 }) * COLUMN_W)
+    let w = std.f64.max(MOTION_LOOK_W, (if follows { 4.0 } else if played { 2.0 } else { 3.0 } + if hands { 1.0 } else { 0.0 }) * COLUMN_W)
     let notes = !follows && !played && m.song.can_start_with_notes(of)
     let shown = now.to_owned()
     let h = look_h(m, of, shown) + if notes { 12.0 } else { 11.0 } * ITEM_H + if now.shape == catalog.STEPS { STEPS_H + 2.0 * ITEM_H } else if now.shape == catalog.DRAWN { DRAW_H } else if now.shape == catalog.RANDOM || follows { ITEM_H } else { 0.0 }
@@ -435,4 +435,11 @@ pub fn draw_swing(mut v: ui.View<Msg>, low: f64, now: Option<f64>, high: f64, w:
     let from = std.f64.round(w * std.f64.min(1.0, low))
     block(mut v, from, top, std.f64.max(1.0, std.f64.round(w * std.f64.min(1.0, high)) - from), 6.0, rgb(LINK))
     if now is .Some(here) { block(mut v, std.f64.clamp(std.f64.round(w * here) - 1.0, 0.0, w - 3.0), top - 4.0, 3.0, 14.0, rgb(SIGNAL)) }
+}
+
+// As in engine/motions.blood, devices smooth their own jumps. The other
+// controls start gliding ten milliseconds before the boundary.
+fn motion_sample(m: Model, of: session.Control, x: session.Motion, beat: f64) -> f64 {
+    let glide = if m.song.device(of.target).is_some() { 0.0 } else { 0.01 * m.bpm().at(beat) / 60.0 }
+    catalog.swing(x.shape, x.beats, x.seed, x.values(), beat, glide)
 }
