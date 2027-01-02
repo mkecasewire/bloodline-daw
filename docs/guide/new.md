@@ -192,6 +192,8 @@ takes the marks away.
 
 - **Watch one string move.** In the **Strings** window choose **Plucked string**. Drag the red pick to move your hand or the
   pick-up to change where you listen. Harder, sharper plucks give the string a sharper bend.
+- **Read the grip in Strummed guitar.** Look above the neck for the chord. A circle means an open string and a cross
+  means to skip it. The arrows show up and down strokes, spaced according to **Swing**.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on
