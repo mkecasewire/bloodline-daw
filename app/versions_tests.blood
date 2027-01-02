@@ -69,3 +69,56 @@ test "named versions stay on top of their day, and Look shows tracks" {
     r.redraw()
     assert r.controls("Back to the list").len() == 1 && !r.m.versions.shown_tracks().is_empty()
 }
+
+test "a late reply for words cannot replace Look or the version to restore" {
+    let r = Rig.new()
+    r.versions(true)
+    r.m.tick_versions()
+    let saved = r.m.song.save()
+    on(mut r.m, .Version { action: .Look { id: 38 } }, ui.Cmds.new())
+    assert r.m.compare_version(40, std.bytes.of_str(saved))
+    assert r.m.menu is .Versions && r.m.versions.shown_tracks().is_empty()
+    assert r.m.compare_version(38, std.bytes.of_str(saved))
+    assert r.m.versions.looking_id() is .Some(38) && !r.m.versions.shown_tracks().is_empty()
+
+    let q = Rig.new()
+    q.versions(true)
+    q.m.tick_versions()
+    on(mut q.m, .Version { action: .Compare { id: 38 } }, ui.Cmds.new())
+    assert q.m.compare_version(40, std.bytes.of_str(saved))
+    assert q.m.menu is .Versions && q.m.versions.busy
+    assert q.m.compare_version(38, std.bytes.of_str(saved))
+    q.redraw()
+    q.press_button("Restore this version")
+    assert q.m.effects.view_of().any({ e => e.0 == 52 && e.1 == 38.0 })
+}
+
+test "the headings of versions belong to the six rows on this page" {
+    let r = Rig.new()
+    r.press_button("Project menu")
+    r.press_button("Earlier versions…")
+    let rows: Vec<str> = []
+    for i in 0..12 {
+        rows.push("{\"id\":${40-i},\"name\":\"\",\"time\":\"1/${12-i}/2027, 4:00:00 PM\",\"tracks\":2,\"clips\":3,\"seconds\":90}")
+    }
+    let json = "{\"writable\":true,\"rows\":[${std.text.join(rows, ",")}]}"
+    assert r.m.show_versions(std.bytes.of_str(json))
+    assert r.m.versions.days().len() == 6 && r.m.versions.days()[0] == "1/12/2027"
+    r.redraw()
+    r.press_button("Older")
+    assert r.m.versions.days().len() == 6 && r.m.versions.days()[2] == "1/4/2027"
+    on(mut r.m, .Version { action: .ToggleDay { index: 2 } }, ui.Cmds.new())
+    r.redraw()
+    assert r.controls("Restore").len() == 1
+    r.press_button("Restore")
+    assert r.m.effects.view_of().any({ e => e.0 == 52 && e.1 == 32.0 })
+}
+
+test "an unreadable version lets the next row ask for words" {
+    let r = Rig.new()
+    r.versions(true)
+    r.m.tick_versions()
+    assert r.m.compare_version(40, std.bytes.of_str("{}"))
+    assert r.m.versions.change_words(40) == "Cannot read this change"
+    assert r.m.effects.view_of().any({ e => e.0 == 54 && e.1 == 39.0 })
+}

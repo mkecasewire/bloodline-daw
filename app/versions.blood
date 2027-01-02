@@ -193,8 +193,7 @@ fn Versions.ordered(v: Versions) -> Vec<u64> {
         if h.rows[i].name.is_empty() { rest.push(i) } else { named.push(i) }
     }
     let days: Vec<str> = []
-    for i in named { let day = version_day(h.rows[i].time); if !days.view_of().any({ d => d == day }) { days.push(day) } }
-    for i in rest { let day = version_day(h.rows[i].time); if !days.view_of().any({ d => d == day }) { days.push(day) } }
+    for i in 0..h.rows.len() { let day = version_day(h.rows[i].time); if !days.view_of().any({ d => d == day }) { days.push(day) } }
     let out: Vec<u64> = []
     for day in days {
         for i in named { if version_day(h.rows[i].time) == day { out.push(i) } }
@@ -206,8 +205,10 @@ fn Versions.ordered(v: Versions) -> Vec<u64> {
 fn Versions.days(v: Versions) -> Vec<str> {
     let .Some(h) = v.history else { return [] }
     let days: Vec<str> = []
-    for i in v.ordered() {
-        let day = version_day(h.rows[i].time)
+    let order = v.ordered()
+    let last = std.num.min(order.len(), v.first + PAGE)
+    for at in v.first..last {
+        let day = version_day(h.rows[order[at]].time)
         if !days.view_of().any({ d => d == day }) { days.push(day) }
     }
     days
@@ -268,13 +269,35 @@ fn version_change_words(said: Vec<Difference>) -> str {
     "${said.len()} changes: ${said[0].text}"
 }
 
-/// Compares the song with a saved version that the host has read. False if it cannot be read, or nobody waits for it.
+/// Compares the song with a saved version that the host has read. Ignore late replies even if their song cannot be read.
 pub fn Model.compare_version(mut m: Model, id: u64, json: [u8]) -> bool {
     let .Some(history) = m.versions.history else { return false }
     if !(m.menu is .Versions) { return false }
-    let then = session.Session.new()
-    try { then.load(json)? } catch { session.LoadError { .. } => return false }
     let wait = m.versions.bits().waiting
+    // A stale reply is handled. Returning false would make the host reload the list.
+    let .Some(request) = wait else { return true }
+    let wanted_id = match request {
+        .Words { id: expected } => expected
+        .Compare { id: expected } => expected
+        .Look { id: expected } => expected
+    }
+    if wanted_id != id { return true }
+    let then = session.Session.new()
+    try { then.load(json)? } catch {
+        session.LoadError { .. } => {
+            if wait is .Some(.Words { .. }) {
+                let bits = m.versions.bits_mut()
+                let row = if bits[0].pending_id == 0 { id } else { bits[0].pending_id }
+                bits[0].words.put(row, "Cannot read this change")
+                bits[0].waiting = .None
+                m.versions.clear_pending()
+                m.stale = true
+                m.tick_versions()
+                return true
+            }
+            return false
+        }
+    }
     let start = m.versions.bits_mut()
     start[0].waiting = .None
     if wait is .Some(.Words { id: wanted }) {
