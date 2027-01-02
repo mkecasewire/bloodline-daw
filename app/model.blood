@@ -1068,7 +1068,8 @@ pub struct Model {
     pub rotor: Rotor = Rotor {}
     pub piano: PianoStrings = PianoStrings {}
     pub bass_hand: BassHand = BassHand {}
-    pub bass_show: BassShow = BassShow {}
+    // In a box, since `State` is almost as large as the compiler for the browser allows; see `app/frame.blood`.
+    pub bass_show: std.Box<BassShow> = std.Box.new(BassShow {})
     pub mallets: MalletMotion = MalletMotion {}
     pub chord_pads: ChordPads = ChordPads {}
     pub gamepad: Gamepad = Gamepad {}
