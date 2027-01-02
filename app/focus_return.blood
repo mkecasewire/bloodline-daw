@@ -35,12 +35,16 @@ pub fn step_app(mut m: Model, mut s: ui.web.Surface<Msg>, now_ns: u64, kind: u32
     let press = kind == ui.engine.EV_A11Y_ACTION && mods == ui.engine.A11Y_ACT_PRESS
     if kind == ui.engine.EV_BLUR { m.pref_cancel() }
     // Moves and frames, which come all the time, cost nothing here.
+    let held = m.drummer.held
     if !press && kind != ui.engine.EV_KEY && kind != ui.engine.EV_DOWN && kind != ui.engine.EV_UP {
         let h = s.step_with(mut m, now_ns, kind, mods, a, b, draw_either, on)
         if kind == ui.engine.EV_A11Y_ACTION { note_search(mut m, mut s) }
         return h
     }
-    if kind == ui.engine.EV_DOWN { m.pref_pointer(true) }
+    if kind == ui.engine.EV_DOWN { m.pref_pointer(true)
+        m.let_go_of_drummer(kind, held)
+        return h
+    }
     let before = s.controls.clone()
     if m.openings.fading.take() is .Some(f) { let _ = m.openings.note(f.before, before, f.from) }
     // A press through the page names its control, which may not have the focus yet.
@@ -52,6 +56,7 @@ pub fn step_app(mut m: Model, mut s: ui.web.Surface<Msg>, now_ns: u64, kind: u32
     m.browse.escape = kind == ui.engine.EV_KEY && a == ESCAPE_KEY
     let h = s.step_with(mut m, now_ns, kind, mods, a, b, draw_either, on)
     if kind == ui.engine.EV_UP { m.pref_pointer(false) }
+    m.let_go_of_drummer(kind, held)
     if h.quit { return h }
     note_search(mut m, mut s)
     let to = s.win.focused().bits

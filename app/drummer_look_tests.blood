@@ -1,0 +1,197 @@
+/// The field of the Drummer, its drag, and the notes it writes.
+namespace app
+
+test "a dot equals the two settings of its part" {
+    let r = drummer_rig()
+    let rows = drum_rows(r.m)
+    assert rows.len() == 3
+    for row in rows {
+        let (across, up) = drummer_dot(row.manner.loud, row.manner.busy)
+        assert across == row.manner.loud.to_f64() / 100.0
+        assert up == 1.0 - row.manner.busy.to_f64() / 100.0
+        let (loud, busy) = drummer_from_place(drummer_place(row.manner.loud, row.manner.busy))
+        assert loud == row.manner.loud && busy == row.manner.busy
+        assert drummer_toward(row.manner.loud, row.manner.loud.to_f32() / 100.0 + 0.01) == std.num.min(100, row.manner.loud + 25)
+    }
+    // Verse is quieter and simpler than chorus, so its dot sits left and below.
+    assert drummer_dot(rows[1].manner.loud, rows[1].manner.busy).0 < drummer_dot(rows[2].manner.loud, rows[2].manner.busy).0
+    assert drummer_dot(rows[1].manner.loud, rows[1].manner.busy).1 > drummer_dot(rows[2].manner.loud, rows[2].manner.busy).1
+}
+
+test "a drag is one undo step" {
+    let r = drummer_rig()
+    r.press_button("Write drums")
+    let before = drum_clips(r.m)
+    let (x, y, w, h) = r.control("Part 1, Beginning: loud and busy")
+    // The chosen part starts at loud 75, busy 50: not the centre, where another dot sits.
+    r.drag(0, (x + w * 0.75, y + h * 0.5), (x + w * 0.1, y + h * 0.9))
+    let after = drum_clips(r.m)
+    assert after != before
+    r.key(CTRL, 122.0)
+    assert drum_clips(r.m) == before
+}
+
+test "the notes are the same as with the numbers" {
+    let numbered = drummer_rig()
+    numbered.m.on_drummer(.Busy { part: 0, level: 1 })
+    numbered.m.on_drummer(.Loud { part: 0, level: 1 })
+    numbered.m.on_drummer(.Busy { part: numbered.m.song.project().markers[0].id, level: 0 })
+    numbered.m.on_drummer(.Loud { part: numbered.m.song.project().markers[0].id, level: 4 })
+    numbered.redraw()
+    numbered.press_button("Write drums")
+    let from_numbers = drum_clips(numbered.m)
+
+    let field = drummer_rig()
+    field.m.on_drummer(.Place { colour: drummer_place(25, 25) })
+    field.m.end_drummer_hold()
+    let verse = field.m.song.project().markers[0].id
+    field.m.on_drummer(.Pick { part: verse })
+    field.m.on_drummer(.Place { colour: drummer_place(100, 0) })
+    field.m.end_drummer_hold()
+    field.redraw()
+    field.press_button("Write drums")
+    assert drum_clips(field.m) == from_numbers
+}
+
+test "a steady pointer stays on the same step and the suggested fills match the next part" {
+    let r = drummer_rig()
+    let point = poraui.core.PickerColor.hsb(DRUMMER_HUE, 0.52, 0.49)
+    for _ in 0..3 {
+        r.m.on_drummer(.Place { colour: point })
+        let row = chosen_row(r.m)
+        assert row.manner.loud == 50 && row.manner.busy == 50
+    }
+    let rows = drum_rows(r.m)
+    assert drum_fill(rows, 1, rows[1].to) == .Long
+    assert drum_fill(rows, 2, rows[2].to) == .None
+    assert drum_fill(rows, 1, rows[1].to - 1) == .None
+}
+
+test "automatic changes keep other parts and protect notes changed by hand" {
+    let r = drummer_rig()
+    r.press_button("Write drums")
+    let verse = r.m.song.project().markers[0].id
+    let chorus = r.m.song.project().markers[1].id
+    let clips = [c.id for c in r.m.song.project().clips if c.track == r.m.drummer.track && c.start == 48.0]
+    assert clips.len() == 1
+    let edited_notes = [notes.Note { start: 1.0, length: 0.4, pitch: 42, velocity: 0.33 }]
+    assert r.m.song.set_clip_notes(clips[0], edited_notes)
+    let before = drum_clips(r.m)
+    r.m.on_drummer(.Loud { part: verse, level: 0 })
+    let after = drum_clips(r.m)
+    assert after[0] == before[0] && after[1] != before[1] && after[2] == before[2]
+    r.m.on_drummer(.Busy { part: chorus, level: 0 })
+    assert drum_clips(r.m) == after
+    assert r.m.notice.starts_with("The drums here have changed")
+}
+
+// Drags the handle of the first part from where it starts to quiet and simple, and lifts it.
+priv fn drag_first_part(mut r: Rig) {
+    let (x, y, w, h) = r.control("Part 1, Beginning: loud and busy")
+    r.drag(0, (x + w * 0.75, y + h * 0.5), (x + w * 0.1, y + h * 0.9))
+}
+
+test "after an undo or a redo the field of the drummer still changes the drums" {
+    let r = drummer_rig()
+    r.press_button("Write drums")
+    let before = drum_clips(r.m)
+    drag_first_part(mut r)
+    let after = drum_clips(r.m)
+    assert after != before
+    r.key(CTRL, 122.0)
+    assert drum_clips(r.m) == before
+    r.m.on_drummer(.Loud { part: 0, level: 2 })
+    assert r.m.notice == "" || r.m.notice.starts_with("The drummer wrote")
+    assert drum_clips(r.m) != before
+    // The same with a part that was written by itself, taken back twice and brought again.
+    let other = drum_clips(r.m)
+    r.press_button("Part 1, Beginning: another try")
+    r.key(CTRL, 122.0)
+    r.key(CTRL, 122.0)
+    r.key(CTRL | SHIFT, 122.0)
+    assert drum_clips(r.m) == other
+    r.m.on_drummer(.Busy { part: 0, level: 4 })
+    assert drum_clips(r.m) != other
+    // Notes that somebody changed stay protected, also when that change came back with redo.
+    let id = [c.id for c in r.m.song.project().clips if c.track == r.m.drummer.track && c.start == 0.0][0]
+    assert r.m.song.set_clip_notes(id, [notes.Note { start: 1.0, length: 0.4, pitch: 42, velocity: 0.33 }])
+    let edited = drum_clips(r.m)
+    assert r.m.song.undo() && r.m.song.redo()
+    r.m.on_drummer(.Busy { part: 0, level: 0 })
+    assert drum_clips(r.m) == edited && r.m.notice.starts_with("The drums here have changed")
+}
+
+test "the drummer remembers a limited number of clips, and those in the song longest" {
+    let r = drummer_rig()
+    r.press_button("Write drums")
+    let first = r.m.drummer.written.clone()
+    assert first.len() == 3
+    for i in 0..MOST_WRITTEN.to_u32() { r.m.drummer.written.push((1000000 + i, 1)) }
+    r.m.on_drummer(.Loud { part: 0, level: 0 })
+    assert r.m.drummer.written.len() == MOST_WRITTEN
+    assert r.m.drummer.written.contains(first[1]) && r.m.drummer.written.contains(first[2]) && !r.m.drummer.written.contains(first[0])
+}
+
+test "lifting the pointer from the field or the fills ends the undo step, and so does a key" {
+    let r = drummer_rig()
+    r.press_button("Write drums")
+    let steps = r.m.song.step_counts().0
+    let (x, y, w, h) = r.control("Part 1, Beginning: loud and busy")
+    r.press(0, x + w * 0.75, y + h * 0.5)
+    r.move_to(0, x + w * 0.1, y + h * 0.9)
+    assert r.m.song.in_gesture()
+    r.send(5, 0, x + w * 0.1, y + h * 0.9)
+    assert !r.m.song.in_gesture() && !r.m.drummer.held && r.m.song.step_counts().0 == steps + 1
+    r.t += 1000000000
+    r.redraw()
+    let fills = "Fills of Beginning"
+    let (left, top, wide, high) = r.control(fills)
+    r.press(0, left + wide * 0.5, top + high * 0.5)
+    r.move_to(0, left + wide * 0.95, top + high * 0.5)
+    assert r.m.song.in_gesture()
+    // A touch that the browser takes away ends it too.
+    r.send(12, 0, 0.0, 0.0)
+    assert !r.m.song.in_gesture() && r.m.song.step_counts().0 == steps + 2
+    r.t += 1000000000
+    r.redraw()
+    r.drag(0, (left + wide * 0.95, top + high * 0.5), (left + wide * 0.5, top + high * 0.5))
+    assert r.m.song.step_counts().0 == steps + 3
+    // The left arrow key.
+    r.key(0, 63234.0)
+    assert !r.m.song.in_gesture() && r.m.song.step_counts().0 == steps + 4
+}
+
+// Lets the song play on to this beat.
+priv fn play_to(mut r: Rig, beat: f64) {
+    r.m.place(session.beats_to_seconds(beat, r.m.bpm()), true)
+    r.m.check_drummer()
+}
+
+test "while the song plays a drag over a bar line is heard at the bar after it, as one undo step" {
+    let r = drummer_rig()
+    r.press_button("Write drums")
+    let before = drum_clips(r.m)
+    let steps = r.m.song.step_counts().0
+    play_to(mut r, 1.0)
+    r.m.on_drummer(.Place { colour: drummer_place(0, 0) })
+    play_to(mut r, 5.0)
+    r.m.on_drummer(.Place { colour: drummer_place(25, 0) })
+    r.m.let_go_of_drummer(ui.engine.EV_UP, true)
+    play_to(mut r, 7.0)
+    assert drum_clips(r.m) == before
+    play_to(mut r, 8.0)
+    assert drum_clips(r.m) != before && r.m.song.step_counts().0 == steps + 1
+}
+
+test "a change in the last bar of a loop is heard when the loop begins again, also with the panel closed" {
+    let r = drummer_rig()
+    r.press_button("Write drums")
+    let before = drum_clips(r.m)
+    play_to(mut r, 13.0)
+    r.m.on_drummer(.Loud { part: 0, level: 0 })
+    r.m.on_drummer(.Toggle)
+    play_to(mut r, 15.0)
+    assert !r.m.drummer.open && drum_clips(r.m) == before
+    play_to(mut r, 0.3)
+    assert drum_clips(r.m) != before
+}

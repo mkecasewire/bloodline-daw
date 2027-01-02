@@ -1,0 +1,149 @@
+/// The Drummer’s field, kit and fills: one handle for how loud and how busy a part is.
+namespace app
+
+/// How wide and high the field is, in the panel.
+pub const DRUMMER_FIELD: f64 = 168.0
+/// Hue of the field, so it follows our blue rather than a colour picker.
+priv const DRUMMER_HUE: f32 = 214.0
+/// Height of one kit button of PoraUI at the small size.
+priv const DRUMMER_KIT_H: f64 = 32.0
+
+/// A place on the field for these two settings. Across is loud, up is busy, both 0 to 100.
+pub fn drummer_dot(loud: u32, busy: u32) -> (f64, f64) {
+    (std.f64.clamp(loud.to_f64() / 100.0, 0.0, 1.0), 1.0 - std.f64.clamp(busy.to_f64() / 100.0, 0.0, 1.0))
+}
+
+/// The five steps of the old numbers, from a place on the field.
+pub fn drummer_level(unit: f32) -> u32 {
+    let x = if unit.is_finite() { std.f32.clamp(unit, 0.0, 1.0) } else { 0.0 }
+    std.num.min(4u32, std.f32.round(x * 4.0).to_u32()) * 25
+}
+
+/// One step of 25 toward a raw place, so an arrow key of the field still moves.
+pub fn drummer_toward(now: u32, unit: f32) -> u32 {
+    let snapped = drummer_level(unit)
+    if snapped != now { return snapped }
+    let at = now.to_f32() / 100.0
+    let x = if unit.is_finite() { std.f32.clamp(unit, 0.0, 1.0) } else { at }
+    if x > at + 0.0001 { std.num.min(100, now + 25) }
+    else if x < at - 0.0001 { if now >= 25 { now - 25 } else { 0 } }
+    else { now }
+}
+
+/// Loud and busy from the handle of the field.
+pub fn drummer_from_place(p: poraui.core.PickerColor) -> (u32, u32) {
+    let c = p.coordinates()
+    (drummer_level(c.saturation), drummer_level(c.brightness))
+}
+
+/// The handle of the chosen part.
+pub fn drummer_place(loud: u32, busy: u32) -> poraui.core.PickerColor {
+    poraui.core.PickerColor.hsb(DRUMMER_HUE, loud.to_f32() / 100.0, busy.to_f32() / 100.0)
+}
+
+/// Draws the field, the kit of the chosen part and the fills.
+pub fn draw_drummer_look(mut v: ui.View<Msg>, m: Model, rows: [DrumRow], chosen: DrumRow, field_x: f64, field_y: f64) {
+    let t = pora_theme(m)
+    let called = chosen.name.clone()
+    let index = 1u64
+    for i in 0..rows.len() { if rows[i].id == chosen.id { index = i + 1 } }
+    let end = if chosen_bars(m) is .Some((_, to)) { std.num.min(to, chosen.to) } else { chosen.to }
+    let fill = drum_fill(rows, index - 1, end)
+    let amount = drummer_fill_amount(.Some(fill))
+    let busy = chosen.manner.busy
+    let loud = chosen.manner.loud
+    let part = chosen.id
+    placed(mut v, "field", field_x, field_y) { mut v =>
+        v.stack("controls", ui.Box { w: px(DRUMMER_FIELD), h: px(DRUMMER_FIELD) }) { mut v =>
+            poraui.color_area(mut v, "area", drummer_place(loud, busy), t, poraui.ColorArea { width: DRUMMER_FIELD.to_f32(), height: DRUMMER_FIELD.to_f32(), radius: .Some(0.0), disabled: true }) { p =>
+                Msg.Drummer { msg: .Place { colour: p } }
+            }
+            v.decorative()
+            v.button_box("place", "Part $index, $called: loud and busy", .Fill, .Fill, invisible(mut v), Msg.Drummer { msg: .Pick { part } })
+            v.describe(0, "Loud ${loud / 25 + 1} of 5, busy ${busy / 25 + 1} of 5. Left and right for loud, up and down for busy.")
+            v.on_drag { e =>
+                if e.kind == .Cancel { return .None }
+                let across = drummer_level((e.x - e.rect.x) / e.rect.w)
+                let up = drummer_level(1.0 - (e.y - e.rect.y) / e.rect.h)
+                .Some(Msg.Drummer { msg: .Place { colour: drummer_place(across, up) } })
+            }
+            for (key, by) in [(ui.KeyIn.Left, -0.01f32), (.Right, 0.01)] {
+                v.on_key(key, ui.Mods {}, Msg.Drummer { msg: .Loud { part, level: drummer_toward(loud, loud.to_f32() / 100.0 + by) / 25 } })
+            }
+            for (key, by) in [(ui.KeyIn.Down, -0.01f32), (.Up, 0.01)] {
+                v.on_key(key, ui.Mods {}, Msg.Drummer { msg: .Busy { part, level: drummer_toward(busy, busy.to_f32() / 100.0 + by) / 25 } })
+            }
+        }
+    }
+    // Other parts sit on the field as named dots. The chosen one is the large handle.
+    for i in 0..rows.len() {
+        let r = rows[i]
+        if r.id == chosen.id { continue }
+        let (across, up) = drummer_dot(r.manner.loud, r.manner.busy)
+        let x = field_x + across * DRUMMER_FIELD - 5.0
+        let y = field_y + up * DRUMMER_FIELD - 5.0
+        placed_at(mut v, "dot", i, x, y) { mut v =>
+            let style = v.style(ui.Style { bg: .Some(rgb(ON)), border_w: 1.0, border: .Some(rgb(ON_EDGE)), corners: .Sharp })
+            v.button_box("dot", "Part ${i + 1}, ${r.name}", px(10.0), px(10.0), style, Msg.Drummer { msg: .Pick { part: r.id } })
+        }
+        placed_at(mut v, "dot name", i, x + 12.0, y - 2.0) { mut v =>
+            let back = v.style(ui.Style { bg: .Some(rgb(FIELD)) })
+            v.rect("back", ui.Box { w: px(70.0), h: px(12.0), style: back })
+        }
+    }
+    let kit_x = field_x + DRUMMER_FIELD + 16.0
+    placed(mut v, "kit", kit_x, field_y) { mut v =>
+        let items: [poraui.Item; 5] = [
+            poraui.Item { key: "kick", label: "Part $index, $called: kick", icon: .Some(.Circle) }
+            poraui.Item { key: "snare", label: "Part $index, $called: snare", icon: .Some(.Circle) }
+            poraui.Item { key: "hats", label: "Part $index, $called: hats", icon: .Some(.Circle) }
+            poraui.Item { key: "toms", label: "Part $index, $called: toms", icon: .Some(.Circle) }
+            poraui.Item { key: "cymbals", label: "Part $index, $called: cymbals", icon: .Some(.Circle) }
+        ]
+        let keys: Vec<str> = []
+        for i in 0..5u64 { if chosen.manner.plays[i] { keys.push(items[i].key.clone()) } }
+        let selected = poraui.core.SelectedKeys.from_keys(keys, .Multiple)
+        poraui.toggle_button_group(mut v, "kit", items, selected, t, poraui.ToggleButtonGroup { selection_mode: .Multiple, size: .Sm, radius: .Sm, detached: true, orientation: .Vertical, icon_only: true }) { event =>
+            Msg.Drummer { msg: .Kit { event } }
+        }
+    }
+    let fill_y = field_y + DRUMMER_FIELD + 28.0
+    placed(mut v, "fills", field_x + 44.0, fill_y) { mut v =>
+        poraui.slider(mut v, "fills", "Fills of $called", amount, t, poraui.Slider { min: 0.0, max: 2.0, step: 1.0, width: 180.0, show_label: false }) { x =>
+            Msg.Drummer { msg: .Fill { amount: x } }
+        }
+    }
+    // Text is painted on the container just opened, so the words sit on a layer of their own.
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.stack("look words", ui.Box { w: .Fill, h: .Fill, style: over }) { mut v =>
+        let small = ui.Font.sized(11.0, 0)
+        write(mut v, "Quiet", field_x, field_y - 16.0, 40.0, 14.0, DIM_TEXT, small)
+        write(mut v, "Busy", field_x + 64.0, field_y - 16.0, 36.0, 14.0, DIM_TEXT, small)
+        write(mut v, "Loud", field_x + DRUMMER_FIELD - 32.0, field_y - 16.0, 32.0, 14.0, DIM_TEXT, small)
+        write(mut v, "Simple", field_x + 60.0, field_y + DRUMMER_FIELD + 4.0, 44.0, 14.0, DIM_TEXT, small)
+        write(mut v, "Drums", kit_x, field_y - 16.0, 48.0, 14.0, TEXT, small)
+        for i in 0..rows.len() {
+            let r = rows[i]
+            if r.id == chosen.id { continue }
+            let (across, up) = drummer_dot(r.manner.loud, r.manner.busy)
+            write(mut v, r.name, field_x + across * DRUMMER_FIELD + 8.0, field_y + up * DRUMMER_FIELD - 7.0, 68.0, 12.0, TEXT, ui.Font.sized(10.0, 0))
+        }
+        for i in 0..5u64 {
+            write(mut v, patterns.DRUM_GROUPS[i], kit_x + DRUMMER_KIT_H + 6.0, field_y + i.to_f64() * (DRUMMER_KIT_H + 4.0) + 9.0, 64.0, 14.0, TEXT, small)
+        }
+        write(mut v, "Fills", field_x, fill_y + 4.0, 40.0, 14.0, TEXT, small)
+        let fill_name = match fill { .None => "None", .Short => "Short", .Long => "Long" }
+        write(mut v, fill_name, field_x + 232.0, fill_y + 4.0, 40.0, 14.0, TEXT, small)
+    }
+}
+
+/// 0 none, 1 short, 2 long. Without a choice the slider shows the fill the drummer would write.
+pub fn drummer_fill_amount(fill: Option<patterns.Fill>) -> f32 {
+    match fill { .Some(.None) => 0.0, .Some(.Short) => 1.0, .Some(.Long) => 2.0, .None => 1.0 }
+}
+
+/// The fill a slider value stands for.
+pub fn drummer_fill_of(amount: f32) -> patterns.Fill {
+    let n = if amount.is_finite() { std.f32.round(std.f32.clamp(amount, 0.0, 2.0)).to_u32() } else { 1 }
+    if n == 0 { patterns.Fill.None } else if n >= 2 { patterns.Fill.Long } else { patterns.Fill.Short }
+}

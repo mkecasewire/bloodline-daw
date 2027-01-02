@@ -61,7 +61,8 @@ chorus is longer. A song without named parts is played as one.
 1. Choose a **Style**, and next to **Playing** how exact or loose the drummer is.
 2. To play together with a bass, choose its track beside **Kick follows**. The kick then sits on its notes. **Dance floor** and **Disco**
    keep their kick on every beat.
-3. Each part has a row. Click the squares for **How busy** and **How loud**, and switch the **Drums** that play in it. The names
+3. Each part is a dot on one field: quiet to loud across, simple to busy upwards. Drag the large handle of the chosen part, switch
+   the **Drums** that play in it, and set **Fills**. A change is heard at the next bar. The names
    Intro, Verse, Build, Chorus, Drop, Break and End give a part a fitting start.
 4. Click **Write drums**. Every part becomes a note clip on one drum track, and the panel stays open while you play the song.
 5. **Another try** plays everything differently, and **Another** at the end of a row only that part. Each try is one **Undo** step, so
