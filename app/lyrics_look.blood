@@ -34,7 +34,7 @@ priv fn lyric_timing_rows(mut v: ui.View<Msg>, m: Model) {
                 let text = if all[i].beat is .Some(b) { clock_text(session.beats_to_seconds(b, m.bpm()), 1) } else { "#${i + 1} —" }
                 let on = now == .Some(i)
                 v.stack_at("stamp", i, ui.Box { w: .Fill, h: px(26.0) }) { mut v =>
-                    poraui.chip(mut v, "time", text, theme, poraui.Chip { color: if on { .Accent } else { .Default }, variant: if on { .Primary } else { .Secondary }, size: .Sm })
+                    poraui.chip(mut v, "time", "$text\u{a0}", theme, poraui.Chip { color: if on { .Accent } else { .Default }, variant: if on { .Primary } else { .Secondary }, size: .Sm })
                     let clear = invisible(mut v)
                     v.button_box("go", text, .Fill, .Fill, clear, ask_lyrics(.Go { at: i }))
                     v.describe(0, "Goes to line ${i + 1}")
