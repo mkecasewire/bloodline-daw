@@ -268,6 +268,8 @@ pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) ->
     if m.menu is .Similar { return m.wheel_similar(dy) }
     if m.menu is .WhatChanged { m.scroll_changes(m.wheel_rows(dy, DIFF_H)); return true }
     if m.menu is .Export && m.release.open { m.scroll_versions(m.wheel_rows(dy, VERSION_ROW_H)); return true }
+    // The result of Finish for release scrolls in the UI. The timeline must not take the wheel.
+    if m.menu is .Finish { return false }
     if m.menu is .SongFiles { m.scroll_song_files(m.wheel_rows(dy, SONG_FILES_ROW_H)); return true }
     if m.menu is .SwapSound { m.scroll_swap(m.wheel_rows(dy, SWAP_ROW_H)); return true }
     if m.menu is .Tidy { m.scroll_tidy(m.wheel_rows(dy, TIDY_ROW_H)); return true }

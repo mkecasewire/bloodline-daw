@@ -147,6 +147,20 @@ test "the three steps are named, equally loud is within 0.2 LUFS, and switching 
     assert r.m.finish.heard == 1 && r.m.effects[r.m.effects.len() - 1] == (149, 3.0)
 }
 
+test "the wheel over Finish for release leaves the tracks where they are" {
+    let r = Rig.new()
+    for _ in 0..12 { r.m.song.add_track("more") }
+    r.m.h = 560.0
+    r.redraw()
+    let (x, y) = (r.m.w / 2.0, r.m.h / 2.0)
+    assert r.m.wheel(x, y, 0.0, 80.0, 0) && r.m.top == 80.0
+    r.m.top = 0.0
+    r.click_on(0, "Project menu")
+    r.click_on(0, "Finish for release…")
+    assert r.m.menu is .Finish
+    assert !r.m.wheel(x, y, 0.0, 80.0, 0) && r.m.top == 0.0
+}
+
 test "what changed is said in sentences, and saving still writes the same file fields" {
     let report = [-18.0f64, -8.0, -18.0, -14.0, -1.2, -14.0, -14.0, -1.0, 0.0, 1.0, -12.0, -10.0]
     assert finish_changed(report) == "2.0 dB more bass, 4.0 dB louder."
