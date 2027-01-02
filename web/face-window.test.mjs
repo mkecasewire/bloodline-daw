@@ -22,6 +22,24 @@ test('each call of the window puts it in front and the song back, also after a f
   assert.equal(own.app_revision, undefined)
 })
 
+test('a frame that is read together puts the window in front once, also when a part of it fails', () => {
+  const calls = []
+  const own = facing({
+    app_face_front: (handle, on) => { calls.push(on); return true }, app_face_close: () => true,
+    step_surface: () => { calls.push('step'); return 1 }, read_surface_text: () => { calls.push('text'); return 2 },
+    read_surface_quads: () => { throw Error('fault') },
+  }, 7n, 3, false)
+  assert.equal(own.together(() => own.step_surface() + own.read_surface_text()), 3)
+  assert.deepEqual(calls.splice(0), [1, 'step', 'text', 0])
+  assert.throws(() => own.together(() => own.read_surface_quads()), /fault/)
+  assert.deepEqual(calls.splice(0), [1, 0])
+  own.step_surface()
+  assert.deepEqual(calls.splice(0), [1, 'step', 0])
+  own.close_surface()
+  assert.equal(own.together(() => own.step_surface()), 0)
+  assert.deepEqual(calls, [])
+})
+
 test('every surface call gives the page back after an exception, and retired surfaces cannot act', () => {
   const methods = ['step_surface', 'edit_surface', 'read_surface_controls', 'app_cursor', 'app_pointer', 'app_held', 'app_face_info', 'app_face_keys', 'app_face_layout', 'app_face_action', 'app_face_waits']
   let front = false, closed = 0

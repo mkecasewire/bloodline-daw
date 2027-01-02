@@ -41,6 +41,10 @@ pub struct FaceNow {
     pub last_head: u32 = 0
     pub last_press: u64 = 0
     pub juniper_phase: f64 = 0.0
+    /// Something in the window moved by itself, and nothing on the page.
+    pub moved: bool = false
+    /// What the window showed when the clock last went on. See `Model.face_stamp`.
+    pub shown: u64 = 0
 }
 
 /// Whether an instrument has a face of its own. Others show their settings as knobs.
@@ -478,6 +482,29 @@ fn State.tell_other(mut s: State) {
     f.waits = true
     if !s.model.face_turning(s.model.face.device) { f.surface.win.invalidate() }
     s.face = .Some(std.Box.new(move f))
+}
+
+/// After the clock or the meters went on and nothing else changed: whether the window shows something else now.
+fn State.face_differs(mut s: State) -> bool {
+    if s.face is .Some(f) { if !(f.view().menu is .None) || f.view().edit.is_some() || f.view().drag.is_some() { return true } }
+    let .Some(now) = s.model.face_stamp() else { return true }
+    std.mem.replace(mut s.model.face.shown, now) != now
+}
+
+/// A number for all that the clock and the meters change in the window. None for a face that has not said what this is.
+/// What moves by itself says so with `moved`, and every other change makes the whole song stale.
+fn Model.face_stamp(m: Model) -> Option<u64> {
+    let x = m.song.device(m.face.device) ?? return .None
+    if x.kind != catalog.BS_PLUCKED && x.kind != catalog.BS_BOWED && x.kind != catalog.BS_MALLETS { return .None }
+    let track = m.track_of(x.id)
+    let h = mix(1, x.id.to_u64())
+    for i in 0..x.params.len() {
+        let of = session.Control { track, target: x.id, param: i.to_u32() }
+        let now = m.led(of) ?? x.params[i]
+        h = mix(h, now.to_bits())
+        if m.swing(of, now) is .Some(way) { for part in [way.low, way.high, way.now ?? way.low] { h = mix(h, part.to_bits()) } }
+    }
+    .Some(if x.kind == catalog.BS_PLUCKED { mix(h, m.pluck_stamp(track, x.on)) } else { h })
 }
 
 /// A second press on the instrument button in a track head opens the larger window.
