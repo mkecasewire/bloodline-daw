@@ -6,9 +6,6 @@ namespace app
 priv const BEATBOX_LISTEN: u32 = 390
 priv const BEATBOX_HEAR: u32 = 391
 
-priv const BEATBOX_W: f64 = 640.0
-priv const BEATBOX_H: f64 = 330.0
-priv const BEATBOX_SLIDE_W: f64 = 260.0
 /// Most groups that the host may send.
 priv const BEATBOX_GROUPS: u64 = 5
 /// A spoken tempo this near to that of the song is the tempo of the song, as a part of it.
@@ -22,8 +19,18 @@ pub enum BeatboxMsg {
     Open
     /// Plays the hits of a group one after another.
     Hear { group: u64 }
-    /// Makes a group the drum with this place in `BEATBOX_DRUMS`.
-    Become { group: u64, drum: u64 }
+    /// Chooses a hit and plays it.
+    Example { hit: u64 }
+    /// Plays the chosen hit.
+    HearHit
+    /// Chooses the next hit or the one before.
+    Go { on: bool }
+    /// Moves the chosen hit to the next group or the one before.
+    Move { on: bool }
+    /// Takes the hit at a part of the wave, from 0 to 1, and carries it to a place in the window.
+    Take { at: f64, x: f64, y: f64 }
+    Carry { x: f64, y: f64 }
+    Drop
     Spoken { on: bool }
     Slide { at: f64 }
     Nudge { up: bool }
@@ -32,7 +39,15 @@ pub enum BeatboxMsg {
 }
 
 @derive(Copy)
-priv struct BeatboxHit { inside: f64, loud: f64, group: u64 }
+priv struct BeatboxHit {
+    inside: f64
+    /// How long it lasts, in seconds.
+    long: f64
+    loud: f64
+    group: u64
+    /// Its place among all hits that the host heard.
+    of: u64
+}
 
 /// What the panel holds. How strictly it keeps time stays for the next recording; nothing is saved or undone.
 pub struct Beatboxing {
@@ -48,6 +63,11 @@ pub struct Beatboxing {
     spoken: bool = false
     strict: f64 = 1.0
     held: bool = false
+    /// The choice of a drum for each group.
+    picks: Vec<poraui.PickerState> = []
+    /// The hit that is chosen in the wave, and where the pointer carries it.
+    chosen: u64 = 0
+    carried: Option<(f64, f64)> = .None
 }
 
 priv fn on_beatbox(mut m: Model, msg: BeatboxMsg) {
@@ -56,16 +76,56 @@ priv fn on_beatbox(mut m: Model, msg: BeatboxMsg) {
     match msg {
         .Open => ()
         .Hear { group } => if group < m.beatboxing.groups.len() { m.ask(BEATBOX_HEAR, (group + 1).to_f64()) }
-        .Become { group, drum } => if group < m.beatboxing.groups.len() && drum < BEATBOX_DRUMS.len() { m.beatboxing.groups[group] = drum }
+        .Example { hit } => if hit < m.beatboxing.hits.len() { m.beatboxing.chosen = hit; hear_beatbox_hit(mut m) }
+        .HearHit => hear_beatbox_hit(mut m)
+        .Go { on } => {
+            let last = std.u64.saturating_sub(m.beatboxing.hits.len(), 1)
+            m.beatboxing.chosen = if on { std.num.min(m.beatboxing.chosen + 1, last) } else { std.u64.saturating_sub(m.beatboxing.chosen, 1) }
+        }
+        .Move { on } => if m.beatboxing.chosen < m.beatboxing.hits.len() {
+            let now = m.beatboxing.hits[m.beatboxing.chosen].group
+            let to = if on { now + 1 } else { std.u64.saturating_sub(now, 1) }
+            if to < m.beatboxing.groups.len() { m.beatboxing.hits[m.beatboxing.chosen].group = to }
+        }
+        .Take { at, x, y } => if at.is_finite() && beatbox_hit_at(m, at) is .Some(hit) {
+            m.beatboxing.chosen = hit
+            m.beatboxing.carried = .Some((x, y))
+        }
+        .Carry { x, y } => if m.beatboxing.carried.is_some() { m.beatboxing.carried = .Some((x, y)) }
+        .Drop => if m.beatboxing.carried is .Some((x, y)) && m.beatboxing.chosen < m.beatboxing.hits.len() {
+            m.beatboxing.carried = .None
+            if beatbox_card_at(m, x, y) is .Some(group) { m.beatboxing.hits[m.beatboxing.chosen].group = group } else { hear_beatbox_hit(mut m) }
+        }
         .Spoken { on } => m.beatboxing.spoken = on && m.beatboxing.bpm > 0.0
         .Slide { at } => {
             if at.is_finite() { set_beatbox_strict(mut m, at) }
             m.beatboxing.held = true
         }
         .Nudge { up } => set_beatbox_strict(mut m, m.beatboxing.strict + if up { 0.05 } else { -0.05 })
-        .LetGo => m.beatboxing.held = false
+        .LetGo => { m.beatboxing.held = false; m.beatboxing.carried = .None }
         .Apply => apply_beatbox(mut m)
     }
+    m.stale = true
+}
+
+// The host counts the groups from 1, and the hits below zero from -1.
+priv fn hear_beatbox_hit(mut m: Model) {
+    if m.beatboxing.chosen < m.beatboxing.hits.len() { m.ask(BEATBOX_HEAR, -1.0 - m.beatboxing.hits[m.beatboxing.chosen].of.to_f64()) }
+}
+
+// The choice of a drum, with this one chosen.
+priv fn beatbox_picker(drum: u64) -> poraui.PickerState {
+    let s = poraui.PickerState.new([poraui.Item { key: x.0.clone(), label: x.0.clone() } for x in BEATBOX_DRUMS])
+    let _ = s.data.selected.activate(BEATBOX_DRUMS[drum].0, .Single, .Replace, true)
+    s
+}
+
+/// Takes an event of the select with the drum of a group.
+pub fn on_beatbox_pick(mut m: Model, group: u64, move event: poraui.PickerEvent, mut cmds: ui.Cmds<Msg>) {
+    if !(m.menu is .Beatbox) || group >= m.beatboxing.picks.len() { return }
+    // Only one list is open at a time.
+    if event is .Open { .. } { for i in 0..m.beatboxing.picks.len() { if i != group { let _ = m.beatboxing.picks[i].apply(.Dismiss, mut cmds) } } }
+    if m.beatboxing.picks[group].apply(event, mut cmds) is .Some(drum) && drum < BEATBOX_DRUMS.len() { m.beatboxing.groups[group] = drum }
     m.stale = true
 }
 
@@ -116,6 +176,7 @@ priv fn take_beatbox(mut m: Model, clip: u32, words: [f64]) -> bool {
         return false
     }
     m.beatboxing.heard = true
+    m.beatboxing.picks = [beatbox_picker(d) for d in groups]
     m.beatboxing.groups = move groups
     m.beatboxing.hits = move hits
     m.beatboxing.bpm = words[0]
@@ -143,9 +204,32 @@ priv fn beatbox_rows(c: session.Clip, words: [f64]) -> Option<(Vec<u64>, Vec<Bea
         let at = 3 + count + 4 * i
         if words[at + 3] >= count.to_f64() { return .None }
         if words[at] >= c.dur { continue }
-        hits.push(BeatboxHit { inside: words[at], loud: words[at + 2] * c.level_at(c.offset + words[at]), group: words[at + 3].to_u64() })
+        hits.push(BeatboxHit { inside: words[at], long: words[at + 1], loud: words[at + 2] * c.level_at(c.offset + words[at]), group: words[at + 3].to_u64(), of: i })
     }
     .Some((move groups, move hits))
+}
+
+// The beat of the song where the new clip begins. A spoken beat begins on the one that is nearest to where it was said.
+priv fn beatbox_from(m: Model, c: session.Clip) -> f64 {
+    if m.beatboxing.spoken { std.f64.round(c.beat_at(std.f64.min(m.beatboxing.start, c.dur), m.bpm())) } else { c.start }
+}
+
+// Where a hit goes, in beats from the beginning of the new clip.
+priv fn beatbox_start(m: Model, c: session.Clip, h: BeatboxHit) -> f64 {
+    let x: view Beatboxing = m.beatboxing
+    let lines = m.fine_lines()
+    lines.grid = .Sixteenth
+    let said = if x.spoken { (h.inside - x.start) * x.bpm / 60.0 } else { c.beat_at(h.inside, m.bpm()) - c.start }
+    let line = if x.spoken { std.f64.round(said * 4.0) / 4.0 } else { lines.near(c.start + said) - c.start }
+    // A hit on the line at the end of the clip would not sound.
+    if !x.spoken && line >= c.end(m.bpm()) - c.start - 0.001 { line -= lines.step(c.start + said) }
+    std.f64.max(0.0, said + (line - said) * x.strict)
+}
+
+// The same place in the recording, in seconds of the clip.
+priv fn beatbox_goes(m: Model, c: session.Clip, h: BeatboxHit) -> f64 {
+    let start = beatbox_start(m, c, h)
+    if m.beatboxing.spoken { m.beatboxing.start + start * 60.0 / m.beatboxing.bpm } else { c.inside(c.start + start, m.bpm()) }
 }
 
 // Where the new clip begins and ends in the song, and its notes. The loudest hit of each drum plays as loud as the drum goes:
@@ -154,10 +238,7 @@ priv fn beatbox_notes(m: Model) -> Option<(f64, f64, Vec<notes.Note>)> {
     let x: view Beatboxing = m.beatboxing
     let .Some(c) = x.of else { return .None }
     let bpm = m.bpm()
-    let lines = m.fine_lines()
-    lines.grid = .Sixteenth
-    // The spoken beat begins on the beat of the song that is nearest to where it was said.
-    let from = if x.spoken { std.f64.round(c.beat_at(std.f64.min(x.start, c.dur), bpm)) } else { c.start }
+    let from = beatbox_from(m, c)
     let most: [f64; 6] = [0.0; 6]
     for h in x.hits { most[x.groups[h.group]] = std.f64.max(most[x.groups[h.group]], h.loud) }
     let out: Vec<notes.Note> = []
@@ -165,11 +246,7 @@ priv fn beatbox_notes(m: Model) -> Option<(f64, f64, Vec<notes.Note>)> {
     for h in x.hits {
         let drum = x.groups[h.group]
         if BEATBOX_DRUMS[drum].1 == 0 || h.loud <= 0.0 { continue }
-        let said = if x.spoken { (h.inside - x.start) * x.bpm / 60.0 } else { c.beat_at(h.inside, bpm) - from }
-        let line = if x.spoken { std.f64.round(said * 4.0) / 4.0 } else { lines.near(from + said) - from }
-        // A hit on the line at the end of the clip would not sound.
-        if !x.spoken && line >= length - 0.001 { line -= lines.step(from + said) }
-        let start = std.f64.max(0.0, said + (line - said) * x.strict)
+        let start = beatbox_start(m, c, h)
         let (pitch, velocity) = (BEATBOX_DRUMS[drum].1, std.f64.clamp(h.loud / most[drum], 0.05, 1.0))
         let before = out.view_of().find_index({ n => n.pitch == pitch && (n.start - start).abs() < 0.01 })
         if before is .Some(i) { out[i].velocity = std.f64.max(out[i].velocity, velocity); continue }
@@ -208,90 +285,6 @@ priv fn place_beatbox(mut m: Model, from: f64, to: f64, xs: [notes.Note]) -> Opt
     m.song.add_note_clip(track, c.name, from, to - from, xs)
 }
 
-// Drawing
-
-priv fn beatbox_panel(mut v: ui.View<Msg>, m: Model) {
-    let x: view Beatboxing = m.beatboxing
-    let .Some(c) = x.of else { return }
-    panel(mut v, m, (m.w - BEATBOX_W) / 2.0, (m.h - BEATBOX_H) / 2.0, BEATBOX_W, BEATBOX_H) { mut v =>
-        v.col("beatbox", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 6.0 }) { mut v =>
-            line(mut v, "title", "Turn into drums", 13.0, ui.FACE_SEMIBOLD, TEXT)
-            whole_line(mut v, "clip", c.name, 11.0, 0, DIM_TEXT)
-            let ready = x.heard && x.groups.view_of().any({ d => BEATBOX_DRUMS[d].1 != 0 })
-            if x.heard {
-                whole_line(mut v, "about", "Hits that sound alike are together. Listen to each group and choose its drum.", 11.0, 0, TEXT)
-                v.col("groups", ui.Box { h: px(136.0), gap: 4.0 }) { mut v => for i in 0..x.groups.len() { beatbox_group(mut v, x, i) } }
-                v.row("tempo", ui.Box { h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
-                    let caption = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(TEXT)) })
-                    v.text_box("label", "Tempo", px(120.0), px(16.0), caption)
-                    beatbox_choice(mut v, "song", "Of the song", 100.0, !x.spoken, .Spoken { on: false })
-                    if x.bpm > 0.0 { beatbox_choice(mut v, "spoken", "As spoken, ${short_number(x.bpm, 1)}", 130.0, x.spoken, .Spoken { on: true }) }
-                }
-                beatbox_slider(mut v, x)
-            } else { whole_line(mut v, "about", "Listening for hits…", 11.0, 0, TEXT) }
-            v.space()
-            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
-                if x.heard && x.spoken { line(mut v, "note", "The beat is made to fit the tempo of the song.", 11.0, 0, DIM_TEXT) }
-                v.space()
-                button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
-                button(mut v, "apply", "Add drums", if ready { .On } else { .Off }, 90.0, 26.0, false, Msg.Beatbox { msg: .Apply })
-                v.describe(if ready { 0 } else { ui.DISABLED }, "")
-            }
-        }
-    }
-}
-
-priv fn beatbox_group(mut v: ui.View<Msg>, x: Beatboxing, i: u64) {
-    let count = [h.group for h in x.hits if h.group == i].len()
-    v.row_ix(i, ui.Box { h: px(24.0), gap: 4.0, align: .Center }) { mut v =>
-        value_button(mut v, "hear", "Listen to group ${i + 1}", "Listen", .Plain, 60.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.Beatbox { msg: .Hear { group: i } })
-        let caption = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(DIM_TEXT)) })
-        v.text_box("count", counted(count, "hit"), px(62.0), px(16.0), caption)
-        for d in 0..BEATBOX_DRUMS.len() {
-            let name = BEATBOX_DRUMS[d].0
-            let on = x.groups[i] == d
-            value_button_with(mut v, name, "$name for group ${i + 1}", name, if on { .On } else { .Plain }, 74.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.Beatbox { msg: .Become { group: i, drum: d } }) { mut v =>
-                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-            }
-        }
-    }
-}
-
-priv fn beatbox_choice(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool, msg: BeatboxMsg) {
-    button(mut v, key, label, if on { .On } else { .Plain }, w, 22.0, false, Msg.Beatbox { msg })
-    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-}
-
-priv fn beatbox_slider(mut v: ui.View<Msg>, x: Beatboxing) {
-    let at = x.strict
-    let text = "${short_number(at * 100.0, 0)}%"
-    let held = x.held
-    let w = BEATBOX_SLIDE_W
-    v.row("strict", ui.Box { h: px(20.0), gap: 8.0, align: .Center }) { mut v =>
-        let caption = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(TEXT)) })
-        v.text_box("label", "On the grid", px(118.0), px(16.0), caption)
-        v.stack("slider", ui.Box { w: px(w), h: px(20.0) }) { mut v =>
-            block(mut v, 0.0, 7.0, w, 6.0, rgb(TROUGH))
-            block(mut v, 0.0, 7.0, w * at, 6.0, rgb(FILL))
-            block(mut v, (w - 3.0) * at, 4.0, 3.0, 12.0, rgb(TEXT))
-            let clear = invisible(mut v)
-            v.button_box("press", "On the grid", .Fill, .Fill, clear, Msg.Beatbox { msg: .LetGo })
-            describe_placed(mut v, at, text, "")
-            for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] { v.on_key(key, ui.Mods {}, Msg.Beatbox { msg: .Nudge { up } }) }
-            v.on_input(|move e| {
-                let slide = Msg.Beatbox { msg: .Slide { at: (e.x / std.f32.max(1.0, e.rect.w)).to_f64() } }
-                match e.kind {
-                    .Down { button: .Left, .. } => .Send(move slide)
-                    .Move if held => .Send(move slide)
-                    .Up { .. } | .Cancel if held => .Send(Msg.Beatbox { msg: .LetGo })
-                    _ => .Pass
-                }
-            })
-        }
-        v.text_box("value", text, px(56.0), px(16.0), caption)
-    }
-}
-
 /// Accepts what `beatbox_hear` wrote about the part of the recording that a clip plays. Nothing at all says that it could not be read.
 @export("app_beatbox_hits")
 pub fn app_beatbox_hits(handle: u64, clip: u32, words: [f64]) -> bool {
@@ -299,4 +292,13 @@ pub fn app_beatbox_hits(handle: u64, clip: u32, words: [f64]) -> bool {
     defer { std.hot.box_put<State>(handle, move s) }
     check_beatbox(mut s.model)
     take_beatbox(mut s.model, clip, words)
+}
+
+/// The group that a hit is in now, both counted from 0, for the host to play a group. 0xffffffff if there is no such hit.
+@export("app_beatbox_group")
+pub fn app_beatbox_group(handle: u64, hit: u32) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0xffffffff }
+    defer { std.hot.box_put<State>(handle, move s) }
+    for h in s.model.beatboxing.hits { if h.of == hit.to_u64() { return h.group.to_u32() } }
+    0xffffffff
 }

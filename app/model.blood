@@ -433,6 +433,8 @@ pub enum Msg {
     /// For "Find similar"; see `on_similar`.
     Similar { msg: SimilarMsg }
     Beatbox { msg: BeatboxMsg }
+    /// An event of the select with the drum of a group of hits.
+    BeatboxPick { group: u64, event: poraui.PickerEvent }
     SpeechMusic { msg: SpeechMsg }
     /// For who plays which track; see `on_players`.
     Players { msg: PlayersMsg }
