@@ -119,7 +119,7 @@ priv fn instrument_button(mut v: ui.View<Msg>, m: Model, t: session.Track) {
         let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
         v.button_box("press", "Instrument of ${t.name}", .Fill, .Fill, style, Msg.Instrument { msg: .Open { track: t.id } })
         v.describe(if look is .On { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, device_name(x))
-        icon_within(mut v, instrument_glyph(x.kind), 22.0, 22.0, 16.0, TEXT)
+        icon_within(mut v, instrument_glyph(x.kind), 22.0, 22.0, 16.0, if look is .On { WHITE } else { TEXT })
     }
 }
 

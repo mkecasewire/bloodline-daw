@@ -182,7 +182,8 @@ pub fn Model.on_stand(mut m: Model, move msg: StandMsg, mut cmds: ui.Cmds<Msg>) 
         .Row { event } => {
             let all = m.stand_order()
             let rows = stand_rows(m)
-            let start = m.vst.stands.page * rows
+            if all.is_empty() { return }
+            let start = std.num.min(m.vst.stands.page, (all.len() - 1) / rows) * rows
             if event is .Navigate { target, .. } { cmds.focus(target) }
             if event is .Pick { index } | .Navigate { index, .. } {
                 if start + index < all.len() { m.offer_stand(all[start + index]) }

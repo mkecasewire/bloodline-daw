@@ -221,7 +221,9 @@ test "after one that divides the keyboard, Ctrl+K still replaces it, and a doubl
     assert clips.len() == 1 && clips[0].track == track_by_name(r.m, "Notes")
     r.m.search_sounds("cellos and piano", mut cmds)
     r.redraw()
-    r.press_button("Cellos and piano")
+    // One after the other, each in place of the last.
+    pick_layered(mut r, "Small orchestra")
+    pick_layered(mut r, "Cellos and piano")
     r.key(0, 13.0)
     assert layered_text(r.m) == ["[Cellos and piano]", "Notes:none", "Cellos:Cello song 0-59 -2", "Piano:Concert grand 60-127 0"]
 }

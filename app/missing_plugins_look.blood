@@ -99,36 +99,38 @@ priv fn stand_table(mut v: ui.View<Msg>, m: Model, all: [Lost], start: u64, end:
     }
     let table = poraui.Collection.new(move items, .Single)
     if picked is .Some(i) {
-        let cmds = ui.Cmds.new<Msg>()
-        let _ = table.apply(.Pick(i), mut cmds)
+        // The commands are thrown away: this only marks the row, it does not take the focus.
+        let _ = table.apply(.Navigate { index: i, target: ui.Id.none(), offset: 0.0, follow: true }, mut ui.Cmds<Msg>.new())
     }
     let cols = [
-        poraui.TableColumn { title: "Plugin", sortable: false }, poraui.TableColumn { title: "Uses", width: px(66.0), sortable: false }
+        poraui.TableColumn { title: "Plugin", sortable: false }, poraui.TableColumn { title: "Uses\u{A0}", width: px(92.0), sortable: false }
         poraui.TableColumn { title: "Tracks", sortable: false }, poraui.TableColumn { title: "Stand-in", sortable: false }
     ]
-    v.row("grid", ui.Box { h: px(48.0 + 36.0 * (end - start).to_f64()), gap: 6.0 }) { mut v =>
+    v.row("grid", ui.Box { h: px(52.0 + 36.0 * (end - start).to_f64()), gap: 6.0 }) { mut v =>
         poraui.table(mut v, "plugins", table, cols, pora_theme(m), poraui.ListBox {
             width: px(width - 228.0), rows: end - start, row_height: 36.0, checkmarks: false, follow_focus: true
         }) { event => Msg.Plugin { msg: .Stand { msg: .Row { event } } } }
-        v.col("buttons", ui.Box { w: px(222.0), pad: ui.Insets { top: 40.0, left: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.col("buttons", ui.Box { w: px(222.0), pad: ui.Insets { top: 44.0, left: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             for i in start..end { draw_lost(mut v, m, i, all[i]) }
         }
     }
 }
 
-priv fn stand_detail(mut v: ui.View<Msg>, m: Model, x: Lost, width: f64) {
+// `shown` is how many lines the table below has. The list of the stand-ins lies over them, and not over the buttons after them.
+priv fn stand_detail(mut v: ui.View<Msg>, m: Model, x: Lost, shown: u64, width: f64) {
     let s = m.vst.stands
     let theme = pora_theme(m)
     let tag = if m.remembered_for(x).is_some() { "Remembered" } else if s.pending.is_some() { "Suggested" } else { "Open" }
     let on: Look = if s.pending.is_some() { .On } else { .Off }
     v.row("selection", ui.Box { h: px(34.0), gap: 8.0, align: .Center }) { mut v =>
-        poraui.badge(mut v, "status", tag, theme, .Accent) { mut v =>
-            v.spacer("anchor", px(94.0), px(22.0))
+        // Blood takes some letters for narrower than they are, and the badge cuts them off there. The spaces give it room.
+        poraui.badge(mut v, "status", "\u{A0}$tag\u{A0}", theme, .Accent) { mut v =>
+            v.spacer("anchor", px(if tag == "Open" { 50.0 } else { 86.0 }), px(22.0))
         }
         whole_line(mut v, "which", "${x.name} · ${stand_tracks(m, x)}", 12.0, ui.FACE_SEMIBOLD, TEXT)
     }
     v.row("decision", ui.Box { h: px(44.0), gap: 8.0, align: .Center }) { mut v =>
-        poraui.select(mut v, "stand", "Stand-in for ${x.name}", s.picker, theme, poraui.Picker { width: (width - 170.0).to_f32(), rows: 4, row_height: 34.0 }) { move event =>
+        poraui.select(mut v, "stand", "Stand-in for ${x.name}", s.picker, theme, poraui.Picker { width: (width - 170.0).to_f32(), rows: std.num.clamp(shown + 1, 2, 4), row_height: 34.0 }) { move event =>
             Msg.Plugin { msg: .Stand { msg: .Offer { event: move event } } }
         }
         button(mut v, "hear", if s.hearing { "Stop" } else { "Hear" }, on, 66.0, 26.0, false, Msg.Plugin { msg: .Stand { msg: .Hear } })
@@ -145,15 +147,24 @@ pub fn draw_stand_ins(mut v: ui.View<Msg>, m: Model) {
     let first = page * rows
     let end = std.num.min(first + rows, all.len())
     let w = std.f64.clamp(m.w - 24.0, 460.0, 900.0)
-    let h = 274.0 + 36.0 * (end - first).to_f64() + if m.companion_here() { 0.0 } else { 22.0 }
+    let h = if first < end { 294.0 + 36.0 * (end - first).to_f64() } else { 152.0 }
     let earlier = all.view_of().any { x => !x.open.is_empty() && m.remembered_for(x).is_some() }
     panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
         v.col("list", ui.Box { w: .Fill, h: .Fill, gap: 6.0, pad: ui.Insets.all(12.0) }) { mut v =>
             whole_line(mut v, "title", "Plugins that this computer does not have", 15.0, ui.FACE_SEMIBOLD, TEXT)
             whole_line(mut v, "note", stand_summary(m, all), 12.0, 0, TEXT)
-            if !m.companion_here() { whole_line(mut v, "offline", "The companion is not connected, so these are all plugins of the song. Our own effects can stand in already.", 11.0, 0, DIM_TEXT) }
-            for i in first..end { if all[i].places[0] == m.vst.stands.row { stand_detail(mut v, m, all[i], w - 24.0) } }
-            if first < end { stand_table(mut v, m, all, first, end, w - 24.0) }
+            let hint = if m.companion_here() { "The original stays in the song with its settings. A stand-in starts with its usual ones." }
+                else { "The companion is not connected, so all plugins are listed. Our own effects can stand in." }
+            whole_line(mut v, "hint", hint, 11.0, 0, DIM_TEXT)
+            if first < end {
+                // The table comes first, so that the open list of the stand-ins lies over it.
+                v.stack("choices", ui.Box { h: px(142.0 + 36.0 * (end - first).to_f64()) }) { mut v =>
+                    v.col("table", ui.Box { pad: ui.Insets { top: 90.0, left: 0.0, right: 0.0, bottom: 0.0 } }) { mut v => stand_table(mut v, m, all, first, end, w - 24.0) }
+                    v.col("chosen", ui.Box { gap: 6.0 }) { mut v =>
+                        for x in all { if x.places[0] == m.vst.stands.row { stand_detail(mut v, m, x, end - first, w - 24.0) } }
+                    }
+                }
+            }
             v.row("actions", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
                 if !all.is_empty() { button(mut v, "take-all", "Take all suggestions", .On, 148.0, 24.0, false, Msg.Plugin { msg: .Stand { msg: .Suggestions } }) }
                 if earlier { button(mut v, "use", "Use all earlier choices", .Plain, 150.0, 24.0, false, Msg.Plugin { msg: .Stand { msg: .Earlier { device: 0 } } }) }
