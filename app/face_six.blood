@@ -42,7 +42,9 @@ priv fn six_face_wiring(mut v: ui.View<Msg>, m: Model, x: session.Device, chosen
     let shares = [x.params[six_at(op, catalog.SIX_OUT).to_u64()] / 99.0 for op in 0..6u32]
     v.stack("wiring", ui.Box { w: px(wide), h: px(high) }) { mut v =>
         steel_glass(mut v, wide, high)
-        let sounding = x.on && fm_face_sounds(m)
+        // What each operator sends now. The width of a line is its level as it was set, and the light is what goes through it.
+        let bright = m.six_bright(x)
+        let sounding = bright.any({ part => part > 0.0 })
         let back = x.params[catalog.SIX_FEEDBACK.to_u64()] / 7.0
         let wires: Vec<Wire> = []
         for halo in [true, false] {
@@ -51,21 +53,16 @@ priv fn six_face_wiring(mut v: ui.View<Msg>, m: Model, x: session.Device, chosen
                 let strength = shares[op.to_u64()]
                 // The output of an operator grows by about a factor of two for each eight steps, so the top of the range has most of the width.
                 let line = 1.5 + more + 8.0 * strength * strength * strength
-                let (middle, low) = (at[op.to_u64()].0 + w / 2.0, at[op.to_u64()].1 + h)
-                if drip.algo_heard(wiring, op.to_u64()) { wires.push(Wire { a: (middle, low), b: (middle, floor), width: line + if sounding { 2.0 } else { 0.0 }, ink: wire_ink(x.on, halo, strength) }); continue }
-                for to in six_targets(wiring, op.to_u64()) {
-                    let end = (at[to].0 + w / 2.0, at[to].1)
-                    let turn = low + (end.1 - low) / 2.0
-                    for (a, b) in [((middle, low), (middle, turn)), ((middle, turn), (end.0, turn)), ((end.0, turn), end)] { wires.push(Wire { a, b, width: line, ink: wire_ink(x.on, halo, strength) }) }
+                for way in six_ways(wiring, at, w, h, floor, op.to_u64()) {
+                    for i in 1..way.len() { wires.push(Wire { a: way[i - 1], b: way[i], width: line, ink: six_line_ink(halo, bright[op.to_u64()]) }) }
                 }
             }
-            let (from, to) = (at[drip.algo_feedback_from(wiring)], at[drip.algo_feedback_to(wiring)])
-            let side = std.f64.max(from.0, to.0) + w + 5.0
-            let (under, over) = (from.1 + h * 0.75, to.1 + h * 0.25)
-            for (a, b) in [((from.0 + w, under), (side, under)), ((side, under), (side, over)), ((side, over), (to.0 + w, over))] { wires.push(Wire { a, b, width: 1.5 + more / 2.0 + 3.0 * back, ink: wire_ink(x.on, halo, back) }) }
-            wires.push(Wire { a: (24.0, floor), b: (wide - 24.0, floor), width: 2.0 + more * if sounding { 1.0 } else { 0.6 }, ink: wire_ink(x.on, halo, 1.0) })
+            let round = six_loop(wiring, at, w, h)
+            for i in 1..round.len() { wires.push(Wire { a: round[i - 1], b: round[i], width: 1.5 + more / 2.0 + 3.0 * back, ink: six_line_ink(halo, bright[drip.algo_feedback_from(wiring)] * back) }) }
+            wires.push(Wire { a: (24.0, floor), b: (wide - 24.0, floor), width: 2.0 + more * if sounding { 1.0 } else { 0.6 }, ink: wire_ink(x.on, halo, if sounding { 1.0 } else { 0.0 }) })
         }
         draw_wires(mut v, wires, wide, high)
+        six_lights(mut v, m, wiring, at, w, h, floor, bright, back)
         v.stack("heard", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.decorative()
             write(mut v, "What you hear", 0.0, floor + 8.0, wide, 14.0, FM_WORDS, ui.Font.aligned(11.0, 0, .Center))

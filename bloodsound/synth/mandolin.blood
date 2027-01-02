@@ -452,7 +452,7 @@ impl Playable for Mandolin {
     fn prepare(mut m: Self, spec: StreamSpec) {
         m.rate = spec.rate
         hv_prepare(mut m.bank, spec.rate)
-        m.tables = struck_tables(.Mandolin)
+        while struck_tables_step(.Mandolin, mut m.tables) {}
         m.slots.clear()
         m.voices.clear()
         for _ in 0..MND_SLOTS {

@@ -12,6 +12,9 @@ priv const BA_HOT: u32 = 0xff9262
 priv const BA_IVORY: u32 = 0xeff3e9
 /// The outer ink of the drop, light enough to be seen on the dark band.
 const BA_TIDE: u32 = 0x3d666d
+/// The orange and the mint of the window as they look over the ink below them in the drop.
+const BA_CORAL: u32 = 0xcf8765
+const BA_FOAM: u32 = 0x85e8ba
 /// The pattern sits this far below the metal plate, to leave room for the filter.
 priv const BA_DOWN: f64 = 130.0
 

@@ -1,8 +1,7 @@
 // Bloodline: finds which parts of the page changed since the frame before, so that only those are painted again.
 // While a song plays that is the playhead, the meters and the clock, and not every waveform.
 import { pace } from './settle.js'
-import { TRI, triangleBox } from './triangles.js'
-import { STRIDE, QUAD, QUAD_KIND, QUAD_OVERLAY, STROKE, STROKE_KIND } from './abi.js'
+import { STRIDE, QUAD, QUAD_KIND, QUAD_OVERLAY, STROKE, STROKE_KIND, TRI } from './abi.js'
 
 // More rectangles than this are joined, and a frame that changes more of the page than this is painted whole.
 const MOST_RECTS = 6
@@ -68,8 +67,8 @@ export function createRegion(width, height, most = MOST_AREA, count = MOST_RECTS
         Math.min(width, Math.ceil((x + w) * scale)), Math.min(height, Math.ceil((y + h) * scale)),
       ]
       if (r[2] <= r[0] || r[3] <= r[1]) return true
-      // Most strokes of a chart lie in what the ones before them added.
-      if (rects.some((o) => o[0] <= r[0] && o[1] <= r[1] && o[2] >= r[2] && o[3] >= r[3])) return true
+      // It changes nothing then, and a cloud of dots asks this hundreds of times.
+      if (rects.some((one) => one[0] <= r[0] && one[1] <= r[1] && one[2] >= r[2] && one[3] >= r[3])) return true
       rects.push(r)
       // Joins the two that cost least while that is free or there are too many. So the playhead stays a thin line,
       // apart from the meters and from a clip that it crosses.
@@ -126,6 +125,15 @@ function strokeBox(floats, words, i) {
   left -= pad
   top -= pad
   return [left, top, right + pad - left, bottom + pad - top]
+}
+
+/** The box around a triangle, with a pixel of room for its smooth edge. */
+function triBox(floats, i) {
+  const at = i * TRI_WORDS
+  const xs = [floats[at], floats[at + 2], floats[at + 4]]
+  const ys = [floats[at + 1], floats[at + 3], floats[at + 5]]
+  const left = Math.min(...xs) - 1, top = Math.min(...ys) - 1
+  return [left, top, Math.max(...xs) + 1 - left, Math.max(...ys) + 1 - top]
 }
 
 const sameWords = (a, b, size) => (i, j) => {
@@ -188,8 +196,8 @@ function cells(frame, layer, columns, rows, scale) {
     if (!placed) return null
   }
   for (const i of frame.strokesOf[layer]) if (!add(sumOf(strokes, i * STROKE_WORDS, STROKE_WORDS), ...strokeBox(lines, strokes, i))) return null
-  const corners = new Float32Array(tris.buffer)
-  for (const i of frame.trisOf[layer]) if (!add(sumOf(tris, i * TRI_WORDS, TRI_WORDS), ...triangleBox(corners, i))) return null
+  const corners = tris ? new Float32Array(tris.buffer) : new Float32Array(0)
+  for (const i of frame.trisOf?.[layer] ?? []) if (!add(sumOf(tris, i * TRI_WORDS, TRI_WORDS), ...triBox(corners, i))) return null
   const words = new Float32Array(17)
   for (const i of frame.runsOf[layer]) if (!add(runSum(runs[i], words), runs[i].x, runs[i].y, runs[i].w, runs[i].h)) return null
   return sums
@@ -255,17 +263,16 @@ export function createChanges(now = () => performance.now()) {
       const quads = spare.length >= size ? spare : new Uint32Array(size * 2)
       bytes(quads).set(bytes(frame.quads).subarray(0, size * 4))
       const clips = bytes(frame.clips).slice()
-      const { strokeCount = 0 } = frame
+      const { strokeCount = 0, triCount = 0 } = frame
       const strokes = new Uint32Array(strokeCount * STROKE_WORDS)
       bytes(strokes).set(bytes(frame.strokes).subarray(0, 4 * strokes.length))
-      const { triCount = 0 } = frame
       const tris = new Uint32Array(triCount * TRI_WORDS)
-      bytes(tris).set(bytes(frame.tris).subarray(0, 4 * tris.length))
+      if (frame.tris) bytes(tris).set(bytes(frame.tris).subarray(0, 4 * tris.length))
       last = {
-        keys, quads, clips, strokes, tris, runs, cells: [null, null], boxes: [null, null], lineBoxes: [null, null], triBoxes: [null, null],
+        keys, quads, clips, strokes, tris, runs, cells: [null, null], boxes: [null, null],
         quadsOf: sorted(count, (i) => quads[i * WORDS + QUAD.flags / 4] & QUAD_OVERLAY),
-        strokesOf: sorted(strokeCount, (i) => strokes[i * STROKE_WORDS + STROKE.meta / 4 + 2] & QUAD_OVERLAY),
         trisOf: sorted(triCount, (i) => tris[i * TRI_WORDS + TRI.meta / 4 + 1] & QUAD_OVERLAY),
+        strokesOf: sorted(strokeCount, (i) => strokes[i * STROKE_WORDS + STROKE.meta / 4 + 2] & QUAD_OVERLAY),
         runsOf: sorted(runs.length, (i) => runs[i].overlay),
       }
       // Never the array that `last` holds now: after `forget` it would be written over, and the next change would not be seen.
@@ -282,13 +289,13 @@ export function createChanges(now = () => performance.now()) {
             return !reaches(words, i) && region.add(floats[r], floats[r + 1], floats[r + 2], floats[r + 3], scale)
           }
         }
+        const tri = (words, items) => {
+          const floats = new Float32Array(words.buffer)
+          return (at) => region.add(...triBox(floats, items[at]), scale)
+        }
         const stroke = (words, items) => {
           const floats = new Float32Array(words.buffer)
           return (at) => region.add(...strokeBox(floats, words, items[at]), scale)
-        }
-        const triangle = (words, items) => {
-          const floats = new Float32Array(words.buffer)
-          return (at) => region.add(...triangleBox(floats, items[at]), scale)
         }
         const run = (list, items) => (at) => {
           const { x, y, w, h } = list[items[at]]
@@ -317,12 +324,12 @@ export function createChanges(now = () => performance.now()) {
         }
         if (many[layer]) return squares()
         return differ('quads', sameWords(before.quads, quads, WORDS), quad) &&
+          differ('tris', sameWords(before.tris, tris, TRI_WORDS), tri) &&
           differ('strokes', sameWords(before.strokes, strokes, STROKE_WORDS), stroke) &&
-          differ('tris', sameWords(before.tris, tris, TRI_WORDS), triangle) &&
           differ('runs', (i, j) => sameRun(before.runs[i], runs[j]), run) ? region.rects : squares()
       })
     },
-    /** The last frame with only the quads, strokes, triangles and text runs of a layer that touch `rect`. */
+    /** The last frame with only the quads, strokes and text runs of a layer that touch `rect`. */
     inside(frame, layer, rect, scale) {
       const [left, top, right, bottom] = rect.map((v) => v / scale)
       const touches = (x, y, w, h) => x < right && y < bottom && x + w > left && y + h > top
@@ -331,14 +338,14 @@ export function createChanges(now = () => performance.now()) {
       for (let k = 0, at = 0; k < items.length; k++, at += 4) {
         if (boxes[at] < right && boxes[at + 1] < bottom && boxes[at + 2] > left && boxes[at + 3] > top) some.push(items[k])
       }
-      const lines = new Float32Array(strokes.buffer)
-      const hit = (boxes) => (_, k) => { const [x, y, w, h] = boxes[k]; return touches(x, y, w, h) }
-      const drawn = last.strokesOf[layer].filter(hit(last.lineBoxes[layer] ??= last.strokesOf[layer].map((i) => strokeBox(lines, strokes, i))))
       const corners = new Float32Array(tris.buffer)
-      const filled = last.trisOf[layer].filter(hit(last.triBoxes[layer] ??= last.trisOf[layer].map((i) => triangleBox(corners, i))))
+      const filled = last.trisOf[layer].filter((i) => touches(...triBox(corners, i)))
+      const lines = new Float32Array(strokes.buffer)
+      const drawn = last.strokesOf[layer].filter((i) => touches(...strokeBox(lines, strokes, i)))
       return {
-        ...frame, tris: pick(tris, filled, TRI_WORDS), triCount: filled.length, runs: last.runsOf[layer].map((i) => runs[i]).filter((r) => touches(r.x, r.y, r.w, r.h)),
-        quads: pick(quads, some, WORDS), count: some.length, strokes: pick(strokes, drawn, STROKE_WORDS), strokeCount: drawn.length,
+        ...frame, runs: last.runsOf[layer].map((i) => runs[i]).filter((r) => touches(r.x, r.y, r.w, r.h)),
+        quads: pick(quads, some, WORDS), count: some.length, tris: pick(tris, filled, TRI_WORDS), triCount: filled.length,
+        strokes: pick(strokes, drawn, STROKE_WORDS), strokeCount: drawn.length,
       }
     },
   }

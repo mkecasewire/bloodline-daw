@@ -213,14 +213,15 @@ priv fn bass_show_blob(mut c: ui.canvas.Ctx, now: BassShowNow, cx: f64, cy: f64,
     }
 }
 
-/// The three overlapping blobs of the liquid button, sized by the filter.
+/// The three overlapping blobs of the liquid button, sized by the filter. Their inks are opaque: the page draws each triangle with an
+/// outline, which would show as spokes in a clear ink.
 pub fn bass_show_paint(mut c: ui.canvas.Ctx, now: BassShowNow, wide: f64, tall: f64, ink: u32, hot: u32, mint: u32) {
     let cx = wide / 2.0
     let cy = tall / 2.0
     let step = now.phase
     bass_show_blob(mut c, now, cx, cy, wide, tall, 1.0, bass_show_shift(step, 0) - 8.0, rgb(ink))
-    bass_show_blob(mut c, now, cx, cy, wide, tall, 0.78, 8.0 - bass_show_shift(step, 1), rgb(hot).with_alpha(0.75))
-    bass_show_blob(mut c, now, cx, cy, wide, tall, 0.52, bass_show_shift(step, 0) * 0.6 - 4.0, rgb(mint).with_alpha(0.9))
+    bass_show_blob(mut c, now, cx, cy, wide, tall, 0.78, 8.0 - bass_show_shift(step, 1), rgb(hot))
+    bass_show_blob(mut c, now, cx, cy, wide, tall, 0.52, bass_show_shift(step, 0) * 0.6 - 4.0, rgb(mint))
 }
 
 /// The tune of the open Bass line, with the values its lanes give it.
@@ -290,7 +291,7 @@ pub fn draw_bass_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, 
     at_place(mut v, 3, 6.0, 190.0) { mut v =>
         v.stack("filter", ui.Box { w: px(w), h: px(h) }) { mut v =>
             v.canvas_static("drop", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
-                bass_show_paint(mut c, now, w, h, BA_TIDE, BA_HOT, BA_MINT)
+                bass_show_paint(mut c, now, w, h, BA_TIDE, BA_CORAL, BA_FOAM)
             })
             v.describe(0, "Filter, ${hz} Hz")
         }

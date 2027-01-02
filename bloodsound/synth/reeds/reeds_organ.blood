@@ -275,11 +275,13 @@ priv fn rd_polish_table(mut t: HornV2Table, min_rise_ms: f32, max_rise_ms: f32) 
         t.rise_ms[i] = clamp_f32(t.rise_ms[i], min_rise_ms, max_rise_ms)
     }
     let nn = 3 * H2_NBANDS
+    let band: [f64; 32] = [0.0; 32]
+    for b in 0..H2_NBANDS { band[b] = h2_nband_hz(b) }
     for r in 0..t.rows {
         let f0 = 440.0 * std.f64.pow(2.0, (t.midi[r].to_f64() - 69.0) / 12.0)
         let fc = 0.72 * f0
         for b in 0..H2_NBANDS {
-            let hz = h2_nband_hz(b)
+            let hz = band[b]
             if hz < fc {
                 let d = clamp_f32((-18.0 * std.f64.log2(fc / hz)).to_f32(), -36.0, 0.0)
                 let base = r * nn + b
@@ -289,6 +291,16 @@ priv fn rd_polish_table(mut t: HornV2Table, min_rise_ms: f32, max_rise_ms: f32) 
             }
         }
     }
+}
+
+// Makes a table of an organ a part at a time. False when `into` is there already.
+priv fn rd_table_step(rows: [str], meta: HornV2Meta, min_rise_ms: f32, max_rise_ms: f32, mut into: HornV2Table, mut w: HornWarm) -> bool {
+    if into.rows > 0 { return false }
+    if h2_decode_step(rows, meta, mut w) { return true }
+    rd_polish_table(mut w.table, min_rise_ms, max_rise_ms)
+    std.mem.swap(mut into, mut w.table)
+    w = HornWarm {}
+    true
 }
 
 /// Finds `(l0, l1, mix)` bracketing `vel` in `t.layer_vel`.

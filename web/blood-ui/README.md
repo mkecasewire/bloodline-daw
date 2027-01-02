@@ -3,7 +3,7 @@
 `abi.js`, `editor.js`, `host.js`, `render.js`, `trap.js` and `window.js` are copies of `pkg/ui/web/js` from Blood 0.0.28,
 and `ui.wgsl` is its `pkg/ui/linux/shaders.wgsl.inc`. They are under Blood's MIT license, in `LICENSE`.
 
-`changes.js`, `from-here.js`, `pictures.js`, `settle.js` and `triangles.js` are Bloodline's own.
+`changes.js`, `from-here.js`, `icons.js`, `pictures.js` and `settle.js` are Bloodline's own. `tools/icons.mjs` makes `icon-shapes.js`.
 
 Every change is marked with a `Bloodline:` comment. To update, copy the new files and apply these again:
 
@@ -13,6 +13,7 @@ Every change is marked with a `Bloodline:` comment. To update, copy the new file
 | `window.js`, `host.js` | `openWindow` also takes a compiled module, and `start` a promise of one as `wasmModule` | `web/app-module.js` compiles it while the scripts load |
 | `window.js`, `host.js` | `openWindow` also takes the functions of an app that runs already, and `start` as `app` | the window of an instrument (`web/face.js`) draws a second surface of the page that opened it |
 | `render.js`, `host.js` | a text that starts with U+0003 is a picture of `web/art/` (`pictures.js`) | Blood 0.0.28 has 64 pictures at most in the browser, and none in the Canvas 2D drawing |
+| `render.js` | a text that starts with U+0004 is an icon of `icon-shapes.js`, in the colour of the text (`icons.js`) | icons are the same on every computer and sharp at every size |
 | `host.js` | `start({ wasmUrl, onFrame })` returns `{ exports, handle, wake }` and does not run by itself | same |
 | `host.js` | `start` calls `beforeFirst({ exports, handle })` before the first frame | what the bar shows depends on the computer, and its buttons moved under the pointer after the first picture |
 | `host.js` | an empty text field shows no label as a placeholder | the app draws its own hint in the same place |
@@ -33,9 +34,9 @@ Every change is marked with a `Bloodline:` comment. To update, copy the new file
 | `render.js` | text sits on the baseline CSS would give it | canvas's 'middle' is 1 to 2 pixels higher in system-ui |
 | `render.js` | a system font wider than the usual ones is drawn narrower | Blood guesses the width of a text, and DejaVu Sans lost its last letters |
 | `render.js` | of a text with U+0002 only what stands before it is drawn, in its place in the whole (`paintPart`) | the words that were sung have another colour, and Blood cannot know where they end |
-| `render.js` | triangles are painted on Canvas 2D too, between the rectangles and the strokes of their band (`triangles.js`) | Blood paints them only with WebGPU, and the areas of a chart are made of them |
 | `render.js` | the tabular mono face is semibold | the position display |
 | `render.js` | plain rectangles take a short path on Canvas 2D | a waveform is thousands of them |
+| `render.js` | dots that lie wholly in their clip take a short path on Canvas 2D | the sphere of Voices is up to 384 of them in each picture |
 | `render.js` | Canvas 2D, and WebGPU only with `?gpu=1` in the address | text lies between the shapes, so WebGPU copies the whole page up to eight times a frame |
 | `render.js` | Canvas 2D paints only the rectangles that changed since the frame before, which `changes.js` finds, apart for the page and for what floats above it | the playhead and meters move all the time, the waveforms do not, and a menu leaves the page below it alone |
 

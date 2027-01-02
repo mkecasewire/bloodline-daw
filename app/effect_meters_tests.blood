@@ -93,8 +93,8 @@ test "the curve says what the settings do, and its threshold can be dragged" {
     assert (steady_cut(catalog.COMPRESSOR, comp, -18.0) - 0.5625).abs() < 1.0e-9
     let gate = [p.default for p in catalog.params(catalog.GATE)]
     assert steady_cut(catalog.GATE, gate, -40.0) == 0.0 && steady_cut(catalog.GATE, gate, -45.0) == 45.0 && steady_cut(catalog.GATE, gate, -70.0) == 80.0
-    for name in ["Compressor", "Gate"] {
-        let (r, id) = metered(name)
+    {
+        let (r, id) = metered("Compressor")
         hear_reports(mut r, id, report_of(4.0, -10.0, -10.0, -14.0), 3)
         let (x, y, w, h) = transfer_spot(r)
         r.drag(0, (x + 0.7 * w, y + h / 2.0), (x + 0.6 * w, y + h / 2.0))

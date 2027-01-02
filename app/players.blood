@@ -34,13 +34,13 @@ pub enum PlayersMsg {
     Tie { player: u64, track: u32 }
 }
 
-priv fn Model.can_play(m: Model, id: u32) -> bool { m.song.track(id) is .Some(t) && t.instrument.is_some() && t.frozen.is_none() }
+priv fn Model.can_play(m: Model, id: u32) -> bool { m.song.track(id) is .Some(t) && m.song.plays_notes(id) && t.frozen.is_none() }
 
 // The track that a player was given, if this song has it.
 priv fn Model.tied_track(m: Model, player: u64) -> Option<u32> {
     let (id, name) = m.players[player].tie.clone()?
     if id != 0 { return if m.song.track(id).is_some() { .Some(id) } else { .None } }
-    for t in m.song.project().tracks { if t.name == name && t.instrument.is_some() { return .Some(t.id) } }
+    for t in m.song.project().tracks { if t.name == name && m.song.plays_notes(t.id) { return .Some(t.id) } }
     .None
 }
 
@@ -124,7 +124,7 @@ priv fn players_panel(mut v: ui.View<Msg>, m: Model) {
                     value_button(mut v, "track", "Track of ${m.players[i].name}", m.player_words(i), .Plain, PLAYER_CHOICE_W, 22.0, ui.Font.sized(11.0, 0), Msg.Players { msg: .Choose { player: i } })
                 }
             }
-            whole_line(mut v, "record", "To record them together, hold Ctrl and click R on each of their tracks.", 11.0, 0, DIM_TEXT)
+            whole_line(mut v, "record", "To record them together, hold Ctrl and click ● on each of their tracks.", 11.0, 0, DIM_TEXT)
             v.space()
             v.row("buttons", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
                 if !m.live_play.midi { button(mut v, "midi", "Use a MIDI keyboard", .Plain, 130.0, 26.0, false, Msg.Live { msg: .UseMidi }) }
