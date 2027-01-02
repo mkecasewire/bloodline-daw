@@ -667,7 +667,8 @@ priv fn choice_glyph(msg: Msg) -> Option<str> {
         .Roll { msg: .Lane { lane: .Velocity } } => .Some("equalizer")
         .Roll { msg: .SlideOn } => .Some("glissando")
         .Roll { msg: .Line } => .Some("pitch-shift")
-        .Roll { msg: .Change { msg: .Pick { ix } } } if ix < NOTE_TOOLS.len() => {
+        .Roll { msg: .Change { msg: .Pick { ix } } } => {
+            if ix >= NOTE_TOOLS.len() { return .None }
             let .Shape { tool } = NOTE_TOOLS[ix] else { return .None }
             .Some(match tool {
                 .Stretch => "stretch-width", .Line => "chart-line", .Curve => "bezier-curve", .Wave => "sine-wave"
