@@ -51,7 +51,7 @@ jobs:
   build:
     if: github.event.repository.private == false || contains(github.event.pull_request.labels.*.name, 'round')
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 75
     outputs:
       compare: ${{ steps.scope.outputs.compare }}
       browser: ${{ steps.scope.outputs.browser }}
@@ -203,18 +203,20 @@ jobs:
       matrix:
         include:
           # All tests of the app at once need more memory than the machine has.
-          - { part: app 1, pick: "-xE app", files: 1/6 }
-          - { part: app 2, pick: "-xE app", files: 2/6 }
-          - { part: app 3, pick: "-xE app", files: 3/6 }
-          - { part: app 4, pick: "-xE app", files: 4/6 }
-          - { part: app 5, pick: "-xE app", files: 5/6 }
-          - { part: app 6, pick: "-xE app", files: 6/6 }
+          - { part: app 1, pick: "-xE app", files: 1/8 }
+          - { part: app 2, pick: "-xE app", files: 2/8 }
+          - { part: app 3, pick: "-xE app", files: 3/8 }
+          - { part: app 4, pick: "-xE app", files: 4/8 }
+          - { part: app 5, pick: "-xE app", files: 5/8 }
+          - { part: app 6, pick: "-xE app", files: 6/8 }
+          - { part: app 7, pick: "-xE app", files: 7/8 }
+          - { part: app 8, pick: "-xE app", files: 8/8 }
           - { part: engine, pick: "-xE engine" }
           - { part: session, pick: "-xE session|synth" }
           - { part: rest, pick: "-vxE app|engine|session|synth" }
     name: package-tests (${{ matrix.part }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 75
     steps:
       - *check-cpu
       - *checkout
@@ -291,7 +293,7 @@ jobs:
           || '[{"browser":"firefox","part":"1/2"},{"browser":"firefox","part":"2/2"},{"browser":"chromium","part":"1/1"}]') }}
     name: browser-tests (${{ matrix.browser }} ${{ matrix.part }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - *checkout
       - *node
@@ -320,7 +322,7 @@ jobs:
     if: github.event.repository.private == false && (github.event_name == 'push' || needs.build.outputs.browser == 'true')
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:

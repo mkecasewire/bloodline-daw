@@ -104,7 +104,7 @@ test "the level and the cut fit inside the multiband picture" {
         let y = std.simd.f32x4.lane(run.rect, 1).to_f64()
         if x < c.x || y < c.y || x >= c.x + c.w || y >= c.y + c.h { continue }
         let from = run.byte_off.to_u64()
-        let text = std.text.from_utf8_slice(bytes[from..from + run.byte_len.to_u64()]) catch { std.Malformed => "" }
+        let text = std.text.from_utf8_slice(bytes[from..from + run.byte_len.to_u64()]) ?? ""
         if !text.contains("16.5") && !text.contains("7.5") { continue }
         assert x + std.simd.f32x4.lane(run.rect, 2).to_f64() <= c.x + c.w + 1.0
         if text.contains("16.5") { level = true }

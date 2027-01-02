@@ -20,6 +20,6 @@ test "the switch in the preferences turns the fade for loud noise off and on" {
     r.run("Preferences: Audio")
     r.press_button("Loud noise fades out")
     assert r.m.effects.contains((LOUD_GUARD, 0.0)) && !r.m.prefs.loud_guard
-    r.press_button("Loud noise is let through")
+    r.press_button("Loud noise fades out")
     assert r.m.effects.contains((LOUD_GUARD, 1.0)) && r.m.prefs.loud_guard
 }

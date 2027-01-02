@@ -137,10 +137,10 @@ pub fn draw_explain_look(mut v: ui.View<Msg>, m: Model) {
     let keys = m.look_keys(topic)
     let at = if m.explain.at.w > 0.0 { m.explain.at } else { ui.Rect.new(12.0, 12.0, 24.0, 24.0) }
     // The room for the text is 260. It is larger than `text_width` takes it for, and a font in place of Inter is a sixth wider.
-    let lines = in_lines(sentence, LOOK_W.to_f64() - 84.0).len()
+    let lines = in_lines(sentence, LOOK_W.to_f64() - 84.0)
     let extra = (if name.is_empty() { 0 } else { 1 }) + (if value.is_empty() { 0 } else { 1 }) + (if keys.is_empty() { 0 } else { 1 })
     // PoraUI has lines of 20 and a gap of 8 between texts. With less room it would squeeze the sentence into one line.
-    let height = 24.0 + 20.0 * (lines + extra).to_f32() + 8.0 * extra.to_f32()
+    let height = 24.0 + 20.0 * (lines.len() + extra).to_f32() + 8.0 * extra.to_f32()
     let room_right = m.w.to_f32() - (at.x + at.w)
     let placement: poraui.core.Placement = if room_right >= LOOK_W + 12.0 { .Right } else { .Left }
     let t = pora_theme(m)
@@ -149,7 +149,12 @@ pub fn draw_explain_look(mut v: ui.View<Msg>, m: Model) {
     }
     poraui.hover_card(mut v, "explain-look", t, spec, Msg.Explain { msg: .Card { event: .Close } }) { mut v =>
         if !name.is_empty() { poraui.text(mut v, "name", name, t, poraui.Text { size: 12.0, face: ui.FACE_SEMIBOLD, width: .Fill }) }
-        poraui.text(mut v, "sentence", sentence, t, poraui.Text { size: 12.0, width: .Fill })
+        // Broken here: a text that PoraUI wraps can come as one line that is cut off.
+        v.col("sentence", ui.Box { w: .Fill }) { mut v =>
+            for i in 0..lines.len() {
+                v.row_ix(i, ui.Box { w: .Fill, h: px(20.0), align: .Center }) { mut v => poraui.text(mut v, "line", lines[i], t, poraui.Text { size: 12.0, width: .Fill }) }
+            }
+        }
         if !value.is_empty() { poraui.text(mut v, "value", value, t, poraui.Text { size: 11.0, muted: true, width: .Fill }) }
         if !keys.is_empty() { poraui.kbd(mut v, "keys", keys, t) }
     }
