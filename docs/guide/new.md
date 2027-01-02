@@ -430,7 +430,8 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   what is left out before anything changes. [Import sounds made for Vital…](app) See [Each instrument in
   detail](each-instrument.md).
 - **Hum a note and play it on every key.** Right-click a clip of one note and choose **Edit audio › Instrument of its
-  tones…**. High keys are as slow as low ones, unlike a tape that is speeded up. See [Each instrument in
+  tones…**. Move **Tones to keep** to hear fewer or more multiples. Compare them with the recording
+  before making the instrument. High keys are as slow as low ones, unlike a tape that is speeded up. See [Each instrument in
   detail](each-instrument.md).
 - **Play several instruments with the same notes.** Press **Add a layer** in the instrument panel for a second sound,
   or split the keyboard between two. [Add a layer](app) See [Choose an instrument](instruments.md).
