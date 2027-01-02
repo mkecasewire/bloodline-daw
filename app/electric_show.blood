@@ -4,7 +4,7 @@ namespace app;
 priv const TINE_FIRST: u64 = 28
 priv const TINE_COUNT: u64 = 73
 
-priv fn Model.tine_levels(m: Model, x: session.Device) -> [f64; 128] {
+fn Model.tine_levels(m: Model, x: session.Device) -> [f64; 128] {
     let levels = [0.0f64; 128]
     if !x.on { return levels }
     let .Some(track) = m.panel_track() else { return levels }
