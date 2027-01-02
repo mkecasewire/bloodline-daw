@@ -247,7 +247,7 @@ test "the kinds and their parameters keep their numbers" {
         "57 Stop and start: Stop, By itself, Stop length, Stop time s, Stop like, Afterwards, Start length, Start time s, Start like, Backwards beats, Catch-up speed x, Mix %",
         "58 Sing back: Hold %, How soon s, Which overtone, Wild %, Fade out s, Only with pedal, Pedal down, Mix %",
         "59 Deep end: Made for, Deep tone %, Fall s, Kick ends on, From Hz, To Hz, Only above dB, Listen, Mix %",
-        "60 Bad line: Kind, Damage %, Mix %, Gaps /s, Length ms, Fill, Static %",
+        "60 Bad line: Kind, Damage %, Mix %, Gaps /s, Length ms, Fill, Static %, Output dB",
         "61 Endless: What moves, Direction, One turn, Turn time s, Copies, Move by hand turns, Apart st, Middle Hz, Sharpness %, Mix %",
         "62 Crowd: How many, How together %, Men or women, How far away m, Movement %, Width %, Low cut Hz, Mix %",
         "63 Throw: Throw, Echo time, Free time ms, Repeats %, Room %, Room decay s, Duck %, Mix %, By itself, Pause s, Wait s, Threshold dB, Tone Hz, Ping-pong",
