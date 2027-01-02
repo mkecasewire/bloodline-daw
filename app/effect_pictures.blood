@@ -22,7 +22,7 @@ priv const HIT_BEFORE: f64 = 0.03
 
 /// Whether a drawing stands right of the settings.
 priv fn has_drawing(kind: u32) -> bool {
-    kind == catalog.DUCKER || has_levels(kind) || kind == catalog.DELAY || kind == catalog.REVERB || kind == catalog.SATURATOR
+    kind == catalog.DUCKER || has_levels(kind) || kind == catalog.DELAY || kind == catalog.ECHO || kind == catalog.REVERB || kind == catalog.SATURATOR
         || kind == catalog.BITCRUSHER || kind == catalog.TRANSIENT_SHAPER || kind == catalog.STEREO_TOOL || goes_round(kind)
 }
 
@@ -112,6 +112,7 @@ priv fn strength_spot(kind: u32, v: [f64]) -> (f64, f64) {
 pub fn Model.grab_handle(m: Model, x: f64, y: f64) -> Grab {
     let .Some(d) = m.dock else { return .None }
     let .Some(found) = m.song.device(d.device) else { return .None }
+    if found.kind == catalog.DELAY || found.kind == catalog.ECHO { return m.grab_delay(x, y) }
     if d.instrument || !has_levels(found.kind) { return .None }
     let device = m.heard(found.to_owned())
     let .Some(c) = m.picture_plot(device) else { return .None }
@@ -130,6 +131,7 @@ pub fn Model.grab_handle(m: Model, x: f64, y: f64) -> Grab {
 pub fn Model.drag_picture(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) {
     let .Some(found) = m.song.device(id) else { return }
     let x = found.to_owned()
+    if x.kind == catalog.DELAY || x.kind == catalog.ECHO { m.drag_delay(id, index, d, t); return }
     let .Some(c) = m.picture_plot(x) else { return }
     let .Some((p, stored)) = m.setting(id, index) else { return }
     let old = m.held_from(m.setting_control(id, index)) ?? stored
@@ -199,16 +201,16 @@ priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Devic
     v.col("picture", ui.Box { w: px(g.w + 12.0), h: .Fill }) { mut v =>
         let bg = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(RULE)), corners: .Sharp, clip_children: true })
         v.stack("box", ui.Box { w: px(g.w), h: px(g.h), style: bg }) { mut v =>
-            v.decorative()
+            if x.kind != catalog.DELAY && x.kind != catalog.ECHO { v.decorative() }
             if has_levels(x.kind) { draw_levels(mut v, m, g, x, stored) }
-            else if x.kind == catalog.DELAY { draw_echoes(mut v, m, g, x.params) }
+            else if x.kind == catalog.DELAY || x.kind == catalog.ECHO { delay_show(mut v, m, stored, g.w, g.h) }
             else if x.kind == catalog.REVERB { draw_tail(mut v, m, g, x.params) }
             else if x.kind == catalog.SATURATOR || x.kind == catalog.BITCRUSHER { draw_wave(mut v, m, g, x) }
             else if x.kind == catalog.TRANSIENT_SHAPER { draw_hit(mut v, g, x.params) }
             else if x.kind == catalog.STEREO_TOOL { draw_width(mut v, g, x.params) }
             else { draw_rounds(mut v, m, g, x) }
         }
-        if has_levels(x.kind) { v.on_input(|move e| { pointer(m, e, .Curve) }) }
+        if has_levels(x.kind) || x.kind == catalog.DELAY || x.kind == catalog.ECHO { v.on_input(|move e| { pointer(m, e, .Curve) }) }
     }
 }
 
@@ -320,28 +322,6 @@ pub fn echoes(v: [f64], bpm: f64, beats: f64) -> Vec<(f64, f64, bool)> {
         n += 1
     }
     out
-}
-
-priv fn draw_echoes(mut v: ui.View<Msg>, m: Model, g: Plot, p: [f64]) {
-    let bpm = m.tempo_now()
-    let beats: f64 = 4.0
-    while beats < 2.0 * p[catalog.DELAY_TIME] * bpm / 60.0 { beats *= 2.0 }
-    let sides = p[catalog.DELAY_PING_PONG] >= 0.5
-    for i in 0..5 { post(mut v, g, i.to_f64() / 4.0, if i == 4 { "${short_number(beats, 0)} beats" } else { short_number(beats * i.to_f64() / 4.0, 0) }) }
-    if sides {
-        rung(mut v, g, 0.5, "")
-        write(mut v, "Left", 0.0, g.y, g.x - 4.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
-        write(mut v, "Right", 0.0, g.y + g.high - 13.0, g.x - 4.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
-    } else { for i in 0..5 { rung(mut v, g, i.to_f64() / 4.0, level_name(ECHO_LOW * i.to_f64() / 4.0)) } }
-    let tall = if sides { g.high / 2.0 } else { g.high }
-    let first = true
-    for (at, db, right) in echoes(p, bpm, beats) {
-        let h = std.f64.round(tall * std.f64.clamp(1.0 - db / ECHO_LOW, 0.0, 1.0))
-        let x = std.f64.round(g.across(at / beats))
-        if sides && first { block(mut v, x, g.y + tall - h, 3.0, 2.0 * h, rgb(FILL)) }
-        else { block(mut v, x, g.y + tall - (if right { 0.0 } else { h }), 3.0, h, rgb(if first { FILL } else { g.ink(LINK) })) }
-        first = false
-    }
 }
 
 priv fn draw_tail(mut v: ui.View<Msg>, m: Model, g: Plot, p: [f64]) {

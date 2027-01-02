@@ -1,0 +1,209 @@
+/// Delay and Echo as a bar for each repeat, on a scale of beats.
+namespace app;
+
+/// One repeat of Delay or Echo, as the picture draws it.
+@derive(Copy)
+pub struct DelayBar {
+    /// Place on the song, in beats from the dry sound.
+    pub beat: f64
+    /// Level in dB.
+    pub db: f64
+    /// True when this repeat is on the right.
+    pub right: bool
+    /// How much the cuts have taken, from 0 to 1.
+    pub dark: f64
+    /// True when the repeat is quieter than -40 dB and is only a dash.
+    pub dash: bool
+}
+
+priv const DASH_DB: f64 = -40.0
+priv const SHOW_DB: f64 = -48.0
+
+priv fn delay_db(gain: f64) -> f64 { 20.0 * std.f64.log10(std.f64.max(1.0e-9, gain)) }
+
+priv fn delay_amp(db: f64) -> f64 { std.f64.pow(10.0, db / 20.0) }
+
+/// How many beats the picture shows, at least four and enough for the first two repeats.
+pub fn delay_span(x: session.Device, bpm: f64) -> f64 {
+    let every = delay_every_beats(x, bpm)
+    let beats: f64 = 4.0
+    while beats < 2.0 * every { beats *= 2.0 }
+    beats
+}
+
+priv fn delay_every_beats(x: session.Device, bpm: f64) -> f64 {
+    if x.kind == catalog.ECHO {
+        let left = echo_seconds(x.params, bpm, true)
+        let right = echo_seconds(x.params, bpm, false)
+        std.f64.max(left, right) * bpm / 60.0
+    } else { x.params[catalog.DELAY_TIME] * bpm / 60.0 }
+}
+
+priv fn echo_seconds(p: [f64], bpm: f64, left: bool) -> f64 {
+    if p[catalog.ECHO_SYNC] >= 0.5 {
+        catalog.echo_div_beats(p[if left { catalog.ECHO_DIV_L } else { catalog.ECHO_DIV_R }].to_u32()) * 60.0 / std.f64.max(1.0, bpm)
+    } else { p[if left { catalog.ECHO_TIME_L } else { catalog.ECHO_TIME_R }] / 1000.0 }
+}
+
+priv fn delay_tied(x: session.Device) -> bool { x.kind == catalog.ECHO && x.params[catalog.ECHO_SYNC] >= 0.5 }
+
+priv fn cut_keep(low: f64, high: f64, low_off: f64, high_off: f64) -> f64 {
+    let keep_low = if low <= low_off { 1.0 } else { std.f64.clamp(1.0 - (low - low_off) / 4000.0, 0.15, 1.0) }
+    let keep_high = if high >= high_off { 1.0 } else { std.f64.clamp(high / high_off, 0.15, 1.0) }
+    keep_low * keep_high
+}
+
+priv fn delay_cut_keep(x: session.Device) -> f64 {
+    if x.kind == catalog.ECHO {
+        cut_keep(x.params[catalog.ECHO_LOW_CUT], x.params[catalog.ECHO_HIGH_CUT], catalog.LOW_CUT_OFF, catalog.HIGH_CUT_OFF)
+    } else {
+        cut_keep(x.params[catalog.DELAY_LOW_CUT], x.params[catalog.DELAY_HIGH_CUT], catalog.LOW_CUT_OFF, catalog.HIGH_CUT_OFF)
+    }
+}
+
+/// Repeats of Delay, from `echoes`, or of Echo, worked out as that effect does it.
+pub fn delay_bars(x: session.Device, bpm: f64) -> Vec<DelayBar> {
+    let span = delay_span(x, bpm)
+    let keep = delay_cut_keep(x)
+    let out: Vec<DelayBar> = []
+    if x.kind == catalog.ECHO {
+        echo_bars(x.params, bpm, span, keep, mut out)
+        return out
+    }
+    let n: u64 = 0
+    for (at, db, right) in echoes(x.params, bpm, span) {
+        let dark = 1.0 - std.f64.pow(keep, n.to_f64())
+        out.push(DelayBar { beat: at, db, right, dark, dash: db < DASH_DB })
+        n += 1
+    }
+    out
+}
+
+priv fn echo_bars(p: [f64], bpm: f64, span: f64, keep: f64, mut out: Vec<DelayBar>) {
+    let mix = p[catalog.ECHO_MIX] / 100.0
+    out.push(DelayBar { beat: 0.0, db: delay_db(1.0 - mix), right: false, dark: 0.0, dash: false })
+    let bounce = p[catalog.ECHO_PING_PONG] >= 0.5
+    let left_s = echo_seconds(p, bpm, true)
+    let right_s = echo_seconds(p, bpm, false)
+    let feedback = p[catalog.ECHO_FEEDBACK] / 100.0
+    let n: u64 = 1
+    let level = delay_db(mix)
+    while level > SHOW_DB {
+        let right = if bounce { n % 2 == 0 } else { false }
+        let seconds = if bounce { n.to_f64() * left_s } else if n % 2 == 1 { n.to_f64() * left_s } else { n.to_f64() * right_s }
+        let at = seconds * bpm / 60.0
+        if at > span { break }
+        let dark = 1.0 - std.f64.pow(keep, n.to_f64())
+        out.push(DelayBar { beat: at, db: level, right, dark, dash: level < DASH_DB })
+        if !bounce && std.f64.abs(left_s - right_s) > 1.0e-6 {
+            let other = (if n % 2 == 1 { n.to_f64() * right_s } else { n.to_f64() * left_s }) * bpm / 60.0
+            if other <= span {
+                out.push(DelayBar { beat: other, db: level, right: true, dark, dash: level < DASH_DB })
+            }
+        }
+        level += delay_db(std.f64.max(1.0e-9, feedback))
+        n += 1
+        if n > 32 { break }
+    }
+}
+
+priv fn delay_chart(bars: Vec<DelayBar>, m: Model) -> poraui.ChartData {
+    let labels: Vec<str> = []
+    let left: Vec<f64> = []
+    let right: Vec<f64> = []
+    for b in bars {
+        labels.push(short_number(b.beat, 2))
+        let h = if b.dash { 0.02 } else { delay_amp(b.db) * (1.0 - 0.55 * b.dark) }
+        if b.right { left.push(0.0); right.push(h) } else { left.push(h); right.push(0.0) }
+    }
+    let t = pora_theme(m)
+    let left_ink = t.accent
+    let right_ink = poraui.core.rgba32((RED << 8) | 0xFF)
+    poraui.ChartData.new(move labels, [
+        poraui.ChartSeries { label: "Left", values: move left, color: .Some(left_ink) },
+        poraui.ChartSeries { label: "Right", values: move right, color: .Some(right_ink) },
+    ], poraui.core.ChartFormat.Fixed { places: 2 }).with_range(.Some(0.0), .Some(1.0)).with_titles("Level", "Beats")
+}
+
+/// Draws Delay or Echo: a bar for each repeat, height its level, colour its side, darkness the filter.
+pub fn delay_show(mut v: ui.View<Msg>, m: Model, stored: session.Device, w: f64, h: f64) {
+    let x = m.heard(stored)
+    let bpm = m.bpm().at(m.playhead())
+    let bars = delay_bars(x, bpm)
+    let quiet = m.effect_meters.device == x.id && m.effect_meters.values.len() > 2 && m.effect_meters.values[2] <= -70.0
+    let still = m.rotor.still || quiet
+    let data = delay_chart(bars, m)
+    let spec = poraui.Chart {
+        width: w.to_f32(), height: h.to_f32(), stretch: true, legend: true, tooltip: true
+        animate: !still, grid: true, axes: true, bar_width: 18.0, bar_radius: 0.0
+        ground: .Some(poraui.core.rgba32((FIELD << 8) | 0xFF))
+    }
+    v.stack("delay-show", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        poraui.bar_chart(mut v, "delay-bars", "Repeats", data, poraui.ChartState.new(), pora_theme(m), spec) { _ => .Hover { grab: .None } }
+        v.stack("delay-hit", ui.Box { w: .Fill, h: .Fill }) { mut v => v.decorative() }
+        v.on_input(|move e| { pointer(m, e, .Curve) })
+    }
+}
+
+/// The first or second bar of the open Delay or Echo, if the point is on it.
+pub fn Model.grab_delay(m: Model, x: f64, y: f64) -> Grab {
+    let .Some(d) = m.dock else { return .None }
+    let .Some(found) = m.song.device(d.device) else { return .None }
+    if found.kind != catalog.DELAY && found.kind != catalog.ECHO { return .None }
+    let device = m.heard(found.to_owned())
+    let .Some(c) = m.picture_plot(device) else { return .None }
+    if x < c.x - 10.0 || x > c.x + c.w + 10.0 || y < c.y - 10.0 || y > c.y + c.h + 10.0 { return .None }
+    let bars = delay_bars(device, m.bpm().at(m.playhead()))
+    if bars.len() < 1 { return .None }
+    let span = delay_span(device, m.bpm().at(m.playhead()))
+    let first = c.x + c.w * bars[0].beat / span
+    let second = if bars.len() >= 2 { c.x + c.w * bars[1].beat / span } else { first + 40.0 }
+    // The first bar sits at the dry sound; a press on the left of the picture takes it, so a drag can start there.
+    if x <= (first + second) * 0.5 || std.f64.abs(x - first) <= 18.0 {
+        let index = if device.kind == catalog.ECHO { catalog.ECHO_TIME_L } else { catalog.DELAY_TIME }
+        return .PictureHandle { id: device.id, index: index.to_u32() }
+    }
+    if bars.len() >= 2 {
+        let index = if device.kind == catalog.ECHO { catalog.ECHO_FEEDBACK } else { catalog.DELAY_FEEDBACK }
+        return .PictureHandle { id: device.id, index: index.to_u32() }
+    }
+    .None
+}
+
+/// Drag of the first bar changes time, of the second the feedback. One gesture is one undo step.
+pub fn Model.drag_delay(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) {
+    let .Some(found) = m.song.device(id) else { return }
+    let x = m.heard(found.to_owned())
+    let .Some(c) = m.picture_plot(found.to_owned()) else { return }
+    let .Some((p, stored)) = m.setting(id, index) else { return }
+    let old = m.held_from(m.setting_control(id, index)) ?? stored
+    let bpm = m.bpm().at(m.playhead())
+    let time_index = if x.kind == catalog.ECHO { catalog.ECHO_TIME_L.to_u32() } else { catalog.DELAY_TIME.to_u32() }
+    if index == time_index || (x.kind == catalog.ECHO && delay_tied(x) && index == catalog.ECHO_DIV_L.to_u32()) {
+        let span = delay_span(x, bpm)
+        let beats = std.f64.clamp((t.x - c.x) / std.f64.max(1.0, c.w) * span, 0.0, span)
+        if delay_tied(x) {
+            let want = delay_nearest_div(beats)
+            let _ = write_setting(mut m, id, catalog.ECHO_DIV_L.to_u32(), want.to_f64())
+            let _ = write_setting(mut m, id, catalog.ECHO_DIV_R.to_u32(), want.to_f64())
+            return
+        }
+        let seconds = beats * 60.0 / std.f64.max(1.0, bpm)
+        let value = if x.kind == catalog.ECHO { seconds * 1000.0 } else { seconds }
+        let _ = write_setting(mut m, id, index, std.f64.clamp(value, p.min, p.max))
+        return
+    }
+    let down = (t.y - d.y) / std.f64.max(1.0, c.h) * (p.max - p.min) * if d.shift { 0.1 } else { 1.0 }
+    if down == 0.0 && t.x == d.x { return }
+    let _ = write_setting(mut m, id, index, std.f64.clamp(old - down, p.min, p.max))
+}
+
+priv fn delay_nearest_div(beats: f64) -> u32 {
+    let best: u32 = 0
+    let off = 1.0e9
+    for i in 0..12u32 {
+        let d = std.f64.abs(catalog.echo_div_beats(i) - beats)
+        if d < off { off = d; best = i }
+    }
+    best
+}

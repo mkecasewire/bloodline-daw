@@ -1,0 +1,53 @@
+/// PoraUI colours taken from Bloodline's light palette, so a later theme pass can remap them.
+namespace app;
+
+priv fn pora_rgb(c: u32) -> poraui.core.RgbaColor { poraui.core.rgba32((c << 8) | 0xFF) }
+
+/// Theme for PoraUI charts and controls. Drawing still uses the light colours of `app/theme.blood`.
+pub fn pora_theme(m: Model) -> poraui.theme.Theme {
+    let t = poraui.theme.Theme.light()
+    let ground = pora_rgb(FIELD)
+    let ink = pora_rgb(TEXT)
+    let dim = pora_rgb(DIM_TEXT)
+    let line = pora_rgb(RULE)
+    let accent = pora_rgb(LINK)
+    let panel = pora_rgb(PANEL)
+    t.background = ground
+    t.foreground = ink
+    t.muted = dim
+    t.scrollbar = pora_rgb(BUTTON_EDGE)
+    t.surface = ground
+    t.surface_foreground = ink
+    t.surface_secondary = panel
+    t.surface_tertiary = pora_rgb(BUTTON)
+    t.overlay = ground
+    t.overlay_foreground = ink
+    t.overlay_hairline = line
+    t.segment = pora_rgb(BUTTON)
+    t.segment_foreground = ink
+    t.default = pora_rgb(BUTTON)
+    t.default_foreground = ink
+    t.fill = panel
+    t.fill_hover = pora_rgb(BUTTON_HOVER)
+    t.accent = accent
+    t.accent_foreground = pora_rgb(ON_LINK)
+    t.success = pora_rgb(METER_LEVEL)
+    t.success_foreground = ink
+    t.warning = pora_rgb(MUTE)
+    t.warning_foreground = ink
+    t.danger = pora_rgb(RED)
+    t.danger_foreground = pora_rgb(WHITE)
+    t.field = ground
+    t.field_foreground = ink
+    t.field_placeholder = dim
+    t.field_border = line
+    t.border = line
+    t.separator = pora_rgb(SOFT_RULE)
+    t.focus = accent
+    t.link = accent
+    t.backdrop = pora_rgb(DARK)
+    t.radius = 0.0
+    t.field_radius = 0.0
+    let _ = m
+    t
+}
