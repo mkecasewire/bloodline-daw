@@ -298,6 +298,9 @@ pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) ->
             m.stale = true
             return true
         }
+        // The parts of the channel strip scroll in the picture; the surface takes the wheel.
+        if m.dock is .Some(d) && m.song.device(d.device) is .Some(dev) && dev.kind == catalog.STRIP
+            && m.picture_plot(dev) is .Some(c) && x >= c.x - PLOT_X && y >= c.y - PLOT_Y { return false }
         if x < FILES_W && mods & 9 == 0 {
             let rows = m.wheel_rows(dy, 27.0)
             m.scroll_chain(rows)

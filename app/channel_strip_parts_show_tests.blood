@@ -1,0 +1,93 @@
+/// The channel strip parts: every setting, the order of the switch, and a closed part that still shows.
+namespace app;
+
+priv fn strip_rig() -> Rig {
+    let r = Rig.new()
+    press_on(mut r, "Effects of A", 0)
+    add_named(mut r, "Channel strip")
+    r
+}
+
+priv fn strip_part_shown(r: Rig, name: str) -> bool { !r.controls(name).is_empty() }
+
+priv fn strip_control_ready(r: Rig, name: str, least: f64) -> bool {
+    let all = r.controls(name)
+    if all.is_empty() { return false }
+    let (_, y, _, h) = all[all.len() - 1]
+    h >= least && y >= 0.0 && y + h <= r.m.h - STATUS_H
+}
+
+priv fn strip_setting_shown(r: Rig, name: str, least: f64) -> bool {
+    strip_control_ready(r, name, least) || strip_control_ready(r, setting_switch_name("Channel strip", name), least)
+}
+
+// Brings a name into the parts, which scroll when they are taller than the panel.
+priv fn strip_bring(mut r: Rig, name: str) -> bool { strip_bring_least(mut r, name, 20.0) }
+
+priv fn strip_bring_least(mut r: Rig, name: str, least: f64) -> bool {
+    if strip_setting_shown(r, name, least) { return true }
+    let id = edited(r)
+    let .Some(dev) = r.m.song.device(id) else { return false }
+    let .Some(c) = r.m.picture_plot(dev) else { return false }
+    r.move_to(0, c.x + 8.0, c.y + 8.0)
+    for dir in [-48.0f64, 48.0] {
+        for _ in 0..24 {
+            r.send(6, 0, 0.0, dir)
+            r.redraw()
+            if strip_setting_shown(r, name, least) { return true }
+        }
+    }
+    false
+}
+
+priv fn open_all_parts(mut r: Rig) {
+    for name in ["Cut", "Gate", "Compressor", "Tone", "Warmth", "Level"] {
+        assert strip_bring(mut r, name)
+        press_on(mut r, name, 0)
+    }
+}
+
+test "all 22 settings of the channel strip are there" {
+    let r = strip_rig()
+    open_all_parts(mut r)
+    let id = edited(r)
+    let .Some(x) = r.m.song.device(id) else { assert false; return }
+    assert x.kind == catalog.STRIP && x.params.len() == 22
+    for i in 0..22u32 {
+        let .Some(p) = catalog.param(catalog.STRIP, i) else { assert false; return }
+        assert strip_bring_least(mut r, p.name, if p.whole { 20.0 } else { 32.0 })
+    }
+}
+
+test "the order of the parts follows Tone first" {
+    let r = strip_rig()
+    assert channel_strip_order(false) == [0, 1, 2, 3, 4, 5]
+    assert channel_strip_order(true) == [0, 1, 3, 2, 4, 5]
+    let (cx, cy, _, _) = r.control("Compressor")
+    let (tx, ty, _, _) = r.control("Tone")
+    assert cy < ty || (cy == ty && cx < tx)
+    let id = edited(r)
+    assert r.m.song.set_device_param(id, catalog.STRIP_TONE_FIRST.to_u32(), 1.0)
+    r.redraw()
+    let (cx2, cy2, _, _) = r.control("Compressor")
+    let (tx2, ty2, _, _) = r.control("Tone")
+    assert ty2 < cy2 || (ty2 == cy2 && tx2 < cx2)
+}
+
+test "a closed part still shows that it works" {
+    let r = strip_rig()
+    assert r.m.strip_parts_open == 0
+    assert strip_part_shown(r, "Cut curve") && strip_part_shown(r, "Gate curve") && strip_part_shown(r, "Compressor needle")
+    assert strip_part_shown(r, "Tone curve") && strip_part_shown(r, "Warmth lamp") && strip_part_shown(r, "Level needle")
+    assert !strip_part_shown(r, "Low cut")
+    press_on(mut r, "Cut", 0)
+    assert strip_part_shown(r, "Low cut") && strip_part_shown(r, "Cut curve")
+}
+
+test "which parts are open belongs to the person, not to the song" {
+    let r = strip_rig()
+    let before = r.m.song.save()
+    press_on(mut r, "Warmth", 0)
+    assert r.m.strip_parts_open & (1u32 << 4) != 0
+    assert r.m.song.save() == before
+}

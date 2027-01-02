@@ -24,6 +24,7 @@ priv const HIT_BEFORE: f64 = 0.03
 priv fn has_drawing(kind: u32) -> bool {
     kind == catalog.DUCKER || has_levels(kind) || kind == catalog.DELAY || kind == catalog.REVERB || kind == catalog.SATURATOR
         || kind == catalog.BITCRUSHER || kind == catalog.TRANSIENT_SHAPER || kind == catalog.STEREO_TOOL || goes_round(kind)
+        || kind == catalog.STRIP
 }
 
 /// Whether the picture is the level in against the level out.
@@ -193,6 +194,15 @@ priv fn Plot.ink(g: Plot, colour: u32) -> u32 { if g.on { colour } else { BUTTON
 
 /// Draws the picture of an effect, if it has one and there is room.
 priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Device) {
+    if stored.kind == catalog.STRIP {
+        let .Some(c) = m.picture_plot(stored) else { return }
+        let w = c.w + PLOT_X + 8.0
+        let h = c.h + PLOT_Y + 20.0
+        v.col("picture", ui.Box { w: px(w + 12.0), h: .Fill }) { mut v =>
+            channel_strip_parts_show(mut v, m, stored, w, h)
+        }
+        return
+    }
     let .Some(c) = m.picture_plot(stored) else { return }
     let x = m.moved(stored)
     let g = Plot { w: c.w + PLOT_X + 8.0, h: c.h + PLOT_Y + 20.0, x: PLOT_X, y: PLOT_Y, wide: c.w, high: c.h, on: x.on }

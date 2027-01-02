@@ -110,6 +110,8 @@ test "every setting of every effect reaches both ends" {
             press_on(mut r, "Three", 0)
         }
         if kind == catalog.SPLIT { let _ = r.m.song.set_device_param(id, catalog.SPLIT_COUNT.to_u32(), 4.0); r.redraw() }
+        // The channel strip keeps its knobs in parts that start closed.
+        if kind == catalog.STRIP { r.m.strip_parts_open = 63; r.redraw() }
         for i in 0..catalog.param_count(kind) {
             let .Some(p) = catalog.param(kind, i) else { continue }
             assert value_at(p, 0.0) == p.min && value_at(p, 1.0) == p.max
@@ -122,7 +124,10 @@ test "every setting of every effect reaches both ends" {
             // A cut has no gain, and a steep one no width.
             if kind == catalog.LARGE_EQ && r.m.song.device(id) is .Some(d) && large_idle(d.params, i.to_u64()) { continue }
             if kind == catalog.EQUALISER || kind == catalog.LARGE_EQ && i.to_u64() < catalog.LARGE_SLOPE { r.m.dock = .Some(Dock { track, device: id, band: i.to_u64() / catalog.BAND_PARAMS }); r.redraw() }
-            let (x, y, w, h) = r.control(p.name)
+            if kind == catalog.STRIP { assert strip_bring_least(mut r, p.name, 32.0) }
+            let named = r.controls(p.name)
+            // Warmth and Level name both the part and its knob; the knob comes last.
+            let (x, y, w, h) = if kind == catalog.STRIP { named[named.len() - 1] } else { r.control(p.name) }
             assert x + w <= 1440.0 && y + h <= 900.0 - STATUS_H
             r.drag(0, (x + w / 2.0, y + 23.0), (x + w + 300.0, y + 23.0))
             assert r.m.song.device(id) is .Some(d) && d.params[i.to_u64()] == p.max
