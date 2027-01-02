@@ -49,6 +49,9 @@ takes the marks away.
   **Put on drum pads…** in **Cut at hits…**. With **Play it as before** you also get a beat to change. See
   [Sounds](sounds.md).
 
+- **See every grain of Granular in a glass box.** Its window shows on which side a grain sounds, how high, and where in the
+  recording it reads. Turn **Pan**, **Pitch** or **Spread** and the cloud grows in that direction. See [Instruments](instruments.md).
+
 - **See the instrument as soon as you open its panel.** Its drawing floats above the panel when there is room.
   Running plugins also open their own windows. For just the panel, turn off **Open instrument windows by themselves**
   in **Preferences › Appearance**. See [Each instrument](each-instrument.md).
