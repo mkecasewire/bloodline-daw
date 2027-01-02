@@ -17,7 +17,16 @@ test "400 plugins answer to a letter in under 8 ms" {
     let found = r.m.matching()
     r.m.sync_plugin_look()
     let ms = (std.perf.now_ns() - start) / 1000000
-    assert found.len() > 0 && ms < 8
+    assert found.len() == 400 && ms < 8
+    let rows = plugin_look_items(r.m)
+    let top = r.m.top
+    assert r.m.wheel(700.0, 450.0, 0.0, 32.0, 0)
+    r.redraw()
+    assert r.m.top == top && r.m.vst.look_scroll == 32.0
+    assert r.controls(rows[8].label).len() == 1
+    for _ in 0..10 { r.key(0, 63233.0) }
+    assert r.m.vst.browser.at == 10 && r.m.vst.look_scroll == 96.0
+    assert r.controls(rows[10].label).len() == 1
 }
 
 test "a hidden plugin is found only under Hidden" {
@@ -37,4 +46,33 @@ test "a hidden plugin is found only under Hidden" {
     r.click_on(0, "Hidden")
     r.redraw()
     assert r.controls("Secretverb, Quiet").len() == 1
+}
+
+test "plugin Enter follows favourites and selection by pointer without adding the wrong row" {
+    let r = effects_rig()
+    assert r.m.set_plugins(std.bytes.of_str(r#"[{"id":"A1","name":"Air Delay","vendor":"A","instrument":false},{"id":"B2","name":"Studio Delay","vendor":"B","instrument":false}]"#))
+    r.click_on(0, "+ Add")
+    r.click_on(0, "Plugin…")
+    r.click_on(0, "Select Studio Delay, B")
+    assert r.m.menu is .Plugins && r.m.vst.browser.at == 1
+    r.click_on(0, "Star")
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    r.m.on_plugin(.Find { text: "delay" }, mut cmds)
+    assert plugin_look_items(r.m)[r.m.vst.browser.at].key == "B2"
+    r.m.browse_plugins(.Enter, mut cmds)
+    assert r.m.vst.browser.marks.recent == ["B2"]
+}
+
+test "a plugin skipped by maker folding is not selected and another file cannot mark Air as failed" {
+    let r = effects_rig()
+    assert r.m.set_plugins(std.bytes.of_str(r#"[{"id":"A1","name":"Air","vendor":"A","instrument":false},{"id":"B2","name":"Studio","vendor":"B","instrument":false}]"#))
+    r.m.prefs.failed = ["Airwindows: did not load"]
+    r.click_on(0, "+ Add")
+    r.click_on(0, "Plugin…")
+    let items = plugin_look_items(r.m)
+    assert items[0].key == "A1" && !items[0].disabled && items[0].detail.is_empty()
+    assert items[2].key == "fail:Airwindows" && items[2].detail == "did not load"
+    r.click_on(0, "By maker")
+    r.click_on(0, "▾ A")
+    assert plugin_look_items(r.m)[r.m.vst.browser.at].key == "B2"
 }

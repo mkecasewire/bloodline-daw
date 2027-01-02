@@ -160,21 +160,25 @@ pub fn Model.browse_plugins(mut m: Model, move action: PluginAction, mut cmds: u
             cmds.focus(if m.menu is .Plugins { plugins_filter_id() } else { filter_id() })
         }
         .Step { down } => {
-            let found = m.matching()
-            if found.is_empty() { return }
-            let at = m.vst.browser.at
-            let next = std.num.min(if down { at + 1 } else { std.u64.saturating_sub(at, 1) }, found.len() - 1)
-            m.vst.browser.at = next
-            let x: view Known = m.vst.known[found[next]]
+            let items = plugin_look_items(m)
+            let next = m.vst.browser.at
+            loop {
+                if next >= items.len() || (!down && next == 0) { return }
+                next = if down { next + 1 } else { next - 1 }
+                if next >= items.len() { return }
+                if plugin_pickable(items[next]) { break }
+            }
+            m.choose_plugin_row(next, items.len())
+            let .Some(i) = m.vst.known.find_index({ x => x.id == items[next].key }) else { return }
+            let x: view Known = m.vst.known[i]
             let label = x.plugin_label(m.vst.browser.order)
             m.say(if m.vst.is_twice(x.id) { "$label, ${plugin_format(x.id)}" } else { label })
-            m.sync_plugin_look()
             return
         }
         .Enter => {
-            let found = m.matching()
+            let items = plugin_look_items(m)
             let at = m.vst.browser.at
-            if at < found.len() { m.on_plugin(.Add { id: m.vst.known[found[at]].id.clone() }, mut cmds) }
+            if at < items.len() && plugin_pickable(items[at]) { m.on_plugin(.Add { id: items[at].key.clone() }, mut cmds) }
             return
         }
     }

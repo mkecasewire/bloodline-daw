@@ -54,6 +54,7 @@ pub enum PluginMsg {
     Find { text: str }
     /// A pointer, wheel or key in the plugin list.
     Look { event: poraui.ListEvent }
+    SelectRow { index: u64 }
     /// Fold or unfold one maker.
     Fold { maker: str }
     FindSound { device: u32, change: ui.FieldChange }
@@ -159,6 +160,10 @@ pub fn Model.on_plugin(mut m: Model, move msg: PluginMsg, mut cmds: ui.Cmds<Msg>
             if m.menu is .Plugins { m.say("${m.matching().len()} plugins") }
         }
         .Look { event } => m.look_plugins(event, mut cmds)
+        .SelectRow { index } => {
+            let items = plugin_look_items(m)
+            if index < items.len() && plugin_pickable(items[index]) { m.choose_plugin_row(index, items.len()) }
+        }
         .Fold { maker } => {
             if m.vst.folded.lookup_str(maker) is .Some(_) { m.vst.folded.remove(maker) } else { m.vst.folded.put(maker.clone(), true) }
             m.sync_plugin_look()
