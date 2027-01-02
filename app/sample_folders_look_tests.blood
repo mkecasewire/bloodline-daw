@@ -15,8 +15,7 @@ test "Folder keyboard selection still auditions the next file" {
     let r = packs()
     search(mut r, "deep")
     r.m.preview.auto = true
-    r.m.builtin.at = .Some(.Folder { at: 1 })
-    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
-    r.m.step_builtin(true, mut cmds)
+    r.press_button("Deep")
+    r.key(0, 63233.0)
     assert r.m.preview.sound.is_some() && r.m.preview.playing
 }

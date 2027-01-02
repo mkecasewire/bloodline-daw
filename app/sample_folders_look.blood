@@ -5,9 +5,16 @@ priv fn sample_tags(mut v: ui.View<Msg>, m: Model, part: u64) {
     let selected = poraui.core.SelectedKeys.new()
     if m.builtin.own.opened[part] { let _ = selected.activate("$part", .Single, .Replace, true) }
     let items: Vec<poraui.Item> = [poraui.Item { key: "$part", label: HEADINGS[part] }]
-    poraui.tag_group(mut v, "marks", items, selected, pora_theme(m)) { _ =>
-        .Builtin { msg: .Folders { msg: .Part { part } } }
+    v.stack("heading", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.decorative()
+        poraui.tag_group(mut v, "marks", items, selected, pora_theme(m)) { _ =>
+            .Builtin { msg: .Folders { msg: .Part { part } } }
+        }
     }
+    let clear = invisible(mut v)
+    v.button_box("press", HEADINGS[part], .Fill, .Fill, clear, Msg.Builtin { msg: .Folders { msg: .Part { part } } })
+    v.describe(if m.builtin.own.opened[part] { ui.EXPANDED } else { 0 }, HEADINGS[part])
+    list_keys(mut v)
 }
 
 priv fn sample_disclosure(mut v: ui.View<Msg>, m: Model, at: u64, indent: f64, room: f64, open: bool) {
@@ -18,6 +25,7 @@ priv fn sample_disclosure(mut v: ui.View<Msg>, m: Model, at: u64, indent: f64, r
     let width = std.f64.max(48.0, room - 4.0)
     write(mut v, "${f.count}", indent + width, 5.0, 37.0, 14.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
     placed(mut v, "nested", indent, 0.0) { mut v =>
+        v.decorative()
         v.col("name", ui.Box { w: px(width), h: px(FILE_H) }) { mut v =>
             poraui.disclosure_group(mut v, "toggle", items, expanded, pora_theme(m),
                 poraui.DisclosureGroup { trigger_height: 24.0, width: width.to_f32(), height: 0.0, fixed_height: true, separators: false }) { event =>
@@ -26,6 +34,11 @@ priv fn sample_disclosure(mut v: ui.View<Msg>, m: Model, at: u64, indent: f64, r
             }
         }
     }
+    // Up and Down must travel across all rows, not cycle within the single disclosure.
+    let clear = invisible(mut v)
+    v.button_box("press", f.name, .Fill, .Fill, clear, Msg.Builtin { msg: .Folders { msg: .Folder { at } } })
+    v.describe(if open { ui.EXPANDED } else { 0 }, if open { "Open" } else { "Closed" })
+    list_keys(mut v)
 }
 
 priv fn sample_path(m: Model) -> Vec<u64> {

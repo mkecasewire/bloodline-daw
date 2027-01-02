@@ -193,8 +193,7 @@ pub fn Model.step_builtin(mut m: Model, down: bool, mut cmds: ui.Cmds<Msg>) {
         }
         .Part { part } => {
             m.builtin.at = .Some(row)
-            let group = list.child("part").index(part)
-            cmds.focus(if part == MINE { group.child("press") } else { group.child("marks").index(0).child("tag") })
+            cmds.focus(list.child("part").index(part).child("press"))
         }
         .Own { id } => {
             m.builtin.at = .Some(row)
@@ -202,7 +201,7 @@ pub fn Model.step_builtin(mut m: Model, down: bool, mut cmds: ui.Cmds<Msg>) {
         }
         .Folder { at } => {
             m.builtin.at = .Some(row)
-            cmds.focus(list.child("folder").index(at).child("nested").child("name").child("toggle").index(0).child("section").child("header").child("trigger"))
+            cmds.focus(list.child("folder").index(at).child("press"))
         }
     }
 }
