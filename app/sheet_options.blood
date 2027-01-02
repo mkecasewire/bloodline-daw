@@ -14,7 +14,7 @@ pub enum SheetMsg {
     Lyrics
 }
 
-priv const STAFF_KINDS: [(str, session.SheetStaff); 4] = [("Notes", .Notes), ("Tablature", .Tab), ("Both", .Both), ("Drums", .Drums)]
+priv const STAFF_KINDS: [(str, session.SheetStaff); 6] = [("Notes", .Notes), ("Tablature", .Tab), ("Both", .Both), ("Drums", .Drums), ("Violin", .Treble), ("Bass", .Bass)]
 priv const SHEET_TUNINGS: [str; 5] = ["Guitar 6", "Drop D", "Guitar 7", "Bass 4", "Bass 5"]
 
 priv const SHEET_PITCHES: [(str, session.SheetPitch); 6] = [
@@ -80,7 +80,7 @@ priv fn sheet_part(m: Model, id: u32) -> session.SheetPart {
 /// Applies one change immediately, as an undo step. It has no effect on how the song sounds.
 pub fn on_sheet(mut m: Model, msg: SheetMsg) {
     if msg is .Open { id } {
-        if m.song.track(id).is_some() { m.menu = .Sheet { id } }
+        if m.song.track(id).is_some() { m.sheet_instruments = sheet_instruments(); m.menu = .Sheet { id } }
         return
     }
     let .Sheet { id } = m.menu else { return }
@@ -111,15 +111,11 @@ pub fn draw_sheet(mut v: ui.View<Msg>, m: Model, id: u32) {
     let p = sheet_part(m, id)
     let sheet = m.song.project().sheet_choices()
     let tab = p.staff is .Tab | .Both
-    let (w, h) = (456.0f64, if tab { 440.0f64 } else { 286.0f64 })
+    let (w, h) = (456.0f64, if tab { 566.0f64 } else { 426.0f64 })
     panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
-        v.col("sheet", ui.Box { w: .Fill, h: .Fill, gap: 9.0, pad: ui.Insets.all(15.0) }) { mut v =>
+        v.col("sheet", ui.Box { w: .Fill, h: .Fill, gap: 6.0, pad: ui.Insets.all(15.0) }) { mut v =>
             line(mut v, "title", "Sheet music for this track", 14.0, ui.FACE_SEMIBOLD, TEXT)
-            v.row("style", ui.Box { h: px(26.0), gap: 6.0 }) { mut v =>
-                for i in 0..STAFF_KINDS.len { v.col_ix(i, ui.Box {}) { mut v =>
-                    button(mut v, "style", STAFF_KINDS[i].0, if p.staff == STAFF_KINDS[i].1 { .On } else { .Plain }, 102.0, 26.0, false, Msg.Sheet { msg: .Style { which: i } })
-                } }
-            }
+            sheet_choices_card(mut v, m, p, sheet.concert)
             if p.staff != .Drums {
                 let pitch = sheet_pitch(p, sheet_program(m, id))
                 for row in 0..2u64 {
@@ -232,6 +228,9 @@ priv fn finish_sheet(m: Model, ids: [u32], scope: MidiScope, from: f64, mut buil
                 let names = [m.pitch_text(x.to_i32()) for x in missing]
                 lines.push("${built.parts[i].name} could not fit ${std.text.join(names, ", ")} on the strings.")
             }
+        }
+        if p.staff is .Bass | .Treble && built.parts[i].staves.len() == 1 {
+            built.parts[i].staves[0].clef = if p.staff == .Bass { .Bass } else { .Treble }
         }
         if p.staff is .Drums { built.parts[i].drum_names = m.names_on_keys(ids[i]) }
         if sheet.singer == ids[i] { sheet_words(m.song.notepad(), mut built.parts[i], mut lines) }

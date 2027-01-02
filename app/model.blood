@@ -510,6 +510,8 @@ pub enum Msg {
     ImportGuitarPro
     ExportMidi { scope: MidiScope }
     ShowSheet
+    SheetStaffPick { nav: poraui.Navigation }
+    SheetInstrument { event: poraui.PickerEvent }
     Sheet { msg: SheetMsg }
     ExportSheet { scope: MidiScope }
     FindAudio
@@ -1017,6 +1019,7 @@ pub struct Model {
     /// The MIDI file made last, for the host to save.
     pub midi_file: Vec<u8> = []
     /// The MusicXML file made last, for the host to save.
+    sheet_instruments: poraui.PickerState = sheet_instruments()
     pub sheet_file: str = ""
     pub swap: Swap = Swap {}
     /// The export dialog choices and progress.

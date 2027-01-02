@@ -313,6 +313,10 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Shortcuts { msg: asked } => if m.drag.is_none() { m.on_shortcuts(asked) }
         .Chains { msg: asked } => if m.drag.is_none() { cmds = m.on_chains(move asked, move cmds) }
         .Mixes { msg: asked } => if m.drag.is_none() { m.on_mixes(asked) }
+        .SheetStaffPick { nav } => on_sheet(mut m, .Style { which: nav.focus(mut cmds) })
+        .SheetInstrument { event } => if m.sheet_instruments.apply(event, mut cmds) is .Some(i) && i < SHEET_PITCHES.len {
+            on_sheet(mut m, .Pitch { pitch: SHEET_PITCHES[i].1 })
+        }
         .Sheet { msg: asked } => if m.drag.is_none() { m.notice = ""; m.finish_edit(); on_sheet(mut m, asked) }
         .Heavy { msg: asked } => if m.drag.is_none() { m.on_heavy(asked) }
         .Hues { msg: asked } => if m.drag.is_none() { m.on_hues(asked) }

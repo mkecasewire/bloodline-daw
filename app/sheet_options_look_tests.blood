@@ -1,0 +1,14 @@
+namespace app
+
+test "Bass in sheet music prints an F clef without changing the sound and undoes once" {
+    let r = Rig.empty()
+    let (id, clip) = sheet_track(mut r, "Violin", catalog.SYNTH, 0.0, 4.0, [sheet_note(0.0, 4.0, 69, 0.8)])
+    on_sheet(mut r.m, .Open { id })
+    let before = r.m.song.save()
+    on_sheet(mut r.m, .Style { which: 5 })
+    assert sheet_part(r.m, id).staff == .Bass
+    assert r.m.song.clip_notes(clip) is .Some(xs) && xs[0].pitch == 69
+    r.m.export_sheet(.Track { id })
+    assert r.m.sheet_file.contains("<sign>F</sign>")
+    assert r.m.song.undo() && r.m.song.save() == before
+}
