@@ -51,6 +51,7 @@ pub fn Model.check_watch(mut m: Model) {
     m.effect_meters = EffectMeters { device: open }
     m.learning = NoiseLearning {}
     m.fitting = PhaseFitting {}
+    m.volume_shape_line.set(VolumeShapeLineSeen.new())
     m.ask(WATCH, open.to_f64())
 }
 
@@ -71,6 +72,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
             m.effect_meters.values = []
             m.effect_meters.recent = []
             m.effect_meters.steady = 0
+            m.volume_shape_line.set(VolumeShapeLineSeen.new())
             m.stale = true
         }
         return true
@@ -102,6 +104,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     m.hear_noise(device, values)
     m.measured_ears(device)
     m.hear_phase(x, values[WATCHED..])
+    m.see_volume_shape(x, values)
     m.effect_meters.passed.push(Passed { before: values[PEAK_IN].to_f64(), after: values[PEAK_OUT].to_f64(), cut: values[CUT].to_f64() })
     if m.effect_meters.passed.len() > KEPT_CUTS { m.effect_meters.passed = m.effect_meters.passed[m.effect_meters.passed.len() - KEPT_CUTS..].to_vec() }
     m.stale = true
