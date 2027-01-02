@@ -12,7 +12,6 @@ takes the marks away.
 ## January 2027
 
 - **See Tremolo and pan as a light.** Open **Tremolo and pan**: a light on a dark card moves with the side and the level. In harmonic mode two lights take turns. Faster than eight times a second it becomes a band, so nothing flashes. See [Effects](effects.md).
-
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

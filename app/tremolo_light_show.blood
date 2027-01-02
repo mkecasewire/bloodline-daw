@@ -5,34 +5,28 @@ namespace app;
 
 /// Fastest turn that may still move the light, in hertz. Above this a flash can harm people.
 priv const TREMOLO_FLASH_HZ: f64 = 8.0
-/// ln(2) * 1.5, as in `fx/tremolo.blood`, for the rate that dynamics makes of the input level.
-priv const TREMOLO_DYN_LN: f64 = 1.0397207708399179
 /// Quietest measured level that still counts as sound, in dB.
 priv const TREMOLO_QUIET: f64 = -120.0
-/// Sides of one glow. Shared edges keep the triangles without seams.
-priv const TREMOLO_FAN: u64 = 16
+/// One light: its side, from −1 left to 1 right, and how bright it is, from 0 to 1.
+@derive(Copy)
+pub struct TremoloSpot { pub side: f64 = 0.0, pub glow: f64 = 0.12 }
 
-/// Where the light stands and how bright it is, from the settings and the meters.
+/// What the card shows, from the settings and the meters.
 @derive(Copy)
 pub struct TremoloLight {
-    /// −1 left, 0 middle, 1 right: the pan of the effect.
-    pub side: f64
-    /// How bright the light is, 0 to 1.
-    pub glow: f64
-    /// Brightness of the lows in harmonic mode, else the same as `glow`.
-    pub lows: f64
-    /// Brightness of the highs in harmonic mode, else 0.
-    pub highs: f64
+    /// The sound, or only its lows in harmonic mode, and then the highs.
+    pub lows: TremoloSpot = TremoloSpot {}
+    pub highs: TremoloSpot = TremoloSpot {}
     /// True when harmonic split is on, so two lights are drawn.
-    pub harmonic: bool
-    /// True when the turn is faster than eight a second, so a band is drawn instead of a moving light.
-    pub band: bool
-    /// True when nothing is sounding, so the light rests and no extra frames are drawn.
-    pub rest: bool
+    pub harmonic: bool = false
+    /// Faster than eight turns a second a band is drawn from this side to that one, instead of a light that moves.
+    pub band: bool = false
+    pub from: f64 = 0.0
+    pub to: f64 = 0.0
+    /// True when nothing is sounding, so the light rests.
+    pub rest: bool = true
     /// Place in the turn, 0 to 1.
-    pub phase: f64
-    /// Turns a second, after dynamics.
-    pub hz: f64
+    pub phase: f64 = 0.0
 }
 
 // From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
@@ -70,48 +64,29 @@ pub fn tremolo_light_wave(v: [f64], phase: f64) -> f64 {
     }
 }
 
-/// The pan of the effect at this place in the turn: −1 left, 0 middle, 1 right.
-/// Depth 0 and Level mode stay in the middle.
-pub fn tremolo_light_side(v: [f64], phase: f64) -> f64 {
-    let mode = v[catalog.TRM_MODE].to_u64()
-    let pan_on = if mode == 0 { 0.0 } else { 1.0 }
+/// Where a steady sound in the middle stands at this place in the turn, from −1 left to 1 right, and how loud it is there, as
+/// `fx/tremolo.blood` makes it. `high` asks for the highs, which in harmonic mode go the other way.
+pub fn tremolo_light_spot(v: [f64], phase: f64, high: bool) -> (f64, f64) {
     let depth = v[catalog.TRM_DEPTH] / 100.0
-    let wave = tremolo_light_wave(v, phase)
-    std.f64.clamp(depth * pan_on * (2.0 * wave - 1.0), -1.0, 1.0)
-}
-
-/// How far the level of the lows is open at this place, 0 to 1, before mix.
-priv fn tremolo_light_level_gain(v: [f64], phase: f64) -> f64 {
+    let mix = v[catalog.TRM_MIX] / 100.0
+    if depth == 0.0 || mix == 0.0 { return (0.0, 1.0) }
     let mode = v[catalog.TRM_MODE].to_u64()
-    let level_on = if mode == 1 { 0.0 } else { 1.0 }
-    let depth = v[catalog.TRM_DEPTH] / 100.0
-    let wave = tremolo_light_wave(v, phase)
-    1.0 - depth * level_on * (1.0 - wave)
-}
-
-/// How far the highs are open in harmonic mode, the other way from the lows.
-priv fn tremolo_light_high_gain(v: [f64], phase: f64) -> f64 {
-    let mode = v[catalog.TRM_MODE].to_u64()
-    let level_on = if mode == 1 { 0.0 } else { 1.0 }
-    let depth = v[catalog.TRM_DEPTH] / 100.0
-    let wave = tremolo_light_wave(v, phase)
-    1.0 - depth * level_on * wave
-}
-
-/// True when the light would flash, so a band is drawn instead.
-pub fn tremolo_light_band(v: [f64], bpm: f64) -> bool { tremolo_light_hz(v, bpm) > TREMOLO_FLASH_HZ }
-
-/// Place in the turn from the song, 0 to 1. Free rate uses seconds of the song.
-pub fn tremolo_light_phase(v: [f64], beat: f64, seconds: f64, bpm: f64) -> f64 {
-    if v[catalog.TRM_SYNC] >= 0.5 {
-        let div = std.num.min(19u64, v[catalog.TRM_DIVISION].to_u64())
-        let beats = catalog.TRM_BEATS[div]
-        let raw = beat / beats
-        raw - std.f64.floor(raw)
-    } else {
-        let raw = seconds * tremolo_light_hz(v, bpm)
-        raw - std.f64.floor(raw)
+    let split = if high { v[catalog.TRM_HARMONIC] / 100.0 } else { 0.0 }
+    let fall = if mode == 1 { 0.0 } else { depth }
+    let gains: [f64; 2] = [1.0, 1.0]
+    for i in 0..2u64 {
+        let wave = tremolo_light_wave(v, phase + i.to_f64() * v[catalog.TRM_OFFSET] / 360.0)
+        gains[i] = 1.0 - fall * ((1.0 - split) * (1.0 - wave) + split * wave)
     }
+    if mode != 0 {
+        let turn = 0.25 * std.f64.PI * (1.0 + depth * (2.0 * tremolo_light_wave(v, phase) - 1.0))
+        gains[0] *= std.f64.sqrt(2.0) * std.f64.cos(turn)
+        gains[1] *= std.f64.sqrt(2.0) * std.f64.sin(turn)
+    }
+    for i in 0..2u64 { gains[i] = 1.0 - mix + mix * std.f64.max(0.0, gains[i]) }
+    let gain = std.f64.sqrt((gains[0] * gains[0] + gains[1] * gains[1]) / 2.0)
+    if gain < 0.0001 { return (0.0, 0.0) }
+    (std.f64.clamp(4.0 * std.f64.atan2(gains[1], gains[0]) / std.f64.PI - 1.0, -1.0, 1.0), gain)
 }
 
 /// Brightness from a measured level in dB, 0 in silence.
@@ -124,33 +99,40 @@ priv fn tremolo_light_from_db(db: f64) -> f64 {
 pub fn tremolo_light_now(m: Model, stored: session.Device) -> TremoloLight {
     let x = m.moved(m.heard(stored))
     let v = x.params
-    let bpm = m.bpm().at(m.playhead())
-    let hz0 = tremolo_light_hz(v, bpm)
-    let e = m.effect_meters
-    let watching = e.device == x.id && e.values.len() >= WATCHED
-    let inn = if watching { e.values[LEVEL_IN].to_f64() } else { TREMOLO_QUIET }
-    let out = if watching { e.values[LEVEL_OUT].to_f64() } else { TREMOLO_QUIET }
-    let sounding = m.clock.playing && x.on && inn > TREMOLO_QUIET && v[catalog.TRM_MIX] > 0.0
-    let env = if sounding { std.f64.clamp(std.f64.pow(10.0, inn / 20.0), 0.0, 1.0) } else { 0.0 }
-    let dyn = v[catalog.TRM_DYNAMICS] / 100.0
-    let hz = if dyn != 0.0 && sounding { std.f64.clamp(hz0 * std.f64.exp(dyn * TREMOLO_DYN_LN * env), 0.05, 40.0) } else { hz0 }
-    let rest = !sounding
-    let phase = if rest { 0.0 } else { tremolo_light_phase(v, m.playhead(), m.position(), bpm) }
-    let band = hz > TREMOLO_FLASH_HZ
     let harmonic = v[catalog.TRM_HARMONIC] > 0.0 && v[catalog.TRM_MODE].to_u64() != 1
-    let heard = tremolo_light_from_db(out)
-    let mix = v[catalog.TRM_MIX] / 100.0
-    // Above eight turns a second the brightness follows the measured level only, so nothing flashes.
-    let glow = if rest { 0.12 } else if band { std.f64.max(0.18, heard) } else { std.f64.max(0.12, heard * mix + (1.0 - mix) * heard) }
-    let lows = if rest { 0.12 } else if band { glow } else { std.f64.clamp(glow * tremolo_light_level_gain(v, phase), 0.08, 1.0) }
-    let highs = if !harmonic { 0.0 } else if rest { 0.12 } else if band { glow } else { std.f64.clamp(glow * tremolo_light_high_gain(v, phase), 0.08, 1.0) }
-    let side = if rest || v[catalog.TRM_DEPTH] == 0.0 { 0.0 } else if band { 0.0 } else { tremolo_light_side(v, phase) }
-    TremoloLight { side, glow: if harmonic { lows } else { glow }, lows, highs, harmonic, band, rest, phase, hz }
+    let e = m.effect_meters
+    let heard = if e.device == x.id && e.turn.len() == 3 { e.at(LEVEL_IN) } else { TREMOLO_QUIET }
+    if !x.on || !(heard > TREMOLO_QUIET) { return TremoloLight { harmonic, band: tremolo_light_hz(v, m.bpm().at(m.playhead())) > TREMOLO_FLASH_HZ } }
+    let loud = tremolo_light_from_db(heard)
+    let hz = e.turn[1]
+    if hz > TREMOLO_FLASH_HZ {
+        // The way of the light and its mean brightness, which stay the same through the turn.
+        let (from, to, sum) = (1.0f64, -1.0f64, 0.0f64)
+        for i in 0..32u64 {
+            let (side, gain) = tremolo_light_spot(v, i.to_f64() / 32.0, false)
+            from = std.f64.min(from, side)
+            to = std.f64.max(to, side)
+            sum += gain / 32.0
+        }
+        let spot = TremoloSpot { side: 0.0, glow: std.f64.clamp(loud * sum, 0.05, 1.0) }
+        return TremoloLight { lows: spot, highs: spot, harmonic, band: true, from, to, rest: false }
+    }
+    // The reports come about 30 times a second. Between two of them the turn goes on as fast as the last one said.
+    let since = std.f64.clamp(m.clock.now.to_f64() / 1000000000.0 - e.turn[2], 0.0, 0.1)
+    let turn = e.turn[0] + since * hz
+    let phase = turn - std.f64.floor(turn)
+    let out = TremoloLight { harmonic, rest: false, phase }
+    for high in [false, true] {
+        let (side, gain) = tremolo_light_spot(v, phase, high)
+        let spot = TremoloSpot { side, glow: std.f64.clamp(loud * gain, 0.05, 1.0) }
+        if high { out.highs = spot } else { out.lows = spot }
+    }
+    out
 }
 
 // From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
 /// A dark card of the given size, with a wash of light at `glow_x`, `glow_y` (each 0 to 1).
-priv fn tremolo_magic_card<Msg>(mut v: ui.View<Msg>, key: str, w: f64, h: f64, glow_x: f32, glow_y: f32, glow: f32, ink: ui.Color, ground: ui.Color, edge: ui.Color, fly: bool) {
+priv fn tremolo_magic_card<Msg>(mut v: ui.View<Msg>, key: str, w: f64, h: f64, glow_x: f32, glow_y: f32, glow: f32, ink: ui.Color, ground: ui.Color, edge: ui.Color, washed: bool) {
     let gx = tremolo_clamp01(glow_x)
     let gy = tremolo_clamp01(glow_y)
     let card_w = w.to_f32()
@@ -162,11 +144,11 @@ priv fn tremolo_magic_card<Msg>(mut v: ui.View<Msg>, key: str, w: f64, h: f64, g
         border_w: 1.2
         radius: 8.0
         clip_children: true
-        animate: fly
     })
     v.stack(key, ui.Box { w: .Fixed { pt: card_w }, h: .Fixed { pt: card_h }, style: shell }) { mut v =>
         v.decorative()
-        for k in 0..3u64 {
+        // It does not glide after the light: then it would show a place where the sound no longer is.
+        for k in 0..if washed { 3u64 } else { 0 } {
             let diam = std.num.min(card_w, card_h) * (0.72 - 0.18 * k.to_f32())
             let wx = std.num.clamp<f32>(gx * card_w - diam * 0.5, 0.0, std.f32.max(0.0, card_w - diam))
             let wy = std.num.clamp<f32>(gy * card_h - diam * 0.5, 0.0, std.f32.max(0.0, card_h - diam))
@@ -174,8 +156,6 @@ priv fn tremolo_magic_card<Msg>(mut v: ui.View<Msg>, key: str, w: f64, h: f64, g
                 bg: .Some(wash.with_alpha((0.08 + 0.10 * k.to_f32()) * (0.35 + 0.65 * glow)))
                 corners: .Capsule
                 opacity: 0.9
-                animate: fly
-                fade_enter: fly
                 blocks_input: false
             })
             v.col("tremolo_wash_l${k}", ui.Box.fill()) { mut v =>
@@ -193,31 +173,14 @@ priv fn tremolo_magic_card<Msg>(mut v: ui.View<Msg>, key: str, w: f64, h: f64, g
     }
 }
 
-/// A round glow as a fan of triangles, bright in the middle and clear at the rim.
-priv fn tremolo_glow_fan(mut c: ui.canvas.Ctx, x: f32, y: f32, r: f32, ink: ui.Color) {
-    if r <= 0.5 { return }
-    let mid = ink
-    let rim = ink.with_alpha(0.0)
-    for i in 0..TREMOLO_FAN {
-        let a0 = std.f32.TAU * i.to_f32() / TREMOLO_FAN.to_f32()
-        let a1 = std.f32.TAU * (i + 1).to_f32() / TREMOLO_FAN.to_f32()
-        let p0 = ui.canvas.Pt.new(x + r * std.f32.cos(a0), y + r * std.f32.sin(a0))
-        let p1 = ui.canvas.Pt.new(x + r * std.f32.cos(a1), y + r * std.f32.sin(a1))
-        c.tri(ui.canvas.Pt.new(x, y), p0, p1, mid, rim, rim, 0)
+/// A light with a soft edge from `x0` to `x1`, made of boxes with round ends that lie on each other.
+priv fn draw_tremolo_glow(mut v: ui.View<Msg>, x0: f64, x1: f64, y: f64, r: f64, glow: f64, colour: u32) {
+    for i in 0..10u64 {
+        let d = 2.0 * r * (1.0 - 0.085 * i.to_f64())
+        let alpha = if i == 9 { 0.9 } else { 0.06 + 0.02 * i.to_f64() }
+        let at = ui.Rect.new((x0 - d / 2.0).to_f32(), (y - d / 2.0).to_f32(), (x1 - x0 + d).to_f32(), d.to_f32())
+        let _ = v.paint_rect(ui.PaintRect { at, fill: rgb(colour).with_alpha((alpha * (0.06 + 0.94 * glow)).to_f32()), radius: (d / 2.0).to_f32() })
     }
-}
-
-/// The band of places the light visits when the turn is too fast to follow.
-priv fn tremolo_band_fan(mut c: ui.canvas.Ctx, x0: f32, x1: f32, y: f32, h: f32, ink: ui.Color) {
-    let mid = ink
-    let rim = ink.with_alpha(0.0)
-    let top = y - h
-    let bot = y + h
-    c.tri(ui.canvas.Pt.new(x0, top), ui.canvas.Pt.new(x1, top), ui.canvas.Pt.new(x1, bot), rim, rim, rim, 0)
-    c.tri(ui.canvas.Pt.new(x0, top), ui.canvas.Pt.new(x1, bot), ui.canvas.Pt.new(x0, bot), rim, rim, rim, 0)
-    let inset = std.f32.min(10.0, 0.2 * (x1 - x0))
-    c.tri(ui.canvas.Pt.new(x0 + inset, y), ui.canvas.Pt.new(x1 - inset, y - 0.45 * h), ui.canvas.Pt.new(x1 - inset, y + 0.45 * h), mid, rim, rim, 0)
-    c.tri(ui.canvas.Pt.new(x0 + inset, y), ui.canvas.Pt.new(x1 - inset, y + 0.45 * h), ui.canvas.Pt.new(x0 + inset, y + 0.45 * h), mid, rim, mid, 0)
 }
 
 /// One turn of the wave as a line, with the beats if it follows the song.
@@ -253,11 +216,9 @@ pub fn tremolo_light_show(mut v: ui.View<Msg>, m: Model, stored: session.Device,
     if w < 40.0 || h < 40.0 { return }
     let x = m.moved(m.heard(stored))
     let light = tremolo_light_now(m, stored)
-    let fly = !m.prefs.calm && !light.rest && !light.band
     let ground = rgb(METER)
     let edge = rgb(METER_LINE)
     let ink = if x.on { rgb(METER_PEAK) } else { rgb(BUTTON_EDGE) }
-    let other = rgb(METER_OTHER)
     let turn_h = std.f64.max(28.0, h * 0.28)
     let card_h = h - turn_h - 6.0
     let name = if light.rest { "Tremolo light, at rest" }
@@ -267,34 +228,24 @@ pub fn tremolo_light_show(mut v: ui.View<Msg>, m: Model, stored: session.Device,
     v.col("tremolo_light", ui.Box { w: px(w), h: px(h) }) { mut v =>
         v.describe_image(name)
         v.describe_label(name)
-        let gx = (0.5 + 0.42 * light.side).to_f32()
-        let gy: f32 = 0.48
         v.stack("tremolo_card_box", ui.Box { w: px(w), h: px(card_h) }) { mut v =>
-            tremolo_magic_card(mut v, "tremolo_card", w, card_h, gx, gy, light.glow.to_f32(), ink, ground, edge, fly)
-            v.canvas("tremolo_tris", ui.Size { w: w.to_f32(), h: card_h.to_f32() }, |mut c, _t| {
-                let cy = card_h.to_f32() * 0.48
-                if light.band {
-                    let depth = x.params[catalog.TRM_DEPTH] / 100.0
-                    let pan_on = if x.params[catalog.TRM_MODE].to_u64() == 0 { 0.0 } else { 1.0 }
-                    let reach = (0.42 * depth * pan_on).to_f32()
-                    let mid = w.to_f32() * 0.5
-                    let half = w.to_f32() * std.f32.max(0.08, reach)
-                    tremolo_band_fan(mut c, mid - half, mid + half, cy, card_h.to_f32() * 0.22, ink.with_alpha(0.35 + 0.5 * light.glow.to_f32()))
-                    if light.harmonic {
-                        tremolo_band_fan(mut c, mid - half, mid + half, cy + 10.0, card_h.to_f32() * 0.16, other.with_alpha(0.35 + 0.5 * light.highs.to_f32()))
-                    }
-                } else if light.harmonic {
-                    let r = (10.0 + 16.0 * light.lows).to_f32()
-                    tremolo_glow_fan(mut c, w.to_f32() * gx, cy - 8.0, r, ink.with_alpha(0.25 + 0.7 * light.lows.to_f32()))
-                    let r2 = (10.0 + 16.0 * light.highs).to_f32()
-                    tremolo_glow_fan(mut c, w.to_f32() * gx, cy + 10.0, r2, other.with_alpha(0.25 + 0.7 * light.highs.to_f32()))
-                } else {
-                    let r = (12.0 + 18.0 * light.glow).to_f32()
-                    tremolo_glow_fan(mut c, w.to_f32() * gx, cy, r, ink.with_alpha(0.25 + 0.7 * light.glow.to_f32()))
+            // As far to a side as the wash of the card still fits.
+            let reach = std.f64.max(0.1, std.f64.min(0.4, 0.5 - 0.37 * card_h / w))
+            tremolo_magic_card(mut v, "tremolo_card", w, card_h, if light.band { 0.5 } else { (0.5 + reach * light.lows.side).to_f32() }, 0.45, light.lows.glow.to_f32(), ink, ground, edge, !light.band)
+            v.stack("tremolo_lights", ui.Box { w: px(w), h: px(card_h) }) { mut v =>
+                let r = std.f64.min(card_h * 0.3, w * 0.1)
+                // The highs stand a little lower, so that both can be seen where they meet.
+                let apart = if light.harmonic { r * 0.6 } else { 0.0 }
+                let middle = card_h * 0.45
+                for high in [false, true] {
+                    if high && !light.harmonic { continue }
+                    let spot = if high { light.highs } else { light.lows }
+                    let (from, to) = if light.band { (light.from, light.to) } else { (spot.side, spot.side) }
+                    draw_tremolo_glow(mut v, w * (0.5 + reach * from), w * (0.5 + reach * to), if high { middle + apart } else { middle - apart }, r, spot.glow, if high { METER_OTHER } else if x.on { METER_PEAK } else { BUTTON_EDGE })
                 }
-            })
-            write(mut v, "Left", 6.0, card_h - 16.0, 36.0, 13.0, METER_PEAK, ui.Font.sized(10.0, 0))
-            write(mut v, "Right", w - 42.0, card_h - 16.0, 36.0, 13.0, METER_PEAK, ui.Font.aligned(10.0, 0, .Right))
+                write(mut v, "Left", 6.0, card_h - 16.0, 36.0, 13.0, METER_PEAK, ui.Font.sized(10.0, 0))
+                write(mut v, "Right", w - 42.0, card_h - 16.0, 36.0, 13.0, METER_PEAK, ui.Font.aligned(10.0, 0, .Right))
+            }
         }
         // The turn sits on the light ground of the panel, so its line uses the same ink as the other pictures.
         let turn_ink = rgb(if x.on { LINK } else { RULE })

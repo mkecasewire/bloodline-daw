@@ -1428,6 +1428,9 @@ pub fn Device.latency(d: Device) -> u32 {
     }
 }
 
+/// For Tremolo and pan, where the left side is in its turn, from 0 to 1, and the turns a second; zeros for other kinds.
+pub fn Device.tremolo_turn(d: Device) -> (f64, f64) { if d.unit is .Tremolo(u) { (u.at, u.turns_hz) } else { (0.0, 0.0) } }
+
 /// How far the dynamics device is turning the sound down right now, in dB, 0 or more; 0 for other kinds.
 /// For Width it is how much would be lost in mono.
 pub fn Device.reduction(d: Device) -> f32 {

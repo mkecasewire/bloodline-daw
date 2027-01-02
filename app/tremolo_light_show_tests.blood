@@ -8,30 +8,64 @@ priv fn tremolo_set(move v: Vec<f64>, index: u32, value: f64) -> Vec<f64> {
     v
 }
 
-priv fn tremolo_report(before: f64, after: f64) -> Vec<f32> {
+priv fn tremolo_report(before: f64, after: f64, turn: f64, hz: f64) -> Vec<f32> {
     let out: Vec<f32> = [0.0f32, -12.0, before.to_f32(), after.to_f32(), before.to_f32(), after.to_f32()]
     for i in 0..62u64 { out.push(if i == 17 { -20.0 } else { -60.0 }) }
     out.push(before.to_f32() + 3.0)
     out.push(after.to_f32() + 3.0)
+    out.push(turn.to_f32())
+    out.push(hz.to_f32())
     out
 }
 
-test "at depth 0 the light stands still in the middle" {
-    let v = tremolo_set(tremolo_defaults(), catalog.TRM_DEPTH, 0.0)
-    for phase in [0.0f64, 0.13, 0.25, 0.5, 0.77, 0.99] {
-        assert tremolo_light_side(v, phase) == 0.0
-        let pan = tremolo_set(tremolo_set(v.clone(), catalog.TRM_MODE, 1.0), catalog.TRM_DEPTH, 0.0)
-        assert tremolo_light_side(pan, phase) == 0.0
-        let both = tremolo_set(tremolo_set(v.clone(), catalog.TRM_MODE, 2.0), catalog.TRM_DEPTH, 0.0)
-        assert tremolo_light_side(both, phase) == 0.0
-    }
+// Tremolo and pan is open and the song plays a steady sound through it.
+priv fn tremolo_rig(values: [(u32, f64)]) -> (Rig, u32) {
     let r = effects_rig()
     add_named(mut r, "Tremolo and pan")
     let id = edited(r)
-    assert r.m.song.set_device_param(id, catalog.TRM_DEPTH, 0.0)
-    let .Some(found) = r.m.song.device(id) else { assert false; return }
-    let light = tremolo_light_now(r.m, found.to_owned())
-    assert light.side == 0.0 && light.rest
+    for (index, value) in values { assert r.m.song.set_device_param(id, index, value) }
+    r.m.clock.playing = true
+    (r, id)
+}
+
+priv fn tremolo_shown(r: Rig, id: u32) -> TremoloLight {
+    let .Some(found) = r.m.song.device(id) else { assert false; return TremoloLight {} }
+    tremolo_light_now(r.m, found.to_owned())
+}
+
+test "at depth 0 the light stands still in the middle" {
+    for mode in [0.0f64, 1.0, 2.0] {
+        let (r, id) = tremolo_rig([(catalog.TRM_MODE, mode), (catalog.TRM_DEPTH, 0.0), (catalog.TRM_HARMONIC, 100.0)])
+        for turn in [0.0f64, 0.13, 0.5, 0.77] {
+            assert r.m.measured_effect(id, tremolo_report(-12.0, -12.0, turn, 4.0))
+            let light = tremolo_shown(r, id)
+            assert !light.rest && light.lows.side == 0.0 && light.highs.side == 0.0 && light.lows.glow == light.highs.glow
+        }
+    }
+}
+
+test "the light is where the engine says that the turn is, and goes on from there" {
+    let (r, id) = tremolo_rig([(catalog.TRM_MODE, 1.0), (catalog.TRM_DEPTH, 100.0), (catalog.TRM_SYNC, 0.0), (catalog.TRM_RATE, 4.0), (catalog.TRM_SHAPE, 0.0)])
+    assert tremolo_shown(r, id).rest
+    // Wherever the song is: a quarter of the turn is the top of the sine, at the right.
+    r.m.clock.at = 3.21
+    assert r.m.measured_effect(id, tremolo_report(-12.0, -12.0, 0.25, 4.0))
+    assert tremolo_shown(r, id).lows.side > 0.99
+    r.m.clock.now += 62500000
+    assert tremolo_shown(r, id).lows.side.abs() < 0.01
+    // In silence it rests.
+    assert r.m.measured_effect(id, tremolo_report(-120.0, -120.0, 0.25, 4.0))
+    assert tremolo_shown(r, id).rest
+}
+
+test "the brightness follows the level, and in harmonic mode lows and highs take turns" {
+    let (r, id) = tremolo_rig([(catalog.TRM_MODE, 0.0), (catalog.TRM_DEPTH, 100.0), (catalog.TRM_SHAPE, 0.0), (catalog.TRM_HARMONIC, 100.0)])
+    assert r.m.measured_effect(id, tremolo_report(-6.0, -6.0, 0.25, 4.0))
+    let top = tremolo_shown(r, id)
+    assert r.m.measured_effect(id, tremolo_report(-6.0, -6.0, 0.75, 4.0))
+    let low = tremolo_shown(r, id)
+    assert top.harmonic && top.lows.glow > 0.85 && top.highs.glow < 0.1 && low.lows.glow < 0.1 && low.highs.glow > 0.85
+    assert top.lows.side == 0.0
 }
 
 test "the place of the light equals the pan of the effect" {
@@ -63,32 +97,26 @@ test "the place of the light equals the pan of the effect" {
     }
     let theta = std.f64.atan2(std.f64.sqrt(rr), std.f64.sqrt(ll))
     let pan = 4.0 * theta / std.f64.PI - 1.0
-    let phase = tremolo_light_phase(v, 0.0, (skip + 64).to_f64() / 48000.0, 120.0)
-    let side = tremolo_light_side(v, phase)
-    assert std.f64.abs(side - pan) < 0.08
+    let (phase, hz) = d.tremolo_turn()
+    let (side, _) = tremolo_light_spot(v, phase, false)
+    assert hz == 4.0 && std.f64.abs(side - pan) < 0.08
     assert side > 0.7
 }
 
 test "above 8 Hz nothing flashes" {
-    let slow = tremolo_set(tremolo_defaults(), catalog.TRM_RATE, 4.0)
-    assert !tremolo_light_band(slow, 120.0)
-    let fast = tremolo_set(tremolo_defaults(), catalog.TRM_RATE, 12.0)
-    assert tremolo_light_band(fast, 120.0)
+    for mode in [0.0f64, 2.0] {
+        let (r, id) = tremolo_rig([(catalog.TRM_MODE, mode), (catalog.TRM_DEPTH, 100.0), (catalog.TRM_RATE, 12.0), (catalog.TRM_HARMONIC, 100.0)])
+        assert r.m.measured_effect(id, tremolo_report(-12.0, -14.0, 0.1, 12.0))
+        let a = tremolo_shown(r, id)
+        assert r.m.measured_effect(id, tremolo_report(-12.0, -14.0, 0.6, 12.0))
+        let b = tremolo_shown(r, id)
+        assert a.band && b.band && a.lows.glow == b.lows.glow && a.highs.glow == b.highs.glow && a.from == b.from && a.to == b.to
+        // The band reaches as far as the light would go.
+        assert if mode == 0.0 { a.from == 0.0 && a.to == 0.0 } else { a.from < -0.95 && a.to > 0.95 }
+    }
     let synced = tremolo_set(tremolo_set(tremolo_defaults(), catalog.TRM_SYNC, 1.0), catalog.TRM_DIVISION, 0.0)
     // 1/32T at 120 bpm is 1 / (0.5 * 1/12) = 24 turns a second.
-    assert tremolo_light_hz(synced, 120.0) > 8.0 && tremolo_light_band(synced, 120.0)
-    let r = effects_rig()
-    add_named(mut r, "Tremolo and pan")
-    let id = edited(r)
-    assert r.m.song.set_device_param(id, catalog.TRM_RATE, 12.0)
-    r.m.clock.playing = true
-    assert r.m.measured_effect(id, tremolo_report(-12.0, -14.0))
-    let .Some(found) = r.m.song.device(id) else { assert false; return }
-    let a = tremolo_light_now(r.m, found.to_owned())
-    r.m.clock.at = 0.04
-    let b = tremolo_light_now(r.m, found.to_owned())
-    assert a.band && b.band
-    assert a.glow == b.glow && a.side == 0.0 && b.side == 0.0
+    assert tremolo_light_hz(synced, 120.0) == 24.0
 }
 
 test "the tremolo picture stands right of the settings and redraws at the ends" {
