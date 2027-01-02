@@ -48,19 +48,40 @@ test "dragging an end of the box on the song map zooms, also with named parts ab
     assert std.f64.abs(r.m.zoom - zoom * 2.0) < 0.1 && r.m.left == 0.0
 }
 
-test "playing and scrolling do not paint the song on the map again, and a change does" {
+// Whether the line down from the beginning of a part is painted on the map at a beat.
+priv fn part_painted(r: Rig, beat: f64) -> bool {
+    let x = std.f64.floor(beat * r.m.map_zoom())
+    for q in r.s.shell.core.fb.quads {
+        let at = std.simd.f32x4.to_array(q.rect)
+        if at[0].to_f64() == x && at[1].to_f64() == BAR_H && at[2] == 1.0 && at[3].to_f64() == MAP_TALL { return true }
+    }
+    false
+}
+
+test "playing and scrolling neither paint the song map again nor calculate its loudness, and a change does" {
     let r = Rig.new()
+    let other = Rig.new()
     r.m.song.set_loop(0.0, 100.0)
+    other.m.song.set_loop(0.0, 100.0)
+    assert r.m.song.add_marker(40.0, "Chorus").is_some() && other.m.song.add_marker(60.0, "Chorus").is_some()
     r.redraw()
-    let (stamp, box) = (r.m.map_stamp(), r.m.map_box())
-    let head = r.m.playhead()
+    r.redraw()
+    assert part_painted(r, 40.0) && r.m.map_line[0].data.is_some()
+    // Another song with the same revision, and an empty line: what is painted or calculated again shows them.
+    let stamp = r.m.map_stamp()
+    r.m.song = std.mem.replace(mut other.m.song, session.Session.new())
+    assert r.m.map_stamp() == stamp
+    r.m.map_line = [MapLine { stamp, beats: r.m.map_beats(), w: r.m.w, data: .None }]
+    let (box, head) = (r.m.map_box(), r.m.playhead())
     r.key(0, 32.0)
     for _ in 0..10 { r.send(0, 0, 0.0, 0.0) }
-    assert r.m.clock.playing && r.m.playhead() > head && r.m.map_stamp() == stamp && r.m.map_box() == box
+    assert r.m.clock.playing && r.m.playhead() > head && part_painted(r, 40.0) && !part_painted(r, 60.0)
     r.m.left = 20.0
     r.redraw()
-    assert r.m.map_box() != box && r.m.map_stamp() == stamp
-    assert r.m.song.set_clip_gain(r.m.song.project().clips[0].id, 0.5) && r.m.map_stamp() != stamp
+    assert r.m.map_box() != box && part_painted(r, 40.0) && r.m.map_line[0].data.is_none()
+    assert r.m.song.set_clip_gain(r.m.song.project().clips[0].id, 0.5)
+    r.redraw()
+    assert !part_painted(r, 40.0) && part_painted(r, 60.0) && r.m.map_line[0].data.is_some()
 }
 
 test "the area under the line of the song map is repainted for the dark theme" {

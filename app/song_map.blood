@@ -63,7 +63,7 @@ pub fn Model.drag_map_end(mut m: Model, d: Drag, right: bool, by: f64) {
     m.clamp_view()
 }
 
-/// Draws the map: the box of the view, and over it the song, which is painted again only when the song changes.
+/// Draws the map: the box of the view, the loudness, and over them the clips and parts, which are painted again only when the song changes.
 pub fn draw_map(mut v: ui.View<Msg>, m: Model) {
     v.stack("map", ui.Box { h: px(MAP_H) }) { mut v =>
         let bare = m.song.project().clips.is_empty()
@@ -77,14 +77,10 @@ pub fn draw_map(mut v: ui.View<Msg>, m: Model) {
             }
             v.end_memo(move memo)
         }
+        // Outside the memo, which could never hold: PoraUI asks for springs, also where nothing moves.
+        draw_map_line(mut v, m)
         if v.begin_memo("song", m.map_stamp()) is .Some(memo) {
-            let whole = v.style(ui.Style { clip_children: true })
-            v.stack("strip", ui.Box { w: .Fill, h: .Fill, style: whole }) { mut v =>
-                if !bare {
-                    draw_map_loudness(mut v, m)
-                    v.stack("clips", ui.Box { w: .Fill, h: .Fill }) { mut v => paint_map(mut v, m) }
-                }
-            }
+            v.stack("strip", ui.Box { w: .Fill, h: .Fill }) { mut v => if !bare { paint_map(mut v, m) } }
             v.end_memo(move memo)
         }
         if !bare {

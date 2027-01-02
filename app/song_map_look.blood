@@ -116,12 +116,36 @@ priv fn add_note_power(mut power: Vec<f64>, m: Model, c: session.Clip, end: f64,
     }
 }
 
+/// The loudness as it is drawn, and what it was calculated from.
+pub struct MapLine {
+    stamp: u64
+    beats: f64
+    w: f64
+    // None for a silent song.
+    data: Option<poraui.ChartData>
+}
+
+/// Calculates the loudness again if the song or the width changed. A drag changes the song at every move, so the line then waits for
+/// its end, unless the map itself got longer or shorter.
+pub fn Model.list_map_line(mut m: Model) {
+    let stamp = m.map_stamp()
+    let beats = m.map_beats()
+    if m.map_line.len() == 1 {
+        let old: view MapLine = m.map_line[0]
+        if old.stamp == stamp || m.drag.is_some() && old.beats == beats && old.w == m.w { return }
+    }
+    let loud = m.map_loudness(std.f64.clamp(std.f64.round(m.w / LOUD_PX), 3.0, 1000.0).to_u64())
+    let data: Option<poraui.ChartData> = .None
+    if loud.view_of().any({ x => x > 0.0 }) {
+        data = .Some(poraui.ChartData.new(["" for _ in loud], [poraui.ChartSeries { label: "", values: move loud, color: .Some(pora_colour(WAVE)) }], .Percent))
+    }
+    m.map_line = [MapLine { stamp, beats, w: m.w, data: move data }]
+}
+
 /// Draws the loudness as a line that goes behind the clips.
-pub fn draw_map_loudness(mut v: ui.View<Msg>, m: Model) {
-    let n = std.f64.clamp(std.f64.round(m.w / LOUD_PX), 3.0, 1000.0).to_u64()
-    let loud = m.map_loudness(n)
-    if !loud.view_of().any({ x => x > 0.0 }) { return }
-    let data = poraui.ChartData.new(["" for _ in loud], [poraui.ChartSeries { label: "", values: move loud, color: .Some(pora_colour(WAVE)) }], .Percent)
+pub fn draw_map_line(mut v: ui.View<Msg>, m: Model) {
+    if m.map_line.is_empty() { return }
+    let .Some(data) = m.map_line[0].data else { return }
     let top = m.map_top().to_f32()
     v.stack("loudness", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 0.0, top, right: 0.0, bottom: 1.0 } }) { mut v =>
         v.decorative()
