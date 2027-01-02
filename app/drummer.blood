@@ -54,7 +54,8 @@ pub struct Drummer {
     /// A drag of the field or the fills is still under way, as one undo step.
     held: bool = false
     /// A change waits for the next bar, so it is not heard in the middle of a beat.
-    hear: bool = false
+    waiting: Vec<u32> = []
+    written: Vec<(u32, u32)> = []
     hear_at: f64 = 0.0
 }
 
@@ -120,7 +121,7 @@ priv fn drum_track(m: Model) -> Option<view session.Track> {
 /// Handles one command.
 pub fn Model.on_drummer(mut m: Model, msg: DrummerMsg) {
     if msg is .Toggle {
-        if m.drummer.open { m.drummer.open = false; return }
+        if m.drummer.open { m.drummer.open = false; m.drummer.waiting.clear(); return }
         close_ideas(mut m)
         m.mixer = false
         m.launch.open = false
@@ -140,36 +141,35 @@ pub fn Model.on_drummer(mut m: Model, msg: DrummerMsg) {
             if on && m.range.is_none() { m.notice = "Select the bars first: drag over them on an empty place of the lanes."; return }
             m.drummer.chosen = on
         }
-        .Busy { part, level } => { change_part(mut m, part, |mut x| x.manner.busy = std.num.min(level, 4) * 25); hear_drummer(mut m) }
-        .Loud { part, level } => { change_part(mut m, part, |mut x| x.manner.loud = std.num.min(level, 4) * 25); hear_drummer(mut m) }
-        .Drum { part, drum } => if drum < patterns.DRUM_GROUPS.len() { change_part(mut m, part, |mut x| x.manner.plays[drum] = !x.manner.plays[drum]); hear_drummer(mut m) }
+        .Busy { part, level } => { change_part(mut m, part, |mut x| x.manner.busy = std.num.min(level, 4) * 25); hear_drummer(mut m, part) }
+        .Loud { part, level } => { change_part(mut m, part, |mut x| x.manner.loud = std.num.min(level, 4) * 25); hear_drummer(mut m, part) }
+        .Drum { part, drum } => if drum < patterns.DRUM_GROUPS.len() { change_part(mut m, part, |mut x| x.manner.plays[drum] = !x.manner.plays[drum]); hear_drummer(mut m, part) }
         .Place { colour } => {
             let id = chosen_part(m)
-            let row = chosen_row(m)
-            let (loud, busy) = drummer_from_move(row.manner.loud, row.manner.busy, colour)
+            let (loud, busy) = drummer_from_place(colour)
             change_part(mut m, id, |mut x| { x.manner.loud = loud; x.manner.busy = busy })
             hold_drummer(mut m)
-            hear_drummer(mut m)
+            hear_drummer(mut m, id)
         }
         .Pick { part } => m.drummer.pick = part
         .Kit { event } => {
             if event is .Toggle { index } && index < patterns.DRUM_GROUPS.len() {
                 let id = chosen_part(m)
                 change_part(mut m, id, |mut x| x.manner.plays[index] = !x.manner.plays[index])
-                hear_drummer(mut m)
+                hear_drummer(mut m, id)
             }
         }
         .Fill { amount } => {
             let id = chosen_part(m)
             change_part(mut m, id, |mut x| x.fill = .Some(drummer_fill_of(amount)))
             hold_drummer(mut m)
-            hear_drummer(mut m)
+            hear_drummer(mut m, id)
         }
         .Scroll { by } => {
             let last = std.u64.saturating_sub(drum_rows(m).len(), drummer_rows(m))
             m.drummer.top = std.num.clamp(m.drummer.top.to_i64() + by, 0, last.to_i64()).to_u64()
         }
-        .Write => { m.end_drummer_hold(); m.drummer.hear = false; let _ = write_drums(mut m, .None) }
+        .Write => { m.end_drummer_hold(); m.drummer.waiting.clear(); let _ = write_drums(mut m, .None) }
         .Another { part: .Some(id) } => {
             change_part(mut m, id, |mut x| x.attempt = if x.attempt >= 4000000000 { 1 } else { x.attempt + 1 })
             write_drums(mut m, .Some(id))
@@ -229,28 +229,29 @@ pub fn Model.drummer_holds(m: Model, msg: Msg) -> bool {
 
 /// Writes a waiting change once the next bar has begun.
 pub fn Model.check_drummer(mut m: Model) {
-    if !m.drummer.open || !m.drummer.hear { return }
+    if !m.drummer.open || m.drummer.waiting.is_empty() || m.drag.is_some() || m.edit.is_some() { return }
     if m.clock.playing && m.playhead() + 0.0001 < m.drummer.hear_at { return }
-    m.drummer.hear = false
     rewrite_drums(mut m)
 }
 
-priv fn hear_drummer(mut m: Model) {
+priv fn hear_drummer(mut m: Model, part: u32) {
     if drum_track(m).is_none() { return }
+    if !m.drummer.waiting.contains(part) { m.drummer.waiting.push(part) }
+    if m.drag.is_some() || m.edit.is_some() { return }
     if m.clock.playing {
         let bars = m.bars()
         let n = bars.bars(m.playhead())
         let line = std.f64.floor(n + 0.0001)
         m.drummer.hear_at = if n - line < 0.001 { m.playhead() } else { bars.beat_of(line + 1.0) }
-        if m.playhead() + 0.0001 < m.drummer.hear_at { m.drummer.hear = true; return }
+        if m.playhead() + 0.0001 < m.drummer.hear_at { return }
     }
-    m.drummer.hear = false
     rewrite_drums(mut m)
 }
 
 priv fn rewrite_drums(mut m: Model) {
     let held = m.drummer.held
-    write_drums(mut m, .None)
+    let waiting = std.mem.replace(mut m.drummer.waiting, [])
+    for id in waiting { write_drums(mut m, .Some(id), true) }
     if held && !m.song.in_gesture() { m.song.begin(); m.drummer.held = true }
 }
 
@@ -258,7 +259,13 @@ priv fn rewrite_drums(mut m: Model) {
 pub fn reset_drummer(mut m: Model) { m.drummer = Drummer { style: m.drummer.style, human: m.drummer.human, seed: m.drummer.seed } }
 
 // Writes the parts, or one of them, as a clip each, in one undo step.
-priv fn write_drums(mut m: Model, only: Option<u32>) {
+priv fn drum_fill(rows: [DrumRow], i: u64, to: u64) -> patterns.Fill {
+    let r = rows[i]
+    if r.fill is .Some(own) { own } else if to < r.to || i + 1 == rows.len() { patterns.Fill.None }
+    else if patterns.drum_manner(rows[i + 1].name).chorus { patterns.Fill.Long } else { patterns.Fill.Short }
+}
+
+priv fn write_drums(mut m: Model, only: Option<u32>, automatic: bool = false) {
     if m.taking() { m.notice = stop_first("write drums"); return }
     let rows = drum_rows(m)
     let chosen = chosen_bars(m)
@@ -273,8 +280,16 @@ priv fn write_drums(mut m: Model, only: Option<u32>) {
         count += to - from
         if count > MOST_DRUM_BARS { m.notice = "Select up to $MOST_DRUM_BARS bars first. The song is longer."; return }
         let bars = [drum_bar(m, k) for k in from..to]
-        let fill = if r.fill is .Some(own) { own } else if to < r.to || i + 1 == rows.len() { patterns.Fill.None } else if patterns.drum_manner(rows[i + 1].name).chorus { patterns.Fill.Long } else { patterns.Fill.Short }
+        let fill = drum_fill(rows, i, to)
         let (start, end) = (m.bars().beat_of(from.to_f64()), m.bars().beat_of(to.to_f64()))
+        // Each edit to the notes creates another note list. Never overwrite an edited or overlapping clip on a preview.
+        if automatic {
+            let clips = [(c.id, c.sample, c.start, c.dur) for c in m.song.project().clips if c.track == m.drummer.track && c.start < end && c.start + c.dur > start]
+            if clips.len() != 1 || clips[0].2 != start || clips[0].3 != end - start || !m.drummer.written.contains((clips[0].0, clips[0].1)) {
+                m.notice = "The drums here have changed. Use Write drums to replace them."
+                return
+            }
+        }
         if end > session.MAX_BEATS { m.notice = "There is no room for drums at the end of the timeline."; return }
         let part = patterns.DrumPart {
             seed: patterns.drum_seed(m.drummer.seed, r.name, r.attempt), busy: r.manner.busy, loud: r.manner.loud, plays: r.manner.plays
@@ -291,15 +306,18 @@ priv fn write_drums(mut m: Model, only: Option<u32>) {
     let old: Option<u32> = if drum_track(m) is .Some(t) { .Some(t.id) } else { .None }
     let track = if old is .Some(id) { id } else { add_part(mut m, "Drums", PART_COLOURS[0], PART_GAIN, catalog.DRUMS, 0) }
     if old.is_none() { m.row_added(track) }
+    let made: Vec<u32> = []
     for (name, start, long, list) in work {
-        if m.song.add_note_clip(track, name, start, long, list).is_none() {
+        let .Some(id) = m.song.add_note_clip(track, name, start, long, list) else {
             m.song.cancel()
             m.drummer.held = false
             m.notice = "There is no room for these drums in the project."
             return
         }
+        made.push(id)
     }
     if own { m.song.commit() }
+    m.drummer.written = [(c.id, c.sample) for c in m.song.project().clips if c.track == track && (made.contains(c.id) || m.drummer.written.contains((c.id, c.sample)))]
     m.drummer.track = track
     m.stale = true
     if m.drummer.held { return }

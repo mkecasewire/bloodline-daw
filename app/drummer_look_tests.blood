@@ -22,7 +22,7 @@ test "a drag is one undo step" {
     let r = drummer_rig()
     r.press_button("Write drums")
     let before = drum_clips(r.m)
-    let (x, y, w, h) = r.control("Saturation and brightness")
+    let (x, y, w, h) = r.control("Part 1, Beginning: loud and busy")
     // The chosen part starts at loud 75, busy 50: not the centre, where another dot sits.
     r.drag(0, (x + w * 0.75, y + h * 0.5), (x + w * 0.1, y + h * 0.9))
     let after = drum_clips(r.m)
@@ -51,4 +51,36 @@ test "the notes are the same as with the numbers" {
     field.redraw()
     field.press_button("Write drums")
     assert drum_clips(field.m) == from_numbers
+}
+
+test "a steady pointer stays on the same step and the suggested fills match the next part" {
+    let r = drummer_rig()
+    let point = poraui.core.PickerColor.hsb(DRUMMER_HUE, 0.52, 0.49)
+    for _ in 0..3 {
+        r.m.on_drummer(.Place { colour: point })
+        let row = chosen_row(r.m)
+        assert row.manner.loud == 50 && row.manner.busy == 50
+    }
+    let rows = drum_rows(r.m)
+    assert drum_fill(rows, 1, rows[1].to) == .Long
+    assert drum_fill(rows, 2, rows[2].to) == .None
+    assert drum_fill(rows, 1, rows[1].to - 1) == .None
+}
+
+test "automatic changes keep other parts and protect notes changed by hand" {
+    let r = drummer_rig()
+    r.press_button("Write drums")
+    let verse = r.m.song.project().markers[0].id
+    let chorus = r.m.song.project().markers[1].id
+    let clips = [c.id for c in r.m.song.project().clips if c.track == r.m.drummer.track && c.start == 48.0]
+    assert clips.len() == 1
+    let edited_notes = [notes.Note { start: 1.0, length: 0.4, pitch: 42, velocity: 0.33 }]
+    assert r.m.song.set_clip_notes(clips[0], edited_notes)
+    let before = drum_clips(r.m)
+    r.m.on_drummer(.Loud { part: verse, level: 0 })
+    let after = drum_clips(r.m)
+    assert after[0] == before[0] && after[1] != before[1] && after[2] == before[2]
+    r.m.on_drummer(.Busy { part: chorus, level: 0 })
+    assert drum_clips(r.m) == after
+    assert r.m.notice.starts_with("The drums here have changed")
 }
