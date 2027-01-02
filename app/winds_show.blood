@@ -1,0 +1,69 @@
+/// A cut through the bore of the chosen instrument, over the picture of the pipe.
+namespace app;
+
+// Read only the open track. The strongest tone includes changes of register and any effects on the track.
+fn Model.winds_hz(m: Model, track: u32) -> f64 {
+    for seen in m.mix_view.seen {
+        if seen.source == track && seen.values.len() == VIEWED { return seen.values[V_TONE].to_f64() }
+    }
+    0.0
+}
+
+// One group per A1, capped to leave at least four bars in each group.
+priv fn winds_groups(hz: f64, breath: f64) -> u64 {
+    if hz <= 0.0 || breath < 0.06 { return 0 }
+    std.f64.clamp(std.f64.round(hz / 55.0), 1.0, 24.0).to_u64()
+}
+
+priv fn winds_radius(model: u32, bore: f64, t: f64) -> f64 {
+    let flare = if model == 2 { std.f64.max(0.0, (t - 0.72) / 0.28) } else { 0.0 }
+    11.0 + 23.0 * bore + 40.0 * flare * flare
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+// Size the row of capsule bars to the changing bore, with the centre line as their common axis.
+priv fn winds_equaliser(mut v: ui.View<Msg>, look: AirLook, model: u32, bore: f64, from: f64, to: f64, groups: u64, amount: f64) {
+    let middle = PIPE_H / 2.0
+    let count = 96u64
+    let step = (to - from) / count.to_f64()
+    let bar_w = step - 2.0
+    for i in 0..count {
+        let t = (i.to_f64() + 0.5) / count.to_f64()
+        let max_h = 2.0 * winds_radius(model, bore, t)
+        let left = from + i.to_f64() * step
+        air_box(mut v, left, middle - max_h / 2.0, step + 0.5, max_h, 0.0, rgb(look.ground))
+        if groups == 0 { continue }
+        let raw = amount * std.f64.abs(std.f64.sin(std.f64.PI * t * groups.to_f64()))
+        let frac = if std.f64.is_finite(raw) { std.f64.clamp(raw, 0.0, 1.0) } else { 0.0 }
+        let h = std.f64.max(2.0, frac * (max_h - 4.0))
+        let ink = if frac > 0.0 { rgb(look.glow) } else { rgb(look.dim).with_alpha(0.35) }
+        air_box(mut v, left + 1.0, middle - h / 2.0, bar_w, h, bar_w * 0.5, ink)
+    }
+}
+
+priv fn winds_show(mut v: ui.View<Msg>, m: Model, x: session.Device, look: AirLook, model: u32) {
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    let level = if x.on { m.air_level() } else { 0.0 }
+    let from = if model == 0 { FLUTE_HOLE } else { PIPE_FROM }
+    let bore = m.travel_now(x, catalog.WINDS_BORE)
+    let breath = m.travel_now(x, catalog.WINDS_BREATH)
+    let noise = m.travel_now(x, catalog.WINDS_NOISE)
+    let time = if level < 0.01 || m.prefs.calm { 0.0 } else { m.air_time() }
+    let hz = if level >= 0.01 && m.dock is .Some(d) { m.winds_hz(d.track) } else { 0.0 }
+    let groups = winds_groups(hz, breath)
+    let sway = m.value_now(x, catalog.WINDS_VIBRATO) / 100.0 * std.f64.sin(std.f64.TAU * time * m.value_now(x, catalog.WINDS_VIBRATO_SPEED))
+    let amount = std.f64.sqrt(level) * (1.0 + 0.2 * sway) * (0.65 + 0.35 * std.f64.cos(14.0 * time))
+    v.stack("air", ui.Box { w: px(PIPE_W), h: px(PIPE_H), style: over }) { mut v =>
+        v.decorative()
+        winds_equaliser(mut v, look, model, bore, from, PIPE_TO, groups, amount)
+        if level >= 0.01 && breath > 0.0 {
+            for k in 0..40u64 {
+                let part = std.f64.fract(time * (0.4 + breath) + k.to_f64() / 40.0)
+                let fan = (k * 17 % 41).to_f64() / 20.0 - 1.0
+                let y = PIPE_H / 2.0 + fan * (6.0 + 28.0 * part)
+                let mist = (0.25 + 0.75 * noise) * (1.0 - part)
+                air_box(mut v, from - 58.0 * part, y, 2.5, 2.5, 1.25, rgb(look.glow).with_alpha(mist.to_f32()))
+            }
+        }
+    }
+}

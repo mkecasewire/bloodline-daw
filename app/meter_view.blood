@@ -125,7 +125,7 @@ pub struct MixView {
 fn Model.view_sources(m: Model) -> Vec<u32> {
     if !m.mix_view.open {
         let id = m.face.device
-        if id != 0 && m.song.device(id) is .Some(x) && x.kind == catalog.SIBYL {
+        if id != 0 && m.song.device(id) is .Some(x) && (x.kind == catalog.SIBYL || x.kind == catalog.WINDS) {
             let track = m.track_of(id)
             if fp_meter_channel(m, track) is .Some(i) && i + 1 < m.levels.len()
                 && (m.levels[i].now > 0.00001 || m.levels[i + 1].now > 0.00001) { return [track] }
