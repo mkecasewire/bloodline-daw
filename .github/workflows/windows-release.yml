@@ -201,7 +201,7 @@ jobs:
           if [ "$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)" -lt 12582912 ]; then
             # Free space on this disposable GitHub runner for swap and compiler output.
             sudo rm -rf /usr/local/lib/android
-            sudo fallocate -l 8G /more-memory
+            sudo fallocate -l 16G /more-memory
             sudo chmod 600 /more-memory
             sudo mkswap /more-memory
             sudo swapon /more-memory
