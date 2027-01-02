@@ -1,0 +1,85 @@
+/// Cards, search and sort of the songs panel, drawn with PoraUI.
+namespace app;
+
+/// How tall a song card is, with the gap under it. Padding 4, the 50 point row, padding 4, gap 5.
+const SONG_CARD_STEP: f64 = 63.0
+/// Inset of a song card, so a drag uses the same place as the folders.
+const SONG_CARD_PAD: f64 = 4.0
+
+/// The songs panel in cards, or in the plain list.
+pub enum SongLookAction {
+    Cards
+    Plain
+    Query { text: str }
+    SortMenu { event: poraui.PickerEvent }
+}
+
+priv fn song_sort_menu() -> poraui.PickerState {
+    poraui.PickerState.new([
+        poraui.Item { key: "changed", label: "Last change" }
+        poraui.Item { key: "name", label: "Name" }
+        poraui.Item { key: "length", label: "Length" }
+        poraui.Item { key: "tempo", label: "Tempo" }
+    ])
+}
+
+fn Songs.fit_look(mut state: Songs) {
+    if state.sort_menu is .None { state.sort_menu = .Some(std.Box.new(song_sort_menu())) }
+}
+
+priv fn song_sort_of(i: u64) -> SongSort {
+    match i {
+        1 => .Name
+        2 => .Length
+        3 => .Tempo
+        _ => .Changed
+    }
+}
+
+/// Handles cards, the plain list, a typed search and the sort menu.
+fn Model.on_song_look(mut m: Model, move action: SongLookAction, mut cmds: ui.Cmds<Msg>) {
+    match move action {
+        .Cards => m.songs.cards = true
+        .Plain => m.songs.cards = false
+        .Query { text } => {
+            m.songs.filter.set(text)
+            m.songs.first = 0
+            m.songs.find(m.prefs.notes)
+        }
+        .SortMenu { event } => {
+            m.songs.fit_look()
+            let held = std.mem.replace(mut m.songs.sort_menu, .None)
+            let .Some(boxed) = move held else { return }
+            let menu = std.Box.into_inner(move boxed)
+            if menu.apply(event, mut cmds) is .Some(i) {
+                m.songs.view.sort = song_sort_of(i)
+                m.songs.first = 0
+                m.songs.find(m.prefs.notes)
+            }
+            m.songs.sort_menu = .Some(std.Box.new(move menu))
+        }
+    }
+}
+
+priv fn song_look_msg(move action: SongLookAction) -> Msg { Msg.Song { action: .Look { action } } }
+
+/// Search by name, tempo, key or a word in the notes. Cards, the plain list and the sort menu sit on the same row.
+fn song_look_search(mut v: ui.View<Msg>, m: Model, small: bool) {
+    let t = pora_theme(m)
+    v.row("find", ui.Box { w: .Fill, h: px(32.0), gap: 8.0, align: .Center }) { mut v =>
+        button(mut v, "clear", "Clear search", .Plain, 94.0, 26.0, false, Msg.Song { action: .Clear })
+        poraui.search_field(mut v, "query", "Search songs", m.songs.filter.value, t, poraui.Input { width: .Fill, min_height: 26.0 }) { move text =>
+            song_look_msg(.Query { text: move text })
+        }
+        if !small {
+            button(mut v, "cards", "Cards", if m.songs.cards { .On } else { .Plain }, 64.0, 26.0, false, song_look_msg(.Cards))
+            button(mut v, "plain", "Plain list", if m.songs.cards { .Plain } else { .On }, 84.0, 26.0, false, song_look_msg(.Plain))
+            let menu = if m.songs.sort_menu is .Some(boxed) { boxed.get() } else { song_sort_menu() }
+            poraui.dropdown(mut v, "sort", "Sort songs", menu, t, poraui.Picker { width: 140.0, rows: 4, row_height: 28.0 }) { move event =>
+                song_look_msg(.SortMenu { event: move event })
+            }
+        }
+    }
+}
+
+fn songs_step(cards: bool) -> f64 { if cards { SONG_CARD_STEP } else { SONG_STEP } }

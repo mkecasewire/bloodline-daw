@@ -11,6 +11,7 @@ takes the marks away.
 
 ## January 2027
 
+- **Find a song by looking.** **Songs…** shows each song as a card with a small picture of its tracks, its tempo, key, length and last change. Search by name, tempo, key or a word in its notes, and sort by date, name or length. **Plain list** goes back to the old list. See [Saving and backups](storage.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
