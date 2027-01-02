@@ -1,0 +1,274 @@
+/// The light that runs over the pads of the Drum synth in its window, and the row below them with the hits of the last two bars.
+///
+/// Both show the hits that the instrument got: the notes of the song or of a cell, the keys and the pointer. `drum_plates` works out
+/// the light from them and a moment, so the same hits at the same moment give the same picture.
+namespace app;
+
+/// How high the row below the pads is, with its margin.
+priv const DRUM_ROW_H: f64 = 60.0
+// How long the light is on its way, and how far apart hits may be to count as one.
+priv const DRUM_GLIDE_NS: f64 = 90000000.0
+priv const DRUM_CHORD_NS: u64 = 15000000
+// Nobody plays so many in two bars.
+priv const DRUM_MOST: u64 = 512
+
+/// One hit on a pad.
+@derive(Copy)
+priv struct DrumHit {
+    pad: u32
+    /// The velocity, 0 to 1.
+    loud: f64
+    /// The moment on the clock of the window, in nanoseconds.
+    at: u64
+    /// Seconds until it has died away.
+    lasts: f64
+    group: u32 = 0
+    /// When another hit ended it.
+    cut: Option<u64> = .None
+    /// The note of the song it came from, as its clip and its beat. Hits by hand have no clip.
+    clip: u32 = 0
+    beat: f64 = 0.0
+}
+
+/// The hits of the last two bars, oldest first.
+pub struct DrumLight {
+    device: u32 = 0
+    hits: Vec<DrumHit> = []
+    /// The moment that is drawn. It stands still while nothing sounds.
+    shown: u64 = 0
+    /// When playback began. Notes from before did not sound.
+    from: u64 = 0
+    /// The position in the song at the last frame, in seconds, and its moment. Below 0 while the song stands still.
+    head: f64 = -1.0
+    seen: u64 = 0
+    /// Where playback last went on: at its start, after a jump or at the start of the loop. Notes before it did not sound.
+    begins: f64 = 0.0
+    /// Length of two bars in seconds and in beats.
+    span: f64 = 4.0
+    beats: f64 = 8.0
+    moving: bool = false
+    /// The pads that sound, one bit each.
+    sounding: u32 = 0
+}
+
+/// A plate of light: where it is, counted in pads from the left, the pad that it belongs to, and how bright it is from 0 to 1.
+@derive(Copy)
+priv struct DrumPlate { pad: u32, place: f64, strength: f64 }
+
+// Decibels fall evenly, and `lasts` is the time for 60 of them.
+priv fn DrumHit.strength(h: DrumHit, now: u64) -> f64 {
+    if now < h.at || h.cut is .Some(end) && now >= end { return 0.0 }
+    let left = 1.0 - (now - h.at).to_f64() / 1.0e9 / std.f64.max(0.001, h.lasts)
+    if left <= 0.0 { 0.0 } else { (0.2 + 0.8 * h.loud) * left }
+}
+
+/// A plate for every drum that sounds. The one of the last hit comes from the pad that was hit before it, unless `still`.
+priv fn drum_plates(hits: [DrumHit], now: u64, still: bool) -> Vec<DrumPlate> {
+    let out: Vec<DrumPlate> = []
+    let lead = hits.len()
+    if lead > 0 {
+        lead -= 1
+        while lead > 0 && hits[lead - 1].at + DRUM_CHORD_NS >= hits[hits.len() - 1].at { lead -= 1 }
+    }
+    for i in 0..hits.len() {
+        let h = hits[i]
+        let strength = h.strength(now)
+        if strength <= 0.0 { continue }
+        let place = h.pad.to_f64()
+        if i == lead && i > 0 && !still {
+            let left = 1.0 - std.f64.clamp((now - h.at).to_f64() / DRUM_GLIDE_NS, 0.0, 1.0)
+            place += (hits[i - 1].pad.to_f64() - place) * left * left * left
+        }
+        out.push(DrumPlate { pad: h.pad, place, strength })
+    }
+    out
+}
+
+/// Adds a hit, which ends those that it cuts off.
+priv fn DrumLight.strike(mut l: DrumLight, hit: DrumHit) {
+    for h in mut l.hits {
+        if h.cut.is_none() && (h.pad == hit.pad || hit.group != 0 && h.group == hit.group) { h.cut = .Some(hit.at) }
+    }
+    if l.hits.len() >= DRUM_MOST { let _ = l.hits.remove(0) ?? hit }
+    l.hits.push(hit)
+}
+
+// The same hit with what its pad makes of it. A pad without any level stays dark.
+priv fn Model.drum_rings(m: Model, device: u32, hit: DrumHit) -> Option<DrumHit> {
+    let .Some(stored) = m.song.device(device) else { return .None }
+    let x = stored.to_owned()
+    let first = hit.pad * catalog.SYNTH_PAD_PARAMS
+    if !x.on || hit.pad >= catalog.DRUM_PADS || !hit.loud.is_finite() || m.value_now(x, first + catalog.PAD_LEVEL) <= 0.0 { return .None }
+    .Some(DrumHit {
+        loud: std.f64.clamp(hit.loud, 0.0, 1.0), lasts: m.value_now(x, first + catalog.PAD_DECAY)
+        group: m.value_now(x, first + catalog.PAD_CHOKE).to_u32(), ..hit
+    })
+}
+
+// What the instrument in the window gets notes from: its own track, and the one it is a layer of.
+priv fn Model.drum_sources(m: Model, device: u32) -> Vec<session.Layer> {
+    let .Some(t) = m.song.track(m.track_of(device)) else { return [] }
+    let out = [session.Layer { of: t.id }]
+    if t.layer is .Some(l) { out.push(l) }
+    out
+}
+
+// The pad that a key of a track strikes, if it takes it.
+priv fn drum_pad_of(by: session.Layer, key: i32, loud: f64) -> Option<u32> {
+    let strength = std.f64.round(loud * 127.0)
+    let all = by == (session.Layer { of: by.of })
+    if key < by.low.to_i32() || key > by.high.to_i32() || !(all || strength >= by.soft.to_f64() && strength <= by.loud.to_f64()) { return .None }
+    let pad = key + by.transpose - catalog.DRUM_FIRST.to_i32()
+    if pad >= 0 && pad < catalog.DRUM_PADS.to_i32() { .Some(pad.to_u32()) } else { .None }
+}
+
+/// A key or a pad was struck by hand on the track that is played live.
+fn Model.light_struck(mut m: Model, key: u32, loud: f64) {
+    let .Some(box) = std.mem.replace(mut m.drum_light, .None) else { return }
+    let l = std.Box.into_inner(move box)
+    let track = m.live_track()
+    if key <= 127 && loud.is_finite() { for by in m.drum_sources(l.device) {
+        if by.of != track { continue }
+        if drum_pad_of(by, key.to_i32(), loud) is .Some(pad) && m.drum_rings(l.device, DrumHit { pad, loud, at: m.clock.now, lasts: 0.0 }) is .Some(hit) { l.strike(hit) }
+    } }
+    m.drum_light = .Some(std.Box.new(move l))
+}
+
+// `since` is in beats, and the tempo may change.
+priv fn Model.add_drum_note(m: Model, mut out: Vec<DrumHit>, by: session.Layer, n: notes.Note, since: f64, clip: u32) {
+    if n.mute || since < 0.0 || since > 4.0 { return }
+    let beat = m.playhead()
+    let seconds = session.beats_to_seconds(beat + since, m.bpm()) - session.beats_to_seconds(beat, m.bpm())
+    if seconds >= LIT_S { return }
+    if drum_pad_of(by, n.pitch, n.velocity) is .Some(pad) {
+        out.push(DrumHit { pad, loud: n.velocity, at: std.u64.saturating_sub(m.clock.now, (seconds * 1.0e9).to_u64()), lasts: 0.0, clip, beat: n.start })
+    }
+}
+
+// The notes of a track that began a moment ago, as the hits they make.
+priv fn Model.drum_notes(m: Model, by: session.Layer, begins: f64) -> Vec<DrumHit> {
+    let out: Vec<DrumHit> = []
+    let state = m.playing(by.of)
+    if state.now < 0.0 { return out }
+    let beat = m.playhead()
+    if state.now > 0.0 {
+        let id = state.now.to_u32()
+        if m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) {
+            let at = state.progress * x.beats(m.bpm()) + x.offset * x.beats(m.bpm()) / std.f64.max(1.0e-9, x.dur)
+            for n in m.song.clip_notes(id) ?? [] { m.add_drum_note(mut out, by, n, at - n.start, id) }
+        }
+        return out
+    }
+    for c in m.song.project().clips {
+        if c.track != by.of || c.mute.is_some() || beat < c.start || beat >= c.start + c.dur { continue }
+        for n in m.song.clip_notes(c.id) ?? [] {
+            let start = c.start - c.offset + n.start
+            if n.start >= c.offset && start <= beat && session.beats_to_seconds(start, m.bpm()) >= begins - 0.0001 { m.add_drum_note(mut out, by, n, beat - start, c.id) }
+        }
+    }
+    out
+}
+
+// Keeps where playback went on, in seconds.
+priv fn Model.follow_drum_head(m: Model, mut l: DrumLight) {
+    if !m.clock.playing { l.head = -1.0; return }
+    let at = m.position()
+    let off = at - l.head - std.u64.saturating_sub(m.clock.now, l.seen).to_f64() / 1.0e9
+    let (a, _) = m.song.goes_round()
+    let first = session.beats_to_seconds(a, m.bpm())
+    // Only the turn of the loop puts the playhead before the clock's last place.
+    let turned = at < m.clock.at
+    if l.head < 0.0 { l.begins = if turned { first } else { m.clock.at } }
+    // A late report moves the clock a little too, and the notes in between did sound.
+    else if off < -0.05 || off > 0.25 {
+        // The engine may say so a moment after the turn or the jump.
+        l.begins = if turned || m.song.loops() && at >= first && at < first + LIT_S { first } else { m.clock.at - 0.02 }
+    }
+    l.head = at
+    l.seen = m.clock.now
+}
+
+/// Takes up the notes that began since the last frame, and asks for another one only while there is something to move.
+pub fn Model.run_drum_light(mut m: Model) {
+    let now = m.clock.now
+    let kept = std.mem.replace(mut m.drum_light, .None)
+    let id = m.face.device
+    if !(m.song.device(id) is .Some(x) && x.kind == catalog.DRUM_SYNTH) { return }
+    let l = match move kept { .Some(box) => std.Box.into_inner(move box), .None => DrumLight { shown: now, from: now } }
+    if l.device != id { l = DrumLight { device: id, shown: now, from: now } }
+    m.follow_drum_head(mut l)
+    if !m.clock.playing { l.from = now } else if m.song.track(m.track_of(id)) is .Some(t) && m.song.project().audible(t) {
+        let found: Vec<DrumHit> = []
+        for by in m.drum_sources(id) { found.append_move(m.drum_notes(by, l.begins)) }
+        found.sort_by { a, b => if a.at < b.at { .Less } else if a.at > b.at { .Greater } else { .Equal } }
+        for h in found {
+            // The clock is corrected a little all the time, so a note is known by its place and not by its moment.
+            let known = l.hits.view_of().any({ k => k.clip == h.clip && k.beat == h.beat && k.pad == h.pad && h.at < k.at + 200000000 })
+            if !known && h.at + 20000000 >= l.from { if m.drum_rings(id, h) is .Some(hit) { l.strike(hit) } }
+        }
+    }
+    let head = m.playhead()
+    let beats = 2.0 * m.bars().at(head)
+    let span = session.beats_to_seconds(head + beats, m.bpm()) - session.beats_to_seconds(head, m.bpm())
+    let past = std.u64.saturating_sub(now, (span * 1.0e9).to_u64())
+    // One that still sounds stays until it has ended.
+    l.hits = [h for h in l.hits if h.at >= past || h.strength(now) > 0.0]
+    let sounding = 0u32
+    for h in l.hits { if h.strength(now) > 0.0 { sounding |= 1u32 << h.pad } }
+    let moving = sounding != 0 || m.clock.playing && !l.hits.is_empty()
+    let struck = l.hits.view_of().any({ h => h.at > l.shown })
+    if if m.rotor.still { struck || sounding != l.sounding } else { moving || l.moving } {
+        l.shown = now
+        l.span = span
+        l.beats = beats
+        m.ticked = true
+    }
+    l.moving = moving
+    l.sounding = sounding
+    if moving { m.rotor.turns = true }
+    m.drum_light = .Some(std.Box.new(move l))
+}
+
+// Drawing
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+// The plate of `highlight_grid`: a wash with a line at its foot. Here it has a place, a size, a colour and a strength. It lies over the
+// pads, so the wash is thin enough to read their names.
+priv fn drum_synth_plate(mut v: ui.View<Msg>, key: u64, x: f64, y: f64, w: f64, h: f64, colour: ui.Color, strength: f64) {
+    let plate_sid = v.style(ui.Style { bg: .Some(colour.with_alpha((0.32 * strength).to_f32())), border: .Some(colour.with_alpha(strength.to_f32())), border_w: 2.0, radius: 7.0 })
+    let plate_ink_sid = v.style(ui.Style { bg: .Some(rgb(0xffffff).with_alpha(strength.to_f32())), radius: 2.0 })
+    at_place(mut v, key, x, y) { mut v =>
+        v.stack("plate", ui.Box { w: px(w), h: px(h) }) { mut v =>
+            v.decorative()
+            v.rect("wash", ui.Box { style: plate_sid, w: .Fill, h: .Fill })
+            v.col("underline_holder", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 6.0, top: 0.0, right: 6.0, bottom: 2.0 } }) { mut v =>
+                v.decorative()
+                v.spacer("top_pad", .Fill, .Fill)
+                v.rect("underline", ui.Box { style: plate_ink_sid, w: .Fill, h: .Fixed { pt: 3.0 } })
+            }
+        }
+    }
+}
+
+// How often a pad was hit in the last two bars, for a screen reader.
+fn DrumLight.count(l: DrumLight, pad: u32) -> u64 { [1u32 for h in l.hits if h.pad == pad].len() }
+
+/// The hits of the last two bars, the newest on the right. Each pad has a line of its own, and louder hits are brighter.
+priv fn drum_synth_row(mut v: ui.View<Msg>, l: DrumLight, x: f64, y: f64, w: f64) {
+    let (left, wide, h) = (84.0f64, w - 92.0, DRUM_ROW_H - 6.0)
+    at_place(mut v, 30, x, y) { mut v => v.stack("row", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        v.decorative()
+        block(mut v, 0.0, 0.0, w, h, rgb(HIT_GROUND))
+        write(mut v, "Last 2 bars", 8.0, h / 2.0 - 8.0, 72.0, 15.0, HIT_DIM, ui.Font.sized(11.0, 0))
+        let beats = std.f64.clamp(std.f64.ceil(l.beats), 1.0, 64.0).to_u64()
+        for i in 0..beats + 1 {
+            let back = i.to_f64() / l.beats
+            if back <= 1.0 { block(mut v, left + wide * (1.0 - back), 3.0, 1.0, h - 6.0, rgb(if 2 * i == beats || i == 0 { HIT_DIM } else { HIT_EDGE }).with_alpha(0.6)) }
+        }
+        for k in l.hits {
+            let back = std.u64.saturating_sub(l.shown, k.at).to_f64() / 1.0e9 / std.f64.max(0.001, l.span)
+            if back > 1.0 { continue }
+            block(mut v, left + wide * (1.0 - back) - 4.0, 3.0 + 3.0 * k.pad.to_f64(), 8.0, 3.0, rgb(HIT_STRIP_COLOURS[k.pad.to_u64()].1).with_alpha((0.35 + 0.65 * k.loud).to_f32()))
+        }
+    } }
+}

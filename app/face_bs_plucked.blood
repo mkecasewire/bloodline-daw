@@ -174,6 +174,18 @@ priv fn pluck_pin(model: u64, t: f64) -> f64 {
     else { 40.0 + 134.0 * t + 20.0 * std.f64.sin(t * std.f64.TAU) }
 }
 
+// Below this level a string is moved by a fiftieth of a pixel at most.
+priv const PLUCK_REST: f64 = 0.01
+
+/// A number for what the strings show. It stays the same while they are at rest.
+fn Model.pluck_stamp(m: Model, track: u32, on: bool) -> u64 {
+    let level = if on { m.track_level(track) } else { 0.0 }
+    let h = if level > PLUCK_REST { mix(mix(2, level.to_bits()), m.wood_time().to_bits()) } else { 1 }
+    let lit = m.lit_keys(track)
+    for key in 0..128u64 { if lit[key] { h = mix(mix(h, key), m.wood_time().to_bits()) } }
+    h
+}
+
 priv fn pluck_courses(mut c: ui.canvas.Ctx, model: u64, count: u64, active_bits: u64, level: f64, time: f64) {
     let harp = model == 8 || model == 9
     let fan = harp || model == 10 || model == 12

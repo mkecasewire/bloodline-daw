@@ -46,36 +46,40 @@ priv fn note_length_bars_show(mut v: ui.View<Msg>, m: Model, x: session.Device, 
     let data = poraui.ChartData.new([short_number(b, 0) for b in beats], [
         poraui.ChartSeries { label: "Notes sounding", values: [[n.pitch for n in made if b >= n.start && b < n.start + n.length].len().to_f64() for b in beats], color: .Some(pora(LINK)) }
     ], .Decimal)
-    v.col("voices", ui.Box { w: px(w), h: px(h), justify: .End }) { mut v =>
-        poraui.line_chart(mut v, "line", "Notes sounding at each beat", data, poraui.ChartState.new(), theme, poraui.Chart {
-            width: w.to_f32(), height: (high * 0.22).to_f32(), axes: false, grid: false, curve: .Step
-            animate: false, legend: false, tooltip: false, disabled: true
-        }) { _ => .Hover { grab: .None } }
-    }
-    let font = ui.Font.sized(11.0, 0)
-    let shown = if !x.on { "Off" } else if keys.is_empty() { "Play a note" } else { "${short_number(length, 3)} beats" }
-    write(mut v, shown, 6.0, 3.0, w - 12.0, 15.0, TEXT, font)
-    for (fraction, label) in [(0.3f64, "In"), (0.57, "Out")] {
-        write(mut v, label, 4.0, PLOT_Y + high * fraction - 7.0, 25.0, 14.0, DIM_TEXT, font)
-    }
-    for i in 0..span.to_u64() + 1 {
-        block(mut v, PLOT_X + i.to_f64() * scale, PLOT_Y + high * 0.19, 1.0, high * 0.49, rgb(RULE))
-    }
-    for n in keys {
-        block(mut v, PLOT_X + (n.start - keys[0].start) * scale, PLOT_Y + high * 0.3 - 6.0, n.length * scale, 12.0, rgb(MAP_VIEW))
-    }
-    for n in made {
-        let end = PLOT_X + (n.start + n.length) * scale
-        let top = PLOT_Y + high * 0.57
-        block(mut v, PLOT_X + n.start * scale, top - 6.0, std.f64.max(1.0, n.length * scale), 12.0, rgb(LINK))
-        block(mut v, end - 2.0, top - 10.0, 4.0, 20.0, rgb(TEXT))
-    }
-    // A readout of the most recent interval. The named Length control remains the keyboard editor.
-    if !made.is_empty() {
-        let n = made[made.len() - 1]
-        v.col("last", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: (PLOT_X - 12.0).to_f32(), top: (PLOT_Y + high * 0.68).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
-            poraui.range_slider(mut v, "interval", "Last note in beats", poraui.RangeValue { start: n.start.to_f32(), end: (n.start + n.length).to_f32() }, theme,
-                poraui.RangeSlider { max: span.to_f32(), width: (wide + 24.0).to_f32(), step: 0.0, disabled: true, show_label: false }) { _ => .Hover { grab: .None } }
+    v.stack("bars", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        // Everything that is painted here comes before the first part, or it would not show.
+        let font = ui.Font.sized(11.0, 0)
+        let shown = if !x.on { "Off" } else if keys.is_empty() { "Play a note" } else { "${short_number(length, 3)} beats" }
+        write(mut v, shown, 6.0, 3.0, w - 12.0, 15.0, TEXT, font)
+        for (fraction, label) in [(0.3f64, "In"), (0.57, "Out")] {
+            write(mut v, label, 4.0, PLOT_Y + high * fraction - 7.0, 25.0, 14.0, DIM_TEXT, font)
+        }
+        for i in 0..span.to_u64() + 1 {
+            block(mut v, PLOT_X + i.to_f64() * scale, PLOT_Y + high * 0.19, 1.0, high * 0.49, rgb(RULE))
+        }
+        for n in keys {
+            block(mut v, PLOT_X + (n.start - keys[0].start) * scale, PLOT_Y + high * 0.3 - 6.0, n.length * scale, 12.0, rgb(MAP_VIEW))
+        }
+        for n in made {
+            let end = PLOT_X + (n.start + n.length) * scale
+            let top = PLOT_Y + high * 0.57
+            block(mut v, PLOT_X + n.start * scale, top - 6.0, std.f64.max(1.0, n.length * scale), 12.0, rgb(LINK))
+            block(mut v, end - 2.0, top - 10.0, 4.0, 20.0, rgb(TEXT))
+        }
+        // Under the same beats as the bars. The chart keeps 8 points free at its right.
+        v.col("voices", ui.Box { w: px(w), h: px(h), justify: .End, pad: ui.Insets { left: PLOT_X.to_f32(), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            poraui.line_chart(mut v, "line", "Notes sounding at each beat", data, poraui.ChartState.new(), theme, poraui.Chart {
+                width: (wide + 8.0).to_f32(), height: (high * 0.22).to_f32(), axes: false, grid: false, curve: .Step
+                animate: false, legend: false, tooltip: false, disabled: true
+            }) { _ => .Hover { grab: .None } }
+        }
+        // A readout of the most recent interval. The named Length control remains the keyboard editor.
+        if !made.is_empty() {
+            let n = made[made.len() - 1]
+            v.col("last", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: (PLOT_X - 12.0).to_f32(), top: (PLOT_Y + high * 0.68).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+                poraui.range_slider(mut v, "interval", "Last note in beats", poraui.RangeValue { start: n.start.to_f32(), end: (n.start + n.length).to_f32() }, theme,
+                    poraui.RangeSlider { max: span.to_f32(), width: (wide + 24.0).to_f32(), step: 0.0, disabled: true, show_label: false }) { _ => .Hover { grab: .None } }
+            }
         }
     }
     v.end_memo(move memo)

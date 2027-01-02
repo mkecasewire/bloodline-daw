@@ -9,6 +9,8 @@ test "note length bars show the held key and undo an end drag in one step" {
     assert keys.len() == 1 && keys[0].length == 4.0
     let made = length_notes(keys, 0.5)
     assert made.len() == 1 && made[0].length == 0.5
+    // The length and the names of the two rows are painted, and with them the bars.
+    assert painted_text(r).contains("0.5 beatsInOut")
     let c = plot_of(r)
     let x = c.x + c.w / 8.0
     let y = c.y + c.h * 0.57

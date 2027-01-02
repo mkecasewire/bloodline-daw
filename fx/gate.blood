@@ -46,6 +46,10 @@ priv struct Gate {
     /// Reduction in dB after the release stage, and after the attack stage.
     rel_env: f64 = 0.0
     gain_red_db: f64 = 0.0
+    /// How often it opened since the last `gate_marks`, in how many frames it was open, and all frames.
+    openings: u32 = 0
+    open_frames: u64 = 0
+    seen: u64 = 0
 }
 
 priv fn new_gate(rate: f64) -> Gate {
@@ -104,6 +108,17 @@ priv fn gate_reset(mut g: Gate) {
 @budget(max_heap_allocs: 0)
 priv fn gate_reduction(g: Gate) -> f32 { g.gain_red_db.to_f32() }
 
+/// How often it opened since the last call, and for which part of that time it was open, with the hold.
+@budget(max_heap_allocs: 0)
+priv fn gate_marks(mut g: Gate) -> (f32, f32) {
+    let part = if g.seen == 0 { 0.0 } else { g.open_frames.to_f64() / g.seen.to_f64() }
+    let marks = (g.openings.to_f32(), part.to_f32())
+    g.openings = 0
+    g.open_frames = 0
+    g.seen = 0
+    marks
+}
+
 /// Pushes `x` into the causal sliding peak window and returns the current window maximum.
 @inline
 priv fn gate_peak_push(mut g: Gate, x: f64) -> f64 {
@@ -129,6 +144,7 @@ priv fn gate_peak_push(mut g: Gate, x: f64) -> f64 {
 @budget(max_heap_allocs: 0)
 priv fn gate_process(mut g: Gate, mut left: [f32], mut right: [f32]) {
     let most = LARGEST_F32.to_f64()
+    g.seen += left.len()
     for i in 0..left.len() {
         let open_db = glide_next(mut g.threshold)
         let ratio = exp_glide_next(mut g.ratio)
@@ -153,9 +169,11 @@ priv fn gate_process(mut g: Gate, mut left: [f32], mut right: [f32]) {
             }
         } else if level_db >= open_db {
             g.open = true
+            g.openings = std.num.min(g.openings, 1_000_000) + 1
             g.hold_left = rem
         }
 
+        if g.open { g.open_frames += 1 }
         let target_red: f64 = if g.open {
             0.0
         } else {
