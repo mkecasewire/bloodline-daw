@@ -20,12 +20,68 @@ test "the pattern hand and piece follow swing, direction and wrap" {
 test "a pattern wheel click edits the grid and one turn moves every packed setting by one" {
     let r = pattern_rig()
     let (x, y, w, _) = r.controls("Switch the selected pattern step")[0]
-    let before = step_at(r, 0)
-    r.click(0, x + w * 0.54, y + w * 0.10)
-    assert (step_at(r, 0).note == catalog.STEP_REST) != (before.note == catalog.STEP_REST)
+    let old = [step_at(r, i) for i in 0..16u64]
+    // The sixth of sixteen pieces, while the first step is the chosen one.
+    let angle = 5.5 * std.f64.TAU / 16.0
+    r.click(0, x + w / 2.0 + w * 0.4 * std.f64.sin(angle), y + w / 2.0 - w * 0.4 * std.f64.cos(angle))
+    for i in 0..16u64 { assert (step_at(r, i).note == old[i].note) == (i != 5) }
     let steps = [step_at(r, i) for i in 0..16u64]
     press_on(mut r, "Turn right", 0)
     for i in 0..16u64 { assert step_at(r, (i + 1) % 16) == steps[i] }
     r.key(CTRL, 122.0)
     for i in 0..16u64 { assert step_at(r, i) == steps[i] }
+}
+
+priv fn wheel_hold(mut r: Rig, on: bool) { r.m.live_play.held[60] = on; assert r.m.canon_key(on) }
+
+priv fn wheel_keys(r: Rig) -> Vec<u32> { [k.pitch for k in grid_keys_now(r.m)] }
+
+test "a new chord by hand begins with step one while the song stands still" {
+    let r = pattern_rig()
+    let track = r.m.song.project().tracks[0].id
+    r.m.track = .Some(track)
+    r.m.picked = []
+    assert r.m.live_track() == track
+    let now = r.m.clock.now
+    wheel_hold(mut r, true)
+    // Nothing moved for ten seconds before the key, so the clock only learns it with the next frame.
+    r.m.tick(now + 10_000_000_000)
+    assert r.m.grid_beat(true) == 0.0 && r.m.rotor.turns
+    r.m.tick(now + 10_650_000_000)
+    assert std.f64.abs(r.m.grid_beat(true) - 0.65 * r.m.bpm().start() / 60.0) < 0.001
+    // Let go in the middle of a step and press again at once.
+    wheel_hold(mut r, false)
+    wheel_hold(mut r, true)
+    r.m.tick(now + 10_660_000_000)
+    assert r.m.grid_beat(true) == 0.0
+    wheel_hold(mut r, false)
+    r.m.tick(now + 10_670_000_000)
+    assert !r.m.rotor.turns
+}
+
+test "the wheel takes the notes of the cell that plays, not of the clips" {
+    let r = pattern_rig()
+    let track = r.m.song.project().tracks[0].id
+    let low = [notes.Note { start: 0.0, length: 4.0, pitch: 48, velocity: 0.5 }]
+    let clip = r.m.song.add_note_clip(track, "Clip", 100.0, 4.0, low) ?? 0
+    assert r.m.song.add_row("Row").is_some()
+    let row = r.m.song.project().rows[0].id
+    assert r.m.song.set_cell_clip(row, track, clip).is_some()
+    r.m.place(session.beats_to_seconds(101.0, r.m.bpm()), true)
+    assert wheel_keys(r) == [48]
+    assert r.m.set_playing([track.to_f64(), -1.0, 0.0, 0.0, 0.0, 0.0]) && wheel_keys(r).is_empty()
+    let cell = r.m.clip_at(.Some(Place { row, track })) ?? 0
+    r.m.place(session.beats_to_seconds(201.0, r.m.bpm()), true)
+    assert r.m.set_playing([track.to_f64(), cell.to_f64(), 0.5, 0.0, 0.0, 0.0]) && wheel_keys(r) == [48]
+    assert r.m.song.set_track_mute(track, true) && wheel_keys(r).is_empty()
+}
+
+test "the wheel names the note that sounds, one after the other, and nothing at a rest" {
+    let x = new_device(catalog.NOTE_PATTERN)
+    for i in 0..16u64 { x.params[catalog.PATTERN_STEP.to_u64() + i] = catalog.PatternStep { note: if i == 3 { catalog.STEP_REST } else { catalog.STEP_NEXT } }.packed() }
+    let keys = [GridKey { pitch: 60, velocity: 0.5, from: 8.0 }, GridKey { pitch: 64, velocity: 0.5, from: 8.0 }]
+    let unit = wheel_index(x, 1.0).1 / wheel_index(x, 1.0).0.to_f64()
+    let names = NoteNames {}
+    let got = [grid_output(x, keys, 8.0 + i.to_f64() * unit, names) for i in 0..5u64]
+    assert got == [names.pitch(60), names.pitch(64), names.pitch(60), "", names.pitch(64)]
 }

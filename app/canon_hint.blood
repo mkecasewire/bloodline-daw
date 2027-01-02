@@ -3,14 +3,22 @@ namespace app
 
 /// The line that is played by hand now, in beats: where it began and when its last key went up.
 @derive(Copy)
-pub struct CanonHand { on: bool = false, from: f64 = 0.0, up: f64 = 0.0, playing: bool = false }
+pub struct CanonHand {
+    on: bool = false
+    from: f64 = 0.0
+    up: f64 = 0.0
+    playing: bool = false
+    /// When the first of the keys that are down went down, which is where a pattern begins while the song stands still. `.None` until
+    /// the next frame, because the clock stops while nothing moves.
+    first: Option<f64> = .Some(0.0)
+}
 
 // The beat for keys played by hand. While the song stands still, time goes on at its tempo.
 fn Model.canon_beat(m: Model) -> f64 {
     if m.clock.playing { m.playhead() } else { m.clock.now.to_f64() / 1000000000.0 * m.bpm().at(m.playhead()) / 60.0 }
 }
 
-/// Follows a key of the hand, which `held` has already. True if the panel of a canon is open and may have something else to say.
+/// Follows a key of the hand, which `held` has already. True if the open panel shows something about the held keys.
 pub fn Model.canon_key(mut m: Model, on: bool) -> bool {
     let at = m.canon_beat()
     let x = m.live_play.canon
@@ -19,8 +27,8 @@ pub fn Model.canon_key(mut m: Model, on: bool) -> bool {
     let down = 0u64
     for h in m.live_play.held { if h { down += 1 } }
     let from = if on && (again || (down <= 1 && at - x.up >= notefx.CANON_PAUSE)) { at } else { x.from }
-    m.live_play.canon = CanonHand { on: x.on || on, from, up: at, playing: m.clock.playing }
-    m.dock is .Some(d) && m.song.device(d.device) is .Some(e) && e.kind == catalog.NOTE_CANON
+    m.live_play.canon = CanonHand { on: x.on || on, from, up: at, playing: m.clock.playing, first: if on && down <= 1 { .None } else { x.first } }
+    m.dock is .Some(d) && m.song.device(d.device) is .Some(e) && e.kind is catalog.NOTE_CANON | catalog.NOTE_PATTERN
 }
 
 // How many beats the line under a beat has gone on for, 0 if there is none. `all` are starts and ends of notes.

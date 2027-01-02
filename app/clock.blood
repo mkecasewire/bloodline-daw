@@ -85,6 +85,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.check_changes()
     m.check_hint()
     m.turn_rotor(passed)
+    m.turn_wheel()
     if !m.rotor.still && m.face.device != 0 && m.song.device(m.face.device) is .Some(wind) && wind.on && (wind.kind == catalog.BS_WOODWINDS || wind.kind == catalog.EKEYS || wind.kind == catalog.STRINGS_SECTION || wind.kind == catalog.MINNOW) {
         for track in m.song.project().tracks {
             if track.instrument is .Some(inst) && inst.id == wind.id && m.sounding_on(track.id).any({ on => on }) {
