@@ -29,6 +29,9 @@ takes the marks away.
   **Put on drum pads…** in **Cut at hits…**. With **Play it as before** you also get a beat to change. See
   [Sounds](sounds.md).
 
+- **See from across the stage that the part changes.** In the large view for the stage, the name of the part and the bars left
+  stand on flaps. They turn just before the change, and the new name is there on the first beat.
+
 - **See the instrument as soon as you open its panel.** Its drawing floats above the panel when there is room.
   Running plugins also open their own windows. For just the panel, turn off **Open instrument windows by themselves**
   in **Preferences › Appearance**. See [Each instrument](each-instrument.md).

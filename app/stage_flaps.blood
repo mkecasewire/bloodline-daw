@@ -1,0 +1,136 @@
+/// The name of the part and the bars left of the large view for the stage, on flaps that turn like those of a departure board.
+/// Everything comes from the place in the song: the flaps turn in the last half count before a change, and stand when it is there.
+namespace app;
+
+// How far apart two flaps are, and how much wider each is than its letter, in parts of the size of the letters.
+priv const FLAP_GAP: f64 = 0.05
+// Each letter turns for this part of the whole turn. The first begins at once and the last ends with it.
+priv const FLAP_TURN: f64 = 0.45
+
+/// One flap: what is on it and what comes, how far it has turned from 0 to 1, and its place.
+priv struct StageFlap { old: str, new: str, turned: f64, x: f64, w: f64 }
+
+/// What the view says after the next change, and how far the flaps have turned towards it. None while they stand.
+fn Model.stage_turn(m: Model) -> Option<(StageNow, f64)> {
+    if !m.clock.playing || m.prefs.calm { return .None }
+    let at = m.stage_beat()
+    let bars = m.bars()
+    let to = bars.beat_of(std.f64.floor(bars.bars(at) + 0.000001) + 1.0)
+    for x in m.song.project().markers { if x.beat > at + 0.001 { to = std.f64.min(to, x.beat); break } }
+    let (from, end) = m.song.goes_round()
+    let round = m.song.loops() && at < end && end > from
+    let back = round && end <= to + 0.001
+    if back { to = end }
+    let half = bars.change(at).note() / 2.0
+    if to <= at || to - at >= half { return .None }
+    .Some((m.stage_at(if back { from } else { to }, m.song.loops()), 1.0 - (to - at) / half))
+}
+
+/// The name of the part, or of the song if it has no parts.
+fn Model.stage_name(m: Model, now: StageNow) -> str {
+    if !now.part.is_empty() { return now.part.clone() }
+    let name = m.song.project().name
+    if name.is_empty() { "Song" } else { name.clone() }
+}
+
+// Letters that join, stack or run from right to left cannot be taken apart. A text with one of them stands as it is.
+priv fn stage_flaps_fit(text: str) -> bool {
+    for (_, c) in std.text.char_indices(text) {
+        if c >= '\u{590}' && c < '\u{10a0}' || c >= '\u{1200}' && c < '\u{1e00}' || c >= '\u{a800}' && c < '\u{ac00}' || c >= '\u{fb1d}' && c < '\u{fe00}' || c >= '\u{fe70}' && c < '\u{ff00}' || c >= '\u{10800}' && c < '\u{12000}' || c >= '\u{1e800}' && c < '\u{1f000}' { return false }
+    }
+    true
+}
+
+// The letters of a text, each with the accents that belong to it.
+priv fn stage_letters(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at = 0u64
+    while at < text.len() {
+        let to = std.text.next_grapheme(text, at)
+        out.push(text[at..to].clone())
+        at = to
+    }
+    out
+}
+
+// How wide the flap of a letter is, with the gap after it. One that is not there has no width.
+priv fn stage_flap_w(letter: str) -> f64 { if letter.is_empty() { 0.0 } else { stage_wide(letter) + 2.0 * FLAP_GAP } }
+
+priv fn stage_fit(wide: f64, w: f64, h: f64) -> f64 { std.f64.min(h / 1.25, w / std.f64.max(1.0, wide)) }
+
+// The size of the letters and the flaps of a line `w` wide and `h` high, `k` of the way from one text to the next. With `right` the
+// last letters stand below each other, as those of numbers do.
+priv fn stage_flaps(old: str, new: str, k: f64, w: f64, h: f64, right: bool) -> (f64, Vec<StageFlap>) {
+    let (a, b) = (stage_letters(old), stage_letters(new))
+    let n = std.num.max(a.len(), b.len())
+    let flaps: Vec<StageFlap> = []
+    let (wide, wide_a, wide_b) = (0.0f64, 0.0f64, 0.0f64)
+    for i in 0..n {
+        let (skip_a, skip_b) = if right { (n - a.len(), n - b.len()) } else { (0u64, 0u64) }
+        let from = if i >= skip_a && i - skip_a < a.len() { a[i - skip_a].clone() } else { "" }
+        let to = if i >= skip_b && i - skip_b < b.len() { b[i - skip_b].clone() } else { "" }
+        let begin = if n < 2 { 0.0 } else { (1.0 - FLAP_TURN) * i.to_f64() / (n - 1).to_f64() }
+        let turned = if from == to { 0.0 } else { std.f64.clamp((k - begin) / FLAP_TURN, 0.0, 1.0) }
+        let (wa, wb) = (stage_flap_w(from), stage_flap_w(to))
+        let own = wa + (wb - wa) * turned
+        wide_a += wa
+        wide_b += wb
+        flaps.push(StageFlap { old: from, new: to, turned, x: wide, w: own })
+        wide += own
+    }
+    // While they turn, the line may not be wider than its room either.
+    let (size_a, size_b) = (stage_fit(wide_a, w, h), stage_fit(wide_b, w, h))
+    let letters = std.f64.min(stage_fit(wide, w, h), size_a + (size_b - size_a) * k)
+    for i in 0..flaps.len() {
+        flaps[i].x = flaps[i].x * letters + if right { w - wide * letters } else { 0.0 }
+        flaps[i].w = std.f64.max(0.0, flaps[i].w - FLAP_GAP) * letters
+    }
+    (letters, flaps)
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi: `split_flap_board`. Changed: any size, the colours of the theme, a flap as wide
+// as its letter, and a flap that uncovers the next letter from above where the original shades the one it has.
+
+/// Draws a line on flaps that turn towards `next`, in the largest letters that fit.
+fn stage_board(mut v: ui.View<Msg>, key: str, text: str, next: Option<(str, f64)>, x: f64, y: f64, w: f64, h: f64, right: bool) {
+    if text.is_empty() || w <= 0.0 || h <= 0.0 { return }
+    let (to, k): (str, f64) = if next is .Some((to, k)) && stage_flaps_fit(to) { (to.clone(), k) } else { (text.clone(), 0.0) }
+    let plain = !stage_flaps_fit(text)
+    let (size, flaps) = stage_flaps(text, to, k, w, h, right)
+    let high = size * 1.25
+    let pad = ui.Insets { left: x.to_f32(), top: (y + (h - high) / 2.0).to_f32(), right: 0.0, bottom: 0.0 }
+    v.stack(key, ui.Box { w: .Hug, h: .Hug, pad }) { mut v => v.stack("line", ui.Box { w: px(w), h: px(high) }) { mut v =>
+        v.decorative()
+        if plain { stage_line(mut v, text, 0.0, 0.0, w, high, TEXT, ui.FACE_SEMIBOLD, if right { .Right } else { .Left }); return }
+        // What is painted straight on the line comes before the parts that are cut off, or it does not show.
+        for f in flaps {
+            if f.w < 1.0 { continue }
+            block(mut v, f.x, 0.0, f.w, high, rgb(PANEL))
+            block(mut v, f.x, std.f64.floor(high / 2.0), f.w, 1.0, rgb(RULE))
+            if f.turned <= 0.0 || f.turned >= 1.0 { stage_letter(mut v, if f.turned <= 0.0 { f.old } else { f.new }, f.x, 0.0, f.w, size); continue }
+            // The edge of the falling flap. Above it is the next letter, below it the one before.
+            let edge = high * f.turned
+            let thick = std.f64.min(edge, high * 0.1)
+            block(mut v, f.x, edge - thick, f.w, thick, rgb(BUTTON_EDGE))
+        }
+        for i in 0..flaps.len() {
+            let f = flaps[i]
+            if f.w < 1.0 || f.turned <= 0.0 || f.turned >= 1.0 { continue }
+            let edge = high * f.turned
+            stage_part(mut v, 2 * i, f.new, f.x, 0.0, f.w, edge, size)
+            stage_part(mut v, 2 * i + 1, f.old, f.x, edge, f.w, high - edge, size)
+        }
+    } }
+}
+
+priv fn stage_letter(mut v: ui.View<Msg>, letter: str, x: f64, y: f64, w: f64, size: f64) {
+    // The box reaches over both sides, so that a letter wider than its guess is not cut.
+    if !letter.is_empty() { write(mut v, letter, x - size / 2.0, y, w + size, size * 1.25, TEXT, ui.Font.aligned(size.to_f32(), ui.FACE_SEMIBOLD, .Center)) }
+}
+
+// The part of a letter between two heights of its flap.
+priv fn stage_part(mut v: ui.View<Msg>, key: u64, letter: str, x: f64, y: f64, w: f64, h: f64, size: f64) {
+    if letter.is_empty() || h < 1.0 { return }
+    let clip = v.style(ui.Style { clip_children: true })
+    at_place(mut v, key, x, y) { mut v => v.stack("part", ui.Box { w: px(w), h: px(h), style: clip }) { mut v => stage_letter(mut v, letter, 0.0, -y, w, size) } }
+}

@@ -1,0 +1,57 @@
+/// Tests for the flaps of the large view for the stage.
+namespace app
+
+// What a line of flaps says: the letters that fill more than half of each flap.
+priv fn flaps_say(all: [StageFlap]) -> str {
+    let out = ""
+    for f in all { out.push(if f.turned < 0.5 { f.old } else { f.new }) }
+    out
+}
+
+test "at 200 bpm the flaps begin half a beat before the new part, and its name stands at the first beat" {
+    let r = stage_rig()
+    assert r.m.song.set_time([session.TempoPoint { beat: 0.0, bpm: 200.0 }], [session.Signature { bar: 0, beats: 4 }])
+    let _ = r.m.song.add_marker(4.0, "Bridge")
+    r.key(0, 32.0)
+    let last = -1.0
+    for (beat, turns) in [(3.4f64, false), (3.6, true), (3.9, true), (3.999, true)] {
+        r.m.place(session.beats_to_seconds(beat, r.m.bpm()), true)
+        let turn = r.m.stage_turn()
+        assert turn.is_some() == turns
+        if turn is .Some((then, k)) {
+            assert then.part == "Bridge" && k > last && k < 1.0
+            last = k
+        }
+        // The clock goes on with each picture.
+        r.redraw()
+    }
+    r.m.place(session.beats_to_seconds(4.0, r.m.bpm()), true)
+    assert r.m.stage_turn().is_none() && r.m.stage_now().part == "Bridge"
+    // With less motion and while nothing plays, nothing turns.
+    r.m.place(session.beats_to_seconds(3.9, r.m.bpm()), true)
+    r.m.prefs.calm = true
+    assert r.m.stage_turn().is_none()
+}
+
+test "the letters turn one after another from the old name to the new one" {
+    let said: Vec<str> = []
+    for k in [0.0f64, 0.5, 1.0] {
+        let (_, all) = stage_flaps("Verse", "Chorus", k, 900.0, 200.0, false)
+        said.push(flaps_say(all))
+    }
+    assert said[0] == "Verse" && said[1] != "Verse" && said[1] != "Chorus" && said[1].starts_with("Ch") && said[2] == "Chorus"
+    // A number keeps its last digit on the right.
+    let (_, all) = stage_flaps("10", "9", 1.0, 300.0, 200.0, true)
+    assert all[1].new == "9" && all[1].x + all[1].w <= 300.0 && all[1].x + all[1].w > 280.0
+}
+
+test "names with accents, in other scripts and of 40 letters stand whole in their room" {
+    for (name, letters) in [("Übergang", 8u64), ("間奏", 2), ("The quiet bridge before the last chorus!", 40)] {
+        let (size, all) = stage_flaps(name, name, 0.0, 895.0, 230.0, false)
+        assert flaps_say(all) == name && all.len() == letters && stage_flaps_fit(name)
+        assert size >= 24.0 && all[all.len() - 1].x + all[all.len() - 1].w <= 895.0
+        for i in 1..all.len() { assert all[i].x >= all[i - 1].x + all[i - 1].w }
+    }
+    // These cannot be taken apart into letters.
+    assert !stage_flaps_fit("مقدمة") && !stage_flaps_fit("परिचय")
+}
