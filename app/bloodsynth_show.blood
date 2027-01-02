@@ -65,7 +65,7 @@ priv fn star_name_w(name: str) -> f64 {
     std.f64.min(BLOODSYNTH_STAR_W * 0.32, std.f64.ceil(sum) + 2.0)
 }
 
-/// How far a value of 1 sits from the centre, matching PoraUI's radar on this plot.
+/// How far a value of 1 sits from the centre. Names sit outside, in the Forge's own ink, so the web keeps this room.
 pub fn bloodsynth_star_reach() -> f64 {
     let r = std.f64.min(BLOODSYNTH_STAR_W, BLOODSYNTH_STAR_H) * 0.5 - 6.0
     for i in 0..STAR_COUNT {
@@ -77,6 +77,23 @@ pub fn bloodsynth_star_reach() -> f64 {
         r = std.f64.min(r, (BLOODSYNTH_STAR_H * 0.5 - STAR_TICK_H) / std.f64.max(0.2, std.f64.abs(y)) - STAR_NAME_GAP * 0.4)
     }
     std.f64.max(16.0, r)
+}
+
+// Spoke names in the Forge's light ink. PoraUI's own names follow the light theme and vanish on this dark face.
+priv fn star_names(mut v: ui.View<Msg>) {
+    let reach = bloodsynth_star_reach()
+    for i in 0..STAR_COUNT {
+        let (dx, dy) = star_dir(i)
+        let name = STAR_NAMES[i]
+        let wide = star_name_w(name)
+        let ax = BLOODSYNTH_STAR_W * 0.5 + dx * (reach + STAR_NAME_GAP)
+        let ay = BLOODSYNTH_STAR_H * 0.5 + dy * (reach + STAR_NAME_GAP * 0.4) + dy * STAR_TICK_H * 0.5
+        let left = if dx > 0.2 { ax } else if dx < -0.2 { ax - wide } else { ax - wide * 0.5 }
+        let x = std.f64.clamp(left, 0.0, std.f64.max(0.0, BLOODSYNTH_STAR_W - wide))
+        let y = std.f64.clamp(ay - STAR_TICK_H * 0.5, 0.0, BLOODSYNTH_STAR_H - STAR_TICK_H)
+        let align = if dx > 0.2 { ui.TextAlign.Left } else if dx < -0.2 { ui.TextAlign.Right } else { ui.TextAlign.Center }
+        write(mut v, name, x, y, wide, STAR_TICK_H, FORGE_INK, ui.Font.aligned(11.0, 0, align))
+    }
 }
 
 /// Where a corner of the plot lies, in the plot's own pixels.
@@ -140,10 +157,12 @@ pub fn draw_bloodsynth_star(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     ).with_range(.Some(0.0), .Some(1.0))
     let spec = poraui.Radar {
         size: BLOODSYNTH_STAR_H.to_f32(), width: BLOODSYNTH_STAR_W.to_f32(), levels: 4, fill: true, points: true
-        legend: false, tooltip: true, animate: !m.prefs.calm, ground: .Some(pora(FORGE_PANEL))
+        axes: false, legend: false, tooltip: true, animate: false, ground: .Some(pora(FORGE_PANEL))
     }
     v.col("star", ui.Box { w: px(BLOODSYNTH_STAR_W), gap: 8.0 }) { mut v =>
         v.stack("plot", ui.Box { w: px(BLOODSYNTH_STAR_W), h: px(BLOODSYNTH_STAR_H) }) { mut v =>
+            // Texts of this plot stand before its parts: what comes after a part is not painted.
+            star_names(mut v)
             poraui.radar_chart(mut v, "radar", "Character of the sound", data, m.forge.radar, pora_theme(m), spec, { event =>
                 Msg.Instrument { msg: .Bloodsynth { msg: .Chart { event } } }
             })
