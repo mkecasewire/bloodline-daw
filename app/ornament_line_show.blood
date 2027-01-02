@@ -65,18 +65,6 @@ priv fn ornament_choices(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f6
     for i in 0..5u64 {
         let left = i.to_f64() * width
         let selected = x.params[0].to_u64() == i
-        let playing = m.live_play.ornament.preview == .Some(i)
-        let name = names[i]
-        placed(mut v, "choice-$i", left, 0.0) { mut v =>
-            value_button_with(mut v, "pick", "Play $name on A and choose it", if width >= 52.0 { name } else { short[i] },
-                if selected { .On } else { .Plain }, width - 1.0, 21.0, ui.Font.aligned(10.0, 0, .Center), Msg.Device { msg: .Set { index: catalog.ORNAMENT_KIND, value: i.to_f64() } }) { mut v =>
-                v.on_input { move e =>
-                    if !playing && e.kind is .Move | .Focus { .Send(Msg.HearOrnament { kind: .Some(i) }) }
-                    else if playing && e.kind is .Blur | .Leave { .Send(Msg.HearOrnament { kind: .None }) }
-                    else { .Pass }
-                }
-            }
-        }
         let sample = ornament_sample(m, x.params, i)
         let count = std.num.min(sample.len(), 8)
         let last = 0.0f64
@@ -90,10 +78,25 @@ priv fn ornament_choices(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f6
             last = y
         }
     }
+    for i in 0..5u64 {
+        let left = i.to_f64() * width
+        let selected = x.params[0].to_u64() == i
+        let playing = m.live_play.ornament.preview == .Some(i)
+        let name = names[i]
+        placed(mut v, "choice-$i", left, 0.0) { mut v =>
+            value_button_with(mut v, "pick", "Play $name on A and choose it", if width >= 52.0 { name } else { short[i] },
+                if selected { .On } else { .Plain }, width - 1.0, 21.0, ui.Font.aligned(10.0, 0, .Center), Msg.Device { msg: .Set { index: catalog.ORNAMENT_KIND, value: i.to_f64() } }) { mut v =>
+                v.on_input { move e =>
+                    if !playing && e.kind is .Move | .Focus { .Send(Msg.HearOrnament { kind: .Some(i) }) }
+                    else if playing && e.kind is .Blur | .Leave { .Send(Msg.HearOrnament { kind: .None }) }
+                    else { .Pass }
+                }
+            }
+        }
+    }
 }
 
 priv fn draw_ornament_line(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
-    ornament_choices(mut v, m, x, w)
     let last = ornament_input(m, x.id)
     let n = last ?? ornament_a()
     let note = notes.Note { start: 0.0, length: std.f64.min(n.length, 16.0), ..n }
@@ -112,15 +115,16 @@ priv fn draw_ornament_line(mut v: ui.View<Msg>, m: Model, x: session.Device, w: 
     let range = std.f64.max(3.0, x.params[2] + 1.0)
     let data = poraui.ChartData.new(move labels, [poraui.ChartSeries { label: "Pitch", values: move values, color: .Some(pora(LINK)) }], .Decimal)
         .with_range(.Some(n.pitch.to_f64() - range), .Some(n.pitch.to_f64() + range))
-    placed(mut v, "played", 0.0, 41.0) { mut v =>
-        poraui.line_chart(mut v, "steps", "Ornaments over beats", data, poraui.ChartState.new(), pora_theme(m), poraui.Chart {
-            width: w.to_f32(), height: (h - 93.0).to_f32(), axes: false, legend: false, curve: .Step, animate: false, disabled: true, from_zero: false
-        }) { _ => .Hover { grab: .None } }
-    }
     let font = ui.Font.aligned(10.0, 0, .Center)
     let info = if last.is_none() { "Example A" } else { m.pitch_text(n.pitch) }
     write(mut v, "0   ·   ${out.len()} notes   ·   ${short_number(note.length, 2)} beats", 0.0, h - 49.0, w, 15.0, DIM_TEXT, font)
     write(mut v, "$info   ${short_number(n.length, 2)} beats   ${(n.velocity * 100.0).to_u32()}%", 0.0, h - 33.0, w, 15.0, TEXT, font)
     write(mut v, "Long from ${short_number(x.params[5], 2)}", 0.0, h - 17.0, w / 2.0, 15.0, if x.params[4] == 1.0 { LINK } else { DIM_TEXT }, font)
     write(mut v, "Hard from ${(x.params[6] * 100.0).to_u32()}%", w / 2.0, h - 17.0, w / 2.0, 15.0, if x.params[4] == 2.0 { LINK } else { DIM_TEXT }, font)
+    ornament_choices(mut v, m, x, w)
+    placed(mut v, "played", 0.0, 41.0) { mut v =>
+        poraui.line_chart(mut v, "steps", "Ornaments over beats", data, poraui.ChartState.new(), pora_theme(m), poraui.Chart {
+            width: w.to_f32(), height: (h - 93.0).to_f32(), axes: false, legend: false, curve: .Step, animate: false, disabled: true, from_zero: false
+        }) { _ => .Hover { grab: .None } }
+    }
 }
