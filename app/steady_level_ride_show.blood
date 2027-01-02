@@ -1,0 +1,168 @@
+/// The last ten seconds of Steady level: how far the fader moved, the loudness before and after, and the goal as a line
+/// that can be dragged. Pauses are shaded. What it shows comes from the open effect's meters and from `heard`.
+namespace app;
+
+/// Reports kept for the picture. The host sends about 29 a second, so this is ten seconds.
+pub const RIDE_KEPT: u64 = 290
+/// Reports that make three seconds, for standing at a limit.
+priv const RIDE_LIMIT: u64 = 87
+/// How near a limit counts as standing on it, in dB.
+priv const RIDE_NEAR: f64 = 0.35
+/// The quietest and loudest the chart shows, in the same numbers as the fader and the loudness.
+priv const RIDE_LOW: f64 = -48.0
+priv const RIDE_HIGH: f64 = 12.0
+/// Goal of Steady level, in LUFS.
+priv const RIDE_GOAL_LOW: f64 = -36.0
+priv const RIDE_GOAL_HIGH: f64 = -10.0
+/// Room for the sentence under the chart.
+priv const RIDE_TEXT_H: f64 = 28.0
+
+/// One report of the ride.
+@derive(Copy)
+pub struct RideStep {
+    /// How far the fader stood from 0 dB, up positive.
+    pub fader: f64
+    pub before: f64
+    pub after: f64
+    /// True while the sound was below Pauses below, so the fader held still.
+    pub pause: bool
+}
+
+/// What was heard of the open Steady level.
+pub struct RideSeen {
+    pub steps: Vec<RideStep>
+    pub chart: poraui.ChartData
+    pub state: poraui.ChartState
+}
+
+/// Nothing was heard yet.
+pub fn RideSeen.new() -> RideSeen {
+    let chart = ride_chart([], -20.0)
+    RideSeen { steps: [], chart: move chart, state: poraui.ChartState.new() }
+}
+
+priv fn ride_chart(steps: [RideStep], goal: f64) -> poraui.ChartData {
+    let n = std.num.max(1, steps.len())
+    let labels = [if i + 1 == n { "now" } else { "" } for i in 0..n]
+    let fader: Vec<f64> = if steps.is_empty() { [0.0] } else { [s.fader for s in steps] }
+    let before: Vec<f64> = if steps.is_empty() { [std.f64.NAN] } else { [if s.before <= SILENT { std.f64.NAN } else { s.before } for s in steps] }
+    let after: Vec<f64> = if steps.is_empty() { [std.f64.NAN] } else { [if s.after <= SILENT { std.f64.NAN } else { s.after } for s in steps] }
+    poraui.ChartData.new(move labels, [
+        poraui.ChartSeries { label: "Fader", values: move fader, color: .Some(pora(LINK)) }
+        poraui.ChartSeries { label: "Before", values: move before, color: .Some(pora(DIM_TEXT)), dashed: true }
+        poraui.ChartSeries { label: "After", values: move after, color: .Some(pora(TEXT)) }
+    ], .Fixed { places: 1 }).with_unit("", " dB").with_range(.Some(RIDE_LOW), .Some(RIDE_HIGH))
+        .with_targets([poraui.ChartTarget { value: goal, label: "Goal", color: .Some(pora(SIGNAL)) }])
+}
+
+/// The newest fader of the picture, 0 when nothing was heard.
+pub fn RideSeen.fader_now(seen: RideSeen) -> f64 {
+    if seen.steps.is_empty() { 0.0 } else { seen.steps[seen.steps.len() - 1].fader }
+}
+
+/// Which limit it has stood on for three seconds, or an empty text.
+pub fn ride_limit_text(steps: [RideStep], raise: f64, lower: f64) -> str {
+    if steps.len() < RIDE_LIMIT { return "" }
+    let from = steps.len() - RIDE_LIMIT
+    let up = true
+    let down = true
+    for s in steps[from..] {
+        if s.fader < raise - RIDE_NEAR { up = false }
+        if s.fader > -lower + RIDE_NEAR { down = false }
+    }
+    if up && raise > 0.0 { return "It has stood at Raise at most for three seconds." }
+    if down && lower > 0.0 { return "It has stood at Lower at most for three seconds." }
+    ""
+}
+
+/// Takes what the engine measured of Steady level; see `Model.measured_effect`.
+fn Model.see_ride(mut m: Model, x: session.Device, values: [f32]) {
+    if x.kind != catalog.LEVELLER || values.len() < WATCHED { return }
+    let heard = m.heard(x)
+    let before = values[LEVEL_IN].to_f64()
+    let after = values[LEVEL_OUT].to_f64()
+    let loud_in = values[LOUD_IN].to_f64()
+    let loud_out = values[LOUD_OUT].to_f64()
+    let seen = m.ride_seen.take()
+    // Silence: the fader rests, and the picture does not grow.
+    if before <= SILENT {
+        m.ride_seen.set(move seen)
+        return
+    }
+    let quiet = if loud_in > SILENT { loud_in } else { before }
+    let pause = quiet < heard.params[catalog.LVL_PAUSE]
+    let held = seen.fader_now()
+    let fader = if pause && !seen.steps.is_empty() { held }
+        else if after > SILENT { std.f64.clamp(after - before, -heard.params[catalog.LVL_LOWER] - 1.0, heard.params[catalog.LVL_RAISE] + 1.0) }
+        else { held }
+    let step = RideStep {
+        fader
+        before: if loud_in > SILENT { loud_in } else { before }
+        after: if loud_out > SILENT { loud_out } else { after }
+        pause
+    }
+    seen.steps.push(step)
+    if seen.steps.len() > RIDE_KEPT { seen.steps = seen.steps[seen.steps.len() - RIDE_KEPT..].to_vec() }
+    let goal = heard.params[catalog.LVL_GOAL]
+    let next = ride_chart(seen.steps, goal)
+    seen.chart = move next
+    m.ride_seen.set(move seen)
+}
+
+/// Where a value of the chart's axis lies in the plot, from the top.
+pub fn ride_goal_y(c: Frame, goal: f64) -> f64 {
+    let part = (RIDE_HIGH - std.f64.clamp(goal, RIDE_LOW, RIDE_HIGH)) / (RIDE_HIGH - RIDE_LOW)
+    c.y + c.h * part
+}
+
+/// The goal that a height in the plot stands for, kept in the range of the setting.
+pub fn ride_goal_at(c: Frame, y: f64) -> f64 {
+    let part = std.f64.clamp((y - c.y) / std.f64.max(1.0, c.h), 0.0, 1.0)
+    std.f64.clamp(RIDE_HIGH - part * (RIDE_HIGH - RIDE_LOW), RIDE_GOAL_LOW, RIDE_GOAL_HIGH)
+}
+
+/// Draws the ride in a box of this size.
+pub fn draw_steady_level_ride_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let heard = m.heard(x)
+    let seen = m.ride_seen.view()
+    let goal = heard.params[catalog.LVL_GOAL]
+    let limit = if x.on { ride_limit_text(seen.steps, heard.params[catalog.LVL_RAISE], heard.params[catalog.LVL_LOWER]) } else { "" }
+    let chart_h = std.f64.max(40.0, h - RIDE_TEXT_H)
+    v.stack("steady ride", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        // Pauses, where it holds still, as bands behind the chart.
+        if !seen.steps.is_empty() {
+            let n = seen.steps.len().to_f64()
+            for i in 0..seen.steps.len() {
+                if !seen.steps[i].pause { continue }
+                let x0 = 8.0 + (w - 16.0) * i.to_f64() / n
+                let x1 = 8.0 + (w - 16.0) * (i + 1).to_f64() / n
+                block(mut v, x0, 4.0, std.f64.max(1.0, x1 - x0), chart_h - 8.0, rgb(TROUGH))
+            }
+        }
+        let spec = poraui.Chart {
+            width: w.to_f32(), height: chart_h.to_f32(), stretch: true, curve: .Linear, from_zero: false
+            legend: w >= 220.0, tooltip: true, axes: h >= 90.0, points: false, grid: true
+            animate: !m.prefs.calm && x.on && !seen.steps.is_empty()
+            ground: .Some(pora(FIELD)), disabled: !x.on
+        }
+        // The goal comes from the settings as they sound now, so a drag moves the line at once.
+        let data = ride_chart(seen.steps, goal)
+        poraui.line_chart(mut v, "ride", "Steady level, the last ten seconds", data, seen.state, pora_theme(m), spec, { event => Msg.RideChart { event } })
+        let said = if !limit.is_empty() { limit } else if seen.steps.is_empty() { "Play to see the fader." } else { "Drag the goal. Shaded: a pause." }
+        write(mut v, said, 8.0, h - 18.0, w - 16.0, 14.0, if limit.is_empty() { DIM_TEXT } else { RED }, ui.Font.sized(10.0, if limit.is_empty() { 0 } else { ui.FACE_SEMIBOLD }))
+        // On top of the chart: PoraUI's plot is a button, so a drag of the goal needs a hit target of its own.
+        v.stack("goal drag", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            let clear = invisible(mut v)
+            v.button_box("goal", "Goal", .Fill, .Fill, clear, Msg.RideChart { event: .Leave })
+            describe_slider(mut v, (goal - RIDE_GOAL_LOW) / (RIDE_GOAL_HIGH - RIDE_GOAL_LOW), "Goal ${std.text.fmt_f64_fixed(goal, 1)} LUFS")
+            let index = catalog.LVL_GOAL.to_u32()
+            for fine in [false, true] {
+                v.on_key(.Up, ui.Mods { shift: fine }, Msg.Device { msg: .Nudge { index, up: true, fine } })
+                v.on_key(.Down, ui.Mods { shift: fine }, Msg.Device { msg: .Nudge { index, up: false, fine } })
+            }
+            v.on_input(|move e| { pointer(m, e, .Curve) })
+            // The Goal slider beside the picture already has the name; this only takes the drag.
+            v.decorative()
+        }
+    }
+}

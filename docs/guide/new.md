@@ -11,6 +11,7 @@ takes the marks away.
 
 ## January 2027
 
+- **See the hand on the fader.** **Steady level** now draws the last ten seconds: how far it turned the sound up or down, the loudness before and after, and the goal as a line you can drag. Pauses are shaded, and a sentence says if it has stood at **Raise at most** or **Lower at most**. See [Each effect](each-effect.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

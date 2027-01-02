@@ -1,0 +1,57 @@
+/// The picture of Steady level's fader. The test plays the host's part.
+namespace app;
+
+priv fn ride_report(before: f64, after: f64) -> Vec<f32> {
+    report_of(std.f64.max(0.0, before - after), before, before, after)
+}
+
+priv fn ride_goal_spot(r: Rig, goal: f64) -> (f64, f64) {
+    let .Some(x) = r.m.song.device(edited(r)) else { return (0.0, 0.0) }
+    let .Some(c) = r.m.picture_plot(x.to_owned()) else { return (0.0, 0.0) }
+    (c.x + c.w / 2.0, ride_goal_y(c, goal))
+}
+
+test "a loud word pulls the line down" {
+    let (r, id) = metered("Steady level")
+    hear_reports(mut r, id, ride_report(-18.0, -18.0), 4)
+    assert std.f64.abs(r.m.ride_seen.view().fader_now()) < 0.05
+    hear_reports(mut r, id, ride_report(-12.0, -18.0), 3)
+    assert r.m.ride_seen.view().fader_now() < -5.0
+    assert r.m.ride_seen.view().chart.value(0, r.m.ride_seen.view().chart.len() - 1) < -5.0
+}
+
+test "in a pause the fader stays" {
+    let (r, id) = metered("Steady level")
+    hear_reports(mut r, id, ride_report(-12.0, -18.0), 4)
+    let held = r.m.ride_seen.view().fader_now()
+    assert held < -5.0
+    // Below Pauses below, which starts at -45 LUFS.
+    hear_reports(mut r, id, ride_report(-50.0, -56.0), 8)
+    assert std.f64.abs(r.m.ride_seen.view().fader_now() - held) < 0.05
+    assert r.m.ride_seen.view().steps[r.m.ride_seen.view().steps.len() - 1].pause
+}
+
+test "the goal is one undo step" {
+    let r = effects_rig()
+    add_named(mut r, "Steady level")
+    r.redraw()
+    let old = shown_value(r, catalog.LVL_GOAL)
+    let start = ride_goal_spot(r, old)
+    assert start.0 > 0.0
+    let dest = ride_goal_spot(r, -14.0)
+    r.press(0, start.0, start.1)
+    r.move_to(0, dest.0, dest.1)
+    r.lift(0, dest.0, dest.1)
+    let now = shown_value(r, catalog.LVL_GOAL)
+    assert now > old + 2.0
+    r.key(CTRL, 122.0)
+    assert shown_value(r, catalog.LVL_GOAL) == old
+}
+
+test "standing at a limit for three seconds is said in a sentence" {
+    let (r, id) = metered("Steady level")
+    hear_reports(mut r, id, ride_report(-8.0, -20.0), 90)
+    assert ride_limit_text(r.m.ride_seen.view().steps, 12.0, 12.0).contains("Lower at most")
+    r.redraw()
+    assert painted_text(r).contains("Lower at most")
+}
