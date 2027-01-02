@@ -3019,6 +3019,11 @@ play the plan of `app_blend_input(h, out: [f64])` with an engine of its own and 
 relative that is silent, not finite, shrill or too loud at its peak is dropped, and the others get the loudness of the first through
 their setting **Level**. `app_blend_done(h, problem: [u8])` ends it, with a text if it failed.
 
+`app/between_sounds_look.blood` has the field and the pins. When two sounds are chosen, the same search plays the left one, the middle
+and the right one, and then relatives of the middle. The brightest of these goes above and the darkest below; the edges stay the two sounds at
+any height. The field is the `color_area` of PoraUI, and the pitch around which a sound lies gives its hue. `Model.blend_frames` says where
+colours are shown as they are, whatever the theme; `Repaint.quads_but` and `strokes_but` leave them alone.
+
 ## Tuning drums
 
 "Tune to the song…" (`app/tune_drums.blood`) keeps `Session.source_of` the track and asks with effect `370` and 1; 0 stops.

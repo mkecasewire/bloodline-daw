@@ -164,6 +164,9 @@ takes the marks away.
   **Start** to let go. The ring counts down the remaining time. In **Catch up**, the number of seconds
   behind the song falls as the reel runs faster.
 
+- **Walk between two sounds.** **Between two sounds…** in the panel of an instrument now has a field: your two sounds are its left and right
+  edge, a brighter relative is above and a darker one below. Pin up to five places you like and compare them. See [Choose an
+  instrument](instruments.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

@@ -78,10 +78,13 @@ instrument to find it. You can also press **Ctrl+K** and type its name.
 1. Choose a sound on the left and one on the right. Your own sounds are in the list too, unless they have recordings.
    **As it was** is the sound you came with.
 2. Move the slider. [Frequencies](words.md#frequency) and times move in even musical steps, and choices such as a wave switch in the middle.
-   The sound plays when you let go. While the song plays, the track changes at once.
-3. **A little different** and **Very different** beside **Surprise me** make up to six relatives of the sound you hear. They are
+   Or walk in the field above it: its left and right edge are your two sounds. Bloodline listens to relatives of the middle first, which takes
+   a moment, and then puts the brightest one above and the darkest one below. Blue is soft and red is sharp. **Brighter** and **Darker** beside the
+   field mark a slider for the same. A short phrase goes on while you walk. While the song plays, the track changes at once.
+3. **Pin this sound** keeps what you hear at hand, up to five times. Click the pins to compare them. They go when you close the panel.
+4. **A little different** and **Very different** beside **Surprise me** make up to six relatives of the sound you hear. They are
    played out of your hearing first, so none of them is silent, much louder or shrill. Click one to hear it.
-4. **Save to My sounds** keeps what you hear in your list. **Apply** keeps it on the track, as one step for **Undo**.
+5. **Save to My sounds** keeps what you hear in your list. **Apply** keeps it on the track, as one step for **Undo**.
    **Cancel** or **Escape** brings back the sound from before.
 
 This works for instruments whose sounds are only settings: not for **Drum machine**, sampled instruments, **Bloodsynth**,

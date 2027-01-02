@@ -135,7 +135,7 @@ pub fn read_surface_quads(handle: u64, mut out: [ui.engine.QuadInst]) -> u32 {
     defer { std.hot.box_put<State>(handle, move s) }
     let len = out.len()
     let n = s.surface.copy_quads(mut out[0u64..len])
-    if s.repaint is .Some(p) && s.model.repaints() { p.quads_but(mut out[0u64..std.num.min(len, n.to_u64())], s.model.own_colour_frames()) }
+    if s.repaint is .Some(p) && s.model.repaints() { p.quads_but(mut out[0u64..std.num.min(len, n.to_u64())], s.model.own_colour_frames(), s.model.blend_frames(0.0)) }
     n
 }
 
@@ -181,7 +181,7 @@ pub fn read_surface_strokes(handle: u64, mut out: [ui.engine.StrokeInst]) -> u32
     defer { std.hot.box_put<State>(handle, move s) }
     let len = out.len()
     let n = s.surface.copy_strokes(mut out[0u64..len])
-    if s.repaint is .Some(p) && s.model.repaints() { p.strokes_but(mut out[0u64..std.num.min(len, n.to_u64())], s.model.own_colour_frames()) }
+    if s.repaint is .Some(p) && s.model.repaints() { p.strokes_but(mut out[0u64..std.num.min(len, n.to_u64())], s.model.own_colour_frames(), s.model.blend_frames(BLEND_MARK)) }
     n
 }
 
