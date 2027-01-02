@@ -210,6 +210,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Setting { id, index, strip } => .Setting { id, index, strip }
         .Curve => m.grab_band(t.x, t.y)
         .PhaseWave { id } => .PictureHandle { id, index: catalog.FIT_DELAY.to_u32() }
+        .History { id, index } => .HistoryLine { id, index }
         .Pattern { id, ways } => .Pattern { id, ways }
         .Taps { id, lane } => .Taps { id, lane }
         .Steps => .Steps
@@ -255,7 +256,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         }
         if grab is .Strip { id } { m.start_edit(.Track { id }); return }
         if grab is .Setting { id, index, strip: _ } && m.reset_point(id, index) { return }
-        if grab is .Setting { id, index, .. } | .PictureHandle { id, index } { m.start_edit(.Setting { id, index }); return }
+        if grab is .Setting { id, index, .. } | .PictureHandle { id, index } | .HistoryLine { id, index } { m.start_edit(.Setting { id, index }); return }
         if grab is .Pattern { id, ways } && m.step_under(id, ways, t.x, t) is .Some(index) { m.start_edit(.Setting { id, index }); return }
         if grab is .Taps { id, lane } { m.reset_echo(id, lane, t); return }
         if grab is .Band { id, band } {
@@ -309,7 +310,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .ChordPad { index } => m.press_chord_pad(index)
         .Head { id } | .Strip { id } => if !m.chosen_tracks().contains(id) { choose_track(mut m, id) }
         .Chord { beat } | .ChordEdge { beat, .. } => m.press_chord(beat, t.shift || t.cmd)
-        .Knob { .. } | .Fader { .. } | .Setting { .. } | .Handle { .. } | .PictureHandle { .. } | .Pattern { .. } | .Taps { .. } | .Columns { .. } | .Star { .. } | .PadBorder { .. } | .NotePattern | .Steps => drag_to(mut m, t)
+        .Knob { .. } | .Fader { .. } | .Setting { .. } | .Handle { .. } | .PictureHandle { .. } | .HistoryLine { .. } | .Pattern { .. } | .Taps { .. } | .Columns { .. } | .Star { .. } | .PadBorder { .. } | .NotePattern | .Steps => drag_to(mut m, t)
         .Band { id: _, band } => if m.dock is .Some(d) { m.dock = .Some(Dock { band, ..d }); m.open_eq_points() }
         _ => ()
     }
@@ -369,7 +370,7 @@ priv fn drag_to(mut m: Model, t: Touch) {
     if d.grab is .Key { m.drag = .Some(move d); return }
     d.entered = d.entered || m.on_lanes(t.x, t.y)
     let far = std.f64.abs(t.x - d.x) >= CLICK_PX || std.f64.abs(t.y - d.y) >= CLICK_PX
-    if !d.moved && !far && !(d.grab is .Knob { .. } | .Fader { .. } | .Setting { .. } | .Handle { .. } | .PictureHandle { .. } | .Pattern { .. } | .Taps { .. } | .Columns { .. } | .Star { .. } | .PadBorder { .. } | .NotePattern | .Steps) {
+    if !d.moved && !far && !(d.grab is .Knob { .. } | .Fader { .. } | .Setting { .. } | .Handle { .. } | .PictureHandle { .. } | .HistoryLine { .. } | .Pattern { .. } | .Taps { .. } | .Columns { .. } | .Star { .. } | .PadBorder { .. } | .NotePattern | .Steps) {
         m.drag = .Some(move d)
         return
     }
@@ -530,6 +531,7 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         .PadBorder { id, pad, layer } => m.move_border(id, pad, layer, std.f64.round((t.x - d.x) / std.f64.max(1.0, t.width) * 127.0).to_i32())
         .Band { id, band } => if m.song.device(id) is .Some(x) && x.kind == catalog.DYNAMIC_EQ { m.drag_dyneq_band(id, band, d, t) } else { m.drag_band(id, band, d, t) }
         .PictureHandle { id, index } => m.drag_picture(id, index, d, t)
+        .HistoryLine { id, index } => m.drag_history(id, index, d, t)
         .Device { .. } => if !m.drag_to_track(t) { m.drag_device(t.y) }
         .StripEffect { .. } => { let _ = m.drag_to_track(t) }
         .Pattern { id, ways } => m.draw_pattern(id, ways, d.steps)

@@ -195,8 +195,9 @@ Play the song and open an effect. The line above its controls shows what it does
 
 At the right of every effect a meter moves with the sound. **In** and **Out** are the sound before and after the effect; the white
 marks are the loudest of the last three seconds. Effects that turn the sound down also have **Cut**, which grows from the top. Where
-there is room you see the last three seconds as well: grey is before, the line is after, and blue is what was turned down. The red
-line is the **Ceiling** of a limiter or clipper, or the **Threshold** of a compressor or gate. In a narrow
+there is room you see the last four seconds as well: grey is before, the line is after, and blue is what was turned down. The red
+line is the **Ceiling** of a limiter or clipper, or the **Threshold** of a compressor or gate. In the **Compressor**, **Glue** and
+**Limiter** you can drag it up or down, with Shift for fine changes, and thin lines mark the beats while the song plays. In a narrow
 window only the bars are left, and an effect with many columns of settings leaves them out too.
 
 Behind the curve of the **Equaliser** you see the sound itself: areas for before, a line for after.

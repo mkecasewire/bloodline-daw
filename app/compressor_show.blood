@@ -1,0 +1,105 @@
+/// The last four seconds of a compressor, Glue or a limiter: the level going in as an area behind, the level coming out in
+/// front, and what was taken away hanging from the top. The threshold or ceiling is a line in it that can be dragged.
+namespace app;
+
+/// The reports of four seconds; the host sends about 29 a second.
+pub const KEPT_PASSED: u64 = 116
+// What the area chart of PoraUI leaves free around its plot without labels: above, below and at the right.
+priv const SHOW_ABOVE: f64 = 8.0
+priv const SHOW_ROOM: f64 = 6.0
+
+/// Whether an effect shows its last four seconds.
+pub fn shows_history(kind: u32) -> bool { kind == catalog.COMPRESSOR || kind == catalog.BUS_GLUE || kind == catalog.LIMITER }
+
+/// The setting of the line in the picture, if there is one.
+priv fn history_line(x: session.Device) -> Option<u32> {
+    if !shows_history(x.kind) || meter_line(x).is_none() { return .None }
+    .Some((if x.kind == catalog.LIMITER { catalog.LIMIT_CEILING } else if x.kind == catalog.BUS_GLUE { catalog.GLUE_THRESHOLD } else { catalog.COMP_THRESHOLD }).to_u32())
+}
+
+// The levels at the top and the bottom of the plot, in a picture of this height on the scale of the meter beside it.
+priv fn history_range(h: f64) -> (f64, f64) {
+    let each = (METER_TOP_DB - METER_LOW_DB) / h
+    (METER_TOP_DB - SHOW_ABOVE * each, METER_LOW_DB + SHOW_ROOM * each)
+}
+
+/// Where beats of the song began among these reports, counted in reports from the first.
+pub fn history_beats(passed: [Passed]) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for i in 1..passed.len() {
+        let (a, b) = (passed[i - 1].beat ?? -1.0, passed[i].beat ?? -1.0)
+        if a < 0.0 || b < 0.0 { continue }
+        let whole = std.f64.floor(b)
+        if b >= a && b - a < 1.0 {
+            if whole > std.f64.floor(a) { out.push(i.to_f64() - (b - whole) / (b - a)) }
+        } else if b - whole < 0.1 { out.push(i.to_f64()) }
+    }
+    out
+}
+
+// One area without labels of its own. Its values are dB from the line that it grows from. Stacked, though it is alone, because
+// only then is the whole area tinted alike.
+priv fn history_area(mut v: ui.View<Msg>, t: poraui.theme.Theme, name: str, move values: Vec<f64>, colour: u32, line: f32, low: f64, high: f64, w: f64, h: f64) {
+    let data = poraui.ChartData.new(Vec.filled(KEPT_PASSED, ""), [poraui.ChartSeries { label: name.clone(), values: move values, color: .Some(pora(colour)) }], .Fixed { places: 1 }).with_range(.Some(low), .Some(high))
+    let spec = poraui.Chart {
+        width: w.to_f32(), height: h.to_f32(), curve: .Linear, stack: .Sum, grid: false, axes: false, legend: false, tooltip: false, line_width: line, animate: false
+    }
+    poraui.area_chart(mut v, name, name, data, poraui.ChartState.new(), t, spec, |_e| Msg.Hover { grab: .None })
+}
+
+/// Draws the last four seconds of this effect, `w` wide and `h` high, with the levels from +6 to −60 dB over that height.
+pub fn draw_compressor_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let passed: Vec<Passed> = if m.effect_meters.device == x.id { m.effect_meters.passed.clone() } else { [] }
+    let (high, low) = history_range(h)
+    let wide = w - SHOW_ROOM
+    let tall = h - SHOW_ABOVE - SHOW_ROOM
+    let first = KEPT_PASSED - std.num.min(KEPT_PASSED, passed.len())
+    let each = wide / (KEPT_PASSED - 1).to_f64()
+    v.stack("history", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        v.decorative()
+        block(mut v, 0.0, SHOW_ABOVE - 1.0, wide + 1.0, tall + 2.0, rgb(RULE))
+        block(mut v, 1.0, SHOW_ABOVE, wide - 1.0, tall, rgb(FIELD))
+        for db in [0.0f64, -12.0, -24.0, -36.0, -48.0] { block(mut v, 1.0, meter_y(db, h), wide - 1.0, 1.0, rgb(MAP_VIEW)) }
+        for at in history_beats(passed) { block(mut v, std.f64.round((first.to_f64() + at) * each), SHOW_ABOVE, 1.0, tall, rgb(LINE_BEAT)) }
+        if passed.is_empty() {
+            write(mut v, if x.on { "Play to see it" } else { "Switched off" }, 6.0, h / 2.0 - 7.0, wide - 12.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Center))
+        } else {
+            // At rest before the first report.
+            let (before, after, cut) = (Vec.filled(first, 0.0f64), Vec.filled(first, 0.0f64), Vec.filled(first, 0.0f64))
+            for p in passed {
+                before.push(std.f64.clamp(p.before, low, high) - low)
+                after.push(std.f64.clamp(p.after, low, high) - low)
+                cut.push(-std.f64.clamp(p.cut, 0.0, high - low))
+            }
+            let t = pora_theme(m)
+            history_area(mut v, t, "In", move before, FILL, 1.0, 0.0, high - low, w, h)
+            history_area(mut v, t, "Out", move after, TEXT, 1.5, 0.0, high - low, w, h)
+            history_area(mut v, t, "Taken away", move cut, LINK, 1.5, low - high, 0.0, w, h)
+        }
+        let .Some(index) = history_line(x) else { return }
+        let .Some((name, db)) = meter_line(x) else { return }
+        let y = std.f64.clamp(meter_y(db, h), SHOW_ABOVE, h - SHOW_ROOM - 1.0)
+        // Under the line, or over it where there is no room, on a ground of its own to be read over the sound.
+        let top = if y + 24.0 < h - SHOW_ROOM { y + 5.0 } else { y - 19.0 }
+        v.stack("line", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            block(mut v, 1.0, y, wide - 1.0, 1.0, rgb(SIGNAL))
+            block(mut v, wide - 5.0, y - 4.0, 6.0, 9.0, rgb(SIGNAL))
+            block(mut v, 4.0, top - 1.0, if name == "Ceiling" { 48.0 } else { 64.0 }, 15.0, rgb(FIELD))
+            write(mut v, name, 8.0, top, 70.0, 13.0, TEXT, ui.Font.sized(10.0, ui.FACE_SEMIBOLD))
+        }
+        // Over the charts, which would take the pointer themselves.
+        v.rect("hold", ui.Box { w: .Fill, h: .Fill })
+        v.on_input(|move e| { pointer(m, e, .History { id: x.id, index }) })
+    }
+}
+
+/// Moves the line of the last four seconds. A press on it holds it, one beside it brings it there.
+pub fn Model.drag_history(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) {
+    let .Some((p, stored)) = m.setting(id, index) else { return }
+    let old = m.held_from(m.setting_control(id, index)) ?? stored
+    let each = (METER_TOP_DB - METER_LOW_DB) / std.f64.max(1.0, t.height)
+    let held = d.shift || std.f64.abs(d.y - t.top - (METER_TOP_DB - old) / each) <= HANDLE_NEAR
+    if held && t.y == d.y { return }
+    let want = if held { old - (t.y - d.y) * each * (if d.shift { 0.1 } else { 1.0 }) } else { METER_TOP_DB - (t.y - t.top) * each }
+    let _ = write_setting(mut m, id, index, std.f64.clamp(three_digits(want), p.min, p.max))
+}

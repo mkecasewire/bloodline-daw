@@ -134,6 +134,9 @@ takes the marks away.
   turns red if left and right work against each other, and a sentence says how much is lost in mono. See [Each effect](each-effect.md).
 - **See where the song gets loud.** The song map at the top shows the loudness of the whole song as a line behind the clips, and the
   [named parts](song-parts.md) above them in their colours. Drag the box to move the view, or one of its ends to zoom.
+- **See what a compressor did in the last four seconds.** Open a **Compressor**, **Glue** or **Limiter** while the song plays.
+  The picture shows the sound before and after, and what was turned down hangs from the top. Drag the red line to the height
+  where it should begin. See [Effects](effects.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

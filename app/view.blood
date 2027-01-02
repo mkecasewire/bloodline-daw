@@ -286,6 +286,7 @@ priv fn status_words(m: Model) -> str {
         .Setting { .. } => "Drag to change; hold Shift first for fine changes. Double-click a value to type it."
         .Band { .. } => "Drag sideways for the frequency, up or down for the gain. Hold Shift first for fine changes."
         .PictureHandle { index, .. } => m.picture_hint(index)
+        .HistoryLine { .. } => "Drag the line up or down. Hold Shift first for fine changes."
         .NotePattern => "Click a cell to put a note there or take it away, or drag across the steps. The rows below set how each step plays."
         .Star { .. } => "Drag a corner to change it, or drag inside to move the nearest two."
         .Columns { .. } => "Drag across the columns to draw them. Right-click one to automate it."
@@ -317,7 +318,7 @@ pub fn Model.cursor(m: Model) -> u32 {
         .HeadEdge { .. } | .NotesEdge | .InstrumentEdge => 4
         .Body { .. } | .Lane | .TakeLane { .. } | .Detail { .. } => 5
         .Ruler | .MapBox => 6
-        .Tempo | .Fader { .. } | .BendLevel { .. } | .Drawbar { .. } | .Handle { across: .None, .. } => 7
+        .Tempo | .Fader { .. } | .HistoryLine { .. } | .BendLevel { .. } | .Drawbar { .. } | .Handle { across: .None, .. } => 7
         .PadBorder { .. } => 2
         .Handle { .. } => 1
         _ => 0

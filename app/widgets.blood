@@ -417,6 +417,7 @@ pub fn pointer(m: Model, e: ui.InputEvent, area: Area) -> ui.Reply<Msg> {
                 .Setting { id, index, strip } => .Setting { id, index, strip }
                 .Curve => m.grab_band(t.x, t.y)
                 .PhaseWave { id } => .PictureHandle { id, index: catalog.FIT_DELAY.to_u32() }
+                .History { id, index } => .HistoryLine { id, index }
                 .Pattern { id, ways } => .Pattern { id, ways }
                 .Taps { id, lane } => .Taps { id, lane }
                 .Steps => .Steps
