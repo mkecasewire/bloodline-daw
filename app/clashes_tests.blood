@@ -91,6 +91,30 @@ test "picking a pair in the list shows that pair" {
     assert r.m.clashes.chosen == 1
 }
 
+test "overlapping places play the named pair and list changes stop the audition" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    let b = r.m.song.project().tracks[1].id
+    let .Some(c) = r.m.song.add_track("C") else { assert false; return }
+    let bpm = r.m.bpm().to_owned()
+    let json = "[{\"a\":$a,\"b\":$b,\"low\":50,\"high\":90,\"at\":0.0,\"len\":2.0,\"score\":12.0,\"pan\":0.1},{\"a\":$a,\"b\":$c,\"low\":200,\"high\":400,\"at\":1.0,\"len\":1.5,\"score\":9.0,\"pan\":0.2}]"
+    assert r.m.clashes.receive(r.m.song, bpm, std.bytes.of_str(json))
+    sync_clash_pairs(mut r.m)
+    assert r.m.clashes.items[1].spec_a.is_empty() && r.m.clashes.items[1].spec_b.is_empty()
+    let before = r.m.song.save()
+    r.m.menu = .Clashes
+    r.redraw()
+    r.press_button("Go to ${r.m.clashes.items[1].text}")
+    assert r.m.clashes.chosen == 1 && r.m.clashes.listening == .Some(1)
+    assert r.m.clock.playing && r.m.position() == 1.0
+    for t in r.m.song.project().tracks {
+        if t.kind == session.TRACK { assert t.solo == (t.id == a || t.id == c) }
+    }
+    let _ = on(mut r.m, .ClashList { event: .Pick { index: 0 } }, ui.Cmds.new())
+    assert r.m.clashes.chosen == 0 && r.m.clashes.listening.is_none()
+    assert !r.m.clock.playing && r.m.song.save() == before
+}
+
 test "the worst clash pair is first" {
     let r = Rig.new()
     let a = r.m.song.project().tracks[0].id

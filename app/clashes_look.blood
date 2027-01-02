@@ -22,8 +22,8 @@ pub fn clashes_look(mut v: ui.View<Msg>, m: Model) {
                 else { "Click Check again to listen for tracks competing in the same band." }
             whole_line(mut v, "status", msg, 11.0, 0, DIM_TEXT)
             if narrow {
-                clash_pair_list(mut v, m, w - 28.0, 240.0)
-                clash_spectra(mut v, m, w - 28.0, 180.0)
+                clash_pair_list(mut v, m, w - 28.0, std.f64.clamp(h - 484.0, 64.0, 144.0))
+                clash_spectra(mut v, m, w - 28.0, std.f64.clamp(h - 368.0, 100.0, 164.0))
             } else {
                 v.row("pair", ui.Box { h: px(CLASH_CHART_H), gap: 10.0 }) { mut v =>
                     clash_pair_list(mut v, m, CLASH_LIST_W, CLASH_CHART_H)
@@ -62,6 +62,10 @@ priv fn clash_spectra(mut v: ui.View<Msg>, m: Model, w: f64, h: f64) {
             return
         }
         let item = m.clashes.items[m.clashes.chosen]
+        if item.spec_a.is_empty() || item.spec_b.is_empty() {
+            whole_line(mut v, "no-spectrum", "No spectrum was reported.", 12.0, 0, DIM_TEXT)
+            return
+        }
         let data = clash_chart_data(m, item)
         let spec = poraui.Chart {
             width: w.to_f32(), height: (h - 8.0).to_f32(), stretch: true, legend: true, tooltip: true,
@@ -95,14 +99,7 @@ pub fn clash_chart_data(m: Model, item: ClashItem) -> poraui.ChartData {
         poraui.ChartSeries { label: nb, values: b, color: .Some(cb) }
         poraui.ChartSeries { label: "Where they meet", values: meet, color: .Some(pora(SIGNAL)) }
     ]
-    if m.clashes.preview == 1 {
-        series.push(poraui.ChartSeries { label: "EQ cut", values: clash_eq_preview(item), color: .Some(pora(LINK)), line: true, dashed: true })
-    } else if m.clashes.preview == 2 {
-        series.push(poraui.ChartSeries { label: clash_second_name(item), values: clash_dyn_preview(item), color: .Some(pora(LINK)), line: true, dashed: true })
-    } else if m.clashes.preview == 3 {
-        series.push(poraui.ChartSeries { label: clash_third_name(m.song, item), values: clash_sep_preview(item), color: .Some(pora(LINK)), line: true, dashed: true })
-    }
-    poraui.ChartData.new(move labels, move series, .Decimal).with_range(.Some(0.0), .Some(72.0)).with_titles("Level", "Hz")
+    poraui.ChartData.new(move labels, move series, .Decimal).with_range(.Some(0.0), .Some(72.0)).with_titles("dB above −72", "Hz")
 }
 
 priv fn clash_level(spec: [f64], i: u64) -> f64 {
@@ -113,34 +110,6 @@ priv fn clash_level(spec: [f64], i: u64) -> f64 {
 priv fn clash_track_pora(m: Model, id: u32) -> poraui.core.RgbaColor {
     let ix = if m.song.track(id) is .Some(t) { t.colour } else { 0 }
     pora(TRACK_COLOURS[(ix % 12).to_u64()])
-}
-
-priv fn clash_eq_preview(item: ClashItem) -> Vec<f64> {
-    let out: Vec<f64> = []
-    for i in 0..31u64 {
-        let hz = meter.spectrum_band_hz(i).to_f64()
-        let cut = if hz >= item.low_hz.to_f64() && hz <= item.high_hz.to_f64() { 3.5 } else { 0.0 }
-        out.push(std.f64.max(0.0, clash_level(item.spec_b, i) - cut))
-    }
-    out
-}
-
-priv fn clash_dyn_preview(item: ClashItem) -> Vec<f64> {
-    let cut: f64 = if item.low_hz < 150 { 4.0 } else { 6.0 }
-    let out: Vec<f64> = []
-    for i in 0..31u64 {
-        let hz = meter.spectrum_band_hz(i).to_f64()
-        let inn = item.low_hz >= 150 && hz >= item.low_hz.to_f64() && hz <= item.high_hz.to_f64()
-        out.push(std.f64.max(0.0, clash_level(item.spec_b, i) - if item.low_hz < 150 || inn { cut } else { 0.0 }))
-    }
-    out
-}
-
-priv fn clash_sep_preview(item: ClashItem) -> Vec<f64> {
-    // Pan or an octave leaves the shared band quieter on the second track.
-    let out: Vec<f64> = []
-    for i in 0..31u64 { out.push(clash_level(item.spec_b, i) * 0.85) }
-    out
 }
 
 priv fn clash_strip(mut v: ui.View<Msg>, m: Model, w: f64) {
@@ -172,8 +141,7 @@ priv fn clash_strip(mut v: ui.View<Msg>, m: Model, w: f64) {
                 let x = std.f64.clamp(it.at_s / song_s, 0.0, 1.0) * w
                 let start = std.f64.min(std.f64.max(cursor, x), std.f64.max(0.0, w - 24.0))
                 if start > cursor { v.spacer("gap$i", px(start - cursor), .Fill) }
-                let at = if song_s > 0.0 { it.at_s / song_s } else { 0.0 }
-                value_button(mut v, "place$i", "Go to ${it.text}", "", .Bare, 24.0, CLASH_STRIP_H, ui.Font.sized(0.0, 0), Msg.Clashes { action: .Strip { at } })
+                value_button(mut v, "place$i", "Go to ${it.text}", "", .Bare, 24.0, CLASH_STRIP_H, ui.Font.sized(0.0, 0), Msg.Clashes { action: .Strip { index: i } })
                 cursor = start + 24.0
             }
         }
@@ -195,7 +163,4 @@ priv fn clash_ways(mut v: ui.View<Msg>, m: Model) {
     whole_line(mut v, "way-eq", clash_preview_line(m, item, 1), 11.0, 0, DIM_TEXT)
     whole_line(mut v, "way-dyn", clash_preview_line(m, item, 2), 11.0, 0, DIM_TEXT)
     whole_line(mut v, "way-sep", clash_preview_line(m, item, 3), 11.0, 0, DIM_TEXT)
-    if m.clashes.preview > 0 {
-        whole_line(mut v, "way-now", clash_preview_line(m, item, m.clashes.preview), 11.0, ui.FACE_SEMIBOLD, TEXT)
-    }
 }
