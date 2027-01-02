@@ -661,6 +661,9 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Lock { msg: asked } => m.on_lock(asked)
         .ClipSound { msg: asked } => m.on_clip_sound(asked)
         .Kick { msg: asked } => m.on_kick(asked)
+        .DyneqChart { event } => { m.dyneq_chart.apply(event); m.stale = true }
+        .DyneqBand { band } => m.pick_dyneq_band(band)
+        .DyneqNudge { band, way } => m.nudge_dyneq_band(band, way)
         .FindLoop => m.find_loop()
         .Slices { msg: asked } => m.on_slices(asked)
         .CutPauses { msg: asked } => m.on_cut_pauses(asked)

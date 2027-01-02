@@ -297,6 +297,7 @@ pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) ->
     if m.wheel_notes(x, y, dx, dy, mods) { return true }
     if m.dock.is_some() && y >= m.h - m.status_h() - m.dock_h() && y < m.h - m.status_h() {
         if m.wheel_sample(x, y, dx, dy, mods) || m.wheel_drip(x, y, if dy == 0.0 { dx } else { dy }, mods) { m.stale = true; return true }
+        if m.wheel_dyneq(x, y, if dy == 0.0 { dx } else { dy }, mods & 2 != 0) { m.stale = true; return true }
         if x >= FILES_W && mods & 9 == 0 && (m.wheel_handle(if dy == 0.0 { dx } else { dy }, mods & 2 != 0) || m.wheel_drawbar(if dy == 0.0 { dx } else { dy }, mods & 2 != 0)) {
             m.stale = true
             return true

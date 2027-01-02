@@ -159,6 +159,14 @@ function triBox(floats, i) {
   return [left, top, Math.max(...xs) + 1 - left, Math.max(...ys) + 1 - top]
 }
 
+/** The box around a triangle, as `[x, y, w, h]`, with room for its smooth edge. */
+function triBox(floats, i) {
+  const at = i * TRI_WORDS
+  const xs = [floats[at], floats[at + 2], floats[at + 4]], ys = [floats[at + 1], floats[at + 3], floats[at + 5]]
+  const left = Math.min(...xs) - 1, top = Math.min(...ys) - 1
+  return [left, top, Math.max(...xs) + 1 - left, Math.max(...ys) + 1 - top]
+}
+
 const sameWords = (a, b, size) => (i, j) => {
   for (let k = 0, x = i * size, y = j * size; k < size; k++) if (a[x + k] !== b[y + k]) return false
   return true
@@ -213,6 +221,7 @@ function cells(frame, layer, columns, rows, scale) {
   const floats = new Float32Array(quads.buffer), lines = new Float32Array(strokes.buffer)
   const corners = frame.tris ? new Float32Array(frame.tris.buffer) : null
   const corners = tris ? new Float32Array(tris.buffer) : null
+  const faces = new Float32Array(tris.buffer)
   for (const i of frame.quadsOf[layer]) {
     const at = i * WORDS, r = at + QUAD.rect / 4
     // What reaches out of its box is painted with every part, so all of the page depends on it.
@@ -229,6 +238,7 @@ function cells(frame, layer, columns, rows, scale) {
   for (const i of frame.trisOf[layer]) if (!add(sumOf(tris, i * TRI_WORDS, TRI_WORDS), ...triangleBox(corners, i))) return null
   const corners = new Float32Array(tris.buffer)
   for (const i of frame.trisOf[layer]) if (!add(sumOf(tris, i * TRI_WORDS, TRI_WORDS), ...triangleBox(corners, i))) return null
+  for (const i of frame.trisOf[layer]) if (!add(sumOf(tris, i * TRI_WORDS, TRI_WORDS), ...triBox(faces, i))) return null
   const words = new Float32Array(17)
   for (const i of frame.runsOf[layer]) if (!add(runSum(runs[i], words), runs[i].x, runs[i].y, runs[i].w, runs[i].h)) return null
   return sums
@@ -309,6 +319,9 @@ export function createChanges(now = () => performance.now(), close = 0) {
       const { triCount = 0 } = frame
       const tris = new Uint32Array(triCount * TRI_WORDS)
       bytes(tris).set(bytes(frame.tris).subarray(0, 4 * tris.length))
+      const triCount = frame.triCount ?? 0
+      const tris = new Uint32Array(triCount * TRI_WORDS)
+      bytes(tris).set(bytes(frame.tris).subarray(0, 4 * tris.length))
       last = {
         keys, quads, clips, strokes, tris, runs, cells: [null, null], boxes: [null, null], lineBoxes: [null, null], triBoxes: [null, null],
         quadsOf: sorted(count, (i) => quads[i * WORDS + QUAD.flags / 4] & QUAD_OVERLAY),
@@ -316,6 +329,7 @@ export function createChanges(now = () => performance.now(), close = 0) {
         strokesOf: sorted(strokeCount, (i) => strokes[i * STROKE_WORDS + STROKE.meta / 4 + 2] & QUAD_OVERLAY),
         trisOf: sorted(triCount, (i) => tris[i * TRI_WORDS + TRI.meta / 4 + 1] & QUAD_OVERLAY),
         trisOf: sorted(triCount, (i) => tris[i * TRI_WORDS + TRI.flags / 4] & QUAD_OVERLAY),
+        trisOf: sorted(triCount, (i) => tris[i * TRI_WORDS + TRI.meta / 4 + 1] & QUAD_OVERLAY),
         trisOf: sorted(triCount, (i) => tris[i * TRI_WORDS + TRI.meta / 4 + 1] & QUAD_OVERLAY),
         trisOf: sorted(triCount, (i) => tris[i * TRI_WORDS + TRI.meta / 4 + 1] & QUAD_OVERLAY),
         runsOf: sorted(runs.length, (i) => runs[i].overlay),
@@ -354,6 +368,10 @@ export function createChanges(now = () => performance.now(), close = 0) {
           const floats = new Float32Array(words.buffer)
           return (at) => region.add(...triangleBox(floats, items[at]), scale)
         }
+        const face = (words, items) => {
+          const floats = new Float32Array(words.buffer)
+          return (at) => region.add(...triBox(floats, items[at]), scale)
+        }
         const run = (list, items) => (at) => {
           const { x, y, w, h } = list[items[at]]
           return region.add(x, y, w, h, scale)
@@ -386,6 +404,7 @@ export function createChanges(now = () => performance.now(), close = 0) {
           differ('tris', sameWords(before.tris, tris, TRI_WORDS), tri) &&
           differ('tris', sameWords(before.tris, tris, TRI_WORDS), triangle) &&
           differ('tris', sameWords(before.tris, tris, TRI_WORDS), triangle) &&
+          differ('tris', sameWords(before.tris, tris, TRI_WORDS), face) &&
           differ('runs', (i, j) => sameRun(before.runs[i], runs[j]), run) ? region.rects : squares()
       })
     },
@@ -393,7 +412,7 @@ export function createChanges(now = () => performance.now(), close = 0) {
     inside(frame, layer, rect, scale) {
       const [left, top, right, bottom] = rect.map((v) => v / scale)
       const touches = (x, y, w, h) => x < right && y < bottom && x + w > left && y + h > top
-      const { quads, strokes, tris, runs } = last
+      const { quads, strokes, tris, runs, tris } = last
       const items = last.quadsOf[layer], boxes = last.boxes[layer] ??= quadBoxes(quads, items), some = []
       for (let k = 0, at = 0; k < items.length; k++, at += 4) {
         if (boxes[at] < right && boxes[at + 1] < bottom && boxes[at + 2] > left && boxes[at + 3] > top) some.push(items[k])
@@ -411,11 +430,14 @@ export function createChanges(now = () => performance.now(), close = 0) {
       const filled = last.trisOf[layer].filter((i) => touches(...triBox(corners, i))))
       const corners = new Float32Array(tris.buffer)
       const filled = last.trisOf[layer].filter(hit(last.triBoxes[layer] ??= last.trisOf[layer].map((i) => triangleBox(corners, i))))
+      const faces = new Float32Array(tris.buffer)
+      const filled = last.trisOf[layer].filter((i) => touches(...triBox(faces, i)))
       return {
         ...frame, tris: pick(tris, filled, TRI_WORDS), triCount: filled.length, runs: last.runsOf[layer].map((i) => runs[i]).filter((r) => touches(r.x, r.y, r.w, r.h)),
         quads: pick(quads, some, WORDS), count: some.length, tris: pick(tris, filled, TRI_WORDS), triCount: filled.length,
         strokes: pick(strokes, drawn, STROKE_WORDS), strokeCount: drawn.length,
         tris: pick(tris, faces, TRI_WORDS), triCount: faces.length,
+        tris: pick(tris, filled, TRI_WORDS), triCount: filled.length,
         tris: pick(tris, filled, TRI_WORDS), triCount: filled.length,
       }
     },

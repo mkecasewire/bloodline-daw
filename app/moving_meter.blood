@@ -40,7 +40,7 @@ pub fn Model.moving_meter_w(m: Model) -> f64 {
     let wide = room - n * (CELL_W + CELL_GAP)
     let slim = meter_bars(kind) * METER_SLIM_BAR + 20.0
     // A picture comes first: the meter gets what is left beside it.
-    let beside = room - n * (PICTURE_CELL + CELL_GAP) - PICTURE_LEAST
+    let beside = room - n * (picture_cell(kind) + CELL_GAP) - PICTURE_LEAST
     if has_drawing(kind) && beside >= 0.0 {
         let free = wide - picture_most(kind) - 12.0
         if free >= METER_WIDE_LEAST { return std.f64.min(METER_WIDE_MOST, free) }

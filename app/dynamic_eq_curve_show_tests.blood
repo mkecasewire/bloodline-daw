@@ -1,0 +1,51 @@
+/// The Dynamic EQ curve at rest and at its limit.
+namespace app;
+
+priv fn dyneq_on() -> Vec<f64> {
+    let v = [p.default for p in catalog.params(catalog.DYNAMIC_EQ)]
+    for b in 0..catalog.DYNEQ_BANDS { v[b * catalog.DYNEQ_BAND_PARAMS + catalog.BAND_ON] = 1.0 }
+    v
+}
+
+test "a quiet sound has a flat strong line" {
+    let (r, id) = metered("Dynamic EQ")
+    let values: Vec<f32> = []
+    for i in 0..70u64 { values.push(if i == 2 { -120.0 } else { -60.0 }) }
+    for i in 0..12u64 { values.push(if i % 2 == 1 { -6.0 } else { -40.0 }) }
+    assert r.m.measured_effect(id, values)
+    let now = r.m.dyneq_now_gains(id)
+    for g in now { assert g.abs() < 0.05 }
+    let v = dyneq_on()
+    for i in 0..17u64 {
+        let hz = 20.0 * std.f64.pow(1000.0, i.to_f64() / 16.0)
+        assert dynamic_eq_now_db(v, now, hz, 48000.0).abs() < 0.05
+    }
+}
+
+test "a threshold and a quieter level of a band lie apart" {
+    let c = dyneq_plot(400.0, 250.0)
+    assert dyneq_level_y(c, -30.0) != dyneq_level_y(c, -60.0)
+    assert dyneq_level_y(c, -30.0) != dyneq_y(c, -30.0)
+}
+
+test "the keys move a Dynamic EQ band" {
+    let (r, id) = metered("Dynamic EQ")
+    let .Some(before) = r.m.song.device(id) else { assert false; return }
+    let hz = before.params[catalog.BAND_FREQ]
+    r.m.nudge_dyneq_band(0, 1)
+    let .Some(after) = r.m.song.device(id) else { assert false; return }
+    assert after.params[catalog.BAND_FREQ] > hz
+}
+
+test "at full effect both lines are the same" {
+    let v = dyneq_on()
+    let now = [v[b * catalog.DYNEQ_BAND_PARAMS + catalog.BAND_GAIN] for b in 0..catalog.DYNEQ_BANDS]
+    for i in 0..17u64 {
+        let hz = 20.0 * std.f64.pow(1000.0, i.to_f64() / 16.0)
+        let a = dynamic_eq_now_db(v, now, hz, 48000.0)
+        let b = dynamic_eq_limit_db(v, hz, 48000.0)
+        assert (a - b).abs() < 1.0e-9
+        // The defaults cut, so the limit is not a flat line.
+        if i == 8 { assert b < -1.0 }
+    }
+}
