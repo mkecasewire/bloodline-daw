@@ -1,0 +1,40 @@
+/// Finding a plugin among hundreds, and keeping a hidden one out of the usual list.
+namespace app;
+
+test "400 plugins answer to a letter in under 8 ms" {
+    let r = effects_rig()
+    let json = "["
+    for i in 0..400 {
+        if i > 0 { json = "$json," }
+        json = "$json{\"id\":\"p$i\",\"name\":\"Plugin $i\",\"vendor\":\"Maker ${i % 20}\",\"instrument\":false,\"kind\":\"Fx\"}"
+    }
+    json = "$json]"
+    assert r.m.set_plugins(std.bytes.of_str(json))
+    r.click_on(0, "+ Add")
+    r.click_on(0, "Plugin…")
+    let start = std.perf.now_ns()
+    r.m.vst.filter.set("a")
+    let found = r.m.matching()
+    r.m.sync_plugin_look()
+    let ms = (std.perf.now_ns() - start) / 1000000
+    assert found.len() > 0 && ms < 8
+}
+
+test "a hidden plugin is found only under Hidden" {
+    let r = effects_rig()
+    let list = "[{\"id\":\"H1\",\"name\":\"Secretverb\",\"vendor\":\"Quiet\",\"instrument\":false},{\"id\":\"H2\",\"name\":\"Openverb\",\"vendor\":\"Quiet\",\"instrument\":false}]"
+    assert r.m.set_plugins(std.bytes.of_str(list))
+    r.click_on(0, "+ Add")
+    r.click_on(0, "Plugin…")
+    r.m.vst.filter.set("Secretverb")
+    r.m.sync_plugin_look()
+    r.redraw()
+    r.click_on(0, "Hide")
+    r.m.vst.filter.set("Secretverb")
+    r.m.sync_plugin_look()
+    r.redraw()
+    assert r.m.matching().is_empty() && r.controls("Secretverb, Quiet").is_empty()
+    r.click_on(0, "Hidden")
+    r.redraw()
+    assert r.controls("Secretverb, Quiet").len() == 1
+}

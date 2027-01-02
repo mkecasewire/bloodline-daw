@@ -38,6 +38,10 @@ pub struct Vst {
     pub search_device: u32 = 0
     pub lanes: PluginLanes = PluginLanes {}
     pub stands: Stands = Stands {}
+    /// Folded maker groups in the plugin list, by maker name.
+    pub folded: Map<str, bool> = Map.new()
+    /// How far the plugin list is scrolled, in points.
+    pub look_scroll: f32 = 0.0
 }
 
 /// What the plugin list asks for.
@@ -46,6 +50,12 @@ pub enum PluginMsg {
     Replace { device: u32 }
     Browse { action: PluginAction }
     Filter { change: ui.FieldChange }
+    /// The search field of the plugin list, as the whole text.
+    Find { text: str }
+    /// A pointer, wheel or key in the plugin list.
+    Look { event: poraui.ListEvent }
+    /// Fold or unfold one maker.
+    Fold { maker: str }
     FindSound { device: u32, change: ui.FieldChange }
     Turn { forward: bool }
     Add { id: str }
@@ -114,8 +124,10 @@ priv fn Model.open_plugins(mut m: Model, device: u32, mut cmds: ui.Cmds<Msg>) {
     m.vst.browser.show = .All
     m.vst.browser.editing = ""
     m.vst.browser.replacing = device
+    m.vst.look_scroll = 0.0
     m.ask(FIND_COMPANION, 0.0)
-    cmds.focus(filter_id())
+    m.sync_plugin_look()
+    cmds.focus(plugins_filter_id())
 }
 
 /// The field above a list in the middle of the window.
@@ -135,7 +147,21 @@ pub fn Model.on_plugin(mut m: Model, move msg: PluginMsg, mut cmds: ui.Cmds<Msg>
             let _ = m.vst.filter.apply_change(change)
             m.vst.page = 0
             m.vst.browser.at = 0
+            m.vst.look_scroll = 0.0
+            if m.menu is .Plugins { m.sync_plugin_look(); m.say("${m.matching().len()} plugins") }
+        }
+        .Find { text } => {
+            m.vst.filter.set(text)
+            m.vst.page = 0
+            m.vst.browser.at = 0
+            m.vst.look_scroll = 0.0
+            m.sync_plugin_look()
             if m.menu is .Plugins { m.say("${m.matching().len()} plugins") }
+        }
+        .Look { event } => m.look_plugins(event, mut cmds)
+        .Fold { maker } => {
+            if m.vst.folded.lookup_str(maker) is .Some(_) { m.vst.folded.remove(maker) } else { m.vst.folded.put(maker.clone(), true) }
+            m.sync_plugin_look()
         }
         .Turn { forward } => {
             m.vst.page = if forward { m.vst.page + 1 } else { std.u64.saturating_sub(m.vst.page, 1) }
@@ -211,48 +237,14 @@ pub fn Model.set_plugins(mut m: Model, json: [u8]) -> bool {
     if m.menu is .Plugins {
         m.vst.page = 0
         m.vst.browser.at = 0
+        m.sync_plugin_look()
     }
     m.stale = true
     true
 }
 
 /// Draws the list to choose a plugin from.
-pub fn draw_plugins(mut v: ui.View<Msg>, m: Model) {
-    let height = if m.vst.browser.editing.is_empty() { PICK_H } else { PICK_H + 32.0 }
-    panel(mut v, m, (m.w - PICK_W) / 2.0, std.f64.max(40.0, (m.h - height) / 2.0), PICK_W, height) { mut v =>
-        let name = if m.dock is .Some(d) { dock_name(m, d) } else { "" }
-        let found = m.matching()
-        let pages = std.num.max(1, (found.len() + PICK_ROWS - 1) / PICK_ROWS)
-        let page = std.num.min(m.vst.page, pages - 1)
-        v.col("list", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
-            v.stack("title", ui.Box { h: px(16.0) }) { mut v =>
-                write(mut v, if m.vst.browser.replacing != 0 { "Choose a plugin as stand-in" } else if m.wants_instrument() { "Choose an instrument plugin for $name" } else { "Add a plugin to $name" }, 0.0, 0.0, PICK_W - 24.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-            }
-            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
-            let spec = ui.FieldSpec { h: px(24.0), style, font: .Some(ui.Font.sized(11.0, 0)) }
-            v.text_field("filter", "Find by name, maker, kind or tag", m.vst.filter, spec, |move change| Msg.Plugin { msg: .Filter { change } })
-            v.on_key(.Escape, ui.Mods {}, Msg.Escape)
-            v.on_key(.Down, ui.Mods {}, browse_action(.Step { down: true }))
-            v.on_key(.Up, ui.Mods {}, browse_action(.Step { down: false }))
-            v.on_key(.Enter, ui.Mods {}, browse_action(.Enter))
-            plugin_filters(mut v, m.vst.browser)
-            v.col("rows", ui.Box { h: px(ITEM_H * PICK_ROWS.to_f64()) }) { mut v =>
-                if found.is_empty() { write(mut v, picker_note(m), 2.0, 5.0, PICK_W - 28.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
-                for i in page * PICK_ROWS..std.num.min(found.len(), (page + 1) * PICK_ROWS) { v.row_ix(found[i], ui.Box { h: px(ITEM_H), gap: 4.0 }) { mut v =>
-                    plugin_row(mut v, m.vst.browser, m.vst.known[found[i]], i % PICK_ROWS == m.vst.browser.at)
-                } }
-            }
-            if !m.vst.browser.editing.is_empty() { plugin_tag_field(mut v, m, spec) }
-            v.row("foot", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
-                button(mut v, "back", "Back", if page > 0 { .Plain } else { .Off }, 54.0, 24.0, false, Msg.Plugin { msg: .Turn { forward: false } })
-                button(mut v, "more", "More", if page + 1 < pages { .Plain } else { .Off }, 54.0, 24.0, false, Msg.Plugin { msg: .Turn { forward: true } })
-                v.space()
-                if !m.prefs.installed_plugins && !(m.prefs.companion is .Ready | .Scanning) { button(mut v, "connect", "Connect", .On, 74.0, 24.0, false, Msg.Preferences { page: .Plugins }) }
-                button(mut v, "close", "Cancel", .Plain, 64.0, 24.0, false, Msg.Escape)
-            }
-        }
-    }
-}
+pub fn draw_plugins(mut v: ui.View<Msg>, m: Model) { draw_plugins_look(mut v, m) }
 
 priv fn picker_note(m: Model) -> str {
     if !m.vst.known.is_empty() { return "No matching plugins. Try All, or check Hidden." }

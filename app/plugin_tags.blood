@@ -157,23 +157,23 @@ pub fn Model.browse_plugins(mut m: Model, move action: PluginAction, mut cmds: u
             if m.vst.browser.field.value.len() > 128 { m.say("Use shorter tags."); return }
             let id = m.vst.browser.editing.clone()
             m.change_mark(id, false, false)
-            cmds.focus(filter_id())
+            cmds.focus(if m.menu is .Plugins { plugins_filter_id() } else { filter_id() })
         }
         .Step { down } => {
             let found = m.matching()
             if found.is_empty() { return }
-            let at = m.vst.page * PICK_ROWS + m.vst.browser.at
+            let at = m.vst.browser.at
             let next = std.num.min(if down { at + 1 } else { std.u64.saturating_sub(at, 1) }, found.len() - 1)
-            m.vst.page = next / PICK_ROWS
-            m.vst.browser.at = next % PICK_ROWS
+            m.vst.browser.at = next
             let x: view Known = m.vst.known[found[next]]
             let label = x.plugin_label(m.vst.browser.order)
             m.say(if m.vst.is_twice(x.id) { "$label, ${plugin_format(x.id)}" } else { label })
+            m.sync_plugin_look()
             return
         }
         .Enter => {
             let found = m.matching()
-            let at = m.vst.page * PICK_ROWS + m.vst.browser.at
+            let at = m.vst.browser.at
             if at < found.len() { m.on_plugin(.Add { id: m.vst.known[found[at]].id.clone() }, mut cmds) }
             return
         }
@@ -182,6 +182,7 @@ pub fn Model.browse_plugins(mut m: Model, move action: PluginAction, mut cmds: u
     m.vst.browser.at = 0
     let n = m.matching().len()
     m.vst.page = std.num.min(m.vst.page, std.u64.saturating_sub(n, 1) / PICK_ROWS)
+    m.sync_plugin_look()
     m.say("$n plugins")
 }
 
