@@ -109,7 +109,7 @@ pub struct Ideas {
     pub last: u32 = 0
     pub stage: IdeaStage = .Idle
     pub progress: f64 = 0.0
-    /// The request the host is working on or playing.
+    /// The settings the host is working on or playing: its request without `atBar`.
     pub asked: str = ""
     /// Four suggestions side by side. `seed` and `seeds` are those of the chosen one.
     pub cards: Vec<IdeaCard> = []
@@ -159,7 +159,12 @@ priv fn idea_card_at(x: Ideas, i: u64) -> IdeaCard {
 }
 
 /// The settings and the song's tempo as JSON, empty while the panel is closed.
-pub fn Model.idea_request(m: Model) -> str {
+pub fn Model.idea_request(m: Model) -> str { m.idea_request_at(m.ideas.pending is .Some(_)) }
+
+// Waiting for the bar is no setting of the idea: a card that has just begun must not count as changed.
+priv fn Model.idea_settings(m: Model) -> str { m.idea_request_at(false) }
+
+priv fn Model.idea_request_at(m: Model, at_bar: bool) -> str {
     let x = m.ideas
     if !x.open { return "" }
     let i = idea_ask_card(x)
@@ -173,7 +178,7 @@ pub fn Model.idea_request(m: Model) -> str {
     std.json.encode(IdeaRequest {
         style, mode: std.text.lower(MODES[mode.to_u64()]), tonic, bars, density, complexity
         seed: c.seed, bpm: m.tempo_here().bpm, gain: idea_gain(x), beats: m.idea_beats_of(i), parts
-        atBar: x.pending is .Some(_)
+        atBar: at_bar
     })
 }
 
@@ -253,7 +258,7 @@ priv fn stamp_idea_cards(mut m: Model) {
 
 priv fn hear_idea(mut m: Model) {
     store_idea_card(mut m)
-    m.ideas.asked = m.idea_request()
+    m.ideas.asked = m.idea_settings()
     m.ideas.progress = 0.0
     // A card waiting for the bar is made while the one heard keeps playing.
     if m.ideas.pending is .None {
@@ -304,7 +309,7 @@ pub fn close_ideas(mut m: Model) {
 /// Has the host make a playing idea again once the settings or the tempo have changed.
 pub fn check_idea(mut m: Model) {
     stamp_idea_cards(mut m)
-    if m.ideas.stage is .Making | .Playing && !m.ideas.sliding && m.drag.is_none() && m.idea_request() != m.ideas.asked { hear_idea(mut m) }
+    if m.ideas.stage is .Making | .Playing && !m.ideas.sliding && m.drag.is_none() && m.idea_settings() != m.ideas.asked { hear_idea(mut m) }
 }
 
 /// Handles one command.
@@ -389,6 +394,8 @@ pub fn on_idea(mut m: Model, action: IdeaAction) {
                 return
             }
             if action is .Add {
+                // The card that is heard is added, not one that waits for the bar.
+                m.ideas.pending = .None
                 m.ideas.stage = .Adding
                 m.ideas.progress = 0.0
                 m.ask(ADD_IDEA, 0.0)

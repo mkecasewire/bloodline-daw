@@ -164,6 +164,12 @@ test('another idea starts at the next bar of the loop that plays', async () => {
   await new Promise((resolve) => setTimeout(resolve, 850))
   assert.notEqual(ideas.playing(), first)
   assert.equal(log.progress.at(-1), 1)
+  // Waiting for the bar is no setting: the same idea without it uses the parts that are made already.
+  app.request = { ...app.request, atBar: false }
+  ideas.hear()
+  await wait()
+  assert.equal(log.jobs.length, 2)
+  ideas.stop()
 })
 
 test('mixing leaves the parts as they are', () => {

@@ -53,11 +53,11 @@ priv fn draw_idea_card(mut v: ui.View<Msg>, m: Model, i: u64, card_w: f64, card_
                 draw_idea_notes_picture(mut v, m, i, pic_w, pic_h)
             }
             v.row("chips", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
-                poraui.chip(mut v, "key", "${m.tone(c.tonic.to_i32())} ${MODES[c.mode.to_u64()]}", t, poraui.Chip { size: .Sm })
-                // The small chip is a few pixels narrower than this text, so the last letter would be cut off.
+                // A chip is a few pixels narrower than its text, so without the space the last letter would be cut off.
+                poraui.chip(mut v, "key", "${m.tone(c.tonic.to_i32())} ${MODES[c.mode.to_u64()]} ", t, poraui.Chip { size: .Sm })
                 poraui.chip(mut v, "tempo", "${tempo_text(m.tempo_here().bpm)} ", t, poraui.Chip { size: .Md })
             }
-            poraui.chip(mut v, "kind", style_text(c.style), t, poraui.Chip { size: .Sm })
+            poraui.chip(mut v, "kind", "${style_text(c.style)} ", t, poraui.Chip { size: .Sm })
         }
         poraui.card_footer(mut v) { mut v =>
             button(mut v, "pick", "Idea $n", if chosen { .On } else { .Plain }, 48.0, 22.0, false, Msg.Idea { action: .Pick { index: i.to_u32() } })

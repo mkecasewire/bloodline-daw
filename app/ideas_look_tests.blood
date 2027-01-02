@@ -54,6 +54,24 @@ test "playing one idea makes the other at once and keeps the first until the hos
     assert r.m.idea_request().contains("\"atBar\":true")
     r.m.idea_progress(1.0)
     assert r.m.ideas.pending is .None && r.m.ideas.chosen == 1 && r.m.ideas.heard is .Some(1)
+    // The card that has just begun plays on: it is not asked for a second time.
+    r.m.effects.clear()
+    r.redraw()
+    assert r.m.ideas.stage is .Playing
+    assert !r.m.effects.view_of().any({ e => e.0 == HEAR_IDEA })
+}
+
+test "adding as audio while a card waits for the bar adds the one that is heard" {
+    let r = idea_rig()
+    r.press_button("Add as audio")
+    r.press_button("Listen to idea 1")
+    r.m.idea_progress(1.0)
+    r.redraw()
+    let heard = r.m.idea_request()
+    r.press_button("Listen to idea 2")
+    assert r.m.idea_request() != heard
+    r.press_button("Add to song")
+    assert r.m.ideas.stage is .Adding && r.m.idea_request() == heard
 }
 
 test "choosing a card while another plays waits for the bar" {

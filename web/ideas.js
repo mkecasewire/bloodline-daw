@@ -49,7 +49,7 @@ export function createIdeas({ ui, rate, preview, select, importSample, cancel, k
 
   /** Makes the parts of a request at the same time. */
   async function render(request, signal, most) {
-    const { parts, gain: _, ...shared } = JSON.parse(request)
+    const { parts, gain: _, atBar: __, ...shared } = JSON.parse(request)
     const fresh = new Map()
     const done = parts.map(() => 0)
     const result = await Promise.all(parts.map(async (part, i) => {
