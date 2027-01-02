@@ -71,10 +71,12 @@ pub struct Grooving {
     /// from before, so that it takes the place of the last one instead of adding to it.
     kept_lists: Vec<(u32, Vec<notes.Note>, Vec<Grain>)> = []
     kept_pieces: Vec<(Piece, Piece)> = []
+    /// The first small picture of the other feels that is in view.
+    feels_top: u64 = 0
 }
 
 priv const GROOVE_SLIDERS: [(str, f64); 3] = [("Timing", 100.0), ("Strength", 50.0), ("Chance", 0.0)]
-priv const GROOVE_W: f64 = 348.0
+priv const GROOVE_W: f64 = 420.0
 priv const GROOVE_H: f64 = 574.0
 /// The row of the pads, with the gap above it.
 priv const PADS_H: f64 = 29.0
@@ -168,7 +170,7 @@ pub fn Model.on_groove(mut m: Model, msg: GrooveMsg) {
     match msg {
         .Open | .OpenCell | .Ignore => return
         .Pad { pitch } => m.groove.pad = pitch
-        .Page { index } => { m.groove.page = index % 4; return }
+        .Page { index } => { m.groove.page = index % 4; m.groove.feels_top = 0; return }
         .Listen => { m.ask(GROOVE_HOST, 1.0); return }
         .Library => { m.ask(GROOVE_HOST, 2.0); return }
         .Ready { index } => {
@@ -226,6 +228,7 @@ priv fn Model.open_groove(mut m: Model, ids: Vec<u32>) {
     m.groove.pads = m.groove_pads()
     m.groove.problem = ""
     m.groove.waiting = 0
+    m.groove.feels_top = 0
     m.groove.open = true
     m.menu = .Groove
     m.song.begin_trial()

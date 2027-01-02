@@ -262,6 +262,7 @@ pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) ->
     if m.menu is .PaintOut { return m.wheel_paint(x, y, dx, dy, mods) }
     if m.menu is .Pencil { return m.wheel_pencil(x, dx, dy, mods) }
     if m.menu is .Cover { return m.wheel_cover(dx, dy, mods) }
+    if m.menu is .Groove { return m.wheel_groove(x, y, dy, mods) }
     if m.menu is .Tracks { return m.wheel_tracks(dy) }
     if m.menu is .Find { return m.wheel_find(dy) }
     if m.menu is .SoundBrowser { return m.wheel_sounds(dy) }

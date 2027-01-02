@@ -43,3 +43,29 @@ test "the notes of the clip lie before and after the groove" {
     assert std.f64.abs(before[1] - 0.0625) < 0.000001
     assert after[1] > before[1]
 }
+
+test "each step shows how strong it is" {
+    let r = Rig.new()
+    let id = put_notes(mut r, 8.0, 4.0, [0.0, 0.25, 0.5, 0.75])
+    r.m.groove.ready = 1
+    r.m.groove.steps = 4
+    r.m.groove.amounts = [60.0, 50.0, 0.0]
+    open_on(mut r, [id])
+    r.redraw()
+    let tall = groove_strengths(groove_steps(r.m.groove, 4.0))
+    assert tall.len() == 16
+    assert tall.any({ x => x > 0.0 })
+    assert r.controls("How strong each step is").len() == 1
+}
+
+test "the wheel over Groove moves the other feels, and the tracks stay" {
+    let r = Rig.new()
+    let id = put_notes(mut r, 8.0, 4.0, [0.0, 0.25, 0.5, 0.75])
+    open_on(mut r, [id])
+    let (left, top, w, h) = r.m.groove_box()
+    let tracks = r.m.top
+    assert r.m.wheel(left + w / 2.0, top + h / 2.0, 0.0, 80.0, 0)
+    assert r.m.groove.feels_top == 4 && r.m.top == tracks
+    r.redraw()
+    assert r.controls("Straight").len() == 1
+}
