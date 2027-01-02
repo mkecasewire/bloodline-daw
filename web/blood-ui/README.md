@@ -25,6 +25,7 @@ Every change is marked with a `Bloodline:` comment. To update, copy the new file
 | `host.js` | a value that starts with U+0001 makes a control a slider with its value, or a clip (`controlRole`) | Blood 0.0.28 has no such roles for the browser |
 | `host.js` | `start` also returns `announce`, which speaks a text in the live region | a screen reader hears what changed |
 | `host.js` | a control without a name that is not a text field has no element (`forKeys`) | Blood lists every area that takes the pointer, and Tab stopped at each |
+| `host.js` | a control that can be selected and has only a value is named after it (`forKeys`) | PoraUI 0.4.0 names its tabs and the choices of a list this way |
 | `host.js` | after a press on a place without a control, Tab goes on from the closest one (`tabFromHere`, `from-here.js`) | the surface had the focus, and Tab began at the first button of the page |
 | `host.js` | what lies over the page is a group named after the panel's title (`panelTitle`), which is announced when it opens | nothing told a screen reader that a panel had opened |
 | `host.js` | a pointer move waits for the next animation frame and takes the place of its step | a step draws the whole page; stock, every move draws once more |

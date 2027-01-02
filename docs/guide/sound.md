@@ -84,14 +84,16 @@ names the loudest track, or Main if only the sum is too loud. Turn that track do
 
 The song keeps running meanwhile, so the meters still move. Recordings and exports are never faded out this way.
 The same guards what you hear before you choose it, from the lists of sounds, files and templates. There the next one you play is heard again.
-To let everything through, open **Preferences**, choose **Audio** and click **Loud noise fades out**.
+To let everything through, open **Preferences**, choose **Audio** and turn off **Loud noise fades out**.
 
 ## Choose where sound goes
 
 ![The gear to the right of the question mark opens Preferences.](sound.png)
 
 Click the gear at the top right, or choose **Preferences** in the project menu.
-Under **Audio**, choose a device or **The computer's default output**.
+The pages are at the left. To get to a setting faster, type a word of it in the search above them, such as `speakers`. A setting that
+you changed has a button to take it back.
+Under **Audio**, open the list beside **Output** and choose a device or **The computer's default output**.
 
 If you see **Show my devices**, click it and allow the browser to use the microphone
 to list devices. Bloodline releases that microphone access straight away. If the
@@ -103,7 +105,7 @@ chosen in your computer's sound settings.
 ## Play through an ASIO driver on Windows
 
 If you have an audio interface, its ASIO driver can shorten the time between a key and the sound. Bloodline reaches it through the
-[companion](plugins.md), so connect that first. Then open [Preferences: Audio](app) and click the name of the driver.
+[companion](plugins.md), so connect that first. Then open [Preferences: Audio](app) and choose the driver in the list beside **Play sound through**.
 
 - **Rate** and **Buffer** belong to the driver. A smaller buffer means less delay and more work for the computer.
 - **Outputs** is the pair that the song plays through. **Driver’s window…** opens the settings of the maker, if there are any.

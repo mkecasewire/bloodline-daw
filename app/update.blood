@@ -43,6 +43,11 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         let name = m.chain_key(at)
         return if m.shortcut(at) is .Some(found) { m.chain_takes(name); on(mut m, move found, move cmds) } else { cmds }
     }
+    // A control of the preferences asks for what the app always had.
+    if msg is .Pref { .. } {
+        let .Pref { msg: asked } = move msg else { return cmds }
+        return if m.on_pref(move asked, mut cmds) is .Some(found) { on(mut m, move found, move cmds) } else { cmds }
+    }
     if m.chain_hears(msg) { return cmds }
     if m.menu is .Versions && m.versions.busy || m.menu is .Songs && m.songs.busy { return cmds }
     m.still = m.still.wrapping_add(1)
@@ -855,6 +860,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Preferences { page } => {
             m.shortcuts.look = .None
             m.chains.open = false
+            m.fresh_prefs()
             m.menu = .Preferences { page }
             m.ask(PREFERENCES, 0.0)
             if page is .Plugins { m.ask(FIND_COMPANION, 0.0) }

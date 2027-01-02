@@ -16,7 +16,11 @@ priv fn driver_page_says(r: Rig, text: str) -> bool { painted_text(r).contains(t
 
 test "a driver is chosen by its name, and its rate, buffer and outputs with a press" {
     let r = driver_rig(0, 384)
-    for (name, wanted) in [("ASIO driver: Other", (460u32, 2.0f64)), ("The browser’s output", (460, 0.0)), ("96", (461, 2.0)), ("64", (461, 1000.0)), ("1 + 2", (461, 2000.0)), ("Driver’s window…", (462, 0.0)), ("Play a test tone", (463, 0.0))] {
+    for (now, other, wanted) in [("ASIO driver: Made-up interface", "ASIO driver: Other", (460u32, 2.0f64)), ("ASIO driver: Made-up interface", "The browser’s output", (460, 0.0)), ("48", "96", (461, 2.0)), ("128", "64", (461, 1000.0)), ("3 + 4: Out 3, Out 4", "1 + 2: Out 1, Out 2", (461, 2000.0))] {
+        r.choose(now, other)
+        assert r.m.effects.view_of().any({ e => e == wanted }) && r.m.menu == (Menu.Preferences { page: .Audio })
+    }
+    for (name, wanted) in [("Driver’s window…", (462u32, 0.0f64)), ("Play a test tone", (463, 0.0))] {
         r.press_button(name)
         assert r.m.effects.view_of().any({ e => e == wanted }) && r.m.menu == (Menu.Preferences { page: .Audio })
     }

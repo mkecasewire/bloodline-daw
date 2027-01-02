@@ -83,6 +83,7 @@ pub struct Prefs {
     /// Active custom theme key or share text (empty for standard themes), and any readability note.
     pub own_key: str = ""
     pub own_note: str = ""
+    pub parts: PrefParts = PrefParts {}
 }
 
 /// What the host says of the copies in a folder: 0 the browser cannot write to one, 1 off, 2 on, 3 the browser has to be asked
@@ -100,66 +101,93 @@ pub enum CopiesAction { Choose, Again, Stop, SaveCopy, Show { id: u64 } }
 priv const FOLDER_COPIES: u32 = 299
 priv const MOST_COPIES_TEXT: u64 = 600
 
-priv const W: f64 = 540.0
+// The pages that draw themselves are as wide as this, with the column of the sections.
+priv const W: f64 = 550.0
+priv const WIDE: f64 = 760.0
 priv const H: f64 = 330.0
-priv const PAGES_W: f64 = 130.0
-// What the names of notes take on the page Appearance.
-priv const NAMES_OF_NOTES_H: f64 = 100.0
+priv const PAGES_W: f64 = 140.0
 priv const TEXT_X: f64 = PAGES_W + 18.0
 priv const FAILED_SHOWN: u64 = 6
+// Above the first line of a page, and below the last one for the buttons at the end.
+priv const TOP_H: f64 = 10.0
+priv const END_H: f64 = 46.0
+// In a narrow window the title, the select of the sections and the search stand above a page.
+priv const NARROW_TOP_H: f64 = 82.0
+priv const PANEL_Y: f64 = 80.0
 
 /// Draws what is inside the panel. `preferences_h` is its height.
 pub fn draw_preferences(mut v: ui.View<Msg>, m: Model, page: Page) {
-    let lang = m.prefs.lang
+    let (w, h, narrow, finds) = (preferences_w(m), preferences_h(m), m.prefs_narrow(), !m.prefs.parts.find.is_empty())
+    // The pages that draw themselves keep the column at the left, with the select in it.
+    let column = !narrow || !(has_lines(page) || finds)
+    let (x, y) = if column { (TEXT_X, TOP_H) } else { (14.0f64, NARROW_TOP_H) }
     v.stack("preferences", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        block(mut v, 0.0, 0.0, PAGES_W, preferences_h(m), rgb(PANEL))
-        block(mut v, PAGES_W, 0.0, 1.0, preferences_h(m), rgb(SOFT_RULE))
-        write(mut v, tr(lang, "prefs.title"), 14.0, 12.0, PAGES_W - 20.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-        v.col("pages", ui.Box { w: px(PAGES_W), h: .Fill, pad: ui.Insets { left: 0.0, top: 38.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            choice(mut v, "audio", tr(lang, "prefs.page.audio"), PAGES_W, page is .Audio | .Second, PANEL, Msg.Preferences { page: .Audio })
-            choice(mut v, "appearance", tr(lang, "prefs.page.appearance"), PAGES_W, page is .Appearance, PANEL, Msg.Preferences { page: .Appearance })
-            choice(mut v, "keyboard", tr(lang, "prefs.page.keyboard"), PAGES_W, page is .Keyboard, PANEL, Msg.Preferences { page: .Keyboard })
-            choice(mut v, "files", tr(lang, "prefs.page.files"), PAGES_W, page is .Files, PANEL, Msg.Preferences { page: .Files })
-            choice(mut v, "plugins", tr(lang, "prefs.page.plugins"), PAGES_W, page is .Plugins, PANEL, Msg.Preferences { page: .Plugins })
-            choice(mut v, "controllers", tr(lang, "prefs.page.controllers"), PAGES_W, page is .Controllers, PANEL, Msg.Preferences { page: .Controllers })
-            choice(mut v, "sync", tr(lang, "prefs.page.sync"), PAGES_W, page is .Sync, PANEL, Msg.Preferences { page: .Sync })
+        if column {
+            block(mut v, 0.0, 0.0, PAGES_W, h, rgb(PANEL))
+            block(mut v, PAGES_W, 0.0, 1.0, h, rgb(SOFT_RULE))
         }
+        write(mut v, tr(m.prefs.lang, "prefs.title"), 12.0, 10.0, PAGES_W - 20.0, 16.0, TEXT, ui.Font.sized(13.0, ui.FACE_SEMIBOLD))
+        if column { draw_pref_search(mut v, m, 10.0, if narrow { 78.0 } else { 34.0 }, PAGES_W - 20.0) }
+        else { draw_pref_search(mut v, m, PAGES_W + 10.0, 36.0, 200.0) }
+        if !narrow { draw_pref_tabs(mut v, m, 10.0, 76.0, PAGES_W - 20.0) }
+        // What comes last gets the click, so an open list comes after what it may cover.
+        let listed = m.prefs.parts.open.is_some()
+        if listed { draw_pref_end(mut v, m, page, x, w, h) }
         // A container of its own: text is painted before the controls of its container.
         v.stack("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            match page { .Audio => {
-                let h = preferences_h(m)
-                audio_page(mut v, m.prefs, m.driver, h)
-                v.stack("driver", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_sound_driver(mut v, m.driver, m.clock.playing, TEXT_X, W - TEXT_X - 16.0, h - GUARD_H) }
-                loud_guard_button(mut v, m.prefs, TEXT_X, h - 38.0)
-            }, .Second => draw_second_page(mut v, m.second, m.driver.running is .Some(_), TEXT_X, W - TEXT_X - 16.0), .Appearance => appearance_page(mut v, m.prefs), .Files => files_page(mut v, m), .Plugins => plugins_page(mut v, m.prefs), .Controllers => draw_controllers_page(mut v, m, W, TEXT_X, PAGES_W), .Sync => sync_page(mut v, m.sync), .Keyboard => keys_page(mut v, m, preferences_w(m)) }
+            if finds { draw_pref_places(mut v, m, x, y, w - x - 16.0, h - y - END_H) }
+            else { match page {
+                .Audio | .Appearance | .Files => draw_pref_lines(mut v, m, page, x, y, w - x - 16.0, pref_room(m), m.prefs_y())
+                .Second => draw_second_page(mut v, m.second, m.driver.running is .Some(_), TEXT_X, W - TEXT_X - 16.0)
+                .Plugins => plugins_page(mut v, m.prefs)
+                .Controllers => draw_controllers_page(mut v, m, W, TEXT_X, PAGES_W)
+                .Sync => sync_page(mut v, m.sync)
+                .Keyboard => keys_page(mut v, m, w)
+            } }
         }
-        if page is .Files { desktop_update_row(mut v, m.desktop_updates, TEXT_X, preferences_h(m) - 78.0) }
-        placed(mut v, "close", preferences_w(m) - 96.0, preferences_h(m) - 38.0) { mut v => button(mut v, "press", tr(lang, "prefs.close"), .Plain, 80.0, 24.0, false, Msg.Escape) }
+        if !listed { draw_pref_end(mut v, m, page, x, w, h) }
+        // Last, so that its list lies over the page.
+        if narrow { v.stack("sections", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_select(mut v, m, .Section, pora_theme(m), 10.0, 34.0, PAGES_W - 20.0, m.prefs_y()) } }
     }
 }
 
-priv const GUARD_H: f64 = 48.0
+// The buttons below a page.
+priv fn draw_pref_end(mut v: ui.View<Msg>, m: Model, page: Page, x: f64, w: f64, h: f64) {
+    if m.prefs.parts.find.is_empty() && has_lines(page) { draw_pref_turns(mut v, m, page, x, h - 38.0, pref_room(m)) }
+    placed(mut v, "close", w - 96.0, h - 38.0) { mut v => button(mut v, "press", tr(m.prefs.lang, "prefs.close"), .Plain, 80.0, 24.0, false, Msg.Escape) }
+}
 
-/// The panel grows with the number of devices, so that all of them are in it.
+/// Whether the window has no room for the sections beside a page.
+pub fn Model.prefs_narrow(m: Model) -> bool { m.w < WIDE + 10.0 }
+
+// Where the panel begins in the window; `box_at` moves it up if it is high.
+priv fn Model.prefs_y(m: Model) -> f64 { std.f64.clamp(PANEL_Y, 0.0, std.f64.max(0.0, m.h - preferences_h(m) - 2.0)) }
+
+// What is above and below the lines of a page.
+priv fn around_lines(m: Model) -> f64 { (if m.prefs_narrow() { NARROW_TOP_H } else { TOP_H }) + END_H }
+
+/// The height that a page has for its lines.
+pub fn pref_room(m: Model) -> f64 { preferences_h(m) - around_lines(m) }
+
+/// The panel is as high as its page, and never higher than the window.
 pub fn preferences_h(m: Model) -> f64 {
-    if m.menu is .Preferences { page: .Keyboard } { return keys_page_h(m) }
-    if m.menu is .Preferences { page: .Audio } { 
-        // The guard for the ears lies below what the driver shows.
-        let guard = if m.driver.names.is_empty() && m.driver.words.is_empty() { 0.0 } else { GUARD_H }
-        return std.f64.max(H, audio_page_h(m.driver, 130.0 + ITEM_H * (m.prefs.names.len() + 1).to_f64()) + guard)
+    let .Preferences { page } = m.menu else { return H }
+    let h = match page {
+        .Keyboard => return keys_page_h(m)
+        .Second => second_page_h(m)
+        .Controllers => controllers_page_h(m)
+        .Sync => sync_h(m.sync)
+        .Plugins => H
+        .Audio | .Appearance | .Files => std.f64.min(pref_lines_h(m, page) + around_lines(m), m.h - 20.0)
     }
-    if m.menu is .Preferences { page: .Second } { return std.f64.max(H, second_page_h(m)) }
-    if m.menu is .Preferences { page: .Appearance } {
-        let rows = (all_languages().len() + 1) / 2
-        let extra = if rows > 1 { (rows - 1).to_f64() * 30.0 } else { 0.0 }
-        return H + 96.0 + NAMES_OF_NOTES_H + extra
-    }
-    if m.menu is .Preferences { page: .Files } { return H + (if m.unmix.available { 36.0 } else { 0.0 }) + (if m.desktop_updates.version.is_empty() { 0.0 } else { 34.0 }) + (if m.desktop_updates.missing.is_empty() { 0.0 } else { 20.0 }) + if m.prefs.settings_kept { 94.0 } else { 62.0 } }
-    std.f64.max(std.f64.max(std.f64.max(H, 130.0 + ITEM_H * (m.prefs.names.len() + 1).to_f64()), controllers_page_h(m)), sync_h(m.sync))
+    std.f64.max(H, h)
 }
 
 /// The width of the panel.
-pub fn preferences_w(m: Model) -> f64 { if m.menu is .Preferences { page: .Keyboard } { 640.0 } else { W } }
+pub fn preferences_w(m: Model) -> f64 {
+    if !m.prefs_narrow() { return WIDE }
+    if m.menu is .Preferences { page: .Keyboard } { 640.0 } else { W }
+}
 
 // One control at a place of its own.
 pub fn placed(mut v: ui.View<Msg>, key: str, x: f64, y: f64, body: |mut ui.View<Msg>| -> ()) {
@@ -184,192 +212,6 @@ priv fn heading(mut v: ui.View<Msg>, text: str) {
 
 priv fn note(mut v: ui.View<Msg>, text: str, y: f64) {
     write(mut v, text, TEXT_X, y, W - TEXT_X - 16.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
-}
-
-priv fn audio_page(mut v: ui.View<Msg>, p: Prefs, d: SoundDriver, h: f64) {
-    let lang = p.lang
-    heading(mut v, tr(lang, "prefs.audio.heading"))
-    note(mut v, LOUD_GUARD_NOTE, h - 58.0)
-    let down = driver_list_h(d)
-    if d.chosen == 0 { match p.outputs {
-        .Fixed => {
-            note(mut v, tr(lang, "prefs.audio.fixed_1"), 38.0 + down)
-            note(mut v, tr(lang, "prefs.audio.fixed_2"), 56.0 + down)
-        }
-        .Hidden => {
-            note(mut v, tr(lang, "prefs.audio.hidden_1"), 38.0 + down)
-            note(mut v, tr(lang, "prefs.audio.hidden_2"), 64.0 + down)
-            note(mut v, tr(lang, "prefs.audio.hidden_3"), 82.0 + down)
-            placed(mut v, "allow", TEXT_X, 108.0 + down) { mut v => button(mut v, "press", tr(lang, "prefs.audio.show_devices"), .On, 150.0, 26.0, false, Msg.AllowOutputs) }
-        }
-        .Listed => placed(mut v, "devices", PAGES_W + 4.0, 36.0 + down) { mut v =>
-            let w = W - PAGES_W - 20.0
-            choice(mut v, "default", tr(lang, "prefs.audio.default_output"), w, p.chosen == 0, FIELD, Msg.UseOutput { place: 0 })
-            for i in 0..p.names.len() { v.col_ix(i, ui.Box { h: px(ITEM_H) }) { mut v =>
-                let place = i.to_u32() + 1
-                choice(mut v, "device", p.names[i], w, p.chosen == place, FIELD, Msg.UseOutput { place })
-            } }
-        }
-    } }
-    // After all texts of the page, or they are not painted.
-    placed(mut v, "second", W - 136.0, 8.0) { mut v => button(mut v, "press", "Second output…", .Plain, 120.0, 24.0, false, Msg.Preferences { page: .Second }) }
-}
-
-priv const THEME_KEYS: [str; 4] = ["prefs.theme.light", "prefs.theme.dark", "prefs.theme.contrast", "prefs.theme.system"]
-priv const SIZES: [u32; 8] = [80, 90, 100, 110, 120, 130, 140, 150]
-
-priv fn appearance_page(mut v: ui.View<Msg>, p: Prefs) {
-    let lang = p.lang
-    let size_label = tr(lang, "prefs.appearance.size")
-    let langs = all_languages()
-    let rows = (langs.len() + 1) / 2
-    let extra = if rows > 1 { (rows - 1).to_f64() * 30.0 } else { 0.0 }
-    heading(mut v, tr(lang, "prefs.appearance.colours"))
-    write(mut v, "Your own colours", TEXT_X, 140.0, 180.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-    if !p.own_note.is_empty() { note(mut v, p.own_note, 188.0) }
-    write(mut v, size_label, TEXT_X, 208.0, W - TEXT_X - 16.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-    write(mut v, tr(lang, "prefs.appearance.language"), TEXT_X, 268.0, W - TEXT_X - 16.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-    if !language_reviewed(lang) {
-        note(mut v, tr(lang, "prefs.appearance.unreviewed"), 320.0 + extra)
-    }
-    note(mut v, tr(lang, "prefs.appearance.note"), 338.0 + extra)
-    write(mut v, "Names of notes", TEXT_X, 362.0 + extra, W - TEXT_X - 16.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-    write(mut v, "Middle C", TEXT_X, 418.0 + extra, 70.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
-    placed(mut v, "hues", W - 152.0, 8.0) { mut v => button(mut v, "press", "Colours of tracks…", .Plain, 136.0, 24.0, false, Msg.Hues { msg: .Open }) }
-    placed(mut v, "themes", PAGES_W + 4.0, 36.0) { mut v =>
-        for i in 0..THEME_KEYS.len() { v.col_ix(i, ui.Box { h: px(ITEM_H) }) { mut v =>
-            choice(mut v, "theme", tr(lang, THEME_KEYS[i]), W - PAGES_W - 20.0, p.own_key.is_empty() && p.theme.to_u64() == i, FIELD, Msg.UseTheme { theme: i.to_u32() })
-        } }
-    }
-    placed(mut v, "edit_theme", W - 152.0, 134.0) { mut v =>
-        button(mut v, "edit", "Edit and share…", .Plain, 136.0, 24.0, false, Msg.UseTheme { theme: 8 })
-    }
-    placed(mut v, "own_themes", TEXT_X, 160.0) { mut v =>
-        v.row("row", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
-            for i in 0..READY_OWN.len() { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
-                let preset = READY_OWN[i]
-                let on = p.own_key == preset.key
-                button(mut v, "own", preset.name, if on { .On } else { .Plain }, 88.0, 24.0, false, Msg.UseTheme { theme: 4 + i.to_u32() })
-                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Your own colours")
-            } }
-        }
-    }
-    placed(mut v, "sizes", TEXT_X, 228.0) { mut v => group(mut v, "box") { mut v =>
-        for i in 0..SIZES.len() { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
-            let on = p.size == SIZES[i]
-            button(mut v, "size", "${SIZES[i]}%", if on { .On } else { .Plain }, 45.0, 24.0, true, Msg.UseSize { percent: SIZES[i] })
-            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, size_label)
-        } }
-    } }
-    placed(mut v, "motion", TEXT_X, H + NAMES_OF_NOTES_H + 64.0 + extra - 38.0) { mut v => group(mut v, "box") { mut v =>
-        let names = ["prefs.motion.auto", "prefs.motion.less", "prefs.motion.full"]
-        for i in 0..names.len() { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
-            let on = p.motion == i.to_u32()
-            button(mut v, "motion", tr(lang, names[i]), if on { .On } else { .Plain }, 94.0, 24.0, true, Msg.UseMotion { motion: i.to_u32() })
-            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, tr(lang, "prefs.motion.description"))
-        } }
-    } }
-    placed(mut v, "auto-windows", TEXT_X, H + NAMES_OF_NOTES_H + 64.0 + extra - 6.0) { mut v =>
-        // Close lies on the same line.
-        choice(mut v, "switch", "Open instrument windows by themselves", W - TEXT_X - 108.0, p.auto_windows, FIELD, Msg.AutoWindows)
-    }
-    placed(mut v, "notes", TEXT_X, 382.0 + extra) { mut v => group(mut v, "box") { mut v =>
-        for i in 0..NOTE_WAYS.len() { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
-            let on = p.notes.way == NOTE_WAYS[i]
-            button(mut v, "way", ["C D E", "C D E, with H and B", "do re mi"][i], if on { .On } else { .Plain }, [90.0f64, 170.0, 90.0][i], 24.0, true, Msg.UseNotes { code: (NoteNames { way: NOTE_WAYS[i], ..p.notes }).code() })
-            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Names of notes")
-        } }
-    } }
-    placed(mut v, "middle", TEXT_X + 70.0, 413.0 + extra) { mut v => group(mut v, "box") { mut v =>
-        for i in 0..3u64 { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
-            let names = NoteNames { middle: i.to_i32() + 3, ..p.notes }
-            button(mut v, "octave", names.pitch(60), if p.notes == names { .On } else { .Plain }, 60.0, 24.0, true, Msg.UseNotes { code: names.code() })
-            v.describe(if p.notes == names { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Name of middle C")
-        } }
-    } }
-    placed(mut v, "languages", TEXT_X, 290.0) { mut v =>
-        v.col("rows", ui.Box { gap: 6.0 }) { mut v =>
-            for r in 0..rows { v.col_ix(r, ui.Box { h: px(24.0) }) { mut v =>
-                v.row("row", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
-                    for c in 0..2 {
-                        let i = r * 2 + c
-                        if i < langs.len() {
-                            v.col_ix(c, ui.Box { w: .Hug, h: .Hug }) { mut v =>
-                                let item = langs[i]
-                                let on = p.lang == item
-                                button(mut v, "lang", language_label(item), if on { .On } else { .Plain }, 185.0, 24.0, false, Msg.UseLanguage { lang: language_to_code(item) })
-                                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, tr(lang, "prefs.appearance.language"))
-                            }
-                        }
-                    }
-                }
-            } }
-        }
-    }
-}
-
-priv fn files_page(mut v: ui.View<Msg>, m: Model) {
-    let p = m.prefs
-    let lang = p.lang
-    heading(mut v, tr(lang, "prefs.files.heading"))
-    folder_copies_text(mut v, p.copies)
-    if !m.desktop_updates.missing.is_empty() { note(mut v, "Not found: ${m.desktop_updates.missing}", preferences_h(m) - 96.0) }
-    write(mut v, "Your settings, for another computer", TEXT_X, 294.0, W - TEXT_X - 16.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-    let used = if p.used < 0.0 { tr(lang, "prefs.files.unknown_used") }
-        else if p.room <= 0.0 { tr1(lang, "prefs.files.used", size_text_in(lang, p.used)) }
-        else { tr2(lang, "prefs.files.used_of", size_text_in(lang, p.used), size_text_in(lang, p.room)) }
-    note(mut v, used, 38.0)
-    match p.kept {
-        .Never => note(mut v, tr(lang, "prefs.files.kept"), 64.0)
-        .Unknown => {
-            note(mut v, tr(lang, "prefs.files.may_clear"), 64.0)
-        }
-        .May | .Refused => {
-            note(mut v, tr(lang, "prefs.files.may_clear"), 64.0)
-            if p.kept is .Refused {
-                note(mut v, tr(lang, "prefs.files.refused"), 82.0)
-            }
-            placed(mut v, "keep", TEXT_X, 108.0) { mut v => button(mut v, "press", tr(lang, "prefs.files.keep_button"), .On, 230.0, 26.0, false, Msg.KeepStorage) }
-        }
-    }
-    placed(mut v, "backup", TEXT_X, 150.0) { mut v =>
-        v.row("row", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
-            button(mut v, "press", "Back up all songs…", .Plain, 150.0, 26.0, false, Msg.Song { action: .BackUp })
-            button(mut v, "space", "Space…", .Plain, 80.0, 26.0, false, Msg.Space { msg: .Open })
-        }
-    }
-    folder_copies_buttons(mut v, p.copies)
-    settings_file_buttons(mut v, TEXT_X, 314.0, p.settings_kept)
-    unmix_preferences(mut v, m, TEXT_X)
-}
-
-// Written before the controls of the page, because text after them is not painted.
-priv fn folder_copies_text(mut v: ui.View<Msg>, c: FolderCopies) {
-    write(mut v, "Copies in a folder", TEXT_X, 194.0, W - TEXT_X - 16.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-    let text = match c.state {
-        0 => "Writing to a folder is unavailable here.\nAfter an hour of work Bloodline reminds you to save a copy."
-        1 => "Bloodline can also write the song you work on to a folder,\nas a normal song file, and keep the last three copies of it."
-        _ => c.text.clone()
-    }
-    let y = 214.0
-    for part in text.split("\n") {
-        note(mut v, part, y)
-        y += 16.0
-    }
-}
-
-priv fn folder_copies_buttons(mut v: ui.View<Msg>, c: FolderCopies) {
-    placed(mut v, "copies", TEXT_X, 254.0) { mut v =>
-        v.row("row", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
-            if c.state == 0 { button(mut v, "save", "Save a copy", .Plain, 100.0, 26.0, false, Msg.FolderCopies { action: .SaveCopy }) }
-            else if c.state == 1 { button(mut v, "choose", "Keep copies in a folder…", .Plain, 170.0, 26.0, false, Msg.FolderCopies { action: .Choose }) }
-            else {
-                if c.state > 2 { button(mut v, "again", if c.state == 3 { "Allow…" } else { "Try again" }, .On, 80.0, 26.0, false, Msg.FolderCopies { action: .Again }) }
-                button(mut v, "choose", "Another folder…", .Plain, 120.0, 26.0, false, Msg.FolderCopies { action: .Choose })
-                button(mut v, "stop", "Stop copying", .Plain, 100.0, 26.0, false, Msg.FolderCopies { action: .Stop })
-            }
-        }
-    }
 }
 
 /// Asks the host for a folder, to allow it again, to stop, or to save a copy.

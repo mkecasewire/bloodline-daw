@@ -73,6 +73,8 @@ takes the marks away.
 - **See from across the room when your loop begins again.** In the **Looper**, a large ring goes round once for each loop, with a
   mark at every bar. It is red while you record, amber while you add and green while it plays. Each layer has a thin ring inside,
   and before a recording that waits for the bar, the ring counts down.
+- **Find a preference by its name.** The pages of Preferences are listed at the left, with a search above them. Each setting says
+  in one sentence what it does. A dot marks what you changed, and one click takes it back. [Preferences: Appearance](app)
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

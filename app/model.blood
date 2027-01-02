@@ -599,6 +599,7 @@ pub enum Msg {
     /// Lets a sound that is far too loud fade out, or not.
     AutoWindows
     LoudGuard
+    Pref { msg: PrefMsg }
     CheckUpdate, AutoUpdate
     /// Starts the companion app, which has told Windows where it is.
     StartCompanion

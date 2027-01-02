@@ -1,0 +1,696 @@
+/// The settings in the preferences, one kind of control for each kind of choice, with the search and the way back to the first value.
+/// The controls are PoraUI's. A few fixed words are a radio group, a longer list is a select, on and off is a switch, a number a slider.
+namespace app;
+
+/// Each setting with a control of its own. `Section` is the choice of a page in a narrow window.
+@derive(Copy, Eq)
+pub enum Setting { Section, Driver, Output, DriverRate, DriverBuffer, DriverPair, Guard, Theme, Own, Size, Motion, Language, Notes, Middle, Windows, Daily }
+
+/// All but `Section`, in the order of the pages.
+pub const SETTINGS: [Setting; 15] = [
+    .Driver, .Output, .DriverRate, .DriverBuffer, .DriverPair, .Guard, .Theme, .Own, .Size, .Motion, .Language, .Notes, .Middle, .Windows, .Daily
+]
+
+/// The pages in the order of the sections.
+pub const SECTIONS: [Page; 7] = [.Audio, .Appearance, .Keyboard, .Files, .Plugins, .Controllers, .Sync]
+
+priv const SIZES: [u32; 8] = [80, 90, 100, 110, 120, 130, 140, 150]
+priv const THEME_KEYS: [str; 4] = ["prefs.theme.light", "prefs.theme.dark", "prefs.theme.contrast", "prefs.theme.system"]
+priv const MOTION_KEYS: [str; 3] = ["prefs.motion.auto", "prefs.motion.less", "prefs.motion.full"]
+priv const SECTION_KEYS: [str; 7] = ["prefs.page.audio", "prefs.page.appearance", "prefs.page.keyboard", "prefs.page.files", "prefs.page.plugins", "prefs.page.controllers", "prefs.page.sync"]
+priv const RESTARTS: str = "A change restarts the sound."
+priv const CONTROL_W: f64 = 240.0
+priv const PREF_ROW_H: f64 = 50.0
+// What a radio group of PoraUI takes for each choice, with the gap.
+priv const RADIO_H: f64 = 36.0
+priv const SELECT_H: f64 = 36.0
+priv const OPTION_H: f64 = 30.0
+priv const FOUND_H: f64 = 26.0
+priv const LONGEST_QUERY: u64 = 100
+
+/// What the person does in the preferences that is not kept.
+pub struct PrefParts {
+    /// The words in the search field.
+    pub find: str = ""
+    /// The first line that a page shows, if they do not all fit.
+    pub top: u64 = 0
+    /// The setting that the search led to.
+    pub led: Option<Setting> = .None
+    /// The open list, and of which setting it is.
+    // In a box: Blood cannot build the page once the state of the app is over 128 KB, and it is almost there.
+    pub open: Option<(Setting, std.Box<poraui.PickerState>)> = .None
+    /// The size under the slider while a button of the pointer is down. The interface changes when it is released.
+    pub size: Option<u32> = .None
+    pub held: bool = false
+}
+
+/// What the controls ask for.
+pub enum PrefMsg {
+    Find { text: str }
+    Lead { at: u64 }
+    Section { to: poraui.Navigation }
+    Radio { of: Setting, to: poraui.Navigation }
+    Pick { of: Setting, event: poraui.PickerEvent }
+    Size { percent: f32 }
+    Turn { down: bool }
+}
+
+/// One line of a page.
+pub enum PrefLine {
+    Head { text: str }
+    Note { text: str }
+    Set { of: Setting }
+    Buttons { all: Vec<PrefButton> }
+}
+
+pub struct PrefButton {
+    pub label: str
+    pub on: bool = false
+    pub msg: Msg
+}
+
+/// How a setting is called.
+pub fn pref_name(m: Model, s: Setting) -> str {
+    let lang = m.prefs.lang
+    match s {
+        .Section => tr(lang, "prefs.title")
+        .Driver => tr(lang, "prefs.audio.heading")
+        .Output => if m.driver.names.is_empty() { tr(lang, "prefs.audio.heading") } else { "The browser plays through" }
+        .DriverRate => "Rate of the driver in kHz"
+        .DriverBuffer => "Buffer of the driver in frames"
+        .DriverPair => "Outputs of the driver"
+        .Guard => "Loud noise fades out"
+        .Theme => tr(lang, "prefs.appearance.colours")
+        .Own => "Your own colours"
+        .Size => tr(lang, "prefs.appearance.size")
+        .Motion => "Motion"
+        .Language => tr(lang, "prefs.appearance.language")
+        .Notes => "Names of notes"
+        .Middle => "Name of middle C"
+        .Windows => "Open instrument windows by themselves"
+        .Daily => "Look for updates daily"
+    }
+}
+
+/// The sentence under the name.
+priv fn pref_about(m: Model, s: Setting) -> str {
+    match s {
+        .Section => ""
+        .Driver => "The browser, or an ASIO driver. $RESTARTS"
+        .Output => "Your speakers, headphones or audio interface."
+        .DriverRate => "The quality of the sound. $RESTARTS"
+        .DriverBuffer => "Fewer frames answer faster. $RESTARTS"
+        .DriverPair => "Where the song comes out. $RESTARTS"
+        .Guard => "A sudden sound over +12 dB, for your ears. Never in exports."
+        .Theme => "How light or dark everything is."
+        .Own => if m.prefs.own_note.is_empty() { "A ready set, or colours that you mix and share." } else { m.prefs.own_note.clone() }
+        .Size => "Makes texts and buttons smaller or larger."
+        .Motion => "Less motion turns pages and stops animations."
+        .Language => if language_reviewed(m.prefs.lang) { "The words on the buttons and in the menus." } else { tr(m.prefs.lang, "prefs.appearance.unreviewed") }
+        .Notes => "How notes and chords are written everywhere."
+        .Middle => "Other programs may count the octaves differently."
+        .Windows => "When you click the instrument of a track."
+        .Daily => "Asks once a day whether there is a new Bloodline."
+    }
+}
+
+/// What can be chosen, in the order of the numbers that `pref_msg` takes.
+pub fn pref_choices(m: Model, s: Setting) -> Vec<str> {
+    let p = m.prefs
+    match s {
+        .Section => [tr(p.lang, k) for k in SECTION_KEYS]
+        .Driver => {
+            let all = ["The browser’s output"]
+            for name in m.driver.names { all.push("ASIO driver: $name") }
+            all
+        }
+        .Output => {
+            let all = [tr(p.lang, "prefs.audio.default_output")]
+            for name in p.names { all.push(name.clone()) }
+            all
+        }
+        .DriverRate => if m.driver.running is .Some(r) { [rate_text(x) for x in r.rates] } else { [] }
+        .DriverBuffer => if m.driver.running is .Some(r) { ["$x" for x in r.buffers] } else { [] }
+        .DriverPair => if m.driver.running is .Some(r) { ["${2 * i + 1} + ${2 * i + 2}: ${r.pairs[i]}" for i in 0..r.pairs.len()] } else { [] }
+        .Guard | .Windows | .Daily => ["Off", "On"]
+        .Theme => [tr(p.lang, k) for k in THEME_KEYS]
+        .Own => [x.name.clone() for x in READY_OWN]
+        .Size => ["$x%" for x in SIZES]
+        .Motion => [tr(p.lang, k) for k in MOTION_KEYS]
+        .Language => [language_label(x) for x in all_languages()]
+        .Notes => ["C D E", "C D E, with H and B", "do re mi"]
+        .Middle => [(NoteNames { middle: i + 3, ..p.notes }).pitch(60) for i in 0..3i32]
+    }
+}
+
+/// The choice that is on now, if it is one of them.
+pub fn pref_now(m: Model, s: Setting) -> Option<u64> {
+    let p = m.prefs
+    match s {
+        .Section => if m.menu is .Preferences { page } { SECTIONS.find_index({ x => x == section_of(page) }) } else { .None }
+        .Driver => .Some(m.driver.chosen.to_u64())
+        .Output => .Some(p.chosen.to_u64())
+        .DriverRate => if m.driver.running is .Some(r) { r.rates.view_of().find_index({ x => x == r.rate }) } else { .None }
+        .DriverBuffer => if m.driver.running is .Some(r) { r.buffers.view_of().find_index({ x => x == r.buffer }) } else { .None }
+        .DriverPair => if m.driver.running is .Some(r) { .Some(r.pair.to_u64()) } else { .None }
+        .Guard => .Some(if p.loud_guard { 1 } else { 0 })
+        .Theme => if p.own_key.is_empty() { .Some(p.theme.to_u64()) } else { .None }
+        .Own => READY_OWN.find_index({ x => x.key == p.own_key })
+        .Size => SIZES.find_index({ x => x == p.size })
+        .Motion => .Some(p.motion.to_u64())
+        .Language => all_languages().view_of().find_index({ x => x == p.lang })
+        .Notes => NOTE_WAYS.find_index({ x => x == p.notes.way })
+        .Middle => .Some((p.notes.middle - 3).to_u64())
+        .Windows => .Some(if p.auto_windows { 1 } else { 0 })
+        .Daily => .Some(if m.desktop_updates.automatic { 1 } else { 0 })
+    }
+}
+
+/// Asks for a choice, in the words that the app and the host always had. Switches turn, so theirs is only for what is not on now.
+pub fn pref_msg(m: Model, s: Setting, at: u64) -> Option<Msg> {
+    if at >= pref_choices(m, s).len() { return .None }
+    let place = at.to_u32()
+    .Some(match s {
+        .Section => Msg.Preferences { page: SECTIONS[at] }
+        .Driver => Msg.SoundDriver { msg: .Use { place } }
+        .Output => Msg.UseOutput { place }
+        .DriverRate => Msg.SoundDriver { msg: .Rate { place } }
+        .DriverBuffer => Msg.SoundDriver { msg: .Buffer { place } }
+        .DriverPair => Msg.SoundDriver { msg: .Pair { place } }
+        .Guard => Msg.LoudGuard
+        .Theme => Msg.UseTheme { theme: place }
+        .Own => Msg.UseTheme { theme: 4 + place }
+        .Size => Msg.UseSize { percent: SIZES[at] }
+        .Motion => Msg.UseMotion { motion: place }
+        .Language => Msg.UseLanguage { lang: language_to_code(all_languages()[at]) }
+        .Notes => Msg.UseNotes { code: (NoteNames { way: NOTE_WAYS[at], ..m.prefs.notes }).code() }
+        .Middle => Msg.UseNotes { code: (NoteNames { middle: at.to_i32() + 3, ..m.prefs.notes }).code() }
+        .Windows => Msg.AutoWindows
+        .Daily => Msg.AutoUpdate
+    })
+}
+
+// What a setting was at the start. The values of a driver are its own.
+priv fn pref_first(m: Model, s: Setting) -> Option<u64> {
+    match s {
+        .Section | .DriverRate | .DriverBuffer | .DriverPair => .None
+        .Guard | .Windows | .Daily | .Middle => .Some(1)
+        .Size => .Some(2)
+        // Without own colours the theme is on that was chosen before them.
+        .Own => .None
+        _ => .Some(0)
+    }
+}
+
+/// For a setting that is no longer as it began, what it goes back to and what asks for that.
+pub fn pref_back(m: Model, s: Setting) -> Option<(str, Msg)> {
+    if s is .Own {
+        if m.prefs.own_key.is_empty() { return .None }
+        return .Some((tr(m.prefs.lang, THEME_KEYS[m.prefs.theme.to_u64()]), Msg.UseTheme { theme: m.prefs.theme }))
+    }
+    let .Some(first) = pref_first(m, s) else { return .None }
+    let .Some(now) = pref_now(m, s) else { return .None }
+    if now == first { return .None }
+    let .Some(msg) = pref_msg(m, s, first) else { return .None }
+    .Some((pref_choices(m, s)[first].clone(), msg))
+}
+
+priv fn section_of(page: Page) -> Page { if page is .Second { .Audio } else { page } }
+
+/// Whether the page is a list of lines. The others draw themselves.
+pub fn has_lines(page: Page) -> bool { page is .Audio | .Appearance | .Files }
+
+/// The lines of a page, from the top.
+pub fn pref_lines(m: Model, page: Page) -> Vec<PrefLine> {
+    match page {
+        .Audio => audio_lines(m)
+        .Appearance => appearance_lines(m)
+        .Files => file_lines(m)
+        _ => []
+    }
+}
+
+priv fn add_pref_notes(mut out: Vec<PrefLine>, text: str) { for part in text.split("\n") { out.push(.Note { text: part.clone() }) } }
+
+priv fn audio_lines(m: Model) -> Vec<PrefLine> {
+    let d = m.driver
+    let lang = m.prefs.lang
+    let out: Vec<PrefLine> = []
+    if !d.names.is_empty() {
+        out.push(.Set { of: .Driver })
+        if m.clock.playing { out.push(.Note { text: "The song stops when you change the output or a setting of the driver." }) }
+    }
+    if d.chosen == 0 { match m.prefs.outputs {
+        .Listed => out.push(.Set { of: .Output })
+        .Fixed => {
+            out.push(.Head { text: pref_name(m, .Output) })
+            for key in ["prefs.audio.fixed_1", "prefs.audio.fixed_2"] { out.push(.Note { text: tr(lang, key) }) }
+        }
+        .Hidden => {
+            out.push(.Head { text: pref_name(m, .Output) })
+            for key in ["prefs.audio.hidden_1", "prefs.audio.hidden_2", "prefs.audio.hidden_3"] { out.push(.Note { text: tr(lang, key) }) }
+            out.push(.Buttons { all: [PrefButton { label: tr(lang, "prefs.audio.show_devices"), on: true, msg: Msg.AllowOutputs }] })
+        }
+    } } else if d.running is .Some(r) {
+        for of in [Setting.DriverRate, .DriverBuffer, .DriverPair] { out.push(.Set { of }) }
+        for text in driver_says(r) { out.push(.Note { text: text.clone() }) }
+    } else { add_pref_notes(mut out, d.words) }
+    if d.names.is_empty() { if !d.words.is_empty() { add_pref_notes(mut out, d.words) } } else {
+        let all: Vec<PrefButton> = [PrefButton { label: "Play a test tone", msg: Msg.SoundDriver { msg: .Tone } }]
+        if d.running is .Some(r) && r.has_window { all.push(PrefButton { label: "Driver’s window…", msg: Msg.SoundDriver { msg: .Window } }) }
+        out.push(.Buttons { all })
+    }
+    out.push(.Set { of: .Guard })
+    out.push(.Head { text: "For headphones" })
+    out.push(.Note { text: "The click and what you listen to first can go to another output." })
+    out.push(.Buttons { all: [PrefButton { label: "Second output…", msg: Msg.Preferences { page: .Second } }] })
+    out
+}
+
+priv fn appearance_lines(m: Model) -> Vec<PrefLine> {
+    [
+        .Set { of: .Theme }, .Set { of: .Own }
+        .Buttons { all: [PrefButton { label: "Edit and share…", msg: Msg.UseTheme { theme: 8 } }, PrefButton { label: "Colours of tracks…", msg: Msg.Hues { msg: .Open } }] }
+        .Set { of: .Size }, .Set { of: .Language }, .Set { of: .Windows }, .Set { of: .Motion }, .Set { of: .Notes }, .Set { of: .Middle }
+        .Note { text: tr(m.prefs.lang, "prefs.appearance.note") }
+    ]
+}
+
+priv fn file_lines(m: Model) -> Vec<PrefLine> {
+    let p = m.prefs
+    let lang = p.lang
+    let used = if p.used < 0.0 { tr(lang, "prefs.files.unknown_used") }
+        else if p.room <= 0.0 { tr1(lang, "prefs.files.used", size_text_in(lang, p.used)) }
+        else { tr2(lang, "prefs.files.used_of", size_text_in(lang, p.used), size_text_in(lang, p.room)) }
+    let out: Vec<PrefLine> = [.Head { text: tr(lang, "prefs.files.heading") }, .Note { text: used }]
+    out.push(.Note { text: tr(lang, if p.kept is .Never { "prefs.files.kept" } else { "prefs.files.may_clear" }) })
+    if p.kept is .Refused { out.push(.Note { text: tr(lang, "prefs.files.refused") }) }
+    let first: Vec<PrefButton> = []
+    if p.kept is .May | .Refused { first.push(PrefButton { label: tr(lang, "prefs.files.keep_button"), on: true, msg: Msg.KeepStorage }) }
+    first.push(PrefButton { label: "Back up all songs…", msg: Msg.Song { action: .BackUp } })
+    first.push(PrefButton { label: "Space…", msg: Msg.Space { msg: .Open } })
+    out.push(.Buttons { all: first })
+    out.push(.Head { text: "Copies in a folder" })
+    add_pref_notes(mut out, match p.copies.state {
+        0 => "Writing to a folder is unavailable here.\nAfter an hour of work Bloodline reminds you to save a copy."
+        1 => "Bloodline can also write the song you work on to a folder,\nas a normal song file, and keep the last three copies of it."
+        _ => p.copies.text.clone()
+    })
+    out.push(.Buttons { all: pref_copy_buttons(p.copies.state) })
+    out.push(.Head { text: "Your settings, for another computer" })
+    let settings: Vec<PrefButton> = [PrefButton { label: "Save my settings…", msg: Msg.SettingsFile { bring: false } }, PrefButton { label: "Bring in settings…", msg: Msg.SettingsFile { bring: true } }]
+    if p.settings_kept { settings.push(PrefButton { label: "Go back to how it was…", msg: Msg.SettingsBack }) }
+    out.push(.Buttons { all: settings })
+    if m.unmix.available {
+        out.push(.Head { text: "Stem Fission · ${size_text(m.unmix.have)} on disk" })
+        if m.unmix.have > 0.0 && m.listening.action != .AI { out.push(.Buttons { all: [PrefButton { label: "Delete model", msg: Msg.Listen { action: .RemoveAI } }] }) }
+    }
+    let u = m.desktop_updates
+    if !u.version.is_empty() {
+        out.push(.Head { text: "Bloodline ${u.version}" })
+        if !u.missing.is_empty() { out.push(.Note { text: "Not found: ${u.missing}" }) }
+        out.push(.Set { of: .Daily })
+        out.push(.Buttons { all: [PrefButton { label: "Look for updates", msg: Msg.CheckUpdate }] })
+    }
+    out
+}
+
+priv fn pref_copy_buttons(state: u32) -> Vec<PrefButton> {
+    if state == 0 { return [PrefButton { label: "Save a copy", msg: Msg.FolderCopies { action: .SaveCopy } }] }
+    if state == 1 { return [PrefButton { label: "Keep copies in a folder…", msg: Msg.FolderCopies { action: .Choose } }] }
+    let out: Vec<PrefButton> = []
+    if state > 2 { out.push(PrefButton { label: if state == 3 { "Allow…" } else { "Try again" }, on: true, msg: Msg.FolderCopies { action: .Again } }) }
+    out.push(PrefButton { label: "Another folder…", msg: Msg.FolderCopies { action: .Choose } })
+    out.push(PrefButton { label: "Stop copying", msg: Msg.FolderCopies { action: .Stop } })
+    out
+}
+
+priv fn radio_count(s: Setting) -> u64 { match s { .Theme => 4, .Motion | .Notes | .Middle => 3, _ => 0 } }
+
+priv fn pref_line_h(x: PrefLine) -> f64 {
+    match x {
+        .Head { .. } => 26.0
+        .Note { .. } => 16.0
+        .Buttons { .. } => 38.0
+        .Set { of } => std.f64.max(PREF_ROW_H, RADIO_H * radio_count(of).to_f64() + 4.0)
+    }
+}
+
+/// How high all lines of a page are.
+pub fn pref_lines_h(m: Model, page: Page) -> f64 {
+    let h = 0.0
+    for x in pref_lines(m, page) { h += pref_line_h(x) }
+    h
+}
+
+// How many lines from `top` fit in a height, at least one.
+priv fn lines_shown(lines: [PrefLine], top: u64, h: f64) -> u64 {
+    let (y, count) = (0.0f64, 0u64)
+    for i in top..lines.len() {
+        y += pref_line_h(lines[i])
+        if y > h && count > 0 { break }
+        count += 1
+    }
+    count
+}
+
+// The last line that can be the first one without leaving room below.
+priv fn last_top(lines: [PrefLine], h: f64) -> u64 {
+    let (y, top) = (0.0f64, lines.len())
+    while top > 0 {
+        y += pref_line_h(lines[top - 1])
+        if y > h { break }
+        top -= 1
+    }
+    std.num.min(top, std.u64.saturating_sub(lines.len(), 1))
+}
+
+/// Draws the lines of a page from `x` and `y` in a width and a height, for a panel that begins at `panel_y` in the window.
+pub fn draw_pref_lines(mut v: ui.View<Msg>, m: Model, page: Page, x: f64, y: f64, w: f64, h: f64, panel_y: f64) {
+    let lines = pref_lines(m, page)
+    let top = std.num.min(m.prefs.parts.top, last_top(lines, h))
+    let shown = lines_shown(lines, top, h)
+    let t = pora_theme(m)
+    let small = ui.Font.sized(11.0, 0)
+    let bold = ui.Font.sized(12.0, ui.FACE_SEMIBOLD)
+    // All texts first: what is written after a control is not painted.
+    let at = y
+    for i in top..top + shown {
+        match lines[i] {
+            .Head { text } => write(mut v, text, x, at + 8.0, w, 16.0, TEXT, bold)
+            .Note { text } => write(mut v, text, x, at, w, 14.0, DIM_TEXT, small)
+            .Buttons { .. } => ()
+            .Set { of } => {
+                let text_w = w - CONTROL_W - 12.0
+                if m.prefs.parts.led == .Some(of) { block(mut v, x - 10.0, at + 4.0, 3.0, 32.0, rgb(LINK)) }
+                write(mut v, pref_name(m, of), x, at + 4.0, text_w, 16.0, TEXT, bold)
+                write(mut v, pref_says(m, of, panel_y + at + 2.0), x, at + 22.0, text_w, 14.0, DIM_TEXT, small)
+                if of is .Size { write(mut v, "${m.prefs.parts.size ?? m.prefs.size}%", x + w - 42.0, at + 11.0, 42.0, 14.0, TEXT, ui.Font.aligned(11.0, 0, .Right)) }
+            }
+        }
+        at += pref_line_h(lines[i])
+    }
+    // The line with the open list comes last: of two things at one place the later one gets the click.
+    for last in [false, true] {
+        at = y
+        for i in top..top + shown {
+            let listed = lines[i] is .Set { of } && m.prefs.parts.open is .Some(open) && open.0 == of
+            if listed == last {
+                v.stack_ix(i, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    match lines[i] {
+                        .Buttons { all } => draw_pref_buttons(mut v, all, x, at)
+                        .Set { of } => {
+                            // A switch leaves more room beside the name.
+                            draw_back(mut v, m, of, x, at, w - (if of is .Guard | .Windows | .Daily { 52.0 } else { CONTROL_W + 12.0 }))
+                            draw_control(mut v, m, of, t, x + w - CONTROL_W, at, panel_y)
+                        }
+                        _ => ()
+                    }
+                }
+            }
+            at += pref_line_h(lines[i])
+        }
+    }
+}
+
+priv fn draw_pref_buttons(mut v: ui.View<Msg>, all: [PrefButton], x: f64, y: f64) {
+    placed(mut v, "buttons", x, y + 4.0) { mut v => v.row("row", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+        for i in 0..all.len() {
+            let b = all[i]
+            let wide = std.f64.ceil(v.measure_text(b.label, ui.Font.sized(11.0, 0)).to_f64()) + 24.0
+            v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v => button(mut v, "press", b.label, if b.on { .On } else { .Plain }, wide, 26.0, false, b.msg.clone()) }
+        }
+    } }
+}
+
+// The sign that a setting is not as it began is the button that takes it back.
+priv fn draw_back(mut v: ui.View<Msg>, m: Model, s: Setting, x: f64, y: f64, w: f64) {
+    let .Some((to, msg)) = pref_back(m, s) else { return }
+    let name = pref_name(m, s)
+    let named = v.measure_text(name, ui.Font.sized(12.0, ui.FACE_SEMIBOLD)).to_f64() + 12.0
+    let text = "• Back to $to"
+    let wide = std.f64.min(std.f64.ceil(v.measure_text(text, ui.Font.sized(11.0, 0)).to_f64()) + 14.0, w - named)
+    placed(mut v, "back", x + named, y + 1.0) { mut v =>
+        value_button(mut v, "press", "$name, changed: back to $to", text, .Plain, wide, 20.0, ui.Font.aligned(11.0, 0, .Center), msg.clone())
+    }
+}
+
+priv fn draw_control(mut v: ui.View<Msg>, m: Model, s: Setting, t: poraui.theme.Theme, x: f64, y: f64, panel_y: f64) {
+    let name = pref_name(m, s)
+    if radio_count(s) > 0 {
+        let items = pref_items(m, s)
+        let from = v.decl.kind.len()
+        placed(mut v, "radio", x, y + 2.0) { mut v =>
+            poraui.radio_group(mut v, "all", items, pref_now(m, s) ?? items.len(), t, poraui.Choice {}) { to => Msg.Pref { msg: .Radio { of: s, to } } }
+        }
+        name_states(mut v, from, name)
+        return
+    }
+    // Neutral parts of a switch and a slider need an edge that stands out from the page.
+    let strong = poraui.theme.Theme { default: pora(BUTTON_EDGE), default_hover: .Some(pora(BUTTON_EDGE)), ..t.clone() }
+    match s {
+        .Guard | .Windows | .Daily => {
+            let on = pref_now(m, s) == .Some(1)
+            let .Some(msg) = pref_msg(m, s, 0) else { return }
+            placed(mut v, "switch", x + CONTROL_W - 40.0, y + 6.0) { mut v => poraui.switch(mut v, "turn", name, on, strong, poraui.Choice { compact: true }, msg.clone()) }
+        }
+        .Size => placed(mut v, "slider", x, y + 6.0) { mut v =>
+            let spec = poraui.Slider { min: 80.0, max: 150.0, step: 10.0, width: 152.0, show_label: false }
+            poraui.slider(mut v, "size", name, (m.prefs.parts.size ?? m.prefs.size).to_f32(), strong, spec) { percent => Msg.Pref { msg: .Size { percent } } }
+        }
+        _ => draw_select(mut v, m, s, t, x, y + 2.0, CONTROL_W, panel_y)
+    }
+}
+
+// The sentence of a setting. While its list is open and does not show all, that there are more.
+priv fn pref_says(m: Model, s: Setting, y: f64) -> str {
+    let count = pref_choices(m, s).len()
+    if m.prefs.parts.open is .Some(open) && open.0 == s && count > list_rows(m, y) { "$count choices. Scroll in the list for the others." } else { pref_about(m, s) }
+}
+
+// How many choices a list shows at once, for a select at this height of the window.
+priv fn list_rows(m: Model, y: f64) -> u64 { std.f64.clamp((m.h - y - SELECT_H - 30.0) / OPTION_H, 2.0, 10.0).to_u64() }
+
+// PoraUI tells a screen reader the choice of a select or a radio button and its state, but not which setting it is. This puts the name
+// of the setting into the descriptions of all that was drawn since the node `from`.
+priv fn name_states(mut v: ui.View<Msg>, from: u64, name: str) {
+    for i in 0..v.decl.marks.len() {
+        let k = v.decl.marks[i]
+        if k.node.to_u64() < from { continue }
+        let at = k.value_at.to_u64()
+        let was = (std.text.from_utf8_slice(v.decl.bytes[at..at + k.value_len.to_u64()]) ?? "").clone()
+        if was != "Radio option" && was != "Collapsed" && was != "Expanded" { continue }
+        let says = if was == "Radio option" { name.clone() } else { "$name, $was" }
+        v.decl.marks[i].value_at = v.decl.bytes.len().to_u32()
+        v.decl.marks[i].value_len = says.len().to_u32()
+        v.decl.bytes.push_bytes(says)
+    }
+}
+
+/// Draws the select of a setting at a place of the panel. Its list lies over the rest.
+pub fn draw_select(mut v: ui.View<Msg>, m: Model, s: Setting, t: poraui.theme.Theme, x: f64, y: f64, w: f64, panel_y: f64) {
+    let rows = list_rows(m, panel_y + y)
+    let spec = poraui.Picker { anchor: .Some(ui.Rect.new(x.to_f32(), y.to_f32(), w.to_f32(), SELECT_H.to_f32())), width: w.to_f32(), menu_width: std.f64.max(w, 170.0).to_f32(), rows, row_height: OPTION_H.to_f32() }
+    // PoraUI mixes the ground of the chosen one from the accent, and blue on that is hard to read in the dark themes.
+    let plain = poraui.theme.Theme { accent: pora(TEXT), ..t.clone() }
+    let name = pref_name(m, s)
+    let from = v.decl.kind.len()
+    if m.prefs.parts.open is .Some(open) && open.0 == s {
+        poraui.select(mut v, "select", name, std.Box.view(open.1), plain, spec) { move event => Msg.Pref { msg: .Pick { of: s, event } } }
+    } else {
+        poraui.select(mut v, "select", name, picker_of(m, s), plain, spec) { move event => Msg.Pref { msg: .Pick { of: s, event } } }
+    }
+    name_states(mut v, from, name)
+}
+
+// The choices for PoraUI, with their numbers as keys.
+priv fn pref_items(m: Model, s: Setting) -> Vec<poraui.Item> {
+    let names = pref_choices(m, s)
+    [poraui.Item { key: "$i", label: names[i].clone() } for i in 0..names.len()]
+}
+
+priv fn picker_of(m: Model, s: Setting) -> poraui.PickerState {
+    let out = poraui.PickerState.new(pref_items(m, s))
+    if pref_now(m, s) is .Some(now) { out.data.selected = poraui.core.SelectedKeys.from_keys(["$now"], .Single) }
+    out
+}
+
+/// A place that the search can lead to: the name of what is there, more words for it, its page and, if it has one, its setting.
+pub struct PrefPlace { pub name: str, pub words: str, pub page: Page, pub of: Option<Setting> = .None }
+
+// What the pages that draw themselves have, and the buttons of the others.
+priv const OTHER_PLACES: [(str, str, Page); 17] = [
+    ("Show my devices", "output speakers headphones microphone", .Audio)
+    ("Second output", "headphones listen first click whole mix talkback", .Second)
+    ("Colours of tracks", "apart brightness palette", .Appearance)
+    ("Edit and share your own colours", "background accent grid theme", .Appearance)
+    ("Keyboard shortcuts", "keys commands change reset another program chains screen reader", .Keyboard)
+    ("Local storage", "ask the browser to keep them used available", .Files)
+    ("Back up all songs", "copy save", .Files)
+    ("Space", "disk storage delete room", .Files)
+    ("Copies in a folder", "keep save another stop backup", .Files)
+    ("Your settings, for another computer", "save bring in go back file", .Files)
+    ("Plugins on this computer", "companion VST3 CLAP launch download pair code scan look for new plugins list", .Plugins)
+    ("Missing plugins", "earlier choices stand in", .Plugins)
+    ("MIDI controllers", "connect knob box Mackie Control desk learn assigned", .Controllers)
+    ("What comes in", "MIDI pedal keys look", .Controllers)
+    ("MIDI clock", "sync send offset drum machine", .Sync)
+    ("MIDI timecode", "sync film MTC frames", .Sync)
+    ("Follow input", "sync slave clock", .Sync)
+]
+
+priv fn page_of(s: Setting) -> Page {
+    match s {
+        .Theme | .Own | .Size | .Motion | .Language | .Notes | .Middle | .Windows => .Appearance
+        .Daily => .Files
+        _ => .Audio
+    }
+}
+
+// Whether a page shows a setting now. An ASIO driver or an update is not there on every computer.
+priv fn pref_is_shown(m: Model, s: Setting) -> bool {
+    let lines = pref_lines(m, page_of(s))
+    lines.view_of().any({ x => x is .Set { of } && of == s })
+}
+
+/// The places with all words of a text in their name, sentence, choices or page. Accents and capitals do not matter.
+pub fn pref_places(m: Model, text: str) -> Vec<PrefPlace> {
+    let wanted = [poraui.core.Filter.query(x, .Base) for x in text.split(" ") if !x.is_empty()]
+    let all: Vec<PrefPlace> = []
+    for s in SETTINGS {
+        if !pref_is_shown(m, s) { continue }
+        let more = match s { .Guard => "guard let through", .Theme => "theme", .Size => "zoom", .Motion => "animations", .Middle => "octave", _ => "" }
+        all.push(PrefPlace { name: pref_name(m, s), words: "${pref_about(m, s)} ${std.text.join(pref_choices(m, s), " ")} $more", page: page_of(s), of: .Some(s) })
+    }
+    for (name, words, page) in OTHER_PLACES { all.push(PrefPlace { name: name.clone(), words: words.clone(), page }) }
+    [x for x in move all if wanted.view_of().all({ f => f.matches("${x.name} ${x.words} ${page_name(m, x.page)}") })]
+}
+
+priv fn page_name(m: Model, page: Page) -> str {
+    let i = SECTIONS.find_index({ x => x == section_of(page) }) ?? 0
+    tr(m.prefs.lang, SECTION_KEYS[i])
+}
+
+/// Draws what the search found in place of a page.
+pub fn draw_pref_places(mut v: ui.View<Msg>, m: Model, x: f64, y: f64, w: f64, h: f64) {
+    let all = pref_places(m, m.prefs.parts.find)
+    let shown = std.num.min(all.len(), (h / FOUND_H).to_u64())
+    if all.is_empty() { write(mut v, "No setting has all of these words.", x, y + 6.0, w, 14.0, TEXT, ui.Font.sized(11.0, 0)) }
+    placed(mut v, "found", x - 8.0, y) { mut v =>
+        for i in 0..shown { v.col_ix(i, ui.Box { h: px(FOUND_H) }) { mut v =>
+            choice(mut v, "place", "${all[i].name} · ${page_name(m, all[i].page)}", w + 8.0, false, FIELD, Msg.Pref { msg: .Lead { at: i } })
+        } }
+    }
+}
+
+/// Draws the field of the search.
+pub fn draw_pref_search(mut v: ui.View<Msg>, m: Model, x: f64, y: f64, w: f64) {
+    placed(mut v, "find", x, y) { mut v =>
+        let spec = poraui.Input { width: px(w), size: .Sm }
+        poraui.search_field(mut v, "field", "Find a setting", m.prefs.parts.find, pora_theme(m), spec) { move text => Msg.Pref { msg: .Find { text } } }
+    }
+    // The browser does not show the name of a field in it.
+    if m.prefs.parts.find.is_empty() {
+        v.stack("hint", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            write(mut v, "Find a setting", x + 32.0, y + 9.0, w - 36.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        }
+    }
+}
+
+/// Draws the sections as tabs that stand upright.
+pub fn draw_pref_tabs(mut v: ui.View<Msg>, m: Model, x: f64, y: f64, w: f64) {
+    // Blood takes some letters for narrower than they are, and a tab cuts its name off there. The spaces give it room.
+    let items = [poraui.Item { key: x.key.clone(), label: "${x.label}  " } for x in pref_items(m, .Section)]
+    placed(mut v, "sections", x, y) { mut v =>
+        let spec = poraui.Tabs { orientation: .Vertical, secondary: true, size: .Md, item_width: w.to_f32() }
+        poraui.tabs(mut v, "tabs", items, pref_now(m, .Section) ?? 0, pora_theme(m), spec) { to => Msg.Pref { msg: .Section { to } } }
+    }
+}
+
+/// Draws the buttons that turn a page which does not fit. Nothing if it does.
+pub fn draw_pref_turns(mut v: ui.View<Msg>, m: Model, page: Page, x: f64, y: f64, h: f64) {
+    let lines = pref_lines(m, page)
+    let last = last_top(lines, h)
+    if last == 0 { return }
+    let top = std.num.min(m.prefs.parts.top, last)
+    placed(mut v, "turn", x, y) { mut v => group(mut v, "box") { mut v =>
+        button(mut v, "back", "Earlier", if top > 0 { .Plain } else { .Off }, 64.0, 24.0, true, Msg.Pref { msg: .Turn { down: false } })
+        button(mut v, "on", "Later", if top < last { .Plain } else { .Off }, 64.0, 24.0, true, Msg.Pref { msg: .Turn { down: true } })
+    } }
+}
+
+/// Scrolls a page of lines. Its height is that of the panel.
+pub fn Model.scroll_prefs(mut m: Model, rows: i64) {
+    let .Preferences { page } = m.menu else { return }
+    if !has_lines(page) { return }
+    let last = last_top(pref_lines(m, page), pref_room(m))
+    m.prefs.parts.top = std.num.min(scrolled(std.num.min(m.prefs.parts.top, last), rows), last)
+    m.prefs.parts.open = .None
+    m.stale = true
+}
+
+/// Forgets what was typed and open, when the preferences or another page open.
+pub fn Model.fresh_prefs(mut m: Model) { m.prefs.parts = PrefParts { held: m.prefs.parts.held } }
+
+/// Takes what a control of the preferences asks for. Returns what the app always had for it, if it is a choice.
+pub fn Model.on_pref(mut m: Model, move msg: PrefMsg, mut cmds: ui.Cmds<Msg>) -> Option<Msg> {
+    m.stale = true
+    match move msg {
+        .Find { text } => {
+            if text.len() <= LONGEST_QUERY { m.prefs.parts.find = move text }
+            m.prefs.parts.open = .None
+            .None
+        }
+        .Lead { at } => {
+            let found = pref_places(m, m.prefs.parts.find)
+            if at >= found.len() { return .None }
+            let (page, of) = (found[at].page, found[at].of)
+            m.fresh_prefs()
+            m.menu = .Preferences { page }
+            m.ask(PREFERENCES, 0.0)
+            if page is .Plugins { m.ask(FIND_COMPANION, 0.0) }
+            if of is .Some(s) {
+                let lines = pref_lines(m, page)
+                let line = lines.view_of().find_index({ x => x is .Set { of: here } && here == s }) ?? 0
+                m.prefs.parts.led = .Some(s)
+                m.prefs.parts.top = std.num.min(line, last_top(lines, pref_room(m)))
+            }
+            .None
+        }
+        .Section { to } => pref_msg(m, .Section, to.focus(mut cmds))
+        .Radio { of, to } => pref_msg(m, of, to.focus(mut cmds))
+        .Size { percent } => {
+            let size = percent.round().to_u32()
+            if m.prefs.parts.held { m.prefs.parts.size = .Some(size); return .None }
+            .Some(Msg.UseSize { percent: size })
+        }
+        .Turn { down } => { m.scroll_prefs(if down { 4 } else { -4 }); .None }
+        .Pick { of, event } => {
+            let state = match std.mem.replace(mut m.prefs.parts.open, .None) {
+                .Some((was, s)) if was == of => std.Box.into_inner(move s)
+                _ => picker_of(m, of)
+            }
+            let picked = state.apply(event, mut cmds)
+            if state.overlay.open { m.prefs.parts.open = .Some((of, std.Box.new(move state))) }
+            if picked is .Some(at) { pref_msg(m, of, at) } else { .None }
+        }
+    }
+}
+
+/// The browser took the pointer away: the size under it does not count.
+pub fn Model.pref_cancel(mut m: Model) {
+    if !m.prefs.parts.held { return }
+    m.prefs.parts.held = false
+    m.prefs.parts.size = .None
+    m.stale = true
+}
+
+/// Follows the button of the pointer. When it is released, the size that was chosen with the slider counts.
+pub fn Model.pref_pointer(mut m: Model, down: bool) {
+    m.prefs.parts.held = down
+    if down { return }
+    let .Some(size) = std.mem.replace(mut m.prefs.parts.size, .None) else { return }
+    m.stale = true
+    if size != m.prefs.size { m.ask(USE_SIZE, size.to_f64()) }
+}

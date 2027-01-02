@@ -27,8 +27,10 @@ priv const NEIGHBOURS: u64 = 8
 /// One step of the interface: an event or a frame. After Escape or a button that closes, the focus returns.
 pub fn step_app(mut m: Model, mut s: ui.web.Surface<Msg>, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32) -> ui.web.FrameHeader {
     let press = kind == ui.engine.EV_A11Y_ACTION && mods == ui.engine.A11Y_ACT_PRESS
+    if kind == ui.engine.EV_BLUR { m.pref_cancel() }
     // Moves and frames, which come all the time, cost nothing here.
     if !press && kind != ui.engine.EV_KEY && kind != ui.engine.EV_DOWN && kind != ui.engine.EV_UP { return s.step_with(mut m, now_ns, kind, mods, a, b, draw_either, on) }
+    if kind == ui.engine.EV_DOWN { m.pref_pointer(true) }
     let before = s.controls.clone()
     // A press through the page names its control, which may not have the focus yet.
     let from = if press { ui.engine.a11y_event_id(ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }).bits }
@@ -37,6 +39,7 @@ pub fn step_app(mut m: Model, mut s: ui.web.Surface<Msg>, now_ns: u64, kind: u32
     let closes = kind == ui.engine.EV_KEY && a == ESCAPE_KEY || closes_by_name(s, from)
     if m.openings.note_way(press, kind, a) { s.win.invalidate() }
     let h = s.step_with(mut m, now_ns, kind, mods, a, b, draw_either, on)
+    if kind == ui.engine.EV_UP { m.pref_pointer(false) }
     if h.quit { return h }
     let to = s.win.focused().bits
     let followed = std.mem.replace(mut m.openings.followed, false)

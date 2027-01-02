@@ -275,7 +275,10 @@ pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) ->
     if m.menu is .ConvertFiles { return m.wheel_convert(dy) }
     if m.menu is .Practice { m.scroll_practice(m.wheel_rows(dy, PRACTICE_ROW_H)); return true }
     if m.menu is .UndoSteps { m.scroll_steps(m.wheel_rows(dy, STEP_H)); return true }
+    // An open list scrolls by itself.
+    if m.menu is .Preferences { .. } && m.prefs.parts.open.is_some() { return false }
     if m.menu is .Preferences { page: .Keyboard } { m.scroll_keys(m.wheel_rows(dy, ITEM_H)); return true }
+    if m.menu is .Preferences { page: .Audio | .Appearance | .Files } { m.scroll_prefs(m.wheel_rows(dy, ITEM_H)); return true }
     if m.menu is .LiveSets { return m.wheel_live_sets(dy) }
     if m.menu is .LeftOut {
         let lines = m.wheel_rows(dy, 18.0)

@@ -22,16 +22,3 @@ pub fn app_desktop_updates(handle: u64, version: [u8], automatic: u32) {
     s.model.desktop_updates = DesktopUpdates { version: lines[0].clone(), missing, automatic: automatic != 0 }
     s.model.stale = true
 }
-
-/// The last row in Preferences, Files.
-pub fn desktop_update_row(mut v: ui.View<Msg>, updates: DesktopUpdates, x: f64, y: f64) {
-    if updates.version.is_empty() { return }
-    placed(mut v, "updates", x, y) { mut v =>
-        v.row("row", ui.Box { h: px(26.0), gap: 6.0, align: .Center }) { mut v =>
-            line(mut v, "version", "Bloodline ${updates.version}", 12.0, 0, TEXT)
-            button(mut v, "check", "Look for updates", .Plain, 120.0, 26.0, false, Msg.CheckUpdate)
-            tick_box(mut v, "automatic updates", updates.automatic, Msg.AutoUpdate)
-            line(mut v, "daily", "Look daily", 12.0, 0, TEXT)
-        }
-    }
-}

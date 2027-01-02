@@ -45,3 +45,177 @@ test "the page Files names what the installed program did not find, and nothing 
     r.redraw()
     assert !painted_text(r).contains("Not found")
 }
+
+// Chooses in a select of the preferences: opens it by what it shows now, then presses the other one.
+pub fn Rig.choose(mut r: Rig, now: str, other: str) {
+    r.click_on(0, now)
+    let all = r.controls(other)
+    assert all.len() > 0
+    let (x, y, w, h) = all[all.len() - 1]
+    r.click(0, x + w / 2.0, y + h / 2.0)
+}
+
+priv fn prefs_rig(w: f64, h: f64, page: Page) -> Rig {
+    let r = Rig { m: Model.new(w, h), s: ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false), t: 0 }
+    assert r.m.set_outputs(2, 0, "Speakers\nHeadphones")
+    r.m.desktop_updates = DesktopUpdates { version: "0.1.0" }
+    r.m.driver = SoundDriver { names: ["One", "Two"], chosen: 0 }
+    r.m.menu = .Preferences { page }
+    r.redraw()
+    r
+}
+
+// Gives the model what the host would answer.
+priv fn answer_prefs(mut m: Model) {
+    for (effect, x) in m.effects.clone() {
+        let n = x.to_u32()
+        match effect {
+            42 => m.prefs.chosen = n
+            88 => if n < 4 { m.prefs.theme = n; m.prefs.own_key = "" } else { m.prefs.own_key = READY_OWN[(n - 4).to_u64()].key.clone() }
+            89 => m.prefs.size = n
+            460 => m.driver.chosen = n
+            467 => m.desktop_updates.automatic = !m.desktop_updates.automatic
+            USE_MOTION => m.prefs.motion = n
+            _ => ()
+        }
+    }
+    m.effects.clear()
+    m.stale = true
+}
+
+test "every setting asks for what it always did, and the way back gives the first value" {
+    let wanted = [
+        (Setting.Driver, 2u64, (460u32, 2.0f64)), (.Output, 2, (42, 2.0)), (.Guard, 0, (933, 0.0)), (.Theme, 2, (88, 2.0)), (.Own, 1, (88, 5.0))
+        (.Size, 4, (89, 120.0)), (.Motion, 1, (USE_MOTION, 1.0)), (.Language, 1, (231, 1.0)), (.Notes, 2, (981, 7.0)), (.Middle, 0, (981, 0.0))
+        (.Daily, 0, (467, 0.0))
+    ]
+    for (s, at, effect) in wanted {
+        let r = prefs_rig(1440.0, 900.0, .Appearance)
+        let first = pref_now(r.m, s)
+        assert pref_back(r.m, s).is_none()
+        let _ = on(mut r.m, pref_msg(r.m, s, at) ?? Msg.Escape, ui.Cmds.new())
+        assert r.m.effects.contains(effect)
+        answer_prefs(mut r.m)
+        assert pref_now(r.m, s) == .Some(at) && pref_back(r.m, s).is_some()
+        // The sign stands on the page, and pressing it takes the change back.
+        r.m.menu = .Preferences { page: if s is .Driver | .Output | .Guard { .Audio } else if s is .Daily { .Files } else { .Appearance } }
+        if s is .Driver { r.m.prefs.outputs = .Fixed }
+        r.redraw()
+        let (to, _) = pref_back(r.m, s) ?? ("", Msg.Escape)
+        r.click_on(0, "${pref_name(r.m, s)}, changed: back to $to")
+        answer_prefs(mut r.m)
+        assert pref_now(r.m, s) == first && pref_back(r.m, s).is_none()
+    }
+    let r = prefs_rig(1440.0, 900.0, .Appearance)
+    r.click_on(0, "Open instrument windows by themselves")
+    assert !r.m.prefs.auto_windows && pref_back(r.m, .Windows).is_some()
+    assert pref_msg(r.m, .Theme, 4).is_none() && pref_msg(r.m, .Output, 3).is_none()
+}
+
+test "a setting is found by its old name, and the search leads to it also where the page does not fit" {
+    let r = prefs_rig(1280.0, 500.0, .Audio)
+    for (text, name) in [
+        ("play sound", "Play sound through"), ("loud noise", "Loud noise fades out"), ("high contrast", "Colours"), ("your own colours", "Your own colours"), ("warm dark", "Your own colours")
+        ("size of the interface", "Size of the interface"), ("150%", "Size of the interface"), ("less motion", "Motion"), ("language", "Language"), ("names of notes", "Names of notes")
+        ("middle c", "Name of middle C"), ("OPEN instrument windows", "Open instrument windows by themselves"), ("look daily", "Look for updates daily"), ("colours of tracks", "Colours of tracks")
+        ("back up all songs", "Back up all songs"), ("second output", "Second output"), ("timecode", "MIDI timecode"), ("mackie", "MIDI controllers"), ("missing plugins", "Missing plugins")
+    ] {
+        assert pref_places(r.m, text).view_of().any({ x => x.name == name })
+    }
+    assert pref_places(r.m, "a driver rate nobody has").is_empty()
+    let _ = on(mut r.m, .Pref { msg: .Find { text: "middle c" } }, ui.Cmds.new())
+    r.redraw()
+    r.click_on(0, "Name of middle C · Appearance")
+    assert r.m.menu == (Menu.Preferences { page: .Appearance }) && r.m.prefs.parts.led == .Some(.Middle) && r.m.prefs.parts.find.is_empty()
+    r.click_on(0, "C5")
+    assert r.m.prefs.notes.middle == 5
+}
+
+test "the slider changes the size when it is let go, and the keys change it at once" {
+    let r = prefs_rig(1440.0, 900.0, .Appearance)
+    let (x, y, w, h) = r.control("Size of the interface")
+    r.press(0, x + 12.0, y + h / 2.0)
+    r.move_to(0, x + w - 12.0, y + h / 2.0)
+    assert !r.m.effects.view_of().any({ e => e.0 == 89 }) && r.m.prefs.parts.size == .Some(150)
+    r.send(5, 0, x + w - 12.0, y + h / 2.0)
+    assert [e for e in r.m.effects if e.0 == 89] == [(89, 150.0)]
+    r.m.effects.clear()
+    r.m.prefs.size = 100
+    r.redraw()
+    r.key(0, 63235.0)
+    assert [e for e in r.m.effects if e.0 == 89] == [(89, 110.0)]
+}
+
+test "in a narrow window the sections are a select, and all pages and their buttons are in the window" {
+    for (w, h) in [(700.0f64, 420.0f64), (1280.0, 720.0)] { for page in SECTIONS {
+        let r = prefs_rig(w, h, page)
+        for (x, y, cw, ch) in r.controls("") { assert x >= 0.0 && y >= 0.0 && x + cw <= w && y + ch <= h }
+        assert r.m.prefs_narrow() == (w < 1000.0) && r.controls("Close").len() == 1
+    } }
+    let r = prefs_rig(700.0, 420.0, .Audio)
+    r.choose("Audio", "Sync")
+    assert r.m.menu == (Menu.Preferences { page: .Sync })
+    // The rest of a long page is one press away.
+    r.m.menu = .Preferences { page: .Appearance }
+    r.redraw()
+    assert r.controls("do re mi").is_empty()
+    for _ in 0..3 { r.click_on(0, "Later") }
+    assert r.controls("do re mi").len() == 1 && r.controls("Dark").is_empty()
+}
+
+test "what a driver needs is said before the click" {
+    let r = driver_rig(0, 384)
+    for s in [Setting.Driver, .DriverRate, .DriverBuffer, .DriverPair] { assert pref_about(r.m, s).contains("restarts the sound") }
+    assert !pref_about(r.m, .Output).contains("restarts")
+}
+
+// What a screen reader hears after the name of a control.
+priv fn said_after(r: Rig, name: str) -> str {
+    let nodes = Vec.filled<ui.engine.A11yNode>(500, ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 })
+    let names = Vec.filled<u8>(20000, 0)
+    let count = r.s.copy_controls(mut nodes).to_u64()
+    let _ = r.s.copy_names(mut names)
+    for n in nodes[0..count] {
+        let (at, value) = (n.label_at.to_u64(), n.value_at.to_u64())
+        if names[at..at + n.label_len.to_u64()] == std.bytes.of_str(name) { return (std.text.from_utf8_slice(names[value..value + n.value_len.to_u64()]) ?? "").clone() }
+    }
+    "no such control"
+}
+
+test "a list with more choices than it shows scrolls with the wheel, and its last one can be pressed" {
+    let r = prefs_rig(1280.0, 720.0, .Audio)
+    assert r.m.set_outputs(2, 0, std.text.join(["Out $i" for i in 1..15], "\n"))
+    r.redraw()
+    let first = "The computer's default output"
+    assert said_after(r, first) == "The browser plays through, Collapsed"
+    r.click_on(0, first)
+    r.redraw()
+    assert said_after(r, first) == "The browser plays through, Expanded"
+    assert painted_text(r).contains("15 choices. Scroll in the list for the others.") && r.controls("Out 14").is_empty()
+    let all = r.controls("Out 3")
+    let (x, y, w, h) = all[0]
+    r.move_to(0, x + w / 2.0, y + h / 2.0)
+    assert !r.m.wheel(x + w / 2.0, y + h / 2.0, 0.0, 120.0, 0)
+    for _ in 0..8 { r.send(6, 0, 0.0, -100.0) }
+    assert r.m.prefs.parts.open.is_some()
+    let last = r.controls("Out 14")
+    assert last.len() == 1
+    r.click(0, last[0].0 + w / 2.0, last[0].1 + last[0].3 / 2.0)
+    assert r.m.effects.contains((42, 14.0))
+}
+
+test "each choice of the preferences says of which setting it is" {
+    let r = prefs_rig(1440.0, 900.0, .Appearance)
+    for (name, says) in [("Dark", "Colours"), ("English", "Language, Collapsed"), ("Less motion", "Motion"), ("do re mi", "Names of notes"), ("C5", "Name of middle C")] { assert said_after(r, name) == says }
+}
+
+test "a press on the size that the browser takes away changes nothing, and the keys work afterwards" {
+    let r = prefs_rig(1440.0, 900.0, .Appearance)
+    let (x, y, w, h) = r.control("Size of the interface")
+    r.press(0, x + w - 12.0, y + h / 2.0)
+    assert r.m.prefs.parts.size.is_some()
+    r.send(ui.engine.EV_BLUR, 0, 0.0, 0.0)
+    assert r.m.prefs.parts.size.is_none() && !r.m.effects.view_of().any({ e => e.0 == 89 })
+    r.key(0, 63235.0)
+    assert r.m.effects.contains((89, 110.0))
+}
