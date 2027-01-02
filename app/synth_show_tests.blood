@@ -115,3 +115,20 @@ test "pointing at a knob of the Synth makes its line bold in the same place, and
     // The line below the others is no second control.
     assert r.controls("One note from its start to its end").len() == 1
 }
+
+test "one voice of the Synth without glide starts each key anew, and a key let go ends the note though another is down" {
+    for (glide, joined) in [(0.0f64, false), (0.1, true)] {
+        let r = show_rig([(catalog.SYNTH_ONE_VOICE, 1.0), (catalog.SYNTH_GLIDE, glide), (catalog.SYNTH_RELEASE, 0.2)])
+        r.m.face.playing = r.m.track_of(edited(r))
+        r.m.live_play.held[60] = true
+        r.wait(60)
+        r.m.live_play.held[64] = true
+        r.wait(3)
+        let at = (r.m.synth_show.view().now ?? 0).to_f64() * r.m.synth_show.view().step
+        assert (at > 0.9) == joined
+        // Only the slide goes back to the key that is still down.
+        r.m.live_play.held[64] = false
+        r.wait(40)
+        assert r.m.synth_show.view().now.is_some() == joined
+    }
+}

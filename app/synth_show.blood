@@ -211,7 +211,8 @@ priv fn Model.follow_note(mut m: Model, mut s: SynthShow) {
 // Finds the newest note, and where one voice goes on from key to key.
 priv fn Model.hear_synth(m: Model, mut s: SynthShow, x: session.Device, track: u32) {
     let glide = x.params[catalog.SYNTH_GLIDE.to_u64()]
-    let one = x.params[catalog.SYNTH_ONE_VOICE.to_u64()] == 1.0
+    // Without glide one voice starts each key anew, and goes back to none: see `note_on` and `note_off` in synth/synth.blood.
+    let one = x.params[catalog.SYNTH_ONE_VOICE.to_u64()] == 1.0 && glide > 0.0
     let down = [false; 128]
     if m.live_track() == track { down = m.live_play.held }
     let clock = m.clock.now
