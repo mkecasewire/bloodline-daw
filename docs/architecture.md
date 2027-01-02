@@ -1751,7 +1751,7 @@ dB; and 31 bands of the spectrum from 20 Hz to 20 kHz in dB. −120 is silence. 
 after it are measured, after the main fader and without the metronome. Playing from 0 s starts again, by a play, a seek or a count-in; loops and other seeks
 continue. `bl_measure` allocates, `bl_render` does not. Without a measurement there is only a check in each render step.
 
-`bl_watched` writes 70 numbers (937 for Phase fit, 82 for Dynamic EQ, 76 for Resonators, 134 for a Vocoder, 74 for Rotating speaker, 79 for Sing back, 72 for the gate, 71 for Bad line, 71 for Wooden body, 71 for Chorus, Flanger and Phaser, 101 for Bass and air, 263 for a Transient shaper, 118 for Make room, 72 for Glue, 73 for Distortion, 72 for Deep end, 74 for Throw, 94 for Width, 140 for the Stereo tool, 75 for Stop and start, 72 for Live tuning) about the effect that is open in the app: the most it turned down since the last call, in dB,
+`bl_watched` writes 70 numbers (937 for Phase fit, 82 for Dynamic EQ, 76 for Resonators, 134 for a Vocoder, 74 for Rotating speaker, 79 for Sing back, 72 for the gate, 71 for Bad line, 71 for Wooden body, 71 for Chorus, Flanger and Phaser, 101 for Bass and air, 263 for a Transient shaper, 118 for Make room, 72 for Glue, 73 for Distortion, 72 for Deep end, 74 for Throw, 94 for Width, 140 for the Stereo tool, 75 for Stop and start, 72 for Live tuning, 72 for Tremolo and pan) about the effect that is open in the app: the most it turned down since the last call, in dB,
 and the peak of the sound it goes by, which is another track's if it follows one; the level before and after it over 300 ms, and the
 loudness before and after over three seconds, −120 until those have passed; then 31 bands from 20 Hz to 20 kHz before it
 and 31 after it, and the peaks before and after it since the last call. Levels are in dB, −120 for silence. Only one effect is watched; the app asks the host for it with request 227 when
@@ -1800,6 +1800,7 @@ For Live tuning (35) two more follow, only while it is open: the pitch that was 
 For the Stereo tool (13) 70 more follow, added up since the last call (`fx.StereoEar`): before it, then after it, the energy from each
 of 32 directions (0 the middle, 8 only right, 16 both sides against each other, 24 only left), then that of the left side, of the right
 side, and the sum of left times right. `app/stereo_field_show.blood` draws them.
+For Tremolo and pan (28) two more follow: where its left side is in the turn, from 0 to 1, and how many turns a second it makes now.
 For a Sampler or Granular whose panel is open, `bl_watched` writes instead where each voice or grain is in the recording, from 0 to 1. Behind each
 voice of a Sampler stands how loud its note is now, by its envelope, velocity and **Level**, also from 0 to 1.
 Nothing is written while it is silent.

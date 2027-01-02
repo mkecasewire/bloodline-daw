@@ -368,3 +368,30 @@ test "live tuning reports what was sung and what came out, and the sound stays t
     assert e.read_watch(mut out) == WATCHED + fx.LIVE_TUNE_HEARD
     assert out[WATCHED] > 59.0 && out[WATCHED] < 60.2
 }
+
+priv fn tremolo_song(hz: f64) -> Vec<f64> {
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 90_000.0)]), [(13.0, 0.0, catalog.TREMOLO)])
+    words[settings_at(1) + catalog.TRM_RATE.to_u64()] = hz
+    words
+}
+
+test "an open Tremolo and pan reports where its own turn is, also after its rate changed" {
+    let e = open()
+    assert e.begin_sample(1, 1, 90_000) && e.write_sample(1, 0, 0, Vec.filled(90_000, 0.5f32))
+    assert e.set_plan(tremolo_song(4.0)) == PLAN_OK
+    e.set_watch(13)
+    assert e.play(0.0)
+    let rate = e.rate
+    let _ = render(mut e, 12_800, 128)
+    let out: Vec<f32> = Vec.filled(WATCHED + 2, 9.0)
+    assert e.read_watch(mut out) == WATCHED + 2
+    let first = 4.0 * 12_799.0 / rate
+    assert std.f64.abs(out[WATCHED].to_f64() - (first - std.f64.floor(first))) < 0.001 && out[WATCHED + 1] == 4.0
+    // It goes on from there and does not jump to where the new rate would have been.
+    assert e.set_plan(tremolo_song(2.0)) == PLAN_OK
+    let _ = render(mut e, 12_800, 128)
+    assert e.read_watch(mut out) == WATCHED + 2 && out[WATCHED + 1] == 2.0
+    let next = first + 2.0 * 12_800.0 / rate
+    let gap = std.f64.abs(out[WATCHED].to_f64() - (next - std.f64.floor(next)))
+    assert gap < 0.03
+}
