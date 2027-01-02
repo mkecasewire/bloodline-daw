@@ -392,7 +392,7 @@ export function controlRole(value) {
 // keyboard and screen readers would stop at them for nothing. PoraUI gives the tabs and the choices of a list only a value, which is
 // then the name.
 export const forKeys = controls => controls
-  .map(c => c.name || !(c.flags & A11Y_FLAG.selectable) || c.value?.startsWith('\u0001') ? c : { ...c, name: c.value.trim() })
+  .map(c => c.name || !(c.flags & A11Y_FLAG.selectable) || c.value?.startsWith('\u0001') ? c : { ...c, name: c.value.trim(), value: '' })
   .filter(c => c.name || c.role === ROLE.textField)
 // Bloodline: the title of a panel that lies over the page: its first text of 13 pixels or more. Menus have none.
 export const panelTitle = runs => runs.find(r => r.overlay && r.size >= 13 && r.text.trim())?.text ?? ''
