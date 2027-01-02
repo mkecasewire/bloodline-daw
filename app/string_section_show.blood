@@ -110,15 +110,9 @@ pub fn section_show_heard(m: Model, x: session.Device) -> [bool; 4] {
     heard
 }
 
-priv fn section_show_from(m: Model, desk: u64, j: u64, players: u64, divide: bool, width: f64) -> (f64, f64) {
-    if m.face.section_from_set {
-        let old = std.num.clamp(m.face.section_from_players, 1u64, 16u64)
-        let slot = desk * 16 + std.num.min(j, old - 1)
-        (m.face.section_from_x[slot], m.face.section_from_y[slot])
-    } else {
-        let from_players = if m.face.section_from_players == 0 { players } else { m.face.section_from_players }
-        section_show_home(desk, std.num.min(j, from_players - 1), from_players, m.face.section_from_divide, m.face.section_from_width)
-    }
+priv fn section_show_from(m: Model, desk: u64, j: u64, players: u64) -> (f64, f64) {
+    let from_players = if m.face.section_from_players == 0 { players } else { m.face.section_from_players }
+    section_show_home(desk, std.num.min(j, from_players - 1), from_players, m.face.section_from_divide, m.face.section_from_width)
 }
 
 /// Seat of one player during a walk, without the bow.
@@ -126,7 +120,7 @@ priv fn section_show_seat(m: Model, desk: u64, j: u64, players: u64, divide: boo
     let to = section_show_home(desk, j, players, divide, width)
     if m.rotor.still || m.face.section_morph >= 1.0 { return to }
     let i = desk * 16 + j
-    section_show_walk(section_show_from(m, desk, j, players, divide, width), to, m.face.section_morph, i)
+    section_show_walk(section_show_from(m, desk, j, players), to, m.face.section_morph, i)
 }
 
 /// Where one player sits now, including the walk and, while they play, the bow.
@@ -206,26 +200,6 @@ pub fn draw_section_show(mut v: ui.View<Msg>, m: Model, x: session.Device, size:
     })
 }
 
-priv fn Model.section_show_snap(mut m: Model, x: session.Device) {
-    let players = if m.face.section_to_players == 0 {
-        std.num.clamp(m.value_now(x, catalog.SECTION_PLAYERS).to_u64(), 1u64, 16u64)
-    } else { m.face.section_to_players }
-    let divide = m.face.section_to_divide
-    let width = m.face.section_to_width
-    for desk in 0..SECTION_SHOW_DESKS {
-        for j in 0..players {
-            let (px, py) = section_show_seat(m, desk, j, players, divide, width)
-            let i = desk * 16 + j
-            m.face.section_from_x[i] = px
-            m.face.section_from_y[i] = py
-        }
-    }
-    m.face.section_from_players = players
-    m.face.section_from_divide = divide
-    m.face.section_from_width = width
-    m.face.section_from_set = true
-}
-
 /// Walks the dots when the seats change, and keeps the picture moving only while something happens.
 pub fn Model.advance_section(mut m: Model, passed: f64) {
     if m.face.device == 0 { return }
@@ -242,19 +216,17 @@ pub fn Model.advance_section(mut m: Model, passed: f64) {
         m.face.section_from_width = width
         m.face.section_stamp = stamp
         m.face.section_morph = 1.0
-        m.face.section_from_set = false
     } else if stamp != m.face.section_stamp {
         let width_only = players == m.face.section_to_players && divide == m.face.section_to_divide && group == m.face.section_to_group
         if width_only {
-            // Width follows the seats at once, or keeps a walk that is already under way.
-            if m.face.section_morph >= 1.0 { m.face.section_from_set = false }
-        } else if m.rotor.still {
-            m.face.section_morph = 1.0
-            m.face.section_from_set = false
-        } else {
-            m.section_show_snap(x)
-            m.face.section_morph = 0.0
+            // Width follows the seats at once. A walk already under way keeps its place and its new homes.
+        } else if m.face.section_morph >= 1.0 {
+            m.face.section_from_players = m.face.section_to_players
+            m.face.section_from_divide = m.face.section_to_divide
+            m.face.section_from_width = m.face.section_to_width
+            m.face.section_morph = if m.rotor.still { 1.0 } else { 0.0 }
         }
+        // A second change during a walk keeps the morph, so no dot jumps back to the seats before the first change.
         m.face.section_stamp = stamp
         m.stale = true
     }
@@ -291,7 +263,6 @@ pub fn Model.advance_section(mut m: Model, passed: f64) {
         else { m.face.section_morph = std.f64.min(1.0, m.face.section_morph + passed / SECTION_SHOW_WALK_S) }
         m.stale = true
         if !m.rotor.still { m.rotor.turns = true }
-        if m.face.section_morph >= 1.0 { m.face.section_from_set = false }
     }
     if section_show_moves(m, x) && !m.rotor.still {
         m.rotor.turns = true
