@@ -1200,6 +1200,7 @@ const CALLS = {
     app_cursor: ['h'],
     app_page_waits: ['h'],
     app_floating_panels: ['h', 'out64'],
+    app_toasts_size: ['h'],
     app_face_info: ['h'],
     app_face_keys: ['h'],
     app_face_layout: ['h'],

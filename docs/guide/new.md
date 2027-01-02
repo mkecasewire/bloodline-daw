@@ -75,6 +75,9 @@ takes the marks away.
   and before a recording that waits for the bar, the ring counts down.
 - **Find a preference by its name.** The pages of Preferences are listed at the left, with a search above them. Each setting says
   in one sentence what it does. A dot marks what you changed, and one click takes it back. [Preferences: Appearance](app)
+- **Read a message before it goes.** Messages now show in the lower right corner for six seconds, and one that says that
+  something failed stays until you close it. **Undo** in a message takes back the step it tells of. Press **Messages** at the
+  bottom right to read the last twenty again.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

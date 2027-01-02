@@ -290,6 +290,13 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
   // geometry throughout a menu change. Only the page surface can ask the frame to step aside.
   function giveWay() {
     if (popped) return
+    // The song paints its messages in the lower right corner. The window leaves that corner out while there are any.
+    const size = x.app_toasts_size?.(handle) ?? 0
+    const box = size && frame.getBoundingClientRect()
+    const left = size && innerWidth - Math.floor(size / 65536) - box.left, top = size && innerHeight - size % 65536 - box.top
+    const clip = size && left < box.width && top < box.height
+      ? `polygon(-60px -60px, calc(100% + 60px) -60px, calc(100% + 60px) ${top}px, ${left}px ${top}px, ${left}px calc(100% + 60px), -60px calc(100% + 60px))` : ''
+    if (clip !== (frame.style.clipPath ?? '')) frame.style.clipPath = clip
     const waiting = !!x.app_page_waits(handle)
     if (waiting === (frame.style.visibility === 'hidden')) return
     if (waiting && document.activeElement === frame) {

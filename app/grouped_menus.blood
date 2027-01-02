@@ -726,7 +726,8 @@ priv fn right_text(mut v: ui.View<Msg>, text: str, on: bool) {
 /// Handles the pointer and the keys in a menu.
 pub fn Model.on_grouped(mut m: Model, msg: GroupedMsg) {
     // Smaller menus have lines of this kind too.
-    if msg is .Why { text } { m.notice = text.clone(); return }
+    // It comes while the pointer moves over the entries, so it is for the line at the bottom only.
+    if msg is .Why { text } { m.notice = text.clone(); m.toasts.seen = text.clone(); return }
     if msg is .Typed { change } {
         if !(m.menu is .AddEffect) { return }
         let _ = m.grouped.find.apply_change(change)

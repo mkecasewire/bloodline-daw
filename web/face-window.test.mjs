@@ -299,6 +299,31 @@ test('a page question gets focus and Escape without retiring or moving the float
   assert.deepEqual(notes, [60, null])
 })
 
+test('the floating window leaves out the corner with the messages of the song, and only while there are any', t => {
+  let size = 0
+  const song = new EventTarget()
+  const frame = { style: {}, contentWindow: {}, remove() {}, getBoundingClientRect: () => ({ left: 400, top: 200, width: 800, height: 400 }) }
+  const setup = {
+    window: song, innerWidth: 1280, innerHeight: 720, localStorage: storage(), addEventListener() {}, removeEventListener() {},
+    document: { createElement: () => frame, body: { append() {} } },
+  }
+  Object.assign(globalThis, setup)
+  t.after(() => { for (const key of Object.keys(setup)) delete globalThis[key] })
+  const x = { app_face_size: () => (800 << 16) + 400, app_face_selected: () => 1, app_page_waits: () => false, app_toasts_size: () => size }
+  openFace({ exports: x, handle: 2n, wake() {} }, 1)
+  const face = song.faceLink
+  size = 380 * 65536 + 200
+  face.wake()
+  assert.match(frame.style.clipPath, /500px 320px/)
+  // Too low to reach the window.
+  size = 380 * 65536 + 100
+  face.wake()
+  assert.equal(frame.style.clipPath, '')
+  size = 0
+  face.wake()
+  assert.equal(frame.style.clipPath, '')
+})
+
 test('each front lies inside a small page with readable texts, and a window put by hand comes back inside', t => {
   const app = new URL('../app/', import.meta.url)
   const sizes = readdirSync(app).filter(name => /^face_\w+\.blood$/.test(name) && !name.endsWith('_tests.blood'))

@@ -81,6 +81,8 @@ pub fn step_surface(
     if s.model.face.done != done { s.tell_other() }
     s.one_picker()
     if s.model.face.front { return ui.web.write_header(h, mut header) }
+    s.model.place_toasts(s.surface)
+    h.wakeup = sooner(h.wakeup, s.model.toasts_end())
     if zoom_wake is .Some(soon) { h.wakeup = sooner(h.wakeup, soon) }
     if lift_wake is .Some(soon) { h.wakeup = sooner(h.wakeup, soon) }
     // The playhead moves on every frame, and so does the view while a drag scrolls it.

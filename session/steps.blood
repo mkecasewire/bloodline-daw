@@ -10,6 +10,12 @@ pub struct Step {
     pub place: Option<(f64, f64)> = .None
 }
 
+/// The number of the step that Undo would take back now. Each step has its own; 0 if there is none or if it came with the file.
+pub fn Session.last_step_id(s: Session) -> u64 {
+    if s.base.is_some() || s.undos.is_empty() { return 0 }
+    s.undos[s.undos.len() - 1].id
+}
+
 /// How many steps can be taken back, and how many repeated. An open gesture that changed something is one.
 pub fn Session.step_counts(s: Session) -> (u64, u64) {
     let open = s.base is .Some(b) && s.p != b
