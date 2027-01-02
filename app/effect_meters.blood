@@ -67,6 +67,10 @@ pub struct EffectMeters {
     pub added: Vec<f32> = []
     /// How loud each range of Distortion is, in dB; empty for others and until the engine has reported.
     pub ranges: Vec<f32> = []
+    /// From where the sound of the open stereo tool comes.
+    pub field: StereoField = StereoField {}
+    /// Where the reel of Stop and start is.
+    reel: StopReel = StopReel {}
     /// What the pointer or the arrow keys read in the picture of Bass and air or Distortion.
     pub chart: poraui.ChartState = poraui.ChartState.new()
 }
@@ -92,6 +96,7 @@ pub fn Model.check_watch(mut m: Model) {
     m.glue_seen.set(GlueSeen.new())
     m.width_seen.set(WidthSeen.new())
     m.heard_hits = HeardHits {}
+    m.live_tune_lines = LiveTuneLines {}
     // What was heard before the panel was closed is older than the picture says.
     m.throwing.seen.set(ThrowSeen {})
     m.ask(WATCH, open.to_f64())
@@ -122,6 +127,8 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
             m.effect_meters.room = []
             m.effect_meters.added = []
             m.effect_meters.ranges = []
+            m.effect_meters.field.clear()
+            m.effect_meters.reel = StopReel {}
             m.ride_seen.set(RideSeen.new())
             m.deep_line.set(DeepLine.new())
             m.glue_seen.set(GlueSeen.new())
@@ -160,6 +167,9 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
         catalog.THROW => more.len() == fx.THROW_HEARD
         catalog.BUS_GLUE => more.len() == GLUE_HEARD
         catalog.SURROUND_WIDTH => more.len() == 2 * fx.WIDTH_HEARD
+        catalog.STEREO_TOOL => more.len() == fx.STEREO_HEARD
+        catalog.STOPPER => more.len() == fx.REEL_HEARD && valid_reel(more)
+        catalog.LIVE_TUNE => more.len() == fx.LIVE_TUNE_HEARD && more.all({ y => y >= 0.0 && y <= 127.0 })
         catalog.BODY => more.len() == 1 && more[0] >= 0.0
         catalog.BADLINE | catalog.CHORUS | catalog.FLANGER | catalog.PHASER => more.len() == 1
         _ => false
@@ -172,6 +182,11 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     let moved = m.see_throw(x, values) || x.kind != catalog.THROW || m.effect_meters.values != values[..WATCHED].to_vec()
     let settings = x.params.clone()
     let quiet = values[LEVEL_IN] <= SILENT.to_f32()
+    if x.kind == catalog.STOPPER && !more.is_empty() {
+        let rest = quiet && values[LEVEL_OUT] <= SILENT.to_f32()
+        if rest && m.effect_meters.values == values[..WATCHED].to_vec() && m.effect_meters.settings == settings { return true }
+        m.effect_meters.reel = if rest { StopReel {} } else { StopReel { turn: more[0].to_f64(), speed: more[1].to_f64(), phase: more[2].to_u32(), left: more[3], seconds: more[4].to_f64() } }
+    }
     m.effect_meters.steady = if quiet || settings != m.effect_meters.settings { 0 } else { std.num.min(1000, m.effect_meters.steady + 1) }
     m.effect_meters.settings = move settings
     // At rest, what was before is over too.
@@ -202,6 +217,8 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     m.see_deep_line(x, more)
     m.see_glue(x, more)
     m.see_width(x, more)
+    m.hear_live_tune(x, more)
+    if x.kind == catalog.STEREO_TOOL { if quiet || more.is_empty() { m.effect_meters.field.clear() } else { m.effect_meters.field.hear(more) } }
     m.effect_meters.sung = if x.kind == catalog.SINGBACK { values[WATCHED..].to_vec() } else { [] }
     let gap = line && values[WATCHED] > 0.5
     m.see_ride(x, values)

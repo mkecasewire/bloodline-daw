@@ -389,19 +389,11 @@ export function controlRole(value) {
   return { kind, now, value: text, ...(about && { about }) }
 }
 // Bloodline: areas that only take the pointer, such as the edge that is dragged to make a panel higher, have no name. The
-// keyboard and screen readers would stop at them for nothing. PoraUI gives the tabs and the choices of a list only a value, which is
-// then the name.
-// Bloodline: a row in a list of PoraUI has its text as its value and no name, and is named by it.
-// A tab of PoraUI says its text only as a value, which is its name then. PoraUI gives the tabs and the choices of a list only a value, which is
-// then the name.
+// keyboard and screen readers would stop at them for nothing. PoraUI gives the tabs, the choices and the rows of a list only
+// a value, which is then the name.
 export const forKeys = controls => controls
-  
   .map(c => c.name || !(c.flags & A11Y_FLAG.selectable) || c.value?.startsWith('\u0001') ? c : { ...c, name: c.value })
-  .map(c => c.name || !c.value || !(c.flags & A11Y_FLAG.selectable || c.role === ROLE.listItem) || c.value.startsWith('\u0001') ? c : { ...c, name: c.value.trim(), value: '' })
-  
-  .map(c => c.name || !(c.flags & A11Y_FLAG.selectable) || c.value?.startsWith('\u0001') ? c : { ...c, name: c.value })
-  
-  .map(c => !c.name && c.flags & A11Y_FLAG.selectable && c.value && !c.value.startsWith('\u0001') ? { ...c, name: c.value } : c)
+  .map(c => c.name || !c.value || c.role !== ROLE.listItem || c.value.startsWith('\u0001') ? c : { ...c, name: c.value.trim(), value: '' })
   .flatMap(c => {
   if (c.name || c.role === ROLE.textField) return c
   const name = c.role === ROLE.button && !c.value?.startsWith('\u0001') && c.value?.trim()

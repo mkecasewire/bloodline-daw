@@ -30,7 +30,8 @@ priv fn has_drawing(kind: u32) -> bool {
         || kind == catalog.BADLINE || kind == catalog.ENDLESS || kind == catalog.STRIP || kind == catalog.WARMTH
         || kind == catalog.RESONATORS || kind == catalog.BUS_GLUE || kind == catalog.DISTORTION || kind == catalog.DEEP
         || kind == catalog.THROW || kind == catalog.SURROUND_WIDTH || kind == catalog.MICROPHONE || kind == catalog.GLITCH
-        || kind == catalog.DYNAMIC_EQ || kind == catalog.NOTE_SCALE || kind == catalog.NOTE_VELOCITY
+        || kind == catalog.DYNAMIC_EQ || kind == catalog.CROWD || kind == catalog.STOPPER || kind == catalog.LIVE_TUNE || kind == catalog.NOTE_SCALE || kind == catalog.NOTE_VELOCITY
+        || kind == catalog.NOTE_PASS || kind == catalog.NOTE_BASSPLAYER
 }
 
 /// Whether the picture is the level in against the level out.
@@ -41,7 +42,7 @@ priv fn has_levels(kind: u32) -> bool {
 priv fn goes_round(kind: u32) -> bool { kind == catalog.CHORUS || kind == catalog.FLANGER || kind == catalog.PHASER }
 
 // How wide a picture gets where there is room.
-priv fn picture_most(kind: u32) -> f64 { if has_levels(kind) || kind == catalog.STEREO_TOOL || kind == catalog.BODY { PICTURE_WISH } else { PICTURE_MOST } }
+priv fn picture_most(kind: u32) -> f64 { if has_levels(kind) || kind == catalog.STEREO_TOOL || kind == catalog.BODY { PICTURE_WISH } else if kind == catalog.NOTE_BASSPLAYER { PATH_MOST } else { PICTURE_MOST } }
 
 /// How wide each column of settings is beside a picture; `.None` if the effect has none or the window is too narrow.
 pub fn Model.beside_picture(m: Model, kind: u32, columns: u64) -> Option<f64> {
@@ -49,7 +50,7 @@ pub fn Model.beside_picture(m: Model, kind: u32, columns: u64) -> Option<f64> {
     let room = m.w - FILES_W - 24.0 - m.moving_meter_w()
     let n = columns.to_f64()
     // Three ranges need more width than one curve.
-    let wish = if kind == catalog.DISTORTION { PICTURE_MOST } else { PICTURE_WISH }
+    let wish = if kind == catalog.DISTORTION { PICTURE_MOST } else if kind == catalog.NOTE_BASSPLAYER { PATH_WISH } else { PICTURE_WISH }
     let each = std.f64.clamp(std.f64.floor((room - wish) / n) - CELL_GAP, picture_cell(kind), CELL_W)
     if room - n * (each + CELL_GAP) < PICTURE_LEAST { .None } else { .Some(each) }
 }
@@ -119,9 +120,12 @@ pub fn Model.grab_handle(m: Model, x: f64, y: f64) -> Grab {
     if d.instrument { return .None }
     if found.kind == catalog.AROUND { return m.grab_around_head(x, y) }
     if found.kind == catalog.NOTE_VELOCITY { return m.grab_velocity(x, y) }
+    // Only the bar below the half circle takes the pointer there.
+    if found.kind == catalog.STEREO_TOOL { return .PictureHandle { id: found.id, index: catalog.ST_MONO_BELOW.to_u32() } }
     if found.kind == catalog.DISTORTION { return m.grab_border(m.heard(found.to_owned()), x, y) }
     if !(has_levels(found.kind) || found.kind == catalog.GATE || found.kind == catalog.LEVELLER || found.kind == catalog.TRANSIENT_SHAPER
-        || found.kind == catalog.DE_ESSER || found.kind == catalog.THROW || found.kind == catalog.MICROPHONE) { return .None }
+        || found.kind == catalog.DE_ESSER || found.kind == catalog.THROW || found.kind == catalog.MICROPHONE
+        || found.kind == catalog.REVERB || found.kind == catalog.NOTE_PASS) { return .None }
     let device = m.heard(found.to_owned())
     let .Some(c) = m.picture_plot(device) else { return .None }
     if device.kind == catalog.LEVELLER {
@@ -130,6 +134,8 @@ pub fn Model.grab_handle(m: Model, x: f64, y: f64) -> Grab {
         return .PictureHandle { id: device.id, index: catalog.LVL_GOAL.to_u32() }
     }
     if x < c.x - HANDLE_NEAR || x > c.x + c.w + HANDLE_NEAR || y < c.y - HANDLE_NEAR || y > c.y + c.h + HANDLE_NEAR { return .None }
+    if device.kind == catalog.REVERB { return m.grab_tail(device, c, (x, y)) }
+    if device.kind == catalog.NOTE_PASS { return m.grab_which(device, x, y) }
     if device.kind == catalog.TRANSIENT_SHAPER { return m.grab_hit(device, x, y) }
     if device.kind == catalog.DE_ESSER { return m.grab_marks(device, x, y) }
     if device.kind == catalog.THROW { return .PictureHandle { id: device.id, index: catalog.THROW_THRESHOLD } }
@@ -155,6 +161,8 @@ pub fn Model.drag_picture(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) 
     if x.kind == catalog.MAKE_ROOM { m.drag_make_room_border(id, index, d, t); return }
     if x.kind == catalog.MICROPHONE { m.drag_microphone_singer(id, t); return }
     if x.kind == catalog.PHASEFIT { m.drag_wave(id, d, t); return }
+    if x.kind == catalog.STEREO_TOOL { m.drag_mono_below(id, d, t); return }
+    if x.kind == catalog.NOTE_PASS { m.drag_which(x, .Some(index), .None, d, t); return }
     if x.kind == catalog.DISTORTION { m.drag_border(id, index, d, t); return }
     if x.kind == catalog.TRANSIENT_SHAPER { m.drag_hit(x, index, d, t); return }
     if x.kind == catalog.DE_ESSER { m.drag_marks(x, index, d, t); return }
@@ -176,6 +184,12 @@ pub fn Model.drag_picture(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) 
     }
     let v = m.heard(x).params.clone()
     v[index.to_u64()] = old
+    if x.kind == catalog.REVERB {
+        if t.x == d.x { return }
+        let want = dragged_tail(v, index, old, (t.x - d.x) / c.w * if d.shift { 0.1 } else { 1.0 }, d.stood)
+        let _ = write_setting(mut m, id, index, std.f64.clamp(three_digits(want), p.min, p.max))
+        return
+    }
     if x.kind == catalog.GATE {
         if gate_dragged(v, index, p.max, c, d, t) is .Some(want) { let _ = write_setting(mut m, id, index, std.f64.clamp(three_digits(want), p.min, p.max)) }
         return
@@ -215,9 +229,13 @@ pub fn Model.picture_hint(m: Model, index: u32) -> str {
     }
     if kind == catalog.PHASEFIT { return "Drag the wave sideways to delay this track. Hold Shift first for fine changes." }
     if kind == catalog.DISTORTION { return "Drag sideways to move the border between two ranges. Hold Shift first for fine changes." }
+    if kind == catalog.NOTE_PASS {
+        return if index == WHICH_FIELD { "Drag to move the field. What lies in it plays. Hold Shift first for fine changes." }
+            else { "Drag for the $name. Hold Shift first for fine changes. Double-click to type it." }
+    }
     let sideways = if kind == catalog.DE_ESSER { index == catalog.DE_ESS_FREQ.to_u32() }
         else if kind == catalog.LEVELLER || kind == catalog.TRANSIENT_SHAPER || kind == catalog.THROW { false }
-        else { index == threshold_of(kind) || kind == catalog.GATE || kind == catalog.MAKE_ROOM }
+        else { index == threshold_of(kind) || kind == catalog.GATE || kind == catalog.MAKE_ROOM || kind == catalog.REVERB || kind == catalog.STEREO_TOOL }
     "Drag ${if sideways { "sideways" } else { "up or down" }} for the $name. Hold Shift first for fine changes."
 }
 
@@ -251,6 +269,7 @@ priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Devic
         return
     }
     let .Some(c) = m.picture_plot(stored) else { return }
+    if stored.kind == catalog.NOTE_BASSPLAYER { bass_player_path_show(mut v, m, stored, c.w + PLOT_X + 8.0, c.h + PLOT_Y + 20.0); return }
     let x = m.moved(if goes_round(stored.kind) { m.heard(stored) } else { stored })
     let g = Plot { w: c.w + PLOT_X + 8.0, h: c.h + PLOT_Y + 20.0, x: PLOT_X, y: PLOT_Y, wide: c.w, high: c.h, on: x.on }
     v.col("picture", ui.Box { w: px(g.w + 12.0), h: .Fill }) { mut v =>
@@ -277,13 +296,18 @@ priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Devic
             if x.kind == catalog.NOTE_VELOCITY { velocity_curve_show(mut v, m, x, g.w, g.h); return }
             if x.kind == catalog.MICROPHONE { microphone_pattern_show(mut v, m, stored, g.w, g.h); return }
             if x.kind == catalog.GLITCH { glitch_show(mut v, m, stored, g.w, g.h); return }
+            if x.kind == catalog.LIVE_TUNE { live_tune_lines_show(mut v, m, x, g.w, g.h); return }
+            if x.kind == catalog.STOPPER { draw_stop_reel(mut v, m, stored, g.w, g.h); return }
+            if x.kind == catalog.NOTE_PASS { draw_which_notes(mut v, m, x, stored, g.w, g.h); return }
+            if x.kind == catalog.STEREO_TOOL { draw_stereo_field(mut v, m, x, g.w, g.h); return }
             if x.kind == catalog.DYNAMIC_EQ { draw_dynamic_eq_curve_show(mut v, m, stored, g.w, g.h); return }
             v.decorative()
             if x.kind == catalog.BODY { draw_wooden_body(mut v, m, x, g.w, g.h); return }
             if x.kind == catalog.SPACE { draw_space_show(mut v, m, x, g.w, g.h); return }
             if x.kind == catalog.GATE { draw_gate_marks(mut v, m, stored, g.w, g.h) }
             else if has_levels(x.kind) { draw_levels(mut v, m, g, x, stored) }
-            else if x.kind == catalog.REVERB { draw_tail(mut v, m, g, x.params) }
+            else if x.kind == catalog.REVERB { draw_reverb_tail(mut v, m, g, x, true) }
+            else if x.kind == catalog.CROWD { crowd_particle_field(mut v, m, stored, g.w, g.h) }
             else if x.kind == catalog.BITCRUSHER { draw_bitcrusher(mut v, m, x, g.w, g.h) }
             else if x.kind == catalog.SATURATOR { draw_wave(mut v, g, x) }
             else if x.kind == catalog.GRAINS { draw_grain_cloud(mut v, m, x, g.w, g.h) }
@@ -291,9 +315,8 @@ priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Devic
             else if x.kind == catalog.SPECTRAL { freeze_field_show(mut v, m, m.heard(stored), g.w, g.h) }
             else if x.kind == catalog.AROUND { around_head_show(mut v, m, stored, g.w, g.h) }
             else if x.kind == catalog.SINGBACK { draw_sing_back(mut v, m, x, g.w, g.h) }
-            else { draw_width(mut v, g, x.params) }
         }
-        if has_levels(x.kind) || x.kind == catalog.AROUND || x.kind == catalog.GATE || x.kind == catalog.LEVELLER || x.kind == catalog.MICROPHONE || x.kind == catalog.DYNAMIC_EQ { v.on_input(|move e| { pointer(m, e, .Curve) }) }
+        if has_levels(x.kind) || x.kind == catalog.AROUND || x.kind == catalog.GATE || x.kind == catalog.LEVELLER || x.kind == catalog.MICROPHONE || x.kind == catalog.DYNAMIC_EQ || x.kind == catalog.REVERB { v.on_input(|move e| { pointer(m, e, .Curve) }) }
     }
 }
 
@@ -398,40 +421,6 @@ pub fn echoes(v: [f64], bpm: f64, beats: f64) -> Vec<(f64, f64, bool)> {
     out
 }
 
-priv fn draw_tail(mut v: ui.View<Msg>, m: Model, g: Plot, p: [f64]) {
-    let start = fx.picture_first_echo(p)
-    let decay = p[catalog.REVERB_DECAY]
-    let total: f64 = 0.5
-    for s in [1.0f64, 2.0, 4.0, 10.0, 20.0] { if total < start + decay { total = s } }
-    for i in 0..5 {
-        let at = total * i.to_f64() / 4.0
-        post(mut v, g, i.to_f64() / 4.0, if i == 4 { "${short_number(at, 1)} s" } else if g.wide < 220.0 && i % 2 == 1 { "" } else { short_number(at, 2) })
-        rung(mut v, g, i.to_f64() / 4.0, level_name(TAIL_LOW * i.to_f64() / 4.0))
-    }
-    let mix = p[catalog.REVERB_MIX] / 100.0
-    let x = std.f64.round(g.across(start / total))
-    let from = db_of(mix)
-    // Straight down in decibels, by 60 in the time of the decay.
-    let heard = std.f64.max(0.0, 1.0 - from / TAIL_LOW)
-    let slow = g.across((start + decay * heard) / total)
-    let fast = g.across((start + fx.picture_high_decay(p, m.rate()) * heard) / total)
-    let (top, floor) = (g.down(from / TAIL_LOW), g.y + g.high)
-    let dry = std.f64.round(g.high * std.f64.clamp(1.0 - db_of(1.0 - mix) / TAIL_LOW, 0.0, 1.0))
-    v.stack("tail", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        // Columns reach a little under the next, or gaps show at odd scales.
-        for (end, colour) in [(slow, SOFT_RULE), (fast, g.ink(LINK))] {
-            let at = x
-            while at < end && top < floor {
-                let y = std.f64.round(top + (floor - top) * (at - x) / (end - x))
-                block(mut v, at, y, std.f64.min(2.5, end - at), floor - y, rgb(colour))
-                at += 2.0
-            }
-        }
-        block(mut v, g.x, floor - dry, 3.0, dry, rgb(FILL))
-    }
-    legend(mut v, g, "Lows", "Highs")
-}
-
 // Full level is a little inside, because the output can go above it.
 priv fn wave_part(value: f64) -> f64 { 0.5 - value * 0.42 }
 
@@ -444,29 +433,6 @@ priv fn draw_wave(mut v: ui.View<Msg>, g: Plot, x: session.Device) {
     effect_line(mut v, "before", g, [(g.across(i.to_f64() / 200.0), g.down(wave_part(fx.picture_wave(2.0 * i.to_f64() / 200.0)))) for i in 0..201u64], FILL, 1.0)
     effect_line(mut v, "after", g, [(g.across(i.to_f64() / last.to_f64()), g.down(wave_part(wave[i]))) for i in 0..n], g.ink(LINK), 2.0)
     legend(mut v, g, "Before", "After")
-}
-
-// Left and right as a place around the middle: what both share goes up, what differs goes to its side.
-priv fn side_spot(x: f64, y: f64, radius: f64, l: f64, r: f64) -> (f64, f64) { (x + (r - l) * radius * 0.3536, y - (l + r) * radius * 0.3536) }
-
-/// What becomes of sound that comes evenly from everywhere: a circle before the stereo tool, and its shape after it.
-priv fn draw_width(mut v: ui.View<Msg>, g: Plot, p: [f64]) {
-    let (x, y) = (g.x + g.wide / 2.0, g.y + g.high / 2.0)
-    // Twice the width of the circle fits, which is the widest it gets.
-    let radius = std.f64.min(g.wide, g.high) / 2.0 - 2.0
-    block(mut v, std.f64.round(x), g.y, 1.0, g.high, rgb(MAP_VIEW))
-    block(mut v, g.x, std.f64.round(y), g.wide, 1.0, rgb(MAP_VIEW))
-    let small = ui.Font.sized(10.0, 0)
-    write(mut v, "Middle", x + 4.0, g.y, 50.0, 13.0, DIM_TEXT, small)
-    write(mut v, "Left", 6.0, y - 14.0, 40.0, 13.0, DIM_TEXT, small)
-    write(mut v, "Right", g.w - 46.0, y - 14.0, 40.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
-    let hz = p[catalog.ST_MONO_BELOW]
-    write(mut v, if hz > 0.0 { "Only the middle below ${short_number(std.f64.max(10.0, hz), 0)} Hz" } else { "" }, 8.0, g.h - 17.0, g.w - 16.0, 13.0, DIM_TEXT, small)
-    let turned = [std.f64.TAU * i.to_f64() / 72.0 for i in 0..73u64]
-    let after = fx.picture_width(p, 72)
-    let around = [side_spot(x, y, radius, after[i % 72].0, after[i % 72].1) for i in 0..73u64]
-    effect_line(mut v, "before", g, [side_spot(x, y, radius, std.f64.cos(a), std.f64.sin(a)) for a in turned], FILL, 1.0)
-    effect_line(mut v, "after", g, around, g.ink(LINK), 2.0)
 }
 
 // Even steps from 0, or even octaves from anything else.

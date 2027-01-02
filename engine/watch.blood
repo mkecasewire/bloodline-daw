@@ -23,6 +23,8 @@ priv struct Watch {
     added: meter.Meter
     /// Hear the sound before and after Width. Other effects give them nothing.
     wide: [fx.WidthEar; 2]
+    /// Hears from where the sound of the stereo tool comes. Other effects give it nothing.
+    sides: fx.StereoEar
     /// The most that each band of a Vocoder had since the last read.
     bands: [f32; 64] = [0.0; 64]
     /// How loud each resonator rang since the last read, for Resonators only.
@@ -61,7 +63,7 @@ pub fn Engine.set_watch(mut e: Engine, id: u64) {
     for u in mut e.units { if u.id == id { let _ = u.device.gate_marks(); let _ = u.device.throw_marks() } }
     e.watch.push(Watch {
         id, before: move before, after: move after, pair: move pair, hits: move hits, added: move added
-        wide: [fx.WidthEar.new(e.rate), fx.WidthEar.new(e.rate)], rate: e.rate
+        wide: [fx.WidthEar.new(e.rate), fx.WidthEar.new(e.rate)], sides: fx.StereoEar.new(), rate: e.rate
     })
     e.watch_patch(true)
 }
@@ -139,6 +141,7 @@ priv fn rest_watch(mut w: Watch) {
     w.hits.reset()
     w.added.reset()
     for ear in mut w.wide { ear.reset() }
+    w.sides.reset()
     w.bands = [0.0; 64]
     w.rings = [0.0; 6]
     w.glue = [0.0; 2]
@@ -176,6 +179,9 @@ priv fn numbers_behind(kind: u32) -> u64 {
         catalog.DEEP => DEEP_HEARD
         catalog.THROW => fx.THROW_HEARD
         catalog.SURROUND_WIDTH => 2 * fx.WIDTH_HEARD
+        catalog.STEREO_TOOL => fx.STEREO_HEARD
+        catalog.STOPPER => fx.REEL_HEARD
+        catalog.LIVE_TUNE => fx.LIVE_TUNE_HEARD
         catalog.GATE | catalog.BUS_GLUE => 2
         catalog.BADLINE | catalog.BODY | catalog.CHORUS | catalog.FLANGER | catalog.PHASER => 1
         _ => 0
@@ -191,7 +197,8 @@ priv fn numbers_behind(kind: u32) -> u64 {
 /// rang; for Make room the key of each of its bands and how far that band is turned down; for Dynamic EQ the level and gain of
 /// each band; for Glue what the middle and the sides lost; for Distortion the level of each of its three bands in dB; for Deep
 /// end the tone that it adds; for Throw what `fx.Device.throw_marks` says, with the echo in dB; for Width what the two
-/// `fx.WidthEar` heard, before and after it.
+/// `fx.WidthEar` heard, before and after it; for the stereo tool what `fx.StereoEar` heard; for Stop and start what
+/// `fx.Device.read_reel` says; for live tuning the sung pitch and the one that came out, as MIDI numbers, 0 in a pause.
 /// For a sampler or a granular instrument it writes where each voice or grain is in the recording, from 0 to 1. See `synth.Instrument.heads`.
 /// For an instrument from an SF2, SFZ or other file it writes the zones that sound, see `synth.Instrument.zones_now`.
 pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
@@ -224,7 +231,14 @@ pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
     }
     if kind == catalog.DISTORTION { for i in 0..3u64 { out[WATCHED + i] = peak_db(std.f64.sqrt(e.watch[0].ranges[i]).to_f32()) } }
     if kind == catalog.SURROUND_WIDTH { for i in 0..2u64 { e.watch[0].wide[i].read(mut out[WATCHED + i * fx.WIDTH_HEARD..]) } }
+    if kind == catalog.STEREO_TOOL { e.watch[0].sides.read(mut out[WATCHED..]) }
     if unit is .Some(i) {
+        if kind == catalog.STOPPER { e.units[i].device.read_reel(mut out[WATCHED..]) }
+        if kind == catalog.LIVE_TUNE {
+            let (sung, came) = e.units[i].device.live_tune_heard()
+            out[WATCHED] = sung
+            out[WATCHED + 1] = came
+        }
         if kind == catalog.MAKE_ROOM {
             if e.watch[0].rested {
                 for k in 0..fx.MAKE_ROOM_BANDS {
