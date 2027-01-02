@@ -23,7 +23,7 @@ priv fn shifter_offsets(p: [f64], share: f64) -> Vec<f64> {
     }
     let way = p[catalog.SHIFT_WAY]
     let hz = (p[catalog.SHIFT_BY] + p[catalog.SHIFT_FINE]) * share * (if way == 1.0 { -1.0 } else { 1.0 })
-    let out = [hz]
+    let out: Vec<f64> = [hz]
     if way == 2.0 { out.push(-hz) }
     let right = hz * (1.0 - 2.0 * p[catalog.SHIFT_WIDTH] / 100.0)
     if !out.contains(right) { out.push(right) }
@@ -54,7 +54,7 @@ priv fn draw_shifter_beams(mut v: ui.View<Msg>, m: Model, x: session.Device, w: 
     let e = m.effect_meters
     let peak = if x.on && e.device == x.id { e.at(PEAK_IN) } else { SILENT }
     let share = shifter_share(p, peak, m.position(), m.playhead())
-    let shifts = if x.on { shifter_offsets(p, share) } else { [0.0f64] }
+    let shifts: Vec<f64> = if x.on { shifter_offsets(p, share) } else { let dry: Vec<f64> = [0.0]; dry }
     let feedback = if x.on && p[catalog.SHIFT_MIX] > 0.0 { p[catalog.SHIFT_FEEDBACK] / 100.0 } else { 0.0 }
     for (label, y) in [("In", 3.0f64), ("Out", h - 16.0)] {
         write(mut v, label, 4.0, y, 24.0, 13.0, TEXT, ui.Font.sized(10.0, ui.FACE_SEMIBOLD))
