@@ -43,6 +43,8 @@ test "the list of sounds starts with the open instrument, and has silent ones on
         for k in catalog.INSTRUMENTS { if k != own && k != catalog.SAMPLER && k != catalog.GRANULAR { kinds.push(k) } }
         let names: Vec<str> = []
         for k in kinds { for i in catalog.shown_order(k, sound_count(k)) { if sound(k, i) is .Some(p) { names.push("$k ${p.name}") } } }
+        // Those of several instruments come last.
+        for row in layered_rows(LAYERED_SOUNDS) { names.push("${row.kind} ${row.name}") }
         assert ["${row.kind} ${row.name}" for row in r.m.browse.rows] == names
     }
 }
