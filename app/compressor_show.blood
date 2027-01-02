@@ -1,5 +1,6 @@
-/// The last four seconds of a compressor, Glue or a limiter: the level going in as an area behind, the level coming out in
-/// front, and what was taken away hanging from the top. The threshold or ceiling is a line in it that can be dragged.
+/// The last four seconds of a compressor or Glue: the level going in as an area behind, the level coming out in
+/// front, and what was taken away hanging from the top. The threshold is a line in it that can be dragged. A limiter has a
+/// picture of its own; see app/limiter_history_show.blood.
 namespace app;
 
 /// The reports of four seconds; the host sends about 29 a second.
@@ -49,7 +50,7 @@ priv fn history_area(mut v: ui.View<Msg>, t: poraui.theme.Theme, name: str, move
 
 /// Draws the last four seconds of this effect, `w` wide and `h` high, with the levels from +6 to −60 dB over that height.
 pub fn draw_compressor_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
-    let passed: Vec<Passed> = if m.effect_meters.device == x.id { m.effect_meters.passed.clone() } else { [] }
+    let passed: Vec<Passed> = if m.effect_meters.device == x.id { m.effect_meters.passed[m.effect_meters.passed.len() - std.num.min(KEPT_PASSED, m.effect_meters.passed.len())..].to_vec() } else { [] }
     let (high, low) = history_range(h)
     let wide = w - SHOW_ROOM
     let tall = h - SHOW_ABOVE - SHOW_ROOM

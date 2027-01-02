@@ -34,7 +34,7 @@ pub struct EffectMeters {
     pub values: Vec<f32> = []
     /// How much it turned down in the last reports, the newest last.
     pub recent: Vec<f32> = []
-    /// The reports of the last four seconds, the newest last.
+    /// The reports of the last five seconds, the newest last.
     pub passed: Vec<Passed> = []
     /// Its settings, and the reports since they changed.
     pub settings: Vec<f64> = []
@@ -103,7 +103,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     m.measured_ears(device)
     m.hear_phase(x, values[WATCHED..])
     m.effect_meters.passed.push(Passed { before: values[PEAK_IN].to_f64(), after: values[PEAK_OUT].to_f64(), cut: values[CUT].to_f64(), beat: if m.clock.playing { .Some(m.playhead()) } else { .None } })
-    if m.effect_meters.passed.len() > KEPT_PASSED { m.effect_meters.passed = m.effect_meters.passed[m.effect_meters.passed.len() - KEPT_PASSED..].to_vec() }
+    if m.effect_meters.passed.len() > KEPT_LIMITED { m.effect_meters.passed = m.effect_meters.passed[m.effect_meters.passed.len() - KEPT_LIMITED..].to_vec() }
     m.stale = true
     true
 }

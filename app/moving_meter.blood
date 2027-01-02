@@ -96,10 +96,11 @@ priv fn draw_moving_meter(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let scale: f64 = if slim { 0.0 } else { METER_SCALE_W }
     let graph = w - bars_w - scale
     let small = ui.Font.sized(10.0, 0)
-    v.col("moving meter", ui.Box { w: px(whole), h: .Fill, pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+    v.stack("moving meter", ui.Box { w: px(whole), h: .Fill, pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let history = graph >= 96.0 && shows_history(x.kind)
+        let limited = history && x.kind == catalog.LIMITER
         v.stack("box", ui.Box { w: px(w), h: px(h) }) { mut v =>
             v.decorative()
-            let history = graph >= 96.0 && shows_history(x.kind)
             if graph >= 60.0 && !history { draw_passed(mut v, passed, x, graph, high, cuts) }
             if !slim { for db in [0.0f64, -12.0, -24.0, -36.0, -48.0] {
                 write(mut v, level_name(db), std.f64.max(0.0, graph), meter_y(db, high) - 7.0, METER_SCALE_W - 6.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
@@ -129,12 +130,14 @@ priv fn draw_moving_meter(mut v: ui.View<Msg>, m: Model, x: session.Device) {
                 write(mut v, ["In", "Out", "Cut"][i], at - 3.0, high + 3.0, bar_w + 6.0, 13.0, TEXT, ui.Font.aligned(10.0, 0, .Center))
             }
             if meter_line(x) is .Some((_, db)) && db > METER_LOW_DB { block(mut v, left - 4.0, meter_y(db, high), 2.0 * pitch - 2.0, 1.0, rgb(METER_PEAK)) }
-            if graph >= 150.0 {
+            if graph >= 150.0 && !limited {
                 write(mut v, if cuts { "Grey in, line out, blue cut" } else { "Grey in, line out" }, 0.0, high + 3.0, graph, 13.0, DIM_TEXT, small)
             }
             // Last, because nothing can be painted here after a box of its own.
-            if history { draw_compressor_show(mut v, m, x, graph, high) }
+            if history && !limited { draw_compressor_show(mut v, m, x, graph, high) }
         }
+        // Apart from the bars, which no screen reader gets: this has a button.
+        if limited { draw_limiter_show(mut v, m, x, graph, h) }
     }
 }
 

@@ -564,6 +564,8 @@ pub enum Msg {
     MeasureFile
     /// Makes the open effect as loud as what goes into it.
     MatchLevel
+    /// Says what the open limiter held back.
+    SayLimited
     /// Teaches the open noise remover its noise, or stops that.
     LearnNoise
     /// For the pedals of a looper; see `on_looper`.

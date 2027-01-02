@@ -705,6 +705,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .RestartLoudness => m.restart_loudness()
         .MeasureFile => m.measure_file()
         .MatchLevel => m.match_level()
+        .SayLimited => m.say_limited()
         .LearnNoise => m.learn_noise()
         .Looper { msg: asked } => m.on_looper(asked)
         .FitPhase { track } => m.fit_phase(track)
