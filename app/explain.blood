@@ -364,6 +364,11 @@ priv fn drawing_text(kind: u32) -> str {
         catalog.WARMTH => "Shows what Bass and air adds to the sound, from low to high. Taller bars are more new overtones."
         catalog.DISTORTION => "Shows which overtones Distortion adds, from low to high. More Drive makes more and taller bars."
         catalog.BUS_GLUE => "Shows how much Glue turned the sound down in the last four seconds. One to three decibels hold a group together."
+        catalog.SATURATOR => "Shows how loud parts are bent, and which part of the curve the sound uses now. Choose one of the four small curves; Tube is a gentle start."
+        catalog.DOUBLER => "Shows the copies beside the voice: how late, how far to the side and how much out of tune each is."
+        catalog.SHIFTER => "Shows tones of the sound and where Shifter moves them. A small shift beats slowly, a large one sounds like a bell."
+        catalog.NOTE_CANON => "Shows which voice plays your notes again, how much later and how much higher or lower."
+        catalog.NOTE_SMOOTH => "Shows how each voice walks from chord to chord. Short steps sound smooth."
         _ => ""
     }
 }

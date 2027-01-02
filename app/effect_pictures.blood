@@ -385,8 +385,12 @@ priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Devic
                 }
                 return
             }
-            v.decorative()
             if x.kind == catalog.SATURATOR { draw_saturator_bend(mut v, m, x, g.w, g.h); return }
+            if x.kind == catalog.DOUBLER { draw_doubler_shadows(mut v, m, x, g.w, g.h); return }
+            if x.kind == catalog.SHIFTER { draw_shifter_beams(mut v, m, x, g.w, g.h); return }
+            if x.kind == catalog.NOTE_CANON { canon_voices_show(mut v, m, m.heard(stored), g.w, g.h); return }
+            if x.kind == catalog.NOTE_SMOOTH { draw_smooth_paths(mut v, m, stored, g.w, g.h); return }
+            v.decorative()
             if x.kind == catalog.BODY { draw_wooden_body(mut v, m, x, g.w, g.h); return }
             if x.kind == catalog.SPACE { draw_space_show(mut v, m, x, g.w, g.h); return }
             if x.kind == catalog.GATE { draw_gate_marks(mut v, m, stored, g.w, g.h) }
@@ -395,7 +399,6 @@ priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Devic
             else if x.kind == catalog.CROWD { crowd_particle_field(mut v, m, stored, g.w, g.h) }
             else if x.kind == catalog.BITCRUSHER { draw_bitcrusher(mut v, m, x, g.w, g.h) }
             else if x.kind == catalog.DRUM_BUS { drum_bus_hit_show(mut v, m, stored, g.w, g.h) }
-            else if x.kind == catalog.DOUBLER { draw_doubler_shadows(mut v, m, x, g.w, g.h) }
             else if x.kind == catalog.CLIPPER { draw_clipper_curve_show(mut v, m, m.heard(stored), g.w, g.h) }
             else if x.kind == catalog.PITCHER { draw_harmony_voices(mut v, m, stored, g.w, g.h) }
             else if x.kind == catalog.GRAINS { draw_grain_cloud(mut v, m, x, g.w, g.h) }
@@ -404,10 +407,7 @@ priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Devic
             else if x.kind == catalog.AROUND { around_head_show(mut v, m, stored, g.w, g.h) }
             else if x.kind == catalog.SINGBACK { draw_sing_back(mut v, m, x, g.w, g.h) }
             else if x.kind == catalog.FILTER { draw_filter_sweep_show(mut v, m, m.heard(stored), g.w, g.h) }
-            else if x.kind == catalog.SHIFTER { draw_shifter_beams(mut v, m, x, g.w, g.h) }
             else if x.kind == catalog.NOTE_HUMAN { human_touch_spread_show(mut v, m, x, g.w, g.h) }
-            else if x.kind == catalog.NOTE_CANON { canon_voices_show(mut v, m, m.heard(stored), g.w, g.h) }
-            else if x.kind == catalog.NOTE_SMOOTH { draw_smooth_paths(mut v, m, stored, g.w, g.h) }
         }
         if has_levels(x.kind) || x.kind == catalog.AROUND || x.kind == catalog.GATE || x.kind == catalog.LEVELLER || x.kind == catalog.MICROPHONE || x.kind == catalog.DYNAMIC_EQ || x.kind == catalog.REVERB || x.kind == catalog.ROOM || x.kind == catalog.MULTIBAND || x.kind == catalog.CLIPPER || x.kind == catalog.NOTE_ECHO || x.kind == catalog.NOTE_LENGTH || x.kind == catalog.NOTE_SMOOTH { v.on_input(|move e| { pointer(m, e, .Curve) }) }
     }
