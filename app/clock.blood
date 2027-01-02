@@ -75,6 +75,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.place_builtins()
     m.place_folder_kit()
     m.list_grid()
+    m.list_map_line()
     m.sync_cell_lane()
     m.sync_notes()
     m.tick_fade()

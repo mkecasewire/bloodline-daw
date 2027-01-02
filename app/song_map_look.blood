@@ -1,0 +1,172 @@
+/// What the song map shows besides the clips: how loud the song is along the way, and its named parts.
+namespace app
+
+/// The map without the line under it.
+pub const MAP_TALL: f64 = MAP_H - 1.0
+// The names of the parts, above the clips.
+priv const PARTS_H: f64 = 11.0
+// A narrower part shows only its colour.
+priv const PART_NAME_MIN_W: f64 = 22.0
+// Pixels to each value of the line. More would only make it restless.
+priv const LOUD_PX: f64 = 6.0
+// The sparkline keeps this free on each side of its line.
+priv const LOUD_EDGE: f64 = 2.0
+// About the peak of one note at full velocity, beside recordings. The app does not know the sound of an instrument.
+priv const NOTE_PEAK: f64 = 0.25
+// A drum hit sounds longer than its note is.
+priv const NOTE_MIN_BEATS: f64 = 0.25
+
+/// Changes when the song on the map has to be painted again: not with the playhead, and not with the view.
+pub fn Model.map_stamp(m: Model) -> u64 { mix(mix(1, m.song.revision()), m.w.to_bits()) }
+
+/// Where the clips begin on the map: below the parts, if there are any.
+pub fn Model.map_top(m: Model) -> f64 { if m.song.project().markers.is_empty() { 0.0 } else { PARTS_H } }
+
+/// How loud the song is at `n` places, the first and last at the edges of the map, from 0 to 1 for the loudest. Both edges are silent,
+/// which keeps silence at the bottom. It comes from the peaks of the recordings and the velocities of the notes, with the levels, fades
+/// and faders they go through. Effects and the sounds of instruments are not in it.
+pub fn Model.map_loudness(m: Model, n: u64) -> Vec<f64> {
+    let p = m.song.project()
+    let power = Vec.filled<f64>(n, 0.0)
+    if n < 3 { return power }
+    let each = (m.w - 2.0 * LOUD_EDGE) / m.map_zoom() / (n - 1).to_f64()
+    if !(each > 0.0) { return power }
+    let at = Stretches { left: LOUD_EDGE / m.map_zoom() - each / 2.0, each, n }
+    let ends = p.heard_ends()
+    for t in p.tracks {
+        if t.kind != session.TRACK || !p.audible(t) { continue }
+        let own = Vec.filled<f64>(n, 0.0)
+        for i in 0..p.clips.len() {
+            let c: view session.Clip = p.clips[i]
+            if c.track != t.id || c.mute == .Some(true) { continue }
+            if m.has_notes(c) { add_note_power(mut own, m, c, ends[i], at) } else { add_wave_power(mut own, m, c, ends[i], at) }
+        }
+        for i in 0..n {
+            if own[i] == 0.0 { continue }
+            let gain = m.map_gain(t, at.edge(i) + each / 2.0)
+            power[i] += own[i] * gain * gain
+        }
+    }
+    power[0] = 0.0
+    power[n - 1] = 0.0
+    let most: f64 = 0.0
+    for x in power { most = std.f64.max(most, x) }
+    if !(most > 0.0) || !most.is_finite() { return Vec.filled(n, 0.0) }
+    [std.f64.sqrt(x / most) for x in power]
+}
+
+// The faders from a track to the main track at a beat, with their automation.
+priv fn Model.map_gain(m: Model, t: session.Track, beat: f64) -> f64 {
+    let p = m.song.project()
+    let gain = t.gain
+    if m.song.lane(fader_of(t.id)) is .Some(l) { gain = l.value_at(beat) }
+    let group = t.group
+    // A damaged file cannot make this endless.
+    for _ in 0..p.tracks.len() {
+        if group == 0 { break }
+        let .Some(g) = m.song.track(group) else { break }
+        gain *= if m.song.lane(fader_of(group)) is .Some(l) { l.value_at(beat) } else { g.gain }
+        group = g.group
+    }
+    gain * if m.song.lane(fader_of(0)) is .Some(l) { l.value_at(beat) } else { p.master_gain }
+}
+
+priv fn fader_of(track: u32) -> session.Control { session.Control { track, target: 0, param: session.VOLUME } }
+
+// Equally long stretches of the song, in beats.
+@derive(Copy)
+priv struct Stretches { left: f64, each: f64, n: u64 }
+
+// Where a stretch begins.
+priv fn Stretches.edge(s: Stretches, i: u64) -> f64 { s.left + i.to_f64() * s.each }
+
+// The first stretch that reaches into two beats, and the one after the last.
+priv fn Stretches.within(s: Stretches, from: f64, to: f64) -> (u64, u64) {
+    let most = s.n.to_f64()
+    (std.f64.clamp(std.f64.floor((from - s.left) / s.each), 0.0, most).to_u64(), std.f64.clamp(std.f64.ceil((to - s.left) / s.each), 0.0, most).to_u64())
+}
+
+priv fn add_wave_power(mut power: Vec<f64>, m: Model, c: session.Clip, end: f64, at: Stretches) {
+    let bpm = m.bpm()
+    let fades = fades_of(m, c, [])
+    let (first, last) = at.within(c.start, end)
+    for i in first..last {
+        let from = std.f64.max(c.start, at.edge(i))
+        let to = std.f64.min(end, at.edge(i + 1))
+        if to <= from { continue }
+        let (a, b) = (c.inside(from, bpm), c.inside(to, bpm))
+        let peak: [session.Peak; 1] = [session.Peak { min: 0.0, max: 0.0 }]
+        if !m.song.peaks(c.sample, c.offset + a, c.offset + b, mut peak) { continue }
+        let middle = (a + b) / 2.0
+        let level = (peak[0].max - peak[0].min).to_f64() / 2.0 * c.gain * c.level_at(c.offset + middle) * fades.level(middle)
+        power[i] += level * level * (to - from) / at.each
+    }
+}
+
+priv fn add_note_power(mut power: Vec<f64>, m: Model, c: session.Clip, end: f64, at: Stretches) {
+    for x in m.song.placed_notes(c) {
+        if x.start >= end { continue }
+        let until = std.f64.min(end, x.start + std.f64.max(NOTE_MIN_BEATS, x.length))
+        let level = NOTE_PEAK * x.velocity * c.gain
+        let (first, last) = at.within(x.start, until)
+        for i in first..last {
+            let long = std.f64.min(until, at.edge(i + 1)) - std.f64.max(x.start, at.edge(i))
+            if long > 0.0 { power[i] += level * level * long / at.each }
+        }
+    }
+}
+
+/// The loudness as it is drawn, and what it was calculated from.
+pub struct MapLine {
+    stamp: u64
+    beats: f64
+    w: f64
+    // None for a silent song.
+    data: Option<poraui.ChartData>
+}
+
+/// Calculates the loudness again if the song or the width changed. A drag changes the song at every move, so the line then waits for
+/// its end, unless the map itself got longer or shorter.
+pub fn Model.list_map_line(mut m: Model) {
+    let stamp = m.map_stamp()
+    let beats = m.map_beats()
+    if m.map_line.len() == 1 {
+        let old: view MapLine = m.map_line[0]
+        if old.stamp == stamp || m.drag.is_some() && old.beats == beats && old.w == m.w { return }
+    }
+    let loud = m.map_loudness(std.f64.clamp(std.f64.round(m.w / LOUD_PX), 3.0, 1000.0).to_u64())
+    let data: Option<poraui.ChartData> = .None
+    if loud.view_of().any({ x => x > 0.0 }) {
+        data = .Some(poraui.ChartData.new(["" for _ in loud], [poraui.ChartSeries { label: "", values: move loud, color: .Some(pora_colour(WAVE)) }], .Percent))
+    }
+    m.map_line = [MapLine { stamp, beats, w: m.w, data: move data }]
+}
+
+/// Draws the loudness as a line that goes behind the clips.
+pub fn draw_map_line(mut v: ui.View<Msg>, m: Model) {
+    if m.map_line.is_empty() { return }
+    let .Some(data) = m.map_line[0].data else { return }
+    let top = m.map_top().to_f32()
+    v.stack("loudness", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 0.0, top, right: 0.0, bottom: 1.0 } }) { mut v =>
+        v.decorative()
+        poraui.sparkline(mut v, "line", "", data, pora_theme(m), poraui.Sparkline {
+            width: m.w.to_f32(), height: MAP_TALL.to_f32() - top, endpoint: false, animate: false
+        })
+    }
+}
+
+/// Paints the named parts above the clips: each in its colour up to the next one, with its name where there is room, and a line down
+/// to where it begins.
+pub fn paint_map_parts(mut v: ui.View<Msg>, m: Model) {
+    let xs = m.song.project().markers.view_of()
+    let scale = m.map_zoom()
+    for i in 0..xs.len() {
+        let from = std.f64.min(std.f64.floor(xs[i].beat * scale), m.w - 6.0)
+        let to = if i + 1 < xs.len() { std.f64.floor(xs[i + 1].beat * scale) } else { m.w }
+        block(mut v, from, 0.0, to - from, PARTS_H, track_colour(xs[i].colour))
+        block(mut v, from, 0.0, 1.0, MAP_TALL, rgb(DARK))
+        if to - from >= PART_NAME_MIN_W {
+            write(mut v, xs[i].name, from + 4.0, -1.0, to - from - 5.0, 12.0, TEXT, ui.Font.sized(9.0, ui.FACE_SEMIBOLD))
+        }
+    }
+}

@@ -455,6 +455,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.check_tracks()
     m.list_files()
     m.list_grid()
+    m.list_map_line()
     if std.mem.replace(mut m.launch.focus, false) { cmds.focus(launcher_id()) }
     focus_notepad(mut m, mut cmds)
     m.sync_notes()

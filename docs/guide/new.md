@@ -132,6 +132,8 @@ takes the marks away.
   to hold is larger now.
 - **See how wide each part of the sound is.** **Width** now draws six ranges from bass to air, before and after the effect. A range
   turns red if left and right work against each other, and a sentence says how much is lost in mono. See [Each effect](each-effect.md).
+- **See where the song gets loud.** The song map at the top shows the loudness of the whole song as a line behind the clips, and the
+  [named parts](song-parts.md) above them in their colours. Drag the box to move the view, or one of its ends to zoom.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

@@ -907,6 +907,8 @@ pub struct Model {
     pub desk_first: u64
     pub sends_first: u64
     pub looks: StripLook = StripLook {}
+    /// The loudness on the song map, once it is calculated: none or one.
+    pub map_line: Vec<MapLine> = []
     /// The clip launcher, which covers the arrangement as the mixer does.
     pub launch: Launcher = Launcher {}
     pub capture: Capture = Capture {}

@@ -4,6 +4,8 @@ namespace app;
 // The box stays wide enough to take hold of.
 priv const MIN_BOX: f64 = 10.0
 priv const PITCH: f64 = 3.0
+// The loudness shows through the clips.
+priv const CLIP_ALPHA: f32 = 0.65
 
 /// Beats across the whole map.
 pub fn Model.map_beats(m: Model) -> f64 {
@@ -61,16 +63,27 @@ pub fn Model.drag_map_end(mut m: Model, d: Drag, right: bool, by: f64) {
     m.clamp_view()
 }
 
-/// Draws the map.
+/// Draws the map: the box of the view, the loudness, and over them the clips and parts, which are painted again only when the song changes.
 pub fn draw_map(mut v: ui.View<Msg>, m: Model) {
     v.stack("map", ui.Box { h: px(MAP_H) }) { mut v =>
-        let h = mix(mix(1, m.song.revision()), m.w.to_bits())
-        if v.begin_memo("song", mix(mix(h, m.left.to_bits()), m.zoom.to_bits())) is .Some(memo) {
+        let bare = m.song.project().clips.is_empty()
+        let (from, to) = m.map_box()
+        if v.begin_memo("view", mix(mix(mix(if bare { 1 } else { 2 }, from.to_bits()), to.to_bits()), m.w.to_bits())) is .Some(memo) {
             let bg = fill(mut v, MAP)
-            v.stack("strip", ui.Box { w: .Fill, h: .Fill, style: bg }) { mut v => paint_map(mut v, m) }
+            v.stack("box", ui.Box { w: .Fill, h: .Fill, style: bg }) { mut v =>
+                if bare { return }
+                block(mut v, from, 0.0, to - from, MAP_TALL, rgb(DARK))
+                block(mut v, from + 1.0, 1.0, to - from - 2.0, MAP_TALL - 2.0, rgb(MAP_VIEW))
+            }
             v.end_memo(move memo)
         }
-        if !m.song.project().clips.is_empty() {
+        // Outside the memo, which could never hold: PoraUI asks for springs, also where nothing moves.
+        draw_map_line(mut v, m)
+        if v.begin_memo("song", m.map_stamp()) is .Some(memo) {
+            v.stack("strip", ui.Box { w: .Fill, h: .Fill }) { mut v => if !bare { paint_map(mut v, m) } }
+            v.end_memo(move memo)
+        }
+        if !bare {
             let clear = invisible(mut v)
             v.button_box("press", "Song map. Enter fits the whole song.", .Fill, .Fill, clear, Msg.FitSong)
             v.on_input(|move e| { pointer(m, e, .Map) })
@@ -80,12 +93,8 @@ pub fn draw_map(mut v: ui.View<Msg>, m: Model) {
 
 priv fn paint_map(mut v: ui.View<Msg>, m: Model) {
     let p = m.song.project()
-    if p.clips.is_empty() { return }
-    let tall = MAP_H - 1.0
-    let (from, to) = m.map_box()
-    block(mut v, from, 0.0, to - from, tall, rgb(DARK))
-    block(mut v, from + 1.0, 1.0, to - from - 2.0, tall - 2.0, rgb(MAP_VIEW))
-    let pitch = std.f64.min(PITCH, (tall - 2.0) / p.tracks.len().to_f64())
+    let top = m.map_top()
+    let pitch = std.f64.min(PITCH, (MAP_TALL - 2.0 - top) / p.tracks.len().to_f64())
     let scale = m.map_zoom()
     // The clips of each row, found in one pass: a drag draws the map again on every move.
     let ids: Map<u32, u64> = Map.new()
@@ -98,7 +107,7 @@ priv fn paint_map(mut v: ui.View<Msg>, m: Model) {
     let line: f64 = -1.0
     for k in 0..rows.len() {
         let row = rows.len() - 1 - k
-        let y = 2.0 + std.f64.floor(row.to_f64() * pitch)
+        let y = top + 2.0 + std.f64.floor(row.to_f64() * pitch)
         if y != line {
             line = y
             for x in mut taken { x = false }
@@ -115,14 +124,9 @@ priv fn paint_map(mut v: ui.View<Msg>, m: Model) {
                 if taken[x] { x += 1; continue }
                 let start = x
                 while x < end && !taken[x] { taken[x] = true; x += 1 }
-                block(mut v, start.to_f64(), y, (x - start).to_f64(), if pitch < 2.0 { 1.0 } else { 2.0 }, ink)
+                block(mut v, start.to_f64(), y, (x - start).to_f64(), if pitch < 2.0 { 1.0 } else { 2.0 }, ui.Color { a: CLIP_ALPHA, ..ink })
             }
         }
     }
-    // The parts lie over the clips, with their flags at the bottom, where most songs leave room.
-    for x in p.markers {
-        let at = std.f64.min(std.f64.floor(x.beat * m.map_zoom()), m.w - 6.0)
-        block(mut v, at, 1.0, 1.0, tall - 2.0, rgb(DARK))
-        block(mut v, at + 1.0, tall - 7.0, 5.0, 6.0, track_colour(x.colour))
-    }
+    paint_map_parts(mut v, m)
 }
