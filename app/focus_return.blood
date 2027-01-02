@@ -34,17 +34,24 @@ pub fn step_app(mut m: Model, mut s: ui.web.Surface<Msg>, now_ns: u64, kind: u32
     m.prepare_room_response()
     let press = kind == ui.engine.EV_A11Y_ACTION && mods == ui.engine.A11Y_ACT_PRESS
     if kind == ui.engine.EV_BLUR { m.pref_cancel() }
-    // Moves and frames, which come all the time, cost nothing here.
+    let waiting = question_waiting(m)
+    // Host callbacks can open or dismiss a question between messages.
+    if waiting != m.ask_safe { m.hold_question() }
+    let focused = s.win.focused().bits
+    if !waiting && focused != 0 { m.ask_from = focused }
     let held = m.drummer.held
+    // Moves and frames, which come all the time, cost nothing here. A question of PoraUI can appear on the next frame.
     if !press && kind != ui.engine.EV_KEY && kind != ui.engine.EV_DOWN && kind != ui.engine.EV_UP {
-        let h = s.step_with(mut m, now_ns, kind, mods, a, b, draw_either, on)
+        let before = s.controls.clone()
+        let first = s.step_with(mut m, now_ns, kind, mods, a, b, draw_either, on)
         if kind == ui.engine.EV_A11Y_ACTION { note_search(mut m, mut s) }
-        return h
-    }
-    if kind == ui.engine.EV_DOWN { m.pref_pointer(true)
         m.let_go_of_drummer(kind, held)
+        let h = settle_question(mut m, mut s, now_ns, first)
+        if h.quit { return h }
+        if question_waiting(m) { m.openings.note(before, s.controls, if m.ask_from != 0 { m.ask_from } else { focused }) }
         return h
     }
+    if kind == ui.engine.EV_DOWN { m.pref_pointer(true) }
     let before = s.controls.clone()
     if m.openings.fading.take() is .Some(f) { let _ = m.openings.note(f.before, before, f.from) }
     // A press through the page names its control, which may not have the focus yet.
@@ -54,7 +61,8 @@ pub fn step_app(mut m: Model, mut s: ui.web.Surface<Msg>, now_ns: u64, kind: u32
     let closes = kind == ui.engine.EV_KEY && a == ESCAPE_KEY || closes_by_name(s, from)
     if m.openings.note_way(press, kind, a) { s.win.invalidate() }
     m.browse.escape = kind == ui.engine.EV_KEY && a == ESCAPE_KEY
-    let h = s.step_with(mut m, now_ns, kind, mods, a, b, draw_either, on)
+    let first = s.step_with(mut m, now_ns, kind, mods, a, b, draw_either, on)
+    let h = settle_question(mut m, mut s, now_ns, first)
     if kind == ui.engine.EV_UP { m.pref_pointer(false) }
     m.let_go_of_drummer(kind, held)
     if h.quit { return h }
@@ -84,6 +92,24 @@ priv fn note_search(mut m: Model, mut s: ui.web.Surface<Msg>) {
         m.browse.elsewhere = elsewhere
         s.win.invalidate()
     }
+}
+
+// PoraUI lays the dialog out on the frame after it opens. One more frame puts its answers on the screen at once.
+// Only a message hands on the focus that waits in `access`, so a question that the host opened takes it here.
+priv fn settle_question(mut m: Model, mut s: ui.web.Surface<Msg>, now_ns: u64, h: ui.web.FrameHeader) -> ui.web.FrameHeader {
+    if h.quit || !question_waiting(m) { return h }
+    let id = question_cancel_id().bits
+    let done = h
+    if !s.controls.any({ n => n.id == id }) {
+        s.win.invalidate()
+        done = s.step_with(mut m, now_ns + 16000000, 0, 0, 0, 0, draw_either, on)
+        if done.quit { return done }
+    }
+    if m.access.focus == .Some(question_cancel_id()) && s.controls.any({ n => n.id == id }) {
+        m.access.focus = .None
+        done = s.step_with(mut m, now_ns + 16000000, ui.engine.EV_A11Y_ACTION, ui.engine.A11Y_ACT_FOCUS, id.to_u32().to_i32(), (id >> 32).to_u32().to_i32(), draw_either, on)
+    }
+    done
 }
 
 priv fn panel_track(m: Model) -> Option<u32> { if m.dock is .Some(d) { .Some(d.track) } else { .None } }

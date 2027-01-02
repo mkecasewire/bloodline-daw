@@ -1002,18 +1002,7 @@ priv fn on_cursor(action: GridAction) -> Msg { Msg.Launcher { act: .Do { action 
 
 /// Asks before a cell is replaced.
 pub fn ask_replace_cell(mut v: ui.View<Msg>, m: Model) {
-    panel(mut v, m, (m.w - 340.0) / 2.0, m.h / 3.0, 340.0, 104.0) { mut v =>
-        v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
-            line(mut v, "text", if m.launch.filling is .Some((.Block, _)) | .Some((.Chosen { .. }, _)) { "Replace what is in these cells?" } else { "Replace what is in this cell?" }, 12.0, ui.FACE_SEMIBOLD, TEXT)
-            line(mut v, "more", "You can undo it.", 11.0, 0, DIM_TEXT)
-            v.space()
-            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
-                v.space()
-                button(mut v, "no", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
-                button(mut v, "yes", "Replace", .On, 110.0, 26.0, false, Msg.Launcher { act: .Replace })
-            }
-        }
-    }
+    draw_question(mut v, m, if m.launch.filling is .Some((.Block, _)) | .Some((.Chosen { .. }, _)) { "Replace what is in these cells?" } else { "Replace what is in this cell?" }, "You can undo it.", "Replace", Msg.Launcher { act: .Replace }, false)
 }
 
 // The host's side

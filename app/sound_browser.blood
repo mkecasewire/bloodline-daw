@@ -992,6 +992,10 @@ priv fn sounds_panel(mut v: ui.View<Msg>, m: Model) {
             sounds_foot(mut v, m, w - 22.0)
         }
     }
+    if b.asking {
+        let title = if b.macro_conflict { "Replace this sound and existing macro assignments?" } else { "Replace this sound?" }
+        draw_question_as(mut v, m, title, "Your changes or files will be lost.", "Go back", if b.macro_conflict { "Replace macros" } else { "Replace sound" }, ask_sounds(move .Back), ask_sounds(move .Enter), false)
+    }
 }
 
 priv fn browsing_group(b: SoundBrowser) -> bool { b.shows_all() && b.group != ALL_SOUNDS }
@@ -1034,10 +1038,7 @@ priv fn sounds_foot(mut v: ui.View<Msg>, m: Model, w: f64) {
     v.row("foot", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
         write(mut v, text, 0.0, 6.0, w - if b.asking { 220.0 } else if b.trying { 270.0 } else { 456.0 }, 14.0, if b.asking { TEXT } else { DIM_TEXT }, ui.Font.sized(11.0, 0))
         v.space()
-        if b.asking {
-            button(mut v, "back", "Go back", .Plain, 80.0, 26.0, false, ask_sounds(move .Back))
-            button(mut v, "replace", if b.macro_conflict { "Replace macros" } else { "Replace sound" }, .On, 120.0, 26.0, false, ask_sounds(move .Enter))
-        } else {
+        if !b.asking {
             if !b.trying {
                 button(mut v, "save", "Save sound…", if b.dock.device == 0 { .Off } else { .Plain }, 88.0, 26.0, false, Msg.MySound { msg: .Save { chain: false } })
                 button(mut v, "mine", "My sounds…", .Plain, 82.0, 26.0, false, Msg.MySound { msg: .ShowAll })

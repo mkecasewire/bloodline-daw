@@ -1,4 +1,5 @@
 /// The questions that the guide answers in docs/guide/questions.md, for the search with Ctrl+K.
+/// Confirmation questions of the app share one look in `questions_look.blood`.
 namespace app
 
 /// What a person sees or hears, as the page writes it in its headings.

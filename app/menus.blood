@@ -209,27 +209,14 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Groove => groove_panel(mut v, m)
         .Chord => draw_chord_panel(mut v, m)
         .ChordNotes => draw_chord_notes(mut v, m)
-        .RemoveUnused => {
-            panel(mut v, m, (m.w - 340.0) / 2.0, m.h / 3.0, 340.0, 104.0) { mut v =>
-                v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
-                    line(mut v, "text", "Remove all unused audio files?", 12.0, ui.FACE_SEMIBOLD, TEXT)
-                    line(mut v, "more", "Files needed for undo stay. You cannot undo removal.", 11.0, 0, DIM_TEXT)
-                    v.space()
-                    v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
-                        v.space()
-                        button(mut v, "no", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
-                        button(mut v, "yes", "Remove files", .On, 110.0, 26.0, false, Msg.RemoveUnused)
-                    }
-                }
-            }
-        }
+        .RemoveUnused => draw_question(mut v, m, "Remove all unused audio files?", "Files needed for undo stay. You cannot undo removal.", "Remove files", Msg.RemoveUnused, true)
         .RemoveFiles => question(mut v, m, "Remove ${counted(m.files_picked.len(), "file")}?", "What the song or undo needs stays. You cannot undo removal.", "Remove files", Msg.ManyFiles { msg: .Remove })
         .Replace { demo } => {
             let text = if demo { "Replace this project with the demo song?" } else { "Start a new project?" }
             let yes = if demo { "Load demo song" } else { "New project" }
             question(mut v, m, text, "This project is not saved here and will be lost.", yes, Msg.ReplaceNow { demo })
         }
-        .OpenFile => question(mut v, m, "Replace this project with the file?", "This project is not saved, neither here nor to a file.", "Open file", Msg.OpenFileNow)
+        .OpenFile => draw_question(mut v, m, "Replace this project with the file?", "This project is not saved, neither here nor to a file.", "Open file", Msg.OpenFileNow, true)
         .Templates => draw_templates(mut v, m)
         .OwnTemplate { view } => draw_own_view(mut v, m, view)
         .UseTemplate { which } => question(mut v, m, "Replace this project with the ${template_name(which)} template?", "This project is not saved here and will be lost.", "Use template", Msg.Template { msg: .Make { which } })
@@ -238,19 +225,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
 
 // `msg` is what the button `yes` asks for.
 priv fn question(mut v: ui.View<Msg>, m: Model, text: str, more: str, yes: str, msg: Msg) {
-    panel(mut v, m, (m.w - 340.0) / 2.0, m.h / 3.0, 340.0, 104.0) { mut v =>
-        let pad = ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 }
-        v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad }) { mut v =>
-            line(mut v, "text", text, 12.0, ui.FACE_SEMIBOLD, TEXT)
-            line(mut v, "more", more, 11.0, 0, DIM_TEXT)
-            v.space()
-            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
-                v.space()
-                button(mut v, "no", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
-                button(mut v, "yes", yes, .On, 110.0, 26.0, false, msg.clone())
-            }
-        }
-    }
+    draw_question(mut v, m, text, more, yes, msg.clone(), more.contains("cannot undo") || more.contains("will be lost"))
 }
 
 /// A line of text in a dialog.

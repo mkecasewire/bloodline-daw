@@ -787,17 +787,5 @@ pub fn send_menu(mut v: ui.View<Msg>, m: Model, track: u32, to: u32) {
 pub fn ask_delete_group(mut v: ui.View<Msg>, m: Model, id: u32) {
     let .Some(t) = m.song.track(id) else { return }
     let inside = [x.id for x in m.song.project().tracks if x.id != id && is_inside(m, x.id, id)].len()
-    panel(mut v, m, (m.w - 340.0) / 2.0, m.h / 3.0, 340.0, 104.0) { mut v =>
-        v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
-            line(mut v, "text", "Delete ${t.name} and what is in it?", 12.0, ui.FACE_SEMIBOLD, TEXT)
-            line(mut v, "more", "$inside ${if inside == 1 { "track goes" } else { "tracks go" }} with it${if m.hidden_in([id]) > 0 { ", ${m.hidden_in([id])} of them hidden" } else { "" }}. Ungroup keeps them.", 11.0, 0, DIM_TEXT)
-            v.space()
-            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
-                v.space()
-                button(mut v, "no", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
-                button(mut v, "keep", "Ungroup", .Plain, 80.0, 26.0, false, Msg.Ungroup { id })
-                button(mut v, "yes", "Delete all", .On, 90.0, 26.0, false, Msg.DeleteGroup { id })
-            }
-        }
-    }
+    draw_question_also(mut v, m, "Delete ${t.name} and what is in it?", "$inside ${if inside == 1 { "track goes" } else { "tracks go" }} with it${if m.hidden_in([id]) > 0 { ", ${m.hidden_in([id])} of them hidden" } else { "" }}. Ungroup keeps them. Undo brings a deleted group back.", "Cancel", Msg.Escape, "Ungroup", Msg.Ungroup { id }, "Delete all", Msg.DeleteGroup { id }, false)
 }

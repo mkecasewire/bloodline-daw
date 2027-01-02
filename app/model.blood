@@ -1238,6 +1238,10 @@ pub struct Model {
     pub access: Access = Access {}
     /// What opened the panels and menus.
     pub openings: Openings = Openings {}
+    /// The safe answer of a question already has the focus.
+    pub ask_safe: bool = false
+    /// The control that had the focus before the question opened.
+    pub ask_from: u64 = 0
     pub shortcuts: Shortcuts = Shortcuts {}
     pub chains: Chains = Chains {}
     pub grouped: Grouped = Grouped {}

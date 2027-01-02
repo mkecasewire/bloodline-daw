@@ -203,17 +203,11 @@ priv fn version_row(mut v: ui.View<Msg>, x: Version, writable: bool, state: Vers
             label(mut v, "name", if x.name.is_empty() { x.time } else { x.name }, true)
             label(mut v, "details", version_details(x), false)
         }
-        let deleting = state.deleting == .Some(x.id)
-        if !deleting { button(mut v, "compare", "What changed", .Plain, 98.0, 24.0, false, Msg.Version { action: .Compare { id: x.id } }) }
+        button(mut v, "compare", "What changed", .Plain, 98.0, 24.0, false, Msg.Version { action: .Compare { id: x.id } })
         if writable {
-            if deleting {
-                button(mut v, "cancel", "Cancel", .Plain, 64.0, 24.0, false, Msg.Version { action: .Cancel })
-                button(mut v, "delete", "Delete version", .On, 100.0, 24.0, false, Msg.Version { action: .Delete })
-            } else {
-                button(mut v, "restore", "Restore", .Plain, 68.0, 24.0, false, Msg.Version { action: .Restore { id: x.id } })
-                button(mut v, "rename", if x.name.is_empty() { "Name…" } else { "Rename…" }, .Plain, 76.0, 24.0, false, Msg.Version { action: .Rename { id: x.id } })
-                button(mut v, "ask", "Delete…", .Plain, 70.0, 24.0, false, Msg.Version { action: .Ask { id: x.id } })
-            }
+            button(mut v, "restore", "Restore", .Plain, 68.0, 24.0, false, Msg.Version { action: .Restore { id: x.id } })
+            button(mut v, "rename", if x.name.is_empty() { "Name…" } else { "Rename…" }, .Plain, 76.0, 24.0, false, Msg.Version { action: .Rename { id: x.id } })
+            button(mut v, "ask", "Delete…", .Plain, 70.0, 24.0, false, Msg.Version { action: .Ask { id: x.id } })
         }
     }
 }
@@ -272,4 +266,18 @@ pub fn draw_versions(mut v: ui.View<Msg>, m: Model) {
             }
         }
     }
+    if state.deleting.is_some() {
+        draw_question_as(mut v, m, version_delete_title(state), "You cannot undo this.", "Cancel", "Delete version", Msg.Version { action: .Cancel }, Msg.Version { action: .Delete }, true)
+    }
+}
+
+priv fn version_delete_title(state: Versions) -> str {
+    if state.deleting is .Some(id) && state.history is .Some(history) {
+        for row in history.rows {
+            if row.id == id {
+                return if row.name.is_empty() { "Delete the version from ${row.time}?" } else { "Delete “${row.name}”?" }
+            }
+        }
+    }
+    "Delete this version?"
 }

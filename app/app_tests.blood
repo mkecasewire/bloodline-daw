@@ -871,7 +871,7 @@ test "a project file opens at once only when nothing would be lost" {
     let r = Rig.new()
     r.m.menu = .OpenFile
     r.redraw()
-    r.click(0, 835.0, 390.0)
+    r.press_button("Open file")
     assert r.m.menu is .None && r.m.effects.len() == 1 && r.m.effects[0].0 == 26
 }
 
@@ -2697,7 +2697,7 @@ test "malformed version lists and ids that cannot round trip are refused" {
     assert r.controls("Restore").is_empty() && clips(r) == START
 }
 
-priv fn Rig.songs(mut r: Rig) {
+fn Rig.songs(mut r: Rig) {
     r.press_button("Project menu")
     r.press_button("Songs…")
     let rows: Vec<str> = []

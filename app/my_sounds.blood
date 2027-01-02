@@ -1001,18 +1001,7 @@ pub fn draw_my_sounds(mut v: ui.View<Msg>, m: Model, view: SoundsView) {
         .All => draw_all_sounds(mut v, m)
         .Offer => draw_sound_offer(mut v, m)
         .Ready { index } => ask_ready(mut v, m, index)
-        .Macros { .. } => panel(mut v, m, (m.w - PUT_W) / 2.0, m.h / 3.0, PUT_W, 104.0) { mut v =>
-            v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
-                whole_line(mut v, "text", "Replace existing macro assignments?", 12.0, ui.FACE_SEMIBOLD, TEXT)
-                whole_line(mut v, "more", "The saved sound takes over settings moved by your macros.", 11.0, 0, DIM_TEXT)
-                v.space()
-                v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
-                    v.space()
-                    button(mut v, "no", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
-                    button(mut v, "yes", "Replace macros", .On, 120.0, 26.0, false, Msg.MySound { msg: .ReplaceMacros })
-                }
-            }
-        }
+        .Macros { .. } => draw_question_as(mut v, m, "Replace existing macro assignments?", "The saved sound takes over settings moved by your macros.", "Cancel", "Replace macros", Msg.Escape, Msg.MySound { msg: .ReplaceMacros }, false)
     }
 }
 
@@ -1198,10 +1187,6 @@ priv fn draw_all_sounds(mut v: ui.View<Msg>, m: Model) {
                     if marked > 0 { button(mut v, "group", "Group $marked…", .Plain, 96.0, 24.0, false, Msg.MySound { msg: .GroupMarked }) }
                     button(mut v, "replace", "Replace", look, 70.0, 24.0, false, Msg.MySound { msg: .Ask { what: .Replace } })
                     button(mut v, "delete", if marked > 0 { "Delete $marked" } else { "Delete" }, if marked > 0 { .Plain } else { look }, 90.0, 24.0, false, Msg.MySound { msg: .Ask { what: .Delete } })
-                } else {
-                    v.space()
-                    button(mut v, "no", "Keep it", .Plain, 80.0, 24.0, false, Msg.MySound { msg: .Ask { what: .Nothing } })
-                    button(mut v, "yes", if m.own.ask is .Delete { "Delete" } else { "Replace" }, .On, 80.0, 24.0, false, Msg.MySound { msg: .Sure })
                 }
             }
             v.row("foot", ui.Box { h: px(24.0), gap: 8.0 }) { mut v =>
@@ -1215,6 +1200,15 @@ priv fn draw_all_sounds(mut v: ui.View<Msg>, m: Model) {
                 button(mut v, "close", "Close", .Plain, 54.0, 24.0, false, Msg.Escape)
             }
         }
+    }
+    let marked = m.marked().len()
+    let picked = m.own_sound(m.own.picked)
+    let what = if picked is .Some(s) { "“${s.name}”" } else { "this sound" }
+    if m.own.ask is .Delete {
+        let title = if marked > 0 { "Delete $marked ticked sounds?" } else { "Delete $what?" }
+        draw_question_as(mut v, m, title, "You cannot undo this.", "Keep it", "Delete", Msg.MySound { msg: .Ask { what: .Nothing } }, Msg.MySound { msg: .Sure }, true)
+    } else if m.own.ask is .Replace {
+        draw_question_as(mut v, m, "Replace $what with what is open now?", "The saved sound takes its place.", "Keep it", "Replace", Msg.MySound { msg: .Ask { what: .Nothing } }, Msg.MySound { msg: .Sure }, false)
     }
 }
 

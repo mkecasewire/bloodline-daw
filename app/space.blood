@@ -203,12 +203,6 @@ pub fn draw_space(mut v: ui.View<Msg>, m: Model) {
                 }
             }
             v.row("buttons", ui.Box { w: .Fill, h: px(26.0), gap: 8.0 }) { mut v =>
-                if state.asking.is_some() {
-                    v.space()
-                    button(mut v, "no", "Cancel", .Plain, 80.0, 26.0, false, Msg.Space { msg: .No })
-                    button(mut v, "yes", question.1, .On, 110.0, 26.0, false, Msg.Space { msg: .Yes })
-                    return
-                }
                 if shown.is_some() { button(mut v, "back", "All songs", .Plain, 80.0, 26.0, false, Msg.Space { msg: .Back }) }
                 else {
                     if state.first > 0 { button(mut v, "newer", "Larger", .Plain, 76.0, 26.0, false, Msg.Space { msg: .Newer }) }
@@ -219,6 +213,13 @@ pub fn draw_space(mut v: ui.View<Msg>, m: Model) {
                 button(mut v, "close", "Close", .Plain, 80.0, 26.0, false, Msg.Escape)
             }
         }
+    }
+    if state.asking is .Some(what) {
+        let unnamed = if state.list_song() is .Some(x) { x.unnamed } else { 0 }
+        let question = space_question(what, unnamed)
+        let lost = what is .Unused | .Versions | .Videos | .Exports
+        let detail = if question.0.contains("You cannot undo") { "" } else if lost { "You cannot undo this." } else { "" }
+        draw_question_as(mut v, m, question.0, detail, "Cancel", question.1, Msg.Space { msg: .No }, Msg.Space { msg: .Yes }, lost)
     }
 }
 

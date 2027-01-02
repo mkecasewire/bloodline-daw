@@ -384,18 +384,7 @@ pub fn draw_hidden_too(mut v: ui.View<Msg>, m: Model) {
     let tracks = m.views.asking is .Some(.Tracks)
     let n = if tracks { m.hidden_in(m.chosen_tracks()) } else { m.hidden_count() }
     let many = if n == 1 { "1 hidden track" } else { "$n hidden tracks" }
-    panel(mut v, m, (m.w - 340.0) / 2.0, m.h / 3.0, 340.0, 104.0) { mut v =>
-        v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
-            line(mut v, "text", if tracks { "Delete $many too?" } else { "Change $many too?" }, 12.0, ui.FACE_SEMIBOLD, TEXT)
-            line(mut v, "more", if tracks { "They are in the groups that you selected." } else { "This moves the music of every track in the song." }, 11.0, 0, DIM_TEXT)
-            v.space()
-            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
-                v.space()
-                button(mut v, "no", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
-                button(mut v, "yes", if tracks { "Delete all" } else { "Change all" }, .On, 90.0, 26.0, false, Msg.Views { msg: .Sure })
-            }
-        }
-    }
+    draw_question(mut v, m, if tracks { "Delete $many too?" } else { "Change $many too?" }, if tracks { "They are in the groups that you selected. Undo brings them back." } else { "This moves the music of every track in the song. Undo brings it back." }, if tracks { "Delete all" } else { "Change all" }, Msg.Views { msg: .Sure }, false)
 }
 
 /// Writes the kept views of the song as JSON if `out` is long enough; returns the bytes it needs.

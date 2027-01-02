@@ -296,13 +296,7 @@ priv fn instrument_menu(mut v: ui.View<Msg>, m: Model, menu: InstrumentMenu) {
             let replacing = kind != new_kind
             let title = if replacing { "Replace instrument" } else { "Replace sound" }
             let detail = if replacing { "Settings and assigned files will be lost." } else { "Discard your edits to this sound?" }
-            panel(mut v, m, left, y, 260.0, ITEM_H * 3.0) { mut v =>
-                v.stack("loss", ui.Box { h: px(ITEM_H) }) { mut v =>
-                    write(mut v, detail, 10.0, 5.0, 240.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
-                }
-                item(mut v, "cancel", "Cancel", 260.0, false, Msg.Escape)
-                item(mut v, "apply", title, 260.0, false, Msg.Instrument { msg: .Apply { kind: new_kind, index } })
-            }
+            draw_question(mut v, m, title, "$detail Undo brings the old sound back.", title, Msg.Instrument { msg: .Apply { kind: new_kind, index } }, false)
         }
         // Those of an effect. An instrument has the panel of `sound_browser.blood`.
         .Sounds { first } => {
