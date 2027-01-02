@@ -1,0 +1,61 @@
+/// The fret grid uses the pitches the instrument chose, including its capo and the tuning of a ukulele.
+namespace app;
+
+priv fn strum_left(pattern: u32, i: u64, swing: f64) -> f64 {
+    if pattern == 0 { return 20.0 + 964.0 * i.to_f64() / 12.0 }
+    let .Some(step) = catalog.strum_step_at(pattern, i) else { return 984.0 }
+    20.0 + 964.0 * catalog.strum_swung(pattern, step.beat, swing) / catalog.strum_beats(pattern)
+}
+
+priv fn strum_name(notes: [i32; 6], key: Option<session.SongKey>) -> str {
+    let held = [false; 128]
+    for pitch in notes { if pitch >= 0 && pitch < 128 { held[pitch.to_u64()] = true } }
+    if name_held(held, key) is .Some(c) { return c.name }
+    for pitch in notes { if pitch >= 0 { return spelled_in(pitch.to_u32(), key) } }
+    ""
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+// One plate per string. The fret wires set the cell widths and the capo is column zero.
+priv fn strum_highlight_grid(mut v: ui.View<Msg>, m: Model, notes: [i32; 6], strings: [i32], capo: f64) {
+    let rows = strings.len()
+    let gap = 2.0f64
+    let cell_h = 70.0 / (rows - 1).to_f64() - gap
+    let name = strum_name(notes, m.song.song_key())
+    let title = m.prefs.notes.shown(name)
+    let plate_sid = v.style(ui.Style { bg: .Some(rgb(0x89f7d0).with_alpha(0.84)), radius: 4.0, blocks_input: false })
+    let plate_ink_sid = v.style(ui.Style { bg: .Some(rgb(STRUM_WOOD.glow)), radius: 2.0, blocks_input: false })
+    wood_sheet(mut v, 450.0, 54.0, 194.0, 29.0) { mut v =>
+        write(mut v, title, 0.0, 0.0, 194.0, 28.0, STRUM_WOOD.glow, ui.Font.sized(20.0, ui.FACE_BOLD))
+    }
+    for row in 0..rows {
+        let y = 98.0 + row.to_f64() * (cell_h + gap)
+        let fret = (notes[row] - strings[row]).to_f64()
+        if fret <= capo {
+            let mark = if notes[row] < 0 { "×" } else { "○" }
+            wood_sheet(mut v, 951.0, y - 7.0, 24.0, 14.0) { mut v =>
+                write(mut v, mark, 0.0, 0.0, 24.0, 14.0, STRUM_WOOD.ink, ui.Font.aligned(14.0, ui.FACE_BOLD, .Center))
+            }
+            continue
+        }
+        let left = guitar_fret(fret) + gap
+        let cell_w = guitar_fret(fret - 1.0) - left - gap
+        v.col_ix(row, ui.Box.fill()) { mut v =>
+            v.decorative()
+            v.spacer("top", .Fill, px(y - cell_h / 2.0))
+            v.row("plate_row", ui.Box { w: .Fill, h: px(cell_h) }) { mut v =>
+                v.decorative()
+                v.spacer("left", px(left), .Fill)
+                v.stack("plate", ui.Box { w: px(cell_w), h: px(cell_h) }) { mut v =>
+                    v.decorative()
+                    v.rect("wash", ui.Box { style: plate_sid, w: .Fill, h: .Fill })
+                    v.col("underline_holder", ui.Box.fill()) { mut v =>
+                        v.decorative()
+                        v.spacer("top_pad", .Fill, .Fill)
+                        v.rect("underline", ui.Box { style: plate_ink_sid, w: .Fill, h: px(2.0) })
+                    }
+                }
+            }
+        }
+    }
+}

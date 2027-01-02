@@ -45,7 +45,7 @@ fn Model.advance_strum(mut m: Model) {
     if motion.held != down || motion.stroke != m.face.strumming.stroke { m.stale = true }
     motion.held = down
     m.face.strumming = motion
-    if !m.rotor.still && (motion.stroke.is_some() || chord && pattern) { m.rotor.turns = true; m.stale = true }
+    if !m.prefs.calm && !m.rotor.still && (motion.stroke.is_some() || chord && pattern) { m.rotor.turns = true; m.stale = true }
 }
 
 // The song dock can be on another track while this window is pinned.
@@ -174,6 +174,7 @@ priv fn guitar_strings(mut v: ui.View<Msg>, m: Model, x: session.Device, notes: 
     let active = [i for i in 0..strings.len() if muted || notes[i] >= 0]
     let gap = x.params[catalog.STRUM_TIME.to_u64()] * std.f64.exp2(1.0 - 2.0 * strength) / (strings.len() - 1).to_f64()
     let decay = if muted { 60.0 } else { 7.0 / std.f64.min(1.0, x.params[catalog.STRUM_RING.to_u64()]) }
+    strum_highlight_grid(mut v, m, notes, strings, capo)
     v.canvas_static("strings", ui.Size { w: 1000.0, h: 260.0 }, |mut c| {
         for i in 0..strings.len() {
             let y = 98.0 + i.to_f64() * 70.0 / (strings.len() - 1).to_f64()
@@ -184,7 +185,7 @@ priv fn guitar_strings(mut v: ui.View<Msg>, m: Model, x: session.Device, notes: 
                 age = seconds - rank.to_f64() * gap
             }
             let energy = if age >= 0.0 && age < 0.8 { strength * std.f64.exp(-age * decay) } else { 0.0 }
-            let offset = if m.rotor.still { 0.0 } else { energy * 8.0 * std.f64.sin(age * (44.0 + i.to_f64() * 4.0)) }
+            let offset = if m.rotor.still || m.prefs.calm { 0.0 } else { energy * 8.0 * std.f64.sin(age * (44.0 + i.to_f64() * 4.0)) }
             let ink: u32 = if energy > 0.12 { 0x81ffdc } else if i < 3 { 0xffdd93 } else { 0xeee1d6 }
             let width = 2.3 - i.to_f64() * 0.23
             let pairs = if neck == 1.0 { 2u64 } else { 1u64 }
@@ -203,11 +204,6 @@ priv fn guitar_strings(mut v: ui.View<Msg>, m: Model, x: session.Device, notes: 
                 let peg = std.num.min(i, strings.len() - 1 - i)
                 stretch(mut c, (818.0, at), (850.0 + 40.0 * peg.to_f64(), if i < strings.len() / 2 { 103.0 } else { 163.0 }), 1.1, ink)
             }
-            if fret > capo {
-                let pt = ui.canvas.Pt.new(guitar_fret(fret - 0.42).to_f32(), y.to_f32())
-                c.arc(pt, 5.0, 0.0, std.f32.TAU, ui.canvas.StrokeStyle { width: 5.0, ink: rgb(0x11332f) })
-                c.arc(pt, 2.6, 0.0, std.f32.TAU, ui.canvas.StrokeStyle { width: 5.2, ink: rgb(0x89f7d0) })
-            }
         }
         if capo > 0.0 {
             let place = guitar_fret(capo - 0.18)
@@ -217,7 +213,7 @@ priv fn guitar_strings(mut v: ui.View<Msg>, m: Model, x: session.Device, notes: 
     })
 }
 
-priv fn guitar_row(mut v: ui.View<Msg>, pattern: u32, lit: u64) {
+priv fn guitar_row(mut v: ui.View<Msg>, pattern: u32, lit: u64, swing: f64) {
     let words: Vec<str> = []
     if pattern == 0 {
         for i in 0..12u64 { words.push(if i < 6 { catalog.STRUM_KEY_NAMES[i].clone() } else { "String ${i - 5}" }) }
@@ -230,9 +226,14 @@ priv fn guitar_row(mut v: ui.View<Msg>, pattern: u32, lit: u64) {
         }
     }
     if words.is_empty() { return }
-    let width = 964.0 / words.len().to_f64()
     for i in 0..words.len() {
-        let a = 20.0 + i.to_f64() * width
+        let a = strum_left(pattern, i, swing)
+        let width = strum_left(pattern, i + 1, swing) - a
+        if pattern != 0 && catalog.strum_step_at(pattern, i) is .Some(s) {
+            let k = s.stroke
+            if k == catalog.STRUM_UP || k == catalog.STRUM_UP_HIGH || k == catalog.STRUM_UP_MUTED { words[i] = if k == catalog.STRUM_UP_MUTED { "↑ ×" } else if k == catalog.STRUM_UP_HIGH { "↑ high" } else { "↑" } }
+            else if k == catalog.STRUM_DOWN || k == catalog.STRUM_DOWN_MUTED { words[i] = if k == catalog.STRUM_DOWN_MUTED { "↓ ×" } else { "↓" } }
+        }
         let on = i == lit
         wood_box(mut v, a, 302.0, width - 4.0, 27.0, 4.0, rgb(if on { STRUM_WOOD.glow } else { 0x0b1517 }))
         write(mut v, words[i], a, 308.0, width - 4.0, 15.0, if on { STRUM_WOOD.ground } else { STRUM_WOOD.dim }, ui.Font.aligned(11.0, 0, .Center))
@@ -283,7 +284,7 @@ pub fn draw_strummed_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     wood_choice(mut v, m, x, look, catalog.STRUM_NECK, ["Six strings", "Twelve strings", "Ukulele"], 648.0, 29.0, 320.0)
     wood_choice(mut v, m, x, look, catalog.STRUM_CAPO, ["No capo", "1", "2", "3", "4", "5", "6", "7"], 492.0, 230.0, 474.0)
     wood_choice(mut v, m, x, look, catalog.STRUM_PATTERN, ["Off", "Campfire", "Four down", "Down and up", "Bass & strum", "Waltz", "Off the beat", "Sixteenths", "Picking"], 20.0, 268.0, 960.0)
-    v.stack("strokes", ui.Box { w: px(1000.0), h: px(340.0) }) { mut v => guitar_row(mut v, pattern, stroke.0) }
+    v.stack("strokes", ui.Box { w: px(1000.0), h: px(340.0) }) { mut v => guitar_row(mut v, pattern, stroke.0, x.params[catalog.STRUM_SWING.to_u64()]) }
     wood_panel(mut v, look, 16.0, 342.0, 570.0, 198.0, "Hand")
     wood_knobs(mut v, m, x, look, [(catalog.STRUM_TIME, "Strum time"), (catalog.STRUM_BRIGHT, "Brightness"), (catalog.STRUM_RING, "Ring"), (catalog.STRUM_PALM, "Palm mute"), (catalog.STRUM_SWING, "Swing")], 25.0, 374.0, 110.0, 80.0)
     wood_choice(mut v, m, x, look, catalog.STRUM_AT_ONCE, ["Wait for stroke keys", "Strum at once"], 30.0, 502.0, 284.0)
