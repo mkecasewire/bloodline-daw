@@ -40,7 +40,7 @@ These three stand at the top of the menu:
 
 | Effect | What to try |
 | --- | --- |
-| **Equaliser** | Select one of four bands. Drag a point sideways for [frequency](words.md#frequency) or vertically for [gain](words.md#gain). **Band on** toggles the band. **Reset** restores that band. |
+| **Equaliser** | Select one of four bands. Drag a point sideways for [frequency](words.md#frequency) or vertically for [gain](words.md#gain). Click a point to type its numbers beside it. **Band on** toggles the band. **Reset** restores that band. |
 | **Compressor** | Turn down loud moments. Lower [**Threshold**](words.md#threshold) to catch more of them. Raise [**Ratio**](words.md#ratio) for a stronger change. **Makeup** restores level. |
 | [**Reverb**](words.md#reverb) | Add a sense of space. **Size** changes the room. **Decay** changes how long it rings. |
 
@@ -60,7 +60,7 @@ Under **Loudness and tone**:
 | **Transient shaper** | Raise [**Attack**](words.md#attack) to bring out the hit. Lower **Sustain** to shorten the sound behind it. |
 | **Dynamic EQ** | Change the tone only when a band crosses its threshold. |
 | **Multiband compressor** | Control the bass, middle and treble separately. |
-| **Equaliser 8** | Change both channels, one channel, the middle or the sides. Choose one of eight bands, then drag its point or use the controls. |
+| **Equaliser 8** | Change both channels, one channel, the middle or the sides. Choose one of eight bands, then drag its point or use the controls. Click a point to type its numbers beside it. |
 | **Make room** | Let a voice through: turn down only the frequencies that another track has at that moment. |
 | **Clipper** | Cut off drum peaks cleanly at the **Ceiling** with a hard or soft **Knee**, 4x or 8x **Oversampling**, a **True peak** option and **Hear cut** to audition what is removed. |
 | **Harshness** | Turn down whistling and ringing in voices, cymbals and guitars, only while it is there. |

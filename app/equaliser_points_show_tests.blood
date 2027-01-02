@@ -1,0 +1,84 @@
+/// The panel of the chosen equaliser point.
+namespace app;
+
+priv fn eq_points_rig() -> Rig {
+    let r = effects_rig()
+    add_named(mut r, "Equaliser")
+    r
+}
+
+priv fn open_eq_point(mut r: Rig, band: u64) {
+    let id = edited(r)
+    let .Some(device) = r.m.song.device(id) else { assert false; return }
+    let (x, y) = r.m.handle(device, band)
+    r.click(0, x, y)
+}
+
+// Role of a text field in the accessibility list.
+priv const EQ_TEXT_FIELD: u8 = 8
+
+// The Frequency field of the panel, not the one in the row of settings.
+priv fn eq_panel_field(r: Rig) -> ui.engine.A11yNode {
+    let .Some(place) = r.m.eq_points_place() else { assert false; return ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 } }
+    let names = Vec.filled<u8>(20000, 0)
+    assert r.s.copy_names(mut names).to_u64() <= names.len()
+    for n in r.s.controls {
+        if n.role != EQ_TEXT_FIELD { continue }
+        let at = n.label_at.to_u64()
+        if names[at..at + n.label_len.to_u64()] != std.bytes.of_str("Frequency") { continue }
+        let (x, y, w, h) = (n.x.to_f64(), n.y.to_f64(), n.w.to_f64(), n.h.to_f64())
+        if x >= place.x.to_f64() && y >= place.y.to_f64() && x + w <= (place.x + place.w).to_f64() && y + h <= (place.y + place.h).to_f64() {
+            return n
+        }
+    }
+    assert false
+    ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 }
+}
+
+priv fn type_eq_freq(mut r: Rig, text: str) {
+    let n = eq_panel_field(r)
+    r.click(0, n.x.to_f64() + n.w.to_f64() / 2.0, n.y.to_f64() + n.h.to_f64() / 2.0)
+    assert r.m.eq_points.open
+    assert r.s.win.focused().bits == n.id
+    r.t += 16000000
+    let frame = step_app(mut r.m, mut r.s, r.t, 0, 0, 0, 0)
+    let typed = std.bytes.of_str(text)
+    // Select the whole field, then type over it, then Enter.
+    assert r.s.edit_with(mut r.m, n.id, r.t, frame.focus_rev, 0, 0, n.value_len, [], draw, on)
+    assert r.s.edit_with(mut r.m, n.id, r.t, frame.focus_rev, 1, 0, n.value_len, typed, draw, on)
+    r.redraw()
+    assert r.m.eq_points.freq.draft is .Some(draft) && draft == text
+    r.key(0, 13.0)
+}
+
+test "typing 250 puts the point at 250 Hz" {
+    let r = eq_points_rig()
+    open_eq_point(mut r, 1)
+    assert r.m.eq_points.open
+    type_eq_freq(mut r, "250")
+    let id = edited(r)
+    assert r.m.song.device(id) is .Some(d) && d.params[catalog.BAND_PARAMS + catalog.BAND_FREQ] == 250.0
+}
+
+test "the panel of the point is never outside the window" {
+    let r = eq_points_rig()
+    open_eq_point(mut r, 1)
+    let .Some(place) = r.m.eq_points_place() else { assert false; return }
+    assert place.x >= 0.0 && place.y >= 0.0
+    assert place.x + place.w <= r.m.w.to_f32() && place.y + place.h <= r.m.h.to_f32()
+    r.m.w = 960.0
+    r.m.h = 640.0
+    r.s = ui.web.Surface.open<Msg>(960.0, 640.0, false)
+    r.redraw()
+    let .Some(small) = r.m.eq_points_place() else { assert false; return }
+    assert small.x >= 0.0 && small.y >= 0.0
+    assert small.x + small.w <= r.m.w.to_f32() && small.y + small.h <= r.m.h.to_f32()
+}
+
+test "Escape closes only the panel of the point" {
+    let r = eq_points_rig()
+    open_eq_point(mut r, 1)
+    assert r.m.eq_points.open && r.m.dock.is_some()
+    r.key(0, 27.0)
+    assert !r.m.eq_points.open && r.m.dock.is_some()
+}

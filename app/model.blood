@@ -431,6 +431,8 @@ pub enum Msg {
     CloseEffects
     ShowClip
     Device { msg: DeviceMsg }
+    /// For the numbers beside the chosen equaliser point; see `equaliser_points_show.blood`.
+    EqPoints { msg: EqPointsMsg }
     /// For copying effects and for A and B; see `on_chain`.
     Chain { msg: ChainMsg }
     /// For the strips of the mixer; see `on_strips`.
@@ -1031,6 +1033,8 @@ pub struct Model {
     pub locked: LockOffer = LockOffer {}
     pub loudness: Option<Loudness> = .None
     pub effect_meters: EffectMeters = EffectMeters {}
+    /// The panel of the chosen equaliser point.
+    pub eq_points: EqPoints = EqPoints {}
     pub learning: NoiseLearning = NoiseLearning {}
     /// The loopers that have memory in the engine.
     pub loops: Vec<LoopNow> = []

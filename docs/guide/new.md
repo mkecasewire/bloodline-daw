@@ -11,6 +11,7 @@ takes the marks away.
 
 ## January 2027
 
+- **See the numbers of an equaliser point beside it.** Click a point on the curve of **Equaliser** or **Equaliser 8**. Frequency, gain, width, shape and on or off sit next to the point, to type or to step. **Listen** hears that range only. **Remove** turns the band off. Escape closes only that panel. See [Each effect in detail](each-effect.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

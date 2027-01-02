@@ -17,12 +17,14 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
                 draw_effects(mut v, m)
                 if m.rec.open { draw_recording(mut v, m) }
                 draw_status(mut v, m)
+                draw_eq_points_panel(mut v, m)
                 return
             }
             draw_map(mut v, m)
             if m.reduced() {
                 draw_reduced(mut v, m)
                 draw_status(mut v, m)
+                draw_eq_points_panel(mut v, m)
                 return
             }
             if m.mixer {
@@ -31,6 +33,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
                 draw_effects(mut v, m)
                 if m.rec.open { draw_recording(mut v, m) }
                 draw_status(mut v, m)
+                draw_eq_points_panel(mut v, m)
                 return
             }
             v.row("middle", ui.Box { h: .Fill }) { mut v =>
@@ -74,6 +77,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
         draw_menu(mut v, m)
         draw_first_steps(mut v, m)
         draw_held(mut v, m)
+        draw_eq_points_panel(mut v, m)
     }
 }
 
