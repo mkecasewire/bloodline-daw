@@ -1,0 +1,57 @@
+/// Four suggestions side by side: a pin, what is added, and the time to make them.
+namespace app;
+
+test "a pinned idea stays when new ones are made" {
+    let r = idea_rig()
+    r.press_button("Pin idea 1")
+    assert r.m.ideas.cards[0].pin
+    let kept = r.m.ideas.cards[0]
+    let others = [r.m.ideas.cards[i].seed for i in 1..4u64]
+    r.press_button("Another idea")
+    assert r.m.ideas.cards[0].pin && r.m.ideas.cards[0].seed == kept.seed && r.m.ideas.cards[0].seeds == kept.seeds
+    for i in 1..4u64 { assert r.m.ideas.cards[i].seed != others[i - 1] && !r.m.ideas.cards[i].pin }
+}
+
+test "what is added is exactly what was heard" {
+    let r = idea_rig()
+    r.press_button("Idea 2")
+    assert r.m.ideas.chosen == 1
+    r.press_button("Listen")
+    r.m.idea_progress(1.0)
+    r.redraw()
+    let heard = [r.m.idea_notes(i) ?? [] for i in 0..4u64]
+    r.press_button("Add to song")
+    assert r.m.picked.len() == 4
+    for i in 0..4u64 {
+        assert (r.m.song.clip_notes(r.m.picked[i]) ?? []).to_vec() == heard[i]
+    }
+}
+
+test "four ideas take no more than four times the time of one" {
+    let r = idea_rig()
+    r.m.ideas.bars = 16
+    for part in 0..4u64 { let _ = r.m.idea_notes_of(0, part) }
+    let t0 = std.perf.now_ns()
+    for part in 0..4u64 { let _ = r.m.idea_notes_of(0, part) }
+    let one = std.perf.now_ns() - t0
+    let t1 = std.perf.now_ns()
+    for card in 0..4u64 { for part in 0..4u64 { let _ = r.m.idea_notes_of(card, part) } }
+    let four = std.perf.now_ns() - t1
+    // A little slack for the clock; four of the same work must not cost more than four times one.
+    assert four <= one * 4 + one / 2 + 2000000
+}
+
+test "playing one idea waits for the next bar before the other starts" {
+    let r = idea_rig()
+    r.press_button("Listen to idea 1")
+    r.m.idea_progress(1.0)
+    r.redraw()
+    assert r.m.ideas.stage is .Playing && r.m.ideas.heard is .Some(0)
+    let first = r.m.ideas.asked.clone()
+    r.press_button("Listen to idea 2")
+    assert r.m.ideas.pending is .Some(1) && r.m.ideas.asked == first && r.m.ideas.chosen == 0
+    // One bar at 120 BPM in 4/4 is two seconds.
+    r.m.clock.now = r.m.ideas.heard_at + 2000000000
+    check_idea(mut r.m)
+    assert r.m.ideas.pending is .None && r.m.ideas.chosen == 1 && r.m.ideas.asked != first
+}

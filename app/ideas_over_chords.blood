@@ -21,12 +21,22 @@ priv fn chords_under(m: Model, from: f64, beats: f64) -> Vec<session.SongChord> 
 
 /// The notes of one part of the idea as the song gets them, in panel order.
 pub fn Model.idea_notes(m: Model, part: u64) -> Option<Vec<notes.Note>> {
+    m.idea_notes_of(m.ideas.chosen.to_u64(), part)
+}
+
+/// The notes of one card, with the settings it was made for.
+pub fn Model.idea_notes_of(m: Model, card: u64, part: u64) -> Option<Vec<notes.Note>> {
     let x = m.ideas
+    let c = if card < x.cards.len() { x.cards[card] } else { IdeaCard { seed: x.seed, seeds: x.seeds, touches: x.touches, style: x.style, tonic: x.tonic, mode: x.mode, ..IdeaCard {} } }
     let modes: [patterns.Mode; 4] = [.Major, .Minor, .Dorian, .Mixolydian]
     let (density, complexity) = idea_feel(x)
-    let settings = patterns.Settings { style: x.style, mode: modes[x.mode.to_u64()], tonic: x.tonic.to_i32(), bars: x.bars, density, complexity }
+    // A pinned card keeps the key and style it was made for; the others follow the panel.
+    let style = if c.pin { c.style } else { x.style }
+    let mode = if c.pin { c.mode } else { x.mode }
+    let tonic = if c.pin { c.tonic } else { x.tonic }
+    let settings = patterns.Settings { style, mode: modes[mode.to_u64()], tonic: tonic.to_i32(), bars: x.bars, density, complexity }
     if part >= PARTS.len() { return .None }
-    let .Some(list) = patterns.idea_line(settings, x.seed.to_u64(), x.seeds[part].to_u64(), part, x.touches[part].to_u64()) else { return .None }
+    let .Some(list) = patterns.idea_line(settings, c.seed.to_u64(), c.seeds[part].to_u64(), part, c.touches[part].to_u64()) else { return .None }
     let made = [notes.Note { start: n.start, length: n.length, pitch: n.pitch, velocity: n.velocity } for n in list]
     if part == 0 || !m.idea_follows() { return .Some(made) }
     let chords = chords_under(m, m.marker, idea_beats(x))

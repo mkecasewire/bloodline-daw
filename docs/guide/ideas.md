@@ -13,7 +13,7 @@ is open without putting anything in your song.
 2. Pick **1**, **2**, **4**, **8** or **16** bars. Drag the slider from **Calm** towards **Busy** for more notes. Click **Normal** to return to the middle.
 3. Switch parts on or off. **Second voice** sings along with the melody. **Broken chord** plays the [chord](words.md#chord) one note at a time. **Held layer** sustains it for the bar. Keep at least one part on.
 4. Click **Listen**. Song playback stops and the idea repeats at the project [tempo](words.md#tempo). Click **Stop** to end the preview.
-5. Click **More like this** beside a part for a few different accents. **Surprise me** tries a new version of that part over the same chords. **Another idea** changes the whole pattern.
+5. Click **More like this** beside a part for a few different accents. **Surprise me** tries a new version of that part over the same chords. Four suggestions sit side by side. Click a card to choose it, or **Listen** on the card to hear it. A pin keeps that card when **Another idea** makes new ones. Playing one card stops the other at the next bar.
 
 If your song has [chords](chords.md) at the start marker, all parts except the drums follow them. Choose **New ones** beside
 **Chords** for an idea with chords of its own.
