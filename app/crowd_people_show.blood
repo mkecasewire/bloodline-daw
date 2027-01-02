@@ -1,0 +1,59 @@
+/// Crowd. Rows of voices rise with the measured sound, and stand still when it stops.
+namespace app;
+
+priv struct CrowdPoint { x: f64, y: f64, size: f64, shade: u32 }
+
+// Each report covers about 34 ms. The spread grows with the square of looseness, as in fx/crowd.blood.
+priv fn crowd_rise(peaks: [Passed], i: u64, together: f64) -> f64 {
+    if peaks.is_empty() || peaks[peaks.len() - 1].before <= SILENT { return 0.0 }
+    let loose = 1.0 - together / 100.0
+    let lag = std.f64.round(4.0 * loose * loose * ((i * 37 + 11) % 100).to_f64() / 100.0).to_u64()
+    if lag >= peaks.len() { return 0.0 }
+    std.f64.clamp((peaks[peaks.len() - lag - 1].before + 54.0) / 54.0, 0.0, 1.0)
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+// particle_field with the depth of each row in place of the orbit, and measured peaks instead of a timer.
+priv fn crowd_points(p: [f64], peaks: [Passed], w: f64, h: f64) -> Vec<CrowdPoint> {
+    let n = p[catalog.CROWD_PEOPLE.to_u64()].to_u64()
+    let width = p[catalog.CROWD_WIDTH.to_u64()] / 100.0
+    let far = p[catalog.CROWD_FAR.to_u64()]
+    let who = p[catalog.CROWD_WHO.to_u64()].to_u64()
+    let cols = std.f64.ceil(std.f64.sqrt(n.to_f64() * 2.0)).to_u64()
+    let rows = (n + cols - 1) / cols
+    let pitch = (w - 16.0) * (0.42 + 0.58 * width / (1.0 + far / 60.0)) / cols.to_f64()
+    let level = h / rows.to_f64()
+    let fov = 350.0
+    let pdist = 625.0 + 22.0 * far
+    let points: Vec<CrowdPoint> = []
+    for i in 0..n {
+        let row = i / cols
+        let count = std.num.min(cols, n - row * cols)
+        let z = 300.0 * row.to_f64() / rows.to_f64()
+        let scale = fov / (fov + pdist + z)
+        let size = std.f64.clamp(32.0 * scale, 2.0, std.f64.min(pitch * 0.8, level * 0.5))
+        let sx = w * 0.5 + ((i % cols).to_f64() - 0.5 * (count - 1).to_f64()) * pitch
+        let rise = crowd_rise(peaks, i, p[catalog.CROWD_TOGETHER.to_u64()])
+        let sy = h - (row.to_f64() + 0.35) * level - rise * std.f64.min(22.0, level * 0.35)
+        let shade = if who == 0 || (who == 2 && i % 2 == 0) { LINK } else { RED }
+        points.push(CrowdPoint { x: sx, y: sy, size, shade })
+    }
+    points
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+priv fn crowd_particle_field(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let p = x.params
+    let n = p[catalog.CROWD_PEOPLE.to_u64()].to_u64()
+    let who = catalog.CROWD_VOICES[p[catalog.CROWD_WHO.to_u64()].to_u64()]
+    let far = short_number(p[catalog.CROWD_FAR.to_u64()], 1)
+    let text = "$n · $who · $far m"
+    write(mut v, text, 0.0, 6.0, w, 16.0, TEXT, ui.Font.aligned(11.0, 0, .Center))
+    let n_peaks = if x.on && !m.prefs.calm && m.effect_meters.device == x.id && !m.effect_meters.values.is_empty() { m.effect_meters.passed.len() } else { 0 }
+    for point in crowd_points(p, m.effect_meters.passed[..n_peaks], w, h - 36.0) {
+        let colour = rgb(if x.on { point.shade } else { OFF_TEXT })
+        let y = 26.0 + point.y
+        disc(mut v, point.x, y, point.size * 1.3, colour.with_alpha(0.10), 0.0, colour)
+        disc(mut v, point.x, y, point.size * 0.5, colour.with_alpha(0.75), 0.0, colour)
+    }
+}

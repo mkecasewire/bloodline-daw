@@ -158,6 +158,9 @@ takes the marks away.
 - **See what a song still loads.** If it takes longer than half a second, a bar below the top of the window names the plugins or
   recordings and says how many are left. Clips stay quiet until their sound is there, and nothing moves when it comes. If a
   recording is missing, its clip says so and the rest goes on. See [Plugins](plugins.md).
+- **See how the voices in Crowd sing together.** Each dot is a singer. Increase **How together** to see the
+  rows rise at the same time. Use **Width** and **How far away** to change their spacing and size.
+
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on
