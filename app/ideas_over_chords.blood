@@ -6,12 +6,28 @@ priv const BARELY: f64 = 0.001
 priv const MEANT: f64 = 0.0625
 
 /// Whether the idea follows the chords of the song: some lie where it will, and the panel is set to them.
-pub fn Model.idea_follows(m: Model) -> bool { m.ideas.follow && !chords_under(m, m.marker, idea_beats(m.ideas)).is_empty() }
+pub fn Model.idea_follows(m: Model) -> bool { m.idea_follows_of(m.ideas.chosen.to_u64()) }
+
+/// Whether this card follows the chords, over the length it was made for.
+pub fn Model.idea_follows_of(m: Model, card: u64) -> bool {
+    m.ideas.follow && !chords_under(m, m.marker, m.idea_beats_of(card)).is_empty()
+}
 
 /// How long the idea is, in quarter notes.
 pub fn idea_beats(x: Ideas) -> f64 {
-    let .Some(style) = patterns.idea_style(x.style) else { return 0.0 }
-    x.bars.to_f64() * style.numerator.to_f64() * 4.0 / style.denominator.to_f64()
+    idea_beats_for(x.style, x.bars)
+}
+
+priv fn idea_beats_for(style: u32, bars: u32) -> f64 {
+    let .Some(named) = patterns.idea_style(style) else { return 0.0 }
+    bars.to_f64() * named.numerator.to_f64() * 4.0 / named.denominator.to_f64()
+}
+
+/// How long this card is. A pin keeps the style and bars it was made for.
+pub fn Model.idea_beats_of(m: Model, card: u64) -> f64 {
+    let x = m.ideas
+    let c = if card < x.cards.len() { x.cards[card] } else { IdeaCard { style: x.style, bars: x.bars, ..IdeaCard {} } }
+    if c.pin { idea_beats_for(c.style, c.bars) } else { idea_beats(x) }
 }
 
 // The chords from a beat on, counted from there.
@@ -29,17 +45,18 @@ pub fn Model.idea_notes_of(m: Model, card: u64, part: u64) -> Option<Vec<notes.N
     let x = m.ideas
     let c = if card < x.cards.len() { x.cards[card] } else { IdeaCard { seed: x.seed, seeds: x.seeds, touches: x.touches, style: x.style, tonic: x.tonic, mode: x.mode, ..IdeaCard {} } }
     let modes: [patterns.Mode; 4] = [.Major, .Minor, .Dorian, .Mixolydian]
-    let (density, complexity) = idea_feel(x)
-    // A pinned card keeps the key and style it was made for; the others follow the panel.
+    // A pinned card keeps the key, style, bars and feel it was made for; the others follow the panel.
     let style = if c.pin { c.style } else { x.style }
     let mode = if c.pin { c.mode } else { x.mode }
     let tonic = if c.pin { c.tonic } else { x.tonic }
-    let settings = patterns.Settings { style, mode: modes[mode.to_u64()], tonic: tonic.to_i32(), bars: x.bars, density, complexity }
+    let bars = if c.pin { c.bars } else { x.bars }
+    let (density, complexity) = idea_feel(Ideas { density: if c.pin { c.density } else { x.density } })
+    let settings = patterns.Settings { style, mode: modes[mode.to_u64()], tonic: tonic.to_i32(), bars, density, complexity }
     if part >= PARTS.len() { return .None }
     let .Some(list) = patterns.idea_line(settings, c.seed.to_u64(), c.seeds[part].to_u64(), part, c.touches[part].to_u64()) else { return .None }
     let made = [notes.Note { start: n.start, length: n.length, pitch: n.pitch, velocity: n.velocity } for n in list]
-    if part == 0 || !m.idea_follows() { return .Some(made) }
-    let chords = chords_under(m, m.marker, idea_beats(x))
+    if part == 0 || !m.idea_follows_of(card) { return .Some(made) }
+    let chords = chords_under(m, m.marker, m.idea_beats_of(card))
     .Some(match part { 1 | 6 => chords_over(made, chords), 2 => bass_over(made, chords), _ => melody_over(made, chords, m.song.chord_key()) })
 }
 

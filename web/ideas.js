@@ -18,10 +18,13 @@ export function mix(parts, gain) {
  * `importSample(name, sample)` gives the app audio and resolves to its id, `cancel(id)` takes it back and `keep(id, sample)`
  * stores it. `select()` lets the preview player go back to the chosen file.
  */
-export function createIdeas({ ui, rate, preview, select, importSample, cancel, keep, report, make = makePart }) {
+export function createIdeas({ ui, rate, preview, select, importSample, cancel, keep, report, make = makePart, now = () => performance.now() / 1000 }) {
   // The loop's id for the preview player. Below those of the clip tools, and never in the project.
   let lastId = -2
   let loop = null
+  // When the loop began, and how long one of its bars is, both on the audio clock.
+  let startedAt = 0
+  let playingBar = 0
   // Ends the work under way.
   let work = null
   // The parts made last, by their settings, so that a change makes only what is new.
@@ -86,8 +89,35 @@ export function createIdeas({ ui, rate, preview, select, importSample, cancel, k
   function silence() {
     if (!loop) return
     loop = null
+    playingBar = 0
     preview().stop()
     select()
+  }
+
+  function barOf(request) {
+    const { beats, bars, bpm } = JSON.parse(request)
+    if (!(bars > 0) || !(bpm > 0) || !(beats > 0)) return 0
+    return beats / bars * 60 / bpm
+  }
+
+  /** Seconds until the next bar of the loop that plays, counted from the audio clock. */
+  function untilBar() {
+    if (!loop || !(playingBar > 0)) return 0
+    const elapsed = Math.max(0, now() - startedAt)
+    const into = elapsed % playingBar
+    if (into < 0.002 || playingBar - into < 0.002) return 0
+    return playingBar - into
+  }
+
+  function wait(seconds, signal) {
+    if (!(seconds > 0)) return Promise.resolve()
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(resolve, seconds * 1000)
+      signal.addEventListener('abort', () => {
+        clearTimeout(timer)
+        reject(signal.reason)
+      }, { once: true })
+    })
   }
 
   function hear() {
@@ -95,8 +125,13 @@ export function createIdeas({ ui, rate, preview, select, importSample, cancel, k
     if (!request) return
     return run(begin(), async (signal) => {
       const parts = await render(request, signal, 0.99)
-      // What plays goes on until here.
-      loop = { id: --lastId, channels: mix(parts, JSON.parse(request).gain), rate: parts[0].rate, loop: true }
+      const asked = JSON.parse(request)
+      // The next card is ready; the one that plays goes on until its next bar.
+      if (asked.atBar && loop) await wait(untilBar(), signal)
+      signal.throwIfAborted()
+      loop = { id: --lastId, channels: mix(parts, asked.gain), rate: parts[0].rate, loop: true }
+      startedAt = now()
+      playingBar = barOf(request)
       preview().select(loop.id)
       preview().play()
       progress(1)

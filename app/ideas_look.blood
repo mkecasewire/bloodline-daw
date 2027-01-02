@@ -55,7 +55,7 @@ priv fn draw_idea_card(mut v: ui.View<Msg>, m: Model, i: u64, card_w: f64, card_
             v.row("chips", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
                 poraui.chip(mut v, "key", "${m.tone(c.tonic.to_i32())} ${MODES[c.mode.to_u64()]}", t, poraui.Chip { size: .Sm })
                 // The small chip is a few pixels narrower than this text, so the last letter would be cut off.
-                poraui.chip(mut v, "tempo", "${tempo_text(c.bpm)} ", t, poraui.Chip { size: .Md })
+                poraui.chip(mut v, "tempo", "${tempo_text(m.tempo_here().bpm)} ", t, poraui.Chip { size: .Md })
             }
             poraui.chip(mut v, "kind", style_text(c.style), t, poraui.Chip { size: .Sm })
         }
@@ -71,22 +71,21 @@ priv fn draw_idea_card(mut v: ui.View<Msg>, m: Model, i: u64, card_w: f64, card_
 priv fn draw_idea_notes_picture(mut v: ui.View<Msg>, m: Model, card: u64, w: f64, h: f64) {
     v.stack("notes", ui.Box { w: px(w), h: px(h) }) { mut v =>
         block(mut v, 0.0, 0.0, w, h, rgb(LANE))
-        let beats = std.f64.max(idea_beats(m.ideas), 0.25)
+        let beats = std.f64.max(m.idea_beats_of(card), 0.25)
         let lo = 127i32
         let hi = 0i32
+        let drawn: Vec<(u64, Vec<notes.Note>)> = []
         for part in 0..PARTS.len() {
             if !m.ideas.parts[part] { continue }
-            for n in m.idea_notes_of(card, part) ?? [] {
-                lo = std.num.min(lo, n.pitch)
-                hi = std.num.max(hi, n.pitch)
-            }
+            let xs = m.idea_notes_of(card, part) ?? []
+            for n in xs { lo = std.num.min(lo, n.pitch); hi = std.num.max(hi, n.pitch) }
+            drawn.push((part, xs))
         }
         if hi < lo { lo = 60; hi = 72 }
         let span = std.num.max(hi - lo, 1).to_f64()
-        for part in 0..PARTS.len() {
-            if !m.ideas.parts[part] { continue }
+        for (part, xs) in drawn {
             let colour = track_colour(PART_COLOURS[part])
-            for n in m.idea_notes_of(card, part) ?? [] {
+            for n in xs {
                 let x = n.start / beats * w
                 let nw = std.f64.max(1.0, n.length / beats * w)
                 let y = (hi - n.pitch).to_f64() / span * (h - 3.0)

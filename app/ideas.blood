@@ -78,11 +78,14 @@ pub struct IdeaCard {
     pub seeds: [u32; 7] = [0; 7]
     pub touches: [u32; 7] = [0; 7]
     pub pin: bool = false
-    /// What it was made for, for the chips.
+    /// What it was made for, for the chips. A pin keeps these, and the length and feel too.
     pub style: u32 = 0
     pub tonic: u32 = 0
     pub mode: u32 = 1
     pub bpm: f64 = 120.0
+    pub bars: u32 = 4
+    pub density: u32 = 65
+    pub feel: u32 = 1
 }
 
 /// The idea being tried. It belongs to this window, not to the project.
@@ -138,42 +141,62 @@ priv struct IdeaPart {
 }
 
 @derive(std.Json)
-priv struct IdeaRequest { style: u32, mode: str, tonic: u32, bars: u32, density: u32, complexity: u32, seed: u32, bpm: f64, gain: f64, beats: f64, parts: Vec<IdeaPart> }
+priv struct IdeaRequest {
+    style: u32, mode: str, tonic: u32, bars: u32, density: u32, complexity: u32, seed: u32, bpm: f64, gain: f64, beats: f64, parts: Vec<IdeaPart>
+    /// The host starts this loop at the next bar of the one that plays.
+    atBar: bool = false
+}
 
-/// The chosen settings and the song's tempo as JSON, empty while the panel is closed.
+/// Which card the host is asked for: the one waiting for the bar, else the one heard, else the chosen one.
+priv fn idea_ask_card(x: Ideas) -> u64 {
+    if x.pending is .Some(p) { return p.to_u64() }
+    if x.stage is .Playing && x.heard is .Some(h) { return h.to_u64() }
+    std.num.min(x.chosen.to_u64(), IDEA_CARDS - 1)
+}
+
+priv fn idea_card_at(x: Ideas, i: u64) -> IdeaCard {
+    if i < x.cards.len() { x.cards[i] } else { IdeaCard { seed: x.seed, seeds: x.seeds, touches: x.touches, style: x.style, tonic: x.tonic, mode: x.mode, bars: x.bars, density: x.density, feel: x.feel, ..IdeaCard {} } }
+}
+
+/// The settings and the song's tempo as JSON, empty while the panel is closed.
 pub fn Model.idea_request(m: Model) -> str {
     let x = m.ideas
     if !x.open { return "" }
-    let (density, complexity) = idea_feel(x)
-    let parts = [idea_part(m, i) for i in 0..PARTS.len() if x.parts[i]]
-    let i = std.num.min(x.chosen.to_u64(), IDEA_CARDS - 1)
-    let c = if i < x.cards.len() { x.cards[i] } else { IdeaCard {} }
+    let i = idea_ask_card(x)
+    let c = idea_card_at(x, i)
     let style = if c.pin { c.style } else { x.style }
     let mode = if c.pin { c.mode } else { x.mode }
     let tonic = if c.pin { c.tonic } else { x.tonic }
-    let bpm = if c.pin { c.bpm } else { m.tempo_here().bpm }
+    let bars = if c.pin { c.bars } else { x.bars }
+    let (density, complexity) = idea_feel(Ideas { density: if c.pin { c.density } else { x.density } })
+    let parts = [idea_part(m, i, k) for k in 0..PARTS.len() if x.parts[k]]
     std.json.encode(IdeaRequest {
-        style, mode: std.text.lower(MODES[mode.to_u64()]), tonic, bars: x.bars, density, complexity
-        seed: x.seed, bpm, gain: idea_gain(x), beats: idea_beats(x), parts
+        style, mode: std.text.lower(MODES[mode.to_u64()]), tonic, bars, density, complexity
+        seed: c.seed, bpm: m.tempo_here().bpm, gain: idea_gain(x), beats: m.idea_beats_of(i), parts
+        atBar: x.pending is .Some(_)
     })
 }
 
-priv fn idea_part(m: Model, i: u64) -> IdeaPart {
-    let plain = IdeaPart { part: std.text.lower(PARTS[i]), variation: m.ideas.seeds[i] }
-    if i < 4 && m.ideas.style < patterns.STYLE_COUNT && m.ideas.touches[i] == 0 && (i == 0 || !m.idea_follows()) { return plain }
+priv fn idea_part(m: Model, card: u64, i: u64) -> IdeaPart {
+    let c = idea_card_at(m.ideas, card)
+    let style = if c.pin { c.style } else { m.ideas.style }
+    let plain = IdeaPart { part: std.text.lower(PARTS[i]), variation: c.seeds[i] }
+    if i < 4 && style < patterns.STYLE_COUNT && c.touches[i] == 0 && (i == 0 || !m.idea_follows_of(card)) { return plain }
     if i == 0 {
-        let .Some(xs) = m.idea_notes(i) else { return plain }
-        return IdeaPart { notes: [IdeaNote { start: n.start, length: n.length, pitch: n.pitch, velocity: n.velocity } for n in xs], preset: .Some(std.u32.MAX), name: idea_name(m, i), ..plain }
+        let .Some(xs) = m.idea_notes_of(card, i) else { return plain }
+        return IdeaPart { notes: [IdeaNote { start: n.start, length: n.length, pitch: n.pitch, velocity: n.velocity } for n in xs], preset: .Some(std.u32.MAX), name: idea_name(m, card, i), ..plain }
     }
-    let (.Some(xs), .Some(p)) = (m.idea_notes(i), sound(PART_SOUNDS[i].0, PART_SOUNDS[i].1)) else { return plain }
+    let (.Some(xs), .Some(p)) = (m.idea_notes_of(card, i), sound(PART_SOUNDS[i].0, PART_SOUNDS[i].1)) else { return plain }
     let values = [v for v in p.values]
     if i == 3 { values[catalog.SYNTH_LEVEL.to_u64()] = LEAD_LEVEL }
-    IdeaPart { notes: [IdeaNote { start: n.start, length: n.length, pitch: n.pitch, velocity: n.velocity } for n in xs], sound: values, name: idea_name(m, i), ..plain }
+    IdeaPart { notes: [IdeaNote { start: n.start, length: n.length, pitch: n.pitch, velocity: n.velocity } for n in xs], sound: values, name: idea_name(m, card, i), ..plain }
 }
 
-priv fn idea_name(m: Model, part: u64) -> str {
-    let .Some(style) = patterns.idea_style(m.ideas.style) else { return "" }
-    "${style.name} ${std.text.lower(PARTS[part])}"
+priv fn idea_name(m: Model, card: u64, part: u64) -> str {
+    let c = idea_card_at(m.ideas, card)
+    let style = if c.pin { c.style } else { m.ideas.style }
+    let .Some(named) = patterns.idea_style(style) else { return "" }
+    "${named.name} ${std.text.lower(PARTS[part])}"
 }
 
 priv fn next_seed(mut x: Ideas) -> u32 {
@@ -188,7 +211,7 @@ priv fn renew_idea(mut x: Ideas) {
 
 priv fn stamp_idea_card(m: Model, c: IdeaCard) -> IdeaCard {
     if c.pin { return c }
-    IdeaCard { style: m.ideas.style, tonic: m.ideas.tonic, mode: m.ideas.mode, bpm: m.tempo_here().bpm, ..c }
+    IdeaCard { style: m.ideas.style, tonic: m.ideas.tonic, mode: m.ideas.mode, bpm: m.tempo_here().bpm, bars: m.ideas.bars, density: m.ideas.density, feel: m.ideas.feel, ..c }
 }
 
 priv fn ready_idea_cards(mut m: Model) {
@@ -231,10 +254,12 @@ priv fn stamp_idea_cards(mut m: Model) {
 priv fn hear_idea(mut m: Model) {
     store_idea_card(mut m)
     m.ideas.asked = m.idea_request()
-    m.ideas.stage = .Making
     m.ideas.progress = 0.0
-    m.ideas.pending = .None
-    m.ideas.heard = .Some(m.ideas.chosen)
+    // A card waiting for the bar is made while the one heard keeps playing.
+    if m.ideas.pending is .None {
+        m.ideas.stage = .Making
+        m.ideas.heard = .Some(m.ideas.chosen)
+    }
     m.ask(HEAR_IDEA, 0.0)
 }
 
@@ -243,35 +268,16 @@ priv fn hear_idea_card(mut m: Model, index: u32) {
     if m.taking() { m.notice = stop_first("use an idea"); return }
     if !m.ideas.parts.any({ on => on }) { m.notice = "Choose at least one part."; return }
     store_idea_card(mut m)
-    // Another loop that is already heard stops at the next bar.
+    // Another loop that is already heard stops at the next bar. The next one is made at once.
     if m.ideas.stage is .Playing && m.ideas.heard is .Some(h) && h != index {
         m.ideas.pending = .Some(index)
+        hear_idea(mut m)
         return
     }
+    m.ideas.pending = .None
     take_idea_card(mut m, index.to_u64())
     if m.clock.playing { stop(mut m, m.position()) }
     if m.preview.playing { m.preview_play(false) }
-    hear_idea(mut m)
-}
-
-priv fn idea_bar_s(m: Model) -> f64 {
-    let bars = std.num.max(m.ideas.bars, 1).to_f64()
-    let beats = idea_beats(m.ideas) / bars
-    let bpm = m.tempo_here().bpm
-    if bpm > 0.0 { beats * 60.0 / bpm } else { 0.0 }
-}
-
-priv fn switch_idea_at_bar(mut m: Model) {
-    let .Some(next) = m.ideas.pending else { return }
-    if !(m.ideas.stage is .Playing) { m.ideas.pending = .None; return }
-    let bar = idea_bar_s(m)
-    if bar <= 0.0 { take_idea_card(mut m, next.to_u64()); hear_idea(mut m); return }
-    let elapsed = (m.clock.now - m.ideas.heard_at).to_f64() / 1000000000.0
-    let into = std.f64.rem_euclid(elapsed, bar)
-    // Wait until the next bar line, unless we are already on one and a frame has passed.
-    if into > 0.02 && into < bar - 0.02 { return }
-    if elapsed < 0.02 { return }
-    take_idea_card(mut m, next.to_u64())
     hear_idea(mut m)
 }
 
@@ -298,7 +304,6 @@ pub fn close_ideas(mut m: Model) {
 /// Has the host make a playing idea again once the settings or the tempo have changed.
 pub fn check_idea(mut m: Model) {
     stamp_idea_cards(mut m)
-    switch_idea_at_bar(mut m)
     if m.ideas.stage is .Making | .Playing && !m.ideas.sliding && m.drag.is_none() && m.idea_request() != m.ideas.asked { hear_idea(mut m) }
 }
 
@@ -352,11 +357,21 @@ pub fn on_idea(mut m: Model, action: IdeaAction) {
             if index == 3 && m.ideas.seeds[4] == old { m.ideas.seeds[4] = m.ideas.seeds[3] }
             store_idea_card(mut m)
         }
-        .Pick { index } => { store_idea_card(mut m); take_idea_card(mut m, index.to_u64()) }
+        .Pick { index } => {
+            store_idea_card(mut m)
+            // While a card plays, choosing another waits for the bar, as Listen does.
+            if m.ideas.stage is .Playing && m.ideas.heard is .Some(h) && h != index { hear_idea_card(mut m, index) }
+            else { take_idea_card(mut m, index.to_u64()) }
+        }
         .Pin { index } => if index.to_u64() < IDEA_CARDS {
             store_idea_card(mut m)
-            m.ideas.cards[index.to_u64()].pin = !m.ideas.cards[index.to_u64()].pin
-            m.ideas.cards[index.to_u64()] = stamp_idea_card(m, m.ideas.cards[index.to_u64()])
+            let i = index.to_u64()
+            m.ideas.cards[i].pin = !m.ideas.cards[i].pin
+            if m.ideas.cards[i].pin {
+                m.ideas.cards[i] = IdeaCard { style: m.ideas.style, tonic: m.ideas.tonic, mode: m.ideas.mode, bpm: m.tempo_here().bpm, bars: m.ideas.bars, density: m.ideas.density, feel: m.ideas.feel, pin: true, ..m.ideas.cards[i] }
+            } else {
+                m.ideas.cards[i] = stamp_idea_card(m, m.ideas.cards[i])
+            }
         }
         .Hear { index } => hear_idea_card(mut m, index)
         .Another => {
@@ -391,10 +406,18 @@ pub fn Model.idea_progress(mut m: Model, progress: f64) {
     m.stale = true
     if progress < 0.0 { m.ideas.stage = .Idle; m.ideas.heard = .None; m.ideas.pending = .None; return }
     m.ideas.progress = progress
-    if progress == 1.0 && m.ideas.stage is .Making {
-        m.ideas.stage = .Playing
-        m.ideas.heard_at = m.clock.now
-        m.ideas.heard = .Some(m.ideas.chosen)
+    if progress == 1.0 {
+        if m.ideas.pending is .Some(p) {
+            take_idea_card(mut m, p.to_u64())
+            m.ideas.heard = .Some(p)
+            m.ideas.pending = .None
+            m.ideas.stage = .Playing
+            m.ideas.heard_at = m.clock.now
+        } else if m.ideas.stage is .Making {
+            m.ideas.stage = .Playing
+            m.ideas.heard_at = m.clock.now
+            m.ideas.heard = .Some(m.ideas.chosen)
+        }
     }
 }
 
@@ -453,7 +476,7 @@ priv fn add_idea_notes(mut m: Model, part: u64, beat: f64) -> Option<u32> {
     let track = add_part(mut m, PARTS[part], PART_COLOURS[part], idea_gain(m.ideas), kind, sound)
     let device = if m.song.track(track) is .Some(t) && t.instrument is .Some(d) { d.id } else { return .None }
     if part == 3 { m.song.set_device_param(device, catalog.SYNTH_LEVEL, LEAD_LEVEL) }
-    m.song.add_note_clip(track, idea_name(m, part), beat, idea_beats(m.ideas), xs)
+    m.song.add_note_clip(track, idea_name(m, m.ideas.chosen.to_u64(), part), beat, m.idea_beats_of(m.ideas.chosen.to_u64()), xs)
 }
 
 /// Height of the four cards: the usual size, or less when the window is short.

@@ -878,6 +878,7 @@ for (const effect of webEffects) clipJobs.register(effect.name, new URL('./effec
 const ideas = tool(show, async () => (await import('./ideas.js')).createIdeas({
   ui: () => ui,
   rate: () => audio.sampleRate(),
+  now: () => audio.context().currentTime,
   preview: () => audio.preview,
   select: selectPreview,
   importSample,

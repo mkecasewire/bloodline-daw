@@ -3498,6 +3498,9 @@ and a `variation` for each part. `web/lab.js` makes every part in a worker of it
 
 - Listening goes through `web/preview.js` under a negative id, as a sample with `loop`. While it plays, a new setting or tempo
   makes the app ask again, and the old loop goes on until the new one is ready. Playing the song or a file ends it.
+- Four cards sit side by side. Playing another while one is heard asks for the new one at once; the request has `atBar`, and
+  the host starts it at the next bar of the loop that plays, counted from the audio clock. A pin keeps that card's style, key,
+  bars, density and metre. Hearing and adding use the song's tempo.
 - Before adding, the host compares the request with that of the audio it made, and makes it again if the song's tempo changed.
 - `gain` in the request is the level of each part in the loop, and of the new tracks: together they stay below full scale.
 - Parts are added as notes unless the panel is set to audio. The app then makes the notes itself with `patterns`, from the
