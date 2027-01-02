@@ -139,3 +139,8 @@ pub fn picture_high_decay(v: [f64], rate: f64) -> f64 {
 
 /// When the first echo of a reverb arrives, in seconds.
 pub fn picture_first_echo(v: [f64]) -> f64 { v[REVERB_PRE_DELAY] / 1000.0 + LINE_MS[0] / 1000.0 * v[REVERB_SIZE] / 100.0 }
+
+/// Static wet curve of the clipper, in dB after Drive, before the true peak guard.
+pub fn clip_curve_db(input: f64, ceiling: f64, knee: f64) -> f64 {
+    20.0 * std.f64.log10(clip_mag(db_to_gain(input), db_to_gain(ceiling), knee / 100.0))
+}

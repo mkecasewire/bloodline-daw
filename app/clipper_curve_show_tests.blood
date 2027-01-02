@@ -1,0 +1,12 @@
+namespace app;
+
+test "the Clipper passes levels below the knee and bends before the ceiling" {
+    for db in [-30.0, -18.0, -12.0] { assert std.f64.abs(fx.clip_curve_db(db, -6.0, 50.0) - db) < 0.000001 }
+    assert fx.clip_curve_db(-6.0, -6.0, 50.0) < -6.0
+    assert std.f64.abs(fx.clip_curve_db(2.0, -6.0, 0.0) + 6.0) < 0.000001
+}
+
+test "the largest cut is the difference of the peaks of the same report" {
+    let rows = [Passed { before: 1.0, after: -3.0, cut: 9.0 }, Passed { before: -18.0, after: -24.0, cut: 0.0 }]
+    assert clipper_largest(rows) == 6.0
+}

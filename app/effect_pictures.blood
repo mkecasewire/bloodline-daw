@@ -22,7 +22,7 @@ priv const HIT_BEFORE: f64 = 0.03
 
 /// Whether a drawing stands right of the settings.
 priv fn has_drawing(kind: u32) -> bool {
-    kind == catalog.DUCKER || has_levels(kind) || kind == catalog.DELAY || kind == catalog.REVERB || kind == catalog.SATURATOR
+    kind == catalog.CLIPPER || kind == catalog.DUCKER || has_levels(kind) || kind == catalog.DELAY || kind == catalog.REVERB || kind == catalog.SATURATOR
         || kind == catalog.BITCRUSHER || kind == catalog.TRANSIENT_SHAPER || kind == catalog.STEREO_TOOL || goes_round(kind)
 }
 
@@ -112,10 +112,11 @@ priv fn strength_spot(kind: u32, v: [f64]) -> (f64, f64) {
 pub fn Model.grab_handle(m: Model, x: f64, y: f64) -> Grab {
     let .Some(d) = m.dock else { return .None }
     let .Some(found) = m.song.device(d.device) else { return .None }
-    if d.instrument || !has_levels(found.kind) { return .None }
+    if d.instrument || (!has_levels(found.kind) && found.kind != catalog.CLIPPER) { return .None }
     let device = m.heard(found.to_owned())
     let .Some(c) = m.picture_plot(device) else { return .None }
     if x < c.x - HANDLE_NEAR || x > c.x + c.w + HANDLE_NEAR || y < c.y - HANDLE_NEAR || y > c.y + c.h + HANDLE_NEAR { return .None }
+    if device.kind == catalog.CLIPPER { return clipper_grab(c, device, x, y) }
     if strength_of(device.kind) is .Some(index) {
         let (low, high) = level_range(device.kind)
         let (before, after) = strength_spot(device.kind, device.params)
@@ -133,6 +134,11 @@ pub fn Model.drag_picture(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) 
     let .Some(c) = m.picture_plot(x) else { return }
     let .Some((p, stored)) = m.setting(id, index) else { return }
     let old = m.held_from(m.setting_control(id, index)) ?? stored
+    if x.kind == catalog.CLIPPER {
+        let next = clipper_drag(c, d, t, index, old)
+        let _ = write_setting(mut m, id, index, std.f64.clamp(three_digits(next), p.min, p.max))
+        return
+    }
     let v = m.heard(x).params.clone()
     v[index.to_u64()] = old
     let (low, high) = level_range(x.kind)
@@ -170,6 +176,7 @@ pub fn Model.drag_picture(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) 
 pub fn Model.picture_hint(m: Model, index: u32) -> str {
     let kind = if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) { x.kind } else { 0 }
     let name = if catalog.param(kind, index) is .Some(p) { std.text.lower(p.name) } else { "" }
+    if kind == catalog.CLIPPER { return "Drag left for more knee, or move the flat part up or down for the ceiling." }
     "Drag ${if index == threshold_of(kind) || kind == catalog.GATE { "sideways" } else { "up or down" }} for the $name. Hold Shift first for fine changes."
 }
 
@@ -201,6 +208,7 @@ priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Devic
         v.stack("box", ui.Box { w: px(g.w), h: px(g.h), style: bg }) { mut v =>
             v.decorative()
             if has_levels(x.kind) { draw_levels(mut v, m, g, x, stored) }
+            else if x.kind == catalog.CLIPPER { draw_clipper_curve_show(mut v, m, m.heard(stored), g.w, g.h) }
             else if x.kind == catalog.DELAY { draw_echoes(mut v, m, g, x.params) }
             else if x.kind == catalog.REVERB { draw_tail(mut v, m, g, x.params) }
             else if x.kind == catalog.SATURATOR || x.kind == catalog.BITCRUSHER { draw_wave(mut v, m, g, x) }
