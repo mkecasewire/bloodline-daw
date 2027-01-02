@@ -1428,6 +1428,25 @@ pub fn Device.latency(d: Device) -> u32 {
     }
 }
 
+/// How many numbers `Device.throw_marks` has.
+pub const THROW_HEARD: u64 = 4
+
+/// What Throw threw since the last call: how far it was open, from 0 to 1, the loudest sample of its echo and room, and how many
+/// seconds ago the word ended that it threw by itself, and how long that was. All 0 for other kinds.
+pub fn Device.throw_marks(mut d: Device) -> [f32; 4] {
+    match move d.unit {
+        .Throw(u) => {
+            let marks = throw_marks(mut u)
+            d.unit = .Throw(move u)
+            marks
+        }
+        other => {
+            d.unit = move other
+            [0.0; 4]
+        }
+    }
+}
+
 /// How far the dynamics device is turning the sound down right now, in dB, 0 or more; 0 for other kinds.
 /// For Width it is how much would be lost in mono.
 pub fn Device.reduction(d: Device) -> f32 {

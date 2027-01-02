@@ -31,6 +31,8 @@ pub fn Engine.set_watch(mut e: Engine, id: u64) {
     let .Some(before) = move meter.Meter.new(rate) else { return }
     let .Some(after) = move meter.Meter.new(rate) else { return }
     let .Some(pair) = move fx.PhaseEar.new(rate) else { return }
+    // What Throw threw before nobody looked at.
+    for u in mut e.units { if u.id == id { let _ = u.device.throw_marks() } }
     e.watch.push(Watch { id, before: move before, after: move after, pair: move pair })
     e.watch_patch(true)
 }
@@ -101,6 +103,7 @@ priv fn peak_db(peak: f32) -> f32 {
 
 /// Writes what the watched effect does and begins its peaks anew, if `out` holds it. Returns the values needed, 0 without one.
 /// For Phase fit, what `fx.PhaseEar` heard since the last read comes behind them.
+/// For Throw, what `fx.Device.throw_marks` says, with the echo in dB.
 /// For a sampler or a granular instrument it writes where each voice or grain is in the recording, from 0 to 1.
 pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
     if e.watch.is_empty() { return 0 }
@@ -113,9 +116,14 @@ pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
     }
     let id = e.watch[0].id
     let fits = e.units.find_index({ u => u.id == id && u.kind == catalog.PHASEFIT }).is_some()
-    let need = if fits { WATCHED + fx.PHASE_HEARD } else { WATCHED }
+    let throw = e.units.find_index({ u => u.id == id && u.kind == catalog.THROW })
+    let need = if fits { WATCHED + fx.PHASE_HEARD } else if throw.is_some() { WATCHED + fx.THROW_HEARD } else { WATCHED }
     if out.len() < need { return need }
     if fits { e.watch[0].pair.read(mut out[WATCHED..]) }
+    if throw is .Some(i) {
+        let marks = e.units[i].device.throw_marks()
+        for k in 0..fx.THROW_HEARD { out[WATCHED + k] = if k == 1 { peak_db(marks[1]) } else { marks[k] } }
+    }
     let before = e.watch[0].before.read()
     let after = e.watch[0].after.read()
     let cut = std.mem.replace(mut e.watch[0].cut, 0.0)

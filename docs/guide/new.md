@@ -11,6 +11,9 @@ takes the marks away.
 
 ## January 2027
 
+- **See which words flew into the echo.** [Throw](mixing.md) draws the last eight seconds of the sound, what was thrown in
+  colour and its echo behind it. Drag the line for the threshold, and see how long it waits after each phrase. The button
+  to hold is larger now.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
