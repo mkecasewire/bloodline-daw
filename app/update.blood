@@ -52,6 +52,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     if msg is .Explain { msg: asked } {
         if !(asked is .Toggle) { m.on_explain(asked); return cmds }
     }
+    if msg is .Toast { msg: asked } { return m.on_toast(asked, move cmds) }
     // People mute their own instrument while they practise, so that does not close the panel.
     let beside = m.practice.open && m.song.practising() && msg is .ToggleMute { .. } | .ToggleSolo { .. } | .ToggleSoloSafe { .. }
     if !beside && (m.end_clash(msg) || m.end_fill(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_swells(msg) || m.end_two_songs(msg) || m.end_swap(msg) || m.end_words(msg) || m.end_order(msg) || m.end_speech_trial(msg) || m.end_song_trial(msg) || m.end_fit(msg) || m.end_pauses(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_versions(msg) || m.end_sounds(msg) || m.end_similar(msg) || m.end_practice(msg) || m.end_ears(msg) || m.end_other_key(msg) || m.end_levels(msg) || m.end_alike(msg) || m.end_drums(msg) || m.end_blend(msg)) { return cmds }
@@ -94,7 +95,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
         .Touch { area, t } => {
             if t.phase is .Down {
-                m.notice = ""
+                m.clear_notice()
                 m.finish_edit()
             }
             if !sample_touch(mut m, t) { track_touch(mut m, area, t) }
@@ -103,7 +104,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .ManyFiles { msg: asked } => if m.drag.is_none() { m.finish_edit(); m.on_many_files(asked, mut cmds) }
         .Builtin { msg: asked } => if m.drag.is_none() {
             m.finish_edit()
-            m.notice = ""
+            m.clear_notice()
             m.menu = .None
             m.on_builtin(asked, mut cmds)
         }
@@ -147,9 +148,9 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Karaoke { msg: asked } => karaoke_command(mut m, asked)
         .SongKey { msg: asked } => if m.drag.is_none() { on_song_key(mut m, asked) }
         .OtherKey { action } => if m.drag.is_none() { on_other_key(mut m, action) }
-        .Together { msg: asked } => if m.drag.is_none() { m.notice = ""; if m.taking() { m.notice = stop_first("edit tracks together") } else { m.on_together(asked) } }
-        .Layers { msg: asked } => if m.drag.is_none() { m.notice = ""; on_layers(mut m, asked) }
-        .BendRange { msg: asked } => if m.drag.is_none() { m.notice = ""; on_bend_range(mut m, asked) }
+        .Together { msg: asked } => if m.drag.is_none() { m.clear_notice(); if m.taking() { m.notice = stop_first("edit tracks together") } else { m.on_together(asked) } }
+        .Layers { msg: asked } => if m.drag.is_none() { m.clear_notice(); on_layers(mut m, asked) }
+        .BendRange { msg: asked } => if m.drag.is_none() { m.clear_notice(); on_bend_range(mut m, asked) }
         .ClipEffect { msg: act } => on_clip_effect(mut m, move act)
         .Cleanup { msg: act } => on_cleanup(mut m, act)
         .Ride { msg: act } => on_ride(mut m, act)
@@ -172,7 +173,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Escape => {
             if m.stage.on { m.on_stage(.Toggle); return cmds }
             if m.drop_zones() || ask_strings(mut m) { return cmds }
-            m.notice = ""
+            m.clear_notice()
             // The grid gets its keys back from a menu or a name.
             m.launch.focus = m.launch.open && m.drag.is_none()
             if m.menu is .Sampled { m.sampled.loading = .None; m.sampled.mpc = .None; m.gathering = .None }
@@ -219,14 +220,14 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
         .Device { msg: asked } => if m.drag.is_none() {
             m.finish_edit()
-            m.notice = ""
+            m.clear_notice()
             m.menu = .None
             m.on_device(asked, mut cmds)
             m.prune()
         }
         .Instrument { msg: .Bloodsynth { msg: asked } } => if m.drag.is_none() {
             m.finish_edit()
-            m.notice = ""
+            m.clear_notice()
             m.menu = .None
             m.on_bloodsynth(asked, mut cmds)
             m.prune()
@@ -234,7 +235,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Forge { msg: asked } => m.on_forge(move asked)
         .Drip { msg: asked } => if m.drag.is_none() {
             m.finish_edit()
-            m.notice = ""
+            m.clear_notice()
             m.menu = .None
             m.on_drip(move asked, mut cmds)
             m.prune()
@@ -242,7 +243,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Strips { msg: asked } => if m.drag.is_none() { m.on_strips(asked, mut cmds) }
         .Chain { msg: asked } => if m.drag.is_none() {
             m.finish_edit()
-            m.notice = ""
+            m.clear_notice()
             m.menu = .None
             m.on_chain(asked, mut cmds)
             m.prune()
@@ -254,18 +255,18 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .LiveSets { msg: asked } => if m.drag.is_none() { m.on_live_sets(move asked, mut cmds) }
         .Plugin { msg: asked } => if m.drag.is_none() {
             m.finish_edit()
-            m.notice = ""
+            m.clear_notice()
             m.on_plugin(move asked, mut cmds)
             m.prune()
         }
         .Hardware { msg: asked } => if m.drag.is_none() {
             m.finish_edit()
-            m.notice = ""
+            m.clear_notice()
             m.on_hardware(move asked)
         }
         .HardwareTrack { track, msg: asked } => if m.drag.is_none() {
             m.finish_edit()
-            m.notice = ""
+            m.clear_notice()
             m.on_hardware_track(track, move asked)
         }
         .Lane { id, msg: asked } => cmds = m.on_lane_key(id, move asked, move cmds)
@@ -275,25 +276,25 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .LevelLine { msg: asked } => cmds = m.on_level_line(move asked, move cmds)
         .FocusLane => if m.drag.is_none() {
             m.finish_edit()
-            m.notice = ""
+            m.clear_notice()
             m.menu = .None
             m.focus_lane(mut cmds)
         }
         .ShowLane { of } => if m.drag.is_none() {
             m.finish_edit()
-            m.notice = ""
+            m.clear_notice()
             m.menu = .None
             m.show_lane(of, mut cmds)
         }
         .MySound { msg: asked } => if m.drag.is_none() {
             m.finish_edit()
-            m.notice = ""
+            m.clear_notice()
             m.on_my_sound(move asked, mut cmds)
             m.prune()
         }
         .Browse { msg: asked } => if m.drag.is_none() {
             m.finish_edit()
-            m.notice = ""
+            m.clear_notice()
             m.on_browse(move asked, mut cmds)
             m.prune()
         }
@@ -313,7 +314,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Shortcuts { msg: asked } => if m.drag.is_none() { m.on_shortcuts(asked) }
         .Chains { msg: asked } => if m.drag.is_none() { cmds = m.on_chains(move asked, move cmds) }
         .Mixes { msg: asked } => if m.drag.is_none() { m.on_mixes(asked) }
-        .Sheet { msg: asked } => if m.drag.is_none() { m.notice = ""; m.finish_edit(); on_sheet(mut m, asked) }
+        .Sheet { msg: asked } => if m.drag.is_none() { m.clear_notice(); m.finish_edit(); on_sheet(mut m, asked) }
         .Heavy { msg: asked } => if m.drag.is_none() { m.on_heavy(asked) }
         .Hues { msg: asked } => if m.drag.is_none() { m.on_hues(asked) }
         .Tidy { msg: asked } => if m.drag.is_none() { m.on_tidy(asked) }
@@ -324,7 +325,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Changes { msg: asked } => m.on_changes(asked)
         .FirstSteps { msg: asked } => if m.drag.is_none() { m.on_tour(asked) }
         .NoteCheck { msg: asked } => if m.drag.is_none() { m.on_note_check(asked) }
-        .Fill { msg: asked } => if m.drag.is_none() { m.notice = ""; m.finish_edit(); m.on_fill(asked) }
+        .Fill { msg: asked } => if m.drag.is_none() { m.clear_notice(); m.finish_edit(); m.on_fill(asked) }
         .Notepad { msg: asked } => cmds = on_notepad(mut m, move asked, move cmds)
         .StepStrip { right } => if m.drag.is_none() { m.step_strip(right, mut cmds) }
         .StepStripMore { right } => if m.drag.is_none() { m.step_strip_more(right, mut cmds) }
@@ -334,7 +335,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .ToggleSolo { id } if beside => m.switch_tracks(id, true)
         .ToggleSoloSafe { id } if beside => m.toggle_solo_safe(id)
         other => if m.drag.is_none() {
-            m.notice = ""
+            m.clear_notice()
             m.finish_edit()
             // The list of sends stays open while they change.
             let stays = m.menu is .Sends { .. } && other is .Nudge { .. } | .ResetKnob { .. } | .RemoveSend { .. } | .Routes { .. }
@@ -446,6 +447,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.focus_notes(mut cmds)
     // The effects and the instrument have their own track, which they reveal themselves.
     if !m.mixer && m.dock.is_none() && m.detail_h() > detail { m.reveal_picked() }
+    m.gather_toasts()
     if std.mem.replace(mut m.access.focus, .None) is .Some(at) { cmds.focus(at) }
     if m.edit is .Some(e) && !e.focused {
         cmds.focus(edit_id(m, e.what))

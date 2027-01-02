@@ -1,0 +1,170 @@
+namespace app
+
+// The texts of the messages that show, the oldest first.
+priv fn toasted(r: Rig) -> Vec<str> { [r.m.toasts.all[i].text.clone() for i in r.m.toasts.shown()] }
+
+priv fn tell_rig(mut r: Rig, text: str) {
+    r.m.host_notice(text)
+    r.redraw()
+    r.redraw()
+}
+
+// Lets time pass in steps of a frame, without an event.
+priv fn wait_s(mut r: Rig, seconds: u64) {
+    r.t += seconds * 1000000000
+    r.redraw()
+    r.redraw()
+}
+
+priv fn toast_page_text(r: Rig) -> str {
+    let bytes = Vec.filled(65536, 0u8)
+    let n = r.s.copy_text(mut bytes).to_u64()
+    std.text.from_utf8_slice(bytes[..n]) catch { std.Malformed => "" }
+}
+
+test "three messages in a second can all be read, a fourth takes the place of the oldest" {
+    let r = Rig.new()
+    for text in ["Saved one.", "Saved two.", "Saved three."] { tell_rig(mut r, text) }
+    assert toasted(r) == ["Saved one.", "Saved two.", "Saved three."]
+    for text in toasted(r) { assert toast_page_text(r).contains(text) }
+    let closes = r.controls("Dismiss notification")
+    assert closes.len() == 3
+    // Each lies whole below the one before.
+    for i in 1..3 { assert closes[i].1 >= closes[i - 1].1 + 40.0 }
+    tell_rig(mut r, "Saved four.")
+    assert toasted(r) == ["Saved two.", "Saved three.", "Saved four."]
+    // All four are in the list, which the status bar opens.
+    r.click_on(0, "Messages")
+    assert r.m.menu is .Messages && toast_page_text(r).contains("Saved one.")
+}
+
+test "a message leaves after six seconds, not under the pointer, and a failure waits to be closed" {
+    let r = Rig.new()
+    tell_rig(mut r, "The song could not be read.")
+    tell_rig(mut r, "Copied.")
+    let (x, y, _, _) = r.controls("Dismiss notification")[1]
+    r.move_to(0, x - 100.0, y + 8.0)
+    r.redraw()
+    wait_s(mut r, 20)
+    assert toasted(r).len() == 2
+    r.move_to(0, 400.0, 300.0)
+    r.redraw()
+    wait_s(mut r, 5)
+    assert toasted(r).len() == 2
+    wait_s(mut r, 2)
+    assert toasted(r) == ["The song could not be read."]
+    wait_s(mut r, 600)
+    assert toasted(r).len() == 1
+    r.click_on(0, "Dismiss notification")
+    assert toasted(r).is_empty() && r.m.toasts.all.len() == 2
+}
+
+test "a message with the focus on its button stays" {
+    let r = Rig.new()
+    tell_rig(mut r, "Copied.")
+    r.m.place_toasts(r.s)
+    assert r.m.toasts.top is .Some(top) && top > 700.0 && top < 860.0
+    for _ in 0..400 {
+        if r.m.toasts.focused { break }
+        r.key(0, 9.0)
+        r.m.place_toasts(r.s)
+    }
+    assert r.m.toasts.focused
+    wait_s(mut r, 20)
+    assert toasted(r) == ["Copied."]
+}
+
+test "the same message twice is one with a number, and progress counts on in one" {
+    let r = Rig.new()
+    r.m.command_twice()
+    r.redraw()
+    assert toasted(r) == ["Select a clip to see it here."] && r.m.toasts.all[0].times == 2
+    assert toast_page_text(r).contains("2 times")
+    tell_rig(mut r, "Reading 1 of 9…")
+    tell_rig(mut r, "Reading Bass…")
+    assert toasted(r) == ["Select a clip to see it here.", "Reading Bass…"] && r.m.toasts.all.len() == 2
+}
+
+// Shows the clip below the tracks with none selected, two times.
+priv fn Model.command_twice(mut m: Model) {
+    for _ in 0..2 {
+        m.picked = []
+        let _ = on(mut m, .ShowClip, ui.Cmds.new<Msg>())
+    }
+}
+
+priv fn last_step(r: Rig) -> str { if r.m.song.next_step(true) is .Some(s) { s.name.clone() } else { "" } }
+
+priv fn toast_tracks(r: Rig) -> str { std.text.join([t.name.clone() for t in r.m.song.project().tracks], ",") }
+
+test "Undo in a message takes back its step, and is gone once there is a later one" {
+    let r = Rig.new()
+    assert r.m.song.add_track("C").is_some()
+    tell_rig(mut r, "Added a track.")
+    assert r.m.toasts.all[0].step.is_some()
+    let label = "Undo this step: ${last_step(r)}"
+    assert toast_tracks(r) == "A,B,C"
+    assert r.m.toasts.all[0].step == .Some((last_step(r), r.m.song.last_step_id()))
+    // A recording that arrives is no step, so the button stays.
+    let _ = sample(mut r.m, "late", 1.0)
+    r.redraw()
+    assert r.controls(label).len() == 1
+    let old = r.m.toasts.all[0].id
+    // A later step: the button goes, and asking for it all the same does nothing.
+    assert r.m.song.add_track("D").is_some()
+    r.redraw()
+    assert r.controls(label).is_empty()
+    let _ = on(mut r.m, Msg.Toast { msg: .Undo { id: old } }, ui.Cmds.new<Msg>())
+    assert toast_tracks(r) == "A,B,C,D"
+    r.m.song.undo()
+    r.m.toasts.all = []
+    assert r.m.song.add_track("E").is_some()
+    tell_rig(mut r, "Added another track.")
+    let again = "Undo this step: ${last_step(r)}"
+    r.click_on(0, again)
+    assert toast_tracks(r) == "A,B,C" && toasted(r).is_empty()
+}
+
+test "a message waits while something is dragged, and one about nothing that changed has no Undo" {
+    let r = Rig.new()
+    assert r.m.song.add_track("C").is_some()
+    r.redraw()
+    tell_rig(mut r, "Hello.")
+    assert r.m.toasts.all[0].step.is_none()
+    r.press(0, TIMELINE_X + 24.0, LANES_Y + 7.0)
+    r.move_to(0, TIMELINE_X + 60.0, LANES_Y + 7.0)
+    assert r.m.drag.is_some() && !r.m.shows_toasts()
+    r.redraw()
+    assert r.controls("Dismiss notification").is_empty()
+    r.lift(0, TIMELINE_X + 60.0, LANES_Y + 7.0)
+    r.redraw()
+    assert r.controls("Dismiss notification").len() == 1
+}
+
+test "the screen reader hears a message once" {
+    let r = Rig.new()
+    tell_rig(mut r, "Copied.")
+    assert r.m.spoken() == "Copied."
+    r.m.spoken_out()
+    r.redraw()
+    assert r.m.spoken() == ""
+}
+
+test "a long message shows whole, on more lines" {
+    let r = Rig.new()
+    let text = "The song has no lyrics yet. Open Lyrics and paste them there, one line for each line that is sung, and they then follow the song."
+    tell_rig(mut r, text)
+    // The line at the bottom has it too.
+    r.m.notice = ""
+    r.redraw()
+    let shown = toast_page_text(r)
+    for word in text.split(" ") { assert shown.contains(word) }
+    assert !shown.contains("paste them there, one line for each line that is sung, and they")
+    // The card grows with it.
+    r.m.place_toasts(r.s)
+    let long = r.m.toasts.top
+    r.m.toasts.all = []
+    tell_rig(mut r, "Copied.")
+    r.m.place_toasts(r.s)
+    assert long is .Some(a) && r.m.toasts.top is .Some(b) && a < b - 20.0
+}

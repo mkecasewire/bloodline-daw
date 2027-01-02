@@ -266,6 +266,7 @@ pub struct Session {
     priv curves: Vec<KeptCurves> = []
     priv next_curve: u32 = 1
     priv undos: Vec<UndoStep>
+    priv steps_made: u64 = 0
     priv redos: Vec<UndoStep>
     // Running sum of `weight` across `undos`, avoiding an O(history) rescan on every edit.
     priv history_weight: u64 = 0
@@ -716,6 +717,8 @@ priv fn merge_last_undo(mut s: Session) {
     s.undos[n].weight += last.weight
     s.undos[n].material = s.undos[n].material || last.material
     for d in move last.deltas { s.undos[n].deltas.push(move d) }
+    // Undo takes back both, so this is no longer the step from before.
+    s.undos[n].id = last.id
 }
 
 priv fn record(mut s: Session, move before: Project) {
@@ -729,7 +732,8 @@ priv fn record_with(mut s: Session, move before: Project, mat: bool) {
     let step = compare_songs(s.lists, before, s.p)
     let delta = diff_projects(before, s.p)
     let w = delta_weight(delta)
-    s.undos.push(UndoStep { deltas: [move delta], material: mat, weight: w, step: move step })
+    s.steps_made += 1
+    s.undos.push(UndoStep { deltas: [move delta], material: mat, weight: w, step: move step, id: s.steps_made })
     s.history_weight += w
     while s.undos.len() > MAX_UNDO || (s.history_weight > MAX_HISTORY_CLIPS && s.undos.len() > 1) {
         drop_oldest_undo(mut s)
@@ -745,6 +749,8 @@ priv struct UndoStep {
     material: bool
     weight: u64
     step: Step
+    // Counted from 1 since the program began; 0 for one that came with the file.
+    id: u64 = 0
 }
 
 priv fn apply_step_undo(mut p: Project, mut u: UndoStep) {

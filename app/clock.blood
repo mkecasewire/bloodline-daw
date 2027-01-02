@@ -63,6 +63,8 @@ pub fn Model.tick(mut m: Model, now: u64) {
     // The UI clock never runs backwards.
     let before = m.clock.now
     m.clock.now = std.num.max(now, before)
+    m.gather_toasts()
+    m.time_toasts()
     // No further than a tenth of a second at once, should a frame take longer.
     let passed = std.f64.min(0.1, (m.clock.now - before).to_f64() / 1000000000.0)
     m.scroll_drag(passed)

@@ -12,6 +12,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
     match m.menu {
         .Follow => follow_menu(mut v, m)
         .None => ()
+        .Messages => draw_messages(mut v, m)
         .Project | .Lane { .. } | .Track { .. } | .Cell | .AddEffect => draw_grouped(mut v, m)
         .Versions => draw_versions(mut v, m)
         .WhatChanged => draw_what_changed(mut v, m)

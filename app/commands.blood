@@ -402,6 +402,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Preferences: Sync", msg: .Preferences { page: .Sync } },
         Command { name: "Guide", msg: .Guide },
         Command { name: "Explain controls on or off", msg: .Explain { msg: .Toggle } },
+        Command { name: "Last messages", msg: .Toast { msg: .List }, words: "errors notices" },
         Command { name: "What is new", msg: .News { read: true } },
         Command { name: "Keyboard and mouse shortcuts", msg: .Open { menu: .Keys } },
         Command { name: "Something went wrong…", msg: .TellFault },

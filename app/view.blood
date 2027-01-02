@@ -70,6 +70,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
         draw_chord_pads(mut v, m)
         draw_gamepad(mut v, m)
         if !m.mixer && !m.launch.open { draw_autos_menu(mut v, m) }
+        draw_toasts(mut v, m)
         draw_waiting(mut v, m)
         draw_menu(mut v, m)
         draw_first_steps(mut v, m)
@@ -190,7 +191,7 @@ priv fn draw_status(mut v: ui.View<Msg>, m: Model) {
         let work = if m.stretching > 0 { "Stretching ${counted(m.stretching, "clip")}" } else { m.copy_text() }
         let taken: f64 = if work.is_empty() { 188.0 } else { 338.0 }
         let before_ears = m.finger_keys_w() + if m.reduced() { 12.0 } else { taken }
-        let right = before_ears + m.ears_w() + m.room_w() + m.explain_w()
+        let right = before_ears + m.ears_w() + m.room_w() + m.explain_w() + m.messages_w()
         if missing {
             let n = m.vst.stands.missing
             write(mut v, if n == 1 { "1 plugin is unavailable." } else { "$n plugins are unavailable." }, left, mid, m.w - right - left, 15.0, DARK, font)
@@ -204,6 +205,7 @@ priv fn draw_status(mut v: ui.View<Msg>, m: Model) {
         draw_ears(mut v, m, before_ears)
         draw_room_switch(mut v, m, before_ears + m.ears_w())
         draw_explain_switch(mut v, m, before_ears + m.ears_w() + m.room_w())
+        draw_messages_button(mut v, m, before_ears + m.ears_w() + m.room_w() + m.explain_w())
     }
 }
 
