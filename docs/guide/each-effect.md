@@ -208,6 +208,10 @@ A **Vocoder** gives a [synth](words.md#synthesiser) or any other sound the shape
 4. Pick a starting point with **Choose sound**. More **Bands** make the words clearer, and **Sibilance** brings out
    s, f and t. **Shift** makes the voice sound smaller or larger.
 
+The picture beside the settings has a bar for each band, from low to high. Upwards it shows the voice, downwards the synth. It is
+bright where both meet, which is what you hear. If the Vocoder stays silent, the picture names the track that is missing. Click it
+to choose another track for the voice.
+
 No synth yet? Turn on **Built-in synth**, or choose **Bright wire**, **Long vowels** or **Small robot**. The effect then
 plays a chord of its own on **Root** and **Chord**, even on an empty track. **Hold** keeps the present vowel until you
 turn it off. Turn it on while the voice sounds: it starts every playback empty.

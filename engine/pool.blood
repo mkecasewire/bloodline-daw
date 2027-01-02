@@ -299,6 +299,7 @@ priv fn run_chain(
             if key_of[i] != NO_UNIT {
                 let k = key_of[i]
                 units[slot].device.process_keyed(mut left[at..to], mut right[at..to], keys[k].now.left[at..to], keys[k].now.right[at..to], keys[k].open)
+                if watched { units[slot].device.watch_vocoder(mut watch[0].bands) }
             } else if !units[slot].lead.is_empty() {
                 run_led(mut units[slot], clock, late[i], paces, at, to, mut left, mut right)
             } else if units[slot].kind is catalog.GLITCH | catalog.DUCKER | catalog.FILTER | catalog.TREMOLO | catalog.SHIFTER | catalog.GRAINS | catalog.STEP_FX | catalog.TAPS | catalog.VOWEL | catalog.VOLUME_SHAPE | catalog.DOUBLER | catalog.AROUND | catalog.STOPPER | catalog.ENDLESS | catalog.CROWD {

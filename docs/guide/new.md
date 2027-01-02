@@ -43,6 +43,8 @@ takes the marks away.
   **Pitch** or **Reverse** and watch what changes. See [Effects](effects.md).
 - **See what Bits and Sample rate do in the Bitcrusher.** Its picture is a wave of dots: fewer **Bits** leave fewer heights, and a lower
   **Sample rate** makes the dots wider. While the song plays, the wave is as loud as the sound. See [Effects](effects.md).
+- **See why a Vocoder is silent.** Its panel shows a bar for each band: the voice goes up, the synth goes down, and they are
+  bright where both meet. If one of them is missing, the picture names its track. See [Each effect](each-effect.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

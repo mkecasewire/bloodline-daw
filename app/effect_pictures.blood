@@ -23,7 +23,7 @@ priv const HIT_BEFORE: f64 = 0.03
 /// Whether a drawing stands right of the settings.
 priv fn has_drawing(kind: u32) -> bool {
     kind == catalog.DUCKER || has_levels(kind) || kind == catalog.DELAY || kind == catalog.REVERB || kind == catalog.SATURATOR
-        || kind == catalog.BITCRUSHER || kind == catalog.TRANSIENT_SHAPER || kind == catalog.STEREO_TOOL || kind == catalog.SPACE || goes_round(kind)
+        || kind == catalog.BITCRUSHER || kind == catalog.TRANSIENT_SHAPER || kind == catalog.STEREO_TOOL || kind == catalog.SPACE || kind == catalog.VOCODER || goes_round(kind)
         || kind == catalog.GRAINS
 }
 
@@ -200,6 +200,7 @@ priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Devic
     v.col("picture", ui.Box { w: px(g.w + 12.0), h: .Fill }) { mut v =>
         let bg = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(RULE)), corners: .Sharp, clip_children: true })
         v.stack("box", ui.Box { w: px(g.w), h: px(g.h), style: bg }) { mut v =>
+            if x.kind == catalog.VOCODER { draw_vocoder_show(mut v, m, x, g.w, g.h); return }
             v.decorative()
             if x.kind == catalog.SPACE { draw_space_show(mut v, m, x, g.w, g.h); return }
             if has_levels(x.kind) { draw_levels(mut v, m, g, x, stored) }

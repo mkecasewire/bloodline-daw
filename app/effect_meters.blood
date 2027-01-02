@@ -43,6 +43,8 @@ pub struct EffectMeters {
     pub space: Vec<SpaceLight> = []
     /// What the picture of a grain cloud shows.
     pub grains: std.Box<GrainShow> = std.Box.new(GrainShow {})
+    /// What the bands of a Vocoder do.
+    pub vocoder: VocoderSeen = VocoderSeen {}
 }
 
 priv fn watch_instrument(kind: u32) -> bool { kind == catalog.PATCHWORK || has_sample_view(kind) }
@@ -76,6 +78,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
             m.effect_meters.recent = []
             m.effect_meters.steady = 0
             m.effect_meters.grains = std.Box.new(GrainShow {})
+            m.effect_meters.vocoder = VocoderSeen {}
             m.stale = true
         }
         return true
@@ -90,8 +93,9 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     }
     if values.len() < WATCHED { return false }
     let x = found.to_owned()
-    // What Phase fit heard comes behind the others.
-    if values.len() != WATCHED && !(x.kind == catalog.PHASEFIT && values.len() == WATCHED + fx.PHASE_HEARD) { return false }
+    // What Phase fit heard comes behind the others, and so do the bands of a Vocoder.
+    if values.len() != WATCHED && !(x.kind == catalog.PHASEFIT && values.len() == WATCHED + fx.PHASE_HEARD)
+        && !(x.kind == catalog.VOCODER && values.len() == WATCHED + fx.VOCODER_SHOWN) { return false }
     for y in values[..WATCHED] { if !(y.abs() <= 1000.0) { return false } }
     for y in values[WATCHED..] { if !y.is_finite() { return false } }
     let settings = x.params.clone()
@@ -109,6 +113,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     m.hear_grains(x, values[PEAK_IN].to_f64())
     m.measured_ears(device)
     m.hear_phase(x, values[WATCHED..])
+    m.see_vocoder(x, values[WATCHED..])
     m.effect_meters.passed.push(Passed { before: values[PEAK_IN].to_f64(), after: values[PEAK_OUT].to_f64(), cut: values[CUT].to_f64() })
     if m.effect_meters.passed.len() > KEPT_CUTS { m.effect_meters.passed = m.effect_meters.passed[m.effect_meters.passed.len() - KEPT_CUTS..].to_vec() }
     m.stale = true
