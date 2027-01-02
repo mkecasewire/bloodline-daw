@@ -147,3 +147,16 @@ test "a later chord in the two bars is drawn from its own notes" {
     assert shown.view_of().any({ n => n.pitch == 67 && n.start >= 4.0 })
     assert !shown.view_of().any({ n => n.pitch == 60 && n.start >= 4.0 })
 }
+
+test "a chord from beat 80 stays visible after looping or returning to the start" {
+    let (r, x) = arp_rig(1.0, 0.0, 0.0)
+    arp_play_at(mut r, 80.0)
+    r.m.remember_arp_chord(60, true)
+    assert r.m.arp_from == .Some(80.0)
+    arp_play_at(mut r, 0.0)
+    assert !arp_steps_notes(r.m, x).is_empty()
+    r.m.remember_arp_chord(60, false)
+    r.m.clock.playing = false
+    r.m.marker = 0.0
+    assert !arp_steps_notes(r.m, x).is_empty()
+}

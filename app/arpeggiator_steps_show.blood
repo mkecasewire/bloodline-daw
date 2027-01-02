@@ -63,8 +63,12 @@ priv fn arp_phrase_from(xs: [notes.Note], until: f64) -> f64 {
 /// The notes the picture feeds the effect, in beats of the song, and whether any were found.
 priv fn Model.arp_input(m: Model, until: f64) -> Vec<notes.Note> {
     let held = m.arp_held_now()
-    if !held.is_empty() {
-        let from = if m.arp_from is .Some(at) { at } else { m.arp_steps_span().0 }
+    let track = m.arp_track_id()
+    let here = m.arp_track == 0 || m.arp_track == track
+    // A backward loop jump or moving the marker after Stop can leave the chord beyond the picture.
+    let onset = if m.clock.playing && m.arp_from is .Some(at) && at < until { at } else { m.arp_steps_span().0 }
+    if here && !held.is_empty() {
+        let from = onset
         return [notes.Note { start: from, length: std.f64.max(0.0, until - from), pitch: key.to_i32(), velocity: 0.8 } for key in held]
     }
     let song = m.arp_song_notes(until)
@@ -72,9 +76,8 @@ priv fn Model.arp_input(m: Model, until: f64) -> Vec<notes.Note> {
         let from = arp_phrase_from(song, until)
         return [n for n in song if n.start + n.length > from - 0.000001]
     }
-    let track = m.arp_track_id()
-    if !m.arp_chord.is_empty() && (m.arp_track == 0 || m.arp_track == track) {
-        let from = if m.arp_from is .Some(at) { at } else { m.arp_steps_span().0 }
+    if here && !m.arp_chord.is_empty() {
+        let from = onset
         return [notes.Note { start: from, length: std.f64.max(0.0, until - from), pitch: key.to_i32(), velocity: 0.8 } for key in m.arp_chord]
     }
     if song.is_empty() { return [] }
