@@ -1037,7 +1037,7 @@ priv fn stop(mut m: Model, at: f64) {
 }
 
 /// Stops before another song takes the place of this one. With a loop that would be lost, the host asks first, and stops only after a yes.
-fn Model.stop_for_song(mut m: Model) { if !m.loop_at_risk() { stop(mut m, 0.0) } }
+fn Model.stop_for_song(mut m: Model) { if !m.loop_at_risk() { let on = m.capture.on; stop(mut m, 0.0); if on { m.save_capture() } } }
 
 // The next song takes the place of this one on the screen only, unless the browser could not save it.
 fn Model.kept(m: Model) -> bool { m.host.save < 2 }

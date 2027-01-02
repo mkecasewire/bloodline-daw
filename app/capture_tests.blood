@@ -73,7 +73,9 @@ test "only what was heard counts: not what was replaced, taken back or still to 
     accept(mut r, 0, one, 8.5, 9.0)
     accept(mut r, 2, a, 9.0 + 0.001, 12.0)
     stop_at(mut r, 11.0)
-    // Nothing was there, so there is no question.
+    // Nothing was there, so nothing is replaced.
+    assert screen_words(r).contains("It replaces nothing")
+    r.click_on(0, "Add to song")
     assert r.m.menu is .None && track_beats(r, 0) == "0-4 9-11 16-20" && track_beats(r, 1) == "0-4 16-20"
     // Stop on all tracks, then back on all of them.
     r.click_on(0, "Capture")
@@ -101,7 +103,10 @@ test "a performance ends when the playhead jumps, the tempo changes or its cell 
         if what == 2 { assert r.m.song.set_bpm(130.0) }
         if what == 3 { assert r.m.song.clear_cell(row_id(r, 0), track_id(r, 0)) }
         let _ = on(mut r.m, if what < 2 { ask } else { .CloseEffects }, ui.Cmds.new<Msg>())
-        assert !r.m.capture.on && r.m.song.project().clips.len() == 5
+        assert !r.m.capture.on && r.m.menu is .Capture && r.m.song.project().clips.len() == 4
+        r.redraw()
+        r.click_on(0, "Add to song")
+        assert r.m.song.project().clips.len() == 5
     }
 }
 
@@ -147,6 +152,7 @@ test "a capture that began just before the loop went round starts there" {
     r.m.place(2.0, true)
     assert r.m.set_playing([track_id(r, 0).to_f64(), one, 0.0, 0.0, 0.0, 0.0])
     stop_at(mut r, 10.0)
+    r.click_on(0, "Add to song")
     assert track_beats(r, 0) == "0-4 4-8 8-10 16-20"
 }
 

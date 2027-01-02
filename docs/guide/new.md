@@ -183,6 +183,9 @@ takes the marks away.
   Point at a drawbar to find its wave in that tone and to read its pitch, such as **one octave higher**. Hold a key, and
   the rings turn as fast as the speaker. See [Instruments](instruments.md).
 
+- **See what you capture on the launcher.** While **Capture** runs, a picture below the grid shows the song you are making. At the
+  end you see how long it is, which tracks are in it and where it goes, before you keep it. See [Capture a performance](launcher.md).
+
 - **Play a jazz quartet or a small orchestra.** Choose either [template](templates.md) for sixteen bars of original music to change. The first time, connect to the internet to get the instruments of blood-sound.
 
 - **Put all slices of a loop on drum pads at once.** Select the clips and choose **Sound › Put on a drum pad…**, or click

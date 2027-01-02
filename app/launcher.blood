@@ -98,8 +98,8 @@ priv const PLAYING_SIZE: u64 = 6
 
 // What the grid shows
 
-/// The height of the grid: down to the status bar, the effects or the recording panel.
-pub fn Model.launcher_h(m: Model) -> f64 { std.f64.max(0.0, m.desk_end() - BAR_H) }
+/// The height of the grid: down to what is being captured, the status bar, the effects or the recording panel.
+pub fn Model.launcher_h(m: Model) -> f64 { std.f64.max(0.0, m.desk_end() - BAR_H - m.captured_h()) }
 
 /// Whether a surface point lies on the grid.
 pub fn Model.on_grid_area(m: Model, x: f64, y: f64) -> bool {
@@ -912,6 +912,7 @@ pub fn draw_launcher(mut v: ui.View<Msg>, m: Model) {
             }
         }
     }
+    draw_captured(mut v, m)
 }
 
 /// Where the grid shows a name that can be typed: left, top and width. `.None` while it is out of view.
