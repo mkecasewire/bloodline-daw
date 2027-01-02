@@ -1,0 +1,58 @@
+/// The picture of Around the head: left is left, and a drag is one undo step.
+namespace app;
+
+priv fn around_head_rig() -> Rig {
+    let r = effects_rig()
+    add_named(mut r, "Around the head")
+    r.m.w = 1440.0
+    r.m.h = 900.0
+    r.redraw()
+    r
+}
+
+priv fn around_head_value(r: Rig, index: u32) -> f64 {
+    if r.m.song.device(edited(r)) is .Some(d) { d.params[index.to_u64()] } else { -1000.0 }
+}
+
+priv fn around_head_over(r: Rig) -> Frame {
+    let .Some(found) = r.m.song.device(edited(r)) else { return Frame { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }
+    let x = found.to_owned()
+    let .Some(c) = r.m.picture_plot(x) else { return Frame { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }
+    let box_ = Frame { x: c.x - PLOT_X, y: c.y - PLOT_Y, w: c.w + PLOT_X + 8.0, h: c.h + PLOT_Y + 20.0 }
+    let over = around_head_overhead(box_.w, box_.h)
+    Frame { x: box_.x + over.x, y: box_.y + over.y, w: over.w, h: over.h }
+}
+
+test "a point at the left is what the setting calls left" {
+    let over = Frame { x: 0.0, y: 0.0, w: 200.0, h: 180.0 }
+    let (lx, ly) = around_head_spot(-90.0, 1.0, over)
+    let (rx, _) = around_head_spot(90.0, 1.0, over)
+    let (fx, fy) = around_head_spot(0.0, 1.0, over)
+    assert lx < over.w / 2.0 && rx > over.w / 2.0
+    assert fy < over.h / 2.0
+    assert std.f64.abs(ly - over.h / 2.0) < 1.0
+    let (dir, dist) = around_head_from_spot(lx, ly, over)
+    assert std.f64.abs(dir + 90.0) < 0.5 && std.f64.abs(dist - 1.0) < 0.05
+    assert around_head_wrap(-90.0) == -90.0
+}
+
+test "dragging writes direction and distance in one undo step" {
+    let r = around_head_rig()
+    let over = around_head_over(r)
+    assert over.w > 40.0 && over.h > 40.0
+    let before = r.m.song.save()
+    let start = around_head_spot(around_head_value(r, catalog.AROUND_DIRECTION), around_head_value(r, catalog.AROUND_DISTANCE), over)
+    let left = around_head_spot(-90.0, 2.0, over)
+    r.drag(0, start, left)
+    let direction = around_head_value(r, catalog.AROUND_DIRECTION)
+    let distance = around_head_value(r, catalog.AROUND_DISTANCE)
+    assert direction < 0.0
+    assert std.f64.abs(direction + 90.0) < 8.0
+    assert std.f64.abs(distance - 2.0) < 0.4
+    let after = r.m.song.save()
+    assert after != before
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    r.key(CTRL + SHIFT, 122.0)
+    assert r.m.song.save() == after
+}

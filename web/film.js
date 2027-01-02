@@ -112,7 +112,8 @@ export function createFilm({ app, files, settings, enqueue, importSound, report,
     box.id = 'film'
     box.setAttribute('aria-label', 'Video')
     box.innerHTML = markup
-    document.body.append(box)
+    // Before the window of an instrument, which decides what lies in front of it.
+    document.body.insertBefore(box, document.getElementById('face'))
     const get = (name) => box.querySelector(name)
     const element = get('video')
     parts = {

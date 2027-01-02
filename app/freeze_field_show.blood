@@ -1,0 +1,152 @@
+/// A picture of Freeze and blur: time runs to the right, pitch stands up, and Freeze lets the field stand.
+/// Drawn from the bands measured after the effect, so it shows what one hears.
+/// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+namespace app;
+
+/// How many columns of the heard bands the field keeps.
+priv const FREEZE_FIELD_COLS: u64 = 16
+/// The quietest band that still lights a cell, in dB, as the equaliser's spectrum.
+priv const FREEZE_FIELD_LOW: f64 = -84.0
+/// The most cells across and down, so a picture stays within a few milliseconds.
+priv const FREEZE_FIELD_MOST_X: u64 = 24
+priv const FREEZE_FIELD_MOST_Y: u64 = 16
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+priv fn freeze_field_bayer4(x: u64, y: u64) -> u64 {
+    match (y % 4) * 4 + (x % 4) {
+        0 => 0
+        1 => 8
+        2 => 2
+        3 => 10
+        4 => 12
+        5 => 4
+        6 => 14
+        7 => 6
+        8 => 3
+        9 => 11
+        10 => 1
+        11 => 9
+        12 => 15
+        13 => 7
+        14 => 13
+        _ => 5
+    }
+}
+
+priv fn freeze_field_level(db: f64) -> f64 { std.f64.clamp(1.0 - db / FREEZE_FIELD_LOW, 0.0, 1.0) }
+
+priv fn freeze_field_grid(w: f64, h: f64) -> (u64, u64) {
+    let cols = std.num.clamp(std.f64.floor(w / 8.0).to_u64(), 4, FREEZE_FIELD_MOST_X)
+    let rows = std.num.clamp(std.f64.floor(h / 8.0).to_u64(), 4, FREEZE_FIELD_MOST_Y)
+    (cols, rows)
+}
+
+/// Takes the newest bands after Freeze and blur. Freeze holds them; silence leaves them as they are.
+pub fn Model.keep_freeze_field(mut m: Model, x: session.Device) {
+    let heard = m.heard(x)
+    let frozen = heard.params[catalog.SPEC_FREEZE] >= 0.5
+    if m.effect_meters.freeze_cols.len() != FREEZE_FIELD_COLS * BANDS {
+        m.effect_meters.freeze_cols = Vec.filled(FREEZE_FIELD_COLS * BANDS, SILENT)
+        m.effect_meters.freeze_held = false
+    }
+    if frozen {
+        if !m.effect_meters.freeze_held {
+            m.freeze_field_push()
+            m.effect_meters.freeze_held = true
+        }
+        return
+    }
+    m.effect_meters.freeze_held = false
+    if m.effect_meters.at(LEVEL_OUT) <= SILENT { return }
+    m.freeze_field_push()
+}
+
+priv fn Model.freeze_field_push(mut m: Model) {
+    let next: Vec<f64> = []
+    for i in BANDS..m.effect_meters.freeze_cols.len() { next.push(m.effect_meters.freeze_cols[i]) }
+    for b in 0..BANDS { next.push(m.effect_meters.at(BANDS_OUT + b)) }
+    m.effect_meters.freeze_cols = move next
+}
+
+priv fn freeze_field_column(m: Model, col: u64) -> Vec<f64> {
+    let cols = m.effect_meters.freeze_cols
+    if cols.len() != FREEZE_FIELD_COLS * BANDS { return Vec.filled(BANDS, SILENT) }
+    cols[col * BANDS..(col + 1) * BANDS].to_vec()
+}
+
+priv fn freeze_field_heard(m: Model) -> Vec<Vec<f64>> {
+    [freeze_field_column(m, c) for c in 0..FREEZE_FIELD_COLS]
+}
+
+priv fn freeze_field_row_level(bands: Vec<f64>, row: u64, rows: u64) -> f64 {
+    let from = row * BANDS / rows
+    let to = std.num.max(from + 1, (row + 1) * BANDS / rows)
+    let most = SILENT
+    for b in from..std.num.min(to, BANDS) { most = std.f64.max(most, bands[b]) }
+    most
+}
+
+/// How loud each pitch row is now, low at the start. A held tone is one row.
+pub fn freeze_field_rows(m: Model, rows: u64) -> Vec<f64> {
+    let last = freeze_field_column(m, FREEZE_FIELD_COLS - 1)
+    [freeze_field_row_level(last, rows - 1 - r, rows) for r in 0..rows]
+}
+
+priv fn freeze_field_values(m: Model, cols: u64, rows: u64) -> Vec<f64> {
+    let heard = freeze_field_heard(m)
+    let out: Vec<f64> = []
+    for row in 0..rows {
+        for col in 0..cols {
+            if heard.is_empty() { out.push(0.0) }
+            else {
+                let src = std.num.min(col * heard.len() / cols, heard.len() - 1)
+                out.push(freeze_field_level(freeze_field_row_level(heard[src], rows - 1 - row, rows)))
+            }
+        }
+    }
+    out
+}
+
+/// A print of the dithered field, one letter for each cell, for tests that the picture stands still.
+pub fn freeze_field_print(m: Model, w: f64, h: f64) -> str {
+    let (cols, rows) = freeze_field_grid(w, h)
+    let values = freeze_field_values(m, cols, rows)
+    let out = ""
+    for row in 0..rows {
+        for col in 0..cols {
+            let val = values[row * cols + col]
+            let threshold = (freeze_field_bayer4(col, row).to_f64() + 0.5) / 16.0
+            out.push(if val > threshold { "#" } else { "." })
+        }
+        out.push("/")
+    }
+    out
+}
+
+/// Draws the field of Freeze and blur in a box of this size. New sound comes in at the right.
+pub fn freeze_field_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    if w < 8.0 || h < 8.0 { return }
+    let (cols, rows) = freeze_field_grid(w, h)
+    let cw = w / cols.to_f64()
+    let ch = h / rows.to_f64()
+    let ink = if x.on { LINK } else { RULE }
+    v.stack("freeze-field", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        v.describe(0, "Picture of Freeze and blur. Time runs to the right and pitch stands up. Freeze holds the field.")
+        // Dots of the dither grid, as filled cells. Canvas 2D paints these rectangles without seams.
+        let values = freeze_field_values(m, cols, rows)
+        for row in 0..rows {
+            for col in 0..cols {
+                let val = values[row * cols + col]
+                let threshold = (freeze_field_bayer4(col, row).to_f64() + 0.5) / 16.0
+                let colour = if val > threshold { ui.Color.mix_srgb(rgb(FIELD), rgb(ink), val.to_f32()) } else { rgb(RULE).with_alpha(0.22) }
+                freeze_field_dot(mut v, col.to_f64() * cw, row.to_f64() * ch, cw, ch, colour)
+            }
+        }
+    }
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi: one dithered cell.
+priv fn freeze_field_dot(mut v: ui.View<Msg>, x: f64, y: f64, w: f64, h: f64, ink: ui.Color) {
+    let gap = 1.0
+    block(mut v, x + gap, y + gap, std.f64.max(0.0, w - 2.0 * gap), std.f64.max(0.0, h - 2.0 * gap), ink)
+}
