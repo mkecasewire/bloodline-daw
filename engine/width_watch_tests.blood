@@ -1,0 +1,28 @@
+/// An open Width in a song: how wide its ranges are reaches the app, and the sound does not change for it.
+namespace engine
+
+test "an open width reports its ranges before and after, sounds the same as a closed one and takes no memory" {
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 90_000.0)]), [(13.0, 0.0, catalog.SURROUND_WIDTH)])
+    for block in [128u64, 4096] {
+        let closed = fit_engine(words)
+        assert closed.play(0.0)
+        let sound = render(mut closed, 20_000, block)
+        let e = fit_engine(words)
+        e.set_watch(13)
+        assert e.play(0.0) && render(mut e, 20_000, block) == sound
+        let small: Vec<f32> = [1.0]
+        let need = WATCHED + 2 * fx.WIDTH_HEARD
+        assert e.read_watch(mut small) == need && small[0] == 1.0
+        let out: Vec<f32> = Vec.filled(need, 9.0)
+        assert e.read_watch(mut out) == need
+        let (before, after) = (out[WATCHED..WATCHED + fx.WIDTH_HEARD], out[WATCHED + fx.WIDTH_HEARD..])
+        for i in 1..3u64 {
+            // The same noise on both sides has no width, and the effect leaves its middle alone.
+            assert before[2 * i] > 0.0001 && before[2 * i + 1] == 0.0
+            assert std.f32.abs(after[2 * i] - before[2 * i]) < 0.01 * before[2 * i] && after[2 * i + 1] > 0.05 * after[2 * i]
+        }
+        // Since the last read nothing came.
+        assert e.read_watch(mut out) == need && out[WATCHED] == 0.0
+        assert render_without_heap(mut e, 10) == 1280
+    }
+}

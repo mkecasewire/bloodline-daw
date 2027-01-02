@@ -1,0 +1,37 @@
+/// The ear for the width of each range.
+namespace fx
+
+priv fn heard_width(hz: f64, side: f64) -> Vec<f32> {
+    let ear = WidthEar.new(48_000.0)
+    let left: Vec<f32> = [(0.5 * std.f64.sin(std.f64.TAU * hz * i.to_f64() / 48_000.0)).to_f32() for i in 0..24_000u64]
+    let right = [(x.to_f64() * side).to_f32() for x in left]
+    ear.feed(left[..12_000], right[..12_000])
+    let out: Vec<f32> = Vec.filled(WIDTH_HEARD, 9.0)
+    ear.read(mut out)
+    ear.feed(left[12_000..], right[12_000..])
+    ear.read(mut out)
+    out
+}
+
+test "a tone is heard in its own range, in the middle, on the sides or in both" {
+    // The ranges are narrow, so the filters of both edges take up to half of the power, as much from the middle as from the sides.
+    for (range, hz) in [(0u64, 50.0f64), (1, 220.0), (2, 700.0), (3, 2000.0), (4, 5300.0), (5, 13_000.0)] {
+        for (side, middle, sides) in [(1.0f64, 0.125f64, 0.0f64), (-1.0, 0.0, 0.125), (0.0, 0.03125, 0.03125)] {
+            let got = heard_width(hz, side)
+            assert std.f64.abs(got[2 * range].to_f64() - middle) <= 0.55 * middle + 1.0e-9
+            assert std.f64.abs(got[2 * range + 1].to_f64() - sides) <= 0.55 * sides + 1.0e-9
+            for other in 0..WIDTH_RANGES { if other != range { assert got[2 * other] + got[2 * other + 1] < 0.02 } }
+        }
+    }
+}
+
+test "the ear of the width begins anew after each read and stays finite" {
+    let ear = WidthEar.new(44_100.0)
+    let bad: Vec<f32> = [std.f32.NAN, std.f32.INFINITY, -1.0e30, 1.0]
+    ear.feed(bad, bad)
+    let out: Vec<f32> = Vec.filled(WIDTH_HEARD, 9.0)
+    ear.read(mut out)
+    for x in out { assert x.is_finite() }
+    ear.read(mut out)
+    for x in out { assert x == 0.0 }
+}

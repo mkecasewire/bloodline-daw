@@ -1,0 +1,52 @@
+/// The picture of how wide the sound is. The test plays the host's part.
+namespace app;
+
+// A report in which every range has these powers of the middle and the sides, before and after the effect.
+priv fn width_report(before: (f32, f32), after: (f32, f32)) -> Vec<f32> {
+    let out = report_of(0.0, -12.0, -12.0, -12.0)
+    for (middle, sides) in [before, after] { for _ in 0..fx.WIDTH_RANGES { out.push(middle); out.push(sides) } }
+    out
+}
+
+test "a mono sound is a point in the middle, a wide one reaches out without a warning" {
+    let (r, id) = metered("Width")
+    hear_reports(mut r, id, width_report((0.01, 0.0), (0.01, 0.0)), 5)
+    for series in 0..2u64 { for i in 0..6u64 { assert r.m.width_seen.view().chart.value(series, i) == 0.0 } }
+    hear_reports(mut r, id, width_report((0.01, 0.0), (0.01, 0.01)), 5)
+    for i in 0..6u64 { assert r.m.width_seen.view().chart.value(0, i) == 0.0 && r.m.width_seen.view().chart.value(1, i) > 0.3 && r.m.width_seen.view().chart.value(1, i) <= 0.5 }
+    assert r.m.width_seen.view().chart.series() == 2 && width_warning(r.m.width_seen.view().heard) == "" && painted_text(r).contains("Middle: mono.")
+}
+
+test "opposite sides warn, name the range and say what mono loses" {
+    let (r, id) = metered("Width")
+    let report = width_report((0.01, 0.0), (0.01, 0.002))
+    // The bass has sides with nine times the power of its middle.
+    report[WATCHED + fx.WIDTH_HEARD + 1] = 0.09
+    hear_reports(mut r, id, report, 5)
+    assert r.m.width_seen.view().chart.series() == 3 && r.m.width_seen.view().chart.value(2, 0) > 0.75 && r.m.width_seen.view().chart.value(2, 1) == 0.0
+    assert width_warning(r.m.width_seen.view().heard) == "Bass: left and right work against each other. Mono loses 10 dB."
+    assert painted_text(r).contains("Bass: left and right")
+    for i in 0..6u64 { report[WATCHED + fx.WIDTH_HEARD + 2 * i] = 0.0 }
+    hear_reports(mut r, id, report, 200)
+    assert width_warning(r.m.width_seen.view().heard) == "Everywhere: left and right work against each other. Mono loses nearly all of it."
+    // At rest it is a point again, and a second empty report asks for no new picture.
+    assert r.m.measured_effect(0, []) && r.m.width_seen.view().chart.series() == 2 && r.m.width_seen.view().chart.value(1, 0) == 0.0
+    r.m.stale = false
+    assert r.m.measured_effect(0, []) && !r.m.stale
+}
+
+test "the spokes can be read with the keyboard, and a range without sound has no width" {
+    let (r, id) = metered("Width")
+    let report = width_report((0.01, 0.0), (0.01, 0.01))
+    report[WATCHED + fx.WIDTH_HEARD + 10] = 0.0
+    report[WATCHED + fx.WIDTH_HEARD + 11] = 0.00000001
+    hear_reports(mut r, id, report, 100)
+    assert r.m.width_seen.view().chart.value(1, 5) == 0.0
+    press_on(mut r, "How wide the sound is, from low to high", 0)
+    command(mut r.m, Msg.WidthSpoke { event: poraui.ChartEvent.Inspect { index: 1 } })
+    r.redraw()
+    assert spoken_value(r, "How wide the sound is, from low to high").contains("Low mids")
+    assert painted_text(r).contains("Low mids: 0% wide before, 50% after.")
+    // A bad report changes nothing.
+    assert !r.m.measured_effect(id, report[..WATCHED + 3])
+}
