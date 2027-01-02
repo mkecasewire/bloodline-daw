@@ -80,6 +80,17 @@ export async function familiesForNotes() {
   }
 }
 
+// The worker that has run the instruments. While it lives, the audio thread need not compile them as they first play.
+let heated
+function heat(wasm, rate) {
+  return heated ??= new Promise((resolve) => {
+    if (typeof Worker === 'undefined') return resolve()
+    const worker = new Worker(new URL('./families-worker.js', import.meta.url), { type: 'module' })
+    worker.onmessage = worker.onerror = () => resolve(worker)
+    worker.postMessage({ wasm, rate })
+  })
+}
+
 // A partial update keeps the instruments of the last whole plan of the open song.
 let wanted = false
 let whole
@@ -738,6 +749,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (families === 'coming') onLoading()
     try {
       const wasm = await loadFamilies()
+      const ready = heat(wasm, context?.sampleRate ?? 48000)
+      // At rest nobody hears the audio thread work, so a song need not wait for it to open.
+      if (playing) await ready
       if (port === target) target.postMessage({ type: 'families', wasm })
     } catch {
       if (port === target) noFamilies()

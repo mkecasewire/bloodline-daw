@@ -1,35 +1,25 @@
 // What it costs to prepare the real instruments while a song plays, after: node tools/build.mjs engine && node tools/build.mjs families
 // node tools/family_steps.mjs [--families other.wasm] [--rate 48000] [--runs 9]   The longest step of every instrument in Node, in
 //   WebAssembly instructions, which are the same each time, and in ms: the shortest of the runs, and the first run in a cold module.
-// node tools/family_steps.mjs --live [--families other.wasm] [--runs 3]   Chooses all of them one after the other in Chrome while a
-//   song plays, and lists the blocks that took too long on its audio thread and the gaps that the audio device counted.
+// node tools/family_steps.mjs --live [--cold] [--families other.wasm] [--runs 3]   Chooses all of them one after the other in Chrome
+//   while a song plays, and lists the blocks that took too long on its audio thread and the gaps that the audio device counted.
+//   --cold leaves out web/families-worker.js, which runs them beside the audio thread first.
 //   It needs a sound output. In a container a PulseAudio with module-null-sink keeps time like a sound card.
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
 import { Engine } from '../web/engine.js'
+import { closePlayer, preparePlayer } from '../web/families.js'
 import { counters, meter } from './block_work.mjs'
 
 const KINDS = ['pianos', 'plucked', 'bowed', 'horns', 'woodwinds', 'mallets', 'organs']
 const FIRST = 142
-const TABLES = 104, DROP_TABLES = 105, WAIT = 106, CANCEL = 107, STEP = 108, FINISH = 109, CLOSE = 101
 
-// Handles cross the border as the bits of a double.
-const box = new DataView(new ArrayBuffer(8))
-const bits = (x) => (box.setFloat64(0, x), box.getBigUint64(0))
-const double = (x) => (box.setBigUint64(0, x), box.getFloat64(0))
-
-/** Calls `measured(step)` for every step of one instrument, where `step()` does it. False if there is no such instrument. */
-function prepare(ask, kind, index, rate, measured) {
-  const tables = bits(ask(0n, TABLES, kind, index, rate)), waiting = bits(ask(0n, WAIT, 0, 0, 0))
-  let more = true
-  while (more) measured(() => (more = ask(waiting, STEP, double(tables), 0, 0) === 1))
-  const player = ask(waiting, FINISH, 0, 0, 0)
-  if (player) ask(bits(player), CLOSE, 0, 0, 0)
-  else ask(waiting, CANCEL, 0, 0, 0)
-  ask(tables, DROP_TABLES, 0, 0, 0)
-  return !!player
+/** Prepares an instrument and lets it go. False if there is none. */
+function prepare(ask, kind, index, rate, each) {
+  const player = preparePlayer(ask, kind, index, rate, each)
+  return !!player && !!closePlayer(ask, player)
 }
 
 /** Calls `visit(kind, index)` for each instrument until it answers false for the next family. */
@@ -136,7 +126,7 @@ globalThis.registerProcessor = (name, Type) => register(name, class extends Type
 })`
 
 // Runs in the page.
-async function play(plans, pause) {
+async function play(plans, pause, heat) {
   const clock = new Float64Array(new SharedArrayBuffer(8))
   const ticking = new Worker(URL.createObjectURL(new Blob(['onmessage = ({ data }) => { for (;;) data[0] = performance.now() }'])))
   ticking.postMessage(clock)
@@ -168,8 +158,15 @@ async function play(plans, pause) {
   await context.resume()
   node.port.postMessage({ type: 'play', at: 0, seq: 1 })
   await measure()
+  const wasm = await load('/families.wasm')
+  // As web/audio.js does while a song plays.
+  const heater = new Worker('/families-worker.js', { type: 'module' })
+  if (heat) {
+    heater.postMessage({ wasm, rate: context.sampleRate })
+    await new Promise((resolve) => (heater.onmessage = heater.onerror = resolve))
+  }
   const ready = answer('families')
-  node.port.postMessage({ type: 'families', wasm: await load('/families.wasm') })
+  node.port.postMessage({ type: 'families', wasm })
   const loading = measure('loading the file')
   const { error } = await ready
   if (error) throw Error(error)
@@ -182,11 +179,12 @@ async function play(plans, pause) {
   }
   for (let i = 0; i < 20; i++) rows.push({ round: 'nothing chosen', ...await measure() })
   ticking.terminate()
+  heater.terminate()
   await context.close()
   return { rows, latency: context.baseLatency, output: context.outputLatency }
 }
 
-async function live(wasm, families, runs) {
+async function live(wasm, families, runs, heat) {
   const [{ open }, { serve }] = await Promise.all([import('./browser.mjs'), import('./serve.mjs')])
   const plans = songs(wasm, families)
   const files = serve(fileURLToPath(new URL('../dist', import.meta.url)))
@@ -205,7 +203,7 @@ async function live(wasm, families, runs) {
     for (let run = 1; run <= runs; run++) {
       const page = await open(`http://127.0.0.1:${server.address().port}/probe.html`, ['--sound', '--autoplay-policy=no-user-gesture-required'])
       try {
-        await page.run(`globalThis.result = undefined; (${play})(${JSON.stringify(plans)}, 600).then((r) => (result = r), (e) => (result = { error: String(e.stack) })); 0`)
+        await page.run(`globalThis.result = undefined; (${play})(${JSON.stringify(plans)}, 600, ${heat}).then((r) => (result = r), (e) => (result = { error: String(e.stack) })); 0`)
         let result
         while (!(result = await page.run('globalThis.result'))) await new Promise((resolve) => setTimeout(resolve, 1000))
         if (result.error) throw Error(result.error)
@@ -226,10 +224,10 @@ async function live(wasm, families, runs) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
-  const { values } = parseArgs({ options: { families: { type: 'string' }, rate: { type: 'string', default: '48000' }, runs: { type: 'string' }, live: { type: 'boolean' } } })
+  const { values } = parseArgs({ options: { families: { type: 'string' }, rate: { type: 'string', default: '48000' }, runs: { type: 'string' }, live: { type: 'boolean' }, cold: { type: 'boolean' } } })
   const dist = (name) => fileURLToPath(new URL('../dist/' + name, import.meta.url))
   const families = await readFile(values.families ?? dist('families.wasm'))
-  if (values.live) await live(await readFile(dist('engine.wasm')), families, Number(values.runs ?? 3))
+  if (values.live) await live(await readFile(dist('engine.wasm')), families, Number(values.runs ?? 3), !values.cold)
   else {
     const rate = Number(values.rate)
     const times = stepTimes(families, rate, Number(values.runs ?? 9))

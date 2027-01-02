@@ -721,6 +721,9 @@ and `families.wasm` is 2.5 MB.
 - **While it is not there,** `Instrument.missing` is true and the instrument silent. `web/audio.js` looks at the plans it sends. The first
   with one of the kinds fetches the file, and the worklet compiles it on the side. Then `sender.whole()` sends a whole plan, for which the
   engine makes the missing instruments. Meanwhile "the instruments" are among the things that a song loads; see [Play waits](#play-waits).
+- **The first time.** Chrome prepares each function of a module when it first runs, up to 5 ms at once. It shares them with every module of the
+  same bytes on the page while one is kept. So `web/families-worker.js` runs all instruments once beside the audio thread and keeps its
+  module. While a song plays, `web/audio.js` sends the file to the worklet only after that, about half a second later.
 - **Exports and workers** get `loadEngine(plan)`: the bytes of both modules in one, with the second in a section that browsers skip
   (`withFamilies`). Whoever makes an engine of these bytes has the instruments. `Engine.plan` throws where they are missing, so that no
   file is made without them. For an engine that exists already there is `prepareEngine`.
