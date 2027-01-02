@@ -32,7 +32,7 @@ pub fn Model.moving_meter_w(m: Model) -> f64 {
     if d.instrument { return 0.0 }
     let .Some(found) = m.song.device(d.device) else { return 0.0 }
     if !catalog.is_effect(found.kind) { return 0.0 }
-    let room = m.w - FILES_W - 24.0 - phase_fit_w(found.kind)
+    let room = m.w - FILES_W - 24.0 - phase_fit_w(m, found.kind)
     if found.kind == catalog.EQUALISER || found.kind == catalog.LARGE_EQ { return if room - eq_width(found.kind) - METER_BARS_W >= (if found.kind == catalog.LARGE_EQ { METER_LARGE_CURVE_W } else { METER_CURVE_W }) { METER_BARS_W } else { 0.0 } }
     let kind = found.kind
     let n = m.column_count(found.to_owned()).to_f64()

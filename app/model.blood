@@ -35,6 +35,8 @@ pub enum Area {
     Setting { id: u32, index: u32, strip: bool }
     /// The equaliser's drawing.
     Curve
+    /// The wave of an open Phase fit, which a drag delays.
+    PhaseWave { id: u32 }
     /// A lane of the step effect: its levels, or what the steps move.
     Pattern { id: u32, ways: bool }
     /// A lane of Drawn echoes: levels, places or brightness.
@@ -567,6 +569,7 @@ pub enum Msg {
     Looper { msg: LooperMsg }
     /// Fits the open Phase fit to this track. For 0 it asks which one, or stops listening.
     FitPhase { track: u32 }
+    PhaseLook { event: poraui.ChartEvent }
     /// For the panel that finishes a mix; see `on_finish`.
     Finish { action: FinishAction }
     /// For the panel that matches a song; see `on_match`.

@@ -105,8 +105,11 @@ microphone later, and the amp turns low notes differently from high ones, so som
 2. Press **Fit to…** and choose the other track. The song plays, and Bloodline listens to eight seconds in which both can be heard.
 3. It sets the effect so that both together have the most bass. **Undo** takes that back.
 
-**Both agree** shows how well it fits while the song plays: 0 means that the two cancel, 50 that they have nothing to do with each
-other and 100 that every wave adds up. You can also set it by hand:
+The picture beside the settings lays both sounds over each other, as they were at the last strong hit: this track in blue and the other one
+in grey. Drag the blue wave until its hills lie on the grey ones. That sets **Delay**, also while the song is stopped.
+
+**Together now** says how well they go together: 0% means that the two cancel, 50% that they have nothing to do with each
+other and 100% that every wave adds up. **Before** is the same without the effect. You can also set it with the controls:
 
 - **Upside down** flips the wave. Try it first.
 - [**Delay**](words.md#delay) makes this track later, by up to 10 milliseconds. Sound takes about 2.9 milliseconds for a metre.

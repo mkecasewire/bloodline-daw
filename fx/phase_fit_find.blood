@@ -12,6 +12,11 @@ priv const PHASE_FIRST: u64 = 4
 priv const PHASE_EACH: u64 = 4
 /// What `PhaseEar.read` writes: seconds in which both could be heard, the distance of the frequencies in Hz, then the numbers.
 pub const PHASE_HEARD: u64 = 2 + PHASE_BINS * PHASE_EACH
+/// Points of each sound around a hit, at about 6 kHz: 40 ms, of which `PHASE_BEFORE` lie before the hit.
+pub const PHASE_MOMENT: u64 = 240
+pub const PHASE_BEFORE: u64 = 80
+/// What `PhaseEar.read` writes behind the rest: 1 if there was a hit since the last call, then its points of the sound and of the other one.
+pub const PHASE_SEEN: u64 = 1 + 2 * PHASE_MOMENT
 priv const PHASE_WINDOW: u64 = 1024
 priv const PHASE_HOP: u64 = 512
 /// Below this energy in the lows a window counts as silence: -70 dB.
@@ -22,6 +27,10 @@ priv const PHASE_LARGEST: f64 = 1.0e9
 priv const PHASE_ALIKE: f64 = 0.35
 /// A simpler setting wins if it is worse by no more than this.
 priv const PHASE_SIMPLER: f64 = 0.002
+
+priv const PHASE_FADE: u64 = 128
+/// Below this peak a hit is not worth a look: -60 dB.
+priv const HIT_LEAST: f32 = 0.001
 
 /// Listens to a sound and to the one that it should fit. Mono: what counts is where both meet.
 pub struct PhaseEar {
@@ -40,6 +49,14 @@ pub struct PhaseEar {
     priv im: Vec<f32>
     priv seconds: f64 = 0.0
     priv sums: Vec<f64>
+    /// The peak of both together, which falls by half in 23 ms, and its mean over about 170 ms. A hit is a peak of twice the mean.
+    priv peak: f32 = 0.0
+    priv mean: f32 = 0.0
+    /// Points until the hit is whole, 0 without one, and whether the last one is over.
+    priv coming: u64 = 0
+    priv ready: bool = true
+    priv seen: bool = false
+    priv moment: Vec<f32>
 }
 
 /// An ear for a rate from 8000 to 192000.
@@ -58,6 +75,7 @@ pub fn PhaseEar.new(rate: f32) -> Option<PhaseEar> {
         ring_a: Vec.filled(PHASE_WINDOW, 0.0), ring_b: Vec.filled(PHASE_WINDOW, 0.0)
         window: Vec.from_fn(PHASE_WINDOW) { i => (0.5 - 0.5 * std.f64.cos(TAU_F64 * i.to_f64() / PHASE_WINDOW.to_f64())).to_f32() }
         re: Vec.filled(PHASE_WINDOW, 0.0), im: Vec.filled(PHASE_WINDOW, 0.0), sums: Vec.filled(PHASE_BINS * PHASE_EACH, 0.0)
+        moment: Vec.filled(2 * PHASE_MOMENT, 0.0)
     })
 }
 
@@ -79,6 +97,7 @@ pub fn PhaseEar.feed(mut e: PhaseEar, left: [f32], right: [f32], other_left: [f3
         e.ring_a[e.pos] = a.to_f32()
         e.ring_b[e.pos] = b.to_f32()
         e.pos = (e.pos + 1) % PHASE_WINDOW
+        e.look_for_hit((std.f64.abs(a) + std.f64.abs(b)).to_f32())
         e.filled = std.num.min(PHASE_WINDOW, e.filled + 1)
         e.wait += 1
         if e.filled == PHASE_WINDOW && e.wait >= PHASE_HOP {
@@ -87,6 +106,32 @@ pub fn PhaseEar.feed(mut e: PhaseEar, left: [f32], right: [f32], other_left: [f3
             for stage in 0..2u64 { svf64_flush(mut e.low[0][stage]); svf64_flush(mut e.low[1][stage]) }
         }
     }
+}
+
+// Keeps the last 40 ms once enough of them came after a hit.
+priv fn PhaseEar.look_for_hit(mut e: PhaseEar, level: f32) {
+    e.peak = std.num.max(level, e.peak * 0.995)
+    e.mean += 0.001 * (e.peak - e.mean)
+    if e.coming == 0 {
+        if e.peak < 1.4 * e.mean { e.ready = true }
+        if e.ready && e.peak > HIT_LEAST && e.peak > 2.0 * e.mean { e.ready = false; e.coming = PHASE_MOMENT - PHASE_BEFORE }
+        return
+    }
+    e.coming -= 1
+    if e.coming > 0 { return }
+    let (most_a, most_b): (f32, f32) = (0.0, 0.0)
+    let from = e.pos + PHASE_WINDOW - PHASE_MOMENT
+    for i in 0..PHASE_MOMENT {
+        most_a = std.num.max(most_a, e.ring_a[(from + i) % PHASE_WINDOW].abs())
+        most_b = std.num.max(most_b, e.ring_b[(from + i) % PHASE_WINDOW].abs())
+    }
+    // One sound alone has nothing to lie over.
+    if most_a < HIT_LEAST || most_b < HIT_LEAST { return }
+    for i in 0..PHASE_MOMENT {
+        e.moment[i] = e.ring_a[(from + i) % PHASE_WINDOW]
+        e.moment[PHASE_MOMENT + i] = e.ring_b[(from + i) % PHASE_WINDOW]
+    }
+    e.seen = true
 }
 
 priv fn PhaseEar.add_window(mut e: PhaseEar) {
@@ -123,7 +168,8 @@ priv fn PhaseEar.add_window(mut e: PhaseEar) {
     e.seconds += PHASE_HOP.to_f64() / e.step
 }
 
-/// Writes what was heard since the last call, if `out` holds `PHASE_HEARD` numbers, and begins anew.
+/// Writes what was heard since the last call, if `out` holds `PHASE_HEARD` numbers, and begins anew. With room for `PHASE_SEEN` more, the last
+/// hit follows.
 @budget(max_heap_allocs: 0)
 pub fn PhaseEar.read(mut e: PhaseEar, mut out: [f32]) {
     if out.len() < PHASE_HEARD { return }
@@ -134,6 +180,10 @@ pub fn PhaseEar.read(mut e: PhaseEar, mut out: [f32]) {
         e.sums[i] = 0.0
     }
     e.seconds = 0.0
+    if out.len() < PHASE_HEARD + PHASE_SEEN { return }
+    out[PHASE_HEARD] = if e.seen { 1.0 } else { 0.0 }
+    for i in 0..e.moment.len() { out[PHASE_HEARD + 1 + i] = e.moment[i] }
+    e.seen = false
 }
 
 /// Forgets everything.
@@ -145,6 +195,13 @@ pub fn PhaseEar.reset(mut e: PhaseEar) {
     e.wait = 0
     e.seconds = 0.0
     std.slice.fill(mut e.sums, 0.0)
+    std.slice.fill(mut e.ring_a, 0.0)
+    std.slice.fill(mut e.ring_b, 0.0)
+    e.peak = 0.0
+    e.mean = 0.0
+    e.coming = 0
+    e.ready = true
+    e.seen = false
 }
 
 /// Settings of Phase fit that make the most of both sounds.
@@ -168,6 +225,41 @@ priv fn phase_fit_turn(turn: f64, delay_s: f64, at: f64, sharp: f64, hz: f64, ra
     let size = p * p + q * q
     let (re, im) = ((p * p - q * q) / size, -2.0 * p * q / size)
     (c * re - s * im, c * im + s * re)
+}
+
+/// A short piece of sound after these settings of Phase fit, at `step` points a second, for a picture. Unchanged if the settings or
+/// the rates make no sense. What comes before the piece is a guess, so its first 10 ms may be wrong.
+pub fn phase_fitted(wave: [f64], step: f64, rate: f64, values: [f64]) -> Vec<f64> {
+    if values.len() != catalog.FIT_PARAMS || wave.len() > PHASE_WINDOW / 2 || !(step > 0.0 && step <= rate && rate <= 192_000.0) { return wave.to_vec() }
+    let n = PHASE_WINDOW
+    let re: Vec<f32> = Vec.filled(n, 0.0)
+    let im: Vec<f32> = Vec.filled(n, 0.0)
+    for i in 0..wave.len() { re[i] = wave[i].to_f32() }
+    // The ends fade out beyond the piece. Cut off, they would ring in it.
+    if !wave.is_empty() { for i in 0..PHASE_FADE {
+        let left = 0.5 + 0.5 * std.f64.cos(PI_F64 * (i + 1).to_f64() / PHASE_FADE.to_f64())
+        re[wave.len() + i] = (wave[wave.len() - 1] * left).to_f32()
+        re[n - 1 - i] = (wave[0] * left).to_f32()
+    } }
+    audio.fft_radix2_inplace(mut re, mut im, n)
+    let mix = values[catalog.FIT_MIX] / 100.0
+    let sign = if values[catalog.FIT_FLIP] == 0.0 { mix } else { -mix }
+    // The conjugate of a spectrum, sent through the same transform, gives the sound back. The other half mirrors this one.
+    for k in 0..n / 2 + 1 {
+        let (a, b) = if k == n / 2 { (0.0f64, 0.0f64) } else {
+            phase_fit_turn(values[catalog.FIT_TURN], values[catalog.FIT_DELAY] / 1000.0, values[catalog.FIT_AT], values[catalog.FIT_SHARP], k.to_f64() * step / n.to_f64(), rate)
+        }
+        let (c, d) = (1.0 - mix + sign * a, sign * b)
+        let (x, y) = (re[k].to_f64(), im[k].to_f64())
+        re[k] = (x * c - y * d).to_f32()
+        im[k] = (-(x * d + y * c)).to_f32()
+        if k > 0 && k < n / 2 {
+            re[n - k] = re[k]
+            im[n - k] = -im[k]
+        }
+    }
+    audio.fft_radix2_inplace(mut re, mut im, n)
+    [re[i].to_f64() / n.to_f64() for i in 0..wave.len()]
 }
 
 /// How well both sounds agree with these settings of Phase fit: 0 if they cancel, 50 if they have nothing to do with each other,

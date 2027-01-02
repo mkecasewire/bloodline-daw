@@ -708,6 +708,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .LearnNoise => m.learn_noise()
         .Looper { msg: asked } => m.on_looper(asked)
         .FitPhase { track } => m.fit_phase(track)
+        .PhaseLook { event } => m.fitting.look.apply(event)
         .Finish { action } => m.on_finish(action)
         .Match { action } => m.on_match(action)
         .References { action } => m.on_reference(action)
@@ -1277,6 +1278,7 @@ priv fn context(mut m: Model, area: Area, x: f64, y: f64) {
     let of: Option<session.Control> = match area {
         .Knob { knob } | .Fader { knob } => m.control_of(knob)
         .Setting { id, index, .. } => .Some(m.setting_control(id, index))
+        .PhaseWave { id } => .Some(m.setting_control(id, catalog.FIT_DELAY.to_u32()))
         .Curve => if m.grab_band(x, y) is .PictureHandle { id, index } { .Some(m.setting_control(id, index)) } else { .None }
         .Handle { id, across, up } => (if up.is_some() { up } else { across }).map({ move index => m.setting_control(id, index) })
         .Drawbar { id, index } => .Some(m.setting_control(id, index))

@@ -11,6 +11,8 @@ takes the marks away.
 
 ## January 2027
 
+- **Lay one recording on top of another with the mouse.** **Phase fit** now draws both sounds at the last strong hit. Drag the blue wave
+  onto the grey one, and two numbers say how well they go together now and before. See [Each effect](each-effect.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

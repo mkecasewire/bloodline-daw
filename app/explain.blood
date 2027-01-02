@@ -123,6 +123,7 @@ priv fn topic_of_area(area: Area) -> Option<Topic> {
         .Knob { knob } | .Fader { knob } => topic_of_knob(knob)
         .Setting { id, index, .. } | .Drawbar { id, index } => .Some(.Setting { id, index })
         .Handle { id, across, up } => topic_of_handle(id, across, up)
+        .PhaseWave { id } => .Some(.Setting { id, index: catalog.FIT_DELAY.to_u32() })
         // Columns side by side share their explanation.
         .Columns { id, first, .. } => .Some(.Setting { id, index: first })
         .NotePattern => .Some(.NoteSteps)

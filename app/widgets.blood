@@ -451,6 +451,7 @@ pub fn pointer(m: Model, e: ui.InputEvent, area: Area) -> ui.Reply<Msg> {
                 .Device { id } => .Device { id }
                 .Setting { id, index, strip } => .Setting { id, index, strip }
                 .Curve => m.grab_band(t.x, t.y)
+                .PhaseWave { id } => .PictureHandle { id, index: catalog.FIT_DELAY.to_u32() }
                 .Pattern { id, ways } => .Pattern { id, ways }
                 .Taps { id, lane } => .Taps { id, lane }
                 .Steps => .Steps
