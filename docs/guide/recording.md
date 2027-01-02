@@ -9,10 +9,10 @@ each from its own input.
 ## Choose the inputs
 
 1. Click **Audio track** under the tracks on the right, or use an existing track.
-   Click **R** on the track or on its [mixer](words.md#mixer) strip to arm it. Allow microphone access when the browser asks.
+   Click **●**, the record mark on the track or on its [mixer](words.md#mixer) strip, to arm it. Allow microphone access when the browser asks.
 2. Click the device name at the bottom left to choose a microphone or an interface. Above it you
    see how many inputs the browser offers.
-3. To record several things at once, hold **Ctrl** (**Cmd** on a Mac) and click **R** on each further track.
+3. To record several things at once, hold **Ctrl** (**Cmd** on a Mac) and click **●** on each further track.
    Each new one takes the next free input. To change it, click **Input 1** beside the track's name. Choose a single input for a microphone or a guitar, and a pair such
    as **Inputs 1 + 2** for something in [stereo](words.md#stereo).
 4. Play the loudest part and watch the meter of each track. If one says **Too loud**, turn down that
@@ -20,10 +20,10 @@ each from its own input.
 
 ![Click Audio track beside the plus sign below the last track.](recording.png)
 
-**R** without Ctrl arms only that track and lets go of the others, so a second voice does not record over the first.
+**●** without Ctrl arms only that track and lets go of the others, so a second voice does not record over the first.
 The line at the bottom names the tracks that were let go. Each remembers its input for the next time. With several
-tracks selected, **R** on one of them arms them all and lets go of the rest. Click **R** again to leave a track out. While you
-record, nothing can be armed or let go. Groups and returns have no **R** button. If the device won't open, check the
+tracks selected, **●** on one of them arms them all and lets go of the rest. Click **●** again to leave a track out. While you
+record, nothing can be armed or let go. Groups and returns have no **●** button. If the device won't open, check the
 browser's microphone permission, close other apps using it and click **Try again**.
 
 ## Talk to the band
@@ -87,7 +87,7 @@ recording does not start and a message says which one.
    the count, even if the [metronome](words.md#metronome) is off. Press **Esc** during the count to cancel.
 3. Play when the count ends. Keep this tab in view. Press **Space** or click
    **Stop recording** to finish. Wait for the new [clips](words.md#clip) to appear, one on each armed track and with its name.
-4. Click each **R** again to release the input. **Close panel** only hides the controls. To see them again, press
+4. Click each **●** again to release the input. **Close panel** only hides the controls. To see them again, press
    **Ctrl+K** and choose **Show the recording panel**.
 
 With the [loop](words.md#loop) off, or the start marker behind it, the song plays straight on. Existing clips
@@ -119,7 +119,7 @@ each time you open the song, even if you record something else meanwhile. What c
 Alone with an instrument? Let Bloodline listen and begin by itself. This is for sound that need not go with the song, which
 stays silent meanwhile.
 
-1. Press **R** on an audio track. Right-click the **Record** button and choose **Wait for sound…**, or click it in the Recording panel.
+1. Press **●** on an audio track. Right-click the **Record** button and choose **Wait for sound…**, or click it in the Recording panel.
 2. Look at the meter while you are quiet and while you play, and drag the **mark** between the two.
 3. Choose **End after quiet**: 2 to 10 seconds, or **Never** to end with **Stop**.
 4. Click **Start waiting** and go to the microphone. The window says **WAITING** or **RECORDING** in letters you can read from
@@ -140,7 +140,7 @@ as you like, then press **Space** or **Stop**.
 
 A track can record what the song plays, for example to keep a wild turn at the knobs or to make a new [sample](words.md#sample) from it.
 
-1. Press **R** on an audio track. In the Recording panel click its input, for example **Input 1**.
+1. Press **●** on an audio track. In the Recording panel click its input, for example **Input 1**.
 2. Under **From the song** choose **Main**, a group, a return or another track. No microphone is needed for it. If your browser asked for
    one, you can refuse.
 3. Record as usual. Everything you hear of that source is in it: instruments you play, clips you launch and knobs you turn.
@@ -169,7 +169,7 @@ To hear another take, close the Recording panel, select the clip and press **−
 Sing one bad line again without touching the rest. The song starts a little earlier, you hear what is on the track, and your
 new recording takes over only in the part you selected. It works for sound and for notes.
 
-1. Arm the track with **R**. In the Recording panel, turn on **Only the selection**.
+1. Arm the track with **●**. In the Recording panel, turn on **Only the selection**.
 2. Drag across the lanes to select the part. Two red marks in the ruler show where the recording begins and ends.
 3. Choose a **Lead-in** of 1 to 4 bars. If the song has not that many bars before the part, a count-in takes the place of those missing.
 4. Press **Record** and sing along. After the second mark the old recording goes on. Press **Space** when you are done.
@@ -266,7 +266,7 @@ Click **Hear yourself** in the Recording panel to hear every armed track's input
 
 ## Record what you play
 
-1. Press **R** on a track with an instrument. The Recording panel opens at the bottom.
+1. Press **●** on a track with an instrument. The Recording panel opens at the bottom.
 2. Click **Play with the computer keys**, or use your [MIDI keyboard](playing.md).
 3. Click the ruler where the part should start, then press the **Record** button at the top.
 4. After the count-in, play. The notes appear on the track. Press **Record** or **Space** to stop.
@@ -286,7 +286,7 @@ instead of shortcuts; **Esc** gives the shortcuts back.
 
 Build a beat kick first, then snare, then hats, all in one clip.
 
-1. Press **R** on the instrument track and choose **Add to the clip** beside the armed button.
+1. Press **●** on the instrument track and choose **Add to the clip** beside the armed button.
 2. Set the **loop** around the part, turn it on and press **Record**.
 3. Play the kick in the first round and the snare in the next. You hear each round again in the ones that follow.
 
@@ -319,7 +319,7 @@ until you close or reload the page. It remembers notes only, not sound from a mi
 
 ## Both at once
 
-Arm one instrument track and any number of audio tracks, with **Ctrl+click** on **R** from the second one on. **Record** then writes a clip on each of them, and one undo
+Arm one instrument track and any number of audio tracks, with **Ctrl+click** on **●** from the second one on. **Record** then writes a clip on each of them, and one undo
 takes back all of them. For several instrument tracks at once, each with a player, see [Play an instrument](playing.md).
 
 ## Line up two microphones

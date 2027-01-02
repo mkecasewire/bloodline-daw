@@ -124,7 +124,7 @@ priv fn players_panel(mut v: ui.View<Msg>, m: Model) {
                     value_button(mut v, "track", "Track of ${m.players[i].name}", m.player_words(i), .Plain, PLAYER_CHOICE_W, 22.0, ui.Font.sized(11.0, 0), Msg.Players { msg: .Choose { player: i } })
                 }
             }
-            whole_line(mut v, "record", "To record them together, hold Ctrl and click R on each of their tracks.", 11.0, 0, DIM_TEXT)
+            whole_line(mut v, "record", "To record them together, hold Ctrl and click ● on each of their tracks.", 11.0, 0, DIM_TEXT)
             v.space()
             v.row("buttons", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
                 if !m.live_play.midi { button(mut v, "midi", "Use a MIDI keyboard", .Plain, 130.0, 26.0, false, Msg.Live { msg: .UseMidi }) }
