@@ -1030,6 +1030,7 @@ const CALLS = {
     app_hardware: ['h', 'out8'],
     app_hand_style: ['h', 'id', 'out8'],
     app_live_sets: ['h', 'json'],
+    app_live_missed: ['h', 'flag'],
     app_live_summary: ['xml', 'json', 'out8'],
     app_sounds: ['h', 'out8'],
     app_sounds_audio: ['h', 'ids'],

@@ -1539,6 +1539,17 @@ function narrowing(ink, font, size) {
   return part
 }
 
+// Bloodline: Blood guesses about 7 points a letter at 13 pt. A hug box of PoraUI is that wide, and system-ui is wider, so
+// the last letters would go. Draw such a text narrower. A box that is shorter on purpose, such as a clip name, still clips.
+function hugNarrow(ink, font, text, size, w, narrow) {
+  const guess = 7 * size / 13 * text.length
+  if (!(w > 0) || Math.abs(w - guess) > 1.5) return narrow
+  const m = ink.measureText(text)
+  const painted = Math.max(m.width, m.actualBoundingBoxLeft + m.actualBoundingBoxRight)
+  if (!(painted > 0) || painted * narrow + 2 <= w) return narrow
+  return Math.min(narrow, Math.max(0.5, (w - 2) / painted))
+}
+
 // Bloodline: whether all of a text lies in its box and in its clip. Its size is remembered.
 const sizes = new Map()
 function fitsIn(ink, font, text, tx, ty, room, narrow, { align, x, y, w, h, bounds: [cx, cy, cw, ch] }) {
@@ -1663,7 +1674,7 @@ function paintRun(ink, r, scale, state = null) {
   const tx = x + (align & 3) * w / 2
   const cy = Math.floor((y + h / 2 + baseline(ink, font)) * scale + 0.01) / scale
   // Bloodline: a clip costs more than the text, so only a text that does not fit gets one.
-  const narrow = narrowing(ink, font, size)
+  const narrow = hugNarrow(ink, font, text, size, w, narrowing(ink, font, size))
   const fits = scaleY === 1 && !sanitizeRadii(radii) && fitsIn(ink, font, text, tx, cy, 1 / scale, narrow, r)
   if (fits) {
     if (narrow === 1) return ink.fillText(text, tx, cy)

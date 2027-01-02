@@ -1332,7 +1332,9 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
 - **Drop a whole Ableton project.** The set opens with its recordings, and its locators become the parts of the song.
   [Import from Ableton…](app) See [From Ableton Live](ableton.md).
 - **See all your Ableton sets at once.** Choose a folder and read which sets have all their sounds and plugins before
-  you open one. [Look through Ableton sets…](app) See [From Ableton Live](ableton.md).
+  you open one. The list is a table: sort by name, day, version of Live, tracks, missing files or plugins, and show only
+  the complete sets, those with missing files, or those not yet imported. Tick several and import them one after the
+  other. [Look through Ableton sets…](app) See [From Ableton Live](ableton.md).
 - **Open the list of an Ableton import again.** The song keeps what came in, what changed and what was left out. Click
   a line to go to its track, or copy the list as text. [What the import changed…](app) See [From Ableton
   Live](ableton.md).

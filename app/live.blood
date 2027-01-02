@@ -85,6 +85,7 @@ pub fn Model.open_live(mut m: Model, name: str, xml: [u8]) -> bool {
 priv fn Model.refuse_live(mut m: Model, name: str, reason: str) -> bool {
     m.stale = true
     m.notice = "$name was not imported: $reason."
+    m.next_live_set(false)
     false
 }
 
@@ -221,6 +222,7 @@ pub fn Model.build_live(mut m: Model, ids: [u32]) -> bool {
         x.conversions.clear()
         x.done = true
     }
+    m.next_live_set(ok)
     m.live = .Some(x)
     m.stale = true
     ok
