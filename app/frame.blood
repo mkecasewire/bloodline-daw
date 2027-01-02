@@ -155,6 +155,8 @@ pub fn read_surface_tris(handle: u64, mut out: [ui.engine.TriInst]) -> u32 {
     n
     if s.repaint is .Some(p) && !s.model.face.front { p.tris(mut out[0u64..std.num.min(len, n.to_u64())]) }
     n
+    if s.repaint is .Some(p) && !s.model.face.front { p.tris(mut out[0u64..std.num.min(len, n.to_u64())]) }
+    n
 }
 
 @export("read_surface_icons")

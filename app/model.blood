@@ -1138,6 +1138,7 @@ pub struct Model {
     pub locked: LockOffer = LockOffer {}
     pub loudness: Option<Loudness> = .None
     pub room_preview: Option<(u32, f64, RoomResponse)> = .None
+    pub echo_pen: u64 = 0
     pub effect_meters: EffectMeters = EffectMeters {}
     /// The light of the Organ in its window.
     pub organ_light: OrganLight = OrganLight {}

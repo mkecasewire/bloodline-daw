@@ -24,6 +24,8 @@ takes the marks away.
   Red goes down, blue goes up. **Ring** splits each line into two. Thinner lines show the next rounds of feedback.
   Brighter lines mean louder bands. With the **LFO** or **Loudness** they swing as the sound does. At rest the lines show example frequencies.
 
+- **Draw a line across several echoes.** In a wide window, drag across the bars beside Drawn echoes.
+  Choose Level, Side (Alt) or Brightness (Shift). Each stroke takes one Undo. Use the lanes to add or move an echo.
 - **Try real instruments while the song plays.** Choosing another bass, piano or brass section in the panel of a
   [blood-sound instrument](each-instrument.md) no longer interrupts the music.
 - **Play a piano with strings, or a bass on the left and a piano on the right.** Thirty ready sounds put two to four instruments on your

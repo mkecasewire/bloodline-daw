@@ -1201,6 +1201,7 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
             if x.kind == catalog.NOTE_RHYTHM { draw_rhythm_steps(mut v, m, x) }
             if x.kind == catalog.LOOPER { draw_looper_note(mut v, m, x) }
         }
+        if x.kind == catalog.TAPS && echo_room(m) > 0.0 { drawn_echoes_bars_show(mut v, m, x, echo_room(m), taps_height(m) + CELL_H) }
         if x.kind == catalog.NOTE_PATTERN { draw_note_pattern(mut v, m, d, x) }
         if x.kind == catalog.NOTE_SCALE { draw_scale_keys(mut v, m, x) } else if x.kind == catalog.DUCKER { draw_ducking(mut v, m, x, std.f64.min(480.0, m.w - FILES_W - 24.0 - m.moving_meter_w() - columns.to_f64() * (each + CELL_GAP)), m.editor_h() - TABS_H - TITLE_H - 11.0) } else if x.kind == catalog.MAKE_ROOM { draw_make_room_areas(mut v, m, x) } else { draw_effect_picture(mut v, m, x) }
         if has_drawing(x.kind) { v.space() }
@@ -1331,7 +1332,7 @@ fn Model.columns(m: Model, x: session.Device) -> (u64, f64) {
     if x.kind == catalog.NOTE_PATTERN { return (1, PATTERN_FIELDS_W) }
     let columns = m.column_count(x)
     // A picture beside the settings and the meter keep their places before the settings get wide.
-    let w = (m.w - FILES_W - 24.0 - m.moving_meter_w() - phase_fit_w(m, x.kind) + CELL_GAP) / columns.to_f64() - CELL_GAP
+    let w = (m.w - FILES_W - 24.0 - m.moving_meter_w() - phase_fit_w(m, x.kind) - (if x.kind == catalog.TAPS { echo_room(m) } else { 0.0 }) + CELL_GAP) / columns.to_f64() - CELL_GAP
     (columns, m.beside_picture(x.kind, columns) ?? std.f64.clamp(std.f64.floor(w), 60.0, CELL_W))
 }
 
