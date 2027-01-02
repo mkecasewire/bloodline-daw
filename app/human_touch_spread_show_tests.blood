@@ -1,0 +1,56 @@
+namespace app;
+
+test "human touch bars start with the highest pitch for the high-first stroke and span the full strum" {
+    let keys = [notes.Note { pitch, start: 1.0, length: 0.5 } for pitch in [60i32, 64, 67]]
+    let p = [150.0f64, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let hits = human_stroke(keys, p, 120.0)
+    assert hits.len() == 3 && hits[2].pitch == 67 && hits[2].frame == 0
+    assert hits[1].frame == 600 && hits[0].frame == 1200
+    p[1] = 0.0
+    p[2] = 100.0
+    let reverse = human_stroke(keys, p, 90.0)
+    assert reverse[0].frame == 0 && reverse[1].frame > 600 && reverse[2].frame == 1200
+    assert human_stroke([], p, 90.0).is_empty()
+}
+
+test "human touch shows a chord as the song plays it, however long ago the first one was" {
+    for (stroke, left) in [(2.0f64, 0.0f64), (0.0, 100.0)] {
+        for chords in 3..5u64 {
+            let r = Rig.new()
+            let track = r.m.song.add_track("Keys") ?? 0
+            let all: Vec<notes.Note> = []
+            // Chords every beat and a half, or hits that follow close on each other.
+            let step = if left > 0.0 { 0.75 } else { 1.5 }
+            for i in 0..chords { for pitch in [60i32, 64, 67] { all.push(notes.Note { pitch, start: 6.0 - (chords - 1 - i).to_f64() * step, length: 0.25, velocity: 0.8 }) } }
+            assert r.m.song.add_note_clip(track, "Chords", 0.0, 8.0, all).is_some()
+            r.m.dock = .Some(Dock { track, device: 0 })
+            // The last chord has begun and the first is long gone.
+            r.m.place(session.beats_to_seconds(6.1, r.m.bpm()), false)
+            r.m.marker = 6.1
+            let (keys, bpm) = human_notes(r.m)
+            assert keys.len() == 3 * chords
+            let p = [100.0f64, stroke, 0.0, 0.0, 0.0, 0.0, 0.0, left, 0.0]
+            let hits = human_stroke(keys, p, bpm)
+            let truth = session.play_notes(.Human, all, p, 0.0, 8.0)
+            assert hits.len() == 3
+            for e in hits {
+                let same = truth.view_of().find_index({ n => n.pitch.to_u32() == e.pitch && n.start >= 5.99 })
+                let .Some(i) = same else { assert false; return }
+                assert std.f64.abs(truth[i].start - 6.0 - e.frame.to_f64() / 8000.0 * bpm / 60.0) < 0.002
+                assert std.f64.abs(truth[i].velocity - e.velocity) < 1.0e-9
+            }
+            // The fourth stroke goes down and the third goes up. The fourth hit is the left hand and the third the right.
+            if stroke == 2.0 { assert (hits[0].frame > hits[2].frame) == (chords == 4) }
+            else { assert (hits[0].velocity < 0.5) == (chords == 4) }
+        }
+    }
+}
+
+test "human touch shows all of a chord whose keys came one by one" {
+    let keys = [notes.Note { pitch: 60 + 4 * i, start: 1.0 + 0.02 * i.to_f64(), length: 0.5 } for i in 0..3i32]
+    assert human_stroke(keys, [0.0f64; 9], 120.0).len() == 3
+    // A chord later than 30 ms is the next one.
+    keys.push(notes.Note { pitch: 72, start: 1.2, length: 0.5 })
+    let next = human_stroke(keys, [200.0f64, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 120.0)
+    assert next.len() == 1 && next[0].pitch == 72 && next[0].frame == 0
+}
