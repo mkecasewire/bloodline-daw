@@ -217,6 +217,12 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             else if m.mix_view.open { m.mix_view.open = false }
             else { m.mixer = false }
         }
+        .MixView { msg: asked } => if m.drag.is_none() {
+            m.notice = ""
+            m.finish_edit()
+            m.menu = .None
+            m.on_mix_view(asked, mut cmds)
+        }
         .Device { msg: asked } => if m.drag.is_none() {
             m.finish_edit()
             m.notice = ""
@@ -701,7 +707,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Export => m.open_export()
         .ExportAct { act } => m.on_export(act)
         .ToggleLoudness => m.toggle_loudness()
-        .MixView { msg: asked } => m.on_mix_view(asked)
+        .MixView { msg: asked } => { let cmds = ui.Cmds.new(); m.on_mix_view(asked, mut cmds) }
         .RestartLoudness => m.restart_loudness()
         .MeasureFile => m.measure_file()
         .MatchLevel => m.match_level()

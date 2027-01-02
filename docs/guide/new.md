@@ -749,9 +749,9 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   radio, in a car, a large room or a club, on earphones or with one ear. **Shift+Q** goes from one to the next, and a
   line says what to listen for. It is only for listening and never in an export. [Meters](app) See
   [Measure, check and compare a mix](check-mix.md).
-- **See the mix.** The new **Meters** show the [stereo](words.md#stereo) picture, a large spectrum and the loudness of the last minutes.
-  Put a second track beside it to see where the two fight. [Meters](app) See [Measure, check and compare a
-  mix](check-mix.md).
+- **See the mix.** The new **Meters** show one large view that can be read from two metres: the [stereo](words.md#stereo) picture, the
+  spectrum, or the loudness of the last minutes. The other two stay small beside it. Put a second track beside it to see where
+  the two fight. [Meters](app) See [Measure, check and compare a mix](check-mix.md).
 - **Find clashes.** Choose **Finish and share › Find clashes…** to hear two tracks that compete for the same
   [frequencies](words.md#frequency). Then try a fix that one undo takes back. See [Measure, check and compare a mix](check-mix.md).
 - **Check the mix.** Bloodline listens to the song and lists what could be a problem. [Check the mix](app) See

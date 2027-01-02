@@ -125,3 +125,83 @@ test "listening in mono shows a sign, leaves the song and its plan alone, and en
     r.m.reset_view()
     assert r.m.effects == [(LISTEN_AS, 0.0)] && r.m.mix_view.ears == 0
 }
+
+test "the numbers stay the same when a large view is chosen" {
+    let r = Rig.new()
+    on(mut r.m, .MixView { msg: .Toggle }, ui.Cmds.new())
+    for _ in 0..3 { assert r.m.viewed(0, view_report(0, 1.0, -0.8, 442.0, 10, 20)) }
+    let (width, tone, loud) = (r.m.width_text(), r.m.tone_text(), r.m.loud_text())
+    r.redraw()
+    r.press_button("Stereo picture")
+    assert r.m.mix_view.large == 1 && r.m.width_text() == width && r.m.tone_text() == tone && r.m.loud_text() == loud
+    r.press_button("Loudness")
+    assert r.m.mix_view.large == 2 && r.m.width_text() == width && r.m.tone_text() == tone && r.m.loud_text() == loud
+    r.press_button("Spectrum")
+    assert r.m.mix_view.large == 0 && r.m.width_text() == width && r.m.tone_text() == tone && r.m.loud_text() == loud
+}
+
+priv fn meters_channel(c: u32) -> f64 { let x = c.to_f64() / 255.0; if x <= 0.04045 { x / 12.92 } else { std.f64.pow((x + 0.055) / 1.055, 2.4) } }
+
+priv fn meters_contrast(a: u32, b: u32) -> f64 {
+    let (x, y) = (0.2126 * meters_channel((a >> 16) & 255) + 0.7152 * meters_channel((a >> 8) & 255) + 0.0722 * meters_channel(a & 255), 0.2126 * meters_channel((b >> 16) & 255) + 0.7152 * meters_channel((b >> 8) & 255) + 0.0722 * meters_channel(b & 255))
+    (std.f64.max(x, y) + 0.05) / (std.f64.min(x, y) + 0.05)
+}
+
+priv fn meters_under(quads: [ui.engine.QuadInst], x: f32, y: f32) -> u32 {
+    let base = ui.Color.srgb(0, 0, 0, 1.0)
+    for q in quads {
+        let r = std.simd.f32x4.to_array(q.rect)
+        if x < r[0] || x >= r[0] + r[2] || y < r[1] || y >= r[1] + r[3] { continue }
+        let f = std.simd.f16x4.to_array(q.fill)
+        let a = f[3].to_f32()
+        if a <= 0.0 { continue }
+        base = ui.Color.mix_srgb(base, ui.Color { r: f[0].to_f32() / a, g: f[1].to_f32() / a, b: f[2].to_f32() / a, a: 1.0 }, a)
+    }
+    hex(base)
+}
+
+test "the chosen view and the tone chip can be read in every theme" {
+    let r = Rig.new()
+    on(mut r.m, .MixView { msg: .Toggle }, ui.Cmds.new())
+    for _ in 0..3 { assert r.m.viewed(0, view_report(0, 1.0, 1.0, 442.0, 10, 20)) }
+    r.redraw()
+    let bytes: [u8; 65536] = [0; 65536]
+    let n = r.s.copy_text(mut bytes).to_u64()
+    for (theme, need) in [(Theme.Dark, 4.5f64), (.Contrast, 7.0)] {
+        let quads = r.s.shell.core.fb.quads.clone()
+        let runs = r.s.shell.core.fb.runs.clone()
+        let .Some(p) = Repaint.of(theme, false) else { assert false; return }
+        p.quads(mut quads)
+        p.runs(mut runs)
+        let saw_spectrum = false
+        let saw_tone = false
+        for i in 0..runs.len() {
+            let run = runs[i]
+            if run.rgba[3] == 0 { continue }
+            let word = std.text.from_utf8_slice(bytes[run.byte_off.to_u64()..std.num.min(n, run.byte_off.to_u64() + run.byte_len.to_u64())]) ?? ""
+            if word != "Spectrum" && word != "442 Hz" { continue }
+            let at = std.simd.f32x4.to_array(run.rect)
+            let ink = (run.rgba[0].to_u32() << 16) | (run.rgba[1].to_u32() << 8) | run.rgba[2].to_u32()
+            let back = meters_under(quads.view_of(), at[0] + at[2] / 2.0, at[1] + at[3] / 2.0)
+            assert meters_contrast(ink, back) >= need
+            if word == "Spectrum" { saw_spectrum = true } else { saw_tone = true }
+        }
+        assert saw_spectrum && saw_tone
+    }
+}
+
+test "all three views fit in the smallest window" {
+    let r = Rig { m: Model.new(830.0, 620.0), s: ui.web.Surface.open<Msg>(830.0, 620.0, false), t: 0 }
+    on(mut r.m, .MixView { msg: .Toggle }, ui.Cmds.new())
+    r.redraw()
+    for name in ["Spectrum", "Stereo picture", "Loudness"] {
+        r.press_button(name)
+        r.redraw()
+        for control in ["Main", "Chosen track", "Compare with", "Start again", "Close the meters", "Spectrum", "Stereo picture", "Loudness", "Stereo", "Mono", "Goal for the loudness", "Phone", "Check your room\u{2026}"] {
+            let found = r.controls(control)
+            assert !found.is_empty()
+            let (x, y, w, h) = found[0]
+            assert x >= 0.0 && y >= 0.0 && x + w <= 830.0 && y + h <= 620.0
+        }
+    }
+}

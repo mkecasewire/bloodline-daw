@@ -1,0 +1,264 @@
+/// The look of the Meters panel: one large view that can be read from two metres, and the other two small beside it.
+namespace app;
+
+priv const METERS_BODY_Y: f64 = 82.0
+priv const METERS_LARGE_X: f64 = 16.0
+priv const METERS_LARGE_W: f64 = 456.0
+priv const METERS_LARGE_H: f64 = 268.0
+priv const METERS_SIDE_X: f64 = 484.0
+priv const METERS_SIDE_W: f64 = 200.0
+priv const METERS_KEYS: [str; 3] = ["spectrum", "stereo", "loudness"]
+/// Names of the large views. "Stereo picture" keeps the listen button "Stereo" as the only control of that name.
+priv const METERS_NAMES: [str; 3] = ["Spectrum", "Stereo picture", "Loudness"]
+
+/// The three large views, for the toggle group.
+priv fn look_choices() -> [poraui.Item; 3] {
+    [
+        poraui.Item { key: METERS_KEYS[0], label: METERS_NAMES[0] }
+        poraui.Item { key: METERS_KEYS[1], label: METERS_NAMES[1] }
+        poraui.Item { key: METERS_KEYS[2], label: METERS_NAMES[2] }
+    ]
+}
+
+priv fn look_choice_key(which: u32) -> str { METERS_KEYS[std.num.min(2, which.to_u64())] }
+
+priv fn meters_say(mut v: ui.View<Msg>, key: str, text: str, x: f64, y: f64, w: f64, h: f64, size: f32) {
+    let pad = ui.Insets { left: x.to_f32(), top: y.to_f32(), right: 0.0, bottom: 0.0 }
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
+        v.text_box("text", text, px(w), px(h), v.style(ui.Style { font: ui.Font.sized(size, 0), color: .Some(rgb(TEXT)) }))
+    }
+}
+
+/// Draws the panel under the bars at the top, so that effects and the mixer's faders stay in reach.
+pub fn draw_mix_view(mut v: ui.View<Msg>, m: Model) {
+    if !m.mix_view.open { return }
+    let x = std.f64.max(0.0, m.w - HEADS_W - VIEW_W - 10.0)
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    let pad = ui.Insets { left: x.to_f32(), top: (LANES_Y + 6.0).to_f32(), right: 0.0, bottom: 0.0 }
+    v.stack("meters", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
+        let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DETAIL_RULE)), corners: .Sharp, overlay: true, blocks_input: true })
+        v.stack("box", ui.Box { w: px(VIEW_W), h: px(VIEW_H), style: frame }) { mut v =>
+            meters_sources(mut v, m)
+            meters_large_choice(mut v, m)
+            meters_body(mut v, m)
+            meters_listen(mut v, m)
+            draw_speakers(mut v, m)
+        }
+    }
+}
+
+priv fn meters_sources(mut v: ui.View<Msg>, m: Model) {
+    let d = m.mix_view
+    v.row("sources", ui.Box { w: .Fill, h: px(38.0), gap: 6.0, align: .Center, pad: ui.Insets { left: 16.0, top: 6.0, right: 16.0, bottom: 0.0 } }) { mut v =>
+        v.text_box("title", "Meters", px(54.0), px(17.0), v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) }))
+        group(mut v, "first") { mut v =>
+            meters_view_button(mut v, "main", "Main", "Meters of Main", !d.chosen, 50.0, .Main)
+            meters_view_button(mut v, "chosen", "Chosen track", "Meters of the chosen track", d.chosen, 88.0, .Chosen)
+        }
+        v.text_box("with", "Compare with", px(80.0), px(15.0), v.style(ui.Style { font: ui.Font.aligned(11.0, 0, .Right), color: .Some(rgb(TEXT)) }))
+        group(mut v, "second") { mut v =>
+            value_button(mut v, "before", "Previous track to compare with", "\u{2039}", .Plain, 24.0, 22.0, ui.Font.aligned(13.0, 0, .Center), Msg.MixView { msg: .Compare { later: false } })
+            let name = if d.seen.len() > 1 { mix_source_name(m, d.seen[1].source) } else { "None" }
+            value_button(mut v, "name", "Compare with", name, .Field, 130.0, 22.0, ui.Font.sized(11.0, 0), Msg.MixView { msg: .Compare { later: true } })
+            value_button(mut v, "after", "Next track to compare with", "\u{203A}", .Plain, 24.0, 22.0, ui.Font.aligned(13.0, 0, .Center), Msg.MixView { msg: .Compare { later: true } })
+        }
+        v.space()
+        button(mut v, "again", "Start again", .Plain, 74.0, 22.0, false, Msg.MixView { msg: .Again })
+        close_button(mut v, "the meters", "Close", 50.0, 22.0, Msg.MixView { msg: .Toggle })
+    }
+}
+
+priv fn meters_view_button(mut v: ui.View<Msg>, key: str, text: str, about: str, on: bool, w: f64, move msg: MixViewMsg) {
+    button(mut v, key, text, if on { .On } else { .Plain }, w, 22.0, true, Msg.MixView { msg })
+    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, about)
+}
+
+priv fn meters_large_choice(mut v: ui.View<Msg>, m: Model) {
+    let t = pora_theme(m)
+    let items = look_choices()
+    let selected = poraui.core.SelectedKeys.from_keys([look_choice_key(m.mix_view.large)], .Single)
+    let spec = poraui.ToggleButtonGroup { selection_mode: .Single, required: true, radius: .None, size: .Md }
+    let pad = ui.Insets { left: 16.0, top: 40.0, right: 16.0, bottom: 0.0 }
+    v.stack("large", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
+        poraui.toggle_button_group(mut v, "what", items, selected, t, spec) { event => Msg.MixView { msg: .Group { event } } }
+    }
+}
+
+priv fn meters_listen(mut v: ui.View<Msg>, m: Model) {
+    let d = m.mix_view
+    v.row("ears", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets { left: 16.0, top: 364.0, right: 16.0, bottom: 0.0 } }) { mut v =>
+        v.text_box("title", "Listen to", px(54.0), px(22.0), v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(TEXT)) }))
+        group(mut v, "ways") { mut v =>
+            for i in 0..FIRST_SPEAKER {
+                let on = d.ears.to_u64() == i
+                // Pressing the one that is on would go back to stereo, which this one is.
+                let look: Look = if !on { .Plain } else if i == 0 { .On } else { .Record }
+                button(mut v, EARS[i].0, EARS[i].0, look, if i == 4 { 74.0 } else { 54.0 }, 22.0, true, Msg.MixView { msg: .Listen { ears: i.to_u32() } })
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "For your ears only, never in an export")
+            }
+        }
+        v.space()
+        group(mut v, "aim") { mut v =>
+            value_button(mut v, "goal", "Goal for the loudness", "Goal ${signed(GOALS[d.goal])} LUFS", .Plain, 116.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.MixView { msg: .Goal })
+        }
+    }
+}
+
+priv fn meters_body(mut v: ui.View<Msg>, m: Model) {
+    let large = m.mix_view.large
+    if large == 1 {
+        meters_stereo(mut v, m, METERS_LARGE_X, METERS_BODY_Y, 200.0)
+        meters_say(mut v, "width", m.width_text(), METERS_LARGE_X, METERS_BODY_Y + 228.0, METERS_LARGE_W, 28.0, 16.0)
+        meters_spectrum(mut v, m, METERS_SIDE_X, METERS_BODY_Y, METERS_SIDE_W, 120.0, false)
+        meters_loud_small(mut v, m, METERS_SIDE_X, METERS_BODY_Y + 148.0, METERS_SIDE_W)
+    } else if large == 2 {
+        meters_loud_large(mut v, m)
+        meters_spectrum(mut v, m, METERS_SIDE_X, METERS_BODY_Y, METERS_SIDE_W, 120.0, false)
+        meters_stereo(mut v, m, METERS_SIDE_X, METERS_BODY_Y + 148.0, 88.0)
+        meters_say(mut v, "width", m.width_text(), METERS_SIDE_X, METERS_BODY_Y + 248.0, METERS_SIDE_W, 20.0, 11.0)
+    } else {
+        meters_spectrum(mut v, m, METERS_LARGE_X, METERS_BODY_Y, METERS_LARGE_W, METERS_LARGE_H - 52.0, true)
+        meters_say(mut v, "clash", m.clash_text(), METERS_LARGE_X, METERS_BODY_Y + METERS_LARGE_H - 48.0, METERS_LARGE_W, 16.0, 12.0)
+        meters_say(mut v, "tone", m.tone_text(), METERS_LARGE_X, METERS_BODY_Y + METERS_LARGE_H - 30.0, METERS_LARGE_W, 16.0, 12.0)
+        meters_stereo(mut v, m, METERS_SIDE_X, METERS_BODY_Y, 120.0)
+        meters_say(mut v, "width", m.width_text(), METERS_SIDE_X, METERS_BODY_Y + 140.0, METERS_SIDE_W, 28.0, 11.0)
+        meters_loud_small(mut v, m, METERS_SIDE_X, METERS_BODY_Y + 168.0, METERS_SIDE_W)
+    }
+}
+
+priv fn meters_band_height(db: f32) -> f64 { std.f64.clamp(db.to_f64() - FINE_LOW, 0.0, 90.0) }
+
+priv fn meters_band_heights(values: [f32], from_report: bool) -> Vec<f64> {
+    if from_report {
+        if values.len() < V_POINTS { return Vec.filled(V_BANDS, 0.0) }
+        [meters_band_height(values[V_FINE + b]) for b in 0..V_BANDS]
+    } else {
+        if values.len() != V_BANDS { return Vec.filled(V_BANDS, 0.0) }
+        [meters_band_height(values[b]) for b in 0..V_BANDS]
+    }
+}
+
+priv fn meters_spectrum_data(m: Model) -> poraui.ChartData {
+    let labels: Vec<str> = [hz_text(band_hz(b.to_f64())) for b in 0..V_BANDS]
+    let series: Vec<poraui.ChartSeries> = []
+    let seen = m.mix_view.seen.view_of()
+    // The second source first, so it lies behind the first.
+    if seen.len() > 1 && !seen[1].values.is_empty() {
+        series.push(poraui.ChartSeries { label: mix_source_name(m, seen[1].source), values: meters_band_heights(seen[1].values, true), color: .Some(pora(METER_OTHER)) })
+    }
+    if !seen.is_empty() && !seen[0].values.is_empty() {
+        series.push(poraui.ChartSeries { label: mix_source_name(m, seen[0].source), values: meters_band_heights(seen[0].values, true), color: .Some(pora(METER_LEVEL)) })
+        if !seen[0].slow.is_empty() {
+            series.push(poraui.ChartSeries { label: "Average", values: meters_band_heights(seen[0].slow, false), color: .Some(pora(METER_PEAK)), line: true })
+        }
+        if seen.len() == 1 && !seen[0].peaks.is_empty() {
+            series.push(poraui.ChartSeries { label: "Peaks", values: meters_band_heights(seen[0].peaks, false), color: .Some(pora(METER_PEAK)), line: true, dashed: true })
+        }
+        if seen.len() > 1 && !seen[1].slow.is_empty() {
+            series.push(poraui.ChartSeries { label: "${mix_source_name(m, seen[1].source)} average", values: meters_band_heights(seen[1].slow, false), color: .Some(pora(METER_OTHER)), line: true, dashed: true })
+        }
+    } else {
+        series.push(poraui.ChartSeries { label: "Main", values: Vec.filled(V_BANDS, 0.0), color: .Some(pora(METER_LEVEL)) })
+    }
+    poraui.ChartData.new(move labels, move series, poraui.core.ChartFormat.Fixed { places: 0 }).with_range(.Some(0.0), .Some(90.0))
+}
+
+priv fn meters_spectrum(mut v: ui.View<Msg>, m: Model, left: f64, top: f64, w: f64, h: f64, large: bool) {
+    let t = pora_theme(m)
+    let data = meters_spectrum_data(m)
+    let spec = poraui.Chart {
+        width: w.to_f32(), height: h.to_f32(), stretch: true, curve: .Linear, grid: large, axes: large
+        legend: false, tooltip: large, animate: false, from_zero: true
+    }
+    let pad = ui.Insets { left: left.to_f32(), top: top.to_f32(), right: 0.0, bottom: 0.0 }
+    v.stack(if large { "spectrum" } else { "spectrum-small" }, ui.Box { w: px(w), h: px(h), pad }) { mut v =>
+        poraui.area_chart(mut v, "area", "Spectrum", data, m.mix_view.spectrum_state, t, spec) { event => Msg.MixView { msg: .Chart { event } } }
+    }
+    if large { meters_tone_chip(mut v, m, left, top, w) }
+    if large {
+        let seen = m.mix_view.seen.view_of()
+        if seen.len() > 1 && !seen[0].slow.is_empty() && !seen[1].slow.is_empty() {
+            for (first, last) in clashes(seen[0].slow, seen[1].slow) {
+                let from = left + w * first.to_f64() / (V_BANDS - 1).to_f64()
+                let to = left + w * (last.to_f64() + 1.0) / (V_BANDS - 1).to_f64()
+                block(mut v, from, top + h + 1.0, std.f64.max(4.0, to - from), 5.0, rgb(SIGNAL))
+            }
+        }
+    }
+}
+
+priv fn meters_tone_chip(mut v: ui.View<Msg>, m: Model, left: f64, top: f64, w: f64) {
+    let hz = m.mix_view.tone_hz
+    if hz < 20.0 { return }
+    let t = pora_theme(m)
+    let at = std.f64.clamp(std.f64.log10(hz / 20.0) / 3.0, 0.0, 1.0)
+    let x = std.f64.clamp(left + w * at - 36.0, left, left + w - 80.0)
+    let pad = ui.Insets { left: x.to_f32(), top: (top + 4.0).to_f32(), right: 0.0, bottom: 0.0 }
+    let label = if hz < 1000.0 { "${short_number(hz, 0)} Hz" } else { hz_text(hz) }
+    v.stack("tone-chip", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
+        poraui.chip(mut v, "tone", label, t, poraui.Chip { size: .Lg, color: .Accent, variant: .Primary })
+    }
+}
+
+priv fn meters_stereo(mut v: ui.View<Msg>, m: Model, left: f64, top: f64, size: f64) {
+    let d = m.mix_view
+    let small = ui.Font.sized(if size > 140.0 { 14.0 } else { 10.0 }, 0)
+    let middle = size / 2.0
+    block(mut v, left, top, size, size, rgb(METER))
+    // Mono is a line straight up, and opposite sides one that lies flat.
+    let scale = (middle - 6.0) / std.f64.max(0.02, d.reach) / 1.4143
+    let now = mix_now(d)
+    let points: Vec<f32> = if now.is_empty() { [] } else { now[V_POINTS..].to_vec() }
+    let dot = if size > 140.0 { 3.0 } else { 2.0 }
+    for (all, ink) in [(d.before.clone(), FILL), (points, METER_LEVEL)] {
+        for i in 0..all.len() / 2 {
+            let (l, r) = (all[2 * i].to_f64(), all[2 * i + 1].to_f64())
+            let x = std.f64.clamp((r - l) * scale * 0.7072, 2.0 - middle, middle - 4.0)
+            let y = std.f64.clamp((l + r) * scale * 0.7072, 4.0 - middle, middle - 2.0)
+            block(mut v, std.f64.round(left + middle + x), std.f64.round(top + middle - y), dot, dot, rgb(ink))
+        }
+    }
+    write(mut v, "L", left + 6.0, top + 4.0, 16.0, 16.0, METER_PEAK, small)
+    write(mut v, "R", left + size - 18.0, top + 4.0, 16.0, 16.0, METER_PEAK, small)
+    let bar_y = top + size + 6.0
+    block(mut v, left, bar_y, size, 8.0, rgb(TROUGH))
+    block(mut v, left + middle, bar_y - 2.0, 1.0, 12.0, rgb(RULE))
+    if !now.is_empty() {
+        let c = std.f64.clamp(now[V_CORRELATION].to_f64(), -1.0, 1.0)
+        block(mut v, left + std.f64.round((c + 1.0) / 2.0 * (size - 4.0)), bar_y - 2.0, 4.0, 12.0, rgb(if c < -0.05 { SIGNAL } else { LINK }))
+    }
+}
+
+priv fn meters_loud_now(m: Model) -> str {
+    let x = mix_now(m.mix_view)
+    if !x.is_empty() && x[V_SHORT].to_f64() > SILENT { signed(x[V_SHORT].to_f64()) } else { "\u{2013}" }
+}
+
+priv fn meters_loud_large(mut v: ui.View<Msg>, m: Model) {
+    let goal = GOALS[m.mix_view.goal]
+    meters_say(mut v, "lufs", meters_loud_now(m), METERS_LARGE_X, METERS_BODY_Y, METERS_LARGE_W, 56.0, 42.0)
+    meters_say(mut v, "goal-now", "LUFS, goal ${signed(goal)}", METERS_LARGE_X, METERS_BODY_Y + 56.0, METERS_LARGE_W, 22.0, 16.0)
+    meters_say(mut v, "loud", m.loud_text(), METERS_LARGE_X, METERS_BODY_Y + 82.0, METERS_LARGE_W, 36.0, 14.0)
+    meters_loud_graph(mut v, m, METERS_LARGE_X, METERS_BODY_Y + 124.0, METERS_LARGE_W, 120.0)
+}
+
+priv fn meters_loud_small(mut v: ui.View<Msg>, m: Model, left: f64, top: f64, w: f64) {
+    meters_say(mut v, "lufs-small", "${meters_loud_now(m)} LUFS", left, top, w, 28.0, 20.0)
+    meters_say(mut v, "goal-small", "Goal ${signed(GOALS[m.mix_view.goal])}", left, top + 26.0, w, 16.0, 12.0)
+    meters_loud_graph(mut v, m, left, top + 44.0, w, 48.0)
+}
+
+priv fn meters_loud_graph(mut v: ui.View<Msg>, m: Model, left: f64, top: f64, w: f64, h: f64) {
+    let goal = GOALS[m.mix_view.goal]
+    block(mut v, left, top, w, h, rgb(METER))
+    let all = m.mix_view.loud.view_of()
+    let n = std.num.min(all.len(), std.f64.floor(w).to_u64())
+    let start = all.len() - n
+    for i in 0..n {
+        let lufs = all[start + i].to_f64()
+        let y = top + std.f64.round(h * std.f64.clamp((LOUD_TOP - lufs) / (LOUD_TOP - LOUD_LOW), 0.0, 1.0))
+        block(mut v, left + i.to_f64() * w / std.f64.max(1.0, n.to_f64()), y, std.f64.max(1.0, w / std.f64.max(1.0, n.to_f64())), top + h - y, rgb(METER_LEVEL))
+    }
+    let gy = top + std.f64.round(h * std.f64.clamp((LOUD_TOP - goal) / (LOUD_TOP - LOUD_LOW), 0.0, 1.0))
+    block(mut v, left, gy, w, 2.0, rgb(METER_OTHER))
+}
