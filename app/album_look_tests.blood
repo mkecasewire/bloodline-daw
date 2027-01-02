@@ -1,0 +1,269 @@
+/// The album table, the mark of a song that is far from the others, and a missing song.
+namespace app
+
+priv fn album_rig(titles: [str]) -> Rig {
+    let r = Rig.new()
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    r.m.on_album(.Open, mut cmds)
+    let tracks: Vec<AlbumTrackNews> = []
+    for i in 0..titles.len() {
+        tracks.push(AlbumTrackNews { id: i.to_u32() + 1, title: titles[i].clone(), trim: 0.0, seconds: 0.0 })
+    }
+    assert r.m.album_news(std.bytes.of_str(std.json.encode(AlbumNews {
+        replace: true, even: true, format: "wav", tracks: move tracks
+        songs: [AlbumSong { id: 1, name: "Demo song" }]
+    })))
+    r.redraw()
+    r
+}
+
+priv fn album_mark_known(mut r: Rig) {
+    let held: [Album] = r.m.album.view_of_mut()
+    held[0].tracks[0].loud = .Some(-16.0)
+    held[0].tracks[0].after = .Some(-16.0)
+    held[0].tracks[0].peak = .Some(-1.2)
+    held[0].tracks[0].length = 180.0
+    held[0].tracks[0].can_include = true
+    held[0].tracks[0].include = true
+    held[0].tracks[1].missing = true
+    held[0].tracks[1].note = "Lost is missing. This song is no longer saved here."
+    held[0].fill_table()
+}
+
+priv fn album_loud(mut r: Rig, index: u64, loud: f64) {
+    let held: [Album] = r.m.album.view_of_mut()
+    held[0].tracks[index].loud = .Some(loud)
+    held[0].fill_table()
+}
+
+test "the order of the table is that of the files" {
+    let r = album_rig(["C", "A", "B"])
+    assert r.m.album_now().titles() == ["C", "A", "B"]
+    assert r.m.album_now().table.item(0) is .Some(row) && row.label == "01" && row.cells[0] == "C"
+    assert r.m.album_now().table.item(1) is .Some(row) && row.label == "02" && row.cells[0] == "A"
+    assert r.m.album_now().table.item(2) is .Some(row) && row.label == "03" && row.cells[0] == "B"
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    r.m.on_album(.Move { index: 0, by: 1 }, mut cmds)
+    assert r.m.album_now().titles() == ["A", "C", "B"]
+    assert r.m.album_now().table.item(0) is .Some(row) && row.cells[0] == "A"
+}
+
+test "a song that is 4 LUFS louder is marked" {
+    let r = album_rig(["Quiet", "Also quiet", "Loud"])
+    album_loud(mut r, 0, -16.0)
+    album_loud(mut r, 1, -16.2)
+    album_loud(mut r, 2, -12.0)
+    r.redraw()
+    assert !r.m.album_now().far(0) && !r.m.album_now().far(1) && r.m.album_now().far(2)
+    assert r.m.album_now().table.item(2) is .Some(row) && row.cells[1] == "-12" && row.cells[3] == "Far"
+    assert r.m.album_now().table.item(0) is .Some(row) && row.cells[1] == "-16" && row.cells[3] == ""
+}
+
+test "a missing song is a line that says so" {
+    let r = album_rig(["Lost", "Kept"])
+    let held: [Album] = r.m.album.view_of_mut()
+    held[0].tracks[0].missing = true
+    held[0].fill_table()
+    r.redraw()
+    let line = r.m.album_now().missing_line(0)
+    assert line.contains("missing") && line.contains("Lost")
+    assert r.m.album_now().missing_line(1).is_empty()
+    assert r.m.album_now().table.item(0) is .Some(row) && row.cells[3] == "Missing"
+}
+
+test "twelve songs keep Download ZIP inside the panel and reach the last song" {
+    let r = album_rig(["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"])
+    let h = std.f64.min(640.0, std.f64.max(360.0, r.m.h - 16.0))
+    let top = std.f64.max(8.0, (r.m.h - h) / 2.0)
+    let zip = r.controls("Download ZIP")
+    assert zip.len() == 1
+    assert zip[0].1 >= top && zip[0].1 + zip[0].3 <= top + h
+    assert r.controls("Measure").len() == 1
+    for _ in 0..20 {
+        if !r.controls("Title · 12").is_empty() { break }
+        assert r.m.wheel(r.m.w / 2.0, r.m.h / 2.0, 0.0, 80.0, 0)
+        r.redraw()
+    }
+    assert !r.controls("Title · 12").is_empty()
+    assert r.controls("Download ZIP")[0].1 + r.controls("Download ZIP")[0].3 <= top + h
+}
+
+test "two songs of three minutes with a pause of ten seconds last 6 min 10 s" {
+    let r = album_rig(["A", "B"])
+    assert !r.m.album_now().length_known()
+    let held: [Album] = r.m.album.view_of_mut()
+    held[0].tracks[0].length = 180.0
+    held[0].tracks[1].length = 180.0
+    held[0].tracks[0].gap = 10.0
+    assert held[0].length() == 370.0
+    held[0].tracks[0].gap = -10.0
+    assert held[0].length() == 350.0
+}
+
+test "adding a song keeps what is known about the others" {
+    let r = album_rig(["Kept", "Lost"])
+    album_mark_known(mut r)
+    assert r.m.album_news(std.bytes.of_str(std.json.encode(AlbumNews {
+        tracks: [AlbumTrackNews { id: 3, title: "New", trim: 0.0, seconds: 0.0 }]
+        songs: [AlbumSong { id: 1, name: "Demo song" }]
+    })))
+    assert r.m.album_now().tracks.len() == 3
+    assert r.m.album_now().tracks[0].loud is .Some(x) && x == -16.0
+    assert r.m.album_now().tracks[0].can_include && r.m.album_now().tracks[0].include
+    assert r.m.album_now().tracks[1].missing
+    assert r.m.album_now().missing_line(1).contains("missing")
+    assert r.m.album_now().tracks[2].title.value == "New"
+}
+
+test "dragging the gap uses the way from the start of the drag" {
+    let r = album_rig(["A", "B"])
+    let seconds = r.controls("Seconds · 1")
+    assert seconds.len() == 1
+    let (x, y, w, h) = seconds[0]
+    // The gap bar sits just after the seconds field.
+    r.drag(0, (x + w + 16.0, y + h / 2.0), (x + w + 56.0, y + h / 2.0))
+    assert r.m.album_now().tracks[0].gap == 5.0
+}
+
+test "a song with a note and Include them does not cover the next one" {
+    let r = album_rig(["Kept", "Lost", "Last"])
+    album_mark_known(mut r)
+    let held: [Album] = r.m.album.view_of_mut()
+    held[0].tracks[0].note = "One track is left out of the file."
+    r.redraw()
+    for n in 1..3 {
+        let gap = r.controls("Seconds · $n")[0]
+        let next = r.controls("Title · ${n + 1}")[0]
+        assert gap.1 + gap.3 <= next.1
+    }
+    let include = r.controls("Include them · 1")[0]
+    assert include.1 >= r.controls("Title · 1")[0].1 + r.controls("Title · 1")[0].3
+    assert include.1 + include.3 <= r.controls("Seconds · 1")[0].1
+}
+
+test "songs with extra lines stay above the buttons and the last one can be reached" {
+    let r = album_rig(["1", "2", "3", "4", "5", "6", "7", "8"])
+    let held: [Album] = r.m.album.view_of_mut()
+    for i in 0..8 { held[0].tracks[i].can_include = true; held[0].tracks[i].note = "One track is left out of the file." }
+    r.redraw()
+    for _ in 0..20 { assert r.m.wheel(r.m.w / 2.0, r.m.h / 2.0, 0.0, 80.0, 0) }
+    r.redraw()
+    let last = r.controls("Include them · 8")[0]
+    assert last.1 + last.3 <= r.controls("Measure")[0].1
+}
+
+test "a dragged song lands past each song it has crossed by more than half" {
+    let r = album_rig(["A", "B", "C"])
+    let held: [Album] = r.m.album.view_of_mut()
+    held[0].tracks[1].can_include = true
+    held[0].tracks[1].note = "One track is left out of the file."
+    let high = held[0].tracks[1].height()
+    assert held[0].dropped_at(0, high / 2.0 - 1.0) == 0 && held[0].dropped_at(0, high / 2.0 + 1.0) == 1
+    assert held[0].dropped_at(0, 900.0) == 2 && held[0].dropped_at(2, -900.0) == 0
+    assert held[0].dropped_at(2, -high / 2.0 - 1.0) == 1
+}
+
+// Where the topmost text that reads so begins.
+priv fn album_text_x(r: Rig, text: str) -> f64 {
+    let bytes = Vec.filled<u8>(65536, 0)
+    assert r.s.copy_text(mut bytes).to_u64() <= bytes.len()
+    let x = -1.0
+    for run in r.s.shell.core.fb.runs {
+        let from = run.byte_off.to_u64()
+        if (std.text.from_utf8_slice(bytes[from..from + run.byte_len.to_u64()]) ?? "") == text { x = std.simd.f32x4.lane(run.rect, 0).to_f64() }
+    }
+    assert x >= 0.0
+    x
+}
+
+test "the headings stand over their columns, and a narrow panel keeps Remove inside" {
+    let r = album_rig(["A", "B"])
+    album_mark_known(mut r)
+    let held: [Album] = r.m.album.view_of_mut()
+    held[0].tracks[0].after = .None
+    r.redraw()
+    for (head, below) in [("Title", r.controls("Title · 1")[0].0), ("Before → after", album_text_x(r, "-16")), ("Peak", album_text_x(r, "-1.2")), ("Trim", r.controls("Trim in dB · 1")[0].0), ("Mark", album_text_x(r, "Missing"))] {
+        let x = album_text_x(r, head)
+        assert std.f64.abs(x - below) < 1.0
+    }
+    r.m.w = 780.0
+    r.redraw()
+    let remove = r.controls("Remove · 1")[0]
+    assert remove.0 + remove.2 <= 780.0 - 8.0 - 12.0
+}
+
+test "the compact album table opens the selected song without duplicating its editor" {
+    let r = album_rig(["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L"])
+    r.press_button("Song table")
+    assert r.m.album_now().overview && r.controls("Title · 1").is_empty()
+    assert !r.controls("Download ZIP").is_empty()
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    r.m.on_album(.List { event: .Pick { index: 11 } }, mut cmds)
+    r.redraw()
+    assert !r.m.album_now().overview && !r.controls("Title · 12").is_empty()
+}
+
+test "the wheel over the song table reaches the last song" {
+    let r = album_rig([if i == 19 { "The very last" } else { "Song ${i + 1}" } for i in 0..20])
+    r.press_button("Song table")
+    let (x, y) = (r.m.w / 2.0, r.m.h / 2.0)
+    for _ in 0..40 {
+        // As the page does: the app first, and the table if the app leaves it.
+        if !r.m.wheel(x, y, 0.0, 120.0, 0) { r.move_to(0, x, y); r.send(6, 0, 0.0, -120.0) }
+    }
+    r.wait(60)
+    r.redraw()
+    assert album_text_x(r, "The very last") > 0.0 && r.m.album_now().top == 0
+}
+
+test "measuring leaves the line under a song, and news of a song does not end the work" {
+    let r = album_rig(["A", "B"])
+    assert r.m.album_news(std.bytes.of_str("{\"tracks\":[{\"id\":1,\"note\":\"ISRC DEA1B2600001\",\"can_include\":true}]}"))
+    assert r.m.album_news(std.bytes.of_str("{\"running\":true,\"tracks\":[{\"id\":1,\"loud\":-16,\"length\":180,\"missing\":false}]}"))
+    assert r.m.album_now().tracks[0].note == "ISRC DEA1B2600001" && r.m.album_now().tracks[0].loud == .Some(-16.0)
+    assert r.m.album_news(std.bytes.of_str("{\"tracks\":[{\"id\":3,\"title\":\"C\"}]}")) && r.m.album_now().running
+    assert r.m.album_news(std.bytes.of_str("{\"running\":false}")) && !r.m.album_now().running
+}
+
+test "nothing can be changed until the kept album is there" {
+    let r = album_rig(["A", "B"])
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    r.m.on_album(.Open, mut cmds)
+    r.m.effects = []
+    for msg in [AlbumMsg.Format { format: "flac" }, .Even { on: false }, .Long { on: true }, .Remove { index: 0 }, .AddSong, .Measure] { r.m.on_album(msg, mut cmds) }
+    r.m.type_album(.Name, ui.FieldChange { operation: .Type, selection: ui.doc.Selection { anchor: 0, caret: 0 }, text: "New" })
+    let s = r.m.album_now()
+    assert r.m.effects.is_empty() && s.format == "wav" && s.even && !s.long && s.tracks.len() == 2 && s.name.value.is_empty() && !s.running
+    assert r.m.album_news(std.bytes.of_str("{\"replace\":true,\"tracks\":[{\"id\":1,\"title\":\"A\"}]}"))
+    r.m.on_album(.Format { format: "flac" }, mut cmds)
+    assert r.m.album_now().format == "flac" && !r.m.effects.is_empty()
+}
+
+test "the list of saved songs lies over the songs, so that each can be chosen" {
+    for cover in ["", "Shops want a square picture, usually 3000 × 3000."] {
+        let r = album_rig(["A", "B", "C", "D", "E", "F"])
+        assert r.m.album_news(std.bytes.of_str(std.json.encode(AlbumNews {
+            cover: "Front.png", cover_note: cover.clone(), songs: [AlbumSong { id: 11, name: "One" }, AlbumSong { id: 12, name: "Two" }, AlbumSong { id: 13, name: "Three" }]
+        })))
+        r.redraw()
+        let (_, below, _, _) = r.control("Title · 1")
+        for (name, id) in [("Three", 13u32), ("One", 11), ("Two", 12)] {
+            let (x, y, _, h) = r.control("Add song")
+            r.click(0, x - 120.0, y + h / 2.0)
+            // The list slides into its place.
+            for _ in 0..30 { r.redraw() }
+            // The page would lay its text inputs over the list.
+            assert r.controls("Title · 1").is_empty() && painted_text(r).contains("A")
+            let bytes = Vec.filled<u8>(60000, 0)
+            let _ = r.s.copy_names(mut bytes)
+            // PoraUI says an option in the value of its row. The lower part of each row lies over a field of a song.
+            let rows = [(n.x.to_f64() + n.w.to_f64() / 2.0, n.y.to_f64() + n.h.to_f64() - 5.0) for n in r.s.controls if n.h == 28.0 && spoken_part(bytes, n.value_at, n.value_len) == name]
+            assert rows.len() == 1 && rows[0].1 > below
+            r.click(0, rows[0].0, rows[0].1)
+            r.redraw()
+            assert r.m.album_now().chosen == id && r.m.menu is .Album
+            // The songs stay where they were while the list is open.
+            assert r.control("Title · 1").1 == below
+        }
+    }
+}

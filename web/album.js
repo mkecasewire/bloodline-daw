@@ -312,246 +312,265 @@ export function panelStyle(name) {
 /** What to know about a cover that is not square. */
 export const coverNote = (picture) => !picture || picture.width === picture.height ? '' : 'Shops want a square picture, usually 3000 × 3000.'
 
-export async function openAlbum(host) {
-  if (document.getElementById('album-panel')) return
-  const panel = document.createElement('dialog')
-  panel.id = 'album-panel'
-  panel.setAttribute('aria-labelledby', 'album-title')
-  panel.innerHTML = `
-    <style>${panelStyle('album')}</style>
-    <header class="row"><h2 id="album-title">Put together an album</h2><button id="close">Close</button></header>
-    <fieldset disabled>
-      <div class="row">
-        <label>Album <input id="name" size="18"></label><label>Artist <input id="artist" size="16"></label>
-        <label>Year <input id="year" size="4" maxlength="4" inputmode="numeric"></label>
-        <label>Cover <input type="file" id="picture" accept="image/*"></label>
-        <span id="cover"></span><button id="remove-cover">Remove cover</button><span id="cover-note"></span>
-      </div>
-      <div class="row">
-        <select id="songs" aria-label="Saved song"></select><button id="add">Add song</button>
-        <label>Add WAVs <input type="file" id="wavs" multiple accept=".wav,audio/wav"></label>
-      </div>
-      <div style="overflow:auto;max-height:46vh">
-        <table><thead><tr><th>Order</th><th>Title</th><th>Trim (dB)</th><th>Then</th><th>Seconds</th>
-          <th>Before → after (LUFS)</th><th>Peak (dBTP)</th><th>Join</th><th></th></tr></thead><tbody></tbody></table>
-      </div>
-      <div class="row">
-        <label><input type="checkbox" id="even"> Even out</label><button id="measure">Measure</button>
-        <select id="format" aria-label="File format"><option value="wav">WAV</option><option value="flac">FLAC</option><option value="mp3">MP3</option></select>
-        <label><input type="checkbox" id="long"> Include one long WAV and cue sheet</label>
-        <button id="album-save">Download ZIP</button>
-      </div>
-    </fieldset>
-    <footer class="row"><output role="status">Opening list…</output><button disabled id="stop">Stop</button></footer>
-    <div id="warning" role="alert"></div>`
-  const find = id => panel.querySelector('#' + id)
-  const status = text => { panel.querySelector('output').textContent = text }
-  const controls = panel.querySelector('fieldset')
-  let saved, job
-  find('close').onclick = () => panel.close()
-  find('stop').onclick = () => job?.abort()
-  panel.onclose = () => {
-    job?.abort()
-    saved?.close()
-    panel.remove()
-  }
-  document.body.append(panel)
-  panel.showModal()
-  const warn = () => { find('warning').textContent = 'The list could not be kept. Check storage space before closing.' }
-  try { saved = await savedList('album') } catch { warn() }
-  if (!panel.open) return saved?.close()
-  const album = saved?.list ?? { tracks: [], name: '', artist: '', year: '', format: 'wav', long: false, even: true }
-  const tracks = album.tracks
-  const body = panel.querySelector('tbody')
-  const songs = find('songs')
-  try {
-    for (const song of await host.store.songs()) songs.add(new Option(song.name, song.id))
-  } catch { status('Could not read saved songs.') }
-  find('add').disabled = !songs.length
-  const results = new Map()
-  const rows = new Map()
-  const pending = new Set()
-  const persist = () => { try { saved?.save(album, warn) } catch { warn() } }
-  function change() {
-    persist()
-    results.clear()
-    draw()
-  }
-  for (const key of ['name', 'artist', 'year', 'format', 'long', 'even']) {
-    const input = find(key)
-    const prop = input.type === 'checkbox' ? 'checked' : 'value'
-    input[prop] = album[key]
-    input.onchange = () => { album[key] = input[prop]; key === 'even' ? change() : persist() }
-  }
-  find('picture').onchange = async event => {
-    const [file] = event.target.files
-    if (!file) return
-    controls.disabled = true
-    try {
-      album.picture = await readCover(file)
-      album.cover = file.name
-      persist()
-      draw()
-    } catch (error) { status(error.message) }
-    finally { controls.disabled = false; event.target.value = '' }
-  }
-  find('remove-cover').onclick = () => { delete album.picture; delete album.cover; persist(); draw() }
-  find('add').onclick = () => {
-    tracks.push({ id: Number(songs.value), title: songs.selectedOptions[0].text, trim: 0, seconds: 0 })
-    change()
-  }
-  find('wavs').onchange = event => {
-    for (const file of event.target.files) tracks.push({ file, title: file.name.replace(/\.wav$/i, ''), trim: 0, seconds: 0 })
-    event.target.value = ''
-    change()
-  }
+const JOIN = 10
 
-  function showResult(track, stats) {
-    const row = body.rows[tracks.indexOf(track)]
-    row.cells[5].textContent = stats.before.toFixed(1) + ' → ' + stats.after.toFixed(1)
-    row.cells[6].textContent = stats.peak.toFixed(1)
-  }
-
-  function draw() {
-    find('cover').textContent = album.cover || ''
-    find('cover-note').textContent = coverNote(album.picture)
-    find('remove-cover').hidden = !album.picture
-    find('measure').disabled = find('album-save').disabled = !tracks.length
-    for (const [track, { row }] of rows) {
-      if (tracks.includes(track)) continue
-      row.remove()
-      rows.delete(track)
-      pending.delete(track)
+function loudnessCurve(blocks, frames, n = 32) {
+  const out = []
+  const win = Math.max(1, Math.floor(frames / n) || 1)
+  for (let i = 0; i < n; i++) {
+    const start = Math.min(frames, i * win)
+    const end = i + 1 === n ? frames : Math.min(frames, start + win)
+    let sum = 0, count = 0, at = 0
+    for (const block of blocks) {
+      const next = at + block[0].length
+      if (next > start && at < end) {
+        const from = Math.max(0, start - at)
+        const to = Math.min(block[0].length, end - at)
+        for (let k = from; k < to; k++) {
+          const v = (block[0][k] + (block[1]?.[k] ?? block[0][k])) / 2
+          sum += v * v
+          count++
+        }
+      }
+      at = next
+      if (at >= end) break
     }
-    tracks.forEach((track, i) => {
-      if (!rows.has(track)) rows.set(track, makeRow(track))
-      const { row, show } = rows.get(track)
-      // Moving an element takes the keyboard focus from it, so one that is in its place stays there.
-      if (body.rows[i] !== row) body.insertBefore(row, body.rows[i] ?? null)
-      show(i)
-      if (results.has(track)) showResult(track, results.get(track))
+    const rms = count ? Math.sqrt(sum / count) : 0
+    out.push(rms > 1e-9 ? 20 * Math.log10(rms) : -70)
+  }
+  return out
+}
+
+function pickFiles({ multiple = false, accept = '' } = {}) {
+  return new Promise((resolve) => {
+    const input = Object.assign(document.createElement('input'), { type: 'file', multiple, accept })
+    input.onchange = () => resolve([...(input.files ?? [])])
+    input.oncancel = () => resolve([])
+    input.click()
+  })
+}
+
+/** The three calls of the app for the album panel. */
+export const albumApp = (ui) => ({
+  tell(news) {
+    const app = ui()
+    if (!app) return
+    lend(app.exports, [new TextEncoder().encode(JSON.stringify(news))], (ptr, length) => app.exports.app_album_news(app.handle, ptr, length))
+    app.wake()
+  },
+  plan() {
+    const app = ui()
+    const bytes = app && pull(app.exports, Uint8Array, (ptr, length) => app.exports.app_album_plan(app.handle, ptr, length))
+    return bytes?.length ? JSON.parse(new TextDecoder().decode(bytes)) : null
+  },
+  takes() {
+    const app = ui()
+    return !!app?.exports.app_album_takes(app.handle)
+  },
+})
+
+/** The album panel: Blood keeps the look; this reads songs, measures, listens and writes the ZIP. */
+export function createAlbumPanel(host) {
+  const files = new Map()
+  let saved, album, job, nextId = 1
+  // Whether the panel has the kept list. Before that its own is empty and must not be kept. `opened` counts the times it was opened.
+  let handedOver = false, opened = 0
+
+  const tell = (news) => host.app.tell(news)
+
+  function tracksFromPlan(plan) {
+    return (plan?.tracks ?? []).map((t) => {
+      const file = t.file ? files.get(t.id) : undefined
+      return { id: t.id, song: t.song, file, title: t.title, trim: t.trim, seconds: t.seconds, include: !!t.include }
     })
-    status(tracks.length ? '24-bit stereo, or MP3 at 256 kbps · 48 kHz · Even out aims for −16 LUFS and raises a song by at most 6 dB.' : 'Add a saved song or a finished WAV.')
   }
 
-  // A row stays as long as its track, so that the keyboard focus does too.
-  function makeRow(track) {
-    const row = document.createElement('tr')
-    row.innerHTML = `<td><span></span> <button>↑</button><button>↓</button></td>
-      <td><input size="15"></td><td><input type="number" min="-24" max="12" step="0.5"></td>
-      <td><select><option>Pause</option><option>Blend</option></select></td>
-      <td><input type="number" min="0" max="30" step="any"></td>
-      <td></td><td></td><td><button>Listen</button></td><td><button>Remove</button></td>`
-    const choice = document.createElement('div')
-    choice.style.cssText = 'max-width:24em;white-space:normal;overflow-wrap:anywhere'
-    row.cells[1].append(choice)
-    let include
-    if (!track.file) pending.add(track)
-    if (!track.file) host.store.readSong(track.id).then(json => {
-      if (!json || !panel.open || !tracks.includes(track)) return
-      const { omissions, isrc } = host.withHiddenApp(app => {
+  function albumFromPlan(plan) {
+    return {
+      name: plan.name, artist: plan.artist, year: plan.year, format: plan.format, long: plan.long, even: plan.even,
+      picture: album?.picture, cover: album?.cover, tracks: tracksFromPlan(plan),
+    }
+  }
+
+  async function persist() {
+    const plan = host.app.plan()
+    if (!plan || !saved || !handedOver) return
+    album = {
+      name: plan.name, artist: plan.artist, year: plan.year, format: plan.format, long: plan.long, even: plan.even,
+      picture: plan.cover ? album?.picture : undefined, cover: plan.cover ?? '',
+      tracks: (plan.tracks ?? []).map((t) => t.file
+        ? { file: files.get(t.id), title: t.title, trim: t.trim, seconds: t.seconds }
+        : { id: t.song, title: t.title, trim: t.trim, seconds: t.seconds }),
+    }
+    try { saved.save(album, () => tell({ note: 'The list could not be kept. Check storage space before closing.' })) } catch {
+      tell({ note: 'The list could not be kept. Check storage space before closing.' })
+    }
+  }
+
+  async function songNews(track) {
+    if (track.file) return { id: track.id, missing: false, note: '', file: true, title: track.title }
+    try {
+      const json = await host.store.readSong(track.song)
+      if (!json) return { id: track.id, missing: true, note: `${track.title} is missing. This song is no longer saved here.`, title: track.title }
+      const { omissions, isrc } = host.withHiddenApp((app) => {
         if (!host.loadInto(app, json)) throw Error('Could not open this song.')
-        albumMarks(host, app, track.id)
+        albumMarks(host, app, track.song)
         const data = pull(host.x, Uint8Array, (p, n) => host.x.app_export_settings(app, p, n))
         return JSON.parse(new TextDecoder().decode(data))
       })
-      if (isrc) choice.append('ISRC ' + isrc)
-      include = showOmissions(choice, omissions)
-      include.onchange = change
-    }).catch(error => { choice.textContent = error.message }).finally(() => pending.delete(track))
-    const [up, down, listen, remove] = row.querySelectorAll('button')
-    const [title, trim, seconds] = row.querySelectorAll('input')
-    const kind = row.querySelector('select')
-    function move(by) {
-      const i = tracks.indexOf(track)
-      tracks.splice(i + by, 0, ...tracks.splice(i, 1))
-      change()
-      const [button, other] = by < 0 ? [up, down] : [down, up]
-      ;(button.disabled ? other : button).focus()
+      const bits = [isrc ? 'ISRC ' + isrc : '', omissions?.marked ? 'Left out, because they are marked Listen first: ' + omissions.marked : '', ...(omissions?.others ?? [])].filter(Boolean)
+      return { id: track.id, missing: false, note: bits.join(' · '), title: track.title, can_include: !!omissions?.marked, include: !!track.include }
+    } catch (error) {
+      return { id: track.id, missing: true, note: `${track.title} is missing. ${error.message}`, title: track.title }
     }
-    up.onclick = () => move(-1)
-    down.onclick = () => move(1)
-    remove.onclick = () => {
-      const i = tracks.indexOf(track)
-      tracks.splice(i, 1)
-      change()
-      const next = body.rows[Math.min(i, tracks.length - 1)]
-      ;(next ? next.querySelector('td:last-child button') : songs).focus()
-    }
-    listen.onclick = () => run('listen', tracks.indexOf(track))
-    title.onchange = () => { track.title = title.value; persist() }
-    trim.onchange = () => { track.trim = Math.max(-24, Math.min(12, Number(trim.value))); change() }
-    kind.onchange = seconds.onchange = () => {
-      const value = Math.max(0, Math.min(30, Number(seconds.value)))
-      track.seconds = kind.selectedIndex ? -(value || 1) : value
-      change()
-    }
-    function show(i) {
-      const last = i + 1 === tracks.length
-      row.querySelector('span').textContent = pad(i + 1)
-      for (const [element, name] of [[up, 'Move up'], [down, 'Move down'], [title, 'Title'], [trim, 'Trim in dB'],
-        [kind, 'Transition'], [seconds, 'Seconds'], [listen, 'Listen after'], [remove, 'Remove']]) {
-        element.setAttribute('aria-label', name + ' · ' + (i + 1))
-      }
-      up.disabled = i === 0
-      down.disabled = listen.disabled = kind.disabled = seconds.disabled = last
-      title.value = track.title
-      trim.value = track.trim
-      kind.selectedIndex = track.seconds < 0 ? 1 : 0
-      seconds.value = Math.abs(track.seconds)
-      row.cells[5].textContent = row.cells[6].textContent = '—'
-    }
-    return { row, show, include: () => !!include?.checked }
   }
 
-  async function run(action, index) {
-    if (pending.size) return status('Checking which tracks are left out. Try again in a moment.')
+  async function load() {
+    const turn = ++opened
+    handedOver = false
+    saved = undefined
+    try { saved = await savedList('album') } catch { tell({ note: 'The list could not be kept. Check storage space before closing.' }) }
+    album = saved?.list ?? { tracks: [], name: '', artist: '', year: '', format: 'wav', long: false, even: true }
+    const songs = []
+    try {
+      for (const song of await host.store.songs()) songs.push({ id: song.id, name: song.name })
+    } catch { tell({ note: 'Could not read saved songs.' }) }
+    const tracks = []
+    nextId = 1
+    for (const track of album.tracks ?? []) {
+      const id = nextId++
+      if (track.file) files.set(id, track.file)
+      tracks.push({
+        id, song: track.file ? 0 : track.id, file: !!track.file,
+        title: track.title, trim: track.trim ?? 0, seconds: track.seconds ?? 0,
+      })
+    }
+    const news = []
+    for (const track of tracks) news.push(await songNews(track))
+    // Opened again meanwhile: the newer one reads the list.
+    if (turn !== opened) return
+    tell({
+      replace: true, songs, tracks: tracks.map((t, i) => ({ ...t, ...news[i] })),
+      name: album.name ?? '', artist: album.artist ?? '', year: album.year ?? '',
+      format: album.format ?? 'wav', long: !!album.long, even: album.even !== false,
+      cover: album.cover ?? '', cover_note: coverNote(album.picture),
+      note: tracks.length ? '' : 'Add a saved song or a finished WAV.',
+    })
+    handedOver = true
+  }
+
+  async function addSong() {
+    const plan = host.app.plan()
+    if (!plan?.chosen) return
+    const song = (await host.store.songs()).find((s) => s.id === plan.chosen)
+    if (!song) return tell({ note: 'This song is no longer saved here.' })
+    const id = nextId++
+    const track = { id, song: song.id, file: false, title: song.name, trim: 0, seconds: 0 }
+    const about = await songNews(track)
+    tell({ tracks: [{ ...track, ...about }], songs: plan.songs })
+    await persist()
+  }
+
+  async function addWavs() {
+    const picked = await pickFiles({ multiple: true, accept: '.wav,audio/wav' })
+    if (!picked.length) return
+    const plan = host.app.plan() ?? { tracks: [] }
+    const tracks = []
+    for (const file of picked) {
+      const id = nextId++
+      files.set(id, file)
+      tracks.push({ id, song: 0, file: true, title: file.name.replace(/\.wav$/i, ''), trim: 0, seconds: 0, missing: false, note: '' })
+    }
+    tell({ tracks })
+    await persist()
+  }
+
+  async function chooseCover() {
+    const [file] = await pickFiles({ accept: 'image/*' })
+    if (!file) return
+    try {
+      album = { ...(album ?? {}), picture: await readCover(file), cover: file.name }
+      tell({ cover: file.name, cover_note: coverNote(album.picture) })
+      await persist()
+    } catch (error) { tell({ note: error.message }) }
+  }
+
+  async function run(action) {
+    const plan = host.app.plan()
+    if (!plan?.tracks?.length) return
     job = new AbortController()
     const { signal } = job
-    controls.disabled = true
-    find('stop').disabled = false
+    tell({ running: true, note: 'Preparing…' })
     try {
       if (action === 'listen') await host.context.resume()
       const module = await WebAssembly.compile(await host.loadEngine())
-      const files = action === 'export' && albumFiles(album, signal)
-      const selected = action === 'listen' ? { ...album, tracks: tracks.slice(index, index + 2) } : album
+      const current = albumFromPlan(plan)
+      const filesOut = action === 'export' && albumFiles(current, signal)
+      const index = plan.listen_at ?? 0
+      const selected = action === 'listen' ? { ...current, tracks: current.tracks.slice(index, index + 2) } : current
       const pieces = []
+      const measured = []
       await assemble(selected, module, signal, async (track, engine) => {
-        status('Preparing ' + (tracks.indexOf(track) + 1) + ' of ' + tracks.length + ' · ' + track.title)
-        return readTrack(track, host, engine, signal, rows.get(track).include())
-      }, async row => {
+        tell({ running: true, note: 'Preparing ' + (current.tracks.findIndex((t) => t.id === track.id) + 1) + ' of ' + current.tracks.length + ' · ' + track.title })
+        const read = await readTrack(track.file ? track : { ...track, id: track.song }, host, engine, signal, !!track.include)
+        return read
+      }, async (row) => {
         const { mix, track, stats, pause, blend } = row
         if (action === 'listen') {
-          const seconds = 4 * RATE
+          const seconds = JOIN * RATE
           pieces.push(row.index === 0 ? excerpt(mix.blocks, Math.max(0, mix.frames - seconds - pause), mix.frames)
             : excerpt(mix.blocks, 0, Math.min(mix.frames, seconds + blend)))
         } else {
-          results.set(track, stats)
-          showResult(track, stats)
-          if (files) await files.add(row)
+          // mix.frames already holds the pause or blend. The album adds the gap itself.
+          const join = row.index + 1 === current.tracks.length ? 0 : Math.round(track.seconds * RATE)
+          measured.push({
+            id: track.id, loud: stats.before, after: stats.after, peak: stats.peak,
+            curve: loudnessCurve(mix.blocks, mix.frames), length: (mix.frames - join) / RATE, missing: false,
+          })
+          tell({ running: true, tracks: measured, note: 'Measured ' + track.title })
+          if (filesOut) await filesOut.add(row)
         }
       })
       signal.throwIfAborted()
-      if (files) {
-        status('Putting the files into a ZIP…')
-        const zip = await zipFiles(files.finish(), undefined, signal)
-        host.download(zip, fileName(album.name || 'Album') + '.zip')
+      if (filesOut) {
+        tell({ running: true, note: 'Putting the files into a ZIP…' })
+        const zip = await zipFiles(filesOut.finish(), undefined, signal)
+        host.download(zip, fileName(current.name || 'Album') + '.zip')
       } else if (action === 'listen') {
-        status('Listening to the change…')
+        tell({ running: true, note: 'Listening to the change…' })
         await play(host.context, pieces, signal)
       }
       signal.throwIfAborted()
-      status(files ? 'ZIP ready.' : 'Done.')
+      tell({ running: false, tracks: measured, note: filesOut ? 'ZIP ready.' : 'Done.' })
     } catch (error) {
-      status(signal.aborted ? 'Stopped.' : error.message)
+      tell({ running: false, note: signal.aborted ? 'Stopped.' : error.message })
     } finally {
       job = null
-      controls.disabled = false
-      find('stop').disabled = true
     }
   }
-  find('measure').onclick = () => run('measure')
-  find('album-save').onclick = () => run('export')
-  controls.disabled = false
-  draw()
+
+  return {
+    takes: () => host.app.takes(),
+    /** Request 261 of the app. */
+    async perform(argument) {
+      if (argument === 0) return load()
+      if (argument === 1) return addSong()
+      if (argument === 2) return addWavs()
+      if (argument === 3) return chooseCover()
+      if (argument === 4) return run('measure')
+      if (argument === 5) return run('listen')
+      if (argument === 6) return run('export')
+      if (argument === 7) return persist()
+      if (argument === -1) return job?.abort()
+    },
+  }
+}
+
+/** Opens the album panel. Kept for tests that still call it. */
+export async function openAlbum(host) {
+  const panel = createAlbumPanel({
+    ...host,
+    app: host.app ?? albumApp(() => ({ exports: host.x, handle: host.handle, wake() {} })),
+  })
+  return panel.perform(0)
 }

@@ -283,6 +283,7 @@ pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) ->
     if m.menu is .Tidy { m.scroll_tidy(m.wheel_rows(dy, TIDY_ROW_H)); return true }
     if m.menu is .LoopPack { return m.wheel_loop_pack(dy) }
     if m.menu is .ConvertFiles { return m.wheel_convert(dy) }
+    if m.menu is .Album { return m.wheel_album(dy) }
     if m.menu is .Practice { m.scroll_practice(m.wheel_rows(dy, PRACTICE_ROW_H)); return true }
     if m.menu is .UndoSteps { m.scroll_steps(m.wheel_rows(dy, STEP_H)); return true }
     // An open list scrolls by itself.
