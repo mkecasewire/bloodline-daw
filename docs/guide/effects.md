@@ -82,7 +82,7 @@ Under **Colour**:
 | **Bass and air** | Add overtones that the sound does not have yet, so that a deep bass is heard on a phone and a dull recording opens up. |
 | [**Distortion**](words.md#distortion) | From warm to destroyed. Choose one of twelve kinds and raise **Drive**. It can leave a part of the sound clean. |
 | **Vowels** | Make a [synth](words.md#synthesiser), a bass or a drum say "ah" or "yoy", by hand, in time with the song or by its loudness. |
-| **Wooden body** | Choose the hollow instrument that rings with your pickup. Turn up **Size** to make it ring lower. **Tame the pickup** softens the hard edge and **Air** adds nearby walls. For a whistle, set **Notch** to **Manual** and sweep **Cut at**, or choose **Auto** to follow the strongest steady tone. Auto can also catch a held note. |
+| **Wooden body** | Choose the hollow instrument that rings with your pickup. Turn up **Size** to make it ring lower. **Tame the pickup** softens the hard edge and **Air** adds nearby walls. For a whistle, set **Notch** to **Manual** and sweep **Cut at**, or choose **Auto** to follow the strongest steady tone. Auto can also catch a held note. The picture shows where the sound lights up the wood and which frequency is cut. |
 | **Amp capture** | Play a guitar or bass through a capture of a real amp or pedal, from a `.nam` file. |
 
 Under **Movement**:

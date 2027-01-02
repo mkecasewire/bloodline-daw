@@ -51,6 +51,8 @@ pub struct EffectMeters {
     pub freeze_held: bool = false
     /// What Sing back holds, as `fx.Device.sung` has it. Empty for other effects.
     pub sung: Vec<f32> = []
+    /// The frequency that Wooden body takes out now, 0 for none.
+    pub whistle: f64 = 0.0
 }
 
 priv fn watch_instrument(kind: u32) -> bool { kind == catalog.PATCHWORK || has_sample_view(kind) }
@@ -100,14 +102,15 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     }
     if values.len() < WATCHED { return false }
     let x = found.to_owned()
-    // What Phase fit heard and what a gate did come behind the others, and so do the bands of a Vocoder, and where a rotating speaker points, and what Sing back holds. Bad line adds whether a packet was missing.
+    // What Phase fit heard and what a gate did come behind the others, and so do the bands of a Vocoder, and where a rotating speaker points, and what Sing back holds. Bad line adds whether a packet was missing, and so does the frequency that Wooden body takes out.
     let line = x.kind == catalog.BADLINE && values.len() == WATCHED + 1
     let more = values[WATCHED..]
     let gate = x.kind == catalog.GATE && more.len() == 2
     if !more.is_empty() && !gate && !(x.kind == catalog.PHASEFIT && more.len() == fx.PHASE_HEARD)
         && !(x.kind == catalog.VOCODER && values.len() == WATCHED + fx.VOCODER_SHOWN)
         && !(x.kind == catalog.ROTARY && rotary_numbers(values[WATCHED..]))
-        && !(x.kind == catalog.SINGBACK && sing_back_numbers(values[WATCHED..])) { return false }
+        && !(x.kind == catalog.SINGBACK && sing_back_numbers(values[WATCHED..]))
+        && !(x.kind == catalog.BODY && values.len() == WATCHED + 1 && values[WATCHED] >= 0.0) { return false }
     if gate && !(more[0] >= 0.0 && more[0] <= 1.0e6 && more[1] >= 0.0 && more[1] <= 1.0) && !line { return false }
     for y in values[..WATCHED] { if !(y.abs() <= 1000.0) { return false } }
     for y in values[WATCHED..] { if !y.is_finite() { return false } }
@@ -122,6 +125,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     m.effect_meters.recent = move recent
     m.effect_meters.values = values[..WATCHED].to_vec()
     if x.kind == catalog.SPACE { m.light_space(values[PEAK_IN].to_f64()) }
+    m.effect_meters.whistle = if x.kind == catalog.BODY && values.len() > WATCHED { values[WATCHED].to_f64() } else { 0.0 }
     m.hear_noise(device, values)
     m.hear_grains(x, values[PEAK_IN].to_f64())
     m.measured_ears(device)

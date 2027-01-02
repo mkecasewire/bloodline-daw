@@ -23,7 +23,7 @@ priv const HIT_BEFORE: f64 = 0.03
 /// Whether a drawing stands right of the settings.
 priv fn has_drawing(kind: u32) -> bool {
     kind == catalog.DUCKER || kind == catalog.GATE || has_levels(kind) || kind == catalog.DELAY || kind == catalog.REVERB || kind == catalog.SATURATOR
-        || kind == catalog.BITCRUSHER || kind == catalog.TRANSIENT_SHAPER || kind == catalog.STEREO_TOOL || kind == catalog.SPACE || kind == catalog.VOCODER || kind == catalog.ROTARY || goes_round(kind)
+        || kind == catalog.BITCRUSHER || kind == catalog.TRANSIENT_SHAPER || kind == catalog.STEREO_TOOL || kind == catalog.SPACE || kind == catalog.VOCODER || kind == catalog.ROTARY || kind == catalog.BODY || goes_round(kind)
         || kind == catalog.GRAINS
         || kind == catalog.SPECTRAL
         || kind == catalog.AROUND
@@ -39,7 +39,7 @@ priv fn has_levels(kind: u32) -> bool {
 priv fn goes_round(kind: u32) -> bool { kind == catalog.CHORUS || kind == catalog.FLANGER || kind == catalog.PHASER }
 
 // How wide a picture gets where there is room.
-priv fn picture_most(kind: u32) -> f64 { if has_levels(kind) || kind == catalog.STEREO_TOOL { PICTURE_WISH } else { PICTURE_MOST } }
+priv fn picture_most(kind: u32) -> f64 { if has_levels(kind) || kind == catalog.STEREO_TOOL || kind == catalog.BODY { PICTURE_WISH } else { PICTURE_MOST } }
 
 /// How wide each column of settings is beside a picture; `.None` if the effect has none or the window is too narrow.
 pub fn Model.beside_picture(m: Model, kind: u32, columns: u64) -> Option<f64> {
@@ -206,6 +206,7 @@ priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Devic
         v.stack("box", ui.Box { w: px(g.w), h: px(g.h), style: bg }) { mut v =>
             if x.kind == catalog.VOCODER { draw_vocoder_show(mut v, m, x, g.w, g.h); return }
             if x.kind != catalog.BADLINE { v.decorative() }
+            if x.kind == catalog.BODY { draw_wooden_body(mut v, m, x, g.w, g.h); return }
             if x.kind == catalog.SPACE { draw_space_show(mut v, m, x, g.w, g.h); return }
             if x.kind == catalog.GATE { draw_gate_marks(mut v, m, stored, g.w, g.h) }
             else if has_levels(x.kind) { draw_levels(mut v, m, g, x, stored) }

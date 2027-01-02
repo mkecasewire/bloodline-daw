@@ -1328,7 +1328,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
                     group(mut v, "box") { mut v =>
                         let chosen = note_choice(m.prefs.notes, x, index, value) ?? choice_text(m.prefs.notes, x.kind, index, value)
                         value_button_with(mut v, "value", if x.kind == catalog.NOTE_RHYTHM { p.name } else { name }, chosen, .Field, choice_w, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .Choice { index, x: left, y: top } }) { mut v =>
-                            teach(mut v, m, .Setting { id, index }, 0, chosen)
+                            teach(mut v, m, .Setting { id, index }, 0, m.wood_said(x, index, chosen))
                         }
                     }
                 }

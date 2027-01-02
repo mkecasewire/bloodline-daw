@@ -60,6 +60,9 @@ takes the marks away.
 - **See how bad Bad line is.** Its picture shows a sentence that loses, repeats or mixes letters where the call drops, fills
   or adds noise, and a row of packets that came or were lost. Tiny file has no packets: the sentence wears by the damage
   while sound comes in. In a song with lyrics it uses the line that is sung now. See [Mixing](mixing.md).
+- **See your sound in the wood.** The effect **Wooden body** now shows the instrument that you chose, as large as **Size** says. Lows
+  light up its wide part and highs its top, and a mark shows the frequency that **Notch** cuts, also when **Auto** found it. See
+  [Effects](effects.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on
