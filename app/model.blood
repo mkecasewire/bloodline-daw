@@ -35,6 +35,8 @@ pub enum Area {
     Setting { id: u32, index: u32, strip: bool }
     /// The equaliser's drawing.
     Curve
+    /// The last four seconds of a compressor, and the setting of the line in them.
+    History { id: u32, index: u32 }
     /// A lane of the step effect: its levels, or what the steps move.
     Pattern { id: u32, ways: bool }
     /// A lane of Drawn echoes: levels, places or brightness.
@@ -133,6 +135,7 @@ pub enum Grab {
     Band { id: u32, band: u64 }
     /// A handle in the picture of an effect.
     PictureHandle { id: u32, index: u32 }
+    HistoryLine { id: u32, index: u32 }
     Pattern { id: u32, ways: bool }
     /// A lane of Drawn echoes: levels, places or brightness.
     Taps { id: u32, lane: u64 }

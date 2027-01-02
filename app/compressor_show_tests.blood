@@ -1,0 +1,88 @@
+/// The last four seconds of a compressor, drawn from reports as the host sends them and dragged with real events.
+namespace app;
+
+// Left, top, width and height of the picture of the open effect.
+priv fn history_place(r: Rig) -> Frame {
+    let bars = 3.0 * 24.0 + METER_SCALE_W
+    let whole = r.m.moving_meter_w()
+    Frame { x: r.m.w - whole + 12.0, y: r.m.dock_top() + 1.0 + TABS_H + TITLE_H, w: whole - 24.0 - bars, h: r.m.editor_h() - TABS_H - TITLE_H - 11.0 - METER_NAMES_H }
+}
+
+// Where a level stands in it.
+priv fn history_y(c: Frame, db: f64) -> f64 { c.y + c.h * (6.0 - db) / 66.0 }
+
+// The ends of all lines of one colour inside the picture.
+priv fn history_points(r: Rig, colour: u32) -> Vec<(f64, f64)> {
+    let none = ui.engine.StrokeInst { ctrl: std.simd.f32x4.splat(0.0), end_w: std.simd.f32x4.splat(0.0), arc: std.simd.f16x4.splat(0.0), ink: std.simd.f16x4.splat(0.0), meta: std.simd.u32x4.splat(0) }
+    let all = Vec.filled<ui.engine.StrokeInst>(4000, none)
+    let n = r.s.copy_strokes(mut all).to_u64()
+    assert n <= all.len()
+    let c = history_place(r)
+    let out: Vec<(f64, f64)> = []
+    for s in all[0..n] {
+        let (a, b, ink) = (std.simd.f32x4.to_array(s.ctrl), std.simd.f32x4.to_array(s.end_w), std.simd.f16x4.to_array(s.ink))
+        if hex(ui.Color { r: ink[0].to_f32(), g: ink[1].to_f32(), b: ink[2].to_f32(), a: 1.0 }) != colour { continue }
+        for (x, y) in [(a[0].to_f64(), a[1].to_f64()), (b[0].to_f64(), b[1].to_f64())] { if x >= c.x - 1.0 && x <= c.x + c.w && y >= c.y && y <= c.y + c.h { out.push((x, y)) } }
+    }
+    out
+}
+
+test "a short hit stands at its time with its height in the last four seconds, and its cut hangs from the top" {
+    for name in ["Compressor", "Glue", "Limiter"] {
+        let r = effects_rig()
+        add_named(mut r, name)
+        let id = edited(r)
+        // A second of quiet follows the hit.
+        for i in 0..KEPT_PASSED {
+            let hit = i == KEPT_PASSED - 30
+            assert r.m.measured_effect(id, meter_report(if hit { -6.0 } else { -48.0 }, if hit { -18.0 } else { -48.0 }, if hit { 12.0 } else { 0.0 }))
+        }
+        r.redraw()
+        let c = history_place(r)
+        let right = c.x + c.w - 6.0
+        let at = right - (c.w - 6.0) * 29.0 / 115.0
+        for (colour, db) in [(FILL, -6.0f64), (TEXT, -18.0)] {
+            let points = history_points(r, colour)
+            assert points.len() >= 200
+            let best = points[0]
+            for p in points { if p.1 < best.1 { best = p } }
+            assert std.f64.abs(best.0 - at) < 0.1 && std.f64.abs(best.1 - history_y(c, db)) < 0.1
+        }
+        let deepest = (0.0f64, 0.0f64)
+        for p in history_points(r, LINK) { if p.1 > deepest.1 { deepest = p } }
+        assert std.f64.abs(deepest.0 - at) < 0.1 && std.f64.abs(deepest.1 - c.y - 8.0 - c.h * 12.0 / 66.0) < 0.1
+    }
+}
+
+test "the line in the last four seconds is held or brought by a press, as one undo step" {
+    for name in ["Compressor", "Glue", "Limiter"] {
+        let r = effects_rig()
+        add_named(mut r, name)
+        assert r.m.measured_effect(edited(r), meter_report(-6.0, -10.0, 4.0))
+        r.redraw()
+        let old = shown_value(r, 0)
+        let c = history_place(r)
+        let x = c.x + c.w / 2.0
+        // Three pixels beside the line, the press itself changes nothing.
+        r.press(0, x, history_y(c, old) + 3.0)
+        assert shown_value(r, 0) == old
+        r.move_to(0, x, history_y(c, old - 6.0) + 3.0)
+        r.move_to(0, x, history_y(c, old - 12.0) + 3.0)
+        r.lift(0, x, history_y(c, old - 12.0) + 3.0)
+        assert std.f64.abs(shown_value(r, 0) - old + 12.0) < 0.3
+        r.key(CTRL, 122.0)
+        assert shown_value(r, 0) == old
+        r.click(0, x, history_y(c, old - 15.0))
+        assert std.f64.abs(shown_value(r, 0) - old + 15.0) < 0.3
+        r.key(CTRL, 122.0)
+        assert shown_value(r, 0) == old
+    }
+}
+
+priv fn beat_report(beat: Option<f64>) -> Passed { Passed { before: -6.0, after: -6.0, cut: 0.0, beat } }
+
+test "beats stand where they began among the reports, also after a loop goes round" {
+    assert history_beats([]).is_empty() && history_beats([beat_report(.None), beat_report(.None)]).is_empty()
+    let places: Vec<Option<f64>> = [.Some(3.5), .Some(3.75), .Some(4.25), .Some(4.5), .Some(4.02), .Some(7.6), .None, .Some(8.0)]
+    assert history_beats([beat_report(x) for x in places]) == [1.5, 4.0]
+}

@@ -2,9 +2,9 @@
 /// how much it turns down, and its threshold or ceiling as a line. In a narrow panel only the bars are left, then without their scale.
 namespace app;
 
-/// One report: the peaks before and after the effect, and how much it turned down, in dB.
+/// One report: the peaks before and after the effect and how much it turned down, in dB, and the beat of the song if it played.
 @derive(Copy)
-pub struct Passed { pub before: f64, pub after: f64, pub cut: f64 }
+pub struct Passed { pub before: f64, pub after: f64, pub cut: f64, pub beat: Option<f64> = .None }
 
 // With its gap on the left and at the edge.
 priv const METER_BARS_W: f64 = 126.0
@@ -67,6 +67,7 @@ pub fn meter_line(x: session.Device) -> Option<(str, f64)> {
     if x.kind == catalog.LIMITER { return .Some(("Ceiling", x.params[catalog.LIMIT_CEILING])) }
     if x.kind == catalog.CLIPPER { return .Some(("Ceiling", x.params[catalog.CLIP_CEILING.to_u64()])) }
     if x.kind == catalog.GATE { return .Some(("Threshold", x.params[catalog.GATE_THRESHOLD])) }
+    if x.kind == catalog.BUS_GLUE && x.key == 0 { return .Some(("Threshold", x.params[catalog.GLUE_THRESHOLD])) }
     if x.kind == catalog.COMPRESSOR && x.key == 0 { return .Some(("Threshold", x.params[catalog.COMP_THRESHOLD])) }
     .None
 }
@@ -85,7 +86,7 @@ priv fn draw_moving_meter(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let h = m.editor_h() - TABS_H - TITLE_H - 11.0
     let high = h - METER_NAMES_H
     let e = m.effect_meters
-    let passed: Vec<Passed> = if e.device == x.id { e.passed.clone() } else { [] }
+    let passed: Vec<Passed> = if e.device == x.id { e.passed[e.passed.len() - std.num.min(KEPT_CUTS, e.passed.len())..].to_vec() } else { [] }
     let cuts = catalog.turns_down(x.kind)
     let bars: u64 = if cuts { 3 } else { 2 }
     let bar_w: f64 = if slim { METER_SLIM_BAR - 5.0 } else if cuts { 18.0 } else { 27.0 }
@@ -98,7 +99,8 @@ priv fn draw_moving_meter(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     v.col("moving meter", ui.Box { w: px(whole), h: .Fill, pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         v.stack("box", ui.Box { w: px(w), h: px(h) }) { mut v =>
             v.decorative()
-            if graph >= 60.0 { draw_passed(mut v, passed, x, graph, high, cuts) }
+            let history = graph >= 96.0 && shows_history(x.kind)
+            if graph >= 60.0 && !history { draw_passed(mut v, passed, x, graph, high, cuts) }
             if !slim { for db in [0.0f64, -12.0, -24.0, -36.0, -48.0] {
                 write(mut v, level_name(db), std.f64.max(0.0, graph), meter_y(db, high) - 7.0, METER_SCALE_W - 6.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
             } }
@@ -130,6 +132,8 @@ priv fn draw_moving_meter(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             if graph >= 150.0 {
                 write(mut v, if cuts { "Grey in, line out, blue cut" } else { "Grey in, line out" }, 0.0, high + 3.0, graph, 13.0, DIM_TEXT, small)
             }
+            // Last, because nothing can be painted here after a box of its own.
+            if history { draw_compressor_show(mut v, m, x, graph, high) }
         }
     }
 }
