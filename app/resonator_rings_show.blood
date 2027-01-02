@@ -3,7 +3,7 @@ namespace app;
 
 /// Asks the host to play a note of the live track; see `notes_panel.blood`.
 priv const RING_NOTE: u32 = 193
-/// Decay of a new Resonators, in seconds: a full ring on the scale of lengths.
+/// Longest decay of Resonators, in seconds: a full ring on the scale of lengths.
 priv const RING_DECAY_MOST: f64 = 10.0
 
 /// The six notes that ring with these settings, lowest first. Fine tuning is in the pitch.
@@ -67,14 +67,9 @@ pub fn Model.ring_tone(mut m: Model, id: u32, index: u32) {
     m.ask(RING_NOTE, std.f64.round(notes[i]) * 128.0 + 100.0)
 }
 
-/// Takes what the radial chart asks for. Inspecting a ring is a click on that tone.
-pub fn Model.ring_chart(mut m: Model, id: u32, event: poraui.ChartEvent) {
+/// Takes what the radial chart asks for. Hover and the arrow keys only inspect; they do not change a tone.
+pub fn Model.ring_chart(mut m: Model, _id: u32, event: poraui.ChartEvent) {
     m.resonator_rings.apply(event)
-    if event is .Inspect { index } {
-        let .Some(found) = m.song.device(id) else { return }
-        let order = ring_order(resonator_ring_notes(m.heard(found.to_owned())))
-        if index < order.len() { m.ring_tone(id, order[index].to_u32()) }
-    }
 }
 
 // Highest tone first, so the lowest sits inside.

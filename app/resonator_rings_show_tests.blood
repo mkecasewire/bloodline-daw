@@ -33,3 +33,36 @@ test "the next tone of C major after C is D, and a chord only plays" {
     assert resonator_ring_next(60.0, .Some(session.SongKey { tonic: 0, scale: 0 })) == 62.0
     assert resonator_ring_next(60.0, .None) == 61.0
 }
+
+test "the pointer over the rings leaves the song as it was" {
+    let r = effects_rig()
+    add_named(mut r, "Resonators")
+    press_on(mut r, "Chord", 0)
+    press_on(mut r, "Own notes", 0)
+    r.m.w = 1440.0
+    r.m.h = 900.0
+    r.redraw()
+    let before = r.m.song.save()
+    let (x, y, w, h) = r.control("Tones that ring")
+    for i in 0..8u64 {
+        r.move_to(0, x + w * (i.to_f64() + 0.5) / 8.0, y + h * 0.5)
+        r.redraw()
+    }
+    r.move_to(0, x + w * 0.5, y + h * 0.2)
+    r.redraw()
+    assert r.m.song.save() == before
+}
+
+test "a click on the name of a tone puts the next of the scale in the song" {
+    let r = effects_rig()
+    assert r.m.song.set_song_key(.Some(session.SongKey { tonic: 0, scale: 0 }))
+    add_named(mut r, "Resonators")
+    press_on(mut r, "Chord", 0)
+    press_on(mut r, "Own notes", 0)
+    let id = edited(r)
+    assert r.m.song.set_device_param(id, (catalog.RESON_FIRST + catalog.RESON_NOTE).to_u32(), 60.0)
+    r.redraw()
+    r.click_on(0, "C4")
+    let .Some(d) = r.m.song.device(id) else { assert false; return }
+    assert d.params[catalog.RESON_FIRST + catalog.RESON_NOTE] == 62.0
+}
