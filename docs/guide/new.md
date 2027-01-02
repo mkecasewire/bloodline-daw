@@ -68,6 +68,7 @@ takes the marks away.
 - **Write in the Notes panel.** Begin a line with a number sign to give the section a heading. **Insert bar** puts the current bar
   into your notes. Click its number below the page to go back there. [Notes](app)
 
+- **Browse folders by sight.** The Sounds list counts files, shows a path back and adds short waveforms as local sounds come into view. Use the arrow keys to listen.
 - **Try real instruments while the song plays.** Choosing another bass, piano or brass section in the panel of a
   [blood-sound instrument](each-instrument.md) no longer interrupts the music.
 - **Play a piano with strings, or a bass on the left and a piano on the right.** Thirty ready sounds put two to four instruments on your

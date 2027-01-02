@@ -424,6 +424,12 @@ pub fn Model.forget_unused(mut m: Model, sample: u32) {
 /// Draws the rows of the list that are in view.
 pub fn draw_builtin(mut v: ui.View<Msg>, m: Model, shown: u64) {
     let b = m.builtin
+    if sample_path_row(m) {
+        let path = sample_path(m)
+        sample_back(mut v, m, path)
+        // The whole path takes the place of the rows, so that none of them moves.
+        if b.own.paths && !path.is_empty() { return }
+    }
     for i in b.top..std.num.min(b.rows.len(), b.top + shown) {
         match b.rows[i] {
             .Group { index } => draw_group(mut v, m, index)
@@ -474,8 +480,10 @@ priv fn draw_sound(mut v: ui.View<Msg>, m: Model, index: u64, part: Option<u64>)
     let wide: f64 = if phrase_of(index).is_some() { 50.0 } else { 35.0 }
     let row = if part is .Some(p) { if p == STARS { "starred" } else { "recent" } } else { "sound" }
     v.stack_at(row, index, ui.Box { h: px(FILE_H), style: bg }) { mut v =>
-        write(mut v, name, 30.0 + indent, 5.0, FILES_W - indent - if key.is_empty() { 34.0 } else { 45.0 + wide }, 14.0, ink, ui.Font.sized(11.0, 0))
-        write(mut v, key, FILES_W - 11.0 - wide, 5.0, wide, 14.0, ink, ui.Font.aligned(10.5, ui.FACE_MONO, .Right))
+        if m.sample_file(index) is .Some(file) { sample_strip(mut v, file, name, key, ink) } else {
+            write(mut v, name, 30.0 + indent, 5.0, FILES_W - indent - if key.is_empty() { 34.0 } else { 45.0 + wide }, 14.0, ink, ui.Font.sized(11.0, 0))
+            write(mut v, key, FILES_W - 11.0 - wide, 5.0, wide, 14.0, ink, ui.Font.aligned(10.5, ui.FACE_MONO, .Right))
+        }
         let clear = invisible(mut v)
         v.button_box("press", name, .Fill, .Fill, clear, Msg.Builtin { msg: .Place { index } })
         v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, m.builtin_details(index, m.builtin.tonic))

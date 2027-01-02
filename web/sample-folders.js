@@ -1,5 +1,5 @@
 // The person's own folders of sounds beside the built-in ones: reads their names, keeps them for the next start, and opens a
-// file only when somebody listens to it or places it. See "Own sample folders" in docs/architecture.md.
+// file when visible, heard or placed. See "Own sample folders" in docs/architecture.md.
 import { AUDIO_NAME, SYSTEM, readSound } from './gather.js'
 import { whyNotStored, written } from './song-space.js'
 import { factsFromName } from './tags.js'
@@ -215,7 +215,7 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
       if (error.name === 'NotAllowedError') root.state = STATE.ask
       else {
         root.state = STATE.gone
-        report(`“${root.name}” was not found. If it is on another drive, connect that and click “Not found” in the list.`)
+        report(`“${root.name}” was not found. If it is on another drive, connect that and click “Missing” in the list.`)
       }
       return tell()
     }
@@ -407,11 +407,32 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
     return search
   }
 
+  async function strip(number) {
+    let peaks = new Uint8Array()
+    try {
+      const place = files[number]
+      if (!place || !AUDIO_NAME.test(place[2])) return
+      const [root] = place
+      if (root.kind === 'companion' || root.state !== STATE.ready || !roots.includes(root) || number < root.from) return
+      // Keep the preview cache for the selected sound. Never put a full track in it while scrolling.
+      const file = await fileOf(place)
+      if (file.size > 16 * 1024 * 1024) return
+      const {sample, tags} = await readSound({ file, kind: 'audio' }, decode)
+      peaks = samplePeaks(sample.channels)
+      app.heard(number, tags.oneShot ? 0 : tags.bpm ?? 0, sample.channels[0].length / sample.rate)
+    } catch {
+      // Leave the strip empty. Trying to play the sound still reports the error.
+    } finally {
+      app.strip(number, peaks)
+    }
+  }
+
   return {
     start,
-    /** Request 216: a new folder for 0, what is kept for −1, otherwise the folder with this id again. */
+    /** Request 216: a new folder for 0, what is kept for −1, −2 minus the file index for a strip, otherwise the folder with this id again. */
     async open(id) {
       try {
+        if (id <= -2) return await strip(-id - 2)
         if (id < 0) return await start()
         if (!id) return await choose()
         const root = roots.find((one) => one.id === id)
@@ -499,4 +520,18 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
       return { ...made, loop: true, phase }
     },
   }
+}
+
+/** Peak magnitude in each equal interval, shared by all channels. */
+export function samplePeaks(channels) {
+  const bins = new Uint8Array(22)
+  for (const channel of channels) {
+    for (let i = 0; i < bins.length; i++) {
+      const end = Math.ceil((i + 1) * channel.length / bins.length)
+      let peak = 0
+      for (let j = Math.floor(i * channel.length / bins.length); j < end; j++) peak = Math.max(peak, Math.abs(channel[j]))
+      bins[i] = Math.max(bins[i], Math.round(Math.min(1, peak) * 255))
+    }
+  }
+  return bins
 }

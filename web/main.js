@@ -956,6 +956,10 @@ const sampleFolders = createSampleFolders({
     },
     marks: () => pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_samples_marks(ui.handle, ptr, length)),
     loadMarks: (json) => lend(ui.exports, [json], (ptr, length) => ui.exports.app_samples_marks_load(ui.handle, ptr, length)),
+    strip(file, peaks) {
+      lend(ui.exports, [peaks], (ptr, length) => ui.exports.app_sample_strip(ui.handle, file, ptr, length))
+      ui.wake()
+    },
     heard: (file, bpm, seconds) => ui.exports.app_samples_heard(ui.handle, file, bpm, seconds),
     beat: (seconds) => ui.exports.app_samples_beat(ui.handle, seconds),
     unkeyed: (file, seconds) => ui.exports.app_samples_unkeyed(ui.handle, file, seconds),

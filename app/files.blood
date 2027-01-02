@@ -121,7 +121,7 @@ pub fn Model.files_h(m: Model) -> f64 {
 }
 
 /// How many whole rows the list has room for.
-pub fn Model.files_fit(m: Model) -> u64 { std.num.max(1, std.f64.floor(m.files_h() / FILE_H).to_u64()) }
+pub fn Model.files_fit(m: Model) -> u64 { std.num.max(1, std.f64.floor(m.files_h() / FILE_H - if sample_path_row(m) { 1.0 } else { 0.0 }).to_u64()) }
 
 /// Scrolls the list by whole rows.
 pub fn Model.scroll_files(mut m: Model, rows: i64) {

@@ -77,6 +77,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     if m.dock is .Some(d) && d.rhythm.queued.is_some() { m.rhythm_due() }
     m.list_files()
     m.tick_echo_lights()
+    m.sample_visible()
     m.sync_sample_view()
     m.sync_sampled_show()
     m.place_builtins()
