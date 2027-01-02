@@ -257,6 +257,7 @@ priv fn change_finding(mut m: Model, index: u64) {
         return
     }
     let before = m.song.revision()
+    let step = m.song.history_mark()
     m.song.begin()
     let .Some(note) = apply_finding(mut m, row) else {
         m.song.cancel()
@@ -266,6 +267,11 @@ priv fn change_finding(mut m: Model, index: u64) {
         return
     }
     m.song.commit()
+    // A valid setter can succeed without changing anything, for example lowering a track already at zero.
+    if m.song.history_mark() <= step {
+        m.check.status = "Nothing changed. Check the mix again."
+        return
+    }
     let _ = m.check.rows.remove(index) catch { NotFound { .. } => return }
     m.check.fixes.push(CheckFix { row, note, before, revision: m.song.revision() })
     clamp_page(mut m.check)

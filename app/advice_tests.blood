@@ -173,3 +173,15 @@ test "mix check Listen cannot move a running take" {
     assert r.m.notice == stop_first("listen to this")
     assert r.m.marker == 0.0 && r.m.track.is_none() && r.m.effects.len() == count
 }
+
+test "mix check a stale clipping report at zero gain cannot undo the mute" {
+    let r = Rig.new()
+    open_report(mut r)
+    assert r.m.check.receive(1.0, std.bytes.of_str(CLIPPED))
+    assert r.m.song.set_track_gain(1, 0.0)
+    let before = r.m.song.save()
+    check_mix(mut r.m, .Change { index: 0 })
+    assert r.m.check.fixes.is_empty() && r.m.check.rows.len() == 1
+    check_mix(mut r.m, .UndoFix { index: 0 })
+    assert r.m.song.save() == before
+}
