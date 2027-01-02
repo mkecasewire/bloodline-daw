@@ -174,27 +174,31 @@ priv fn hold_key_x(key: f64, w: f64) -> f64 { std.f64.round(w * key / 128.0) }
 priv fn hold_border_x(below: f64, w: f64) -> f64 { if below >= 127.0 { w } else { hold_key_x(below, w) } }
 
 priv fn hold_piano(mut v: ui.View<Msg>, m: Model, notes: [(u32, HoldBy)], below: f64, w: f64) {
-    v.stack("piano", ui.Box { w: px(w), h: px(HOLD_PIANO_H) }) { mut v =>
-        v.decorative()
-        block(mut v, 0.0, 0.0, w, HOLD_PIANO_H, rgb(BUTTON_EDGE))
-        block(mut v, 1.0, 1.0, w - 2.0, HOLD_PIANO_H - 2.0, rgb(IVORY))
-        for k in 0..128u32 {
-            let a = hold_key_x(k.to_f64(), w)
-            if k % 12 is 1 | 3 | 6 | 8 | 10 { block(mut v, a, 1.0, hold_key_x(k.to_f64() + 1.0, w) - a, HOLD_PIANO_H * 0.6, rgb(EBONY)) }
-            else if k % 12 == 0 && k > 0 { block(mut v, a, 1.0, 1.0, HOLD_PIANO_H - 2.0, rgb(BUTTON_EDGE)) }
-        }
-        for (pitch, by) in notes {
-            let a = hold_key_x(pitch.to_f64(), w)
-            let wide = std.f64.max(3.0, hold_key_x(pitch.to_f64() + 1.0, w) - a)
-            // Full under a finger, the lower half when it is held.
-            if by is .Finger | .Clip { block(mut v, a, 1.0, wide, HOLD_PIANO_H - 2.0, rgb(LINK)) } else { block(mut v, a, HOLD_PIANO_H / 2.0, wide, HOLD_PIANO_H / 2.0 - 1.0, rgb(LINK)) }
-        }
-        let edge = hold_border_x(below, w)
-        block(mut v, 0.0, HOLD_PIANO_H - 4.0, edge, 4.0, rgb(ON))
-        block(mut v, std.f64.min(edge, w - 2.0) - 1.0, 0.0, 3.0, HOLD_PIANO_H, rgb(TEXT))
-        block(mut v, std.f64.min(edge, w - 2.0) - 4.0, 0.0, 9.0, 8.0, rgb(TEXT))
+    v.stack("keys", ui.Box { w: px(w), h: px(HOLD_PIANO_H) }) { mut v =>
+        v.stack("piano", ui.Box { w: px(w), h: px(HOLD_PIANO_H) }) { mut v => hold_piano_keys(mut v, notes, below, w) }
         v.on_input(|move e| { pointer(m, e, .Curve) })
     }
+}
+
+priv fn hold_piano_keys(mut v: ui.View<Msg>, notes: [(u32, HoldBy)], below: f64, w: f64) {
+    v.decorative()
+    block(mut v, 0.0, 0.0, w, HOLD_PIANO_H, rgb(BUTTON_EDGE))
+    block(mut v, 1.0, 1.0, w - 2.0, HOLD_PIANO_H - 2.0, rgb(IVORY))
+    for k in 0..128u32 {
+        let a = hold_key_x(k.to_f64(), w)
+        if k % 12 is 1 | 3 | 6 | 8 | 10 { block(mut v, a, 1.0, hold_key_x(k.to_f64() + 1.0, w) - a, HOLD_PIANO_H * 0.6, rgb(EBONY)) }
+        else if k % 12 == 0 && k > 0 { block(mut v, a, 1.0, 1.0, HOLD_PIANO_H - 2.0, rgb(BUTTON_EDGE)) }
+    }
+    for (pitch, by) in notes {
+        let a = hold_key_x(pitch.to_f64(), w)
+        let wide = std.f64.max(3.0, hold_key_x(pitch.to_f64() + 1.0, w) - a)
+        // Full under a finger, the lower half when it is held.
+        if by is .Finger | .Clip { block(mut v, a, 1.0, wide, HOLD_PIANO_H - 2.0, rgb(LINK)) } else { block(mut v, a, HOLD_PIANO_H / 2.0, wide, HOLD_PIANO_H / 2.0 - 1.0, rgb(LINK)) }
+    }
+    let edge = hold_border_x(below, w)
+    block(mut v, 0.0, HOLD_PIANO_H - 4.0, edge, 4.0, rgb(ON))
+    block(mut v, std.f64.min(edge, w - 2.0) - 1.0, 0.0, 3.0, HOLD_PIANO_H, rgb(TEXT))
+    block(mut v, std.f64.min(edge, w - 2.0) - 4.0, 0.0, 9.0, 8.0, rgb(TEXT))
 }
 
 // Where the keyboard of the open Hold lies on the surface.

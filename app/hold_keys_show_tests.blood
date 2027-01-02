@@ -9,6 +9,8 @@ priv fn hold_rig() -> (Rig, u32) {
     r.m.show_effects(track)
     r.redraw()
     assert edited(r) == id
+    // Each message ends with this.
+    r.m.check_hold()
     (r, track)
 }
 
@@ -46,7 +48,7 @@ test "the border of Hold is dragged on its keyboard, and one undo takes it back"
     let .Some(x) = r.m.song.device(edited(r)) else { assert false; return }
     let .Some(c) = r.m.hold_piano_frame(x.to_owned()) else { assert false; return }
     let y = c.y + c.h / 2.0
-    r.drag(0, (c.x + c.w, y), (c.x + hold_key_x(60.5, c.w), y))
+    r.drag(0, (c.x + c.w - 2.0, y), (c.x + hold_key_x(60.5, c.w), y))
     assert std.f64.abs(shown_value(r, 1) - 60.0) <= 1.0
     r.key(CTRL, 122.0)
     assert r.m.song.save() == before
