@@ -98,6 +98,8 @@ takes the marks away.
 - **See where each note of the Sampler is playing.** In its [window](each-instrument.md), a red line for every note runs
   over the recording, as high as the note is loud. Below it, pull the start, the end and the loop on two sliders, and
   see how the filter moves during a note.
+- **Look through and hear the waves of your own table.** **Own table…** of the [Wavetable](each-instrument.md) shows where the
+  recording was cut, all waves one behind the other, and in red where the tone jumps. A slider plays each wave.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

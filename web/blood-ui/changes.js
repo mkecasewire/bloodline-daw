@@ -73,6 +73,8 @@ export function createRegion(width, height, most = MOST_AREA, count = MOST_RECTS
       if (rects.some((one) => one[0] <= r[0] && one[1] <= r[1] && one[2] >= r[2] && one[3] >= r[3])) return true
       // Most strokes of a chart lie in what the ones before them added.
       if (rects.some((o) => o[0] <= r[0] && o[1] <= r[1] && o[2] >= r[2] && o[3] >= r[3])) return true
+      // Most strokes of a chart lie in what the ones before them added.
+      if (rects.some((o) => o[0] <= r[0] && o[1] <= r[1] && o[2] >= r[2] && o[3] >= r[3])) return true
       rects.push(r)
       // Joins the two that cost least while they are close or there are too many. So the playhead stays a thin line,
       // apart from the meters and from a clip that it crosses.
@@ -225,6 +227,8 @@ function cells(frame, layer, columns, rows, scale) {
   if (tris && frame.trisOf) for (const i of frame.trisOf[layer]) if (!add(sumOf(tris, i * TRI_WORDS, TRI_WORDS), ...triBox(corners, i))) return null
   const corners = new Float32Array(tris.buffer)
   for (const i of frame.trisOf[layer]) if (!add(sumOf(tris, i * TRI_WORDS, TRI_WORDS), ...triangleBox(corners, i))) return null
+  const corners = new Float32Array(tris.buffer)
+  for (const i of frame.trisOf[layer]) if (!add(sumOf(tris, i * TRI_WORDS, TRI_WORDS), ...triangleBox(corners, i))) return null
   const words = new Float32Array(17)
   for (const i of frame.runsOf[layer]) if (!add(runSum(runs[i], words), runs[i].x, runs[i].y, runs[i].w, runs[i].h)) return null
   return sums
@@ -302,6 +306,9 @@ export function createChanges(now = () => performance.now(), close = 0) {
       const { triCount = 0 } = frame
       const tris = new Uint32Array(triCount * TRI_WORDS)
       bytes(tris).set(bytes(frame.tris).subarray(0, 4 * tris.length))
+      const { triCount = 0 } = frame
+      const tris = new Uint32Array(triCount * TRI_WORDS)
+      bytes(tris).set(bytes(frame.tris).subarray(0, 4 * tris.length))
       last = {
         keys, quads, clips, strokes, tris, runs, cells: [null, null], boxes: [null, null], lineBoxes: [null, null], triBoxes: [null, null],
         quadsOf: sorted(count, (i) => quads[i * WORDS + QUAD.flags / 4] & QUAD_OVERLAY),
@@ -309,6 +316,7 @@ export function createChanges(now = () => performance.now(), close = 0) {
         strokesOf: sorted(strokeCount, (i) => strokes[i * STROKE_WORDS + STROKE.meta / 4 + 2] & QUAD_OVERLAY),
         trisOf: sorted(triCount, (i) => tris[i * TRI_WORDS + TRI.meta / 4 + 1] & QUAD_OVERLAY),
         trisOf: sorted(triCount, (i) => tris[i * TRI_WORDS + TRI.flags / 4] & QUAD_OVERLAY),
+        trisOf: sorted(triCount, (i) => tris[i * TRI_WORDS + TRI.meta / 4 + 1] & QUAD_OVERLAY),
         trisOf: sorted(triCount, (i) => tris[i * TRI_WORDS + TRI.meta / 4 + 1] & QUAD_OVERLAY),
         runsOf: sorted(runs.length, (i) => runs[i].overlay),
       }
@@ -337,6 +345,10 @@ export function createChanges(now = () => performance.now(), close = 0) {
         const tri = (words, items) => {
           const floats = new Float32Array(words.buffer)
           return (at) => region.add(...triBox(floats, items[at]), scale)
+        }
+        const triangle = (words, items) => {
+          const floats = new Float32Array(words.buffer)
+          return (at) => region.add(...triangleBox(floats, items[at]), scale)
         }
         const triangle = (words, items) => {
           const floats = new Float32Array(words.buffer)
@@ -373,6 +385,7 @@ export function createChanges(now = () => performance.now(), close = 0) {
           differ('strokes', sameWords(before.strokes, strokes, STROKE_WORDS), stroke) &&
           differ('tris', sameWords(before.tris, tris, TRI_WORDS), tri) &&
           differ('tris', sameWords(before.tris, tris, TRI_WORDS), triangle) &&
+          differ('tris', sameWords(before.tris, tris, TRI_WORDS), triangle) &&
           differ('runs', (i, j) => sameRun(before.runs[i], runs[j]), run) ? region.rects : squares()
       })
     },
@@ -393,9 +406,11 @@ export function createChanges(now = () => performance.now(), close = 0) {
       const corners = new Float32Array(tris.buffer)
       const filled = last.trisOf[layer].filter(hit(last.triBoxes[layer] ??= last.trisOf[layer].map((i) => triangleBox(corners, i))))
       const corners = new Float32Array(tris.buffer)
-      const faces = last.trisOf[layer].filter((i) => touches(...triBox(corners, i)))
+      const faces = last.trisOf[layer].filter(hit(last.lineBoxes[layer] ??= last.strokesOf[layer].map((i) => triBox(corners, i)))
       const corners = new Float32Array(tris.buffer)
-      const filled = last.trisOf[layer].filter((i) => touches(...triBox(corners, i)))
+      const filled = last.trisOf[layer].filter((i) => touches(...triBox(corners, i))))
+      const corners = new Float32Array(tris.buffer)
+      const filled = last.trisOf[layer].filter(hit(last.triBoxes[layer] ??= last.trisOf[layer].map((i) => triangleBox(corners, i))))
       return {
         ...frame, tris: pick(tris, filled, TRI_WORDS), triCount: filled.length, runs: last.runsOf[layer].map((i) => runs[i]).filter((r) => touches(r.x, r.y, r.w, r.h)),
         quads: pick(quads, some, WORDS), count: some.length, tris: pick(tris, filled, TRI_WORDS), triCount: filled.length,

@@ -672,7 +672,7 @@ priv fn vital_command(mut m: Model, msg: VitalMsg) {
     // The host stores the tables like those of "Own table…".
     for (id, from, to) in kept {
         if !noises.contains(id) {
-            m.table.pictures.push(TablePicture { id, points: table_points(x.waves[from..to]) })
+            m.table.pictures.push(TablePicture { id, points: table_points(x.waves[from..to], PICTURE_WAVES) })
             m.table.drawn += 1
         }
         m.table.made.push((id, x.waves[from..to].to_vec()))

@@ -66,8 +66,10 @@ Three envelopes and three LFOs can move almost every control of the Wavetable. T
 
 1. Open the panel of the Wavetable and drop an audio file on an [oscillator](words.md#oscillator), or press **Own table…** beside its picture. A sung or
    played note that changes slowly works best.
-2. The picture shows the waves that were cut, the first in front. Drag **First place** and **Last place** to use only a part.
-3. Press **Use**. The table takes the place of the old one, and **Position** moves through it. Undo brings the old one back.
+2. On top is the recording, with a small line at each place where a wave was cut. Drag **First place** and **Last place** to use only a part.
+3. Below, the picture shows the waves that were cut, the first in front. Drag the slider under it, or use its arrow keys, to go through them: each
+   one plays as you come to it, and **Hear** plays it again. Red marks show where a wave differs much from the one before. There it can click.
+4. Press **Use**. The table takes the place of the old one, and **Position** moves through it. Undo brings the old one back.
 
 A recording is cut at its pitch into up to 64 waves, spread over its length, so notes are in tune whatever was sung. Without a clear
 pitch it is cut into equal pieces, which sound rough. Of a long file only the first minute is used.

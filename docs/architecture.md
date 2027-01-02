@@ -1970,6 +1970,7 @@ app_support_failed(h)                            closes the panel, the clips cou
 app_table_sound(h, name: [u8], rate: f64, wave: u32, sound: [f32]) -> bool    opens "Own table…" with a mono recording; `wave` is the length of its waves if it is a table, else 0
 app_table_over(h, x: f64, y: f64) -> bool       whether a file dropped here becomes a table, of which app_table_sound then has the audio
 app_table_made(h, id: u32, mut out: [f32]) -> u32    audio of the table that was just made as this sample; forgotten once it is written
+app_table_wave(h, mut out: [f32]) -> u32         one turn of the wave that "Own table…" has chosen, for hearing it
 app_table_picture(h, id: u32, waves: [f32]) -> bool    audio of a table of the song, for its picture
 app_table_name(h, id: u32, mut out: [u8]) -> u32    name of a recording of the song
 app_capture_open(h, name: [u8], data: [u8]) -> bool    reads a `.nam` file for the effect that asked for one or that it was dropped on; false if nothing changed
@@ -2440,7 +2441,8 @@ Turn into drums: `390` listens to the clip in its argument (0 stops and forgets 
 See “Drums from the mouth”.
 
 Own tables: `297` with 0 chooses a file, with a sample id stores the table that `app_table_made` gives (an import of sounds made for Vital asks once for each table), and with a negative id wants the audio of
-that sample for `app_table_picture`. `298` saves the sample in its argument as a WAV file with a `clm ` note. `web/own-table.js` does both.
+that sample for `app_table_picture`. `298` saves the sample in its argument as a WAV file with a `clm ` note, and with 0 plays the wave
+that the panel has chosen, from `app_table_wave`. `web/own-table.js` does both.
 
 Amp captures: `333` with 0 chooses a `.nam` file for `app_capture_open`, and with a sample id stores the capture that `app_capture_made` gives.
 `web/amp-capture.js` does both.

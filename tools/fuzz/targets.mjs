@@ -752,6 +752,7 @@ const CALLS = {
     app_table_sound: ['h', 'text', 'rate', 'frames', 'f32'],
     app_table_over: ['h', 'px', 'px'],
     app_table_made: ['h', 'id', 'out'],
+    app_table_wave: ['h', 'out'],
     app_table_rate: ['h', 'id'],
     app_table_picture: ['h', 'id', 'f32'],
     app_table_name: ['h', 'id', 'out8'],

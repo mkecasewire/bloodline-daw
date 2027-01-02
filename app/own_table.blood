@@ -5,13 +5,17 @@
 namespace app;
 
 // Requests to the host; see docs/architecture.md. The first has 0 to choose a file, a sample id to keep the table that was just
-// made for it, and a negative id to give the audio of one that has no picture yet.
+// made for it, and a negative id to give the audio of one that has no picture yet. The second has a sample id to save, or 0 to play the
+// chosen wave.
 priv const OWN_TABLE: u32 = 297
 priv const OWN_TABLE_FILE: u32 = 298
 
 priv const MAKE_W: f64 = 460.0
-priv const MAKE_H: f64 = 396.0
-priv const MAKE_PICTURE_H: f64 = 200.0
+/// All but the landscape, which gives way in a low window.
+priv const MAKE_REST_H: f64 = 320.0
+priv const MAKE_LAND_H: f64 = 190.0
+priv const MAKE_LAND_LEAST_H: f64 = 80.0
+priv const MAKE_RECORDING_H: f64 = 66.0
 priv const MAKE_SLIDE_W: f64 = 260.0
 /// The longest recording that is cut, in seconds.
 priv const MAKE_LONG_S: f64 = 60.0
@@ -32,6 +36,9 @@ pub enum OwnTableMsg {
     Slide { end: TableEnd, at: f64 }
     Nudge { end: TableEnd, up: bool }
     LetGo
+    /// Chooses a wave, counted from 1, and plays it.
+    Wave { to: f32 }
+    Hear
     Use
 }
 
@@ -57,6 +64,11 @@ pub struct OwnTables {
     held: Option<TableEnd> = .None
     cut: Option<synth.CutTable> = .None
     picture: Vec<f32> = []
+    /// What the panel draws: the recording in columns, the heights of every wave, the waves where the tone jumps, and the one that is heard.
+    recorded: Vec<(f64, f64)> = []
+    land: Vec<Vec<f64>> = []
+    jumps: Vec<u64> = []
+    chosen: u64 = 0
     /// Grows with every new picture.
     drawn: u64 = 0
     /// Tables that the host has yet to keep, by their ids.
@@ -73,6 +85,11 @@ priv fn on_own_table(mut m: Model, msg: OwnTableMsg) {
             move_end(mut m, end, if end is .First { m.table.first + step } else { m.table.last + step })
         }
         .LetGo => m.table.held = .None
+        .Wave { to } => if to.is_finite() && !m.table.land.is_empty() {
+            m.table.chosen = std.f32.clamp(std.f32.round(to) - 1.0, 0.0, (m.table.land.len() - 1).to_f32()).to_u64()
+            m.ask(OWN_TABLE_FILE, 0.0)
+        }
+        .Hear => if !m.table.land.is_empty() { m.ask(OWN_TABLE_FILE, 0.0) }
         .Use => use_table(mut m)
     }
     m.stale = true
@@ -116,6 +133,8 @@ pub fn Model.table_sound(mut m: Model, name: str, rate: f64, wave: u64, sound: [
     m.table.first = 0.0
     m.table.last = 1.0
     m.table.held = .None
+    m.table.chosen = 0
+    m.table.recorded = recorded_columns(part)
     show_cut(mut m, .Some(move cut))
     true
 }
@@ -144,7 +163,10 @@ priv fn move_end(mut m: Model, end: TableEnd, at: f64) {
 }
 
 priv fn show_cut(mut m: Model, move cut: Option<synth.CutTable>) {
-    m.table.picture = if cut is .Some(x) { table_points(x.waves) } else { [] }
+    m.table.picture = if cut is .Some(x) { table_points(x.waves, PICTURE_WAVES) } else { [] }
+    m.table.land = if cut is .Some(x) { table_land(table_points(x.waves, synth.OWN_MOST)) } else { [] }
+    m.table.jumps = if cut is .Some(x) { table_jumps(x.waves) } else { [] }
+    m.table.chosen = std.num.min(m.table.chosen, std.u64.saturating_sub(m.table.land.len(), 1))
     m.table.cut = move cut
     m.table.drawn += 1
 }
@@ -166,6 +188,9 @@ priv fn close_own_table(mut m: Model) {
     m.table.sound = []
     m.table.cut = .None
     m.table.picture = []
+    m.table.recorded = []
+    m.table.land = []
+    m.table.jumps = []
     m.table.held = .None
     if m.menu is .OwnTable { m.menu = .None }
     m.stale = true
@@ -207,7 +232,7 @@ priv fn use_table(mut m: Model) {
 /// Takes the audio of a table of the song for its picture.
 pub fn Model.table_picture(mut m: Model, id: u32, waves: [f32]) -> bool {
     if !m.table.asked.contains(id) || m.table.pictures.view_of().any({ p => p.id == id }) || waves.len() < synth.OWN_WAVE || waves.len() > synth.OWN_MOST * synth.OWN_WAVE { return false }
-    m.table.pictures.push(TablePicture { id, points: table_points(waves) })
+    m.table.pictures.push(TablePicture { id, points: table_points(waves, PICTURE_WAVES) })
     m.table.drawn += 1
     m.stale = true
     true
@@ -215,10 +240,10 @@ pub fn Model.table_picture(mut m: Model, id: u32, waves: [f32]) -> bool {
 
 // The picture
 
-// Up to `PICTURE_WAVES` of the waves, evenly from the first to the last, each point the middle of the frames it stands for.
-priv fn table_points(waves: [f32]) -> Vec<f32> {
+// Up to `most` of the waves, evenly from the first to the last, each point the middle of the frames it stands for.
+priv fn table_points(waves: [f32], most: u64) -> Vec<f32> {
     let count = waves.len() / synth.OWN_WAVE
-    let rows = std.num.min(count, PICTURE_WAVES)
+    let rows = std.num.min(count, most)
     let each = synth.OWN_WAVE / WAVE_STEPS
     let out: Vec<f32> = Vec.with_capacity(rows * WAVE_STEPS)
     let top = 1.0e-6f32
@@ -277,27 +302,19 @@ priv fn own_buttons(mut v: ui.View<Msg>, m: Model, x: session.Device, side: u32,
 priv fn own_table_panel(mut v: ui.View<Msg>, m: Model) {
     let t: view OwnTables = m.table
     if t.sound.is_empty() { return }
-    let y = std.f64.max(0.0, (m.h - MAKE_H) / 2.0)
-    panel(mut v, m, (m.w - MAKE_W) / 2.0, y, MAKE_W, MAKE_H) { mut v =>
+    let land = std.f64.clamp(m.h - MAKE_REST_H - 4.0, MAKE_LAND_LEAST_H, MAKE_LAND_H)
+    let all = MAKE_REST_H + land
+    panel(mut v, m, (m.w - MAKE_W) / 2.0, std.f64.max(0.0, (m.h - all) / 2.0), MAKE_W, all) { mut v =>
         v.col("table", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 6.0 }) { mut v =>
             line(mut v, "title", "Own table for oscillator ${if t.side == 0 { "A" } else { "B" }}", 13.0, ui.FACE_SEMIBOLD, TEXT)
             whole_line(mut v, "name", t.name, 11.0, 0, DIM_TEXT)
-            let (w, h) = (MAKE_W - 30.0, MAKE_PICTURE_H)
-            v.stack("picture", ui.Box { w: px(w), h: px(h) }) { mut v =>
-                v.decorative()
-                if v.begin_memo("lines", t.drawn) is .Some(memo) {
-                    v.stack("paper", ui.Box { w: px(w), h: px(h) }) { mut v =>
-                        paper(mut v, w, h)
-                        for i in 0..PICTURE_LINES {
-                            let at = 1.0 - i.to_f64() / (PICTURE_LINES - 1).to_f64()
-                            stack_line(mut v, i, table_line(t.picture, at, 0.0), at, 1.0, w, h, if i + 1 == PICTURE_LINES { 2.0 } else { 1.0 }, if i + 1 == PICTURE_LINES { LINK } else { FILL })
-                        }
-                    }
-                    v.end_memo(move memo)
-                }
-            }
+            let w = MAKE_W - 30.0
+            recording_picture(mut v, m, t, w, MAKE_RECORDING_H)
             table_slider(mut v, t, .First, "First place", t.first)
             table_slider(mut v, t, .Last, "Last place", t.last)
+            land_picture(mut v, m, t, w, land)
+            wave_slider(mut v, m, t)
+            whole_line(mut v, "jumps", jump_words(t), 11.0, 0, if t.jumps.is_empty() { DIM_TEXT } else { RED })
             let words = table_words(t)
             whole_line(mut v, "words", words, 11.0, 0, TEXT)
             v.space()
@@ -311,8 +328,6 @@ priv fn own_table_panel(mut v: ui.View<Msg>, m: Model) {
         }
     }
 }
-
-priv const PICTURE_LINES: u64 = 17
 
 priv fn table_words(t: OwnTables) -> str {
     let .Some(cut) = t.cut else { return "There is no sound between these places, or too little of it." }
