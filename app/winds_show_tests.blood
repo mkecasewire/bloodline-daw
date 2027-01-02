@@ -1,0 +1,29 @@
+namespace app;
+
+test "winds double the groups an octave higher and show no bars without breath or tone" {
+    assert winds_groups(220.0, 0.6) == 4
+    assert winds_groups(440.0, 0.6) == 2 * winds_groups(220.0, 0.6)
+    assert winds_groups(440.0, 0.0) == 0 && winds_groups(0.0, 0.6) == 0
+}
+
+test "brass flares at the far end and bore changes the whole tube" {
+    assert winds_radius(2, 0.5, 1.0) > winds_radius(2, 0.5, 0.72)
+    assert winds_radius(2, 0.5, 0.72) == winds_radius(2, 0.5, 0.0)
+    assert winds_radius(1, 0.5, 1.0) == winds_radius(1, 0.5, 0.0)
+    assert winds_radius(0, 0.9, 0.5) > winds_radius(0, 0.1, 0.5)
+}
+
+test "winds read the measured tone only on the sounding track and release the scope" {
+    let r = air_rig(catalog.WINDS)
+    let track = r.m.track_of(edited(r))
+    r.m.face.device = edited(r)
+    r.m.meters([0.0f32, 0.0, 0.25, 0.12])
+    assert r.m.view_sources() == [track]
+    let report = Vec.filled(VIEWED, 0.0f32)
+    report[0] = track.to_f32()
+    report[V_TONE] = 440.0
+    assert r.m.viewed(0, report)
+    assert r.m.winds_hz(track) == 440.0 && r.m.winds_hz(track + 1) == 0.0
+    for _ in 0..64u64 { r.m.meters([0.0f32, 0.0, 0.0, 0.0]) }
+    assert r.m.view_sources().is_empty()
+}

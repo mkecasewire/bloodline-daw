@@ -149,7 +149,7 @@ pub fn Model.meters(mut m: Model, peaks: [f32]) {
         m.levels.push(Level { now: std.f64.max(x, was.now * 0.8), peak: std.f64.max(x, was.peak * 0.97) })
     }
     // Active stereo reports wake the host, so release the scope at silence.
-    if !m.mix_view.open && m.face.device != 0 && m.song.device(m.face.device) is .Some(x) && x.kind == catalog.SIBYL {
+    if !m.mix_view.open && m.face.device != 0 && m.song.device(m.face.device) is .Some(x) && (x.kind == catalog.SIBYL || x.kind == catalog.WINDS) {
         m.check_mix_view()
     }
     m.ticked = true
