@@ -11,6 +11,8 @@ takes the marks away.
 
 ## January 2027
 
+- **See what the chip plays.** In the window of [Chip](each-instrument.md), a field of coarse pixels draws the wave of every note
+  that sounds. The quick list runs along beside it, and a bright line shows where each note is in its envelope.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

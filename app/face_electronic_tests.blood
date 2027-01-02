@@ -45,7 +45,7 @@ test "electronic faces expose the step and envelope controls and turn the song l
         let level = if chip { catalog.CHIP_LEVEL } else { catalog.PHASE_LEVEL }
         let before = electronic_level(h, id, level)
         let x: i32 = (if chip { 510 } else { 1032 }) * 16
-        let y: i32 = (if chip { 297 } else { 279 }) * 16
+        let y: i32 = (if chip { 377 } else { 279 }) * 16
         let _ = step_surface(h, 2, 4, 0, x, y, mut header)
         let _ = step_surface(h, 3, 3, 0, x, y - 640, mut header)
         let _ = step_surface(h, 4, 5, 0, x, y - 640, mut header)
