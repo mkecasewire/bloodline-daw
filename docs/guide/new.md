@@ -11,6 +11,8 @@ takes the marks away.
 
 ## January 2027
 
+- **See every overtone of Harmonics as a crystal.** Dim crystals show colour A and B as you set them. While a note plays, they
+  light up as far as you hear them. Drag across them to shape the tone. See [Instruments](instruments.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
