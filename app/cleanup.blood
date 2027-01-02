@@ -166,7 +166,7 @@ priv fn cleanup_panel(mut v: ui.View<Msg>, m: Model) {
     let c = m.cleanup
     let noise = c.fault is .Noise
     let ready = m.tool.progress == 1.0 && !m.tool.applying
-    tool_panel(mut v, m, "Clean up", if noise { 307.0 } else { 273.0 }) { mut v =>
+    tool_panel(mut v, m, "Clean up", if noise { 322.0 } else { 288.0 }) { mut v =>
         cleanup_choices(mut v, m)
         strength_row(mut v, c)
         let hint = match c.fault {
@@ -185,7 +185,6 @@ priv fn cleanup_panel(mut v: ui.View<Msg>, m: Model) {
             tool_button(mut v, "After", ready, .After)
             button(mut v, "removed", "Hear what was removed", if ready { .Plain } else { .Off }, 150.0, 24.0, false, Msg.Tool { action: .Removed })
             if !ready { v.describe(ui.DISABLED, "") }
-
         }
     }
 }
