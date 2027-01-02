@@ -594,6 +594,19 @@ function transaction(db, mode, run) {
   })
 }
 
+/**
+ * Does `work`, which writes, and does it again if it came right after a write that found the disk full: the next transaction
+ * of Firefox can then only delete.
+ */
+async function pastFull(work) {
+  try {
+    return await work()
+  } catch (error) {
+    if (error?.name !== 'InvalidStateError') throw error
+    return work()
+  }
+}
+
 const leftKey = (song, key = LEFT_KEY) => songKey(key, song)
 
 function readLeft(song) {
@@ -642,6 +655,11 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
   let last = now()
   let release = () => {}
   const unsaved = new Map()
+  // The ids of a recording that could not be stored with the open song, so that the disk has nothing but the copy for a
+  // crash. Empty if it has no ids, and only the next page can try again.
+  let owed = null
+  // Whether that recording is over. One that waits for sound goes on after each piece.
+  let owedOver = true
   // Audio of an import that has no song yet: `{ sample, kept }`, where `kept` says that a saved project has stored it.
   const held = new Map()
   // Long recordings that were stored while they were decoded, as `{ key, of }`, where `of` is their song: by their id, or by the key
@@ -667,9 +685,9 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     (await transaction(db, 'readonly', (projects) => projects.get(SONGS_KEY))) ?? { next: FIRST + 1, last: FIRST, songs: [] }
 
   /** Everything about the open song, to go back to it when opening another one fails. */
-  const state = () => ({ song, current, history, writable, unreadable, last, release, waiting: [...unsaved], done: [...checked] })
+  const state = () => ({ song, current, history, writable, unreadable, last, release, owed, waiting: [...unsaved], done: [...checked] })
   function resume(old) {
-    ;({ song, current, history, writable, unreadable, last, release } = old)
+    ;({ song, current, history, writable, unreadable, last, release, owed } = old)
     unsaved.clear()
     for (const [id, sample] of old.waiting) unsaved.set(id, sample)
     checked.clear()
@@ -682,7 +700,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     const ways = [dropSounds, dropSteps, dropVideos]
     for (;;) {
       try {
-        return await work()
+        return await pastFull(work)
       } catch (error) {
         if (error?.name !== 'QuotaExceededError') throw error
         let freed = false
@@ -721,6 +739,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     writable = mine
     unreadable = false
     release = free
+    owed = null
     unsaved.clear()
     fresh.clear()
     checked.clear()
@@ -1101,6 +1120,8 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
       const changed = !sameBytes(current, json)
       const first = !current
       let arrived = []
+      // How many files that are only in memory found no room. The song and everything else in it are still saved.
+      let left = 0
       if (changed || history.staged.size || unsaved.size) {
         let room = true
         const change = (next, versions, projects, samples) => {
@@ -1110,7 +1131,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
           for (const id of listed) {
             const waiting = held.get(id)
             let key
-            if (unsaved.has(id)) stagedKeys.push(stage(next, samples, id, unsaved.get(id)))
+            if (!left && unsaved.has(id)) stagedKeys.push(stage(next, samples, id, unsaved.get(id)))
             else if (waiting && !(waiting.kept && next.links.has(id))) {
               key = audioKey(next, id)
               arrived.push([key, waiting])
@@ -1142,26 +1163,37 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
           put(0)
           return stagedKeys.concat(arrived.map(([key]) => key))
         }
+        const withoutSteps = () => write(change, undefined, json, saved).catch((error) => {
+          if (error?.name !== 'QuotaExceededError' || !unsaved.size) throw error
+          left = unsaved.size
+          // Without the error, which opens a dialog: that came when the file did not fit, and must not cover the next recording.
+          report(`${left === 1 ? 'An audio file' : `${left} audio files`} could not be saved with the song: ${explain(error)}. Keep this window open, or export your mix.`)
+          return write(change, undefined, json, saved)
+        })
         // They are worth less than anything else: without room for them, the song is saved alone.
         const added = steps?.length
-          ? await commitOnce(change, json, saved).catch((error) => {
+          ? await pastFull(() => commitOnce(change, json, saved)).catch((error) => {
               if (error?.name !== 'QuotaExceededError') throw error
               room = false
-              return write(change, undefined, json, saved)
+              return withoutSteps()
             })
-          : await write(change, undefined, json, saved)
+          : await withoutSteps()
         taken = steps
         current = json
-        unsaved.clear()
+        if (!left) unsaved.clear()
         for (const [, waiting] of arrived) waiting.kept = true
         if (added.length) converter?.schedule(added)
-        if (changed && song === FIRST) await dropBackup().catch((error) => console.warn('The copy from before the update stays', error))
+        if (changed && !left && song === FIRST) await dropBackup().catch((error) => console.warn('The copy from before the update stays', error))
+      }
+      if (owed && !owes()) {
+        if (owedOver) await dropRescue()
+        owed = null
       }
       dropLeft(song)
       // Saving the live project must still succeed if there is no room for a copy.
       if (first) last = now()
-      if (now() - last >= INTERVAL && !history.snapshot) await checkpoint('')
-      return true
+      if (!left && now() - last >= INTERVAL && !history.snapshot) await checkpoint('')
+      return !left
     } catch (error) {
       report(`Your last changes could not be saved: ${explain(error)}. Keep this window open, or export your mix.`, error)
       return false
@@ -1260,6 +1292,8 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
       else await write(replace, id, json)
       current = json
       dropLeft(song)
+      // The version that took the place of the song does not have the recording.
+      if (owes()) owed = []
       unsaved.clear()
       fresh.clear()
       last = time
@@ -1584,6 +1618,7 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
   const rescueKey = () => songKey(RESCUE_KEY, song)
   // The recording under way. Each write stands alone, because the project does not know about it yet.
   let keeping = false
+  const owes = () => !!owed && (!owed.length || owed.some((id) => unsaved.has(id) || history.staged.has(id)))
   async function keepPieces(pieces) {
     if (!writable || !keeping) return
     try {
@@ -1596,7 +1631,11 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
 
   /** Forgets the recording, or only its sound before the frame `before`. */
   function dropRescue(before) {
-    if (before === undefined) keeping = false
+    if (owes()) return
+    if (before === undefined) {
+      keeping = false
+      owed = null
+    }
     if (!writable) return
     const mine = rescueKey()
     return transaction(db, 'readwrite', (_, samples) => {
@@ -1670,12 +1709,17 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
     /**
      * Keeps a recording while it is made, so that a crash or a reload does not lose it. `begin(info)` replaces the one
      * before, `piece(frame, channels)` adds sound, `notes(number, part)` what was played, and `end()` forgets it all, once
-     * the project has the recording, or `end(frame)` only the sound before a frame. `read()` gives what an earlier page left, as `{ ...info, from, end, channels, notes }`,
+     * the project has the recording, or `end(frame)` only the sound before a frame. After `hold(ids, over)` neither the next recording
+     * nor `end` takes it away until the samples `ids` are stored with the song, which forgets it if it is `over`; without ids, until the song is opened again. `read()` gives what an earlier page left, as `{ ...info, from, end, channels, notes }`,
      * or undefined. The frames `from` and `end` and the number of channels are there only with sound, which
      * `sound(channel)` reads, one at a time to save memory.
      */
     rescue: {
       begin: (info) => enqueue(async () => {
+        if (writable && owes()) {
+          keeping = false
+          return report('Your last recording is not stored in the song yet, so its copy stays. The new one goes on without a copy: a crash would lose it.')
+        }
         await dropRescue()
         keeping = true
         await keepPieces([[info, rescueKey()]])
@@ -1687,6 +1731,9 @@ export async function openStore(report, now = Date.now, wanted, { flac, dropSoun
       }),
       notes: (number, part) => enqueue(() => keepPieces([[part, [rescueKey(), 'notes', number]]])),
       end: (before) => enqueue(() => dropRescue(before)),
+      hold: (ids = [], over = true) => enqueue(() => {
+        if (!owes()) [owed, owedOver] = [ids, over]
+      }),
       read: () => enqueue(readRescue),
       sound: (channel) => enqueue(() => readSound(channel)),
     },

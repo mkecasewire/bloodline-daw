@@ -97,7 +97,23 @@ test "times are guessed from the notes that begin on the voice, and named a gues
     for (k, beat) in [(0u64, 4.0f64), (1, 6.6), (2, 7.4), (3, 9.8)] { assert std.f64.abs(got[k] - beat) < 0.05 }
     assert r.m.notice == "Only a guess, from the notes that begin on Lead vocal. Listen, and drag the words that are wrong." && r.m.song.lyrics()[1].words.is_empty()
     r.press_button("Guess all lines")
-    assert r.m.notice.starts_with("Only a guess: no notes begin on Lead vocal") && sung_at(r.m, 0) == got && sung_at(r.m, 1).len() == 4
+    assert sung_at(r.m, 0) == got && sung_at(r.m, 1).is_empty()
+    assert r.m.notice == "The remaining lines start at or after the end of the voice."
+}
+
+test "guess all lines does not place words after the end of a voice clip it overlaps" {
+    let r = word_rig([4.0, 12.0])
+    let track = r.m.song.add_track("Lead vocal") ?? 0
+    // 2 seconds of silence at 120 BPM = 4 beats, so the clip runs from beat 4.0 to beat 8.0.
+    let data = Vec.filled(16000u64, 0.0f32)
+    let id = r.m.song.begin_sample("quiet", 8000.0, 1, 16000) ?? 0
+    assert r.m.song.feed_sample(id, data, data) && r.m.song.add_clip(track, id, 4.0).is_some()
+    r.redraw()
+    r.press_button("Guess all lines")
+    let got = sung_at(r.m, 0)
+    assert got.len() == 4
+    for b in got { assert b <= 8.0 }
+    assert sung_at(r.m, 1).is_empty()
 }
 
 test "the large view shows both of two singers who overlap" {

@@ -169,7 +169,7 @@ pub fn Model.place_phrases(mut m: Model) {
 // nothing from the first of these beats to the second. Call it within a gesture.
 priv fn Model.phrase_track(mut m: Model, p: phrases.Phrase, track: Option<u32>, room: Option<(f64, f64)>) -> Option<u32> {
     if track is .Some(id) && m.song.track(id) is .Some(t) && t.kind == session.TRACK && t.frozen.is_none() {
-        let silent = t.instrument.is_none()
+        let silent = !m.song.plays_notes(id)
         let fits = t.instrument is .Some(d) && suits(d.kind, p)
         let free = if room is .Some((from, to)) {
             (fits || (silent && !has_clips(m, id))) && !m.song.project().clips.view_of().any({ c => c.track == id && c.start < to && c.end(m.bpm()) > from })
@@ -245,7 +245,7 @@ priv fn Model.phrase_beside(mut m: Model, index: u64, row: Option<u32>, track: O
 /// Fills a cell with a phrase and gives its track an instrument if it has none. Call it within a gesture.
 pub fn Model.phrase_in_cell(mut m: Model, index: u64, to: Place) -> bool {
     let .Some(p) = phrase_of(index) else { return false }
-    if m.song.track(to.track) is .Some(t) && t.instrument.is_none() && t.frozen.is_none() { m.phrase_sound(to.track, p) }
+    if m.song.track(to.track) is .Some(t) && !m.song.plays_notes(to.track) && t.frozen.is_none() { m.phrase_sound(to.track, p) }
     m.song.set_cell_notes(to.row, to.track, p.name, p.beats(), m.phrase_notes(p)).is_some()
 }
 
