@@ -139,3 +139,16 @@ test "a track named Melody from Ideas is no snare, and no instrument without dru
         let _ = on(mut r.m, .Escape, ui.Cmds.new())
     }
 }
+
+test "correcting a first balance changes only that track and zero restores the original levels" {
+    let r = balance_rig()
+    let before = r.m.song.save()
+    open_levels(mut r)
+    let old = r.m.levels_start.made.moves[0]
+    r.press_button("Part after, Guitar")
+    let same = r.m.levels_start.made.moves[0]
+    assert old.gain == same.gain && old.pan == same.pan && old.low_cut == same.low_cut
+    assert track_db(r, 1) == -13.0
+    r.m.on_levels(.Amount { percent: 0.0 })
+    assert r.m.song.save() == before
+}

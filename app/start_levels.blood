@@ -14,6 +14,7 @@ pub enum LevelsMsg {
     /// Leaves a track as it is, or not any more.
     Leave { id: u32 }
     Slide { at: f64, phase: Phase }
+    Amount { percent: f64 }
     Step { up: bool }
     Reset
     /// Plays the song with the proposal, or as it was.
@@ -42,6 +43,9 @@ pub struct StartLevels {
     percent: f64 = 100.0
     sliding: bool = false
     first: u64 = 0
+    selectors: Vec<poraui.PickerState> = []
+    plan: Vec<advice.Move> = []
+    changed: Option<u64> = .None
     /// What is proposed at `percent`, in the order of `picks`.
     made: advice.Balance = advice.Balance { moves: [] }
     /// The volume and pan of each before it.
@@ -50,10 +54,10 @@ pub struct StartLevels {
 
 priv const LISTEN_LEVELS: u32 = 281
 priv const STOP_LEVELS: u32 = 282
-priv const LEVELS_W: f64 = 640.0
-priv const LEVELS_PAGE: u64 = 8
-priv const LEVELS_ROW: f64 = 26.0
-priv const LEVELS_H: f64 = 416.0
+priv const LEVELS_W: f64 = 920.0
+priv const LEVELS_PAGE: u64 = 5
+priv const LEVELS_ROW: f64 = 46.0
+priv const LEVELS_H: f64 = 524.0
 
 /// Whether the song holds a balance that is only being tried.
 pub fn Model.trying_levels(m: Model) -> bool { m.levels_start.trial && m.menu is .StartLevels && m.song.in_trial() }
@@ -61,7 +65,7 @@ pub fn Model.trying_levels(m: Model) -> bool { m.levels_start.trial && m.menu is
 /// Comes before every message. Playing and the panel's own controls keep the balance, anything else finds the song as it was.
 /// True if that was all the message had to do.
 pub fn Model.end_levels(mut m: Model, msg: Msg) -> bool {
-    if !m.levels_start.trial || msg is .StartLevels { .. } | .Hover { .. } | .PlayStop | .Continue | .Stop { return false }
+    if !m.levels_start.trial || msg is .StartLevels { .. } | .LevelsPart { .. } | .Hover { .. } | .PlayStop | .Continue | .Stop { return false }
     m.close_levels()
     msg is .Escape | .Undo
 }
@@ -108,10 +112,17 @@ pub fn Model.on_levels(mut m: Model, msg: LevelsMsg) {
             let at = advice.PARTS.find_index({ x => x == m.levels_start.picks[i].part }) ?? 0
             m.levels_start.picks[i].part = advice.PARTS[(at + if up { 1 } else { n - 1 }) % n]
             m.levels_start.picks[i].chosen = true
+            m.levels_start.changed = .Some(i)
+            m.levels_start.selectors[i] = level_selector(m.levels_start.picks[i].part)
         }
         .Leave { id } => {
             let .Some(i) = m.levels_start.picks.find_index({ x => x.id == id }) else { return }
             m.levels_start.picks[i].leave = !m.levels_start.picks[i].leave
+            m.levels_start.changed = .Some(i)
+        }
+        .Amount { percent } => {
+            if !percent.is_finite() { return }
+            m.levels_start.percent = std.f64.clamp(percent, 0.0, 100.0)
         }
         .Slide { at, phase } => {
             m.levels_start.sliding = phase is .Down | .Move
@@ -162,6 +173,7 @@ priv fn Model.start_trial(mut m: Model) {
     m.levels_start.trial = true
     m.levels_start.after = true
     m.levels_start.first = 0
+    m.levels_start.selectors = [level_selector(x.part) for x in m.levels_start.picks]
     m.song.begin_trial()
     m.try_levels()
 }
@@ -189,6 +201,7 @@ pub fn Model.levels_heard(mut m: Model, progress: f64, data: [u8]) -> bool {
         m.levels_start.problem = "The song has changed in the meantime. Listen again."
         return true
     }
+    m.levels_start.plan = []
     let old = std.mem.replace(mut m.levels_start.picks, [])
     let picks: Vec<Stood> = []
     for h in rows {
@@ -291,11 +304,29 @@ pub fn Model.main_free(m: Model) -> bool {
 }
 
 // Puts what is heard into the song, always from how it was. The louder one of before and after is turned down on Main.
+fn Model.pick_level_part(mut m: Model, i: u64, event: poraui.PickerEvent, mut cmds: ui.Cmds<Msg>) {
+    if !m.trying_levels() || i >= m.levels_start.selectors.len() { return }
+    if m.levels_start.selectors[i].apply(event, mut cmds) is .Some(k) && k < advice.PARTS.len() {
+        m.levels_start.picks[i].part = advice.PARTS[k]
+        m.levels_start.picks[i].chosen = true
+        m.levels_start.changed = .Some(i)
+        m.try_levels()
+    }
+    m.stale = true
+}
+
 priv fn Model.try_levels(mut m: Model) {
     let _ = m.song.restart()
     let stands = m.stands()
     m.levels_start.was = [(x.gain, x.pan) for x in stands]
-    m.levels_start.made = advice.balance(m.levels_start.heard[0], m.levels_start.heard, stands, m.levels_start.percent / 100.0, m.main_free())
+    // A new guess can change how the adviser groups other tracks. Keep their accepted moves intact.
+    let changed = std.mem.replace(mut m.levels_start.changed, .None)
+    if m.levels_start.plan.len() != stands.len() || changed.is_some() {
+        let all = advice.balance(m.levels_start.heard[0], m.levels_start.heard, stands, 1.0, m.main_free())
+        if changed is .Some(i) && m.levels_start.plan.len() == stands.len() { m.levels_start.plan[i] = all.moves[i] }
+        else { m.levels_start.plan = all.moves.clone() }
+    }
+    m.levels_start.made = advice.balance_amount(m.levels_start.heard[0], m.levels_start.heard, stands, m.levels_start.plan, m.levels_start.percent / 100.0, m.main_free())
     let louder = m.levels_start.made.after - m.levels_start.made.before
     if m.levels_start.after { m.put_levels(-std.f64.max(0.0, louder)) }
     else if m.main_free() { let _ = m.song.set_stands([], .Some(shifted_gain(m.song.project().master_gain, std.f64.min(0.0, louder)))) }
@@ -373,9 +404,7 @@ priv fn levels_waiting(mut v: ui.View<Msg>, s: StartLevels, w: f64) {
 priv fn levels_result(mut v: ui.View<Msg>, m: Model, w: f64) {
     let s = m.levels_start
     let end = std.num.min(s.first + LEVELS_PAGE, s.picks.len())
-    v.col("rows", ui.Box { h: px(LEVELS_PAGE.to_f64() * LEVELS_ROW) }) { mut v =>
-        for i in s.first..end { v.row_ix(i, ui.Box { h: px(LEVELS_ROW), gap: 6.0, align: .Center }) { mut v => levels_row(mut v, m, i, w) } }
-    }
+    levels_table(mut v, m, w, end)
     v.row("pages", ui.Box { h: px(22.0), gap: 6.0, align: .Center }) { mut v =>
         let main = if s.made.main < -0.05 { "Main goes down by ${short_number(-s.made.main, 1)} dB, so that there is room to spare." } else { "Main has room to spare and stays as it is." }
         write(mut v, if m.main_free() { main } else { "The volume of Main moves by itself and stays as it is." }, 0.0, 4.0, w - 170.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
@@ -383,7 +412,12 @@ priv fn levels_result(mut v: ui.View<Msg>, m: Model, w: f64) {
         if s.first > 0 { button(mut v, "back", "Previous", .Plain, 74.0, 22.0, false, ask_levels(.Page { next: false })) }
         if end < s.picks.len() { button(mut v, "more", "Next", .Plain, 62.0, 22.0, false, ask_levels(.Page { next: true })) }
     }
-    levels_slider(mut v, s, w)
+    v.row("amount", ui.Box { h: px(50.0), gap: 10.0, align: .Center }) { mut v =>
+        poraui.slider(mut v, "slider", "How much", s.percent.to_f32(), pora_theme(m), poraui.Slider { width: (w - 88.0).to_f32(), step: 5.0 }) { amount =>
+            ask_levels(.Amount { percent: amount.to_f64() })
+        }
+        button(mut v, "reset", "Reset", .Plain, 72.0, 24.0, false, ask_levels(.Reset))
+    }
     v.row("listen", ui.Box { h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
         button(mut v, "play", if m.clock.playing { "Stop playing" } else { "Play" }, .Plain, 92.0, 24.0, false, Msg.PlayStop)
         group(mut v, "which") { mut v =>
@@ -399,64 +433,5 @@ priv fn levels_result(mut v: ui.View<Msg>, m: Model, w: f64) {
         v.space()
         button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
         button(mut v, "apply", "Apply", .On, 90.0, 26.0, false, ask_levels(.Apply))
-    }
-}
-
-priv fn levels_row(mut v: ui.View<Msg>, m: Model, i: u64, w: f64) {
-    let s = m.levels_start
-    let x = s.picks[i]
-    let .Some(t) = m.song.track(x.id) else { return }
-    let small = ui.Font.sized(11.0, 0)
-    let named = std.f64.max(80.0, w - 448.0)
-    v.stack("name", ui.Box { w: px(named), h: px(16.0) }) { mut v => write(mut v, t.name, 0.0, 1.0, named, 14.0, TEXT, small) }
-    group(mut v, "part") { mut v =>
-        value_button(mut v, "before", "Part before, ${t.name}", "\u{2212}", .Plain, 22.0, 20.0, ui.Font.aligned(13.0, 0, .Center), ask_levels(.Part { id: x.id, up: false }))
-        value_button(mut v, "part", "What ${t.name} is", x.part.name(), .Plain, 58.0, 20.0, ui.Font.aligned(11.0, 0, .Center), ask_levels(.Part { id: x.id, up: true }))
-        value_button(mut v, "after", "Part after, ${t.name}", "+", .Plain, 22.0, 20.0, ui.Font.aligned(13.0, 0, .Center), ask_levels(.Part { id: x.id, up: true }))
-    }
-    let to = s.made.moves[i]
-    let why = m.why_still(i)
-    let says = why.clone()
-    if why.is_empty() {
-        says = "${gain_text(s.was[i].0)} → ${gain_text(to.gain)}${if to.short { " (most)" } else { "" }}"
-    }
-    let more: Vec<str> = []
-    if to.pan != s.was[i].1 { more.push(pan_text(to.pan)) }
-    if to.low_cut is .Some(hz) { more.push("cut ${short_number(hz, 0)} Hz") }
-    v.stack("says", ui.Box { w: px(264.0), h: px(16.0) }) { mut v =>
-        write(mut v, says, 0.0, 1.0, if more.is_empty() { 264.0 } else { 172.0 }, 14.0, if why.is_empty() { TEXT } else { DIM_TEXT }, small)
-        write(mut v, std.text.join(more, ", "), 176.0, 1.0, 88.0, 14.0, DIM_TEXT, small)
-    }
-    value_button_with(mut v, "leave", "Leave ${t.name} as it is", "Leave", if x.leave { .On } else { .Plain }, 60.0, 20.0, ui.Font.aligned(11.0, 0, .Center), ask_levels(.Leave { id: x.id })) { mut v =>
-        v.describe(if x.leave { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-    }
-}
-
-priv fn levels_slider(mut v: ui.View<Msg>, s: StartLevels, all: f64) {
-    let w = all - 80.0
-    let text = "${s.percent.to_u32()}%"
-    let sliding = s.sliding
-    v.row("amount", ui.Box { h: px(22.0) }) { mut v =>
-        write(mut v, "How much", 0.0, 3.0, 80.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
-        v.space()
-        v.stack("bar", ui.Box { w: px(w), h: px(19.0) }) { mut v =>
-            block(mut v, 0.0, 0.0, w, 19.0, rgb(BUTTON_EDGE))
-            block(mut v, 1.0, 1.0, w - 2.0, 17.0, rgb(BUTTON))
-            block(mut v, 1.0, 15.0, (w - 2.0) * s.percent / 100.0, 3.0, rgb(LINK))
-            write(mut v, text, 0.0, 1.0, w, 14.0, TEXT, ui.Font.aligned(10.5, 0, .Center))
-            let clear = invisible(mut v)
-            v.button_box("press", "How much", .Fill, .Fill, clear, ask_levels(.Reset))
-            describe_placed(mut v, s.percent / 100.0, text, "")
-            for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] { v.on_key(key, ui.Mods {}, ask_levels(.Step { up })) }
-            v.on_input(|move e| {
-                let at = e.x.to_f64() / w
-                match e.kind {
-                    .Down { button: .Left, clicks } => .Send(ask_levels(if clicks == 2 { .Reset } else { .Slide { at, phase: .Down } }))
-                    .Move => if sliding { .Send(ask_levels(.Slide { at, phase: .Move })) } else { .Pass }
-                    .Up { .. } | .Cancel => .Send(ask_levels(.Slide { at, phase: .Up }))
-                    _ => .Pass
-                }
-            })
-        }
     }
 }

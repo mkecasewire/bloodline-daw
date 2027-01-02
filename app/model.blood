@@ -364,6 +364,7 @@ pub enum Msg {
     /// For the panel that gives clips a groove; see `on_groove`.
     Groove { msg: GrooveMsg }
     StartLevels { msg: LevelsMsg }
+    LevelsPart { i: u64, event: poraui.PickerEvent }
     Room { msg: RoomMsg }
     Alike { msg: AlikeMsg }
     Blend { msg: BlendMsg }
