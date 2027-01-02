@@ -175,8 +175,8 @@ priv fn meters_floor() -> poraui.ChartSeries {
 priv fn meters_plot(left: f64, top: f64, w: f64, h: f64, large: bool) -> (f64, f64, f64, f64) {
     if large {
         // "−90 dB" is the widest tick. The last frequency name needs half its width at the right.
-        let gutter = 8.0 + 36.0
-        let edge = 16.0
+        let gutter = 8.0 + 38.0
+        let edge = 21.0
         (left + gutter, top + 8.0, std.f64.max(16.0, w - gutter - edge), std.f64.max(16.0, h - 8.0 - 28.0))
     } else {
         (left, top + 8.0, std.f64.max(16.0, w - 6.0), std.f64.max(16.0, h - 8.0 - 6.0))
@@ -232,7 +232,8 @@ priv fn meters_spectrum_levels(m: Model) -> poraui.ChartData {
     for i in 0..seen.len() {
         if seen[i].values.is_empty() { continue }
         let ink = if i == 0 { METER_LEVEL } else { METER_OTHER }
-        series.push(poraui.ChartSeries { label: mix_source_name(m, seen[i].source), values: meters_band_dbs(seen[i].values, true), color: .Some(pora(ink)) })
+        // The space keeps the label at the pointer from cutting off the last letter.
+        series.push(poraui.ChartSeries { label: "${mix_source_name(m, seen[i].source)}\u{a0}", values: meters_band_dbs(seen[i].values, true), color: .Some(pora(ink)) })
     }
     meters_chart_data(move labels, move series)
 }
@@ -245,12 +246,14 @@ priv fn meters_spectrum(mut v: ui.View<Msg>, m: Model, left: f64, top: f64, w: f
         legend: false, tooltip: false, disabled: true, animate: false, from_zero: true
     }
     let pad = ui.Insets { left: left.to_f32(), top: top.to_f32(), right: 0.0, bottom: 0.0 }
-    v.stack(if large { "spectrum" } else { "spectrum-small" }, ui.Box { w: px(w), h: px(h), pad }) { mut v =>
+    v.stack(if large { "spectrum" } else { "spectrum-small" }, ui.Box { w: px(left + w), h: px(top + h), pad }) { mut v =>
         v.stack("areas", ui.Box { w: px(w), h: px(h) }) { mut v =>
             // The stored numbers of the areas are heights and a floor, which nobody should hear.
             v.decorative()
             let paint = pora_theme(m)
             paint.disabled_opacity = 1.0
+            // The chart of the levels writes the numbers of both axes. Written twice they lie on each other.
+            paint.muted = poraui.core.with_alpha(paint.muted, 0.0)
             let idle = poraui.ChartState.new()
             if meters_spectrum_behind(m) is .Some(behind) {
                 let quiet = poraui.Chart { grid: false, ..spec }

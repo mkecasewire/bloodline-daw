@@ -25,7 +25,7 @@ test "the panel asks for Main, then the chosen track and one beside it, and for 
     assert r.m.viewed(0, view_report(a, 1.0, 1.0, 442.0, 10, 20))
     assert r.m.viewed(1, view_report(b, 1.0, 1.0, 442.0, 30, 40))
     let levels = meters_spectrum_levels(r.m)
-    assert levels.series() == 2 && levels.name(0) == mix_source_name(r.m, a) && levels.name(1) == mix_source_name(r.m, b)
+    assert levels.series() == 2 && levels.name(0).starts_with(mix_source_name(r.m, a)) && levels.name(1).starts_with(mix_source_name(r.m, b))
     assert levels.value(0, 15) == -24.0 && levels.value(1, 15) == -80.0
     // The panel follows another choice. A track is not compared with itself, nor with one that is gone.
     choose_track(mut r.m, b)
@@ -139,15 +139,16 @@ test "the spectrum chart keeps the bands in dB" {
     // The floor is −90, and the area above it reaches the band in dB: −90 + 66 = −24.
     assert data.value(0, 15) == -90.0 && data.value(1, 15) == 66.0 && data.value(1, 0) == 10.0
     let levels = meters_spectrum_levels(r.m)
-    assert levels.series() == 1 && levels.name(0) == "Main"
-    assert "${levels.name(0)} ${levels.text(levels.value(0, 15))}" == "Main -24 dB"
+    assert levels.series() == 1 && levels.name(0) == "Main\u{a0}"
+    assert levels.text(levels.value(0, 15)) == "-24 dB"
     assert data.value(2, 15) == -24.0 && data.text(-20.0).contains("dB")
 }
 
+// Every text that can be seen.
 priv fn meters_words(r: Rig) -> Vec<str> {
     let bytes = Vec.filled<u8>(65536, 0)
     assert r.s.copy_text(mut bytes).to_u64() <= bytes.len()
-    [std.text.from_utf8_slice(bytes[run.byte_off.to_u64()..run.byte_off.to_u64() + run.byte_len.to_u64()]) ?? "" for run in r.s.shell.core.fb.runs]
+    [std.text.from_utf8_slice(bytes[run.byte_off.to_u64()..run.byte_off.to_u64() + run.byte_len.to_u64()]) ?? "" for run in r.s.shell.core.fb.runs if run.rgba[3] != 0]
 }
 
 test "the label at the pointer names the real level of each source" {
@@ -164,9 +165,13 @@ test "the label at the pointer names the real level of each source" {
     let words = meters_words(r)
     let data = meters_spectrum_levels(r.m)
     let (loud, quiet) = (data.text(-24.0), data.text(-80.0))
-    for word in ["Main", loud.clone(), quiet.clone()] { assert words.contains(word) }
+    for word in ["Main\u{a0}", loud.clone(), quiet.clone()] { assert words.contains(word) }
     for word in [data.text(66.0), "Total"] { assert !words.contains(word) }
-    assert r.has_control_value("Spectrum", "${hz_text(band_hz(15.0))}: Main $loud, ${mix_source_name(r.m, other)} $quiet")
+    assert r.has_control_value("Spectrum", "${hz_text(band_hz(15.0))}: Main\u{a0} $loud, ${mix_source_name(r.m, other)}\u{a0} $quiet")
+    // The numbers of the axes are written once.
+    let numbers = 0u64
+    for word in words { if word == data.text(-40.0) { numbers += 1 } }
+    assert numbers == 1
     // Nothing else of the spectrum is read out: the areas hold heights, not levels.
     assert r.controls("Spectrum beside").is_empty() && r.controls("Spectrum fill").is_empty() && r.controls("Spectrum").len() == 2
 }
