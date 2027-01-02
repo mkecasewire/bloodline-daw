@@ -43,6 +43,12 @@ priv struct SoundMarks { stars: Vec<u64>, used: Vec<u64>, starts: Vec<str> = [] 
 /// The panel. The search, the group and the instruments stay for Previous and Next once it is closed.
 pub struct SoundBrowser {
     pub open: bool = false
+    /// It is open in the window of an instrument, not in the page.
+    window: bool = false
+    /// The panel below that the page (false) or the window (true) has to get back when it is in front again.
+    due: Option<(bool, Option<Dock>)> = .None
+    /// A message of the other surface took back the sound of the chosen row. Enter tries it again.
+    lifted: bool = false
     /// The song holds the sound `picked` in a gesture.
     pub trying: bool = false
     pub picked: Option<SoundOf> = .None
@@ -127,34 +133,74 @@ priv fn listed_sound(of: SoundOf, name: str, kind: u32, group: u64) -> ListedSou
 /// The project to store does not have a sound that is only being tried.
 pub fn Model.trying_sound(m: Model) -> bool { m.browse.open && m.browse.trying && m.song.in_trial() }
 
+// Whether the list is open in the surface that is in front.
+fn Model.sounds_here(m: Model) -> bool { m.browse.open && m.browse.window == m.face.front }
+
 /// Comes before every message, as `end_groove`. Playing and the panel's own controls keep the sound that is tried, anything
 /// else finds the song as it was. True if that was all the message had to do.
+/// A message of the other surface leaves the list open there, with nothing tried. Only another list takes its place.
 pub fn Model.end_sounds(mut m: Model, msg: Msg) -> bool {
-    if !m.browse.open { return false }
-    if msg is .Browse { .. } | .Hover { .. } { return false }
+    if !m.browse.open || msg is .Hover { .. } { return false }
+    let here = m.sounds_here()
+    if here && msg is .Browse { .. } { return false }
     if msg is .PlayStop | .Continue | .Stop { m.hush_phrase(); return false }
     let tried = m.browse.trying
-    m.close_sounds()
-    msg is .Escape || (tried && msg is .Undo)
+    if here || msg is .Browse { .. } { m.close_sounds() } else { m.lift_sound() }
+    (here && msg is .Escape) || (tried && msg is .Undo | .Escape)
 }
 
 // Another song or something of the host may have closed the panel or the gesture.
 fn Model.check_sounds(mut m: Model) {
-    if m.browse.open && (!(m.menu is .SoundBrowser) || (m.browse.trying && !m.song.in_trial())) { m.close_sounds() }
+    if !m.browse.open { return }
+    let gone = !m.browse.adds && m.song.track(m.browse.dock.track).is_none()
+    if gone || (m.sounds_here() && !(m.menu is .SoundBrowser)) || (m.browse.trying && !m.song.in_trial()) { m.close_sounds() }
 }
 
-fn Model.close_sounds(mut m: Model) {
+/// Comes after the page or the window was put in front: it gets its panel back, and a list that was closed meanwhile goes.
+pub fn Model.settle_sounds(mut m: Model) {
+    if m.browse.due is .Some((window, dock)) && window == m.face.front {
+        m.browse.due = .None
+        m.dock = dock
+        m.check_dock()
+        m.stale = true
+    }
+    if m.menu is .SoundBrowser && !m.sounds_here() { m.menu = .None; m.stale = true }
+}
+
+/// Opens this panel below in the surface that has the list, at once or when it is in front again.
+pub fn Model.sounds_dock(mut m: Model, dock: Option<Dock>) {
+    if m.sounds_here() { m.dock = dock } else { m.browse.due = .Some((m.browse.window, dock)) }
+}
+
+// Takes the sound that is tried out of the song.
+priv fn Model.take_back(mut m: Model) {
     m.hush_phrase()
-    if m.menu is .SoundBrowser { m.menu = .None }
     if m.browse.trying {
         // What is still on its way comes too late.
         m.own.goal = .None
         if m.song.in_trial() {
             m.song.cancel()
-            m.dock = m.browse.before
+            m.sounds_dock(m.browse.before)
         }
         m.check_dock()
     }
+    m.browse.trying = false
+    m.browse.asking = false
+    m.browse.picked = .None
+    m.drop_brought()
+}
+
+// The same for the list in the other surface, which stays at its row.
+priv fn Model.lift_sound(mut m: Model) {
+    if !m.browse.trying { return }
+    m.take_back()
+    m.browse.lifted = true
+    m.stale = true
+}
+
+fn Model.close_sounds(mut m: Model) {
+    m.take_back()
+    if m.sounds_here() && m.menu is .SoundBrowser { m.menu = .None }
     m.forget_tries()
 }
 
@@ -163,8 +209,12 @@ priv fn Model.forget_tries(mut m: Model) {
     m.browse.trying = false
     m.browse.asking = false
     m.browse.picked = .None
-    for id in std.mem.replace(mut m.browse.brought, []) { if m.song.drop_sample(id) { m.ask(DROP_FILE, id.to_f64()) } }
+    m.drop_brought()
     m.stale = true
+}
+
+priv fn Model.drop_brought(mut m: Model) {
+    for id in std.mem.replace(mut m.browse.brought, []) { if m.song.drop_sample(id) { m.ask(DROP_FILE, id.to_f64()) } }
 }
 
 /// Handles a message of the panel.
@@ -334,23 +384,34 @@ pub fn Model.use_found_sound(mut m: Model, of: SoundOf, text: str, mut cmds: ui.
     m.focus_sounds(mut cmds)
 }
 
+// Whether no sound can be chosen for a track now, which a notice explains.
+priv fn Model.no_choice(mut m: Model, track: u32) -> bool {
+    if m.taking() { m.notice = stop_first("choose a sound"); return true }
+    if !m.song.frozen_tracks(track).is_empty() { m.notice = "This track is frozen. Unfreeze it to choose another sound."; return true }
+    false
+}
+
+// Notes what a sound would destroy on the instrument of the list.
+priv fn Model.note_work(mut m: Model) {
+    let .Some(found) = m.song.device(m.browse.dock.device) else { return }
+    let x = found.to_owned()
+    m.browse.kind = x.kind
+    let (same, other) = m.work_in(x)
+    m.browse.loses_same = same
+    m.browse.loses_other = other
+}
+
 fn Model.open_sounds_on(mut m: Model, d: Dock) {
     m.menu = .None
-    if m.taking() { m.notice = stop_first("choose a sound"); return }
-    if !m.song.frozen_tracks(d.track).is_empty() { m.notice = "This track is frozen. Unfreeze it to choose another sound."; return }
-    let now: Option<SoundOf> = .None
+    if m.no_choice(d.track) { return }
     m.browse.kind = 0
     m.browse.loses_same = false
     m.browse.loses_other = false
-    if m.song.device(d.device) is .Some(found) {
-        let x = found.to_owned()
-        now = m.sound_of(x)
-        m.browse.kind = x.kind
-        let (same, other) = m.work_in(x)
-        m.browse.loses_same = same
-        m.browse.loses_other = other
-    }
+    m.browse.window = m.face.front
+    m.browse.lifted = false
     m.browse.dock = d
+    m.note_work()
+    let now: Option<SoundOf> = if m.song.device(d.device) is .Some(found) { m.sound_of(found.to_owned()) } else { .None }
     m.browse.before = m.dock
     m.browse.adds = d.track == 0
     m.browse.open = true
@@ -477,6 +538,13 @@ pub fn Model.wheel_sounds(mut m: Model, dy: f64) -> bool {
 // Puts a sound of the list into the song in place of the one tried before, and lets it be heard.
 fn Model.try_sound(mut m: Model, at: u64) {
     if at >= m.browse.found.len() || (!m.browse.adds && m.song.track(m.browse.dock.track).is_none()) { return }
+    if !m.browse.trying && !m.browse.adds {
+        // The other surface may have recorded, frozen the track or changed the instrument since the list was opened.
+        if m.no_choice(m.browse.dock.track) { return }
+        if m.song.track(m.browse.dock.track) is .Some(t) && t.instrument is .Some(x) { m.browse.dock.device = x.id }
+        m.note_work()
+    }
+    m.browse.lifted = false
     let r: view ListedSound = m.browse.rows[m.browse.found[at]]
     let of = r.of
     let name = r.name.clone()
@@ -520,7 +588,7 @@ priv fn Model.no_sound(mut m: Model) {
     m.song.cancel()
     m.browse.trying = false
     m.browse.picked = .None
-    m.dock = m.browse.before
+    m.sounds_dock(m.browse.before)
     m.check_dock()
 }
 
@@ -540,7 +608,10 @@ pub fn Model.own_sound_tried(mut m: Model, fits: bool, pairs: [(u32, u32)]) {
 
 priv fn Model.enter_sound(mut m: Model) {
     if m.browse.at.is_none() && !m.browse.field.value.trim().is_empty() && !m.browse.found.is_empty() { m.try_sound(0); return }
-    if !m.trying_sound() { m.close_sounds(); return }
+    if !m.trying_sound() {
+        if m.browse.lifted && m.browse.at is .Some(at) { m.try_sound(at) } else { m.close_sounds() }
+        return
+    }
     let .Some(of) = m.browse.picked else { return }
     if !m.browse.asking && (m.browse.macro_conflict || m.loses_work(of)) { m.browse.asking = true; return }
     // The next file has other sounds in these places.
