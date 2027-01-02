@@ -248,6 +248,8 @@ takes the marks away.
   The bars show how loud each repeat is after a full-strength key press. A light runs along them after each key, and after each note while the song plays.
 - **See the stroke in Human touch.** Play a chord. Each of its notes is a bar with its name, the highest on top. A later start moves a bar
   to the right, a harder hit makes it longer and the pale end shows how much chance can change it. See [Effects](effects.md).
+- **See Step pattern as a wheel.** Click a piece to switch a step. Longer pieces play louder.
+  **Turn left** and **Turn right** rotate all the step settings together, including ties and rolls.
 
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.

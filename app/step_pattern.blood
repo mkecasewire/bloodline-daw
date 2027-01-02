@@ -40,6 +40,8 @@ pub enum PatternMsg {
     Rest
     /// Spreads this many notes evenly over the steps.
     Spread { hits: u32 }
+    Turn { forward: bool }
+    Toggle { at: u64 }
 }
 
 /// The name of a direction of the pattern.
@@ -115,6 +117,17 @@ pub fn Model.on_pattern(mut m: Model, msg: PatternMsg) {
             put_step(mut m, id, step, s)
         }
         .Rest => put_step(mut m, id, step, catalog.PatternStep { note: catalog.STEP_REST, tie: false, ..s })
+        .Toggle { at } => {
+            if at >= steps.len() { return }
+            put_step(mut m, id, at, spread_step(steps, at, steps[at].note == catalog.STEP_REST || steps[at].tie))
+            m.dock = .Some(Dock { cell: cell_of(at, row), ..d })
+        }
+        .Turn { forward } => {
+            let by = if forward { steps.len() - 1 } else { 1u64 }
+            m.song.begin()
+            for i in 0..steps.len() { put_step(mut m, id, i, steps[(i + by) % steps.len()]) }
+            m.song.commit()
+        }
         .Spread { hits } => {
             let .Some(even) = patterns.euclidean(steps.len().to_u32(), hits, 0) else { return }
             m.song.begin()
@@ -257,7 +270,8 @@ pub fn draw_note_pattern(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Devi
     let steps = note_pattern_steps(x)
     let n = steps.len()
     let room = m.w - FILES_W - 12.0 - PATTERN_FIELDS_W - 22.0 - PATTERN_NAMES_W - 12.0
-    let each = std.f64.clamp(std.f64.floor(room / n.to_f64()), 6.0, 64.0)
+    let wheel = if room >= 232.0 + 10.0 * n.to_f64() { 232.0 } else { 0.0 }
+    let each = std.f64.clamp(std.f64.floor((room - wheel) / n.to_f64()), 6.0, 64.0)
     let w = each * n.to_f64()
     v.row("pattern", ui.Box { w: px(PATTERN_NAMES_W + w), h: px(PATTERN_H) }) { mut v =>
         v.stack("names", ui.Box { w: px(PATTERN_NAMES_W), h: .Fill }) { mut v =>
@@ -285,6 +299,7 @@ pub fn draw_note_pattern(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Devi
             v.on_input(|move e| { pointer(m, e, .NotePattern) })
         }
     }
+    if wheel > 0.0 { draw_step_wheel(mut v, m, x, wheel, PATTERN_H) }
 }
 
 // Rows by turns lighter, and a line in front of each step, stronger at every fourth.
