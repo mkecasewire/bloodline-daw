@@ -76,3 +76,16 @@ test "a plugin skipped by maker folding is not selected and another file cannot 
     r.click_on(0, "▾ A")
     assert plugin_look_items(r.m)[r.m.vst.browser.at].key == "B2"
 }
+
+test "a plugin stays chosen when its star moves it, so pressing again takes its own star off" {
+    let r = effects_rig()
+    assert r.m.set_plugins(std.bytes.of_str(r#"[{"id":"A1","name":"Air","vendor":"A","instrument":false},{"id":"B2","name":"Studio","vendor":"B","instrument":false}]"#))
+    r.click_on(0, "+ Add")
+    r.click_on(0, "Plugin…")
+    r.click_on(0, "Star")
+    r.click_on(0, "Select Studio, B")
+    r.click_on(0, "Star")
+    assert plugin_starred(r.m, "A1") && plugin_starred(r.m, "B2")
+    r.click_on(0, "Starred")
+    assert plugin_starred(r.m, "A1") && !plugin_starred(r.m, "B2")
+}

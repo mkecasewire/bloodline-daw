@@ -11,6 +11,9 @@ takes the marks away.
 
 ## January 2027
 
+- **Find one plugin among hundreds.** Type a name, a maker or a tag and the list answers at once. Favourites and the
+  ones used last stand at the top, makers fold, and a badge says VST3 or CLAP, instrument or effect, and if one failed
+  to load. [Add effect: Plugin…](app) See [Plugins](plugins.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
@@ -1218,9 +1221,6 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   the song plays. [My sounds…](app) includes them in files and backups. See [Plugins](plugins.md).
 - **Find a plugin by kind or tag.** Group your plugins by maker or kind, star favourites, hide others or return to the
   last ten. [Add effect: Plugin…](app) See [Plugins](plugins.md).
-- **Find one plugin among hundreds.** Type a name, a maker or a tag and the list answers at once. Favourites and the
-  ones used last stand at the top, makers fold, and a badge says VST3 or CLAP, instrument or effect, and if one failed
-  to load. [Add effect: Plugin…](app) See [Plugins](plugins.md).
 - **Mix a drum plugin on separate tracks.** Choose **Outputs…** on the instrument to give the snare or overheads their
   own fader and effects. See [Plugins](plugins.md).
 - **Duck with your own compressor.** A plugin with a sidechain can listen to another track, also while you play
