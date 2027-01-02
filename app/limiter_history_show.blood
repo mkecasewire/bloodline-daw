@@ -1,0 +1,133 @@
+/// The last five seconds of a limiter: the peaks before it as a pale line, those after it as a strong one, what it held back filled
+/// between them, and its ceiling as a line that can be dragged. Below stands how much and how often it held back.
+namespace app;
+
+/// The reports of five seconds; the host sends about 29 a second.
+pub const KEPT_LIMITED: u64 = 145
+// Before this many reports, about a second, nothing is said about how often it works.
+priv const LEAST_LIMITED: u64 = 29
+// Less is not worth a mark, in dB.
+priv const LEAST_HELD: f64 = 0.05
+
+/// What a limiter held back in one report, in dB: the peak before it less the one after it. It is never more than the limiter turned
+/// down: the sound comes out a little later, so at the start of a hit the peak after it may still be that of the quiet before.
+pub fn held_back(p: Passed) -> f64 { if p.cut < LEAST_HELD { 0.0 } else { std.f64.clamp(p.before - p.after, 0.0, p.cut) } }
+
+/// The most that was held back in these reports, in dB, and in which share of them.
+pub fn held_most(passed: [Passed]) -> (f64, f64) {
+    let (most, times): (f64, u64) = (0.0, 0)
+    for p in passed {
+        let held = held_back(p)
+        most = std.f64.max(most, held)
+        if held >= LEAST_HELD { times += 1 }
+    }
+    (most, if passed.is_empty() { 0.0 } else { times.to_f64() / passed.len().to_f64() })
+}
+
+/// Whether it works so often that less sound going in may be better.
+pub fn limits_much(passed: [Passed]) -> bool { passed.len() >= LEAST_LIMITED && held_most(passed).1 > 0.5 }
+
+priv fn share_text(share: f64) -> str { "${std.f64.round(share * 100.0).to_u64()}%" }
+
+// The reports of this limiter.
+priv fn Model.limited(m: Model, id: u32) -> Vec<Passed> { if m.effect_meters.device == id { m.effect_meters.passed.clone() } else { [] } }
+
+/// Says in words what the picture of the open limiter shows.
+pub fn Model.say_limited(mut m: Model) {
+    let passed = m.limited(m.effect_meters.device)
+    if passed.is_empty() { m.notice = "Play the song first."; return }
+    let (most, share) = held_most(passed)
+    m.notice = if most < LEAST_HELD { "In the last five seconds the Limiter held nothing back." } else {
+        "In the last five seconds the Limiter held back ${std.text.fmt_f64_fixed(most, 1)} dB at most, ${share_text(share)} of the time.${if limits_much(passed) { " Turning the input down may sound better." } else { "" }}"
+    }
+}
+
+// Fills what was held back, hanging from the line before the limiter. The areas of PoraUI are too pale for a warning.
+priv fn fill_held(mut v: ui.View<Msg>, held: [f64], w: f64, h: f64, each: f64, per_db: f64, before: [f64]) {
+    let sharp = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA
+    let floor = h - SHOW_ROOM
+    // One canvas holds 128 triangles.
+    for part in 0..(held.len() + 59) / 60 { v.canvas_static("held$part", ui.Size { w: w.to_f32(), h: h.to_f32() }) { mut ctx =>
+        for i in part * 60..std.num.min(held.len() - 1, (part + 1) * 60) {
+            if held[i] <= 0.0 && held[i + 1] <= 0.0 { continue }
+            let (x0, x1) = ((i.to_f64() * each).to_f32(), ((i + 1).to_f64() * each).to_f32())
+            let (top0, top1) = (floor - before[i] * per_db, floor - before[i + 1] * per_db)
+            let a = ui.canvas.Pt.new(x0, top0.to_f32())
+            let b = ui.canvas.Pt.new(x1, top1.to_f32())
+            let c = ui.canvas.Pt.new(x1, (top1 + held[i + 1] * per_db).to_f32())
+            let d = ui.canvas.Pt.new(x0, (top0 + held[i] * per_db).to_f32())
+            ctx.tri_solid(a, b, c, rgb(MUTE), sharp)
+            ctx.tri_solid(a, c, d, rgb(MUTE), sharp)
+        }
+    } }
+}
+
+// One line of peaks, in dB from the lower edge of the plot.
+priv fn peak_line(mut v: ui.View<Msg>, t: poraui.theme.Theme, name: str, move values: Vec<f64>, colour: u32, spec: poraui.Chart, range: f64) {
+    let data = poraui.ChartData.new(Vec.filled(KEPT_LIMITED, ""), [poraui.ChartSeries { label: name.clone(), values: move values, color: .Some(pora(colour)) }], .Fixed { places: 1 }).with_range(.Some(0.0), .Some(range))
+    poraui.line_chart(mut v, name, name, data, poraui.ChartState.new(), t, spec, |_e| Msg.Hover { grab: .None })
+}
+
+/// Draws the last five seconds of this limiter, `w` wide and `h` high, with the two numbers in the lowest 18 points.
+pub fn draw_limiter_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let passed = m.limited(x.id)
+    let high = h - METER_NAMES_H
+    let (top_db, low_db) = history_range(high)
+    let wide = w - SHOW_ROOM
+    let tall = high - SHOW_ABOVE - SHOW_ROOM
+    let first = KEPT_LIMITED - std.num.min(KEPT_LIMITED, passed.len())
+    let each = wide / (KEPT_LIMITED - 1).to_f64()
+    let (most, share) = held_most(passed)
+    v.stack("limited", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        v.stack("picture", ui.Box { w: px(w), h: px(high) }) { mut v =>
+            v.decorative()
+            block(mut v, 0.0, SHOW_ABOVE - 1.0, wide + 1.0, tall + 2.0, rgb(RULE))
+            block(mut v, 1.0, SHOW_ABOVE, wide - 1.0, tall, rgb(FIELD))
+            for db in [0.0f64, -12.0, -24.0, -36.0, -48.0] { block(mut v, 1.0, meter_y(db, high), wide - 1.0, 1.0, rgb(MAP_VIEW)) }
+            for at in history_beats(passed) { block(mut v, std.f64.round((first.to_f64() + at) * each), SHOW_ABOVE, 1.0, tall, rgb(LINE_BEAT)) }
+            if passed.is_empty() {
+                write(mut v, if x.on { "Play to see it" } else { "Switched off" }, 6.0, high / 2.0 - 7.0, wide - 12.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Center))
+            } else {
+                // At rest before the first report.
+                let (before, after, held) = (Vec.filled(first, 0.0f64), Vec.filled(first, 0.0f64), Vec.filled(first, 0.0f64))
+                for p in passed {
+                    let (up, down) = (std.f64.clamp(p.before, low_db, top_db) - low_db, std.f64.clamp(p.after, low_db, top_db) - low_db)
+                    before.push(up)
+                    after.push(down)
+                    held.push(std.f64.min(up, held_back(p)))
+                }
+                let t = pora_theme(m)
+                let spec = poraui.Chart { width: w.to_f32(), height: high.to_f32(), curve: .Linear, grid: false, axes: false, legend: false, tooltip: false, line_width: 1.5, animate: false }
+                if most >= LEAST_HELD { fill_held(mut v, held, w, high, each, tall / (top_db - low_db), before) }
+                peak_line(mut v, t, "Before", move before, OFF_TEXT, poraui.Chart { line_width: 1.0, ..spec }, top_db - low_db)
+                peak_line(mut v, t, "After", move after, TEXT, spec, top_db - low_db)
+            }
+            let ceiling = x.params[catalog.LIMIT_CEILING]
+            let y = std.f64.clamp(meter_y(ceiling, high), SHOW_ABOVE, high - SHOW_ROOM - 1.0)
+            v.stack("line", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                block(mut v, 1.0, y, wide - 1.0, 1.0, rgb(SIGNAL))
+                block(mut v, wide - 5.0, y - 4.0, 6.0, 9.0, rgb(SIGNAL))
+                // On grounds of their own, to be read over the sound.
+                block(mut v, 4.0, y + 4.0, 48.0, 15.0, rgb(FIELD))
+                write(mut v, "Ceiling", 8.0, y + 5.0, 44.0, 13.0, TEXT, ui.Font.sized(10.0, ui.FACE_SEMIBOLD))
+                if limits_much(passed) {
+                    let (words, long): (str, f64) = if wide >= 222.0 { ("Turning the input down may sound better", 206.0) } else { ("Input too loud", 82.0) }
+                    block(mut v, 4.0, high - SHOW_ROOM - 19.0, long, 15.0, rgb(FIELD))
+                    write(mut v, words, 8.0, high - SHOW_ROOM - 18.0, long - 4.0, 13.0, TEXT, ui.Font.sized(10.0, ui.FACE_SEMIBOLD))
+                }
+            }
+            // Over the charts, which would take the pointer themselves.
+            v.rect("hold", ui.Box { w: .Fill, h: .Fill })
+            v.on_input(|move e| { pointer(m, e, .History { id: x.id, index: catalog.LIMIT_CEILING.to_u32() }) })
+        }
+        v.stack("numbers", ui.Box { w: px(w), h: px(h), pad: ui.Insets { left: 0.0, top: high.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+            let both = "${std.text.fmt_f64_fixed(most, 1)} dB at most, ${share_text(share)} of the time"
+            let words = if passed.is_empty() { "" } else if w >= 220.0 { "Held back $both" } else if w >= 160.0 { both } else { "${std.text.fmt_f64_fixed(most, 1)} dB, ${share_text(share)}" }
+            let style = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(rgb(BUTTON_HOVER)), corners: .Sharp, font: ui.Font.sized(0.0, 0), pad: ui.Insets.all(0.0) })
+            v.button_box("say", "What the Limiter held back", px(wide), px(METER_NAMES_H), style, Msg.SayLimited)
+            v.describe(0, words)
+            v.text_box("words", words, px(wide), px(METER_NAMES_H), v.style(ui.Style { color: .Some(rgb(TEXT)), font: ui.Font.sized(10.0, 0) }))
+            v.decorative()
+        }
+    }
+}

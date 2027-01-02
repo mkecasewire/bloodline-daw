@@ -28,7 +28,7 @@ priv fn history_points(r: Rig, colour: u32) -> Vec<(f64, f64)> {
 }
 
 test "a short hit stands at its time with its height in the last four seconds, and its cut hangs from the top" {
-    for name in ["Compressor", "Glue", "Limiter"] {
+    for name in ["Compressor", "Glue"] {
         let r = effects_rig()
         add_named(mut r, name)
         let id = edited(r)

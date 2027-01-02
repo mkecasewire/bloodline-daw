@@ -1,0 +1,42 @@
+/// The last five seconds of a limiter, from reports as the host sends them.
+namespace app;
+
+priv fn limiter_rig(reports: [(f64, f64, f64)]) -> Rig {
+    let r = effects_rig()
+    add_named(mut r, "Limiter")
+    let id = edited(r)
+    for (before, after, cut) in reports { assert r.m.measured_effect(id, meter_report(before, after, cut)) }
+    r.redraw()
+    r
+}
+
+// How many triangles of the filled area are painted in a visible colour.
+priv fn filled_triangles(r: Rig) -> u64 {
+    let zero = std.simd.f16x4.splat(0.0)
+    let all = Vec.filled<ui.engine.TriInst>(4000, ui.engine.TriInst { a: std.simd.f32x2.splat(0.0), b: std.simd.f32x2.splat(0.0), c: std.simd.f32x2.splat(0.0), ink_a: zero, ink_b: zero, ink_c: zero, meta: std.simd.u32x4.splat(0) })
+    let n = r.s.copy_tris(mut all).to_u64()
+    assert n <= all.len()
+    let count: u64 = 0
+    for t in all[0..n] { if std.simd.f16x4.to_array(t.ink_a)[3] > 0.0 { count += 1 } }
+    count
+}
+
+test "below the ceiling a limiter fills nothing, and above it the number is the difference of the two peaks" {
+    let quiet = limiter_rig([(-6.0, -6.0, 0.0) for _ in 0..60])
+    assert filled_triangles(quiet) == 0 && held_most(quiet.m.effect_meters.passed) == (0.0, 0.0)
+    let r = limiter_rig([(if i % 10 == 0 { 3.5 } else { -6.0 }, if i % 10 == 0 { -1.0 } else { -6.0 }, if i % 10 == 0 { 4.5 } else { 0.0 }) for i in 0..60])
+    assert filled_triangles(r) > 0 && held_most(r.m.effect_meters.passed) == (4.5, 0.1)
+    r.press_button("What the Limiter held back")
+    assert r.m.notice == "In the last five seconds the Limiter held back 4.5 dB at most, 10% of the time."
+}
+
+test "the start of a hit, whose peak has not come out yet, counts only as much as was turned down" {
+    assert held_back(Passed { before: -4.0, after: -42.0, cut: 3.0 }) == 3.0 && held_back(Passed { before: -4.0, after: -42.0, cut: 0.0 }) == 0.0
+}
+
+test "a limiter that works more than half of the time suggests less input, and one that has just begun does not" {
+    let all: Vec<(f64, f64, f64)> = [(3.0, -1.0, 4.0) for _ in 0..60]
+    assert limits_much(limiter_rig(all).m.effect_meters.passed)
+    assert !limits_much(limiter_rig(all[..10]).m.effect_meters.passed)
+    assert !limits_much(limiter_rig([(3.0, if i % 2 == 0 { -1.0 } else { 3.0 }, if i % 2 == 0 { 4.0 } else { 0.0 }) for i in 0..60]).m.effect_meters.passed)
+}
