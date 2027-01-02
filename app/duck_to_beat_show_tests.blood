@@ -1,0 +1,30 @@
+namespace app;
+
+test "duck chart follows the effect at ten positions including a clipped recovery" {
+    let p = defaults(catalog.DUCKER)
+    p[catalog.DUCK_DEPTH] = 73.0
+    p[catalog.DUCK_HOLD] = 24.0
+    p[catalog.DUCK_RECOVER] = 85.0
+    p[catalog.DUCK_SHAPE] = -38.0
+    for i in 0..10u64 {
+        let at = i.to_f64() / 10.0
+        assert duck_gain(p, at) == catalog.duck_level(at, 73.0, 24.0, 85.0, -38.0)
+    }
+}
+
+test "each duck handle makes one undo step" {
+    let r = effects_rig()
+    add_named(mut r, "Duck to the beat")
+    for i in 1u64..5u64 {
+        let old = shown_value(r, i)
+        let (a, b) = duck_spot(defaults(catalog.DUCKER), plot_of(r), i)
+        assert r.m.grab_handle(a, b) == .PictureHandle { id: edited(r), index: i.to_u32() }
+        r.press(0, a, b)
+        r.move_to(0, a + 5.0, b - 5.0)
+        r.move_to(0, a + 15.0, b - 15.0)
+        r.lift(0, a + 15.0, b - 15.0)
+        assert shown_value(r, i) != old
+        r.key(CTRL, 122.0)
+        assert shown_value(r, i) == old && r.m.song.device(edited(r)).is_some()
+    }
+}

@@ -205,6 +205,9 @@ takes the marks away.
 - **See how a control will move.** The panel of **Move by itself** draws one turn of the motion, with a point where the control is now. Drag the height of that line to set the amount. Each shape is a small picture. If the control follows a sound or a macro, the source and its level stand beside the line. See [Make a setting move by itself](automation.md).
 - **See which part of its curve the Saturator uses.** The strong part of the curve is what your sound reaches now, and **Drive** makes it
   longer. Click one of the four small curves to change how loud parts bend. See [Effects](effects.md).
+- **Duck to the beat shows one cycle.** Drag the first square up or down for depth, the next sideways for hold,
+  the middle one up or down for shape and the last sideways for recovery. Vertical lines mark beats.
+
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on
