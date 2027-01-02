@@ -143,3 +143,38 @@ test "a loop with a plugin stays out of the pack and is named, and the others ar
     r.click_on(0, "Make the pack")
     assert r.m.loop_pack_plan().contains("Riff")
 }
+
+test "pack rows follow track selection and keep ZIP names when auditioning one loop" {
+    let r = Rig.new()
+    open_pack(mut r)
+    let list = r.m.pack_list()
+    r.m.on_loop_pack(.All { on: false })
+    r.m.on_loop_pack(.Track { id: list[1].track })
+    let chosen = pack_in_zip(r.m, r.m.pack_chosen(list))
+    assert chosen.len() == 1 && chosen[0].id == list[1].id
+    let path = r.m.pack_paths(chosen)[0]
+    r.m.on_loop_pack(.Hear { id: list[0].id })
+    assert r.m.loop_pack.run is .Running && r.m.loop_pack.making.len() == 1 && r.m.loop_pack.making[0].id == list[0].id
+    r.m.set_loop_pack(0, 0.0, "Stopped.")
+    assert paths(r) == [path.clone()]
+    r.m.on_loop_pack(.Start)
+    assert r.m.loop_pack_plan().contains("\"path\":\"${path}.wav\"")
+}
+
+test "the arrow keys move in the list of loops, and Enter takes that loop out" {
+    let r = Rig.new()
+    open_pack(mut r)
+    let list = r.m.pack_list()
+    for _ in 0..80 {
+        if r.m.loop_pack.row == .Some(0) { break }
+        r.key(0, 9.0)
+        r.redraw()
+    }
+    assert r.m.loop_pack.row == .Some(0)
+    r.key(0, DOWN_KEY)
+    r.redraw()
+    assert r.m.loop_pack.row == .Some(1)
+    r.key(0, 13.0)
+    let left = r.m.pack_chosen(list)
+    assert left.len() == 1 && left[0].id == list[0].id
+}

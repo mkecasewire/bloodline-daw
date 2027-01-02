@@ -2690,7 +2690,7 @@ function perform(effect, argument) {
       return (argument ? scorePicker : midiPicker).click()
     case EFFECT.convertFiles: return settle(convertFiles.perform(argument))
     case EFFECT.loopPack:
-      return argument < 0 ? packing?.abort() : saveLoopPack()
+      return argument < 0 ? packing?.abort() : saveLoopPack(argument > 0)
     case EFFECT.clickTrack:
       return argument < 0 ? clicking?.abort() : saveClickTrack()
     case EFFECT.saveMidi:
@@ -5824,7 +5824,7 @@ async function buildSet({ name, needs, found, seconds }, build, problem, { cance
   }
 }
 
-async function saveLoopPack() {
+async function saveLoopPack(preview) {
   const { exports, handle } = ui
   const abort = new AbortController()
   packing = abort
@@ -5838,7 +5838,26 @@ async function saveLoopPack() {
   const stopped = new Promise((_, reject) => abort.signal.addEventListener('abort', () => reject(abort.signal.reason), { once: true }))
   stopped.catch(() => {})
   try {
-    const { file, name, count } = await Promise.race([stopped, savePack({
+    let rough = false
+    const listen = async (bytes, step) => {
+      abort.signal.throwIfAborted()
+      rough = step
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'audio/wav' }))
+      const player = new Audio(url)
+      try {
+        say(1, 1, 'Playing once…')
+        await Promise.race([stopped, new Promise((resolve, reject) => {
+          player.onended = resolve
+          player.onerror = () => reject(Error('Cannot play this preview'))
+          player.play().catch(reject)
+        })])
+      } finally {
+        player.pause()
+        URL.revokeObjectURL(url)
+      }
+    }
+    const result = await Promise.race([stopped, savePack({
+      listen: preview ? listen : undefined,
       app: {
         plan: () => JSON.parse(new TextDecoder().decode(read('app_loop_pack_plan', Uint8Array)) || 'null'),
         input: (place) => read('app_loop_pack_input', Float64Array, place),
@@ -5848,6 +5867,11 @@ async function saveLoopPack() {
       load: (id) => audio.load(id),
       make: async (job, transfer) => ask(new URL('./loop-pack.js', import.meta.url), { ...job, wasm: await loadEngine() }, transfer),
     }, (part, words) => abort.signal.aborted || say(1, part, words), abort.signal)])
+    if (preview) {
+      say(rough ? 4 : 5, 0, rough ? 'Click at the seam smoothed. Trim the ends or use a short fade.' : 'Played once. No sharp step at the seam.')
+      return
+    }
+    const { file, name, count } = result
     download(file, name)
     say(2, 1, `Saved ${name} with ${count === 1 ? '1 loop' : `${count} loops`}.`)
   } catch (error) {
