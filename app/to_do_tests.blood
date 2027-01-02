@@ -42,7 +42,7 @@ test "Enter on a note to oneself plays from two bars before it" {
     assert r.m.song.to_dos().is_empty() && r.m.song.undo() && to_do_words_of(r) == "breath@40.0"
 }
 
-test "a flag opens its note, and one that is done has none and stands last" {
+test "a flag opens its note, and one that is done has a pale flag and stands last" {
     let r = Rig.new()
     r.m.marker = 4.0
     r.note("<b>first</b>")
@@ -56,9 +56,8 @@ test "a flag opens its note, and one that is done has none and stands last" {
     assert to_do_words_of(r) == "+<b>first</b>@4.0|second@8.0"
     assert r.control("Done: second").1 < r.control("Done: <b>first</b>").1
     r.key(0, 27.0)
-    let was = r.m.song.revision()
     r.click(0, TIMELINE_X + 4.0 * 24.0 + 5.0, RULER_Y + 5.0)
-    assert !r.m.to_do.open && r.m.song.revision() == was
+    assert r.m.to_do.open && r.m.to_do.field.value == "<b>first</b>"
     assert r.m.song.undo() && to_do_words_of(r) == "<b>first</b>@4.0|second@8.0"
 }
 

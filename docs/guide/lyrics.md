@@ -80,9 +80,10 @@ the song, and **Undo** brings the old ones back. Karaoke files come in with thei
    to the moment you hear. [To do: add a note here](app)
 2. Type the note and press **Enter**. It is now chosen in the list, and **Enter** once more plays from two [bars](words.md#bar) before it.
 
-A small flag above the ruler marks each open note. Click it to open the list. Notes that are still open come first. Tick the
-box of one when it is done, and its flag goes away. Click a note to change its words in
-the field above, or press **Delete** to remove it. [To do: notes to yourself](app)
+A small flag above the ruler marks each note. Click it to open the list. Notes stand by part of the song, in its order, and
+what is done goes down. Tick the box of one when it is done, and its flag turns pale. Click the words to go to that place;
+the words are then in the field above, or press **Delete** to remove it. The number on the list is how many are still open.
+[To do: notes to yourself](app)
 
 Notes are saved with the song and stay at their place when you insert or remove time before them. When you repeat a part, a note
 stays in the first one. What your listeners write on [a page to listen](sharing.md) appears in the same list.

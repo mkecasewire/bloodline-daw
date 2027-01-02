@@ -11,6 +11,7 @@ takes the marks away.
 
 ## January 2027
 
+- **Tick off notes to yourself.** Open **To do: notes to yourself**. A tick marks what is done, the note goes down, and its flag turns pale. The number on the list is how many are still open. Click the words to go to that place. See [Notes to yourself](lyrics.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
