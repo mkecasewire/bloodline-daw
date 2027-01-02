@@ -50,6 +50,32 @@ test('menu, sound list and search restore buttons, order and keyboard focus', {
   }
 })
 
+async function unnamed() {
+  const { semantics } = await import('/blood-ui/host.js')
+  const { ROLE } = await import('/blood-ui/abi.js')
+  const base = document.createElement('div')
+  const sync = semantics(base, document.createElement('div'), () => {}, () => {})
+  sync({ focus: 0n, controls: [{ id: 1n, name: '', flags: 0, value: 'Band 3\u00a0', role: ROLE.button, rect: [0, 0, 80, 20] }] })
+  const { ariaLabel, ariaDescription } = base.firstChild
+  sync.destroy()
+  return [ariaLabel, ariaDescription]
+}
+
+test('a tab that says its text only as a value has it for a name, once', {
+  skip: !process.env.BLOODLINE_BROWSER && 'Set BLOODLINE_BROWSER to Chrome or Chromium',
+}, async t => {
+  const server = serve(fileURLToPath(new URL('.', import.meta.url)))
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const page = await open('http://127.0.0.1:' + server.address().port + '/blood-ui/abi.js')
+  try {
+    assert.deepEqual(await page.run('(' + unnamed.toString() + ')()'), ['Band 3', null])
+  } finally {
+    await page.close()
+  }
+})
+
 // Every place that the project menu has had since the page began.
 function watchMenu() {
   window.places = []

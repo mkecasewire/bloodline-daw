@@ -849,7 +849,9 @@ export function semantics(
           if (b.readOnly !== readOnly) b.readOnly = readOnly
           // Bloodline: no label as a placeholder. The app draws its own hints.
         }
-        if (b.ariaLabel !== c.name) b.ariaLabel = c.name
+        // Bloodline: a tab of PoraUI has its text only as a value.
+        const name = c.name || (input ? '' : c.value?.trim()) || ''
+        if (b.ariaLabel !== name) b.ariaLabel = name
         b.hasList = fieldHasList(c)
         if (input) b.syncEditor(c, frame)
         const isPlainButton = !input && c.role !== ROLE.switch
@@ -884,7 +886,7 @@ export function semantics(
           setAttr(b, 'tabindex', aClip && !(c.flags & A11Y_FLAG.selected) && c.id !== nextFocus ? '-1' : undefined)
         }
         const value = special.kind ? special.about : c.value
-        const desc = !input && value && value !== c.name && !isMixedSwitch ? value : ''
+        const desc = !input && value && value.trim() !== name && !isMixedSwitch ? value : ''
         setAttr(b, 'aria-description', desc || undefined)
         const ref = host.children[idx] ?? null
         if (b.parentNode === host && (ref === b || b.nextSibling === ref)) {

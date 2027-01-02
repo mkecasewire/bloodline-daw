@@ -43,9 +43,10 @@ pub struct EffectMeters {
 
 priv fn watch_instrument(kind: u32) -> bool { kind == catalog.PATCHWORK || has_sample_view(kind) }
 
-/// Asks the host for the open effect, sample heads or Patchwork lamps.
+/// Asks the host for the open effect, sample heads or Patchwork lamps. The effect in the window comes before that of the panel.
 pub fn Model.check_watch(mut m: Model) {
-    let open = if m.ears.device != 0 { m.ears.device } else if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.on && (if d.instrument { watch_instrument(x.kind) } else { catalog.is_effect(x.kind) }) { x.id }
+    let window = if m.effect_in_window() is .Some(id) && m.song.device(id) is .Some(x) && x.on && catalog.is_effect(x.kind) { id } else { 0 }
+    let open = if m.ears.device != 0 { m.ears.device } else if window != 0 { window } else if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.on && (if d.instrument { watch_instrument(x.kind) } else { catalog.is_effect(x.kind) }) { x.id }
         else if m.song.device(m.face.device) is .Some(x) && x.on && watch_instrument(x.kind) { x.id } else { 0u32 }
     if open == m.effect_meters.device { return }
     m.effect_meters = EffectMeters { device: open }

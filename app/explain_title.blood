@@ -5,7 +5,7 @@ namespace app;
 @derive(Copy, Eq)
 pub enum TitleButton {
     // Of instruments.
-    Kind, Switch, Sound, EarlierSound, NextSound, BetweenSounds, Window, Original, RemoveInstrument
+    Kind, Switch, Sound, EarlierSound, NextSound, BetweenSounds, Window, EffectWindow, Original, RemoveInstrument
     SoundFile, Zones, SaveSfz, Style, BassSettings, BassSteps
     MidiOutput, Program, Controllers, EndNotes
     // Of effects.
@@ -23,6 +23,7 @@ priv fn title_words(button: TitleButton) -> (str, str) {
         .NextSound => ("Takes the sound after this one. Go through them while the song plays, to hear which one fits.", "")
         .BetweenSounds => ("Makes a new sound that lies between two others. Start in the middle and move towards the one you like more.", "Between two sounds…")
         .Window => ("Opens the instrument in a window of its own, with larger pictures and knobs. It can stay open while you work on the song.", "Open the window of the instrument")
+        .EffectWindow => ("Opens the effect in a window of its own, with a large picture and knobs. It can stay open while you mix.", "")
         .Original => ("Goes back to the plugin that was missing when the song was opened. It has to be installed by now.", "")
         .RemoveInstrument => ("Takes the instrument off the track, which is silent then. The notes stay, and Undo brings it back.", "")
         .SoundFile => ("Opens a file of recorded sounds, SF2 or SFZ, such as a piano or an orchestra. Many are free to download.", "Open a Decent Sampler instrument…")

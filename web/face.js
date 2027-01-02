@@ -152,6 +152,12 @@ async function startFace() {
   const pin = find('#pin')
   pin.setAttribute('aria-pressed', link.pinned)
   pin.onclick = () => { link.pin(); pin.setAttribute('aria-pressed', link.pinned) }
+  // An effect has no notes to play, and stays when another track is chosen.
+  if (link.effect) {
+    pin.hidden = find('#keyboard').hidden = true
+    surface.setAttribute('aria-label', 'Effect')
+    find('#close').setAttribute('aria-label', 'Close effect window')
+  }
   find('#keyboard').onclick = () => { link.play(null); link.keys(); fit() }
   find('#before').onclick = () => link.action(1)
   find('#after').onclick = () => link.action(2)
