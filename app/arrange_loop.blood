@@ -9,6 +9,8 @@ pub enum LoopSongMsg {
     OpenRow
     Ignore
     Plan { index: u32 }
+    Pair { index: u64 }
+    Ends { first: u32, both: u32 }
     /// Lets a track play in a part, or not.
     Square { track: u64, part: u64 }
     /// Goes on to the next role of a track.
@@ -58,6 +60,7 @@ pub struct LoopSong {
     edited_squares: bool = false
     parts: Vec<LoopPart> = []
     top: u64 = 0
+    pair: u64 = 0
     extras: [bool; 4] = [true, true, true, true]
     changes: bool = true
     here: bool = false
@@ -73,7 +76,7 @@ priv const RISE_TRACK: str = "Risers and crashes"
 priv const RISE_GAIN: f64 = 0.5
 priv const LOOP_SONG_W: f64 = 960.0
 // Everything but the rows of the tracks.
-priv const LOOP_SONG_REST: f64 = 290.0
+priv const LOOP_SONG_REST: f64 = 368.0
 priv const LOOP_ROW: f64 = 22.0
 priv const LOOP_HEADS: f64 = 216.0
 priv const LEAST_PART_W: f64 = 44.0
@@ -95,7 +98,7 @@ pub fn Model.on_loop_song(mut m: Model, msg: LoopSongMsg) {
         let why = if msg is .Open { open_range(mut m) } else { open_row(mut m) }
         if why.is_empty() {
             m.menu = .LoopSong
-            plan_loop(mut m)
+            lay_out_plan(mut m.loop_song)
         } else { m.notice = why }
         return
     }
@@ -104,7 +107,15 @@ pub fn Model.on_loop_song(mut m: Model, msg: LoopSongMsg) {
     // What is being made must stay what was chosen.
     if !m.loop_song.wishes.is_empty() { return }
     match msg {
-        .Plan { index } => { m.loop_song.plan = index % patterns.SONG_PLAN_COUNT; plan_loop(mut m) }
+        .Plan { index } => { m.loop_song.plan = index % patterns.SONG_PLAN_COUNT; lay_out_plan(mut m.loop_song) }
+        .Pair { index } => if index + 1 < m.loop_song.parts.len() { m.loop_song.pair = index }
+        .Ends { first, both } => {
+            let i = m.loop_song.pair
+            if i + 1 >= m.loop_song.parts.len() || first == 0 || both <= first { return }
+            m.loop_song.parts[i].bars = first
+            m.loop_song.parts[i + 1].bars = both - first
+            m.loop_song.edited_squares = true
+        }
         .Square { track, part } => if track < m.loop_song.tracks.len() && part < m.loop_song.parts.len() {
             m.loop_song.edited_squares = true
             m.loop_song.tracks[track].plays[part] = !m.loop_song.tracks[track].plays[part]
@@ -116,8 +127,8 @@ pub fn Model.on_loop_song(mut m: Model, msg: LoopSongMsg) {
             m.loop_song.tracks[track].role = new
             // Recompute the lift when a guessed melody is corrected, without
             // replacing decisions on unrelated tracks made in the grid.
-            if m.loop_song.edited_squares { plan_roles(mut m, [old, new]) }
-            else { plan_loop(mut m) }
+            if m.loop_song.edited_squares { plan_roles(mut m.loop_song, [old, new]) }
+            else { lay_out_plan(mut m.loop_song) }
         }
         .Extra { extra } => m.loop_song.extras[extra_at(extra)] = !m.loop_song.extras[extra_at(extra)]
         .Changes => m.loop_song.changes = !m.loop_song.changes
@@ -131,7 +142,7 @@ pub fn Model.on_loop_song(mut m: Model, msg: LoopSongMsg) {
         .Make => { quiet_song(mut m); start_song(mut m) }
         .Open | .OpenRow | .Ignore => ()
     }
-    if msg is .Plan { .. } | .Square { .. } | .Role { .. } | .Extra { .. } | .Changes | .Here { .. } { retry_song(mut m) }
+    if msg is .Plan { .. } | .Ends { .. } | .Square { .. } | .Role { .. } | .Extra { .. } | .Changes | .Here { .. } { retry_song(mut m) }
 }
 
 // What to do first, or "" with the source and its tracks set.
@@ -230,16 +241,17 @@ priv fn know_track(m: Model, t: session.Track, clips: Vec<u32>) -> LoopTrack {
 }
 
 // Lays the chosen plan out for the loop, and forgets what was clicked in the last one.
-priv fn plan_loop(mut m: Model) {
-    let .Some(p) = patterns.song_plan(m.loop_song.plan) else { return }
-    m.loop_song.edited_squares = false
-    let lengths = p.lengths(m.loop_song.bar * 60.0 / m.loop_song.bpm)
-    m.loop_song.parts = [LoopPart { name: p.parts[i].name.clone(), bars: lengths[i], build: p.parts[i].build, hit: p.parts[i].hit } for i in 0..lengths.len()]
-    for t in mut m.loop_song.tracks { t.plays = [false for _ in lengths] }
-    plan_roles(mut m, patterns.ROLES[0..])
+fn lay_out_plan(mut x: LoopSong) {
+    x.pair = 0
+    let .Some(p) = patterns.song_plan(x.plan) else { return }
+    x.edited_squares = false
+    let lengths = p.lengths(x.bar * 60.0 / x.bpm)
+    x.parts = [LoopPart { name: p.parts[i].name.clone(), bars: lengths[i], build: p.parts[i].build, hit: p.parts[i].hit } for i in 0..lengths.len()]
+    for t in mut x.tracks { t.plays = [false for _ in lengths] }
+    plan_roles(mut x, patterns.ROLES[0..])
     // Half of a single track rounds up to the whole track. Give a small
     // backing group a lift only where the plan would use everyone in a verse.
-    lift_chorus(mut m.loop_song)
+    lift_chorus(mut x)
 }
 
 priv fn lift_chorus(mut x: LoopSong) {
@@ -255,24 +267,24 @@ priv fn lift_chorus(mut x: LoopSong) {
 }
 
 // Says for the tracks with these roles where they play. No part stays silent: with few tracks, the one that carries most plays.
-priv fn plan_roles(mut m: Model, roles: [patterns.Role]) {
-    let .Some(p) = patterns.song_plan(m.loop_song.plan) else { return }
+priv fn plan_roles(mut x: LoopSong, roles: [patterns.Role]) {
+    let .Some(p) = patterns.song_plan(x.plan) else { return }
     for role in roles {
-        let mine = [i for i in 0..m.loop_song.tracks.len() if m.loop_song.tracks[i].role == role]
-        for k in 0..mine.len() { for i in 0..p.parts.len() { m.loop_song.tracks[mine[k]].plays[i] = p.parts[i].has(role, k, mine.len()) } }
+        let mine = [i for i in 0..x.tracks.len() if x.tracks[i].role == role]
+        for k in 0..mine.len() { for i in 0..p.parts.len() { x.tracks[mine[k]].plays[i] = p.parts[i].has(role, k, mine.len()) } }
     }
     let order: [patterns.Role; 6] = [.Chords, .Lead, .Other, .Bass, .Drums, .Voice]
     for i in 0..p.parts.len() {
-        if m.loop_song.tracks.view_of().any({ t => t.plays[i] }) { continue }
+        if x.tracks.view_of().any({ t => t.plays[i] }) { continue }
         for role in order {
-            let .Some(k) = m.loop_song.tracks.find_index({ t => t.role == role }) else { continue }
-            m.loop_song.tracks[k].plays[i] = true
+            let .Some(k) = x.tracks.find_index({ t => t.role == role }) else { continue }
+            x.tracks[k].plays[i] = true
             break
         }
     }
 }
 
-priv fn song_bars(x: LoopSong) -> u32 {
+fn song_bars(x: LoopSong) -> u32 {
     let n: u32 = 0
     for p in x.parts { n += p.bars }
     n
@@ -605,8 +617,10 @@ priv fn loop_song_panel(mut v: ui.View<Msg>, m: Model) {
                         loop_choice(mut v, name, 112.0, x.plan == i, .Plan { index: i })
                     }
                 }
+                loop_cards(mut v, m, w - 32.0)
                 whole_line(mut v, "how", "Click a square to let a track play in a part, or to silence it. Click a part's name to hear it, and what a track does to correct it.", 11.0, 0, DIM_TEXT)
                 draw_song_picture(mut v, m, w - 32.0, rows)
+                loop_lengths(mut v, m, w - 32.0)
                 v.row("extras", ui.Box { h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
                     line(mut v, "between", "Between the parts", 11.0, 0, TEXT)
                     for (extra, name) in EXTRAS { loop_choice(mut v, name, 92.0, x.extras[extra_at(extra)], .Extra { extra }) }
