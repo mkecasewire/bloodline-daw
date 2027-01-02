@@ -42,7 +42,7 @@ pub fn Model.place(mut m: Model, at: f64, playing: bool) {
         m.keep_cells()
         m.strip.paused_from = .Some(m.marker)
     } else if !m.clock.playing && playing { m.forget_cells() }
-    m.clock = Clock { playing, at, since: m.clock.now, now: m.clock.now }
+    m.clock = Clock { playing, at, since: m.clock.now, now: m.clock.now, reed_turn: m.clock.reed_turn }
 }
 
 /// A report from the engine; see `app_transport`.
