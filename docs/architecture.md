@@ -4643,6 +4643,8 @@ track keeps its clips, instrument, devices and lanes, so unfreezing brings back 
   Frozen, it needs neither. Only the whole of such a track can be bounced.
 - After the last clip an export plays on until the last point of an automation lane, at most 30 s, because automation stands
   still once the song stops.
+- `freeze` and `unfreeze` name the render to `note_made`. Once neither the song nor a step of Undo or Redo holds it, the app removes it
+  with the next change, so renders do not pile up. `flatten` takes it off that list, because then it stands for the track. Versions keep their own links to it.
 - A frozen track has one clip in the plan, as long as its render rings on. So `clips_end_s` of the export's settings says where
   the song's own last clip ends, and an export or its stems end there or with the last sound above -100 dBFS, as without freezing.
   `songSpan` in `web/wav.js` gives the same end to the album, **Finish for release** and **Measure the song**.

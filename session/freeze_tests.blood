@@ -383,3 +383,33 @@ test "a plugin on a frozen track stays ready for its cells" {
     let clip = if s.cell(row, 1) is .Some(c) && c.clip is .Some(x) { x.id } else { 0u32 }
     assert !cell_words(s, clip, a).is_empty()
 }
+
+test "freezing again and again keeps only the renders that the song and its steps hold" {
+    let s = short_song()
+    s.add_clip(1, 1, 4.0)
+    effect_on(mut s, 1)
+    let most = 0u64
+    for _ in 0..MAX_UNDO {
+        let id = tone(mut s, 6.0)
+        assert s.freeze([(1, id)]) && s.unfreeze([1])
+        // What the app does after each change.
+        for old in s.made_undone() { let _ = s.drop_sample(old) }
+        most = std.num.max(most, s.samples().len())
+    }
+    // A render takes two steps, so half as many are within reach of Undo, and the recording stays.
+    assert most <= MAX_UNDO / 2 + 2 && s.sample(1).is_some()
+    while s.undo() { assert s.made_undone().view_of().all({ id => !s.drop_sample(id) }) }
+    while s.redo() {}
+    assert s.frozen_tracks(1).is_empty() && s.undo() && s.frozen_tracks(1) == [1]
+}
+
+test "a render that became the audio of its track stays when the clip is gone" {
+    let s = short_song()
+    s.add_clip(1, 1, 4.0)
+    effect_on(mut s, 1)
+    let id = tone(mut s, 6.0)
+    assert s.freeze([(1, id)]) && s.flatten(1)
+    assert s.delete_clips([c.id for c in s.project().clips if c.sample == id])
+    for i in 0..MAX_UNDO { s.set_loop(0.0, 1.0 + i.to_f64()) }
+    assert !s.made_undone().contains(id) && s.sample(id).is_some()
+}
