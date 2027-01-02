@@ -104,3 +104,16 @@ test "a drag with From and To keeps the end that was pressed" {
     assert vowel_value(r, catalog.VOW_TO) == 3.0
     assert vowel_value(r, catalog.VOW_FROM) != 0.0
 }
+
+test "the field names its directions, its vowels and both ends" {
+    let r = effects_rig()
+    add_named(mut r, "Vowels")
+    r.redraw()
+    let by_hand = painted_text(r)
+    assert by_hand.contains("F1") && by_hand.contains("F2")
+    assert r.m.song.set_device_param(edited(r), catalog.VOW_MOVEMENT, 1.0)
+    assert r.m.song.set_device_param(edited(r), catalog.VOW_FROM, 2.0)
+    assert r.m.song.set_device_param(edited(r), catalog.VOW_TO, 2.0)
+    r.redraw()
+    assert painted_text(r).contains("From, To")
+}

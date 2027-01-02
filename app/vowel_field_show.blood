@@ -52,20 +52,25 @@ pub fn draw_vowel_field(mut v: ui.View<Msg>, m: Model, stored: session.Device, w
             v.canvas_static("path", ui.Size { w: w.to_f32(), h: field_h.to_f32() }) { mut ctx =>
                 vowel_field_paint(mut ctx, x, voice, size, f1_lo, f1_hi, f2_lo, f2_hi, w, field_h, movement)
             }
+        }
+        // Texts of their own box: a text written after the first child of a box is not painted.
+        v.stack("names", ui.Box { w: px(w), h: px(field_h), style: over }) { mut v =>
+            v.decorative()
             write(mut v, "F2", 4.0, 2.0, 28.0, 12.0, DIM_TEXT, ui.Font.sized(10.0, 0))
             write(mut v, "F1", w - 22.0, field_h - 16.0, 18.0, 12.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
             for i in 0..5u64 {
-                let (px_, py) = vowel_field_xy(i.to_f64(), voice, size, f1_lo, f1_hi, f2_lo, f2_hi, w, field_h)
-                write(mut v, catalog.VOWELS[i], px_ - 8.0, py - 7.0, 16.0, 14.0, TEXT, ui.Font.aligned(11.0, ui.FACE_BOLD, .Center))
+                // Above the handle, which would cover it.
+                let (cx, cy) = vowel_field_xy(i.to_f64(), voice, size, f1_lo, f1_hi, f2_lo, f2_hi, w, field_h)
+                vowel_field_name(mut v, catalog.VOWELS[i], cx, cy - 23.0, 13.0)
             }
-        }
-        if movement != 0 {
-            let from = x.params[catalog.VOW_FROM.to_u64()]
-            let to = x.params[catalog.VOW_TO.to_u64()]
-            let (fx, fy) = vowel_field_xy(from, voice, size, f1_lo, f1_hi, f2_lo, f2_hi, w, field_h)
-            let (tx, ty) = vowel_field_xy(to, voice, size, f1_lo, f1_hi, f2_lo, f2_hi, w, field_h)
-            write(mut v, "From", fx - 16.0, fy + 12.0, 32.0, 12.0, TEXT, ui.Font.aligned(10.0, ui.FACE_SEMIBOLD, .Center))
-            write(mut v, "To", tx - 12.0, ty + 12.0, 24.0, 12.0, TEXT, ui.Font.aligned(10.0, ui.FACE_SEMIBOLD, .Center))
+            if movement != 0 {
+                let (fx, fy) = vowel_field_xy(x.params[catalog.VOW_FROM.to_u64()], voice, size, f1_lo, f1_hi, f2_lo, f2_hi, w, field_h)
+                let (tx, ty) = vowel_field_xy(x.params[catalog.VOW_TO.to_u64()], voice, size, f1_lo, f1_hi, f2_lo, f2_hi, w, field_h)
+                if fx == tx && fy == ty { vowel_field_name(mut v, "From, To", fx, fy + 10.0, 48.0) } else {
+                    vowel_field_name(mut v, "From", fx, fy + 10.0, 30.0)
+                    vowel_field_name(mut v, "To", tx, ty + 10.0, 18.0)
+                }
+            }
         }
         let gap = 2.0
         let each = std.f64.max(18.0, (w - 4.0 * gap) / 5.0)
@@ -76,6 +81,12 @@ pub fn draw_vowel_field(mut v: ui.View<Msg>, m: Model, stored: session.Device, w
             }
         }
     }
+}
+
+// A word around `x`, on a ground of its own so that it can be read on every colour of the field.
+priv fn vowel_field_name(mut v: ui.View<Msg>, text: str, x: f64, y: f64, w: f64) {
+    block(mut v, x - w / 2.0, y, w, 13.0, rgb(FIELD))
+    write(mut v, text, x - w / 2.0, y, w, 13.0, TEXT, ui.Font.aligned(10.0, ui.FACE_SEMIBOLD, .Center))
 }
 
 /// Where the handle sits now, as a place from 0 (U) to 4 (I) when the mouth moves by hand, or from From to To otherwise.
