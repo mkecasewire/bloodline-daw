@@ -66,11 +66,21 @@ pub fn step_app(mut m: Model, mut s: ui.web.Surface<Msg>, now_ns: u64, kind: u32
 }
 
 // PoraUI lays the dialog out on the frame after it opens. One more frame puts its answers on the screen at once.
+// Only a message hands on the focus that waits in `access`, so a question that the host opened takes it here.
 priv fn settle_question(mut m: Model, mut s: ui.web.Surface<Msg>, now_ns: u64, h: ui.web.FrameHeader) -> ui.web.FrameHeader {
     if h.quit || !question_waiting(m) { return h }
-    if s.controls.any({ n => n.id == question_cancel_id().bits }) { return h }
-    s.win.invalidate()
-    s.step_with(mut m, now_ns + 16000000, 0, 0, 0, 0, draw_either, on)
+    let id = question_cancel_id().bits
+    let done = h
+    if !s.controls.any({ n => n.id == id }) {
+        s.win.invalidate()
+        done = s.step_with(mut m, now_ns + 16000000, 0, 0, 0, 0, draw_either, on)
+        if done.quit { return done }
+    }
+    if m.access.focus == .Some(question_cancel_id()) && s.controls.any({ n => n.id == id }) {
+        m.access.focus = .None
+        done = s.step_with(mut m, now_ns + 16000000, ui.engine.EV_A11Y_ACTION, ui.engine.A11Y_ACT_FOCUS, id.to_u32().to_i32(), (id >> 32).to_u32().to_i32(), draw_either, on)
+    }
+    done
 }
 
 priv fn panel_track(m: Model) -> Option<u32> { if m.dock is .Some(d) { .Some(d.track) } else { .None } }

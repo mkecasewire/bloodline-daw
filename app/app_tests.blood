@@ -2696,7 +2696,7 @@ test "malformed version lists and ids that cannot round trip are refused" {
     assert r.controls("Restore").is_empty() && clips(r) == START
 }
 
-priv fn Rig.songs(mut r: Rig) {
+fn Rig.songs(mut r: Rig) {
     r.press_button("Project menu")
     r.press_button("Songs…")
     let rows: Vec<str> = []
