@@ -319,7 +319,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Tidy { msg: asked } => if m.drag.is_none() { m.on_tidy(asked) }
         .Microphones { msg: asked } => if m.drag.is_none() { m.on_microphones(asked) }
         .RunOn { msg: asked } => if m.drag.is_none() { m.on_run_on(asked) }
-        .SongFiles { msg: asked } => if m.drag.is_none() { m.on_song_files(asked) }
+        .SongFiles { msg: asked } => if m.drag.is_none() { m.on_song_files_look(asked, mut cmds) }
         .UndoSteps { msg: asked } => if m.drag.is_none() { m.on_steps(asked) }
         .Changes { msg: asked } => m.on_changes(asked)
         .FirstSteps { msg: asked } => if m.drag.is_none() { m.on_tour(asked) }

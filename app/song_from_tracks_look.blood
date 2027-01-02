@@ -1,0 +1,329 @@
+/// The window of "Open as the tracks of one song": what was found for all files above, a table with a row for each track, and what
+/// to do with them below. The table shows; clear controls over it take the input and have the names for screen readers.
+namespace app;
+
+priv const SONG_FILES_W: f64 = 760.0
+priv const SONG_FILES_ROW_H: f64 = 26.0
+// The title, what PoraUI's table has around its rows, and the buttons.
+priv const SONG_FILES_TOP: f64 = 54.0
+priv const SONG_FILES_HEAD: f64 = 40.0
+priv const SONG_FILES_EDGE: f64 = 4.0
+priv const SONG_FILES_FOOT: f64 = 48.0
+// A bar of a wave, with the gap after it.
+priv const SONG_FILES_BAR_W: f64 = 3.0
+
+@derive(Copy)
+priv enum SongFilesRow { Choice { what: SongFilesChoice }, Tempos, Bars, Stays }
+
+// What was found for all files, which stands above the table.
+priv fn Model.song_files_above(m: Model) -> Vec<SongFilesRow> {
+    if !m.song_is_bare() { return [.Stays] }
+    let out: Vec<SongFilesRow> = [.Choice { what: .Grid }]
+    if m.song_files.likely.len() > 1 { out.push(.Tempos) }
+    if m.song_files.found.is_some() { out.push(.Bars) }
+    out.push(.Choice { what: .Key })
+    out
+}
+
+// What to do with them, which stands below it.
+priv fn Model.song_files_below(m: Model) -> Vec<SongFilesRow> {
+    let out: Vec<SongFilesRow> = []
+    if !m.song_files.join || m.song_files.rows.view_of().any({ r => r.ids.len() == 2 || r.other.is_some() }) { out.push(.Choice { what: .Join }) }
+    out.push(.Choice { what: .Groups })
+    if m.song_files_differ() { out.push(.Choice { what: .Times }) }
+    out
+}
+
+// The height of everything but the rows of the table.
+priv fn song_files_rest_h(m: Model) -> f64 {
+    SONG_FILES_TOP + SONG_FILES_HEAD + 3.0 * SONG_FILES_EDGE + 8.0 + SONG_FILES_FOOT + SONG_FILES_ROW_H * (m.song_files_above().len() + m.song_files_below().len()).to_f64()
+}
+
+fn song_files_fit(m: Model) -> u64 { std.f64.clamp(std.f64.floor((m.h - 24.0 - song_files_rest_h(m)) / SONG_FILES_ROW_H), 1.0, 24.0).to_u64() }
+
+priv fn song_files_w(m: Model) -> f64 { std.f64.min(SONG_FILES_W, m.w - 16.0) }
+
+/// Scrolls the table.
+pub fn Model.scroll_song_files(mut m: Model, rows: i64) {
+    m.song_files.top = std.num.min(scrolled(m.song_files.top, rows), std.u64.saturating_sub(m.song_files.rows.len(), song_files_fit(m)))
+    m.stale = true
+}
+
+/// Handles one message of the window, also those that move the focus.
+pub fn Model.on_song_files_look(mut m: Model, move msg: SongFilesMsg, mut cmds: ui.Cmds<Msg>) {
+    match msg {
+        .Kinds { at, event } => {
+            m.stale = true
+            if !(m.menu is .SongFiles) || m.song_files.making || at >= m.song_files.rows.len() { return }
+            if event is .Open { .. } { m.song_files.kinds = [kinds_picker(m.song_files.rows[at].kind)]; m.song_files.kinds_at = at }
+            let list = m.song_files.kinds.pop() ?? return
+            let chosen = list.apply(event, mut cmds)
+            if list.overlay.open { m.song_files.kinds.push(move list) }
+            if chosen is .Some(k) { m.on_song_files(.Kind { at, kind: if k == 0 { .None } else { .Some(TRACK_KINDS[k - 1]) } }) }
+        }
+        .Page { by } => {
+            if by == 0 || !(m.menu is .SongFiles) || !m.song_files.kinds.is_empty() { return }
+            m.scroll_song_files(by)
+            cmds.focus(song_files_id().child("table").child("rows").index(m.song_files.top).child("row").child("press"))
+        }
+        _ => m.on_song_files(msg)
+    }
+}
+
+// The box that holds all of the window but the open list of kinds.
+priv fn song_files_id() -> ui.Id { ui.Id.root().child("root").child("menu").child("place").child("box").child("song-files") }
+
+priv fn kind_word(kind: Option<TrackKind>) -> str { if kind is .Some(k) { k.name() } else { "No kind" } }
+
+// The kinds to choose from, with "No kind" first.
+priv fn kinds_picker(kind: Option<TrackKind>) -> poraui.PickerState {
+    let items: Vec<poraui.Item> = [poraui.Item { key: "none", label: kind_word(.None) }]
+    for k in TRACK_KINDS { items.push(poraui.Item { key: k.name(), label: k.name() }) }
+    let s = poraui.PickerState.new(move items)
+    s.data.selected = poraui.core.SelectedKeys.from_keys([if kind is .Some(k) { k.name() } else { "none" }], .Single)
+    s
+}
+
+// What a choice is called, what was found for it, and whether it is ticked.
+priv fn Model.song_files_choice(m: Model, what: SongFilesChoice) -> (str, bool) {
+    let x = m.song_files
+    match what {
+        .Join => ("Two mono files called L and R become one stereo track", x.join)
+        .Groups => ("A group for each kind that has more than one track", x.groups)
+        .Times => ("Each file begins where it says that it was recorded", x.times)
+        .Grid => (if x.listening { "Tempo and bars: listening…" } else if x.found is .Some(g) { "Tempo and bars: ${grid_text(g)}" } else { "Tempo and bars: no clear beat was found, so the song keeps its own" }, x.grid && (x.listening || x.found.is_some()))
+        .Key => (if x.listening { "Key: listening…" } else if x.tone is .Some(k) { "Key: ${if x.unsure { "perhaps " } else { "" }}${m.key_words(k)}" } else { "Key: none was found" }, x.key && (x.listening || x.tone.is_some()))
+    }
+}
+
+// How sure a finding is, and whether a person settled it. Half or twice of a tempo fits the same hits, and only a kick and a snare of
+// their own tell them apart.
+fn Model.song_files_sure(m: Model, what: SongFilesChoice) -> Option<(str, bool)> {
+    let x = m.song_files
+    if x.listening { return .None }
+    match what {
+        .Grid => {
+            let .Some(g) = x.found else { return .None }
+            if x.taken != 0 || x.bar != 0 { return .Some(("chosen", true)) }
+            let sure = g.tempos.len() == 1 && (x.backbeat || x.likely.len() == 1)
+            .Some((if sure { "sure" } else { "guessed" }, sure))
+        }
+        .Key => if x.tone.is_some() { .Some((if x.unsure { "guessed" } else { "sure" }, !x.unsure)) } else { .None }
+        _ => .None
+    }
+}
+
+// The tempo alone, for a button.
+priv fn grid_tempo(g: SongGrid) -> str {
+    let (low, high) = (g.tempos[0].bpm, g.tempos[0].bpm)
+    for p in g.tempos { low = std.f64.min(low, p.bpm); high = std.f64.max(high, p.bpm) }
+    if g.tempos.len() == 1 { tempo_text(low) } else { "${short_number(low, 0)} to ${short_number(high, 0)} BPM" }
+}
+
+priv fn grid_text(g: SongGrid) -> str {
+    let (low, high) = (g.tempos[0].bpm, g.tempos[0].bpm)
+    for p in g.tempos { low = std.f64.min(low, p.bpm); high = std.f64.max(high, p.bpm) }
+    let tempo = if g.tempos.len() == 1 { tempo_text(low) } else { "${short_number(low, 1)} to ${short_number(high, 1)} BPM in ${g.tempos.len()} steps" }
+    let first = if g.first < 0.005 { "at the start of the files" } else { "${short_number(g.first, 2)} s into the files" }
+    "$tempo, ${g.bar}/4, first bar $first"
+}
+
+/// Draws the window.
+pub fn draw_song_files(mut v: ui.View<Msg>, m: Model) {
+    let (above, below) = (m.song_files_above(), m.song_files_below())
+    let count = m.song_files.rows.len()
+    let shown = std.num.min(count, song_files_fit(m))
+    let top = std.num.min(m.song_files.top, count - shown)
+    let w = song_files_w(m)
+    let h = song_files_rest_h(m) + SONG_FILES_ROW_H * shown.to_f64()
+    let ready = !m.song_files.making && !m.song_files.waits() && m.song_files.rows.view_of().any({ r => r.on })
+    let (left, over) = (std.f64.floor((m.w - w) / 2.0), std.f64.max(0.0, std.f64.floor((m.h - h) / 2.0)))
+    let table_y = SONG_FILES_TOP + SONG_FILES_ROW_H * above.len().to_f64()
+    let table_h = SONG_FILES_HEAD + 3.0 * SONG_FILES_EDGE + SONG_FILES_ROW_H * shown.to_f64()
+    let cells = SongFileCells.of(w)
+    over_all(mut v, m) { mut v =>
+        v.key(.PageDown, ui.Mods {}, ask_song_files(.Page { by: shown.to_i64() }))
+        v.key(.PageUp, ui.Mods {}, ask_song_files(.Page { by: -shown.to_i64() }))
+        box_at(mut v, m, "place", left, over, w, h) { mut v => v.stack("song-files", ui.Box { h: .Fill }) { mut v =>
+            write(mut v, "Open as the tracks of one song", 14.0, 10.0, w - 28.0, 18.0, TEXT, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
+            write(mut v, "No sound is stretched. Files without a tick stay in Project audio. One undo takes it all back.", 14.0, 32.0, w - 28.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            song_files_lines(mut v, m, "found", above, SONG_FILES_TOP, w)
+            placed(mut v, "table", 8.0, table_y) { mut v => v.stack("rows", ui.Box { w: px(w - 16.0), h: px(table_h) }) { mut v => song_files_table(mut v, m, top, shown, cells) } }
+            song_files_lines(mut v, m, "all", below, table_y + table_h + 6.0, w)
+            placed(mut v, "foot", 14.0, h - 36.0) { mut v => v.row("box", ui.Box { w: px(w - 28.0), h: px(26.0), gap: 6.0 }) { mut v =>
+                if count > shown { whole_line(mut v, "more", if w < 600.0 { "${top + 1} to ${top + shown} of $count" } else { "Rows ${top + 1} to ${top + shown} of $count. Scroll or press Page Down for the others." }, 11.0, 0, DIM_TEXT) } else { v.space() }
+                button(mut v, "close", "Cancel", .Plain, 70.0, 26.0, false, Msg.Escape)
+                button(mut v, "apply", if m.song_files.making { "Joining left and right…" } else if m.song_files.waits() { "Listening…" } else { "Open as a song" }, if ready { .On } else { .Off }, 160.0, 26.0, false, ask_song_files(.Apply))
+            } }
+        } }
+        // The open list lies over everything, in the place of its row.
+        if !m.song_files.kinds.is_empty() && m.song_files.kinds_at >= top && m.song_files.kinds_at < top + shown {
+            let at = m.song_files.kinds_at
+            let y = over + 1.0 + table_y + SONG_FILES_HEAD + SONG_FILES_EDGE + SONG_FILES_ROW_H * (at - top).to_f64() + 1.0
+            let anchor = ui.Rect.new((left + 9.0 + cells.kind_x).to_f32(), y.to_f32(), SONG_FILES_KIND_W.to_f32(), 24.0)
+            poraui.select(mut v, "kinds", "Kind of ${song_file_title(m.song_files.rows[at])}", m.song_files.kinds[0], pora_theme(m), kinds_spec(.Some(anchor))) { move event => ask_song_files(.Kinds { at, event }) }
+        }
+    }
+}
+
+priv const SONG_FILES_KIND_W: f64 = 116.0
+
+priv fn kinds_spec(anchor: Option<ui.Rect>) -> poraui.Picker {
+    poraui.Picker { anchor, width: SONG_FILES_KIND_W.to_f32(), menu_width: 150.0, rows: TRACK_KINDS.len() + 1, row_height: 28.0 }
+}
+
+// Where the cells of a row begin inside the table and how wide they are.
+@derive(Copy)
+priv struct SongFileCells { wave: f64, name_x: f64, name: f64, kind_x: f64, note_x: f64, note: f64, side_w: f64 }
+
+priv fn SongFileCells.of(w: f64) -> SongFileCells {
+    // On a phone the wave makes room for the rest.
+    let wave = if w < 560.0 { 0.0 } else { 104.0 }
+    let name_x = 34.0 + wave
+    let name = std.f64.max(90.0, std.f64.floor((w - 16.0 - name_x - SONG_FILES_KIND_W - 24.0) * 0.42))
+    let kind_x = name_x + name + 10.0
+    let note_x = kind_x + SONG_FILES_KIND_W + 8.0
+    SongFileCells { wave, name_x, name, kind_x, note_x, note: std.f64.max(0.0, w - 24.0 - note_x), side_w: 52.0 }
+}
+
+// The track of a row can be parted into its two sides, or a side joined with the other one.
+priv fn Model.song_file_sides(m: Model, r: SongFileRow) -> bool { r.ids.len() == 2 || m.song_files.join && r.other.is_some() }
+
+priv fn song_files_table(mut v: ui.View<Msg>, m: Model, top: u64, shown: u64, x: SongFileCells) {
+    let theme = pora_theme(m)
+    let columns: Vec<poraui.TableColumn> = []
+    // Each title stands over the text of its cells. The space keeps the last letter whole, as Blood guesses the width of a title. The first column has the tick and the wave, and a cell of PoraUI begins 12 points into it.
+    if x.wave > 0.0 { columns.push(poraui.TableColumn { title: "Sound\u{a0}", width: px(x.name_x - 15.0), sortable: false }) }
+    else { columns.push(poraui.TableColumn { title: "", width: px(x.name_x - 15.0), sortable: false }) }
+    columns.push(poraui.TableColumn { title: "Name\u{a0}", width: px(x.kind_x - x.name_x + 5.0), sortable: false })
+    columns.push(poraui.TableColumn { title: "Taken for\u{a0}", width: px(x.note_x - x.kind_x - 13.0), sortable: false })
+    columns.push(poraui.TableColumn { title: "File\u{a0}", sortable: false })
+    let items: Vec<poraui.Item> = []
+    for i in top..top + shown { items.push(poraui.Item { key: "$i", label: "", cells: ["", "", ""], disabled: !m.song_files.rows[i].on }) }
+    poraui.table(mut v, "look", poraui.Collection.new(move items, .None), columns, theme, poraui.ListBox { width: .Fill, row_height: SONG_FILES_ROW_H.to_f32(), rows: shown }) { _ => ask_song_files(.Page { by: 0 }) }
+    v.decorative()
+    for i in 0..shown {
+        let y = SONG_FILES_HEAD + SONG_FILES_EDGE + SONG_FILES_ROW_H * i.to_f64()
+        v.col_ix(top + i, ui.Box { w: .Fill, h: px(y + SONG_FILES_ROW_H), pad: ui.Insets { left: 0.0, top: y.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.stack("row", ui.Box { w: .Fill, h: px(SONG_FILES_ROW_H) }) { mut v => song_file_row(mut v, m, top + i, x) }
+        }
+    }
+}
+
+priv fn song_file_row(mut v: ui.View<Msg>, m: Model, at: u64, x: SongFileCells) {
+    let r = m.song_files.rows[at].clone()
+    let name = song_file_title(r)
+    let theme = pora_theme(m)
+    let ink = if !r.on { rgb(DIM_TEXT) } else if r.kind is .Some(k) { track_colour(m.song_files_colour(k)) } else { rgb(TEXT) }
+    // Rows of one group have one unbroken strip, a track alone has a shorter one.
+    if r.on && r.kind is .Some(k) {
+        let group = m.song_files.groups && [y.on for y in m.song_files.rows if y.on && y.kind == .Some(k)].len() > 1
+        if group { block(mut v, 4.0, 0.0, 4.0, SONG_FILES_ROW_H, ink) } else { block(mut v, 4.0, 4.0, 4.0, SONG_FILES_ROW_H - 8.0, ink) }
+    }
+    song_files_mark(mut v, r.on, 14.0)
+    if x.wave > 0.0 { song_file_wave(mut v, m, r, 34.0, x.wave - 10.0, ink) }
+    let sides = m.song_file_sides(r)
+    write(mut v, r.note, x.note_x, 6.0, x.note - if sides { x.side_w + 6.0 } else { 0.0 }, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+    if r.on { placed(mut v, "mark", 14.0, 7.0) { mut v => icon_at(mut v, .Tick, 12.0, 12.0, WHITE) } }
+    let clear = invisible(mut v)
+    v.button_box("press", name, px(x.name_x - 4.0), px(SONG_FILES_ROW_H), clear, ask_song_files(.Tick { at }))
+    v.describe(pressed(r.on), r.note)
+    placed(mut v, "name", x.name_x, 2.0) { mut v =>
+        let style = v.style(ui.Style {
+            bg: .Some(rgb(FIELD)), border: .Some(rgb(BUTTON_EDGE)), border_w: 1.0, corners: .Sharp, color: .Some(rgb(if r.on { TEXT } else { DIM_TEXT })), caret_ink: .Some(rgb(TEXT))
+            font: ui.Font.sized(12.0, 0), pad: ui.Insets.xy(6.0, 3.0)
+        })
+        v.field("text", "Name of ${r.name}", if r.typed is .Some(t) { t.clone() } else { r.name.clone() }, ui.FieldSpec { w: px(x.name), h: px(22.0), style }) { move text => ask_song_files(.Name { at, text }) }
+        v.on_key(.Escape, ui.Mods {}, Msg.Escape)
+    }
+    placed(mut v, "kind", x.kind_x, 1.0) { mut v => v.stack("box", ui.Box { w: px(SONG_FILES_KIND_W), h: px(24.0) }) { mut v =>
+        let small = kinds_spec(.Some(ui.Rect.new(0.0, 0.0, SONG_FILES_KIND_W.to_f32(), 24.0)))
+        poraui.select(mut v, "look", "Kind", kinds_picker(r.kind), theme, small) { move _ => ask_song_files(.Page { by: 0 }) }
+        v.decorative()
+        let trigger = v.scope_id().child("open")
+        let chosen: u64 = if r.kind is .Some(k) { (TRACK_KINDS.find_index({ y => y == k }) ?? 0) + 1 } else { 0 }
+        let first = ui.Id.root().child("root").child("menu").child("kinds").child("place").child("panel").child("menu").child("rows").index(chosen)
+        v.button_box("open", "Kind of $name: ${kind_word(r.kind)}", .Fill, .Fill, clear, open_kinds(at, trigger, first, chosen))
+        v.on_key(.Down, ui.Mods {}, open_kinds(at, trigger, first, chosen))
+        v.on_key(.Up, ui.Mods {}, open_kinds(at, trigger, first, chosen))
+    } }
+    if sides { placed(mut v, "sides", x.note_x + x.note - x.side_w, 2.0) { mut v =>
+        let two = r.ids.len() == 2
+        value_button(mut v, "press", if two { "Divide $name into left and right" } else { "Join $name with its other side" }, if two { "Divide" } else { "Join" }, .Plain, x.side_w, 22.0, ui.Font.aligned(11.0, 0, .Center), ask_song_files(.Sides { at }))
+    } }
+}
+
+priv fn open_kinds(at: u64, trigger: ui.Id, first: ui.Id, chosen: u64) -> Msg { ask_song_files(.Kinds { at, event: .Open { trigger, first, active: .Some(chosen) } }) }
+
+// A rough wave. Of two sides the left one stands above the line and the right one below it.
+priv fn song_file_wave(mut v: ui.View<Msg>, m: Model, r: SongFileRow, x: f64, w: f64, ink: ui.Color) {
+    let n = (w / SONG_FILES_BAR_W).to_u64()
+    let left = Vec.filled(n, session.Peak { min: 0.0, max: 0.0 })
+    let right = left.clone()
+    let (a, b) = (r.ids[0], r.ids[r.ids.len() - 1])
+    let end = 0.0f64
+    for id in r.ids { if m.song.sample(id) is .Some(s) { end = std.f64.max(end, s.seconds()) } }
+    let _ = m.song.peaks(a, 0.0, end, mut left[..])
+    let _ = m.song.peaks(b, 0.0, end, mut right[..])
+    let mid = SONG_FILES_ROW_H / 2.0
+    for i in 0..n {
+        let (up, down) = if a == b { (left[i].max, -left[i].min) } else { (std.f32.max(left[i].max, -left[i].min), std.f32.max(right[i].max, -right[i].min)) }
+        let high = song_file_bar(up, mid - 3.0)
+        block(mut v, x + i.to_f64() * SONG_FILES_BAR_W, mid - high, SONG_FILES_BAR_W - 1.0, high + song_file_bar(down, mid - 3.0), ink)
+    }
+}
+
+// In half pixels. Silence still shows as a line.
+priv fn song_file_bar(level: f32, half: f64) -> f64 { std.f64.max(0.5, std.f64.round(std.f64.clamp(level.to_f64(), 0.0, 1.0) * half * 2.0) / 2.0) }
+
+// The box of a tick. What is painted must come before any control in the same place, so the tick itself follows later.
+priv fn song_files_mark(mut v: ui.View<Msg>, on: bool, x: f64) {
+    block(mut v, x, 7.0, 12.0, 12.0, rgb(DIM_TEXT))
+    block(mut v, x + 1.0, 8.0, 10.0, 10.0, rgb(if on { ON } else { WHITE }))
+}
+
+priv fn song_files_lines(mut v: ui.View<Msg>, m: Model, key: str, rows: [SongFilesRow], y: f64, w: f64) {
+    placed(mut v, key, 8.0, y) { mut v => for i in 0..rows.len() { v.col_ix(i, ui.Box { w: px(w - 16.0), h: px(SONG_FILES_ROW_H) }) { mut v => song_files_line(mut v, m, rows[i], w - 16.0) } } }
+}
+
+priv fn song_files_line(mut v: ui.View<Msg>, m: Model, row: SongFilesRow, w: f64) {
+    let indent = ui.Insets { left: 28.0, top: 0.0, right: 0.0, bottom: 0.0 }
+    match row {
+        .Choice { what } => v.row("choice", ui.Box { w: px(w), h: px(SONG_FILES_ROW_H), gap: 6.0, align: .Center }) { mut v =>
+            let (text, on) = m.song_files_choice(what)
+            let sure = m.song_files_sure(what)
+            let room = if sure.is_some() { w - 76.0 } else { w }
+            v.stack("tick", ui.Box { w: px(room), h: px(SONG_FILES_ROW_H) }) { mut v =>
+                song_files_mark(mut v, on, 6.0)
+                write(mut v, text, 28.0, 6.0, room - 34.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+                if on { placed(mut v, "mark", 6.0, 7.0) { mut v => icon_at(mut v, .Tick, 12.0, 12.0, WHITE) } }
+                let clear = invisible(mut v)
+                v.button_box("press", text, .Fill, .Fill, clear, ask_song_files(.Set { what }))
+                v.describe(pressed(on), if sure is .Some(x) { x.0.clone() } else { "" })
+            }
+            if sure is .Some((word, good)) {
+                poraui.badge(mut v, "sure", "$word\u{a0}", pora_theme(m), if good { .Success } else { .Warning }) { mut v => v.stack("room", ui.Box { w: px(62.0), h: px(16.0) }) { mut _v => () } }
+            }
+        }
+        .Tempos => v.row("tempos", ui.Box { w: px(w), h: px(SONG_FILES_ROW_H), gap: 6.0, align: .Center, pad: indent }) { mut v =>
+            line(mut v, "why", "It could be:", 11.0, 0, DIM_TEXT)
+            let count = m.song_files.likely.len()
+            let each = std.f64.min(120.0, std.f64.floor((w - 110.0) / count.to_f64()) - 6.0)
+            for i in 0..count {
+                let g = m.song_files.likely[i].clone()
+                let on = m.song_files.grid && m.song_files.taken == i
+                v.stack_ix(i, ui.Box { w: px(each), h: px(22.0) }) { mut v => button(mut v, "use", grid_tempo(g), if on { .On } else { .Plain }, each, 22.0, on, ask_song_files(.Tempo { at: i })) }
+            }
+        }
+        .Bars => v.row("bars", ui.Box { w: px(w), h: px(SONG_FILES_ROW_H), gap: 6.0, align: .Center, pad: indent }) { mut v =>
+            line(mut v, "why", "Beats in a bar:", 11.0, 0, DIM_TEXT)
+            for n in SONG_FILES_BARS {
+                let on = m.song_files.grid && m.song_files.found is .Some(g) && g.bar == n
+                v.stack_at("count", n.to_u64(), ui.Box { w: px(28.0), h: px(22.0) }) { mut v => value_button(mut v, "use", "$n beats in a bar", "$n", if on { .On } else { .Plain }, 28.0, 22.0, ui.Font.aligned(11.0, 0, .Center), ask_song_files(.Bar { beats: n })) }
+            }
+        }
+        .Stays => v.stack("stays", ui.Box { w: px(w), h: px(SONG_FILES_ROW_H) }) { mut v =>
+            write(mut v, "The song keeps its tempo, bars and key. The files begin at the bar of the start marker.", 6.0, 6.0, w - 12.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        }
+    }
+}

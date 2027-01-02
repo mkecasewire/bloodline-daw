@@ -31,7 +31,7 @@ const TYPICAL: [str; 8] = ["01 Night Drive - Kick 120bpm", "02 Night Drive - Sna
 
 priv fn song_file_names(r: Rig, names: [str]) -> Vec<str> {
     let files = [SongFile { id: (i + 1000).to_u32(), name: names[i].clone() } for i in 0..names.len()]
-    [x.name.clone() for x in r.m.song_file_rows(files, true)]
+    [x.name.clone() for x in r.m.song_file_rows(files, true, [])]
 }
 
 priv fn track_outline(r: Rig) -> Vec<str> { ["${if t.kind == session.GROUP { "+" } else if t.group != 0 { "-" } else { "" }}${t.name}" for t in r.m.song.project().tracks] }
@@ -113,7 +113,7 @@ test "ticks while the host listens do not change what it was asked, and the wind
     let asked = r.m.song_files_job()
     r.redraw()
     r.click_on(0, "Keys")
-    r.m.on_song_files(.Kind { at: 0 })
+    r.m.on_song_files(.Kind { at: 0, kind: .Some(.Bass) })
     assert !asked.is_empty() && r.m.song_files_job() == asked && r.m.end_song_files_job([], heard_song_files())
     r.redraw()
     r.click_on(0, "Open as a song")
@@ -150,7 +150,7 @@ test "joining and parting left and right keeps every tick and kind" {
     let _ = r.m.end_song_files_job([], [])
     r.m.on_song_files(.Tick { at: song_file_place(r, "Kick") })
     r.m.on_song_files(.Tick { at: song_file_place(r, "Kick copy") })
-    while r.m.song_files.rows[song_file_place(r, "Zither")].kind != .Some(.Bass) { r.m.on_song_files(.Kind { at: song_file_place(r, "Zither") }) }
+    r.m.on_song_files(.Kind { at: song_file_place(r, "Zither"), kind: .Some(.Bass) })
     r.m.on_song_files(.Set { what: .Join })
     assert song_file_marks(r) == ["Kick off", "Kick copy", "Choir L", "Choir R", "Zither bass"]
     r.m.on_song_files(.Tick { at: song_file_place(r, "Choir L") })
@@ -246,4 +246,91 @@ test "short names of drums are whole words, and a room or a tom is only a guess"
     for name in ["OH", "OHs", "OH L", "Room", "Hat", "HH", "SN", "BD", "FT", "RT", "Perc"] { assert kind_of_part(name) is .Some((.Drums, _)) }
     for name in ["Mushroom", "Ohm", "Snow", "Chat", "Left", "Perceval"] { assert kind_of_part(name).is_none() }
     assert kind_of_part("Room piano") is .Some((.Chords, _)) && kind_of_part("Room kick") is .Some((.Drums, "Kick"))
+}
+
+// The window for files of these names, after the host has listened.
+priv fn open_song_window(mut r: Rig, names: [str]) -> Vec<SongFile> {
+    let files = song_folder(mut r, names)
+    assert r.m.take_song_files(files.clone())
+    r.m.on_song_files(.Open)
+    let _ = r.m.end_song_files_job([], heard_song_files())
+    r.redraw()
+    files
+}
+
+priv fn rename_song_file(mut r: Rig, name: str, text: str) {
+    on(mut r.m, .SongFiles { msg: .Name { at: song_file_place(r, name), text: text.clone() } }, ui.Cmds.new())
+    r.redraw()
+}
+
+test "twenty files fit on the page, and on a phone every control stays in the window" {
+    let names = ["Part ${std.text.repeat("x", i + 1)}" for i in 0..20]
+    let r = Rig.empty()
+    let _ = open_song_window(mut r, names)
+    assert r.m.song_files.rows.len() == 20
+    for x in r.m.song_files.rows {
+        for name in [x.name.clone(), "Name of ${x.name}", "Kind of ${x.name}: No kind"] { assert r.controls(name).len() == 1 }
+    }
+    for (w, h) in [(1440.0f64, 900.0f64), (400.0, 800.0)] {
+        r.m.w = w
+        r.m.h = h
+        r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
+        r.redraw()
+        for name in [r.m.song_files.rows[0].name.clone(), "Name of ${r.m.song_files.rows[0].name}", "Kind of ${r.m.song_files.rows[0].name}: No kind", "Cancel", "Open as a song", "3 beats in a bar"] {
+            let found = r.controls(name)
+            assert found.len() == 1 && found[0].0 >= 0.0 && found[0].1 >= 0.0 && found[0].0 + found[0].2 <= w && found[0].1 + found[0].3 <= h
+        }
+    }
+    // The rest comes with Page Down.
+    assert song_files_fit(r.m) < 20
+    on(mut r.m, .SongFiles { msg: .Page { by: 20 } }, ui.Cmds.new())
+    r.redraw()
+    assert r.controls(r.m.song_files.rows[19].name).len() == 1
+}
+
+test "a corrected name is the one of the track, and an empty one gives the guess back" {
+    let r = Rig.empty()
+    let files = open_song_window(mut r, ["Kick", "Zither", "Gtr L", "Gtr R"])
+    rename_song_file(mut r, "Zither", "Grandma's zither ")
+    rename_song_file(mut r, "Gtr", "Guitars")
+    rename_song_file(mut r, "Kick", " ")
+    // It stays when left and right part and come together again.
+    r.click_on(0, "Divide Guitars into left and right")
+    assert [song_file_title(x) for x in r.m.song_files.rows] == ["Kick", "Gtr L", "Gtr R", "Grandma's zither"]
+    r.click_on(0, "Join Gtr R with its other side")
+    r.click_on(0, "Open as a song")
+    assert r.m.song_files_job().contains("\"left\":${files[2].id},\"right\":${files[3].id},\"name\":\"Guitars\"")
+    assert r.m.end_song_files_job([song_file(mut r, "Guitars", 41.0).id], [])
+    assert track_outline(r) == ["Kick", "Guitars", "Grandma's zither"]
+}
+
+test "a kind comes from a list, and Escape closes the list first and then the window without a song" {
+    let r = Rig.empty()
+    let _ = open_song_window(mut r, ["Kick", "Zither", "Keys"])
+    r.click_on(0, "Kind of Zither: No kind")
+    r.key(0, 27.0)
+    assert r.m.menu is .SongFiles && r.m.song_files.kinds.is_empty()
+    r.click_on(0, "Kind of Zither: No kind")
+    // PoraUI gives its rows a value and no name. They come after what closes the list and the button that opened it.
+    let (x, y, w, h) = r.controls("")[2 + 1 + (TRACK_KINDS.find_index({ k => k == .Voice }) ?? 0)]
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    r.redraw()
+    assert r.m.song_files.kinds.is_empty() && r.controls("Kind of Zither: Voice").len() == 1
+    r.key(0, 27.0)
+    assert r.m.menu is .None && r.m.song.project().tracks.is_empty() && r.m.song.samples().len() == 3
+}
+
+test "a tempo is sure with a kick and a snare of their own, and a guess without them" {
+    for (names, sure) in [(["Kick", "Snare", "Bass"], true), (["Loop", "Keys", "Bass"], false)] {
+        let r = Rig.empty()
+        let files = song_folder(mut r, names)
+        assert r.m.take_song_files(files)
+        r.m.on_song_files(.Open)
+        let words = heard_song_files()
+        words.append_copy(heard_song_files()[4..].to_vec())
+        assert r.m.song_files_sure(.Grid).is_none() && r.m.end_song_files_job([], words)
+        assert r.m.song_files_sure(.Grid) is .Some((_, x)) && x == sure && r.m.song_files_sure(.Key) is .Some((_, true))
+        r.m.on_song_files(.Tempo { at: 1 })
+        assert r.m.song_files_sure(.Grid) is .Some(("chosen", _))
+    }
 }

@@ -17,11 +17,6 @@ priv fn kind_of_part(name: str) -> Option<(TrackKind, str)> {
 
 /// Asks the host to do what `app_song_files_job` says.
 priv const SONG_FILES_JOB: u32 = 304
-priv const SONG_FILES_W: f64 = 640.0
-priv const SONG_FILES_ROW_H: f64 = 26.0
-// What is above and below the list.
-priv const SONG_FILES_TOP: f64 = 60.0
-priv const SONG_FILES_FOOT: f64 = 46.0
 // Loops and single sounds are shorter than this many seconds.
 priv const LONG_FILE_S: f64 = 40.0
 // The tracks of one song end within this part of its length.
@@ -38,8 +33,17 @@ priv const ROUND_S: f64 = 0.015
 priv const SONG_FILES_BARS: [u32; 3] = [3, 4, 6]
 
 /// What the offer and the window ask for.
-@derive(Copy)
-pub enum SongFilesMsg { Open, Dismiss, Tick { at: u64 }, Kind { at: u64 }, Set { what: SongFilesChoice }, Tempo { at: u64 }, Bar { beats: u32 }, Apply }
+pub enum SongFilesMsg {
+    Open, Dismiss, Tick { at: u64 }, Kind { at: u64, kind: Option<TrackKind> }, Set { what: SongFilesChoice }, Tempo { at: u64 }, Bar { beats: u32 }, Apply
+    /// Gives a track another name.
+    Name { at: u64, text: str }
+    /// Parts the two sides of one row, or joins them again.
+    Sides { at: u64 }
+    /// Something in the list of kinds of a row.
+    Kinds { at: u64, event: poraui.PickerEvent }
+    /// Shows the rows that come so many later.
+    Page { by: i64 }
+}
 
 /// What holds for all files together.
 @derive(Copy, Eq)
@@ -49,18 +53,21 @@ pub enum SongFilesChoice { Join, Groups, Times, Grid, Key }
 @derive(std.Json)
 priv struct SongFile { id: u32, name: str, silent: bool = false, placed: bool = false }
 
-// What a person chose for a file.
-@derive(Copy)
-priv struct SongFilePick { on: Option<bool> = .None, kinded: bool = false, kind: Option<TrackKind> = .None }
+// What a person chose for a file. `pair` is the name of the track that it makes with its other side, and `apart` keeps the two from
+// becoming one.
+priv struct SongFilePick { on: Option<bool> = .None, kinded: bool = false, kind: Option<TrackKind> = .None, name: Option<str> = .None, pair: Option<str> = .None, apart: bool = false }
 
-// A file, or two that are the left and right side of one track. `at` has their places among the files.
-priv struct SongFileRow { ids: Vec<u32>, at: Vec<u64>, name: str, kind: Option<TrackKind>, note: str, on: bool, silent: bool, pan: f64 = 0.0 }
+// A file, or two that are the left and right side of one track. `at` has their places among the files, `typed` the name that a person
+// gave it, and `other` the place of the side that it was parted from.
+priv struct SongFileRow { ids: Vec<u32>, at: Vec<u64>, name: str, kind: Option<TrackKind>, note: str, on: bool, silent: bool, pan: f64 = 0.0, typed: Option<str> = .None, other: Option<u64> = .None }
+
+// The name of its track. A field that was emptied gives the guess back.
+fn song_file_title(r: SongFileRow) -> str {
+    if r.typed is .Some(x) && !std.text.trim(x).is_empty() { std.text.trim(x) } else { r.name.clone() }
+}
 
 // Where the beats lie: the tempos, the beat on which the files begin, the beats in a bar and the second of the first bar line.
 priv struct SongGrid { tempos: Vec<session.TempoPoint>, start: f64, bar: u32, first: f64 }
-
-@derive(Copy)
-priv enum SongFilesRow { Title { at: u64 }, File { at: u64 }, Choice { what: SongFilesChoice }, Tempos, Bars, Stays }
 
 /// The offer and the window. None of it is saved.
 pub struct SongFiles {
@@ -94,6 +101,11 @@ pub struct SongFiles {
     priv listening: bool = false
     priv making: bool = false
     priv top: u64 = 0
+    // Whether the kick and the snare were heard on their own, which settles what is half or twice the tempo.
+    priv backbeat: bool = false
+    // The open list of kinds, or none, and the row it belongs to. Inside the model it would be too large for the compiler.
+    priv kinds: Vec<poraui.PickerState> = []
+    priv kinds_at: u64 = 0
 }
 
 // The offer
@@ -157,7 +169,7 @@ pub fn song_files_buttons(mut v: ui.View<Msg>, m: Model) {
     offer_buttons(mut v, m, "Open as the tracks of one song", "Leave the files as they are", ask_song_files(.Open), ask_song_files(.Dismiss))
 }
 
-priv fn ask_song_files(msg: SongFilesMsg) -> Msg { Msg.SongFiles { msg } }
+fn ask_song_files(move msg: SongFilesMsg) -> Msg { Msg.SongFiles { msg } }
 
 /// Notes the audio files of one import: JSON with id, name without its ending, whether it is silent and whether a clip was made of it.
 /// True if they look like the tracks of one song or like microphones of one talk, which is then offered in the status bar.
@@ -271,7 +283,7 @@ priv fn starts_large(name: str) -> str {
 }
 
 // The rows of the window: what each file is called, which two are one track, and what speaks against a file.
-fn Model.song_file_rows(m: Model, files: [SongFile], join: bool) -> Vec<SongFileRow> {
+fn Model.song_file_rows(m: Model, files: [SongFile], join: bool, apart: [u64]) -> Vec<SongFileRow> {
     let all: Vec<Vec<str>> = []
     for f in files {
         let words = song_file_words(f.name)
@@ -300,7 +312,7 @@ fn Model.song_file_rows(m: Model, files: [SongFile], join: bool) -> Vec<SongFile
         let double = files[0..i].find_index({ x => x.id == f.id })
         let row = SongFileRow { ids: [f.id], at: [i], name: "", kind: .None, note: f.name.clone(), on: true, silent: f.silent }
         let words = all[i].clone()
-        if other is .Some(k) && join {
+        if other is .Some(k) && join && !apart.any({ x => x == i || x == k }) {
             used[k] = true
             row.ids = if sides[i] == 1 { [f.id, files[k].id] } else { [files[k].id, f.id] }
             row.at.push(k)
@@ -308,7 +320,7 @@ fn Model.song_file_rows(m: Model, files: [SongFile], join: bool) -> Vec<SongFile
             row.note = "Left and right become one stereo track"
         } else if sides[i] != 0 {
             words.push(if sides[i] == 1 { "L" } else { "R" })
-            if other.is_some() { row.pan = if sides[i] == 1 { -1.0 } else { 1.0 } }
+            if other is .Some(k) { row.pan = if sides[i] == 1 { -1.0 } else { 1.0 }; row.other = .Some(k) }
         }
         let mix = words.view_of().any({ w => MIX_WORDS.any({ x => x == std.text.lower(w) }) })
         if row.silent { row.note = "Silent: ${f.name}"; row.on = false }
@@ -347,8 +359,10 @@ fn Model.song_file_rows(m: Model, files: [SongFile], join: bool) -> Vec<SongFile
 // Makes the rows again with what was chosen for their files. A track of two sides is on if one of them is.
 priv fn Model.keep_song_file_picks(mut m: Model) {
     let picks = m.song_files.picks.clone()
-    let rows = m.song_file_rows(m.song_files.files, m.song_files.join)
+    let apart = [i for i in 0..picks.len() if picks[i].apart]
+    let rows = m.song_file_rows(m.song_files.files, m.song_files.join, apart)
     for r in mut rows {
+        r.typed = if r.at.len() == 2 { picks[r.at[0]].pair.clone() } else { picks[r.at[0]].name.clone() }
         let chosen = [picks[i].on ?? false for i in r.at if picks[i].on.is_some()]
         if chosen.view_of().any({ on => on }) { r.on = true } else if chosen.len() == r.at.len() { r.on = false }
         for i in r.at { if picks[i].kinded { r.kind = picks[i].kind; break } }
@@ -451,14 +465,25 @@ pub fn Model.on_song_files(mut m: Model, msg: SongFilesMsg) {
             for i in m.song_files.rows[at].at.clone() { m.song_files.picks[i].on = .Some(m.song_files.rows[at].on) }
             m.listen_anew()
         }
-        .Kind { at } => if at < m.song_files.rows.len() {
-            let k = if m.song_files.rows[at].kind is .Some(x) { (TRACK_KINDS.find_index({ y => y == x }) ?? 0) + 1 } else { 0 }
-            m.song_files.rows[at].kind = if k < TRACK_KINDS.len() { .Some(TRACK_KINDS[k]) } else { .None }
-            for i in m.song_files.rows[at].at.clone() { m.song_files.picks[i] = SongFilePick { kinded: true, kind: m.song_files.rows[at].kind, ..m.song_files.picks[i] } }
+        .Kind { at, kind } => if at < m.song_files.rows.len() {
+            m.song_files.rows[at].kind = kind
+            for i in m.song_files.rows[at].at.clone() { m.song_files.picks[i].kinded = true; m.song_files.picks[i].kind = kind }
+        }
+        .Name { at, text } => if at < m.song_files.rows.len() {
+            let places = m.song_files.rows[at].at.clone()
+            for i in places { if places.len() == 2 { m.song_files.picks[i].pair = .Some(text.clone()) } else { m.song_files.picks[i].name = .Some(text.clone()) } }
+            m.song_files.rows[at].typed = .Some(text.clone())
+        }
+        .Sides { at } => if at < m.song_files.rows.len() {
+            let r = m.song_files.rows[at].clone()
+            if r.at.len() == 2 { for i in r.at { m.song_files.picks[i].apart = true } }
+            else if r.other is .Some(k) { for i in [r.at[0], k] { m.song_files.picks[i].apart = false } }
+            m.keep_song_file_picks()
         }
         .Set { what } => match what {
             .Join => {
                 m.song_files.join = !m.song_files.join
+                for x in mut m.song_files.picks { x.apart = false }
                 m.keep_song_file_picks()
             }
             .Groups => m.song_files.groups = !m.song_files.groups
@@ -469,7 +494,7 @@ pub fn Model.on_song_files(mut m: Model, msg: SongFilesMsg) {
         .Tempo { at } => if at < m.song_files.likely.len() { m.song_files.taken = at; m.take_song_grid(); m.song_files.grid = true }
         .Bar { beats } => if SONG_FILES_BARS.any({ n => n == beats }) { m.song_files.bar = beats; m.take_song_grid(); m.song_files.grid = true }
         .Apply => { let _ = m.apply_song_files([]) }
-        .Open | .Dismiss => ()
+        .Open | .Dismiss | .Kinds { .. } | .Page { .. } => ()
     }
 }
 
@@ -492,7 +517,7 @@ priv fn Model.open_song_files(mut m: Model) {
     if files.len() < 2 { m.notice = "Drop a folder with one recording for each track first. Its files then wait in Project audio."; return }
     let turn = m.song_files.turn
     let (offered, laid, wanted) = (m.song_files.offered.clone(), m.song_files.laid.clone(), m.song_files.wanted)
-    m.song_files = SongFiles { offered, laid, wanted, rows: m.song_file_rows(files, true), picks: [SongFilePick {} for _ in files], files, turn }
+    m.song_files = SongFiles { offered, laid, wanted, rows: m.song_file_rows(files, true, []), picks: [SongFilePick {} for _ in files], files, turn }
     m.menu = .SongFiles
     if m.song_is_bare() { m.listen_to_song_files() }
 }
@@ -505,6 +530,7 @@ priv fn Model.listen_to_song_files(mut m: Model) {
     m.song_files.taken = 0
     m.song_files.tone = .None
     m.song_files.origin = m.song_files_origin()
+    m.song_files.backbeat = ["Kick", "Snare"].all({ part => m.song_files.rows.view_of().any({ r => r.on && r.kind == .Some(.Drums) && kind_of_part(song_file_title(r)) is .Some((_, x)) && x == part }) })
     m.ask_song_files()
 }
 
@@ -523,7 +549,7 @@ priv fn Model.ask_song_files(mut m: Model) {
 priv fn Model.laid_song_files(m: Model) -> Vec<u32> { [x.id for x in m.song_files.laid if m.song.clip(x.id) is .Some(c) && c == x] }
 
 // Whether nothing else is in the song, so that it can take the tempo and the key of the files.
-priv fn Model.song_is_bare(m: Model) -> bool { m.song.project().cells.is_empty() && m.song.project().clips.len() == m.laid_song_files().len() }
+fn Model.song_is_bare(m: Model) -> bool { m.song.project().cells.is_empty() && m.song.project().clips.len() == m.laid_song_files().len() }
 
 // The second at which the first of the ticked files was recorded. None if they all begin together.
 priv fn Model.song_files_origin(m: Model) -> Option<f64> {
@@ -540,12 +566,12 @@ priv fn Model.song_file_starts(m: Model) -> Vec<f64> {
     [if recorded_at(m, r.ids[0]) is .Some(s) && s > first { s - first } else { 0.0 } for r in m.song_files.rows]
 }
 
-priv fn Model.song_files_differ(m: Model) -> bool {
+fn Model.song_files_differ(m: Model) -> bool {
     let at = [recorded_at(m, r.ids[0]) for r in m.song_files.rows if r.on]
     at.view_of().any({ x => x.is_some() && x != at[0] }) || at.view_of().any({ x => x.is_none() }) && at.view_of().any({ x => (x ?? 0.0) > 0.0 })
 }
 
-priv fn SongFiles.waits(x: SongFiles) -> bool { x.listening && (x.grid || x.key) }
+fn SongFiles.waits(x: SongFiles) -> bool { x.listening && (x.grid || x.key) }
 
 @derive(Copy, std.Json)
 priv struct SongFileAt { id: u32, at: f64 }
@@ -563,7 +589,7 @@ priv fn Model.new_song_files_job(m: Model) -> str {
     let x = m.song_files
     let job = SongFilesJob { turn: x.turn, make: x.making, drums: [], kick: [], snare: [], bass: [], all: [], tones: [], pairs: [] }
     if x.making {
-        for r in x.rows { if r.on && r.ids.len() == 2 { job.pairs.push(SongFileSides { left: r.ids[0], right: r.ids[1], name: r.name.clone() }) } }
+        for r in x.rows { if r.on && r.ids.len() == 2 { job.pairs.push(SongFileSides { left: r.ids[0], right: r.ids[1], name: song_file_title(r) }) } }
         return std.json.encode(job)
     }
     let starts = m.song_file_starts()
@@ -575,7 +601,7 @@ priv fn Model.new_song_files_job(m: Model) -> str {
             if r.kind == .Some(.Bass) { job.bass.push(SongFileAt { id, at: starts[i] }) }
             if r.kind == .Some(.Drums) {
                 job.drums.push(SongFileAt { id, at: starts[i] })
-                match kind_of_part(r.name) {
+                match kind_of_part(song_file_title(r)) {
                     .Some((_, "Kick")) => job.kick.push(SongFileAt { id, at: starts[i] })
                     .Some((_, "Snare")) => job.snare.push(SongFileAt { id, at: starts[i] })
                     _ => ()
@@ -701,7 +727,7 @@ priv fn Model.put_song_files(mut m: Model, joined: [u32], bare: bool) -> bool {
         }
         for i in rows {
             let r = m.song_files.rows[i].clone()
-            let track = m.song.add_track(r.name) ?? return false
+            let track = m.song.add_track(song_file_title(r)) ?? return false
             if kinds[at] is .Some(k) && !m.song.set_track_colour(track, m.song_files_colour(k)) { return false }
             if r.pan != 0.0 && !m.song.set_track_pan(track, r.pan) { return false }
             if group != 0 && !m.song.set_track_group(track, group) { return false }
@@ -715,128 +741,4 @@ priv fn Model.put_song_files(mut m: Model, joined: [u32], bare: bool) -> bool {
 }
 
 // "Tidy up…" gives each kind the same colour.
-priv fn Model.song_files_colour(m: Model, k: TrackKind) -> u32 { m.tidy.colours[TRACK_KINDS.find_index({ y => y == k }) ?? 0] }
-
-// The list
-
-priv fn Model.song_files_list(m: Model) -> Vec<SongFilesRow> {
-    let out: Vec<SongFilesRow> = [.Title { at: 0 }]
-    for at in 0..m.song_files.rows.len() { out.push(.File { at }) }
-    out.push(.Title { at: 1 })
-    if !m.song_files.join || m.song_files.rows.view_of().any({ r => r.ids.len() == 2 }) { out.push(.Choice { what: .Join }) }
-    out.push(.Choice { what: .Groups })
-    if m.song_files_differ() { out.push(.Choice { what: .Times }) }
-    if m.song_is_bare() { out.push(.Choice { what: .Grid }); if m.song_files.likely.len() > 1 { out.push(.Tempos) }; if m.song_files.found.is_some() { out.push(.Bars) }; out.push(.Choice { what: .Key }) } else { out.push(.Stays) }
-    out
-}
-
-priv fn song_files_fit(m: Model) -> u64 { std.f64.clamp(std.f64.floor((m.h - 60.0 - SONG_FILES_TOP - SONG_FILES_FOOT) / SONG_FILES_ROW_H), 4.0, 24.0).to_u64() }
-
-/// Scrolls the list.
-pub fn Model.scroll_song_files(mut m: Model, rows: i64) {
-    m.song_files.top = std.num.min(scrolled(m.song_files.top, rows), std.u64.saturating_sub(m.song_files_list().len(), song_files_fit(m)))
-    m.stale = true
-}
-
-// What a choice is called, what was found for it, and whether it is ticked.
-priv fn Model.song_files_choice(m: Model, what: SongFilesChoice) -> (str, bool) {
-    let x = m.song_files
-    match what {
-        .Join => ("Two mono files called L and R become one stereo track", x.join)
-        .Groups => ("A group for each kind that has more than one track", x.groups)
-        .Times => ("Each file begins where it says that it was recorded", x.times)
-        .Grid => (if x.listening { "Tempo and bars: listening…" } else if x.found is .Some(g) { "Tempo and bars: ${grid_text(g)}" } else { "Tempo and bars: no clear beat was found, so the song keeps its own" }, x.grid && (x.listening || x.found.is_some()))
-        .Key => (if x.listening { "Key: listening…" } else if x.tone is .Some(k) { "Key: ${if x.unsure { "perhaps " } else { "" }}${m.key_words(k)}" } else { "Key: none was found" }, x.key && (x.listening || x.tone.is_some()))
-    }
-}
-
-// The tempo alone, for a button.
-priv fn grid_tempo(g: SongGrid) -> str {
-    let (low, high) = (g.tempos[0].bpm, g.tempos[0].bpm)
-    for p in g.tempos { low = std.f64.min(low, p.bpm); high = std.f64.max(high, p.bpm) }
-    if g.tempos.len() == 1 { tempo_text(low) } else { "${short_number(low, 0)} to ${short_number(high, 0)} BPM" }
-}
-
-priv fn grid_text(g: SongGrid) -> str {
-    let (low, high) = (g.tempos[0].bpm, g.tempos[0].bpm)
-    for p in g.tempos { low = std.f64.min(low, p.bpm); high = std.f64.max(high, p.bpm) }
-    let tempo = if g.tempos.len() == 1 { tempo_text(low) } else { "${short_number(low, 1)} to ${short_number(high, 1)} BPM in ${g.tempos.len()} steps" }
-    let first = if g.first < 0.005 { "at the start of the files" } else { "${short_number(g.first, 2)} s into the files" }
-    "$tempo, ${g.bar}/4, first bar $first"
-}
-
-/// Draws the window.
-pub fn draw_song_files(mut v: ui.View<Msg>, m: Model) {
-    let rows = m.song_files_list()
-    let shown = std.num.min(rows.len(), song_files_fit(m))
-    let top = std.num.min(m.song_files.top, rows.len() - shown)
-    let h = SONG_FILES_TOP + SONG_FILES_FOOT + SONG_FILES_ROW_H * shown.to_f64()
-    let ready = !m.song_files.making && !m.song_files.waits() && m.song_files.rows.view_of().any({ r => r.on })
-    panel(mut v, m, (m.w - SONG_FILES_W) / 2.0, (m.h - h) / 2.0, SONG_FILES_W, h) { mut v =>
-        v.stack("song-files", ui.Box { h: .Fill }) { mut v =>
-            write(mut v, "Open as the tracks of one song", 14.0, 10.0, 400.0, 18.0, TEXT, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
-            write(mut v, "No sound is stretched. Files without a tick stay in Project audio. One undo takes it all back.", 14.0, 32.0, SONG_FILES_W - 28.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
-            for i in 0..shown {
-                let pad = ui.Insets { left: 8.0, top: (SONG_FILES_TOP + SONG_FILES_ROW_H * i.to_f64()).to_f32(), right: 8.0, bottom: 0.0 }
-                v.col_ix(top + i, ui.Box { w: .Fill, h: .Fill, pad }) { mut v => song_files_row(mut v, m, rows[top + i]) }
-            }
-            placed(mut v, "foot", 14.0, h - 36.0) { mut v => v.row("box", ui.Box { w: px(SONG_FILES_W - 28.0), h: px(26.0), gap: 6.0 }) { mut v =>
-                if rows.len() > shown { whole_line(mut v, "more", "Rows ${top + 1} to ${top + shown} of ${rows.len()}. Scroll for the others.", 11.0, 0, DIM_TEXT) } else { v.space() }
-                button(mut v, "close", "Cancel", .Plain, 70.0, 26.0, false, Msg.Escape)
-                button(mut v, "apply", if m.song_files.making { "Joining left and right…" } else if m.song_files.waits() { "Listening…" } else { "Open as a song" }, if ready { .On } else { .Off }, 160.0, 26.0, false, ask_song_files(.Apply))
-            } }
-        }
-    }
-}
-
-priv fn song_files_tick(mut v: ui.View<Msg>, name: str, note: str, on: bool, w: f64, msg: SongFilesMsg) {
-    v.stack("tick", ui.Box { w: px(w), h: px(SONG_FILES_ROW_H) }) { mut v =>
-        block(mut v, 6.0, 7.0, 12.0, 12.0, rgb(DIM_TEXT))
-        block(mut v, 7.0, 8.0, 10.0, 10.0, rgb(if on { ON } else { WHITE }))
-        write(mut v, name, 28.0, 6.0, if note.is_empty() { w - 34.0 } else { 170.0 }, 14.0, TEXT, ui.Font.sized(11.0, 0))
-        if !note.is_empty() { write(mut v, note, 206.0, 6.0, w - 212.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
-        if on { placed(mut v, "mark", 6.0, 7.0) { mut v => icon_at(mut v, .Tick, 12.0, 12.0, WHITE) } }
-        let clear = invisible(mut v)
-        v.button_box("press", name, .Fill, .Fill, clear, ask_song_files(msg))
-        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, note)
-    }
-}
-
-priv fn song_files_row(mut v: ui.View<Msg>, m: Model, row: SongFilesRow) {
-    let w = SONG_FILES_W - 16.0
-    match row {
-        .Title { at } => v.stack("title", ui.Box { w: px(w), h: px(SONG_FILES_ROW_H) }) { mut v =>
-            write(mut v, ["Tracks", "All together"][at], 6.0, 7.0, w - 12.0, 15.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-        }
-        .File { at } => {
-            let r = m.song_files.rows[at].clone()
-            v.row("file", ui.Box { w: px(w), h: px(SONG_FILES_ROW_H), gap: 6.0, align: .Center }) { mut v =>
-                song_files_tick(mut v, r.name, r.note, r.on, w - 126.0, .Tick { at })
-                v.col("kind", coloured(120.0)) { mut v =>
-                    let kind = if r.kind is .Some(k) { k.name() } else { "No kind" }
-                    if r.kind is .Some(k) { block(mut v, 0.0, 0.0, 12.0, 22.0, track_colour(m.song_files_colour(k))) }
-                    value_button(mut v, "next", "Kind of ${r.name}: $kind", kind, .Plain, 108.0, 22.0, ui.Font.sized(11.0, 0), ask_song_files(.Kind { at }))
-                }
-            }
-        }
-        .Choice { what } => { let (text, on) = m.song_files_choice(what); song_files_tick(mut v, text, "", on, w, .Set { what }) }
-        .Tempos => v.row("tempos", ui.Box { w: px(w), h: px(SONG_FILES_ROW_H), gap: 6.0, align: .Center, pad: ui.Insets { left: 28.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            line(mut v, "why", "It could be:", 11.0, 0, DIM_TEXT)
-            for i in 0..m.song_files.likely.len() {
-                let g = m.song_files.likely[i].clone()
-                let on = m.song_files.grid && m.song_files.taken == i
-                v.stack_ix(i, ui.Box { w: px(120.0), h: px(22.0) }) { mut v => button(mut v, "use", grid_tempo(g), if on { .On } else { .Plain }, 120.0, 22.0, on, ask_song_files(.Tempo { at: i })) }
-            }
-        }
-        .Bars => v.row("bars", ui.Box { w: px(w), h: px(SONG_FILES_ROW_H), gap: 6.0, align: .Center, pad: ui.Insets { left: 28.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            line(mut v, "why", "Beats in a bar:", 11.0, 0, DIM_TEXT)
-            for n in SONG_FILES_BARS {
-                let on = m.song_files.grid && m.song_files.found is .Some(g) && g.bar == n
-                v.stack_at("count", n.to_u64(), ui.Box { w: px(28.0), h: px(22.0) }) { mut v => value_button(mut v, "use", "$n beats in a bar", "$n", if on { .On } else { .Plain }, 28.0, 22.0, ui.Font.aligned(11.0, 0, .Center), ask_song_files(.Bar { beats: n })) }
-            }
-        }
-        .Stays => v.stack("stays", ui.Box { w: px(w), h: px(SONG_FILES_ROW_H) }) { mut v =>
-            write(mut v, "The song keeps its tempo, bars and key. The files begin at the bar of the start marker.", 28.0, 6.0, w - 34.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
-        }
-    }
-}
+fn Model.song_files_colour(m: Model, k: TrackKind) -> u32 { m.tidy.colours[TRACK_KINDS.find_index({ y => y == k }) ?? 0] }

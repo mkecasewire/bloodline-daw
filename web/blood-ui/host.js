@@ -390,7 +390,10 @@ export function controlRole(value) {
 }
 // Bloodline: areas that only take the pointer, such as the edge that is dragged to make a panel higher, have no name. The
 // keyboard and screen readers would stop at them for nothing.
-export const forKeys = controls => controls.filter(c => c.name || c.role === ROLE.textField)
+// Bloodline: a row in a list of PoraUI has its text as its value and no name, and is named by it.
+export const forKeys = controls => controls
+  .map(c => !c.name && c.flags & A11Y_FLAG.selectable && c.value && !c.value.startsWith('\u0001') ? { ...c, name: c.value } : c)
+  .filter(c => c.name || c.role === ROLE.textField)
 // Bloodline: the title of a panel that lies over the page: its first text of 13 pixels or more. Menus have none.
 export const panelTitle = runs => runs.find(r => r.overlay && r.size >= 13 && r.text.trim())?.text ?? ''
 const setAttr = (node, name, value) => {
