@@ -36,6 +36,7 @@ Every change is marked with a `Bloodline:` comment. To update, copy the new file
 | `render.js` | of a text with U+0002 only what stands before it is drawn, in its place in the whole (`paintPart`) | the words that were sung have another colour, and Blood cannot know where they end |
 | `render.js` | the tabular mono face is semibold | the position display |
 | `render.js` | plain rectangles take a short path on Canvas 2D | a waveform is thousands of them |
+| `render.js` | dots that lie wholly in their clip take a short path on Canvas 2D | the sphere of Voices is up to 384 of them in each picture |
 | `render.js` | Canvas 2D, and WebGPU only with `?gpu=1` in the address | text lies between the shapes, so WebGPU copies the whole page up to eight times a frame |
 | `render.js` | Canvas 2D paints only the rectangles that changed since the frame before, which `changes.js` finds, apart for the page and for what floats above it | the playhead and meters move all the time, the waveforms do not, and a menu leaves the page below it alone |
 

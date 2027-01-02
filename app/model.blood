@@ -1067,6 +1067,7 @@ pub struct Model {
     pub panel_keys: PanelKeys = PanelKeys {}
     pub rotor: Rotor = Rotor {}
     pub piano: PianoStrings = PianoStrings {}
+    pub choir: ChoirShow = ChoirShow {}
     pub bass_hand: BassHand = BassHand {}
     pub mallets: MalletMotion = MalletMotion {}
     pub chord_pads: ChordPads = ChordPads {}

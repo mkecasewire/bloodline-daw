@@ -220,6 +220,35 @@ test('consecutive plain line strokes reuse strokeStyle, lineWidth and lineCap', 
   assert.equal(back.sets.lineCap, 1)
 })
 
+test('dots reuse fillStyle, and only one that reaches past its clip is clipped', async (t) => {
+  set(t, 'location', { search: '' })
+  const { CLIP, STROKE, STROKE_KIND } = await import('./blood-ui/abi.js')
+  const back = trackingInk()
+  const canvas = { getContext: () => back, cloneNode: () => canvas, replaceWith() {} }
+  const [, draw] = await renderer(canvas, () => {})
+  const clips = new Uint8Array(STRIDE.clip)
+  const c = new DataView(clips.buffer)
+  c.setFloat32(CLIP.rect + 8, 100, true)
+  c.setFloat32(CLIP.rect + 12, 100, true)
+  const strokes = new Uint8Array(4 * STRIDE.stroke)
+  const d = new DataView(strokes.buffer)
+  // The last one lies over the right edge.
+  ;[20, 40, 60, 99].forEach((x, i) => {
+    const p = i * STRIDE.stroke
+    d.setUint32(p + STROKE.meta + 12, STROKE_KIND.line, true)
+    for (const at of [STROKE.ctrl, STROKE.ctrl + 8, STROKE.endW]) { d.setFloat32(p + at, x, true); d.setFloat32(p + at + 4, 20, true) }
+    d.setFloat32(p + STROKE.endW + 8, 3, true)
+    d.setUint16(p + STROKE.arc + 2, encodeHalf(1), true)
+    ;[1, 0, 0, 1].forEach((v, k) => d.setUint16(p + STROKE.ink + 2 * k, encodeHalf(v), true))
+  })
+  const count = (name) => back.calls.filter(([call]) => call === name).length
+  const before = count('clip')
+  draw({ quads: new Uint8Array(0), count: 0, clips, clipCount: 1, strokes, strokeCount: 4, runs: [] }, 500, 500, 1)
+  assert.equal(count('arc'), 4)
+  assert.equal(count('clip') - before, 1)
+  assert.equal(back.sets.fillStyle, 2)
+})
+
 test('font cache distinguishes closely spaced sizes in both orders', () => {
   const fonts = (sizes) => {
     const seen = []

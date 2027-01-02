@@ -100,6 +100,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.shake_mallets(passed)
     m.advance_juniper(passed)
     m.advance_drone(passed)
+    m.advance_choir(passed)
     tick_practice(mut m)
     m.check_ears()
     m.keep_late()

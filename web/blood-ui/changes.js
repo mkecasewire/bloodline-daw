@@ -66,6 +66,8 @@ export function createRegion(width, height, most = MOST_AREA, count = MOST_RECTS
         Math.min(width, Math.ceil((x + w) * scale)), Math.min(height, Math.ceil((y + h) * scale)),
       ]
       if (r[2] <= r[0] || r[3] <= r[1]) return true
+      // It changes nothing then, and a cloud of dots asks this hundreds of times.
+      if (rects.some((one) => one[0] <= r[0] && one[1] <= r[1] && one[2] >= r[2] && one[3] >= r[3])) return true
       rects.push(r)
       // Joins the two that cost least while that is free or there are too many. So the playhead stays a thin line,
       // apart from the meters and from a clip that it crosses.

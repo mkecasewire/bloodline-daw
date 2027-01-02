@@ -753,12 +753,13 @@ function fillSector(ctx, x, y, r, a0, a1, ccw) {
 //   degenerate, tight-curvature (e.g. hw > r), or self-overlapping curves.
 function createStrokePainter(ctx, frame, data, fbClipCount, scale) {
   // Bloodline: reuse stroke state across consecutive plain lines.
-  let lastStroke = null, lastWidth = -1, lastCap = null
+  let lastStroke = null, lastWidth = -1, lastCap = null, lastDisc = null, lastInk = null, lastCss = null
   return function drawOne(p, goesOn = false) {
     if (!goesOn) {
       lastStroke = null
       lastWidth = -1
       lastCap = null
+      lastDisc = null
     }
     const clipIx = data.getUint32(p + STROKE.meta, true)
     if (!strokeClipOk(clipIx, fbClipCount)) return
@@ -785,7 +786,10 @@ function createStrokePainter(ctx, frame, data, fbClipCount, scale) {
     const lo = Math.max(0, s0)
     const hi = Math.min(1, s1)
     if (!(hi > lo)) return
-    const col = decodePremulColor(data, p + STROKE.ink)
+    // Bloodline: reading a colour and writing it as a text takes longer than a dot.
+    const inkWord = data.getBigUint64(p + STROKE.ink, true)
+    if (inkWord !== lastInk) { lastInk = inkWord; lastCss = decodePremulColor(data, p + STROKE.ink) }
+    const col = lastCss
     if (col === 'transparent') return
     const dutyQ8 = data.getUint32(p + STROKE.meta + 4, true)
     const caps = data.getUint32(p + STROKE.meta + 8, true)
@@ -865,9 +869,21 @@ function createStrokePainter(ctx, frame, data, fbClipCount, scale) {
         return
       }
     }
+    // Bloodline: a cloud of dots is hundreds of discs, and most lie wholly in their clip.
+    if (disc) {
+      const c = clipIx === NO_CLIP ? null : readClipSlot(frame.clips, fbClipCount, clipIx)
+      const [x, y, w, h] = c ? c.rect : [0, 0, 0, 0], room = hw + 1 / scale
+      const within = disc[0] - room >= x && disc[0] + room <= x + w && disc[1] - room >= y && disc[1] + room <= y + h
+      if (within && !c?.radii || w === 0 && h === 0 && x === 0 && y === 0) {
+        if (col !== lastDisc) ctx.fillStyle = lastDisc = col
+        fillDisc(ctx, disc[0], disc[1], hw)
+        return
+      }
+    }
     lastStroke = null
     lastWidth = -1
     lastCap = null
+    lastDisc = null
     ctx.save()
     try {
       reset2dPaintState(ctx)
