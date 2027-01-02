@@ -208,6 +208,3 @@ fn paint_pitch_lines(mut v: ui.View<Msg>, r: Roll) {
         } }
     })
 }
-
-/// The button that shows that pitches are drawn, and ends it.
-fn draw_pitch_button(mut v: ui.View<Msg>) { button(mut v, "pitch", "Pitch", .On, PITCH_TOOL_W, 23.0, false, Msg.Roll { msg: .Line }) }

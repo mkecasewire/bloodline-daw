@@ -84,3 +84,10 @@ icon record-low in=media tags=record,pulse,frame
   circle 12 12 9.25
   circle 12 12 3.75 full only=outline,duo
   circle 12 12 4.5 cut only=filled
+
+icon fade-out in=music tags=fade,outro,volume
+  line 3 3 3 21
+  line 7.5 5 7.5 19
+  line 12 7 12 17
+  line 16.5 9 16.5 15
+  line 21 11 21 13

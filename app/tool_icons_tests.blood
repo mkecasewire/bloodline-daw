@@ -1,0 +1,25 @@
+/// The note toolbar and the keys of the grid pick the same tools.
+namespace app;
+
+priv fn tool_paint(r: RollRig) -> str {
+    let bytes = Vec.filled(65536, 0u8)
+    let n = r.s.copy_text(mut bytes).to_u64()
+    assert n <= bytes.len()
+    std.text.from_utf8_slice(bytes[..n]) ?? ""
+}
+
+test "note tool icons fill on selection by name or key" {
+    let r = RollRig.new()
+    assert tool_paint(r).contains("\u{4}cursor on") && !tool_paint(r).contains("\u{4}pencil on")
+    r.push("Draw")
+    assert tool_paint(r).contains("\u{4}pencil on") && !tool_paint(r).contains("\u{4}cursor on")
+    r.click(0, r.at(6.3, 62))
+    r.key(0, 118.0)
+    assert tool_paint(r).contains("\u{4}cursor on") && !r.d.roll.drawing
+    r.key(0, 100.0)
+    assert tool_paint(r).contains("\u{4}pencil on") && r.d.roll.drawing
+    r.push("Select")
+    assert !r.d.roll.drawing
+    r.push("Fold the keys")
+    assert tool_paint(r).contains("\u{4}layers on")
+}

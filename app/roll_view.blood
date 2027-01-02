@@ -109,17 +109,17 @@ priv fn draw_values(mut v: ui.View<Msg>, r: Roll) {
 priv const MORE_W: f64 = 54.0
 priv const TOOL_GAP: f64 = 4.0
 priv const PARTS_GROUP_W: f64 = 101.0
-priv const PITCH_TOOL_W: f64 = 50.0
+priv const ROLL_TOOL_W: f64 = 32.0
 
 // With several clips the button has room for "Quantise all", so that nothing moves when a note is selected.
 priv fn quantise_w(r: Roll) -> f64 { if r.clips.len() > 1 { 80.0 } else { 60.0 } }
 
 // How many optional tool controls fit beside Select, Draw and Step; the rest move behind More.
-// Order: key(112), scale(57), fold(50), quantise(60), hear(48), zoom(48), parts(101), change(84).
+// Order: key(112), scale(32), fold(32), quantise(60), hear(32), zoom(48), parts(101), change(84).
 priv fn roll_tools_fit(r: Roll) -> u64 {
     let room = r.w - FILES_W
-    let base = 221.0 + if r.bending { PITCH_TOOL_W + TOOL_GAP } else { 0.0 }
-    let widths: [f64; 8] = [112.0, 57.0, FOLD_W, quantise_w(r), 48.0, 48.0, PARTS_GROUP_W, 84.0]
+    let base = grid_button_x(r) + 78.0 + 9.0
+    let widths: [f64; 8] = [112.0, ROLL_TOOL_W, ROLL_TOOL_W, quantise_w(r), ROLL_TOOL_W, 48.0, PARTS_GROUP_W, 84.0]
     let total = base
     for w in widths { total += TOOL_GAP + w }
     if total <= room { return widths.len() }
@@ -136,13 +136,34 @@ priv fn roll_tools_fit(r: Roll) -> u64 {
     fit
 }
 
+priv fn grid_button_x(r: Roll) -> f64 { 9.0 + (if r.bending { 3.0 } else { 2.0 }) * (ROLL_TOOL_W + TOOL_GAP) }
+
+priv fn roll_button(mut v: ui.View<Msg>, r: Roll, key: str, label: str, glyph: str, on: bool, grab: RollGrab, move msg: RollMsg) {
+    let look: Look = if on { .On } else { .Plain }
+    let w = if grab is .ZoomButton { 22.0 } else { ROLL_TOOL_W }
+    v.stack(key, ui.Box { w: px(w), h: px(23.0) }) { mut v =>
+        let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
+        v.button_box("press", label, .Fill, .Fill, style, ask(move msg))
+        if grab is .ZoomButton { v.describe(0, "The command Show the whole clip shows all of it again") }
+        else { v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if grab is .FoldButton && r.fold is .Scale { "In scale" } else { "" }) }
+        v.on_input(|move e| {
+            match e.kind {
+                .Move if r.drag.is_none() && r.hover != grab => .Send(ask(.Hover { grab }))
+                .Leave if r.hover == grab => .Send(ask(.Hover { grab: .None }))
+                _ => .Pass
+            }
+        })
+        icon_on_button(mut v, glyph, w, 23.0, 16.0, look)
+    }
+}
+
 priv fn draw_roll_tools(mut v: ui.View<Msg>, r: Roll) {
     let bg = fill(mut v, BASE)
     let fit = roll_tools_fit(r)
     v.row("tools", ui.Box { h: px(ROLL_TOOLS_H), style: bg, align: .Center, gap: TOOL_GAP.to_f32(), pad: ui.Insets.xy(9.0, 0.0) }) { mut v =>
-        button(mut v, "select", "Select", if r.drawing || r.bending { .Plain } else { .On }, 60.0, 23.0, false, ask(.Tool { drawing: false }))
-        button(mut v, "draw", "Draw", if r.drawing { .On } else { .Plain }, 57.0, 23.0, false, ask(.Tool { drawing: true }))
-        if r.bending { draw_pitch_button(mut v) }
+        roll_button(mut v, r, "select", "Select", "cursor", !r.drawing && !r.bending, .SelectButton, .Tool { drawing: false })
+        roll_button(mut v, r, "draw", "Draw", "pencil", r.drawing, .DrawButton, .Tool { drawing: true })
+        if r.bending { roll_button(mut v, r, "pitch", "Pitch", "pitch-shift", true, .PitchButton, .Line) }
         button(mut v, "step", ROLL_STEPS[r.step].0, .Plain, 78.0, 23.0, false, ask(.Open { menu: .Grid }))
         if r.quantising is .Some(q) {
             for percent in [50.0f64, 75.0, 100.0] {
@@ -157,31 +178,19 @@ priv fn draw_roll_tools(mut v: ui.View<Msg>, r: Roll) {
             return
         }
         if fit >= 1 { button(mut v, "key", "${r.note_names.tone(r.tonic)} ${ROLL_SCALES[r.scale].0}", .Plain, 112.0, 23.0, false, ask(.Open { menu: .Scale })) }
-        if fit >= 2 { button(mut v, "scale", "Scale", if r.lock { .On } else { .Plain }, 57.0, 23.0, false, ask(.ToggleLock)) }
+        if fit >= 2 { roll_button(mut v, r, "scale", "Scale", "piano-keys", r.lock, .ScaleButton, .ToggleLock) }
         if fit >= 3 { draw_fold_button(mut v, r) }
         if fit >= 4 { button(mut v, "quantise", if r.takes_all() { "Quantise all" } else { "Quantise" }, .Plain, quantise_w(r), 23.0, false, ask(.Quantise)) }
-        if fit >= 5 { value_button(mut v, "hear", "Hear notes while writing", "Hear", if r.hear { .On } else { .Plain }, 48.0, 23.0, ui.Font.aligned(11.0, 0, .Center), ask(.ToggleHear)) }
+        if fit >= 5 { roll_button(mut v, r, "hear", "Hear notes while writing", "ear", r.hear, .HearButton, .ToggleHear) }
         if fit >= 6 {
-            value_button_with(mut v, "out", "Zoom \u{2212}", "\u{2212}", .Plain, 22.0, 23.0, ui.Font.aligned(13.0, 0, .Center), ask(.Zoom { closer: false })) { mut v => tell_whole(mut v, r) }
-            value_button_with(mut v, "in", "Zoom +", "+", .Plain, 22.0, 23.0, ui.Font.aligned(13.0, 0, .Center), ask(.Zoom { closer: true })) { mut v => tell_whole(mut v, r) }
+            roll_button(mut v, r, "out", "Zoom \u{2212}", "zoom-out", false, .ZoomButton, .Zoom { closer: false })
+            roll_button(mut v, r, "in", "Zoom +", "zoom-in", false, .ZoomButton, .Zoom { closer: true })
         }
         if fit >= 7 { draw_parts_tools(mut v, r, r.parts_on) }
         if fit >= 8 { draw_change_button(mut v, r) } else {
             button(mut v, "more", "More", if r.menu is .More { .On } else { .Plain }, MORE_W, 23.0, false, ask(.Open { menu: .More }))
         }
     }
-}
-
-// The status bar names the keys that show the whole clip while the pointer is on the zoom button just drawn.
-priv fn tell_whole(mut v: ui.View<Msg>, r: Roll) {
-    v.describe(0, "The command Show the whole clip shows all of it again")
-    v.on_input(|move e| {
-        match e.kind {
-            .Move if r.drag.is_none() && !(r.hover is .ZoomButton) => .Send(ask(.Hover { grab: .ZoomButton }))
-            .Leave if r.hover is .ZoomButton => .Send(ask(.Hover { grab: .None }))
-            _ => .Pass
-        }
-    })
 }
 
 // Calls `each` with every multiple of `step` beats in view.
@@ -549,12 +558,12 @@ priv fn draw_roll_menu(mut v: ui.View<Msg>, r: Roll) {
         .Player { first } => draw_player_menu(mut v, r, first)
         .Parts => draw_parts_menu(mut v, r)
         .Change => draw_change_menu(mut v, r)
-        .Grid => roll_menu(mut v, 134.0, ROLL_TOOLS_H - 4.0, 124.0, ROLL_STEPS.len()) { mut v =>
+        .Grid => roll_menu(mut v, grid_button_x(r), ROLL_TOOLS_H - 4.0, 124.0, ROLL_STEPS.len()) { mut v =>
             v.col("steps", ui.Box { w: px(124.0) }) { mut v =>
                 for i in 0..ROLL_STEPS.len() { roll_choice(mut v, i, ROLL_STEPS[i].0, 124.0, r.step == i, ask(.Step { ix: i })) }
             }
         }
-        .Scale => roll_menu(mut v, 216.0, ROLL_TOOLS_H - 4.0, 310.0, 12) { mut v =>
+        .Scale => roll_menu(mut v, grid_button_x(r) + 78.0 + TOOL_GAP, ROLL_TOOLS_H - 4.0, 310.0, 12) { mut v =>
             v.row("both", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.col("tonics", ui.Box { w: px(50.0) }) { mut v =>
                     for i in 0..12u64 { roll_choice(mut v, i, r.note_names.tone(i.to_i32()), 50.0, r.tonic.to_u64() == i, ask(.Tonic { tonic: i.to_i32() })) }
@@ -641,7 +650,32 @@ priv fn roll_menu(mut v: ui.View<Msg>, x: f64, y: f64, w: f64, rows: u64, body: 
 }
 
 priv fn roll_choice(mut v: ui.View<Msg>, i: u64, label: str, w: f64, on: bool, move msg: Msg) {
-    v.col_ix(i, ui.Box { w: px(w), h: px(MENU_ITEM_H) }) { mut v => item(mut v, "item", label, w, on, move msg) }
+    let glyph = choice_glyph(msg)
+    v.stack_ix(i, ui.Box { w: px(w), h: px(MENU_ITEM_H) }) { mut v =>
+        item(mut v, "item", label, w, on, move msg)
+        if !glyph.is_empty() {
+            v.row("end", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
+                v.decorative()
+                icon_on_button(mut v, glyph, 24.0, MENU_ITEM_H, 14.0, if on { .On } else { .Plain })
+            }
+        }
+    }
+}
+
+priv fn choice_glyph(msg: Msg) -> str {
+    match msg {
+        .Roll { msg: .Lane { lane: .Velocity } } => "equalizer"
+        .Roll { msg: .SlideOn } => "glissando"
+        .Roll { msg: .Line } => "pitch-shift"
+        .Roll { msg: .Change { msg: .Pick { ix } } } if ix < NOTE_TOOLS.len() => {
+            let .Shape { tool } = NOTE_TOOLS[ix] else { return "" }
+            match tool {
+                .Stretch => "stretch-width", .Line => "chart-line", .Curve => "bezier-curve", .Wave => "sine-wave"
+                .Spread => "arrows-up-down", .Split => "scissors", .Meet => "merge-panes", .Join => "link"
+            }
+        }
+        _ => ""
+    }
 }
 
 priv fn roll_pointer(r: Roll, e: ui.InputEvent, part: RollPart) -> ui.Reply<Msg> {
