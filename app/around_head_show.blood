@@ -7,7 +7,7 @@ namespace app;
 /// Distance of the nearest and the farthest place, in metres, as the setting has them.
 priv const AROUND_HEAD_NEAR: f64 = 0.2
 priv const AROUND_HEAD_FAR: f64 = 10.0
-/// How many sides the oval of the face has. Shared corners keep the triangles without seams.
+/// How many sides the oval outline of the face has.
 priv const AROUND_HEAD_SIDES: u64 = 24
 /// Level of the open effect, in the layout of `bl_watched`.
 priv const AROUND_HEAD_LEVEL_IN: u64 = 2
@@ -130,7 +130,7 @@ pub fn around_head_show(mut v: ui.View<Msg>, m: Model, stored: session.Device, w
         block(mut v, face_w - 8.0, mid - 1.0, 6.0, 2.0, rgb(RULE))
         block(mut v, face_w - 7.0, mid - lift - 3.0, 4.0, 6.0, rgb(mark))
         v.canvas_static("around", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
-            around_head_paint_face(mut c, 0.0, 0.0, face_w.to_f32(), h.to_f32(), gx.to_f32(), gy.to_f32(), rgb(ink), rgb(mark))
+            around_head_paint_face(mut c, 0.0, 0.0, face_w.to_f32(), h.to_f32(), gx.to_f32(), gy.to_f32(), rgb(ink))
             around_head_paint_above(mut c, over, rgb(ink))
         })
         write(mut v, "L", over.x + 4.0, over.h / 2.0 - 7.0, 12.0, 14.0, DIM_TEXT, ui.Font.sized(10.0, 0))
@@ -151,7 +151,7 @@ priv fn around_head_words(now: AroundHeadNow) -> str {
 
 // From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
 // A plain helper: an oval, two eyes that look to the sound, never a blink and never a mouth.
-priv fn around_head_paint_face(mut c: ui.canvas.Ctx, ox: f32, oy: f32, w: f32, h: f32, gaze_x: f32, gaze_y: f32, ink: ui.Color, mark: ui.Color) {
+priv fn around_head_paint_face(mut c: ui.canvas.Ctx, ox: f32, oy: f32, w: f32, h: f32, gaze_x: f32, gaze_y: f32, ink: ui.Color) {
     let scale = std.f32.min(w, h) / 180.0
     let gx = std.f32.clamp(gaze_x, -1.0, 1.0) * 9.0 * scale
     let gy = std.f32.clamp(gaze_y, -1.0, 1.0) * 7.0 * scale
@@ -164,12 +164,8 @@ priv fn around_head_paint_face(mut c: ui.canvas.Ctx, ox: f32, oy: f32, w: f32, h
     while i < n {
         let a0 = (i.to_f32() / n.to_f32()) * 6.2831853
         let a1 = ((i + 1).to_f32() / n.to_f32()) * 6.2831853
-        let (x0, y0) = (cx + std.f32.cos(a0) * (rx + 2.5 * scale), cy + std.f32.sin(a0) * (ry + 2.5 * scale))
-        let (x1, y1) = (cx + std.f32.cos(a1) * (rx + 2.5 * scale), cy + std.f32.sin(a1) * (ry + 2.5 * scale))
-        c.tri_solid(ui.canvas.Pt.new(cx, cy), ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y1), mark.with_alpha(0.55), 0)
         let (bx0, by0) = (cx + std.f32.cos(a0) * rx, cy + std.f32.sin(a0) * ry)
         let (bx1, by1) = (cx + std.f32.cos(a1) * rx, cy + std.f32.sin(a1) * ry)
-        c.tri_solid(ui.canvas.Pt.new(cx, cy), ui.canvas.Pt.new(bx0, by0), ui.canvas.Pt.new(bx1, by1), ink, 0)
         c.line(ui.canvas.Pt.new(bx0, by0), ui.canvas.Pt.new(bx1, by1), ui.canvas.StrokeStyle { width: 1.5, ink })
         i = i + 1
     }
