@@ -3,7 +3,7 @@ namespace app;
 
 priv fn reed_advance(turn: f64, dt: f64, pressure: f64, down: bool) -> f64 {
     if !down { return turn }
-    // From five seconds for opening and closing at the strongest to fourteen at the weakest, as a player turns around.
+    // From five seconds for opening and closing at the strongest to sixteen at the weakest, as a player turns around.
     std.f64.fract(turn + dt * (0.06 + 0.12 * pressure))
 }
 
