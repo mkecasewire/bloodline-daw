@@ -1,9 +1,16 @@
-/// The offline mix report belongs to the view. It never changes the project or its history.
+/// The offline mix report belongs to the view. Changes from a finding go through the session as one undo step.
 namespace app
 
 /// A command from the report, indexed into the visible findings.
 @derive(Copy)
-pub enum CheckAction { Open, Again, Stop, Previous, Next, Visit { index: u64 }, Ignore { index: u64 } }
+pub enum CheckAction {
+    Open, Again, Stop, Previous, Next
+    Visit { index: u64 }
+    Listen { index: u64 }
+    Change { index: u64 }
+    UndoFix { index: u64 }
+    Ignore { index: u64 }
+}
 
 /// One row from the worker. Track zero is the main mix.
 @derive(std.Json)
@@ -16,6 +23,12 @@ pub struct CheckRow {
     pub action: str
 }
 
+/// A finding that Change it already applied, kept so Undo can restore the card.
+pub struct CheckFix {
+    pub row: CheckRow
+    pub note: str
+}
+
 /// Snapshot revision and progress, independent of the transport.
 pub struct MixCheck {
     pub revision: u64 = 0
@@ -24,9 +37,13 @@ pub struct MixCheck {
     pub status: str = ""
     pub rows: Vec<CheckRow> = []
     pub first: u64 = 0
+    /// Findings set aside while this song stays at `aside_rev`.
+    pub aside: Vec<CheckRow> = []
+    pub aside_rev: u64 = 0
+    pub fixes: Vec<CheckFix> = []
 }
 
-priv const PAGE_SIZE: u64 = 5
+priv const PAGE_SIZE: u64 = 3
 
 /// Stop any outstanding worker before replacing the project.
 pub fn clear_check(mut m: Model) {
@@ -35,13 +52,239 @@ pub fn clear_check(mut m: Model) {
     m.check = MixCheck {}
 }
 
+priv fn same_finding(a: CheckRow, b: CheckRow) -> bool {
+    a.id == b.id && a.other == b.other && a.title == b.title && (a.at - b.at).abs() < 0.001
+}
+
+priv fn finding_rank(title: str) -> u64 {
+    match title {
+        "Clipping" => 0
+        "High true peak" => 1
+        "Loudness outside the target" => 2
+        "Click at a clip edge" => 3
+        "DC offset" => 4
+        "Mains hum" => 5
+        "Bass lost in mono" => 6
+        "Tracks share a frequency range" => 7
+        "Noise in a gap" => 8
+        "Silent track" => 9
+        _ => 10
+    }
+}
+
+priv fn sort_findings(rows: Vec<CheckRow>) -> Vec<CheckRow> {
+    let sorted = rows.clone()
+    sorted.sort_by { a, b =>
+        let ra = finding_rank(a.title)
+        let rb = finding_rank(b.title)
+        if ra < rb { .Less } else if ra > rb { .Greater }
+        else if a.at < b.at { .Less } else if a.at > b.at { .Greater }
+        else { .Equal }
+    }
+    sorted
+}
+
+priv fn keep_aside(check: MixCheck, move rows: Vec<CheckRow>) -> Vec<CheckRow> {
+    if check.aside_rev == 0 || check.aside.is_empty() { return rows }
+    [row.clone() for row in rows if !check.aside.view_of().any({ a => same_finding(a, row) })]
+}
+
+priv fn clamp_page(mut check: MixCheck) {
+    if check.first >= check.rows.len() { check.first = std.u64.saturating_sub(check.rows.len(), PAGE_SIZE) }
+    if check.rows.is_empty() && check.fixes.is_empty() && check.status.is_empty() {
+        check.status = "All findings are hidden until the next check."
+    }
+}
+
+/// Jump to a finding. Listen also plays from there and leaves the panel open.
+priv fn visit_finding(mut m: Model, index: u64, listen: bool) {
+    if index >= m.check.rows.len() { return }
+    let id = m.check.rows[index].id
+    let at = m.check.rows[index].at
+    if id != 0 {
+        let .Some(row) = m.song.project().tracks.find_index({ t => t.id == id }) else {
+            m.check.status = "This track was deleted. Check the mix again."
+            return
+        }
+        choose_track(mut m, id)
+        if m.row_y(row) < 0.0 { m.top = std.f64.max(0.0, m.top + m.row_y(row)) }
+        m.reveal_row(row)
+    }
+    m.marker = std.f64.min(session.MAX_BEATS, session.seconds_to_beats(at, m.bpm()))
+    m.left = std.f64.max(0.0, m.marker - 0.25 * m.timeline_w() / m.zoom)
+    m.follow_paused = true
+    m.mixer = false
+    if listen {
+        play(mut m, at)
+        m.menu = .MixCheck
+    } else {
+        m.menu = .None
+    }
+}
+
+priv fn first_number(text: str) -> f64 {
+    let t = text.trim().replace("−", "-")
+    let cut = t.find(" ") ?? t.len()
+    std.num.parse_f64(t[0..cut]) catch { std.Malformed => 0.0 }
+}
+
+priv fn detail_hz(detail: str) -> f64 {
+    let at = detail.find(" at ") ?? return 0.0
+    first_number(detail[at + 4..])
+}
+
+priv fn chain_len(m: Model, track: u32) -> Option<u64> {
+    if track == 0 { return .Some(m.song.project().main_effects.len()) }
+    if m.song.track(track) is .Some(t) { .Some(t.effects.len()) } else { .None }
+}
+
+priv fn add_on(mut m: Model, track: u32, kind: u32) -> Option<u32> {
+    let at = chain_len(m, track) ?? return .None
+    m.song.add_effect(track, kind, at)
+}
+
+priv fn lower_level(mut m: Model, id: u32, factor: f64) -> bool {
+    if !(factor > 0.0 && factor < 1.0) { return false }
+    if id == 0 { return m.song.set_master_gain(m.song.project().master_gain * factor) }
+    let .Some(t) = m.song.track(id) else { return false }
+    m.song.set_track_gain(id, t.gain * factor)
+}
+
+priv fn set_eq_band(mut m: Model, dev: u32, band: u64, shape: u32, hz: f64, gain: f64, q: f64) {
+    let base = band * catalog.BAND_PARAMS
+    let _ = m.song.set_device_param(dev, (base + catalog.BAND_ON).to_u32(), 1.0)
+    let _ = m.song.set_device_param(dev, (base + catalog.BAND_SHAPE).to_u32(), shape.to_f64())
+    let _ = m.song.set_device_param(dev, (base + catalog.BAND_FREQ).to_u32(), std.f64.clamp(hz, 20.0, 20_000.0))
+    let _ = m.song.set_device_param(dev, (base + catalog.BAND_GAIN).to_u32(), gain)
+    let _ = m.song.set_device_param(dev, (base + catalog.BAND_Q).to_u32(), q)
+}
+
+priv fn fade_click(mut m: Model, row: CheckRow) -> bool {
+    let bpm = m.bpm()
+    let fade = 0.012
+    for c in m.song.project().clips {
+        if row.id != 0 && c.track != row.id { continue }
+        if m.song.holds_notes(c) { continue }
+        let start_s = session.beats_to_seconds(c.start, bpm)
+        let end_s = session.beats_to_seconds(c.end(bpm), bpm)
+        if (start_s - row.at).abs() <= 0.05 { return m.song.set_fade_in(c.id, std.f64.max(c.fade_in, fade)) }
+        if (end_s - row.at).abs() <= 0.05 { return m.song.set_fade_out(c.id, std.f64.max(c.fade_out, fade)) }
+    }
+    false
+}
+
+/// Apply the suggested change for one finding. True when the song changed.
+priv fn apply_finding(mut m: Model, row: CheckRow) -> Option<str> {
+    match row.title {
+        "Clipping" => {
+            let peak = first_number(row.detail)
+            let factor = if peak > 1.0 { 0.98 / peak } else { 0.7079 }
+            if lower_level(mut m, row.id, factor) { .Some("Lowered the level.") } else { .None }
+        }
+        "High true peak" => {
+            let peak = first_number(row.detail)
+            let db = if peak > -1.0 { peak + 1.0 } else { 1.0 }
+            let factor = std.f64.pow(10.0, -db / 20.0)
+            if lower_level(mut m, row.id, std.f64.clamp(factor, 0.05, 0.99)) { .Some("Lowered the level for more headroom.") } else { .None }
+        }
+        "Loudness outside the target" => {
+            let loud = first_number(row.detail)
+            let delta = -16.0 - loud
+            let factor = std.f64.pow(10.0, delta / 20.0)
+            let gain = std.f64.clamp(m.song.project().master_gain * factor, 0.0, 4.0)
+            if (gain - m.song.project().master_gain).abs() < 0.0001 { return .None }
+            if m.song.set_master_gain(gain) { .Some("Moved the main level toward −16 LUFS.") } else { .None }
+        }
+        "Click at a clip edge" => {
+            if fade_click(mut m, row) { .Some("Added a short fade at the clip edge.") } else { .None }
+        }
+        "DC offset" => {
+            let .Some(dev) = add_on(mut m, row.id, catalog.EQUALISER) else { return .None }
+            set_eq_band(mut m, dev, 0, catalog.LOW_CUT, 30.0, 0.0, 0.71)
+            .Some("Added a low cut to take out the DC offset.")
+        }
+        "Mains hum" => {
+            let hz = if detail_hz(row.detail) > 0.0 { detail_hz(row.detail) } else { 50.0 }
+            let .Some(dev) = add_on(mut m, row.id, catalog.EQUALISER) else { return .None }
+            set_eq_band(mut m, dev, 1, catalog.BELL, hz, -18.0, 8.0)
+            .Some("Cut a narrow band at the hum.")
+        }
+        "Bass lost in mono" => {
+            let .Some(dev) = add_on(mut m, row.id, catalog.STEREO_TOOL) else { return .None }
+            let _ = m.song.set_device_param(dev, catalog.ST_INVERT_L.to_u32(), 1.0)
+            .Some("Reversed the polarity of the left channel.")
+        }
+        "Tracks share a frequency range" => {
+            let hz = if detail_hz(row.detail) > 0.0 { detail_hz(row.detail) } else { 1000.0 }
+            let target = if row.other != 0 { row.other } else { row.id }
+            let .Some(dev) = add_on(mut m, target, catalog.EQUALISER) else { return .None }
+            set_eq_band(mut m, dev, 1, catalog.BELL, hz, -3.5, 1.4)
+            .Some("Cut the shared band on one track.")
+        }
+        "Noise in a gap" => {
+            let .Some(dev) = add_on(mut m, row.id, catalog.GATE) else { return .None }
+            let floor = first_number(row.detail)
+            let thresh = if floor < 0.0 { std.f64.clamp(floor + 8.0, -80.0, 0.0) } else { -40.0 }
+            let _ = m.song.set_device_param(dev, catalog.GATE_THRESHOLD.to_u32(), thresh)
+            .Some("Added a gate to quiet the gap.")
+        }
+        "Silent track" => {
+            if row.id == 0 { return .None }
+            let .Some(t) = m.song.track(row.id) else { return .None }
+            if t.mute && m.song.set_track_mute(row.id, false) { .Some("Unmuted the track.") } else { .None }
+        }
+        _ => .None
+    }
+}
+
+priv fn change_finding(mut m: Model, index: u64) {
+    if index >= m.check.rows.len() { return }
+    if m.taking() || m.song.in_gesture() {
+        m.check.status = "Finish recording or editing first."
+        return
+    }
+    let row = m.check.rows[index].clone()
+    if row.id != 0 && m.song.track(row.id).is_none() {
+        m.check.status = "This track was deleted. Check the mix again."
+        return
+    }
+    m.song.begin()
+    let .Some(note) = apply_finding(mut m, row) else {
+        m.song.cancel()
+        m.check.status = if row.title == "Silent track" {
+            "This track is silent. Check mute and routing."
+        } else { "This finding has no automatic change. Try what the card suggests." }
+        return
+    }
+    m.song.commit()
+    let _ = m.check.rows.remove(index) catch { NotFound { .. } => return }
+    m.check.fixes.push(CheckFix { row, note })
+    clamp_page(mut m.check)
+    m.check.revision = m.song.revision()
+}
+
+priv fn undo_fix(mut m: Model, index: u64) {
+    if index >= m.check.fixes.len() { return }
+    if !m.song.undo() { return }
+    let fix = m.check.fixes.remove(index) catch { NotFound { .. } => return }
+    m.check.rows.push(fix.row)
+    m.check.rows = sort_findings(m.check.rows)
+    m.check.revision = m.song.revision()
+    m.check.status = ""
+}
+
 /// Open the latest report or request another pass. Closing the window alone lets a check finish.
 pub fn check_mix(mut m: Model, action: CheckAction) {
     m.menu = .MixCheck
     match action {
         .Open if m.check.revision != 0 => ()
         .Open | .Again => {
+            let keep = m.check.aside_rev == m.song.revision() && !m.check.aside.is_empty()
+            let aside = if keep { m.check.aside.clone() } else { [] }
+            let aside_rev = if keep { m.check.aside_rev } else { 0 }
             clear_check(mut m)
+            m.check.aside = aside
+            m.check.aside_rev = aside_rev
             m.check.revision = m.song.revision()
             m.check.running = true
             m.ask(130, 0.0)
@@ -56,29 +299,19 @@ pub fn check_mix(mut m: Model, action: CheckAction) {
         .Next => if m.check.first + PAGE_SIZE < m.check.rows.len() { m.check.first += PAGE_SIZE }
         .Ignore { index } => {
             if index >= m.check.rows.len() { return }
-            m.check.rows.remove(index) catch { NotFound { .. } => return }
-            if m.check.first >= m.check.rows.len() { m.check.first = std.u64.saturating_sub(m.check.first, PAGE_SIZE) }
-            if m.check.rows.is_empty() { m.check.status = "All findings are hidden until the next check." }
-        }
-        .Visit { index } => {
-            if index >= m.check.rows.len() { return }
-            let id = m.check.rows[index].id
-            let at = m.check.rows[index].at
-            if id != 0 {
-                let .Some(row) = m.song.project().tracks.find_index({ t => t.id == id }) else {
-                    m.check.status = "This track was deleted. Check the mix again."
-                    return
-                }
-                choose_track(mut m, id)
-                if m.row_y(row) < 0.0 { m.top = std.f64.max(0.0, m.top + m.row_y(row)) }
-                m.reveal_row(row)
+            let row = m.check.rows[index].clone()
+            let _ = m.check.rows.remove(index) catch { NotFound { .. } => return }
+            if m.check.aside_rev != m.song.revision() {
+                m.check.aside = []
+                m.check.aside_rev = m.song.revision()
             }
-            m.marker = std.f64.min(session.MAX_BEATS, session.seconds_to_beats(at, m.bpm()))
-            m.left = std.f64.max(0.0, m.marker - 0.25 * m.timeline_w() / m.zoom)
-            m.follow_paused = true
-            m.mixer = false
-            m.menu = .None
+            m.check.aside.push(row)
+            clamp_page(mut m.check)
         }
+        .Visit { index } => visit_finding(mut m, index, false)
+        .Listen { index } => visit_finding(mut m, index, true)
+        .Change { index } => change_finding(mut m, index)
+        .UndoFix { index } => undo_fix(mut m, index)
     }
 }
 
@@ -100,9 +333,16 @@ pub fn MixCheck.receive(mut check: MixCheck, progress: f64, data: [u8]) -> bool 
             if !(row.at >= 0.0 && row.at <= 2_000_000.0) || row.title.len() > 128 ||
                 row.detail.len() > 256 || row.action.len() > 512 { return false }
         }
-        check.rows = rows
+        let kept = if check.aside_rev == check.revision { keep_aside(check, move rows) } else { rows }
+        check.rows = sort_findings(kept)
+        check.fixes = []
+        check.first = 0
         check.running = false
-        if check.rows.is_empty() { check.status = "No mix problems were found." }
+        if check.rows.is_empty() {
+            check.status = if check.aside.is_empty() {
+                "All is well. Looked at the main mix and each track that sounds."
+            } else { "All findings are hidden until the song changes." }
+        } else { check.status = "" }
     }
     check.progress = progress
     true
@@ -127,59 +367,8 @@ priv fn track_label(m: Model, id: u32) -> str {
     if m.song.track(id) is .Some(t) { t.name.clone() } else { "Deleted track" }
 }
 
-priv fn draw_finding(mut v: ui.View<Msg>, m: Model, index: u64, w: f64) {
-    let row = m.check.rows[index]
+priv fn finding_place(m: Model, row: CheckRow) -> str {
     let names = track_label(m, row.id)
     if row.other != 0 { names.push(" + ${track_label(m, row.other)}") }
-    v.row("finding", ui.Box { h: px(58.0), gap: 6.0, align: .Center }) { mut v =>
-        v.stack("jump", ui.Box { w: px(w - 100.0), h: px(58.0) }) { mut v =>
-            let width = w - 104.0
-            block(mut v, 0.0, 0.0, width, 1.0, rgb(SOFT_RULE))
-            write(mut v, row.title, 0.0, 5.0, width - 190.0, 16.0, LINK, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-            write(mut v, row.detail, width - 190.0, 5.0, 190.0, 16.0, TEXT, ui.Font.aligned(11.0, 0, .Right))
-            write(mut v, "${clock_text(row.at, 1)}   $names", 0.0, 22.0, width, 14.0, TEXT, ui.Font.sized(11.0, 0))
-            write(mut v, row.action, 0.0, 38.0, width, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
-            let clear = invisible(mut v)
-            v.button_box("go", row.title, .Fill, .Fill, clear, Msg.CheckMix { action: .Visit { index } })
-            v.describe(0, "$names  ${row.detail}  ${row.action}")
-        }
-        button(mut v, "ignore", "Ignore", .Plain, 66.0, 24.0, false, Msg.CheckMix { action: .Ignore { index } })
-    }
-}
-
-/// Draw the current findings, progress or empty state.
-pub fn check_panel(mut v: ui.View<Msg>, m: Model) {
-    let c = m.check
-    let total = c.rows.len()
-    let end = std.num.min(c.first + PAGE_SIZE, total)
-    let w = std.f64.clamp(m.w - 24.0, 420.0, 620.0)
-    let h = 118.0 + (end - c.first).to_f64() * 58.0
-    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
-        v.col("report", ui.Box { h: .Fill, pad: ui.Insets.all(12.0) }) { mut v =>
-            v.row("title", ui.Box { h: px(24.0), justify: .SpaceBetween }) { mut v =>
-                line(mut v, "heading", "Check the mix", 14.0, ui.FACE_SEMIBOLD, TEXT)
-                if c.revision != m.song.revision() { line(mut v, "stale", "Out of date — the song has changed", 11.0, ui.FACE_SEMIBOLD, RED) }
-            }
-            v.stack("status", ui.Box { h: px(32.0) }) { mut v =>
-                let text = if c.running { "Checking… ${short_number(c.progress * 100.0, 0)}%" }
-                    else if !c.status.is_empty() { c.status.clone() }
-                    else { "${c.first + 1}–$end of $total   ·   Select a finding to move the start marker." }
-                write(mut v, text, 0.0, 1.0, w - 24.0, 16.0, DIM_TEXT, ui.Font.sized(11.0, 0))
-                if c.running {
-                    block(mut v, 0.0, 22.0, w - 24.0, 4.0, rgb(BUTTON))
-                    block(mut v, 0.0, 22.0, (w - 24.0) * c.progress, 4.0, rgb(LINK))
-                }
-            }
-            for i in c.first..end { v.col_ix(i, ui.Box { h: px(58.0) }) { mut v => draw_finding(mut v, m, i, w) } }
-            v.space()
-            v.row("controls", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
-                if c.first > 0 { button(mut v, "back", "Previous", .Plain, 74.0, 26.0, false, Msg.CheckMix { action: .Previous }) }
-                if end < total { button(mut v, "more", "Next", .Plain, 62.0, 26.0, false, Msg.CheckMix { action: .Next }) }
-                v.space()
-                if c.running { button(mut v, "stop", "Stop check", .On, 100.0, 26.0, false, Msg.CheckMix { action: .Stop }) }
-                else { button(mut v, "again", "Check again", .On, 100.0, 26.0, false, Msg.CheckMix { action: .Again }) }
-                button(mut v, "close", "Close", .Plain, 72.0, 26.0, false, Msg.Escape)
-            }
-        }
-    }
+    "${clock_text(row.at, 1)}   $names"
 }

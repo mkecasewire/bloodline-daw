@@ -754,8 +754,8 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   mix](check-mix.md).
 - **Find clashes.** Choose **Finish and share › Find clashes…** to hear two tracks that compete for the same
   [frequencies](words.md#frequency). Then try a fix that one undo takes back. See [Measure, check and compare a mix](check-mix.md).
-- **Check the mix.** Bloodline listens to the song and lists what could be a problem. [Check the mix](app) See
-  [Measure, check and compare a mix](check-mix.md).
+- **Check the mix.** Bloodline listens to the song and shows each finding as a card, most important first, with
+  **Listen** and **Change it**. [Check the mix](app) See [Measure, check and compare a mix](check-mix.md).
 - **Mix with knobs and faders.** Connect a MIDI controller or a Mackie Control desk, then right-click a volume or pan
   slider. [Preferences: Controllers](app) See [Mixing](mixing.md).
 - **See when the audio engine is struggling.** Compare effects on your computer and freeze a track or turn off an

@@ -55,10 +55,12 @@ Use **Close** to stop measuring. Then [export](export.md) or [finish the mix](fi
 
 Choose **Finish and share › Check the mix** in the project menu. Bloodline listens to the whole song and to each
 track, then lists what could be a problem, such as [clipping](words.md#clipping), clicks at a [clip](words.md#clip) edge, hum, or bass
-that gets lost in mono. Each line says what you can try.
+that gets lost in mono. Each card says what you can try.
 
-Click a finding to go to its place in the song. **Ignore** hides it until the next check. After you
-change the song, click **Check again**. These are hints. Your ears decide.
+Each finding is a card: what it is, where in the song, **Listen** and **Change it**. **Listen** goes to that
+place and plays. **Change it** applies one suggested change as one undo step, then the card becomes a quiet line
+with **Undo**. **Set aside** hides a finding while this song stays the same. After you change the song, click
+**Check again**. If nothing is wrong, the panel says so and what it looked at. These are hints. Your ears decide.
 
 ## Find clashes
 

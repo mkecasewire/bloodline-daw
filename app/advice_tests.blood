@@ -1,6 +1,7 @@
 namespace app
 
 priv const CLIPPED: str = r#"[{"id":1,"other":0,"at":1.5,"title":"Clipping","detail":"1.25 full scale","action":"Lower volume."}]"#
+priv const TWO: str = r#"[{"id":1,"other":0,"at":2.0,"title":"Silent track","detail":"-90.00 dBFS","action":"Check mute."},{"id":1,"other":0,"at":1.5,"title":"Clipping","detail":"1.25 full scale","action":"Lower volume."}]"#
 
 priv fn open_report(mut r: Rig) {
     r.click_on(0, "Project menu")
@@ -13,7 +14,7 @@ test "mix check on an empty song offers another check and stops halfway" {
     open_report(mut r)
     assert r.m.check.running && r.m.effects[0].0 == 130
     assert r.m.check.receive(1.0, std.bytes.of_str("[]"))
-    assert !r.m.check.running && r.m.check.status == "No mix problems were found."
+    assert !r.m.check.running && r.m.check.status.starts_with("All is well")
     r.redraw()
     r.click_on(0, "Check again")
     assert r.m.check.receive(0.5, []) && r.m.check.progress == 0.5
@@ -23,7 +24,16 @@ test "mix check on an empty song offers another check and stops halfway" {
     assert !r.m.check.receive(1.0, std.bytes.of_str(CLIPPED)) && r.m.check.rows.is_empty()
 }
 
-test "mix check only moves the marker on request and Ignore expires on recheck" {
+test "mix check findings stay the same and the most important comes first" {
+    let r = Rig.new()
+    open_report(mut r)
+    assert r.m.check.receive(1.0, std.bytes.of_str(TWO))
+    assert r.m.check.rows.len() == 2
+    assert r.m.check.rows[0].title == "Clipping" && r.m.check.rows[1].title == "Silent track"
+    assert r.m.check.rows[0].detail == "1.25 full scale" && r.m.check.rows[0].at == 1.5
+}
+
+test "mix check Listen moves the marker and Set aside lasts while the song stays the same" {
     let r = Rig.new()
     let revision = r.m.song.revision()
     open_report(mut r)
@@ -31,14 +41,37 @@ test "mix check only moves the marker on request and Ignore expires on recheck" 
     assert r.m.check.receive(1.0, std.bytes.of_str(CLIPPED))
     r.redraw()
     assert r.m.marker == 0.0 && r.m.track.is_none()
-    r.click_on(0, "Clipping")
-    assert r.m.marker == 3.0 && r.m.track == .Some(1) && r.m.menu is .None
-    open_report(mut r)
-    r.click_on(0, "Ignore")
+    r.click_on(0, "Listen")
+    assert r.m.marker == 3.0 && r.m.track == .Some(1) && r.m.menu is .MixCheck
+    r.click_on(0, "Set aside")
     assert r.m.check.rows.is_empty()
     r.click_on(0, "Check again")
     assert r.m.check.receive(1.0, std.bytes.of_str(CLIPPED))
-    assert r.m.check.rows.len() == 1 && r.m.song.revision() == revision
+    assert r.m.check.rows.is_empty() && r.m.song.revision() == revision
+}
+
+test "mix check Change it is one undo step and a gone finding disappears after checking again" {
+    let r = Rig.new()
+    open_report(mut r)
+    assert r.m.check.receive(1.0, std.bytes.of_str(CLIPPED))
+    let before = r.m.song.revision()
+    let .Some(track) = r.m.song.track(1) else { assert false; return }
+    let gain = track.gain
+    r.redraw()
+    r.click_on(0, "Change it")
+    assert r.m.song.revision() == before + 1
+    let .Some(now) = r.m.song.track(1) else { assert false; return }
+    assert now.gain < gain
+    assert r.m.check.rows.is_empty() && r.m.check.fixes.len() == 1
+    r.redraw()
+    r.click_on(0, "Undo")
+    let .Some(back) = r.m.song.track(1) else { assert false; return }
+    assert back.gain == gain && r.m.check.rows.len() == 1
+    r.redraw()
+    r.click_on(0, "Change it")
+    r.click_on(0, "Check again")
+    assert r.m.check.receive(1.0, std.bytes.of_str("[]"))
+    assert r.m.check.rows.is_empty() && r.m.check.status.starts_with("All is well")
 }
 
 test "mix check cannot jump to a deleted track" {
@@ -47,7 +80,7 @@ test "mix check cannot jump to a deleted track" {
     assert r.m.check.receive(1.0, std.bytes.of_str(CLIPPED))
     assert r.m.song.delete_track(1) && r.m.check.revision != r.m.song.revision()
     r.redraw()
-    r.click_on(0, "Clipping")
+    r.click_on(0, "Listen")
     assert r.m.track.is_none() && r.m.marker == 0.0 && r.m.menu is .MixCheck
     assert r.m.check.status == "This track was deleted. Check the mix again."
 }
