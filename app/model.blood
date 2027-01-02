@@ -380,6 +380,8 @@ pub enum Msg {
     Groove { msg: GrooveMsg }
     StartLevels { msg: LevelsMsg }
     Room { msg: RoomMsg }
+    /// The field of the Vowels effect; see `on_vowel_field`.
+    VowelField { msg: VowelFieldMsg }
     Alike { msg: AlikeMsg }
     Blend { msg: BlendMsg }
     TuneDrums { msg: TuneDrumsMsg }

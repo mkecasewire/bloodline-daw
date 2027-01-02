@@ -1,0 +1,119 @@
+/// The vowel field: every vowel by pointer and keyboard, and a handle that follows the movement.
+namespace app;
+
+priv fn vowel_value(r: Rig, index: u32) -> f64 {
+    if r.m.setting(edited(r), index) is .Some((_, x)) { x } else { -1.0 }
+}
+
+test "every vowel of the list can be reached with the pointer" {
+    let r = effects_rig()
+    add_named(mut r, "Vowels")
+    r.redraw()
+    for i in 0..5u64 {
+        r.click_on(0, "Vowel ${catalog.VOWELS[i]}")
+        assert vowel_value(r, catalog.VOW_VOWEL) == i.to_f64()
+    }
+}
+
+test "every vowel of the list can be reached with the keyboard" {
+    let r = effects_rig()
+    add_named(mut r, "Vowels")
+    r.redraw()
+    for i in 0..5u64 {
+        r.tab_to("Vowel ${catalog.VOWELS[i]}")
+        r.key(0, 13.0)
+        assert vowel_value(r, catalog.VOW_VOWEL) == i.to_f64()
+    }
+}
+
+test "the handle follows the movement from From to To" {
+    let r = effects_rig()
+    add_named(mut r, "Vowels")
+    let id = edited(r)
+    assert r.m.song.set_device_param(id, catalog.VOW_MOVEMENT, 1.0)
+    assert r.m.song.set_device_param(id, catalog.VOW_FROM, 4.0)
+    assert r.m.song.set_device_param(id, catalog.VOW_TO, 1.0)
+    assert r.m.song.set_device_param(id, catalog.VOW_PATH, 1.0)
+    assert r.m.song.set_device_param(id, catalog.VOW_TIME, 13.0)
+    // Time 13 is two beats. `place` counts in seconds.
+    let bpm = r.m.song.project().bpm.clone()
+    r.m.place(0.0, true)
+    let .Some(found) = r.m.song.device(id) else { assert false; return }
+    let start = vowel_field_sounding(r.m, r.m.heard(found.to_owned()))
+    r.m.place(session.beats_to_seconds(1.0, bpm), true)
+    let .Some(later) = r.m.song.device(id) else { assert false; return }
+    let mid = vowel_field_sounding(r.m, r.m.heard(later.to_owned()))
+    assert start == 4.0
+    assert mid < start && mid > 1.0
+    r.m.place(session.beats_to_seconds(1.9, bpm), true)
+    let .Some(end) = r.m.song.device(id) else { assert false; return }
+    assert vowel_field_sounding(r.m, r.m.heard(end.to_owned())) < 1.2
+}
+
+test "in silence the handle rests at From" {
+    let r = effects_rig()
+    add_named(mut r, "Vowels")
+    let id = edited(r)
+    assert r.m.song.set_device_param(id, catalog.VOW_MOVEMENT, 2.0)
+    assert r.m.song.set_device_param(id, catalog.VOW_FROM, 0.0)
+    assert r.m.song.set_device_param(id, catalog.VOW_TO, 4.0)
+    let .Some(found) = r.m.song.device(id) else { assert false; return }
+    assert vowel_field_sounding(r.m, r.m.heard(found.to_owned())) == 0.0
+}
+
+test "From and To jump to a whole vowel" {
+    let r = effects_rig()
+    add_named(mut r, "Vowels")
+    let id = edited(r)
+    assert r.m.song.set_device_param(id, catalog.VOW_MOVEMENT, 1.0)
+    r.redraw()
+    r.click_on(0, "Vowel E")
+    let from = vowel_value(r, catalog.VOW_FROM)
+    let to = vowel_value(r, catalog.VOW_TO)
+    assert from == 3.0 || to == 3.0
+    assert from == std.f64.round(from) && to == std.f64.round(to)
+}
+
+test "a drag in the field moves the vowel, as one undo step" {
+    let r = effects_rig()
+    add_named(mut r, "Vowels")
+    r.redraw()
+    assert r.controls("Saturation and brightness").is_empty()
+    let (x, y, w, h) = r.control("Vowel field")
+    assert w > 20.0 && h > 20.0
+    let old = vowel_value(r, catalog.VOW_VOWEL)
+    let before = r.m.song.save()
+    r.drag(0, (x + 4.0, y + h / 2.0), (x + w - 4.0, y + h / 2.0))
+    assert vowel_value(r, catalog.VOW_VOWEL) != old
+    r.key(CTRL, 122.0)
+    assert vowel_value(r, catalog.VOW_VOWEL) == old
+    assert r.m.song.save() == before
+}
+
+test "a drag with From and To keeps the end that was pressed" {
+    let r = effects_rig()
+    add_named(mut r, "Vowels")
+    let id = edited(r)
+    assert r.m.song.set_device_param(id, catalog.VOW_MOVEMENT, 1.0)
+    assert r.m.song.set_device_param(id, catalog.VOW_FROM, 0.0)
+    assert r.m.song.set_device_param(id, catalog.VOW_TO, 3.0)
+    r.redraw()
+    let (x, y, w, h) = r.control("Vowel field")
+    // U has the lowest second resonance, so it lies on the right of the field.
+    r.drag(0, (x + w - 4.0, y + h / 2.0), (x + 4.0, y + h / 2.0))
+    assert vowel_value(r, catalog.VOW_TO) == 3.0
+    assert vowel_value(r, catalog.VOW_FROM) != 0.0
+}
+
+test "the field names its directions, its vowels and both ends" {
+    let r = effects_rig()
+    add_named(mut r, "Vowels")
+    r.redraw()
+    let by_hand = painted_text(r)
+    assert by_hand.contains("F1") && by_hand.contains("F2")
+    assert r.m.song.set_device_param(edited(r), catalog.VOW_MOVEMENT, 1.0)
+    assert r.m.song.set_device_param(edited(r), catalog.VOW_FROM, 2.0)
+    assert r.m.song.set_device_param(edited(r), catalog.VOW_TO, 2.0)
+    r.redraw()
+    assert painted_text(r).contains("From, To")
+}
