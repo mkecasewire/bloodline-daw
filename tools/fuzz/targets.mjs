@@ -1251,7 +1251,7 @@ const OPENERS = {
 }
 const CLOSERS = Object.fromEntries(Object.keys(OPENERS).map((name) => [name === 'open_surface' ? 'close_surface' : name.replace(/open$/, 'close'), true]))
 // The codes for a handle that is not open. All others give nothing, 0 or -1.
-const NOT_OPEN = { bl_plan: 1, bl_launch: 1, bl_flac_dec_step: 3, app_live_octave: -2 }
+const NOT_OPEN = { bl_plan: 1, bl_launch: 1, bl_flac_dec_step: 3 }
 for (const [name, { calls, opens, closes, chains }] of Object.entries(SOUNDS)) {
   CALLS[name] = calls
   Object.assign(OPENERS, opens)
