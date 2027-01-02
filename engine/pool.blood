@@ -326,11 +326,14 @@ priv fn run_chain(
                 watch_added(mut watch[0], units[slot].device, to - at)
             }
             }
-            if shapes { watch[0].hits.after(left[at..to], right[at..to], units[slot].device.shaped()) }
+            if shapes { watch[0].hits.after(left[at..to], right[at..to], units[slot].device.shaped())
+                let parts = units[slot].device.glue_cuts()
+                for k in 0..2u64 { watch[0].glue[k] = std.num.max(watch[0].glue[k], parts[k]) }
             if watched && units[slot].kind == catalog.RESONATORS {
                 if units[slot].device.resonator_rings() is .Some(now) {
                     for i in 0..6u64 { watch[0].rings[i] = std.num.max(watch[0].rings[i], now[i]) }
                 }
+            }
             }
         }
         if !forks.is_empty() { end_fork(mut forks, c.limit, slots, mut units, mut watch, mut left[at..to], mut right[at..to]) }

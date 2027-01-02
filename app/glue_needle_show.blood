@@ -1,0 +1,194 @@
+/// A needle for how much the open Glue turns down, over what it turned down in the last four seconds. The engine measures it while
+/// Glue is open; see `Engine.read_watch`.
+namespace app;
+
+/// Values behind the others in a report: what the middle and the sides lose, in dB. Without Mid/side both are the same.
+pub const GLUE_HEARD: u64 = 2
+// Four seconds of reports, of which there are about 29 a second.
+priv const GLUE_KEPT: u64 = 116
+priv const GLUE_REPORTS_S: f64 = 29.0
+// With less motion the picture changes with each of so many reports, four times a second.
+priv const GLUE_CALM: u64 = 7
+/// The scale of the needle, in dB. Its end is the most that At most can be.
+priv const GLUE_MARKS: [f64; 7] = [0.0, 1.0, 2.0, 4.0, 8.0, 16.0, 40.0]
+/// Where little holds a group together, and from where it is too much.
+priv const GLUE_GOOD: (f64, f64) = (1.0, 4.0)
+priv const GLUE_TOO_MUCH: f64 = 8.0
+// How far the scale goes to each side of the top, as a part of a turn.
+priv const GLUE_SWING: f64 = 0.16
+priv const GLUE_ROW: f64 = 15.0
+priv const GLUE_BASS_H: f64 = 21.0
+
+/// What was heard of the open Glue.
+pub struct GlueSeen {
+    /// What the middle and the sides lost in the last reports, the newest last.
+    pub past: Vec<[f64; 2]>
+    /// What the needles show.
+    pub now: [f64; 2] = [0.0; 2]
+    /// The past as a picture.
+    pub chart: poraui.ChartData
+    /// The moment that the pointer or the keyboard is at.
+    pub state: poraui.ChartState = poraui.ChartState.new()
+    /// Reports since the picture changed.
+    waited: u64 = 0
+}
+
+/// Nothing was turned down yet.
+pub fn GlueSeen.new() -> GlueSeen {
+    let past: Vec<[f64; 2]> = Vec.filled(GLUE_KEPT, [0.0; 2])
+    let times = [glue_moment(i) for i in 0..GLUE_KEPT]
+    let chart = poraui.ChartData.new(move times, glue_series(past, false), .Fixed { places: 1 }).with_unit("", " dB").with_range(.Some(0.0), .Some(glue_room(past)))
+    GlueSeen { past: move past, chart: move chart }
+}
+
+priv fn glue_moment(i: u64) -> str {
+    let ago = (GLUE_KEPT - 1 - i).to_f64() / GLUE_REPORTS_S
+    if i + 1 == GLUE_KEPT { "Now" } else { "${std.text.fmt_f64_fixed(ago, 1)} s ago" }
+}
+
+// The colours are pale, because the needle lies over them.
+priv fn glue_series(past: [[f64; 2]], apart: bool) -> Vec<poraui.ChartSeries> {
+    let out: Vec<poraui.ChartSeries> = [poraui.ChartSeries { label: if apart { "Middle" } else { "Turns down" }, values: [x[0] for x in past], color: .Some(pora(SOFT_RULE)) }]
+    if apart { out.push(poraui.ChartSeries { label: "Sides", values: [x[1] for x in past], color: .Some(pora(GLUE_PALE)) }) }
+    out
+}
+
+// `LINK` as pale as `SOFT_RULE`.
+priv const GLUE_PALE: u32 = 0x8FA9D3
+
+// How high the picture of the past reaches, in dB. In steps, so that it does not change with every beat.
+priv fn glue_room(past: [[f64; 2]]) -> f64 {
+    let most = 0.0f64
+    for x in past { most = std.f64.max(most, std.f64.max(x[0], x[1])) }
+    for room in [6.0f64, 12.0, 24.0] { if most <= room { return room } }
+    40.0
+}
+
+/// Takes what the engine measured of the two parts; see `Model.measured_effect`.
+fn Model.see_glue(mut m: Model, x: session.Device, more: [f32]) {
+    if x.kind != catalog.BUS_GLUE || more.len() != GLUE_HEARD { return }
+    let seen = m.glue_seen.take()
+    let now = [std.f64.clamp(more[0].to_f64(), 0.0, 40.0), std.f64.clamp(more[1].to_f64(), 0.0, 40.0)]
+    let _ = seen.past.remove(0) catch { NotFound { .. } => [0.0f64, 0.0] }
+    seen.past.push(now)
+    seen.waited += 1
+    // No report follows the one that says that all is at rest.
+    let rests = std.f64.max(now[0], now[1]) < 0.05 && std.f64.max(seen.now[0], seen.now[1]) >= 0.05
+    if rests || seen.waited >= (if m.prefs.calm { GLUE_CALM } else { 1 }) {
+        seen.waited = 0
+        seen.now = now
+        seen.chart.set_range(.Some(0.0), .Some(glue_room(seen.past)))
+        seen.chart.update([glue_moment(i) for i in 0..GLUE_KEPT], glue_series(seen.past, glue_apart(m.heard(x))))
+    }
+    m.glue_seen.set(move seen)
+}
+
+priv fn glue_apart(x: session.Device) -> bool { x.params[catalog.GLUE_APART] >= 0.5 }
+
+/// Where on the scale so many dB are, from 0 at its left end to 1. It has most room for the first few.
+pub fn glue_part(db: f64) -> f64 { std.f64.ln(1.0 + std.f64.clamp(db, 0.0, 40.0) / 2.0) / std.f64.ln(21.0) }
+
+/// Where the needle of the middle or the sides stands, as in `glue_part`. It never passes At most.
+pub fn glue_needle(seen: GlueSeen, x: session.Device, part: u64) -> f64 { if x.on { glue_part(std.f64.min(seen.now[part], x.params[catalog.GLUE_MOST])) } else { 0.0 } }
+
+/// What Glue does not listen to, in words.
+pub fn glue_bass_words(hz: f64) -> str { if hz <= catalog.LOW_CUT_OFF { "Listens to all of the sound" } else { "Hardly listens below ${short_number(hz, 0)} Hz" } }
+
+// Grey while the effect is off.
+priv fn glue_ink(g: Plot, colour: u32) -> u32 { if g.on { colour } else { BUTTON_EDGE } }
+
+// The place of the scale in the picture.
+@derive(Copy)
+priv struct GlueDial { x: f64, y: f64, r: f64 }
+
+// The point at a part of the scale, so far from the pivot.
+priv fn GlueDial.at(d: GlueDial, part: f64, r: f64) -> (f64, f64) {
+    let turn = (part * 2.0 - 1.0) * GLUE_SWING * std.f64.TAU
+    (d.x + r * std.f64.sin(turn), d.y - r * std.f64.cos(turn))
+}
+
+// Draws a part of a circle. Each piece reaches a little into the next, or the gaps between them show.
+priv fn glue_arc(mut v: ui.View<Msg>, key: str, g: Plot, d: GlueDial, from: f64, to: f64, r: f64, colour: u32, width: f32) {
+    let steps = std.num.max(2, std.f64.ceil((to - from) * 48.0).to_u64())
+    let pieces: Vec<((f64, f64), (f64, f64))> = []
+    for i in 0..steps {
+        let end = std.f64.min(1.0, (i.to_f64() + 1.3) / steps.to_f64())
+        pieces.push((d.at(from + (to - from) * i.to_f64() / steps.to_f64(), r), d.at(from + (to - from) * end, r)))
+    }
+    v.canvas_static(key, ui.Size { w: g.w.to_f32(), h: g.h.to_f32() }, |mut ctx| {
+        for (a, b) in pieces { ctx.line(ui.canvas.Pt.new(a.0.to_f32(), a.1.to_f32()), ui.canvas.Pt.new(b.0.to_f32(), b.1.to_f32()), ui.canvas.StrokeStyle { width, ink: rgb(colour) }) }
+    })
+}
+
+/// Draws the picture in a box of this size.
+pub fn draw_glue_needle(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let seen = m.glue_seen.view()
+    let apart = glue_apart(x)
+    let rows: u64 = if apart { 2 } else { 1 }
+    let most = x.params[catalog.GLUE_MOST]
+    let low = h - GLUE_BASS_H - GLUE_ROW * rows.to_f64() - 6.0
+    let sine = std.f64.sin(GLUE_SWING * std.f64.TAU)
+    let r = std.f64.min(low - 24.0, (w / 2.0 - 26.0) / sine)
+    let d = GlueDial { x: w / 2.0, y: std.f64.min(low, 24.0 + r + (low - 24.0 - r) * 0.5), r }
+    let g = Plot { w, h, x: 0.0, y: 0.0, wide: w, high: h, on: x.on }
+    v.stack("glue", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        placed(mut v, "past", 4.0, 4.0) { mut v =>
+            let spec = poraui.Chart { width: w.to_f32() - 8.0, height: low.to_f32() - 4.0, curve: .Linear, grid: false, axes: false, legend: false, tooltip: false, animate: false, ground: .Some(pora(FIELD)), disabled: !x.on }
+            poraui.line_chart(mut v, "chart", "What Glue turned down in the last four seconds", seen.chart, seen.state, pora_theme(m), spec, { event => Msg.GluePoint { event } })
+        }
+        v.stack("dial", ui.Box { w: px(w), h: px(h) }) { mut v =>
+            v.decorative()
+            let end = glue_part(most)
+            glue_arc(mut v, "all", g, d, 0.0, end, d.r, RULE, 1.5)
+            if end < 1.0 { glue_arc(mut v, "beyond", g, d, end, 1.0, d.r, MAP_VIEW, 1.5) }
+            for (key, from, to, colour) in [("good", GLUE_GOOD.0, GLUE_GOOD.1, METER_LEVEL), ("much", GLUE_TOO_MUCH, 40.0, SIGNAL)] {
+                let (a, b) = (glue_part(from), std.f64.min(end, glue_part(to)))
+                if b > a { glue_arc(mut v, key, g, d, a, b, d.r - 4.0, glue_ink(g, colour), 7.0) }
+            }
+            for i in 0..GLUE_MARKS.len() {
+                let part = glue_part(GLUE_MARKS[i])
+                v.stack_ix(i, ui.Box { w: .Fill, h: .Fill }) { mut v => effect_line(mut v, "mark", g, [d.at(part, d.r - 8.0), d.at(part, d.r + 2.0)], DIM_TEXT, 1.0) }
+            }
+            if end < 1.0 { effect_line(mut v, "most", g, [d.at(end, d.r - 14.0), d.at(end, d.r + 5.0)], TEXT, 3.0) }
+            for part in [1u64, 0] {
+                if part == 1 && !apart { continue }
+                let at = glue_needle(seen, x, part)
+                let key = if part == 0 { "first" } else { "second" }
+                effect_line(mut v, key, g, [(d.x, d.y), d.at(at, d.r - 3.0)], glue_ink(g, if part == 0 { TEXT } else { LINK }), 2.5)
+            }
+            effect_line(mut v, "pivot", g, [(d.x - 4.0, d.y), (d.x + 4.0, d.y)], glue_ink(g, TEXT), 8.0)
+        }
+        v.stack("words", ui.Box { w: px(w), h: px(h) }) { mut v =>
+            for db in GLUE_MARKS {
+                let (tx, ty) = d.at(glue_part(db), d.r + 11.0)
+                write(mut v, short_number(db, 0), tx - 12.0, ty - 7.0, 24.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Center))
+            }
+            for part in 0..rows {
+                let y = low + 5.0 + GLUE_ROW * part.to_f64()
+                let name = if !apart { "" } else if part == 0 { "Middle " } else { "Sides " }
+                write(mut v, "$name${std.text.fmt_f64_fixed(if x.on { std.f64.min(seen.now[part], most) } else { 0.0 }, 1)} dB", 8.0, y, 88.0, 15.0, if part == 0 { TEXT } else { LINK }, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+                write(mut v, "of at most ${short_number(most, 1)}", w - 88.0, y + 1.0, 80.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
+            }
+            write(mut v, if seen.state.active is .Some(i) && x.on { glue_reading(seen, apart, i) } else { glue_bass_words(x.params[catalog.GLUE_LOW_CUT]) }, 8.0, h - GLUE_BASS_H, w - 16.0, 13.0, DIM_TEXT, ui.Font.sized(10.0, 0))
+            // From 20 Hz to 20 kHz: pale is what it does not listen to.
+            let hz = x.params[catalog.GLUE_LOW_CUT]
+            let deaf = if hz <= catalog.LOW_CUT_OFF { 0.0 } else { std.f64.round((w - 16.0) * std.f64.clamp(std.f64.log10(hz / 20.0) / 3.0, 0.0, 1.0)) }
+            block(mut v, 8.0, h - 7.0, deaf, 4.0, rgb(MAP_VIEW))
+            block(mut v, 8.0 + deaf, h - 7.0, w - 16.0 - deaf, 4.0, rgb(glue_ink(g, LINK)))
+        }
+        for part in 0..rows {
+            v.stack_ix(part, ui.Box { w: px(w), h: px(h) }) { mut v => placed(mut v, "used", 100.0, low + 10.0 + GLUE_ROW * part.to_f64()) { mut v =>
+                v.decorative()
+                let now = if x.on { std.f64.min(seen.now[part], most) } else { 0.0 }
+                poraui.meter(mut v, "meter", "", (now / most).to_f32(), pora_theme(m), poraui.Progress { width: std.f64.max(20.0, w - 196.0).to_f32(), height: 5.0, show_value: false })
+            } }
+        }
+    }
+}
+
+// One moment in numbers, for the pointer and the keyboard.
+priv fn glue_reading(seen: GlueSeen, apart: bool, i: u64) -> str {
+    if i >= seen.past.len() { return "" }
+    let (a, b) = (std.text.fmt_f64_fixed(seen.past[i][0], 1), std.text.fmt_f64_fixed(seen.past[i][1], 1))
+    "${glue_moment(i)}: ${if apart { "middle $a dB, sides $b dB" } else { "$a dB" }}"
+}

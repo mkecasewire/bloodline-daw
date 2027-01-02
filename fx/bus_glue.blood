@@ -106,6 +106,9 @@ priv fn bus_glue_reset(mut u: BusGlue) {
     u.frame = 0
 }
 
+/// How much a Glue turns down the middle and the sides right now, in dB; 0 for other kinds. Without Mid/side both are the same.
+pub fn Device.glue_cuts(d: Device) -> [f32; 2] { if d.unit is .BusGlue(u) { [u.parts[0].now.to_f32(), u.parts[1].now.to_f32()] } else { [0.0; 2] } }
+
 priv fn bus_glue_reduction(u: BusGlue) -> f32 { std.num.max(u.parts[0].now, u.parts[1].now).to_f32() }
 
 /// The static curve: dB to take off at a peak level.

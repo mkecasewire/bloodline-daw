@@ -119,6 +119,8 @@ takes the marks away.
 - **See which tones of the Resonators ring.** A ring for each tone, named as the chord and the key of the song want it: longer when it rings longer, brighter while it rings. Click a name to move that tone to the next of the scale, or to hear it. See [Effects](effects.md).
 
 - **See where the microphone hears.** The picture beside its settings shows lows, mids and highs around it. Drag the singer nearer, farther or to the side. The bass from being close is written in dB.
+- **See whether Glue holds a group together or crushes it.** A needle beside its settings stands in a green field from 1 to 4 dB, and
+  the last four seconds lie behind it. See [Each effect](each-effect.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

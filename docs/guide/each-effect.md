@@ -67,6 +67,11 @@ goes. Raise **Less bass** if the kick pulls everything else down: it then hears 
 itself stays. **Mid/side** treats the middle and the sides apart. **Colour** adds overtones while it turns down. It can follow
 another track, like the **Compressor**.
 
+The needle beside the settings shows how much it turns down now. In the green field, from 1 to 4 dB, it holds a group together; in the
+red one, from 8 dB, it is mostly too much. The pale line behind it is the last four seconds: it should go up and down with the beat. The
+thick mark is **At most**, which the needle never passes. With **Mid/side** there are two needles, black for the middle and blue for the
+sides. The bar at the bottom is pale for the bass that **Less bass** leaves out.
+
 ## Harshness: take the whistle out of a sound
 
 **Harshness** finds narrow tones that stick out of what is around them and turns them down for as long as they do. You need not know their frequency.
