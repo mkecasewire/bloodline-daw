@@ -77,3 +77,11 @@ test "ornament line measures a key from its press to its end, after a rest witho
     let .Some(n) = ornament_input(r.m, id) else { assert false; return }
     assert n.pitch == 60 && (n.length * 60.0 / r.m.bpm().at(0.0) - 0.5).abs() < 0.001
 }
+
+test "ornament line leaves a menu open when the focus goes from an ornament to it" {
+    let (r, _, _) = ornament_rig()
+    r.m.live_play.ornament.preview = .Some(3)
+    r.m.menu = .Choice { index: catalog.ORNAMENT_KIND, x: 300.0, y: 300.0 }
+    let _ = on(mut r.m, Msg.HearOrnament { kind: .None }, ui.Cmds.new())
+    assert r.m.menu is .Choice { .. } && r.m.live_play.ornament.preview.is_none()
+}

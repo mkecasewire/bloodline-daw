@@ -24,6 +24,12 @@ fn Model.ornament_key(mut m: Model, pitch: u32, on: bool) {
     m.stale = true
 }
 
+/// Plays the ornament that is pointed at, or forgets it. A button also says that the focus left it while a menu opens.
+fn Model.hear_ornament(mut m: Model, kind: Option<u64>) {
+    m.live_play.ornament.preview = kind
+    if kind.is_some() { m.hear_phrase() }
+}
+
 /// Measures a key of the hand with the time of this frame. The picture grows with it while it is down.
 fn Model.advance_ornament(mut m: Model) {
     let hand = m.live_play.ornament
