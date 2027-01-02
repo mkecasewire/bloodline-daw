@@ -51,7 +51,7 @@ pub fn caught_in(passed: [Passed]) -> Vec<CaughtS> {
 fn Model.de_ess_passed(m: Model, x: session.Device) -> Vec<Passed> {
     let e = m.effect_meters
     if e.device != x.id { return [] }
-    e.passed[e.passed.len() - std.num.min(MARKED, e.passed.len())..].to_vec()
+    e.newest(MARKED)
 }
 
 // The two drawings in a picture of this size.
@@ -122,10 +122,8 @@ pub fn draw_de_esser_marks(mut v: ui.View<Msg>, m: Model, x: session.Device, sto
     }
     // Over the chart, which would take the pointer for itself.
     v.col("hands", ui.Box { w: px(w), h: px(h), pad: ui.Insets { left: 0.0, top: MARKS_HEAD_H.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
-        v.stack("area", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            v.decorative()
-            v.on_input(|move e| { pointer(m, e, .Curve) })
-        }
+        v.stack("area", ui.Box { w: .Fill, h: .Fill }) { mut v => v.decorative() }
+        v.on_input(|move e| { pointer(m, e, .Curve) })
     }
     v.row("head", ui.Box { w: px(w), h: px(MARKS_HEAD_H), align: .Center, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
         let most: f64 = 0.0

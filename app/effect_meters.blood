@@ -113,6 +113,9 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     true
 }
 
+/// The newest `n` reports, fewer if there are not so many.
+fn EffectMeters.newest(e: EffectMeters, n: u64) -> Vec<Passed> { e.passed[e.passed.len() - std.num.min(n, e.passed.len())..].to_vec() }
+
 fn EffectMeters.at(e: EffectMeters, place: u64) -> f64 {
     if e.values.len() == WATCHED { e.values[place].to_f64() } else { if place == CUT { 0.0 } else { SILENT } }
 }
