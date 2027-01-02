@@ -1,0 +1,14 @@
+namespace app;
+
+test "grand strings ring with the pedal only while a key drives them" {
+    let keys = [false; 128]
+    keys[60] = true
+    let dry = piano_resonance(keys, 0.0, 1.0)
+    assert dry[39] == 1.0 && dry[51] == 0.0
+    let open = piano_resonance(keys, 1.0, 0.5)
+    assert open[39] == 1.0 && open[51] > 0.0 && open[51] < 1.0
+    assert piano_resonance(keys, 1.0, 0.0)[51] == 0.0
+    keys[60] = false
+    assert piano_resonance(keys, 1.0, 1.0).all({ n => n == 0.0 })
+    assert piano_depth(1.0) > piano_depth(0.0)
+}

@@ -1,0 +1,56 @@
+/// The grand from above. The front edge stays against the keys as the case grows.
+namespace app;
+
+priv fn piano_depth(size: f64) -> f64 { GRAND_DEEP * (0.8 + size * 0.2) }
+
+// The damper travel and drive of synth/pianoforte.blood. Highlight the corresponding pitch classes.
+priv fn piano_resonance(lit: [bool; 128], pedal: f64, along: f64) -> [f64; 88] {
+    let free = std.f64.clamp((pedal - 0.15) / 0.7, 0.0, 1.0)
+    let strength = free * free * along
+    let classes = [false; 12]
+    for i in GRAND_LOWEST..GRAND_LOWEST + GRAND_KEYS { if lit[i] { classes[i % 12] = true } }
+    let levels = [0.0f64; 88]
+    for k in 0..GRAND_KEYS {
+        let i = GRAND_LOWEST + k
+        levels[k] = if lit[i] { 1.0 } else if classes[i % 12] { 0.4 * strength } else if classes[(i + 5) % 12] { 0.2 * strength } else { 0.0 }
+    }
+    levels
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+// Adapt sparkline's bounded series of bars to the string heights in the picture. Each pass covers at most 48 keys.
+priv fn piano_sparkline(mut v: ui.View<Msg>, key: str, values: [f64], first: u64, lid: f64, depth: f64, soft: f64, swing: f64) {
+    let count = std.num.min(values.len(), 48u64)
+    let covered = grand_lid_edge(lid)
+    let scale = depth / GRAND_DEEP
+    let bottom = GRAND_KEYS_Y - 56.0 * scale
+    let level = rgb(GRAND_BRASS).with_alpha(0.55)
+    let peak = rgb(GRAND_GLOW)
+    v.canvas_static(key, ui.Size { w: PIANO_FACE.0.to_f32(), h: GRAND_KEYS_Y.to_f32() }, |mut c| {
+        for i in 0..count {
+            let k = first + i
+            let (at, end) = grand_string(k)
+            if at < covered { continue }
+            let left = GRAND_X + at
+            let top = GRAND_KEYS_Y - (GRAND_DEEP - end) * scale
+            let value = values[i]
+            let ink = if value == 1.0 { peak } else if value > 0.0 { peak.with_alpha((0.4 + value).to_f32()) } else { level }
+            let bend = swing * value * (4.0 + (bottom - top) / 20.0)
+            c.quad_bezier(ui.canvas.Pt.new(left.to_f32(), top.to_f32()), ui.canvas.Pt.new((left + bend).to_f32(), ((top + bottom) / 2.0).to_f32()),
+                ui.canvas.Pt.new(left.to_f32(), bottom.to_f32()), ui.canvas.StrokeStyle { width: if value == 1.0 { 2.5 } else { 1.0 }, ink })
+            let hammer = (left + soft * 3.0).to_f32()
+            c.line(ui.canvas.Pt.new(hammer, (bottom - 15.0).to_f32()), ui.canvas.Pt.new(hammer, (bottom - 3.0).to_f32()),
+                ui.canvas.StrokeStyle { width: 5.0, ink: if value == 1.0 { peak } else { rgb(GRAND_BRASS) } })
+        }
+    })
+}
+
+priv fn piano_show(mut v: ui.View<Msg>, m: Model, x: session.Device, lit: [bool; 128], lid: f64, depth: f64) {
+    v.decorative()
+    if lid == 0.0 { return }
+    let levels = piano_resonance(lit, m.value_now(x, catalog.PF_PEDAL), m.value_now(x, catalog.PF_ALONG))
+    let soft = m.value_now(x, catalog.PF_SOFT)
+    let swing = if m.rotor.still || m.prefs.calm || !lit.any({ on => on }) { 0.0 } else { std.f64.sin(std.f64.TAU * GRAND_SWINGS * m.clock.now.to_f64() / 1.0e9) }
+    piano_sparkline(mut v, "bass", levels[..44], 0, lid, depth, soft, swing)
+    piano_sparkline(mut v, "treble", levels[44..], 44, lid, depth, soft, swing)
+}
