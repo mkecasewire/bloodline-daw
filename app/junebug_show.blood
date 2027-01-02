@@ -1,6 +1,11 @@
 /// Junebug signal path, modelled from the newest held note and the current controls.
 namespace app;
 
+priv const JUNE_PLOT_W: f64 = 334.0
+priv const JUNE_PLOT_H: f64 = 100.0
+priv const JUNE_AMBER: u32 = 0xffce78
+priv const JUNE_CORAL: u32 = 0xff9880
+
 @derive(Copy)
 struct JuneNote { pitch: i32 = 60, age: f64 = 0.0, active: bool = false }
 
@@ -53,51 +58,87 @@ fn june_sides(mode: u32, time: f64) -> (f64, f64) {
     (3.505 + turn, if mode == 3 { 3.505 + turn } else { 3.505 - turn })
 }
 
-priv fn june_plot(mut v: ui.View<Msg>, m: Model, id: u32, index: u32, left: f64, title: str, data: poraui.ChartData) {
-    at_place(mut v, 5000 + index.to_u64(), left, 6.0) { mut v =>
-        v.col("plot", ui.Box { w: px(336.0), h: px(102.0) }) { mut v =>
-            line(mut v, "title", title, 12.0, ui.FACE_SEMIBOLD, TEXT)
-            poraui.line_chart(mut v, "curve", title, data, poraui.ChartState.new(), pora_theme(m), poraui.Chart {
-                width: 336.0, height: 80.0, axes: false, grid: false, legend: false, curve: .Linear, tooltip: false, animate: false
-            }) { event => .Hover { grab: if event is .Inspect { .. } { .Setting { id, index, strip: false } } else { .None } } }
+// The loudest that the oscillator can get with these settings, so that its picture is as high as it can be and does not jump with the LFO.
+fn june_reach(widest: f64, saw: f64, pulse: f64, sub: f64, noise: f64) -> f64 {
+    let high = 0.0f64
+    // Saw and pulse partly cancel out. Their sum is highest beside a jump, at the narrowest or the widest pulse.
+    for w in [0.5f64, widest] {
+        let (up, down, turn) = (pulse * (2.0 - 2.0 * w), -2.0 * w * pulse, saw * (2.0 * w - 1.0))
+        for y in [up - saw, up + turn, down + turn, down + saw] { high = std.f64.max(high, y.abs()) }
+    }
+    std.f64.max(0.1, 1.1 * (high + sub + noise))
+}
+
+/// What one picture shows. It is drawn again only when `stamp` changes.
+priv struct JunePlot { index: u32, left: f64, title: str, stamp: u64, ink: u32 }
+
+priv fn june_plot(mut v: ui.View<Msg>, m: Model, id: u32, plot: JunePlot, make: || -> poraui.ChartData) {
+    let index = plot.index
+    at_place(mut v, 5000 + index.to_u64(), plot.left, 10.0) { mut v =>
+        if v.begin_memo("plot", mix(plot.stamp, id.to_u64())) is .Some(memo) {
+            v.stack("plot", ui.Box { w: px(JUNE_PLOT_W), h: px(JUNE_PLOT_H) }) { mut v =>
+                june_plate(mut v, 0.0, 0.0, JUNE_PLOT_W, JUNE_PLOT_H, 0x123135, 9.0)
+                write(mut v, plot.title, 14.0, 8.0, JUNE_PLOT_W - 28.0, 15.0, plot.ink, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+                at_place(mut v, 0, 8.0, 24.0) { mut v =>
+                    poraui.line_chart(mut v, "curve", plot.title, make(), poraui.ChartState.new(), pora_theme(m), poraui.Chart {
+                        width: (JUNE_PLOT_W - 16.0).to_f32(), height: 70.0, axes: false, grid: false, legend: false, curve: .Linear, tooltip: false, animate: false
+                    }) { event => .Hover { grab: if event is .Inspect { .. } { .Setting { id, index, strip: false } } else { .None } } }
+                }
+            }
+            v.end_memo(move memo)
         }
     }
+}
+
+priv fn june_line(label: str, move values: Vec<f64>, ink: u32, dashed: bool) -> poraui.ChartSeries {
+    poraui.ChartSeries { label: label.clone(), values: move values, color: .Some(pora(ink)), dashed }
+}
+
+priv fn june_data(move series: Vec<poraui.ChartSeries>, points: u64, low: Option<f64>, high: Option<f64>) -> poraui.ChartData {
+    poraui.ChartData.new(["$i" for i in 0..points], move series, .Decimal).with_range(low, high)
 }
 
 fn june_path(mut v: ui.View<Msg>, m: Model, x: session.Device, note: JuneNote) {
     let time = if note.active { m.air_time() } else { 0.0 }
     let sway = if note.active { 1.0 - (std.f64.fract(time * m.value_now(x, 0)) * 4.0 - 2.0).abs() } else { 0.0 }
-    let width = 0.5 + 0.45 * m.value_now(x, 4) * (if m.value_now(x, 5) > 0.5 { 1.0 } else { 0.5 + 0.5 * sway })
+    let widest = 0.5 + 0.45 * m.value_now(x, 4)
+    // In whole percent, as its title says it.
+    let width = std.f64.round(100.0 * (if m.value_now(x, 5) > 0.5 { widest } else { 0.5 + (widest - 0.5) * (0.5 + 0.5 * sway) })) / 100.0
     let saw = 0.5 * m.value_now(x, 7)
     let pulse = 0.5 * m.value_now(x, 6)
     let sub = 0.65 * m.value_now(x, 8) * m.value_now(x, 8)
     let noise = 0.8 * m.value_now(x, 9) * m.value_now(x, 9)
-    let cutoff = june_cutoff(m, x, note, sway)
+    let stamp = mix(4, note.pitch.to_u64())
+    for part in [width, widest, saw, pulse, sub, noise] { stamp = mix(stamp, part.to_bits()) }
+    june_plot(mut v, m, x.id, JunePlot { index: 4, left: 20.0, title: "Oscillator · ${m.pitch_text(note.pitch)} · ${std.f64.round(width * 100.0).to_u32()}% pulse width", stamp, ink: JUNE_MINT }, || {
+        let wave = [{
+            let t = i.to_f64() / 96.0
+            let p = std.f64.fract(2.0 * t)
+            saw * (2.0 * p - 1.0) + pulse * june_pulse(p, width) + sub * (if t < 0.5 { 1.0 } else { -1.0 }) + noise * std.f64.sin(i.to_f64() * i.to_f64() * 1.71)
+        } for i in 0..96u64]
+        let reach = june_reach(widest, saw, pulse, sub, noise)
+        june_data([june_line("Mix", wave, JUNE_MINT, false)], 96, .Some(-reach), .Some(reach))
+    })
+
+    let cutoff = std.f64.round(june_cutoff(m, x, note, sway))
     let peak = 4.5 * m.value_now(x, 12)
-    let mode = m.value_now(x, 23).to_u32()
-    let wave: Vec<f64> = []
-    let response: Vec<f64> = []
-    let left: Vec<f64> = []
-    let right: Vec<f64> = []
-    for i in 0..96u64 {
-        let t = i.to_f64() / 96.0
-        let p = std.f64.fract(2.0 * t)
-        wave.push(saw * (2.0 * p - 1.0) + pulse * june_pulse(p, width)
-            + sub * (if t < 0.5 { 1.0 } else { -1.0 }) + noise * std.f64.sin(i.to_f64() * i.to_f64() * 1.71))
+    june_plot(mut v, m, x.id, JunePlot { index: 11, left: 363.0, title: "Filter · ${cutoff.to_u32()} Hz", stamp: mix(mix(11, cutoff.to_bits()), peak.to_bits()), ink: JUNE_AMBER }, || {
         // Magnitude of 1 / ((1 + j f/fc)^4 + resonance).
-        let f = 20.0 * std.f64.pow(1000.0, t) / cutoff
-        let a = 1.0 - 6.0 * f * f + f * f * f * f + peak
-        let b = 4.0 * f * (1.0 - f * f)
-        response.push(1.0 / std.f64.sqrt(std.f64.max(0.01, a * a + b * b)))
-        let (l, r) = june_sides(mode, time + t)
-        left.push(l)
-        right.push(r)
-    }
-    let labels = ["$i" for i in 0..96u64]
-    june_plot(mut v, m, x.id, 4, 14.0, "Oscillator · ${m.pitch_text(note.pitch)} · ${std.f64.round(width * 100.0).to_u32()}% pulse width",
-        poraui.ChartData.new(labels.clone(), [poraui.ChartSeries { label: "Mix", values: wave }], .Decimal).with_range(.Some(-2.0), .Some(2.0)))
-    june_plot(mut v, m, x.id, 11, 362.0, "Filter · ${std.f64.round(cutoff).to_u32()} Hz",
-        poraui.ChartData.new(labels.clone(), [poraui.ChartSeries { label: "Gain", values: response }], .Decimal))
-    june_plot(mut v, m, x.id, 23, 710.0, if mode == 0 { "Chorus · off" } else { "Chorus · left and right delay (ms)" },
-        poraui.ChartData.new(move labels, [poraui.ChartSeries { label: "Left", values: left }, poraui.ChartSeries { label: "Right", values: right, dashed: true }], .Decimal).with_range(.Some(0.0), .Some(5.5)))
+        let response = [{
+            let f = 20.0 * std.f64.pow(1000.0, i.to_f64() / 63.0) / cutoff
+            let a = 1.0 - 6.0 * f * f + f * f * f * f + peak
+            let b = 4.0 * f * (1.0 - f * f)
+            1.0 / std.f64.sqrt(std.f64.max(0.01, a * a + b * b))
+        } for i in 0..64u64]
+        june_data([june_line("Gain", response, JUNE_AMBER, false)], 64, .None, .None)
+    })
+
+    let mode = m.value_now(x, 23).to_u32()
+    // The two slow ones are long straight lines. Without the chorus nothing moves.
+    let points: u64 = if mode == 0 { 2 } else if mode == 3 { 96 } else { 32 }
+    let from = if mode == 0 { 0.0 } else { time }
+    june_plot(mut v, m, x.id, JunePlot { index: 23, left: 706.0, title: if mode == 0 { "Chorus · off" } else { "Chorus · left and right delay (ms)" }, stamp: mix(mix(23, mode.to_u64()), from.to_bits()), ink: JUNE_CORAL }, || {
+        let sides = [june_sides(mode, from + i.to_f64() / (points - 1).to_f64()) for i in 0..points]
+        june_data([june_line("Left", [s.0 for s in sides], JUNE_MINT, false), june_line("Right", [s.1 for s in sides], JUNE_CORAL, true)], points, .Some(0.0), .Some(5.5))
+    })
 }

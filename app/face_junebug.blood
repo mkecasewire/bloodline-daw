@@ -8,10 +8,10 @@ priv const JUNE_INK: u32 = 0x163336
 priv const JUNE_CASE: u32 = 0xeee9d9
 priv const JUNE_FACE: u32 = 0xfffcf0
 priv const JUNE_TEAL: u32 = 0x14645d
-priv const JUNE_MINT: u32 = 0x8ce5c2
+const JUNE_MINT: u32 = 0x8ce5c2
 priv const JUNE_KEYS: [u32; 4] = [0xe3e6db, 0x82debd, 0xffcb70, 0xff9880]
 
-priv fn june_plate(mut v: ui.View<Msg>, x: f64, y: f64, w: f64, h: f64, fill: u32, radius: f64) {
+fn june_plate(mut v: ui.View<Msg>, x: f64, y: f64, w: f64, h: f64, fill: u32, radius: f64) {
     let _ = v.paint_rect(ui.PaintRect {
         at: ui.Rect.new(x.to_f32(), y.to_f32(), w.to_f32(), h.to_f32())
         fill: rgb(fill), radius: radius.to_f32()
@@ -27,8 +27,6 @@ priv fn june_group(mut v: ui.View<Msg>, name: str, left: f64, w: f64) {
 
 // The engraved marks have their own canvas. They do not follow the oscillator.
 priv fn june_case(mut v: ui.View<Msg>, play: bool, focus: u32) {
-    block(mut v, 0.0, 0.0, 1060.0, 540.0, rgb(0xbcb9aa))
-    june_plate(mut v, 2.0, 0.0, 1056.0, 535.0, JUNE_CASE, 13.0)
     for i in 0..5u64 {
         let h = [10.0f64, 20.0, 29.0, 20.0, 10.0][i]
         june_plate(mut v, 23.0 + 7.0 * i.to_f64(), 27.0 - h / 2.0, 5.0, h, if i < 3 { JUNE_TEAL } else { 0xe2764e }, 2.5)
@@ -236,6 +234,11 @@ priv fn june_play(mut v: ui.View<Msg>, m: Model, x: session.Device) {
 pub fn draw_junebug_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let .Some(dock) = m.dock else { return }
     let note = june_note(m, dock.track)
+    v.stack("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.decorative()
+        block(mut v, 0.0, 0.0, JUNEBUG_FACE.0, JUNEBUG_FACE.1, rgb(0xbcb9aa))
+        june_plate(mut v, 2.0, 0.0, JUNEBUG_FACE.0 - 4.0, JUNEBUG_FACE.1 - 5.0, JUNE_CASE, 13.0)
+    }
     june_path(mut v, m, x, note)
     at_place(mut v, 6000, 0.0, 112.0) { mut v =>
         v.stack("controls", ui.Box { w: px(1060.0), h: px(540.0) }) { mut v =>
