@@ -103,6 +103,7 @@ takes the marks away.
 - **See which recording plays now in an SF2 or SFZ instrument.** Its window lights the zones that sound and names them in a table, with their
   keys, loudness, loop and release. Filters for loudness, playing style and group turn the others pale, and a key whose recordings take turns
   shows what it chose. See [SF2, SFZ and other sampled instruments](soundfonts.md).
+- **See the numbers of an equaliser point beside it.** Click a point on the curve of **Equaliser** or **Equaliser 8**. Frequency, gain, width, shape and on or off sit next to the point, to type or to step. On **Equaliser 8**, **Listen** plays that range only. **Remove** turns the band off. Escape closes only that panel. See [Each effect in detail](each-effect.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

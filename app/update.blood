@@ -211,6 +211,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             else if m.chord_pads.on { m.use_pads(false) }
             else if m.gamepad.on { m.use_gamepad(false) }
             else if m.notes_h() > 0.0 { m.notes = .None }
+            else if m.eq_points_open() { m.close_eq_points() }
             else if m.dock.is_some() { m.dock = .None }
             else if m.rec.open { m.rec.open = false }
             else if m.mixing.open { m.mixing.open = false }
@@ -236,6 +237,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .ScaleKeys { event } => if m.drag.is_none() {
             if event is .Focus { nav } { let _ = nav.focus(mut cmds) } else { m.on_scale_keys(event) }
         }
+        .EqPoints { msg: asked } => if m.drag.is_none() { m.on_eq_points(asked) }
         .Instrument { msg: .Bloodsynth { msg: asked } } => if m.drag.is_none() {
             m.finish_edit()
             m.clear_notice()
@@ -690,7 +692,7 @@ priv fn command(mut m: Model, move msg: Msg) {
             m.stop_step_notes()
             m.notes = .None
         }
-        .CloseEffects => m.dock = .None
+        .CloseEffects => { m.close_eq_points(); m.dock = .None }
         .ShowClip => {
             m.notes = .None
             m.dock = .None

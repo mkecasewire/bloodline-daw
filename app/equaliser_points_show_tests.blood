@@ -1,0 +1,157 @@
+/// The panel of the chosen equaliser point.
+namespace app;
+
+priv fn eq_points_rig() -> Rig {
+    let r = effects_rig()
+    add_named(mut r, "Equaliser")
+    r
+}
+
+priv fn open_eq_point(mut r: Rig, band: u64) {
+    let id = edited(r)
+    let .Some(device) = r.m.song.device(id) else { assert false; return }
+    let (x, y) = r.m.handle(device, band)
+    r.click(0, x, y)
+}
+
+// Role of a text field in the accessibility list.
+priv const EQ_TEXT_FIELD: u8 = 8
+
+// The Frequency field of the panel, not the one in the row of settings.
+priv fn eq_panel_field(r: Rig) -> ui.engine.A11yNode {
+    let .Some(place) = r.m.eq_points_place() else { assert false; return ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 } }
+    let names = Vec.filled<u8>(20000, 0)
+    assert r.s.copy_names(mut names).to_u64() <= names.len()
+    for n in r.s.controls {
+        if n.role != EQ_TEXT_FIELD { continue }
+        let at = n.label_at.to_u64()
+        if names[at..at + n.label_len.to_u64()] != std.bytes.of_str("Frequency") { continue }
+        let (x, y, w, h) = (n.x.to_f64(), n.y.to_f64(), n.w.to_f64(), n.h.to_f64())
+        if x >= place.x.to_f64() && y >= place.y.to_f64() && x + w <= (place.x + place.w).to_f64() && y + h <= (place.y + place.h).to_f64() {
+            return n
+        }
+    }
+    assert false
+    ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 }
+}
+
+priv fn type_eq_freq(mut r: Rig, text: str) {
+    let n = eq_panel_field(r)
+    r.click(0, n.x.to_f64() + n.w.to_f64() / 2.0, n.y.to_f64() + n.h.to_f64() / 2.0)
+    assert r.m.eq_points_open()
+    assert r.s.win.focused().bits == n.id
+    r.t += 16000000
+    let frame = step_app(mut r.m, mut r.s, r.t, 0, 0, 0, 0)
+    let typed = std.bytes.of_str(text)
+    // Select the whole field, then type over it, then Enter.
+    assert r.s.edit_with(mut r.m, n.id, r.t, frame.focus_rev, 0, 0, n.value_len, [], draw, on)
+    assert r.s.edit_with(mut r.m, n.id, r.t, frame.focus_rev, 1, 0, n.value_len, typed, draw, on)
+    r.redraw()
+    assert r.m.eq_points.freq.draft is .Some(draft) && draft == text
+    r.key(0, 13.0)
+}
+
+test "typing 250 puts the point at 250 Hz" {
+    let r = eq_points_rig()
+    open_eq_point(mut r, 1)
+    assert r.m.eq_points_open()
+    type_eq_freq(mut r, "250")
+    let id = edited(r)
+    assert r.m.song.device(id) is .Some(d) && d.params[catalog.BAND_PARAMS + catalog.BAND_FREQ] == 250.0
+}
+
+test "the panel of the point is never outside the window" {
+    let r = eq_points_rig()
+    open_eq_point(mut r, 1)
+    let .Some(place) = r.m.eq_points_place() else { assert false; return }
+    assert place.x >= 0.0 && place.y >= 0.0
+    assert place.x + place.w <= r.m.w.to_f32() && place.y + place.h <= r.m.h.to_f32()
+    r.m.w = 960.0
+    r.m.h = 640.0
+    r.s = ui.web.Surface.open<Msg>(960.0, 640.0, false)
+    r.redraw()
+    let .Some(small) = r.m.eq_points_place() else { assert false; return }
+    assert small.x >= 0.0 && small.y >= 0.0
+    assert small.x + small.w <= r.m.w.to_f32() && small.y + small.h <= r.m.h.to_f32()
+}
+
+test "Escape closes only the panel of the point" {
+    let r = eq_points_rig()
+    open_eq_point(mut r, 1)
+    assert r.m.eq_points_open() && r.m.dock.is_some()
+    r.key(0, 27.0)
+    assert !r.m.eq_points_open() && r.m.dock.is_some()
+}
+
+priv fn eq_freq(r: Rig, id: u32) -> f64 {
+    if r.m.song.device(id) is .Some(x) { x.params[catalog.BAND_PARAMS + catalog.BAND_FREQ] } else { 0.0 }
+}
+
+test "a step starts from where the point was dragged to" {
+    let r = eq_points_rig()
+    let id = edited(r)
+    let x = r.m.song.project().tracks[0].effects[0].clone()
+    let from = r.m.handle(x, 1)
+    r.drag(0, from, (from.0 - 60.0, from.1))
+    let dragged = eq_freq(r, id)
+    assert dragged > 20.0 && dragged < 1000.0 && dragged < x.params[catalog.BAND_PARAMS + catalog.BAND_FREQ]
+    r.m.on_eq_points(.Freq { event: .Step { amount: 1 } })
+    assert std.f64.abs(eq_freq(r, id) - dragged - 1.0) < 0.6
+}
+
+test "a step moves a high point too" {
+    let r = eq_points_rig()
+    let id = edited(r)
+    for (hz, next) in [(2000.0f64, 2010.0f64), (12000.0, 12100.0), (20000.0, 20000.0)] {
+        assert r.m.song.set_device_param(id, (catalog.BAND_PARAMS + catalog.BAND_FREQ).to_u32(), hz) || eq_freq(r, id) == hz
+        r.redraw()
+        open_eq_point(mut r, 1)
+        r.m.on_eq_points(.Freq { event: .Step { amount: 1 } })
+        assert eq_freq(r, id) == next
+    }
+}
+
+test "the panel of the point leaves another effect alone" {
+    let r = eq_points_rig()
+    let id = edited(r)
+    open_eq_point(mut r, 1)
+    r.m.on_eq_points(.Freq { event: .Edit { text: "300" } })
+    r.m.on_eq_points(.Listen)
+    let equaliser = r.m.song.project().tracks[0].effects[0].params.clone()
+    add_named(mut r, "Compressor")
+    assert edited(r) != id && !r.m.eq_points_open()
+    let other = r.m.song.project().tracks[0].effects[1].params.clone()
+    r.m.on_eq_points(.Freq { event: .Commit })
+    r.m.on_eq_points(.Remove)
+    // The panel is gone, so Escape closes the effects at once.
+    r.key(0, 27.0)
+    assert r.m.dock.is_none()
+    assert r.m.song.project().tracks[0].effects[1].params == other
+    assert r.m.song.project().tracks[0].effects[0].params == equaliser
+}
+
+test "Remove while listening turns the band off and plays everything again" {
+    let r = effects_rig()
+    add_named(mut r, "Equaliser 8")
+    let id = edited(r)
+    let on = catalog.BAND_PARAMS + catalog.BAND_ON
+    let _ = r.m.song.set_device_param(id, on.to_u32(), 1.0)
+    r.redraw()
+    open_eq_point(mut r, 1)
+    r.m.on_eq_points(.Listen)
+    assert r.m.song.project().tracks[0].effects[0].params[catalog.LARGE_LISTEN.to_u64()] == 2.0
+    r.m.on_eq_points(.Remove)
+    let x = r.m.song.project().tracks[0].effects[0].clone()
+    assert x.params[on] == 0.0 && x.params[catalog.LARGE_LISTEN.to_u64()] == 0.0 && !r.m.eq_points_open()
+}
+
+test "opening a band in the mixer leaves the effects and mixer at the same height" {
+    let r = eq_points_rig()
+    r.m.mixer = true
+    r.redraw()
+    let before = r.control("Turn into Equaliser 8")
+    open_eq_point(mut r, 1)
+    assert r.m.eq_points_open()
+    r.redraw()
+    assert r.control("Turn into Equaliser 8") == before
+}

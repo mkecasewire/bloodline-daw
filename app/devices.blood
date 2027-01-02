@@ -277,7 +277,7 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
             // Another press of Delete must not reach the clips or the track.
             if !d.instrument { focus_row(m, mut cmds) }
         }
-        .Band { band } => m.dock = .Some(Dock { band, ..d })
+        .Band { band } => { m.dock = .Some(Dock { band, ..d }); m.open_eq_points() }
         .ExpandEqualiser => {
             if !m.song.expand_equaliser(d.device) { m.notice = "Choose a four-band Equaliser first." }
         }
@@ -1047,7 +1047,7 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
 priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Device) {
     let x = m.heard(stored)
     v.row("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        if x.kind == catalog.EQUALISER || x.kind == catalog.LARGE_EQ { draw_curve(mut v, m, d, x) }
+        if x.kind == catalog.EQUALISER || x.kind == catalog.LARGE_EQ { let out = m.curve_frame(); draw_equaliser_points_show(mut v, m, d, x, out.w, out.h) }
         let (columns, each) = m.columns(x)
         let wide: ui.Sizing = if has_drawing(x.kind) || x.kind == catalog.NOTE_PATTERN { px(12.0 + columns.to_f64() * (each + CELL_GAP)) } else { .Fill }
         v.col("fields", ui.Box { w: wide, h: .Fill, pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
@@ -1468,6 +1468,7 @@ priv fn draw_curve(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
                 write(mut v, text, 2.0, top + c.h * i.to_f64() / 4.0 - 6.0, left - 10.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
             }
             for (hz, text) in marks { write(mut v, text, left + c.w * std.f64.log10(hz / 20.0) / 3.0 - 16.0, out.h - 17.0, 32.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Center)) }
+            draw_eq_range_names(mut v, out, c, left)
             let moved = m.moved(x)
             let line = [equaliser_db(moved.params, 20.0 * std.f64.pow(1000.0, i.to_f64() / CURVE_STEPS.to_f64()), m.rate()) for i in 0..CURVE_STEPS + 1]
             v.canvas_static("line", ui.Size { w: out.w.to_f32(), h: out.h.to_f32() }, |mut ctx| {

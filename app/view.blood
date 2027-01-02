@@ -59,6 +59,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
             draw_status(mut v, m)
         }
         draw_lines(mut v, m)
+        if !m.reduced() { draw_eq_points_panel(mut v, m) }
         if !m.mixer && !m.launch.open { draw_loudness(mut v, m); draw_ideas(mut v, m); draw_drummer(mut v, m); draw_notepad(mut v, m) }
         draw_mixes(mut v, m)
         if !m.mixer && !m.launch.open { draw_take_panel(mut v, m) }
