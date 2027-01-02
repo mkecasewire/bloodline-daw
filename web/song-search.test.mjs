@@ -33,6 +33,9 @@ test('a saved index describes the arrangement and the sounds without their data'
   assert.equal(row.tracks, 2)
   assert.equal(row.seconds, 4)
   assert.deepEqual(row.picture, [...Array(16).fill(1), ...Array(16).fill(2)])
+  assert.deepEqual(row.colours, [0, 1, 0, 0, 0, 0])
+  const packed = JSON.stringify({ picture: row.picture, colours: row.colours })
+  assert.ok(packed.length <= 2048)
 })
 
 test('only missing entries read project JSON and an unreadable song keeps its name', async () => {

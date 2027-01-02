@@ -1,0 +1,59 @@
+/// Cards, search and the time to open a long list of songs.
+namespace app;
+
+priv fn look_rows(n: u64) -> str {
+    let rows: Vec<str> = []
+    for i in 1..=n {
+        let bpm = if i == 7 { 120 } else { 90 + i % 20 }
+        let picture = if i == 3 { "" } else { ",\"picture\":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2],\"colours\":[0,1,2,3,4,5]" }
+        rows.push("{\"id\":$i,\"name\":\"Song $i\",\"changed\":\"09:41\",\"seconds\":${60 + i},\"bytes\":2500000,\"search\":{\"text\":\"notes $i\",\"bpm\":$bpm,\"tracks\":2,\"key\":{\"tonic\":9,\"scale\":1}$picture}}")
+    }
+    "{\"open\":1,\"rows\":[${std.text.join(rows, ",")}]}"
+}
+
+priv fn Rig.open_look(mut r: Rig, json: str) {
+    r.press_button("Project menu")
+    r.press_button("Songs…")
+    assert r.m.show_songs(std.bytes.of_str(json))
+    r.redraw()
+}
+
+test "two hundred songs open in under 300 ms" {
+    let r = Rig.empty()
+    r.press_button("Project menu")
+    r.press_button("Songs…")
+    let json = look_rows(200)
+    let start = std.perf.now_ns()
+    assert r.m.show_songs(std.bytes.of_str(json))
+    r.redraw()
+    let ms = (std.perf.now_ns() - start) / 1000000
+    assert ms < 300
+    assert r.m.songs.shown.len() == 200
+}
+
+test "a song without a picture is still in the list" {
+    let r = Rig.empty()
+    r.open_look(look_rows(8))
+    assert r.m.songs.shown.contains(2)
+    assert r.m.songs.list is .Some(list) && list.rows[2].name == "Song 3" && list.rows[2].search.picture.is_empty()
+    assert r.controls("Listen to Song 3").len() == 1
+}
+
+test "search finds 120 by tempo" {
+    let r = Rig.empty()
+    r.open_look(look_rows(12))
+    let _ = on(mut r.m, Msg.Song { action: .Look { action: .Query { text: "120" } } }, ui.Cmds.new())
+    r.redraw()
+    assert r.m.songs.shown == [6]
+}
+
+test "plain list still opens, copies and keeps a song without a picture" {
+    let r = Rig.empty()
+    r.open_look(look_rows(8))
+    r.press_button("Plain list")
+    assert !r.m.songs.cards
+    assert r.m.songs.shown.contains(2)
+    assert r.controls("Copy").len() == 6
+    r.press_button("Cards")
+    assert r.m.songs.cards
+}

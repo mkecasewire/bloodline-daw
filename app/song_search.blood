@@ -11,6 +11,8 @@ struct SongSearch {
     kinds: Vec<u32> = []
     plugins: str = ""
     unreadable: bool = false
+    /// Palette index of each of the six picture lanes, when the index has them.
+    colours: Vec<u32> = []
 }
 
 fn SongSearch.key_text(s: SongSearch, names: NoteNames) -> str {
@@ -30,18 +32,15 @@ fn SongSearch.matches(s: SongSearch, names: NoteNames, name: str, words: [str]) 
         } else if w.starts_with("uses:") {
             let what = w[5..w.len()]
             if !devices.contains(what) && !s.plugins.contains(what) { return false }
+        } else if song_tempo_hit(w, s.bpm) {
         } else if !title.contains(w) && !s.text.contains(w) && !s.plugins.contains(w) && !devices.contains(w) && !key.contains(w) { return false }
     }
     true
 }
 
-fn song_search_field(mut v: ui.View<Msg>, field: ui.TextField) {
-    v.row("find", ui.Box { w: .Fill, h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
-        let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(BUTTON_EDGE)), color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
-        let spec = ui.FieldSpec { w: .Fill, h: px(26.0), style, font: .Some(ui.Font.sized(12.0, 0)) }
-        button(mut v, "clear", "Clear search", .Plain, 94.0, 26.0, false, Msg.Song { action: .Clear })
-        v.text_field("query", "Search songs", field, spec, |move change| Msg.Song { action: .Filter { change } })
-    }
+fn song_tempo_hit(w: str, bpm: f64) -> bool {
+    if bpm <= 0.0 { return false }
+    w == short_number(bpm, 2) || w == short_number(bpm, 0)
 }
 
 // Six bands of tracks, from the start of the song to the last clip.
@@ -52,7 +51,8 @@ fn song_picture(mut v: ui.View<Msg>, s: SongSearch) {
         for i in 0..32u64 {
             for lane in 0..6u32 {
                 if s.picture[i] & (1u32 << lane) != 0 {
-                    block(mut v, 1.0 + 2.0 * i.to_f64(), 1.0 + 4.0 * lane.to_f64(), 2.0, 3.0, rgb(LINK))
+                    let ink = if lane.to_u64() < s.colours.len() { track_colour(s.colours[lane.to_u64()]) } else { rgb(LINK) }
+                    block(mut v, 1.0 + 2.0 * i.to_f64(), 1.0 + 4.0 * lane.to_f64(), 2.0, 3.0, ink)
                 }
             }
         }

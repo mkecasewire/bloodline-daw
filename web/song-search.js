@@ -17,7 +17,15 @@ function arrangement({ tracks, clips, bpm }) {
   for (const [start, end, lane] of spans) {
     for (let i = Math.floor(start / seconds * 32); i < end / seconds * 32; i++) picture[i] |= 1 << lane
   }
-  return { seconds, picture }
+  const colours = Array(6).fill(0)
+  const seen = Array(6).fill(false)
+  tracks.forEach((t, i) => {
+    const lane = lanes.get(t.id)
+    if (seen[lane]) return
+    seen[lane] = true
+    colours[lane] = Number.isInteger(t.colour) && t.colour >= 0 && t.colour < 12 ? t.colour : i % 12
+  })
+  return { seconds, picture, colours }
 }
 
 /** Uses the already parsed save. MIDI lyrics are in the song notepad. */
@@ -79,7 +87,7 @@ export function indexRows(projects, rows, projectKey, build) {
     if (!row) return
     projects.get(key(row.id)).onsuccess = ({ target }) => {
       const known = target.result
-      if (known && (!known.unreadable || known.build === build)) {
+      if (known && (!known.unreadable || known.build === build) && (known.unreadable || (known.picture && known.colours))) {
         row.search = known.unreadable ? { unreadable: true } : known
         return next()
       }
