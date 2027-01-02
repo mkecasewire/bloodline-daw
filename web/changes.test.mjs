@@ -153,17 +153,24 @@ test('the page and what floats above it are compared apart', () => {
   assert.equal(changes.inside(whole, 0, [0, 0, 500, 9], 1).count, 1)
 })
 
-test('a changed triangle paints the page whole', () => {
-  const first = frame(wave)
-  first.tris = new Uint8Array(STRIDE.tri)
-  first.triCount = 1
-  const second = frame(wave)
-  second.tris = new Uint8Array(STRIDE.tri)
-  second.tris[0] = 1
-  second.triCount = 1
+test('a changed triangle is painted in the box around it', () => {
+  const face = (x, y) => {
+    const data = new DataView(new ArrayBuffer(STRIDE.tri))
+    ;[x, y, x + 20, y, x + 10, y + 16].forEach((v, k) => data.setFloat32(4 * k, v, true))
+    return new Uint8Array(data.buffer)
+  }
+  const page = (x, y) => {
+    const f = frame(wave)
+    f.tris = face(x, y)
+    f.triCount = 1
+    return f
+  }
+  assert.deepEqual(after(page(10, 20), page(40, 20)), [[9, 19, 31, 37], [39, 19, 61, 37]])
   const changes = createChanges()
-  changes.next(first, ['a', 'a'], 1000, 500, 1)
-  assert.deepEqual(changes.next(second, ['a', 'a'], 1000, 500, 1), [null, null])
+  changes.next(page(10, 20), ['a', 'a'], 1000, 500, 1)
+  changes.next(page(40, 20), ['a', 'a'], 1000, 500, 1)
+  assert.equal(changes.inside(page(40, 20), 0, [9, 19, 31, 37], 1).triCount, 0)
+  assert.equal(changes.inside(page(40, 20), 0, [39, 19, 61, 37], 1).triCount, 1)
 })
 
 test('a shape that moves after a picture has loaded is painted where it was and where it is', () => {

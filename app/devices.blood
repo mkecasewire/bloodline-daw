@@ -1282,8 +1282,8 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         if index.to_u64() % catalog.DYNEQ_BAND_PARAMS == catalog.BAND_ON { "Band $band" }
         else if index.to_u64() % catalog.DYNEQ_BAND_PARAMS == catalog.BAND_FREQ { "Freq" }
         else if index.to_u64() % catalog.DYNEQ_BAND_PARAMS == catalog.BAND_GAIN { "Limit" }
-        else if index.to_u64() % catalog.DYNEQ_BAND_PARAMS == catalog.DYNEQ_THRESHOLD { "Thr" }
-        else if index.to_u64() % catalog.DYNEQ_BAND_PARAMS == catalog.DYNEQ_RELEASE { "Rel" }
+        else if index.to_u64() % catalog.DYNEQ_BAND_PARAMS == catalog.DYNEQ_THRESHOLD { if w >= 108.0 { "Threshold" } else { "Thr" } }
+        else if index.to_u64() % catalog.DYNEQ_BAND_PARAMS == catalog.DYNEQ_RELEASE { if w >= 108.0 { "Release" } else { "Rel" } }
         else { p.name.replace("Band $band ", "") }
     } else if x.kind == catalog.NOTE_SCALE && index >= catalog.SCALE_MAP {
         "${scale_note(m.prefs.notes, x.params[catalog.SCALE_TONIC.to_u64()], (index - catalog.SCALE_MAP).to_u64())} plays"

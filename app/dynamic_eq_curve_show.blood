@@ -89,6 +89,10 @@ priv fn dyneq_x(c: Frame, hz: f64) -> f64 { c.x + c.w * std.f64.log10(std.f64.cl
 
 priv fn dyneq_y(c: Frame, db: f64) -> f64 { c.y + c.h * (0.5 - std.f64.clamp(db, -DYNEQ_CURVE_DB, DYNEQ_CURVE_DB) / DYNEQ_CURVE_DB / 2.0) }
 
+/// Threshold and the level a band hears, from 0 dB at the top to −80 dB at the bottom. The curve uses ±24 dB.
+priv const DYNEQ_LEVEL_DB: f64 = 80.0
+priv fn dyneq_level_y(c: Frame, db: f64) -> f64 { c.y + c.h * std.f64.clamp(-db, 0.0, DYNEQ_LEVEL_DB) / DYNEQ_LEVEL_DB }
+
 /// Where a band's point sits on a drawing of this size.
 pub fn dynamic_eq_point(x: session.Device, band: u64, now: [f64], rate: f64, width: f64, height: f64) -> (f64, f64) {
     let c = dyneq_plot(width, height)
@@ -166,8 +170,8 @@ pub fn draw_dynamic_eq_curve_show(mut v: ui.View<Msg>, m: Model, stored: session
                 let thresh = x.params[at + catalog.DYNEQ_THRESHOLD]
                 // Threshold beside the level the band hears: two small marks on a short stem at the band's frequency.
                 let tx = dyneq_x(c, x.params[at + catalog.BAND_FREQ])
-                let hy = dyneq_y(c, heard)
-                let ty = dyneq_y(c, thresh)
+                let hy = dyneq_level_y(c, heard)
+                let ty = dyneq_level_y(c, thresh)
                 block(mut v, tx, std.f64.min(hy, ty), 1.0, std.f64.abs(hy - ty) + 1.0, rgb(RULE))
                 block(mut v, tx - 3.0, hy - 1.0, 7.0, 3.0, rgb(if on { TEXT } else { DIM_TEXT }))
                 block(mut v, tx - 4.0, ty - 1.0, 9.0, 2.0, rgb(MUTE))
