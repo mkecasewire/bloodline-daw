@@ -35,11 +35,11 @@ pub enum SaturatorBendMsg {
     Step { later: bool }
 }
 
-/// How high the sound is that goes into the saturator now, or the wave at rest in silence. Half decibels are enough, and a sound that stays
+/// How high the sound is that goes into the saturator now, or zero without a signal. Half decibels are enough, and a sound that stays
 /// as loud then draws nothing new.
 pub fn Model.saturator_peak(m: Model, device: u32) -> f64 {
     let db = if m.effect_meters.device == device { m.effect_meters.at(PEAK_IN) } else { SILENT }
-    if db <= SILENT { fx.PICTURE_PEAK } else { std.f64.pow(10.0, std.f64.round(2.0 * db) / 40.0) }
+    if db <= SILENT { 0.0 } else { std.f64.pow(10.0, std.f64.round(2.0 * db) / 40.0) }
 }
 
 /// How far from the middle a sound with this peak gets on the curve, once Drive has raised it.
@@ -54,7 +54,7 @@ pub fn saturator_curve(curve: u64, count: u64) -> Vec<f64> { [fx.picture_bend(cu
 /// The part of the curve that the sound uses, with gaps where it never gets.
 pub fn saturator_used(p: [f64], peak: f64, count: u64) -> Vec<f64> {
     let reach = saturator_reach(p, peak) + 1.0e-9
-    [if std.f64.abs(saturator_place(i, count)) <= reach { fx.picture_bend(p[catalog.SAT_CURVE].to_u64(), saturator_place(i, count)) } else { std.f64.NAN } for i in 0..count]
+    [if peak > 0.0 && std.f64.abs(saturator_place(i, count)) <= reach { fx.picture_bend(p[catalog.SAT_CURVE].to_u64(), saturator_place(i, count)) } else { std.f64.NAN } for i in 0..count]
 }
 
 // The number after Drive of a place, as it is read out.
@@ -93,7 +93,7 @@ pub fn draw_saturator_bend(mut v: ui.View<Msg>, m: Model, x: session.Device, w: 
     v.col("bend", ui.Box { w: px(w), h: px(h) }) { mut v =>
         v.row("now", ui.Box { w: px(w), h: px(tall) }) { mut v =>
             v.stack("in to out", ui.Box { w: px(wide), h: px(tall) }) { mut v => saturator_line(mut v, m, x, peak, wide, tall) }
-            v.stack("wave", ui.Box { w: px(w - wide), h: px(tall) }) { mut v => saturator_wave(mut v, x, peak, w - wide, tall) }
+            v.stack("wave", ui.Box { w: px(w - wide), h: px(tall) }) { mut v => saturator_wave(mut v, x, if peak > 0.0 { peak } else { fx.PICTURE_PEAK }, w - wide, tall) }
         }
         v.row("curves", ui.Box { w: px(w), h: px(SATURATOR_ROW_H) }) { mut v => saturator_picks(mut v, m, x, w) }
     }
@@ -109,9 +109,9 @@ priv fn saturator_line(mut v: ui.View<Msg>, m: Model, x: session.Device, peak: f
         block(mut v, std.f64.round(across * (0.5 + level / (2.0 * SATURATOR_SPAN))), SATURATOR_ABOVE, 1.0, down, ink)
         block(mut v, 0.0, std.f64.round(SATURATOR_ABOVE + down * (0.5 - level / (2.0 * SATURATOR_TALL))), across, 1.0, ink)
     }
-    let db = 20.0 * std.f64.log10(saturator_reach(p, peak))
+    let db = if peak > 0.0 { 20.0 * std.f64.log10(saturator_reach(p, peak)) } else { 0.0 }
     let said = if db < 0.0 { "\u{2212}${short_number(-db, 0)}" } else { "+${short_number(db, 0)}" }
-    write(mut v, if w < 130.0 { "$said dB" } else { "After Drive: $said dB" }, 6.0, h - SATURATOR_TEXT_H, w - 8.0, 13.0, DIM_TEXT, ui.Font.sized(10.0, 0))
+    write(mut v, if peak <= 0.0 { "Example wave" } else if w < 130.0 { "$said dB" } else { "After Drive: $said dB" }, 6.0, h - SATURATOR_TEXT_H, w - 8.0, 13.0, DIM_TEXT, ui.Font.sized(10.0, 0))
     let n = SATURATOR_PLACES
     let data = poraui.ChartData.new([saturator_level(saturator_place(i, n)) for i in 0..n], [
         poraui.ChartSeries { label: "Out", values: saturator_curve(p[catalog.SAT_CURVE].to_u64(), n), color: .Some(pora(BUTTON_EDGE)) }

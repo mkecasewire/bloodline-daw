@@ -77,14 +77,16 @@ test "the curve is chosen with the pointer and the arrow keys, and the slider fo
 
 test "the picture goes by the sound that plays, and comes to rest in silence" {
     let (r, id) = metered("Saturator")
-    assert r.m.saturator_peak(id) == fx.PICTURE_PEAK && painted_text(r).contains("After Drive: +8 dB")
+    assert r.m.saturator_peak(id) == 0.0 && painted_text(r).contains("Example wave")
     // The peak lies 3 dB over the level.
     for _ in 0..40u64 { assert r.m.measured_effect(id, report_of(0.0, -23.0, -23.0, -20.0)) }
     r.redraw()
     assert std.f64.abs(r.m.saturator_peak(id) - 0.1) < 0.006 && painted_text(r).contains("dB")
     for _ in 0..400u64 { let _ = r.m.measured_effect(id, report_of(0.0, -200.0, -200.0, -200.0)) }
     r.redraw()
-    assert r.m.saturator_peak(id) == fx.PICTURE_PEAK
+    assert r.m.saturator_peak(id) == 0.0
+    assert painted_text(r).contains("Example wave") && !painted_text(r).contains("After Drive: +8 dB")
+    for point in saturator_used(bend_settings(0, 12.0), r.m.saturator_peak(id), 129) { assert point.is_nan() }
     // Another effect's sound is not this one's.
-    assert r.m.saturator_peak(id + 1) == fx.PICTURE_PEAK
+    assert r.m.saturator_peak(id + 1) == 0.0
 }
