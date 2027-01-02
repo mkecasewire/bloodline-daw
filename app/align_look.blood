@@ -1,0 +1,87 @@
+/// Compare clip starts against guide lines at strong attacks in the reference recording.
+namespace app;
+
+priv const ALIGN_PAGE: u64 = 4
+
+priv fn align_change(mut m: Model, id: u32, seconds: f64) {
+    if m.aligning.running || m.aligning.bars != 0 || m.taking() || !m.aligning.target_ids.contains(id) { return }
+    let beat = session.seconds_to_beats(std.f64.max(0.0, seconds), m.bpm())
+    if m.song.revision() != m.aligning.revision { m.aligning.mark = m.song.history_mark() }
+    if m.song.set_clip_starts([(id, beat)]) {
+        m.song.join_steps(m.aligning.mark, "Line up")
+        m.aligning.revision = m.song.revision()
+        m.aligning.after = true
+    }
+}
+
+priv fn align_guides(m: Model, first: session.Clip, w: u64) -> Vec<u64> {
+    let bins = Vec.filled(w, session.Peak { min: 0.0, max: 0.0 })
+    let hits: Vec<u64> = []
+    if !m.song.peaks(first.sample, first.offset, first.offset + first.dur, mut bins) { return hits }
+    let prev = 0.0f64
+    for i in 0..bins.len() {
+        let high = std.f64.max(bins[i].max.to_f64(), -bins[i].min.to_f64())
+        if high > 0.07 && high > 2.0 * prev && (hits.is_empty() || hits[hits.len() - 1] + 7 < i) { hits.push(i) }
+        prev = std.f64.max(high, 0.8 * prev)
+    }
+    hits
+}
+
+priv fn align_waves(mut v: ui.View<Msg>, m: Model) {
+    let state = m.aligning
+    let .Some(first) = m.song.clip(state.ref_id) else { return }
+    let start = session.beats_to_seconds(first.start, m.bpm())
+    let duration = std.f64.max(0.001, m.bpm().between(first.start, first.end(m.bpm())))
+    let w = ALIGN_W - 28.0
+    let scale = w * 0.82 / duration
+    let hits = align_guides(m, first, (duration * scale).to_u64())
+    let t = pora_theme(m)
+    let end = std.num.min(state.target_ids.len(), state.top + ALIGN_PAGE)
+    v.row("compare", ui.Box { w: .Fill, h: px(26.0), align: .Center, gap: 4.0 }) { mut v =>
+        poraui.switch(mut v, "after", if state.after { "After" } else { "Before" }, state.after, t, poraui.Choice { size: .Sm }, Msg.Align { action: .Compare })
+        v.space()
+        if state.top > 0 { button(mut v, "prev", "Previous", .Plain, 72.0, 24.0, false, Msg.Align { action: .Page { next: false } }) }
+        if end < state.target_ids.len() { button(mut v, "next", "Next", .Plain, 52.0, 24.0, false, Msg.Align { action: .Page { next: true } }) }
+    }
+    let ids: Vec<u32> = [state.ref_id]
+    for i in state.top..end { ids.push(state.target_ids[i]) }
+    for j in 0..ids.len() {
+        let id = ids[j]
+        let .Some(c) = m.song.clip(id) else { continue }
+        let at = session.beats_to_seconds(c.start, m.bpm())
+        let old = if j == 0 { start } else { state.before[state.top + j - 1] }
+        let moving = state.pull == id
+        let now = if moving { state.origin + state.shift } else if state.after { at } else { old }
+        let ms = std.f64.round(1000.0 * (at - old)).to_i64()
+        let chip = if j == 0 { "Reference" } else if state.running { "Listening…" } else if ms != 0 { "$ms ms" } else if state.bars > 0 { "Needs room" } else if state.progress == 1.0 { "0 ms" } else { "Stays · no match" }
+        v.col_ix(j, ui.Box { w: .Fill, h: px(56.0) }) { mut v =>
+            v.row("header", ui.Box { w: .Fill, h: px(24.0), align: .Center, gap: 6.0 }) { mut v =>
+                poraui.chip(mut v, "shift", chip, t, poraui.Chip { size: .Sm, color: if j == 0 { .Accent } else { .Default } })
+                whole_line(mut v, "name", c.name, 11.0, 0, TEXT)
+            }
+            v.stack("wave", ui.Box { w: px(w), h: px(32.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+                let left = 0.09 * w + (now - start) * scale
+                let zoom = scale * duration / (first.end(m.bpm()) - first.start)
+                let columns = std.f64.max(0.0, (c.end(m.bpm()) - c.start) * zoom)
+                let x = std.f64.max(0.0, left)
+                let n = std.f64.max(0.0, std.f64.min(w, left + columns) - x).to_u64()
+                let peaks: Vec<session.Peak> = []
+                if n > 0 { paint_wave(mut v, m, c, x, n, c.start + (x - left) / zoom, zoom, 16.0, 15.0, rgb(if j == 0 { LINK } else { TEXT }), mut peaks) }
+                for hit in hits { block(mut v, 0.09 * w + hit.to_f64(), 0.0, 1.0, 32.0, rgb(LINK).with_alpha(0.42)) }
+                if j == 0 || state.running || state.bars > 0 || !state.after { return }
+                let clear = invisible(mut v)
+                v.button_box("pull", "Adjust ${c.name}", .Fill, .Fill, clear, Msg.Align { action: .Release })
+                v.describe(0, "Move left or right by a millisecond with the arrow keys")
+                for (key, by) in [(ui.KeyIn.Left, -1i32), (.Right, 1)] { v.on_key(key, ui.Mods {}, Msg.Align { action: .Nudge { id, by } }) }
+                v.on_input { move e =>
+                    let pixel = e.x.to_i32()
+                    if e.kind is .Down { button: .Left, .. } { .Send(Msg.Align { action: .Pull { id, pixel } }) }
+                    else if moving && e.kind is .Move { .Send(Msg.Align { action: .Slide { pixel } }) }
+                    else if moving && e.kind is .Up { .. } { .Send(Msg.Align { action: .Release }) }
+                    else if moving && e.kind is .Cancel { .Send(Msg.Align { action: .Drop }) }
+                    else { .Pass }
+                }
+            }
+        }
+    }
+}

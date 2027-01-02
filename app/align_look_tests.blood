@@ -1,0 +1,31 @@
+namespace app
+
+test "Line up compares 20 ms, accepts a correction and undoes both in one step" {
+    let r = Rig.new()
+    let ids = [c.id for c in r.m.song.project().clips]
+    let (a, b) = (ids[0], ids[1])
+    let start = align_clip_start(r, a)
+    assert r.m.song.set_clip_starts([(b, start + 0.04)])
+    let before = r.m.song.project().to_owned()
+    r.m.picked = [a, b]
+    on_align(mut r.m, .Start)
+    assert align_apply(mut r.m, [b], [1], [0.0], [1.0], [0])
+    assert align_clip_start(r, b) == start
+    assert (r.m.aligning.before[0] - session.beats_to_seconds(start, r.m.bpm()) - 0.02).abs() < 0.000001
+    on_align(mut r.m, .Compare)
+    assert !r.m.aligning.after && align_clip_start(r, b) == start
+    on_align(mut r.m, .Compare)
+    on_align(mut r.m, .Nudge { id: b, by: 1 })
+    assert align_clip_start(r, b) > start
+    assert r.m.song.undo() && r.m.song.project() == before
+}
+
+test "Line up leaves a recording without matched attacks alone" {
+    let r = Rig.new()
+    let ids = [c.id for c in r.m.song.project().clips]
+    r.m.picked = [ids[0], ids[1]]
+    let before = r.m.song.project().to_owned()
+    on_align(mut r.m, .Start)
+    assert !align_apply(mut r.m, [ids[1]], [0], [0.0], [0.0], [0])
+    assert r.m.song.project() == before && r.m.menu is .Align
+}

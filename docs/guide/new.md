@@ -281,6 +281,7 @@ takes the marks away.
   a point means pick, a bar means slap and a ring means pop. Palm mute dulls the light.
 - **See which pipes speak.** Point at a **Pipe organ** stop for three words about its sound. A mixture lights several mouths
   for one note. **Swell** moves the shutters and **Wind sag** dims the lights as more notes sound.
+- **Compare clips in Line up.** Switch between Before and After. Drag a wave to correct it or press its arrow keys for millisecond steps. Undo once to return to the original positions.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on
