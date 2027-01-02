@@ -22,6 +22,10 @@ pub enum PracticeAction {
     Turn { down: bool }
     /// When a bar is counted before the song.
     Count { when: PracticeCount }
+    /// Plays this round again from the start of the loop, at the speed of now.
+    OnceAgain
+    /// Goes one speed step back, and stays in the loop.
+    Slower
 }
 
 /// Temporary practice session state. Closing always restores the saved song settings.
@@ -49,7 +53,16 @@ priv const PRACTICE_MIN_PCT: u32 = 50
 priv const PRACTICE_MAX_PCT: u32 = 100
 /// Tracks that the list shows at once, and the height of each.
 priv const PRACTICE_ROWS: u64 = 6
-priv const PRACTICE_ROW_H: f64 = 34.0
+priv const PRACTICE_ROW_H: f64 = 26.0 + LOOK_GAP
+
+/// Leave room for navigation if all tracks do not fit on one page.
+priv fn practice_rows_shown(m: Model) -> u64 {
+    let count = m.song.project().tracks.len()
+    let room = m.h - 16.0 - practice_fixed_height(m)
+    let slots = std.f64.floor(std.f64.max(1.0, room / PRACTICE_ROW_H)).to_u64()
+    if count <= slots && count <= PRACTICE_ROWS { return count }
+    std.num.min(PRACTICE_ROWS, std.num.max(1, slots - 1))
+}
 
 /// Computes the playback speed percentage after `completed_rounds` loop passes.
 pub fn next_practice_speed(from: u32, to: u32, step: u32, rounds_per_step: u32, completed_rounds: u32, ramp: bool) -> u32 {
@@ -90,7 +103,7 @@ priv fn quiet_state(m: Model, t: session.Track) -> (f64, bool) {
 
 /// Scrolls the list of tracks.
 pub fn Model.scroll_practice(mut m: Model, rows: i64) {
-    m.practice.top = std.num.min(scrolled(m.practice.top, rows), std.u64.saturating_sub(m.song.project().tracks.len(), PRACTICE_ROWS))
+    m.practice.top = std.num.min(scrolled(m.practice.top, rows), std.u64.saturating_sub(m.song.project().tracks.len(), practice_rows_shown(m)))
     m.stale = true
 }
 
@@ -298,7 +311,35 @@ pub fn on_practice(mut m: Model, action: PracticeAction) {
             m.practice.ear.count = when
             m.stale = true
         }
-        .Turn { down } => m.scroll_practice(if down { PRACTICE_ROWS.to_i64() } else { -PRACTICE_ROWS.to_i64() })
+        .Turn { down } => {
+            let shown = practice_rows_shown(m).to_i64()
+            m.scroll_practice(if down { shown } else { -shown })
+        }
+        .OnceAgain => {
+            m.practice.last_beat = -1.0
+            m.practice.ear.ended = .None
+            m.play_practice(true)
+            m.stale = true
+        }
+        .Slower => {
+            let rps = std.num.max(m.practice.rounds_per_step, 1)
+            // Rounds at the last speed are no further steps, or the first presses after them would change nothing.
+            let step = std.num.max(m.practice.step_pct, 1)
+            let most = (std.u32.saturating_sub(m.practice.to_speed, m.practice.from_speed) + step - 1) / step
+            let at = std.num.min(m.practice.completed_rounds / rps, most)
+            m.practice.completed_rounds = if m.practice.ramp && at > 0 { (at - 1) * rps } else { 0 }
+            m.practice.current_speed = next_practice_speed(
+                m.practice.from_speed, m.practice.to_speed, m.practice.step_pct,
+                m.practice.rounds_per_step, m.practice.completed_rounds, m.practice.ramp
+            )
+            apply_practice_speed(mut m)
+            if m.song.loops() {
+                let p = m.song.project()
+                let beat = m.playhead()
+                if beat < p.loop_start || beat >= p.loop_end { practise_on(mut m, p.loop_start) }
+            }
+            m.stale = true
+        }
         .LowerVoice => {
             if find_single_stereo_clip(m) is .Some(cid) {
                 close_practice(mut m)
@@ -338,85 +379,40 @@ priv fn practice_label(mut v: ui.View<Msg>, key: str, text: str, width: f32, fac
     v.text_box(key, text, .Fixed { pt: width }, .Fixed { pt: 18.0 }, style)
 }
 
+/// The speeds of the rounds that will still be played, from the round of now until the last speed is reached.
+pub fn practice_stair_rounds(from: u32, to: u32, step: u32, rounds_per_step: u32, completed_rounds: u32, ramp: bool) -> Vec<u32> {
+    let out: Vec<u32> = []
+    if !ramp {
+        out.push(next_practice_speed(from, to, step, rounds_per_step, completed_rounds, false))
+        return out
+    }
+    let rps = std.num.max(rounds_per_step, 1)
+    let hi = std.num.clamp(to, PRACTICE_MIN_PCT, PRACTICE_MAX_PCT)
+    let lo = std.num.clamp(from, PRACTICE_MIN_PCT, PRACTICE_MAX_PCT)
+    if hi <= lo || step == 0 {
+        out.push(lo)
+        return out
+    }
+    // Rounds from the one of now until the last step has been played `rounds_per_step` times.
+    let steps = (hi - lo + step - 1) / step
+    let last = (steps + 1) * rps
+    let start = completed_rounds
+    let end = std.num.max(last, start + 1)
+    for r in start..end {
+        out.push(next_practice_speed(from, to, step, rounds_per_step, r, true))
+    }
+    out
+}
+
+/// How far this round of the loop has gone, from 0 to 1.
+pub fn practice_round_place(m: Model) -> f32 {
+    let p = m.song.project()
+    let span = p.loop_end - p.loop_start
+    if span <= 0.0 || !m.song.loops() { return 0.0 }
+    std.f64.clamp((m.playhead() - p.loop_start) / span, 0.0, 1.0).to_f32()
+}
+
 /// Draws the modal practice panel.
 pub fn practice_panel(mut v: ui.View<Msg>, m: Model) {
-    let pr = m.practice
-    let p = m.song.project()
-    let count = p.tracks.len()
-    let rows = std.num.min(count, PRACTICE_ROWS)
-    let top = std.num.min(pr.top, count - rows)
-    let has_stereo = find_single_stereo_clip(m).is_some()
-    let w = std.f64.clamp(m.w - 24.0, 480.0, 580.0)
-    let h = 228.0 + rows.to_f64() * PRACTICE_ROW_H + (if count > rows { 34.0 } else { 0.0 }) + (if has_stereo { 34.0 } else { 0.0 }) + (if pr.status.is_empty() { 0.0 } else { 23.0 }) + 34.0 + PRACTICE_REPORT_H
-    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
-        v.col("practice", ui.Box { h: .Fill, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
-            v.row("title", ui.Box { h: px(24.0), justify: .SpaceBetween, align: .Center }) { mut v =>
-                let heading = v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) })
-                v.text_box("heading", "Practise along", .Fixed { pt: 140.0 }, .Fixed { pt: 20.0 }, heading)
-                let bpm_now = short_number(p.bpm.start(), 1)
-                let summary = v.style(ui.Style { font: ui.Font.aligned(11.0, 0, .Right), color: .Some(rgb(DIM_TEXT)) })
-                v.text_box("speed", "${pr.current_speed}% · ${bpm_now} BPM · Round ${pr.completed_rounds + 1}", .Fill, .Fixed { pt: 18.0 }, summary)
-            }
-            let loop_text = "Loop: ${short_number(p.loop_start, 1)} to ${short_number(p.loop_end, 1)} beats"
-            v.row("loop", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
-                practice_label(mut v, "loop_range", loop_text, 190.0, 0, TEXT)
-                v.space()
-                button(mut v, "loop_on", if m.song.loops() { "Loop on" } else { "Loop off" }, if m.song.loops() { .On } else { .Plain }, 76.0, 24.0, false, Msg.Practice { action: .ToggleLoop })
-            }
-            v.row("speeds", ui.Box { h: px(26.0), gap: 6.0, align: .Center }) { mut v =>
-                practice_label(mut v, "lbl_from", "From", 42.0, 0, DIM_TEXT)
-                change_button(mut v, "from_down", "First speed down", "−5", "${pr.from_speed}%", .Plain, 34.0, 24.0, Msg.Practice { action: .SetFrom { pct: std.u32.saturating_sub(pr.from_speed, 5) } })
-                practice_label(mut v, "val_from", "${pr.from_speed}%", 46.0, ui.FACE_SEMIBOLD, TEXT)
-                change_button(mut v, "from_up", "First speed up", "+5", "${pr.from_speed}%", .Plain, 34.0, 24.0, Msg.Practice { action: .SetFrom { pct: pr.from_speed + 5 } })
-                practice_label(mut v, "lbl_to", "To", 28.0, 0, DIM_TEXT)
-                change_button(mut v, "to_down", "Last speed down", "−5", "${pr.to_speed}%", .Plain, 34.0, 24.0, Msg.Practice { action: .SetTo { pct: std.u32.saturating_sub(pr.to_speed, 5) } })
-                practice_label(mut v, "val_to", "${pr.to_speed}%", 48.0, ui.FACE_SEMIBOLD, TEXT)
-                change_button(mut v, "to_up", "Last speed up", "+5", "${pr.to_speed}%", .Plain, 34.0, 24.0, Msg.Practice { action: .SetTo { pct: pr.to_speed + 5 } })
-            }
-            v.row("ramp", ui.Box { h: px(26.0), gap: 6.0, align: .Center }) { mut v =>
-                button(mut v, "ramp_toggle", if pr.ramp { "Faster each time: On" } else { "Faster each time: Off" }, if pr.ramp { .On } else { .Plain }, 152.0, 24.0, false, Msg.Practice { action: .ToggleRamp })
-                practice_label(mut v, "lbl_step", "Step", 36.0, 0, DIM_TEXT)
-                change_button(mut v, "step_down", "Step down", "−", "${pr.step_pct}%", .Plain, 24.0, 24.0, Msg.Practice { action: .SetStep { pct: std.u32.saturating_sub(pr.step_pct, 1) } })
-                practice_label(mut v, "val_step", "${pr.step_pct}%", 38.0, 0, TEXT)
-                change_button(mut v, "step_up", "Step up", "+", "${pr.step_pct}%", .Plain, 24.0, 24.0, Msg.Practice { action: .SetStep { pct: pr.step_pct + 1 } })
-                practice_label(mut v, "lbl_rounds", "every", 44.0, 0, DIM_TEXT)
-                change_button(mut v, "rounds_down", "Rounds for each step down", "−", "${pr.rounds_per_step}", .Plain, 24.0, 24.0, Msg.Practice { action: .SetRounds { n: std.u32.saturating_sub(pr.rounds_per_step, 1) } })
-                practice_label(mut v, "val_rounds", "${pr.rounds_per_step}", 26.0, 0, TEXT)
-                change_button(mut v, "rounds_up", "Rounds for each step up", "+", "${pr.rounds_per_step}", .Plain, 24.0, 24.0, Msg.Practice { action: .SetRounds { n: pr.rounds_per_step + 1 } })
-            }
-            for i in top..top + rows {
-                let t = p.tracks[i]
-                v.row_ix(i, ui.Box { h: px(26.0), gap: 6.0, align: .Center }) { mut v =>
-                    practice_label(mut v, "name", t.name.clone(), (w - 208.0).to_f32(), 0, TEXT)
-                    button(mut v, "quiet", "Quiet", if quiet_state(m, t).1 { .On } else { .Plain }, 54.0, 22.0, false, Msg.Practice { action: .QuietTrack { id: t.id } })
-                    button(mut v, "mute", "Mute", if t.mute { .On } else { .Plain }, 54.0, 22.0, false, Msg.Practice { action: .MuteTrack { id: t.id } })
-                    button(mut v, "solo", "Solo", if t.solo { .On } else { .Plain }, 54.0, 22.0, false, Msg.Practice { action: .SoloTrack { id: t.id } })
-                }
-            }
-            if count > rows {
-                v.row("turn", ui.Box { h: px(26.0), gap: 6.0, align: .Center }) { mut v =>
-                    button(mut v, "earlier", "Earlier tracks", if top > 0 { .Plain } else { .Off }, 96.0, 24.0, false, Msg.Practice { action: .Turn { down: false } })
-                    button(mut v, "later", "Later tracks", if top + rows < count { .Plain } else { .Off }, 96.0, 24.0, false, Msg.Practice { action: .Turn { down: true } })
-                    practice_label(mut v, "shown", "Tracks ${top + 1} to ${top + rows} of $count", 180.0, 0, DIM_TEXT)
-                }
-            }
-            if has_stereo {
-                v.row("voice", ui.Box { h: px(26.0), align: .Center }) { mut v =>
-                    button(mut v, "lower_voice", "Lower voice in middle", .Plain, 168.0, 24.0, false, Msg.Practice { action: .LowerVoice })
-                }
-            }
-            practice_report(mut v, m)
-            whole_line(mut v, "rec_note", "Recording is off while practising so takes stay at the song's speed.", 11.0, 0, DIM_TEXT)
-            if !pr.status.is_empty() {
-                whole_line(mut v, "status", pr.status.clone(), 11.0, 0, RED)
-            }
-            v.space()
-            v.row("controls", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
-                button(mut v, "play", if m.clock.playing { "Stop" } else { "Play" }, .On, 76.0, 26.0, false, Msg.Practice { action: .TogglePlay })
-                button(mut v, "reset", "Reset rounds", .Plain, 96.0, 26.0, false, Msg.Practice { action: .ResetRounds })
-                v.space()
-                button(mut v, "close", "Close", .Plain, 72.0, 26.0, false, Msg.Practice { action: .Close })
-            }
-        }
-    }
+    practice_look(mut v, m)
 }

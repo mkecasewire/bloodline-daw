@@ -601,6 +601,9 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   [Play an instrument](app) See [Play an instrument](playing.md).
 - **Practise along with a song.** Open **Practise…** from **Ctrl+K** to loop a stretch at 50 to 100% speed and quiet
   or [mute](words.md#mute) your part. Closing it leaves the song unchanged. See [Practise along](practice.md).
+- **See the speed grow while you practise.** **Practise…** shows the speeds still to play as a stair, with the round of now
+  lit, and a ring for the place in the round. **Once again** (R), **Slower** (S) and **On** (Space) are large enough to hit
+  with an instrument in your hands. See [Practise along](practice.md).
 - **See how well you play a part.** After each round of **Practise…**, read which notes you missed and which came early or
   late, by how many milliseconds. A bar can be counted before each round. [Practise…](app) See [Practise
   along](practice.md).

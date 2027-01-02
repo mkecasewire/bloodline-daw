@@ -1,0 +1,171 @@
+/// The look of Practise…: the stair of speeds, the place in the round, and large buttons for a person with an instrument.
+namespace app
+
+priv const LOOK_PAD: f64 = 10.0
+priv const LOOK_GAP: f64 = 4.0
+priv const LOOK_BTN_H: f64 = 40.0
+priv const LOOK_STAIR_H: f64 = 32.0
+priv const LOOK_SPEED_H: f64 = 52.0
+
+// Eight rows through the ramp, then Count, up to four report lines, the recording note,
+// the flexible space and the controls. Reserve the full report so buttons stay put between rounds.
+priv fn practice_fixed_height(m: Model) -> f64 {
+    let head = 28.0 + LOOK_SPEED_H + LOOK_STAIR_H + LOOK_BTN_H + 24.0 + 28.0 + 26.0 + 26.0
+    let foot = 26.0 + 4.0 * 15.0 + 15.0 + 26.0
+    let voice = if find_single_stereo_clip(m).is_some() { PRACTICE_ROW_H } else { 0.0 }
+    let status = if m.practice.status.is_empty() { 0.0 } else { 15.0 + LOOK_GAP }
+    let rounds = if practice_narrow(m) { PRACTICE_ROW_H } else { 0.0 }
+    2.0 * LOOK_PAD + head + foot + 15.0 * LOOK_GAP + voice + status + rounds
+}
+
+/// Draws Practise… so that the speed of now, the stair and the three large buttons can be read from two metres.
+pub fn practice_look(mut v: ui.View<Msg>, m: Model) {
+    let pr = m.practice
+    let p = m.song.project()
+    let count = p.tracks.len()
+    let room_h = std.f64.max(240.0, m.h - 16.0)
+    let rows = practice_rows_shown(m)
+    let top = std.num.min(pr.top, std.u64.saturating_sub(count, rows))
+    let has_stereo = find_single_stereo_clip(m).is_some()
+    let w = std.f64.clamp(m.w - 24.0, 320.0, 640.0)
+    let entries = rows + if count > rows { 1 } else { 0 }
+    let h = std.f64.min(room_h, practice_fixed_height(m) + entries.to_f64() * PRACTICE_ROW_H)
+    let theme = pora_theme(m)
+    let stair = practice_stair_rounds(pr.from_speed, pr.to_speed, pr.step_pct, pr.rounds_per_step, pr.completed_rounds, pr.ramp)
+    let place = practice_round_place(m)
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
+        v.key(.Space, ui.Mods {}, Msg.Practice { action: .TogglePlay })
+        v.key(.Char { ch: 'r' }, ui.Mods {}, Msg.Practice { action: .OnceAgain })
+        v.key(.Char { ch: 's' }, ui.Mods {}, Msg.Practice { action: .Slower })
+        v.col("practice", ui.Box { h: .Fill, pad: ui.Insets.all(LOOK_PAD.to_f32()), gap: LOOK_GAP.to_f32() }) { mut v =>
+            v.row("title", ui.Box { h: px(28.0), justify: .SpaceBetween, align: .Center }) { mut v =>
+                let heading = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) })
+                v.text_box("heading", "Practise along", .Fixed { pt: 200.0 }, .Fixed { pt: 26.0 }, heading)
+                let bpm_now = short_number(p.bpm.start(), 1)
+                let summary = v.style(ui.Style { font: ui.Font.aligned(14.0, 0, .Right), color: .Some(rgb(DIM_TEXT)) })
+                v.text_box("speed", "${pr.current_speed}% · ${bpm_now} BPM · Round ${pr.completed_rounds + 1}", .Fill, .Fixed { pt: 20.0 }, summary)
+            }
+            v.row("now", ui.Box { h: px(LOOK_SPEED_H), gap: 12.0, align: .Center }) { mut v =>
+                poraui.progress_circle(mut v, "round ${pr.completed_rounds}", "Place in the round", place, theme, poraui.ProgressCircle { size: 48.0, thickness: 6.0, show_value: false })
+                let big = v.style(ui.Style { font: ui.Font.sized(28.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) })
+                v.text_box("pct", "${pr.current_speed}%", .Fixed { pt: 100.0 }, .Fixed { pt: 36.0 }, big)
+                v.space()
+            }
+            practice_stair_row(mut v, stair, pr.current_speed, w - 2.0 * LOOK_PAD)
+            v.row("hands", ui.Box { h: px(LOOK_BTN_H), gap: 8.0, align: .Center }) { mut v =>
+                let bw = std.f64.max(88.0, (w - 2.0 * LOOK_PAD - 16.0) / 3.0)
+                value_button(mut v, "again", "Once again", "Once again  R", .Plain, bw, LOOK_BTN_H, ui.Font.aligned(16.0, ui.FACE_SEMIBOLD, .Center), Msg.Practice { action: .OnceAgain })
+                value_button(mut v, "slower", "Slower", "Slower  S", .Plain, bw, LOOK_BTN_H, ui.Font.aligned(16.0, ui.FACE_SEMIBOLD, .Center), Msg.Practice { action: .Slower })
+                value_button(mut v, "on", if m.clock.playing { "Stop" } else { "Play" }, if m.clock.playing { "Stop  Space" } else { "On  Space" }, .On, bw, LOOK_BTN_H, ui.Font.aligned(16.0, ui.FACE_SEMIBOLD, .Center), Msg.Practice { action: .TogglePlay })
+            }
+            let loop_text = "Loop: ${short_number(p.loop_start, 1)} to ${short_number(p.loop_end, 1)} beats"
+            v.row("loop", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
+                practice_label(mut v, "loop_range", loop_text, 190.0, 0, TEXT)
+                v.space()
+                button(mut v, "loop_on", if m.song.loops() { "Loop on" } else { "Loop off" }, if m.song.loops() { .On } else { .Plain }, 76.0, 24.0, false, Msg.Practice { action: .ToggleLoop })
+            }
+            let slider_w = std.f32.max(80.0, ((w - 2.0 * LOOK_PAD - 12.0) / 2.0).to_f32())
+            v.row("slides", ui.Box { h: px(28.0), gap: 12.0, align: .Center }) { mut v =>
+                poraui.slider(mut v, "from", "From", pr.from_speed.to_f32(), theme, poraui.Slider { min: 50.0, max: 100.0, step: 5.0, width: slider_w, show_label: false }, { pct => Msg.Practice { action: .SetFrom { pct: std.f32.round(pct).to_u32() } } })
+                poraui.slider(mut v, "to", "To", pr.to_speed.to_f32(), theme, poraui.Slider { min: 50.0, max: 100.0, step: 5.0, width: slider_w, show_label: false }, { pct => Msg.Practice { action: .SetTo { pct: std.f32.round(pct).to_u32() } } })
+            }
+            v.row("speeds", ui.Box { h: px(26.0), gap: 6.0, align: .Center }) { mut v =>
+                practice_label(mut v, "lbl_from", "From", 42.0, 0, DIM_TEXT)
+                change_button(mut v, "from_down", "First speed down", "−5", "${pr.from_speed}%", .Plain, 34.0, 24.0, Msg.Practice { action: .SetFrom { pct: std.u32.saturating_sub(pr.from_speed, 5) } })
+                practice_label(mut v, "val_from", "${pr.from_speed}%", 46.0, ui.FACE_SEMIBOLD, TEXT)
+                change_button(mut v, "from_up", "First speed up", "+5", "${pr.from_speed}%", .Plain, 34.0, 24.0, Msg.Practice { action: .SetFrom { pct: pr.from_speed + 5 } })
+                practice_label(mut v, "lbl_to", "To", 28.0, 0, DIM_TEXT)
+                change_button(mut v, "to_down", "Last speed down", "−5", "${pr.to_speed}%", .Plain, 34.0, 24.0, Msg.Practice { action: .SetTo { pct: std.u32.saturating_sub(pr.to_speed, 5) } })
+                practice_label(mut v, "val_to", "${pr.to_speed}%", 48.0, ui.FACE_SEMIBOLD, TEXT)
+                change_button(mut v, "to_up", "Last speed up", "+5", "${pr.to_speed}%", .Plain, 34.0, 24.0, Msg.Practice { action: .SetTo { pct: pr.to_speed + 5 } })
+            }
+            v.row("ramp", ui.Box { h: px(26.0), gap: 6.0, align: .Center }) { mut v =>
+                button(mut v, "ramp_toggle", if pr.ramp { "Faster each time: On" } else { "Faster each time: Off" }, if pr.ramp { .On } else { .Plain }, 152.0, 24.0, false, Msg.Practice { action: .ToggleRamp })
+                practice_label(mut v, "lbl_step", "Step", 36.0, 0, DIM_TEXT)
+                change_button(mut v, "step_down", "Step down", "−", "${pr.step_pct}%", .Plain, 24.0, 24.0, Msg.Practice { action: .SetStep { pct: std.u32.saturating_sub(pr.step_pct, 1) } })
+                practice_label(mut v, "val_step", "${pr.step_pct}%", 38.0, 0, TEXT)
+                change_button(mut v, "step_up", "Step up", "+", "${pr.step_pct}%", .Plain, 24.0, 24.0, Msg.Practice { action: .SetStep { pct: pr.step_pct + 1 } })
+                if !practice_narrow(m) { practice_rounds_row(mut v, pr.rounds_per_step) }
+            }
+            if practice_narrow(m) {
+                v.row("rounds", ui.Box { h: px(26.0), gap: 6.0, align: .Center }) { mut v => practice_rounds_row(mut v, pr.rounds_per_step) }
+            }
+            for i in top..top + rows {
+                let t = p.tracks[i]
+                v.row_ix(i, ui.Box { h: px(26.0), gap: 6.0, align: .Center }) { mut v =>
+                    practice_label(mut v, "name", t.name.clone(), (w - 208.0).to_f32(), 0, TEXT)
+                    button(mut v, "quiet", "Quiet", if quiet_state(m, t).1 { .On } else { .Plain }, 54.0, 22.0, false, Msg.Practice { action: .QuietTrack { id: t.id } })
+                    button(mut v, "mute", "Mute", if t.mute { .On } else { .Plain }, 54.0, 22.0, false, Msg.Practice { action: .MuteTrack { id: t.id } })
+                    button(mut v, "solo", "Solo", if t.solo { .On } else { .Plain }, 54.0, 22.0, false, Msg.Practice { action: .SoloTrack { id: t.id } })
+                }
+            }
+            if count > rows {
+                v.row("turn", ui.Box { h: px(26.0), gap: 6.0, align: .Center }) { mut v =>
+                    button(mut v, "earlier", "Earlier tracks", if top > 0 { .Plain } else { .Off }, 96.0, 24.0, false, Msg.Practice { action: .Turn { down: false } })
+                    button(mut v, "later", "Later tracks", if top + rows < count { .Plain } else { .Off }, 96.0, 24.0, false, Msg.Practice { action: .Turn { down: true } })
+                    practice_label(mut v, "shown", "Tracks ${top + 1} to ${top + rows} of $count", 180.0, 0, DIM_TEXT)
+                }
+            }
+            if has_stereo {
+                v.row("voice", ui.Box { h: px(26.0), align: .Center }) { mut v =>
+                    button(mut v, "lower_voice", "Lower voice in middle", .Plain, 168.0, 24.0, false, Msg.Practice { action: .LowerVoice })
+                }
+            }
+            practice_report(mut v, m)
+            whole_line(mut v, "rec_note", "Recording is off while practising so takes stay at the song's speed.", 11.0, 0, DIM_TEXT)
+            if !pr.status.is_empty() {
+                whole_line(mut v, "status", pr.status.clone(), 11.0, 0, RED)
+            }
+            v.space()
+            v.row("controls", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                button(mut v, "reset", "Reset rounds", .Plain, 96.0, 26.0, false, Msg.Practice { action: .ResetRounds })
+                v.space()
+                button(mut v, "close", "Close", .Plain, 72.0, 26.0, false, Msg.Practice { action: .Close })
+            }
+        }
+    }
+}
+
+/// Whether the window is too narrow for the longest rows, as on a phone. They are then broken or shorter.
+pub fn practice_narrow(m: Model) -> bool { m.w < 484.0 }
+
+priv fn practice_rounds_row(mut v: ui.View<Msg>, rounds: u32) {
+    practice_label(mut v, "lbl_rounds", "every", 44.0, 0, DIM_TEXT)
+    change_button(mut v, "rounds_down", "Rounds for each step down", "−", "${rounds}", .Plain, 24.0, 24.0, Msg.Practice { action: .SetRounds { n: std.u32.saturating_sub(rounds, 1) } })
+    practice_label(mut v, "val_rounds", "${rounds}", 26.0, 0, TEXT)
+    change_button(mut v, "rounds_up", "Rounds for each step up", "+", "${rounds}", .Plain, 24.0, 24.0, Msg.Practice { action: .SetRounds { n: rounds + 1 } })
+}
+
+// The speeds of the rounds still to play, the one of now lit.
+priv fn practice_stair_row(mut v: ui.View<Msg>, speeds: Vec<u32>, now: u32, width: f64) {
+    v.row("stair", ui.Box { h: px(LOOK_STAIR_H), gap: 4.0, align: .Center }) { mut v =>
+        // One step of the stair for each speed still to play, so a long ramp still fits the panel.
+        let steps: Vec<u32> = []
+        for pct in speeds { if steps.is_empty() || steps[steps.len() - 1] != pct { steps.push(pct) } }
+        let n = std.num.max(steps.len(), 1)
+        let gaps = 4.0 * (n.to_f64() - 1.0)
+        let even = (width - gaps) / n.to_f64()
+        let show_all = even >= 32.0
+        let lit_at = steps.find_index({ s => s == now }) ?? 0
+        let marks = if show_all { n } else {
+            let extra = (if lit_at != 0 { 1u64 } else { 0 }) + (if n > 1 && lit_at + 1 != n { 1 } else { 0 })
+            1 + extra
+        }
+        let label_w = if show_all { even } else { 36.0 }
+        let thin = if n > marks { std.f64.max(2.0, (width - gaps - marks.to_f64() * label_w) / (n - marks).to_f64()) } else { 0.0 }
+        for i in 0..steps.len() {
+            let pct = steps[i]
+            let on = i == lit_at
+            let show = show_all || i == 0 || on || i + 1 == steps.len()
+            let cell = if show { label_w } else { thin }
+            let ground = if on { ON } else { BUTTON }
+            let fill = v.style(ui.Style { bg: .Some(rgb(ground)), corners: .Sharp })
+            v.col_ix(i, ui.Box { w: px(cell), h: px(LOOK_STAIR_H), align: .Center, justify: .Center, style: fill }) { mut v =>
+                if show {
+                    let face = v.style(ui.Style { font: ui.Font.aligned(14.0, ui.FACE_SEMIBOLD, .Center), color: .Some(rgb(if on { WHITE } else { TEXT })) })
+                    v.text_box("pct", "${pct}%", .Fill, .Fixed { pt: 18.0 }, face)
+                }
+            }
+        }
+    }
+}
