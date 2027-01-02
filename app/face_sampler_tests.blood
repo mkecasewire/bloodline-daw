@@ -80,7 +80,7 @@ test "the sliders below the recording move its start and its loop, each drag as 
     assert app_face_open(h, id, SAMPLER_FACE.0.to_f32(), SAMPLER_FACE.1.to_f32(), true) && app_face_front(h, 1)
     let _ = step_surface(h, 1, 0, 0, 0, 0, mut header)
     // The handles of both stand below the left edge of the picture, which is 968 wide.
-    for (y, index) in [(320i32, catalog.SAMPLER_START), (356, catalog.SAMPLER_LOOP_START)] {
+    for (y, index) in [(308i32, catalog.SAMPLER_START), (344, catalog.SAMPLER_LOOP_START)] {
         let _ = step_surface(h, 2, 4, 0, 16 * 16, y * 16, mut header)
         for x in [60i32, 130, 258] { let _ = step_surface(h, 3, 3, 0, x * 16, y * 16, mut header) }
         let _ = step_surface(h, 4, 5, 0, 258 * 16, y * 16, mut header)

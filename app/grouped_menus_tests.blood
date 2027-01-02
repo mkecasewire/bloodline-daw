@@ -216,5 +216,6 @@ test "command icons for Copy are the same on the menu button and in search" {
     r.find("Copy")
     assert painted_text(r).contains("\u{4}copy")
     // Search also matches Cut through the menu path. Check the Copy label and its glyph instead.
-    assert menu_text_left(r, "Copy") > menu_text_left(r, "\u{4}copy")
+    // The letters that were typed are bold there.
+    assert menu_text_left(r, "\u{5}Copy\u{5}") > menu_text_left(r, "\u{4}copy")
 }

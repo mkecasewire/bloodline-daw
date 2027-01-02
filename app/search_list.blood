@@ -161,7 +161,7 @@ pub fn draw_find(mut v: ui.View<Msg>, m: Model) {
                 search_field(mut v, m)
             }
             v.col("rows", ui.Box { w: .Fill, h: px(SEARCH_ROW_H * shown.to_f64()) }) { mut v =>
-                if m.find.found.is_empty() { write(mut v, "Nothing has this in its name.", 14.0, 8.0, SEARCH_W - 28.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
+                if m.find.found.is_empty() { empty_search(mut v, m, "Nothing has this in its name.", .Commands) }
                 search_rows(mut v, m, t)
             }
             v.stack("foot", ui.Box { w: .Fill, h: px(SEARCH_FOOT_H) }) { mut v =>

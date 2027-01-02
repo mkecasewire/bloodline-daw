@@ -23,7 +23,7 @@ priv const WATCHED: u64 = PEAK_OUT + 1
 priv const KEPT_CUTS: u64 = 90
 /// How many reports the picture of an effect goes back.
 fn reports_shown(kind: u32) -> u64 {
-    if kind == catalog.GATE { GATE_KEPT } else if kind == catalog.LIMITER || kind == catalog.DE_ESSER { KEPT_LIMITED } else if shows_history(kind) { KEPT_PASSED } else { KEPT_CUTS }
+    if kind == catalog.GATE { GATE_KEPT } else if kind == catalog.LIMITER { KEPT_LIMITED } else if kind == catalog.DE_ESSER { MARKED } else if shows_history(kind) { KEPT_PASSED } else { KEPT_CUTS }
 }
 /// The scale of the bar, in dB.
 pub const CUT_RANGE: f64 = 24.0
