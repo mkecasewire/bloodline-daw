@@ -36,12 +36,14 @@ pub fn Model.open_motion(mut m: Model, of: session.Control, x: f64, y: f64) {
         if !m.set_motion(of, session.Motion { param: of.param, shape: 0, beats, depth: 0.25 }) { return }
     }
     m.menu = .Motion { of, x, y }
+    m.sync_motion_look()
 }
 
 /// Changes how a control moves, and says so if that is refused.
 pub fn Model.set_motion(mut m: Model, of: session.Control, to: session.Motion) -> bool {
     let done = m.song.set_motion(of, to)
     if !done { m.notice = "This cannot move by itself. A project holds up to ${session.MAX_MOTIONS} controls that do." }
+    if done { m.sync_motion_look() }
     done
 }
 
@@ -129,12 +131,14 @@ pub fn motion_panel(mut v: ui.View<Msg>, m: Model, of: session.Control, x: f64, 
     let follows = now.shape == catalog.FOLLOW
     let played = catalog.is_played(now.shape)
     let hands = played || m.song.can_be_played(of)
-    let w = (if follows { 4.0 } else if played { 2.0 } else { 3.0 } + if hands { 1.0 } else { 0.0 }) * COLUMN_W
+    let w = std.f64.max(LOOK_W, (if follows { 4.0 } else if played { 2.0 } else { 3.0 } + if hands { 1.0 } else { 0.0 }) * COLUMN_W)
     let notes = !follows && !played && m.song.can_start_with_notes(of)
-    let h = if notes { 12.0 } else { 11.0 } * ITEM_H + if now.shape == catalog.STEPS { STEPS_H + 2.0 * ITEM_H } else if now.shape == catalog.DRAWN { DRAW_H } else if now.shape == catalog.RANDOM || follows { ITEM_H } else { 0.0 }
+    let shown = now.to_owned()
+    let h = look_h(m, of, shown) + if notes { 12.0 } else { 11.0 } * ITEM_H + if now.shape == catalog.STEPS { STEPS_H + 2.0 * ITEM_H } else if now.shape == catalog.DRAWN { DRAW_H } else if now.shape == catalog.RANDOM || follows { ITEM_H } else { 0.0 }
     let (left, top) = if m.song.device(of.target).is_some() { (x - w / 2.0, m.dock_top() - h - 6.0) }
         else { (if x + w + 90.0 < m.w { x + 80.0 } else { x - w - 120.0 }, y - h / 2.0) }
     panel(mut v, m, left, top, w, h) { mut v =>
+        motion_look(mut v, m, of, shown, w)
         v.row("titles", ui.Box { h: px(ITEM_H) }) { mut v =>
             let names = ["Shape"].to_vec()
             if hands { names.push("Played") }
@@ -205,7 +209,7 @@ priv fn times(mut v: ui.View<Msg>, key: str, all: [f64], now: f64, msg: f64 -> M
 }
 
 // The same motion in another shape, with what that needs to begin with.
-priv fn Model.with_shape(m: Model, of: session.Control, x: session.Motion, shape: u32) -> session.Motion {
+pub fn Model.with_shape(m: Model, of: session.Control, x: session.Motion, shape: u32) -> session.Motion {
     if shape == catalog.STEPS && x.steps.is_empty() { return with_steps(x, 8) }
     // A dip on the beat that recovers, as a start.
     if shape == catalog.DRAWN && x.points.is_empty() { return session.Motion { shape, depth: std.f64.abs(x.depth), points: [0.0, -1.0, 0.5, 1.0, 1.0, 1.0], ..x.clone() } }

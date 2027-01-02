@@ -1,0 +1,42 @@
+/// The look of a motion: the running point, the height of the turn, and a stopped song.
+namespace app;
+
+test "the running point of a motion is the value the control has" {
+    let r = effects_rig()
+    add_named(mut r, "Delay")
+    let of = r.m.setting_control(edited(r), catalog.DELAY_MIX.to_u32())
+    assert r.m.song.set_motion(of, session.Motion { param: 0, shape: 2, beats: 4.0, depth: 0.25 })
+    r.m.place(session.beats_to_seconds(2.0, r.m.bpm()), false)
+    let .Some(here) = r.m.motion_here(of) else { assert false; return }
+    let base = r.m.song.control_value(of) ?? 0.0
+    let .Some(way) = r.m.swing(of, base) else { assert false; return }
+    assert std.f64.abs(here.0 - 0.5) < 1e-9 && std.f64.abs(here.1 - (way.now ?? 0.0)) < 1e-9
+}
+
+test "dragging the height of the turn is one undo step" {
+    let r = effects_rig()
+    add_named(mut r, "Delay")
+    let of = r.m.setting_control(edited(r), catalog.DELAY_MIX.to_u32())
+    r.click_on(RIGHT_BUTTON, "Mix")
+    r.press_button("Move by itself")
+    let was = if r.m.song.motion(of) is .Some(x) { x.depth } else { 0.0 }
+    let (x, y, w, h) = r.control("Turn")
+    r.drag(0, (x + w / 2.0, y + h / 2.0), (x + w / 2.0, y + 4.0))
+    assert r.m.song.motion(of) is .Some(now) && now.depth > was
+    r.key(0, 27.0)
+    r.key(CTRL, 122.0)
+    assert r.m.song.motion(of) is .Some(now) && now.depth == was
+}
+
+test "the running point stands still while the song is stopped" {
+    let r = effects_rig()
+    add_named(mut r, "Delay")
+    let of = r.m.setting_control(edited(r), catalog.DELAY_MIX.to_u32())
+    assert r.m.song.set_motion(of, session.Motion { param: 0, shape: 0, beats: 4.0, depth: 0.25 })
+    r.m.place(session.beats_to_seconds(1.0, r.m.bpm()), false)
+    let .Some(first) = r.m.motion_here(of) else { assert false; return }
+    r.redraw()
+    r.redraw()
+    let .Some(again) = r.m.motion_here(of) else { assert false; return }
+    assert first.0 == again.0 && first.1 == again.1
+}

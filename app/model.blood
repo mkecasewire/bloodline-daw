@@ -41,6 +41,8 @@ pub enum Area {
     Taps { id: u32, lane: u64 }
     /// The steps in the panel of a motion.
     Steps
+    /// The turn of a motion: drag its height for the amount.
+    MotionTurn
     /// The grid of the step pattern.
     NotePattern
     /// Settings beside each other that a drag draws across, such as the wave of the Chip.
@@ -137,6 +139,7 @@ pub enum Grab {
     /// A lane of Drawn echoes: levels, places or brightness.
     Taps { id: u32, lane: u64 }
     Steps
+    MotionTurn
     NotePattern
     Columns { id: u32, first: u32, count: u32 }
     /// A chord by its first beat, one of its ends, and the line beside them.
@@ -667,12 +670,16 @@ pub enum Msg {
     ClearLane { of: session.Control }
     OpenMotion { of: session.Control, x: f64, y: f64 }
     SetMotion { of: session.Control, to: session.Motion }
+    /// A choice in a select of the motion panel: 0 shape, 1 length.
+    MotionPick { which: u32, event: poraui.PickerEvent }
     StopMotion { of: session.Control }
     Macro { msg: MacroMsg }
     CopyMotion { of: session.Control }
     PasteMotion { of: session.Control }
     OpenFollowed { of: session.Control, x: f64, y: f64 }
     FollowTrack { of: session.Control, track: u32, x: f64, y: f64 }
+    /// A look at the chart of a motion.
+    MotionChart { event: poraui.ChartEvent }
     ToggleMixer
     /// For the clip launcher; see `on_launcher` and `launcher_act`.
     Grid { msg: GridMsg }
@@ -972,6 +979,8 @@ pub struct Model {
     pub template_folded: bool = false
     /// A motion to give to other controls.
     pub copied_motion: Option<session.Motion> = .None
+    /// The selects and the chart of the open motion panel. In a box, so that `State` stays small enough to swap.
+    pub motion_look: std.Box<MotionLook> = std.Box.new(MotionLook.new())
     /// Whether the last whole plan had as many notes as it may have.
     pub notes_full: bool = false
     pub notice: str
@@ -1107,6 +1116,17 @@ pub struct Model {
     pub effects: Vec<(u32, f64)>
 }
 
+/// The PoraUI state of the open motion panel.
+pub struct MotionLook {
+    pub shape: poraui.PickerState
+    pub length: poraui.PickerState
+    pub chart: poraui.ChartState
+}
+
+pub fn MotionLook.new() -> MotionLook {
+    MotionLook { shape: poraui.PickerState.new([]), length: poraui.PickerState.new([]), chart: poraui.ChartState.new() }
+}
+
 /// An empty project on a surface of this size.
 pub fn Model.new(w: f64, h: f64) -> Model {
     let m = Model {
@@ -1115,6 +1135,7 @@ pub fn Model.new(w: f64, h: f64) -> Model {
         grid: .Adaptive, snapping: true, marker: 0.0, picked: [], range: .None, track: .None, on_track: false
         clock: Clock {}, clicks: Clicks {}, taps: Taps {}, follow: true, follow_paused: false, levels: [], overs: [], mixer: false, desk_first: 0, sends_first: 0, drag: .None, hover: .None
         menu: .None, edit: .None, host: Host {}, prefs: Prefs {}, notice: "", live: .None, export_ui: ExportState.new(), dropped: .None, stale: true, effects: []
+        motion_look: std.Box.new(MotionLook.new())
     }
     m.bind_keys()
     m
