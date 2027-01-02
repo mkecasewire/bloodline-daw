@@ -126,12 +126,15 @@ test "jingle stays unchanged and one undo takes all level lines back" {
 
     let before = r.m.song.project().to_owned()
     speakers_ask(mut r, .Open)
+    speakers_ask(mut r, .Apply)
+    assert r.m.menu is .Speakers && r.m.notice.contains("Still listening")
     assert take_speakers_levels(mut r.m, c1, l1, s1)
     assert take_speakers_levels(mut r.m, c2, l2, s2)
     assert take_speakers_levels(mut r.m, cj, lj, sj)
 
     speakers_ask(mut r, .Apply)
     assert r.m.menu is .None && r.m.level_lines
+    assert r.m.notice.contains("Select a clip")
     // Speech clips have visible level lines; jingle is untouched.
     let .Some(clip1) = r.m.song.clip(c1) else { fail NotFound {} }
     let .Some(clip2) = r.m.song.clip(c2) else { fail NotFound {} }

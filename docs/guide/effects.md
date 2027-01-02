@@ -82,7 +82,7 @@ Under **Colour**:
 | **Bass and air** | Add overtones that the sound does not have yet, so that a deep bass is heard on a phone and a dull recording opens up. |
 | [**Distortion**](words.md#distortion) | From warm to destroyed. Choose one of twelve kinds and raise **Drive**. It can leave a part of the sound clean. |
 | **Vowels** | Make a [synth](words.md#synthesiser), a bass or a drum say "ah" or "yoy", by hand, in time with the song or by its loudness. |
-| **Wooden body** | Choose the hollow instrument that rings with your pickup. Turn up **Size** to make it ring lower. **Tame the pickup** softens the hard edge and **Air** adds nearby walls. For a whistle, set **Notch** to **Manual** and sweep **Cut at**, or choose **Auto** to follow the strongest steady tone. Auto can also catch a held note. |
+| **Wooden body** | Choose the hollow instrument that rings with your pickup. Turn up **Size** to make it ring lower. **Tame the pickup** softens the hard edge and **Air** adds nearby walls. For a whistle, set **Notch** to **Manual** and sweep **Cut at**, or choose **Auto** to follow the strongest steady tone. Auto can also catch a held note. The picture shows where the sound lights up the wood and which frequency is cut. |
 | **Amp capture** | Play a guitar or bass through a capture of a real amp or pedal, from a `.nam` file. |
 
 Under **Movement**:
@@ -210,6 +210,9 @@ Beside the settings, a picture shows what they do. It changes while you drag:
 - **Delay** shows the echoes over the beats of the song and how loud they are, **Reverb** how fast the lows and the highs die away.
 - **Saturator** and **Bitcrusher** show a wave before and after, **Transient shaper** the level of a drum hit.
 - **Chorus** and **Flanger** show how late each side is over time, **Phaser** the frequencies it takes away.
+- **Grain cloud** shows each grain of the last seconds as a spark. They fly to the right, and those that play backwards to the
+  left. They rise when they are pitched up and sink when pitched down. Long grains are large, loud sound makes them bright, and **Pan
+  spread** scatters them. **Freeze** holds them where they are.
 - **Stereo tool** shows sound from all sides as a circle, and what becomes of it: a line up is mono, a wide shape is wide.
 
 In a narrow window the pictures go first, then some of the numbers. All settings stay.

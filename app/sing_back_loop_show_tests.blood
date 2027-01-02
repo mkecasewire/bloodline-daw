@@ -1,0 +1,84 @@
+/// The picture of Sing back against the effect itself.
+namespace app;
+
+// A tone of 220 Hz for `sound` seconds and then silence, through the effect, with a report after every thirtieth.
+priv fn sing_back_hears(mut r: Rig, mut d: fx.Device, mut at: u64, sound: f64, seconds: f64) {
+    let id = edited(r)
+    for _ in 0..std.f64.round(seconds * 30.0).to_u64() {
+        let left: Vec<f32> = Vec.from_fn(1600) { i => {
+            let t = (at + i).to_f64() / 48000.0
+            if t < sound { (0.3 * std.f64.sin(std.f64.TAU * 220.0 * t) + 0.1 * std.f64.sin(std.f64.TAU * 440.0 * t)).to_f32() } else { 0.0 }
+        } }
+        let right = left.clone()
+        at += 1600
+        d.process(mut left, mut right)
+        let report = report_of(0.0, -12.0, -12.0, -12.0)
+        for x in d.sung() ?? [0.0; 9] { report.push(x.to_f32()) }
+        assert r.m.measured_effect(id, report)
+    }
+}
+
+priv fn sing_back_sets(mut r: Rig, mut d: fx.Device, index: u32, value: f64) {
+    assert d.set(index, value) && r.m.song.set_device_param(edited(r), index, value)
+}
+
+priv fn sing_back_now(r: Rig) -> (SingBackShown, str) {
+    let .Some(x) = r.m.song.device(edited(r)) else { return (SingBackShown {}, "") }
+    (r.m.sing_back_shown(x.to_owned()), r.m.sing_back_words(x.to_owned()))
+}
+
+test "a short note grows nothing in Sing back" {
+    let r = effects_rig()
+    add_named(mut r, "Sing back")
+    let .Some(d) = move fx.Device.new(catalog.SINGBACK, 48000.0) else { assert false; return }
+    let at = 0u64
+    for _ in 0..30 {
+        sing_back_hears(mut r, mut d, mut at, 0.08, 1.0 / 30.0)
+        let (now, words) = sing_back_now(r)
+        assert now.size == 0.0 && now.grown == [0.0, 0.0, 0.0, 0.0] && words == "Play one note and let it ring"
+    }
+    r.redraw()
+}
+
+test "the octave grows out of a held note with its name, and letting go draws the drop back by Fade out" {
+    let r = effects_rig()
+    add_named(mut r, "Sing back")
+    let .Some(d) = move fx.Device.new(catalog.SINGBACK, 48000.0) else { assert false; return }
+    for (index, value) in [(catalog.SING_BACK_WILD, 0.0f64), (catalog.SING_BACK_FADE, 2.0), (catalog.SING_BACK_ONLY_PEDAL, 1.0)] { sing_back_sets(mut r, mut d, index, value) }
+    assert sing_back_now(r).1 == "Waiting for the pedal"
+    sing_back_sets(mut r, mut d, catalog.SING_BACK_PEDAL, 1.0)
+    let at = 0u64
+    sing_back_hears(mut r, mut d, mut at, 9.0, 1.2)
+    let (held, words) = sing_back_now(r)
+    assert held.size > 0.85 && held.goal == 1 && words == "Holding A3"
+    sing_back_hears(mut r, mut d, mut at, 9.0, 3.0)
+    let (grown, climbing) = sing_back_now(r)
+    assert grown.goal == 2 && climbing == "Holding A3, climbing to A4"
+    // More than half of the sound is the octave now: a size is the root of a share.
+    assert grown.grown[0] > 0.71 * grown.size && grown.grown[0] > held.grown[0] + 0.2 && grown.grown[1] < 0.3
+    r.redraw()
+    r.m.prefs.calm = true
+    r.redraw()
+    // The pedal goes up: the sound falls by 60 dB in two seconds, which is the whole scale of the drop, so half of it in one.
+    // The string rings on: once it stops, the limit leaves the held note more room, and it is louder for a moment.
+    sing_back_sets(mut r, mut d, catalog.SING_BACK_PEDAL, 0.0)
+    sing_back_hears(mut r, mut d, mut at, 9.0, 1.0)
+    let (half, letting) = sing_back_now(r)
+    assert half.fades && letting == "Letting go of A3" && std.f64.abs(half.size - (grown.size - 0.5)) < 0.05
+    sing_back_hears(mut r, mut d, mut at, 9.0, 1.2)
+    assert sing_back_now(r).0.size == 0.0 && sing_back_now(r).1 == "Waiting for the pedal"
+}
+
+test "Sing back shows nothing without a report, and refuses numbers that it cannot have" {
+    let r = effects_rig()
+    add_named(mut r, "Sing back")
+    let .Some(d) = move fx.Device.new(catalog.SINGBACK, 48000.0) else { assert false; return }
+    let at = 0u64
+    sing_back_hears(mut r, mut d, mut at, 9.0, 1.0)
+    assert sing_back_now(r).0.size > 0.0
+    assert r.m.measured_effect(0, [])
+    assert sing_back_now(r).0.size == 0.0
+    let report = report_of(0.0, -12.0, -12.0, -12.0)
+    for x in [1.0f32, 220.0, 0.0, 9.0, 1.0, 0.0, 0.0, 0.0, 0.0] { report.push(x) }
+    assert !r.m.measured_effect(edited(r), report)
+}

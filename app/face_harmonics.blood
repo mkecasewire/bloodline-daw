@@ -3,23 +3,23 @@ namespace app;
 
 pub const HARMONICS_FACE: (f64, f64) = (960.0, 540.0)
 
-priv const PARTIAL_INK: u32 = 0xd6ebf3
-priv const PARTIAL_MINT: u32 = 0x53f5d3
-priv const PARTIAL_BLUE: u32 = 0x92baff
-priv const PARTIAL_GRAPH: f64 = 192.0
+const PARTIAL_INK: u32 = 0xd6ebf3
+const PARTIAL_MINT: u32 = 0x53f5d3
+const PARTIAL_BLUE: u32 = 0x92baff
+const PARTIAL_GRAPH: f64 = 192.0
 
 // The window has its own dock. Its selected band is the colour being drawn.
 priv fn Model.partial_side(m: Model) -> u64 { if m.dock is .Some(d) && d.band == 1 { 1 } else { 0 } }
 
 // Isolate the chosen colour. As on the small panel, heights are relative to the fundamental.
-priv fn partial_shape(p: [f64], side: u64) -> Vec<f64> {
+fn partial_shape(p: [f64], side: u64) -> Vec<f64> {
     let shape = p.to_vec()
     for i in catalog.ADDITIVE_BRIGHT_A.to_u64()..catalog.ADDITIVE_BRIGHT_B.to_u64() { shape[i] = p[i + 5 * side] }
     shape
 }
 
 // -72 to 0 dB on the same scale as a stroke of the mouse, from -1 to 1.
-priv fn partial_height(shape: [f64], n: u64) -> f64 {
+fn partial_height(shape: [f64], n: u64) -> f64 {
     let level = harmonics_tone(shape, 0, n).1
     std.f64.max(-1.0, 1.0 + 20.0 * std.f64.log10(std.f64.max(1e-9, level)) / 36.0)
 }
@@ -79,11 +79,12 @@ priv fn partial_case(mut v: ui.View<Msg>) {
         block(mut v, 23.0 + 5.0 * i, 27.0 - high / 2.0, 3.0, high, rgb(PARTIAL_MINT))
     }
     write(mut v, "HARMONICS", 57.0, 13.0, 168.0, 27.0, PARTIAL_INK, ui.Font.sized(20.0, ui.FACE_SEMIBOLD))
-    write(mut v, "Drag across the bars to shape the tone", 429.0, 17.0, 260.0, 18.0, 0xadc6d6, ui.Font.sized(12.0, 0))
-    for (left, label, ink) in [(696.0f64, "At onset", PARTIAL_MINT), (813.0, "After 1 s", PARTIAL_BLUE)] {
-        block(mut v, left, 23.0, 16.0, 6.0, rgb(ink))
-        write(mut v, label, left + 24.0, 17.0, 96.0, 18.0, ink, ui.Font.sized(13.0, ui.FACE_SEMIBOLD))
-    }
+    write(mut v, "Drag across the crystals to shape the tone", 429.0, 17.0, 260.0, 18.0, 0xadc6d6, ui.Font.sized(12.0, 0))
+    block(mut v, 696.0, 23.0, 8.0, 6.0, rgb(PARTIAL_MINT))
+    block(mut v, 704.0, 23.0, 8.0, 6.0, rgb(PARTIAL_BLUE))
+    write(mut v, "Lit: heard now", 720.0, 17.0, 100.0, 18.0, PARTIAL_INK, ui.Font.sized(13.0, ui.FACE_SEMIBOLD))
+    block(mut v, 826.0, 25.0, 16.0, 2.0, rgb(HARMONICS_LATER))
+    write(mut v, "After 1 s", 850.0, 17.0, 90.0, 18.0, HARMONICS_LATER, ui.Font.sized(13.0, ui.FACE_SEMIBOLD))
     for i in 0..7 { block(mut v, 32.0, 68.0 + i.to_f64() * 32.0, 896.0, 1.0, rgb(0x19313f)) }
     for i in 0..HARMONICS_SHOWN {
         let left = 32.0 + i.to_f64() * 28.0
@@ -96,41 +97,6 @@ priv fn partial_case(mut v: ui.View<Msg>) {
         block(mut v, left, 431.0, 459.0, 96.0, rgb(0x0a1521))
         block(mut v, left, 431.0, 459.0, 1.0, rgb(ink).with_alpha(0.5))
         write(mut v, label, left + 4.0, 465.0, 42.0, 26.0, ink, ui.Font.aligned(20.0, ui.FACE_SEMIBOLD, .Center))
-    }
-}
-
-priv fn partial_bars(mut v: ui.View<Msg>, x: session.Device, side: u64) {
-    let front = partial_shape(x.params, side)
-    let back = front.clone()
-    // AdditiveVoice applies this decay once per octave for one second of a held note.
-    let damp = front[catalog.ADDITIVE_DAMP.to_u64()]
-    back[catalog.ADDITIVE_BRIGHT_A.to_u64()] *= std.f64.exp(-4.0 * damp * damp)
-    let noise = front[catalog.ADDITIVE_NOISE_A.to_u64()]
-    let mint = rgb(if x.on { PARTIAL_MINT } else { 0x869aa4 })
-    let blue = rgb(if x.on { PARTIAL_BLUE } else { 0x75808d })
-    for i in 0..HARMONICS_SHOWN {
-        // Spread moves a partial to the right within its column, by its fractional detuning.
-        let offset = harmonics_tone(front, 0, i + 1).0 / (i + 1).to_f64() - 1.0
-        let left = i.to_f64() * 28.0 + std.f64.round(6.0 * offset)
-        // Noise is a continuous floor rather than another harmonic.
-        for j in 0..7 {
-            let high = noise * (24.0 + ((i * 29 + j * 17) % 27).to_f64())
-            if high >= 1.0 { block(mut v, i.to_f64() * 28.0 + j.to_f64() * 4.0, PARTIAL_GRAPH - high, 2.0, high, rgb(0x497482)) }
-        }
-        let later = std.f64.round((1.0 + partial_height(back, i + 1)) * PARTIAL_GRAPH / 2.0)
-        let now = std.f64.round((1.0 + partial_height(front, i + 1)) * PARTIAL_GRAPH / 2.0)
-        if later > 0.0 {
-            block(mut v, left + 8.0, PARTIAL_GRAPH - later, 15.0, later, blue.with_alpha(0.32))
-            block(mut v, left + 8.0, PARTIAL_GRAPH - later, 15.0, 2.0, blue)
-        }
-        if now < 1.0 { continue }
-        let top = PARTIAL_GRAPH - now
-        block(mut v, left, top, 23.0, now, mint.with_alpha(0.08))
-        block(mut v, left + 3.0, top, 17.0, now, mint.with_alpha(0.15))
-        block(mut v, left + 6.0, top, 11.0, now, mint.with_alpha(0.52))
-        block(mut v, left + 6.0, top, 11.0, now * 0.42, mint.with_alpha(0.42))
-        block(mut v, left + 6.0, top, 11.0, 3.0, mint)
-        block(mut v, left + 4.0, top, 15.0, 1.0, rgb(0xd2fff7))
     }
 }
 
@@ -148,15 +114,9 @@ priv fn partial_picture(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             }
         }
     }
-    let stamp = mix(mix(id.to_u64(), side), if x.on { 1 } else { 0 })
-    for i in 0..5 { stamp = mix(stamp, x.params[catalog.ADDITIVE_BRIGHT_A.to_u64() + side * 5 + i].to_bits()) }
-    stamp = mix(stamp, x.params[catalog.ADDITIVE_DAMP.to_u64()].to_bits())
     at_place(mut v, 1, 32.0, 68.0) { mut v =>
         v.stack("spectrum", ui.Box { w: px(896.0), h: px(PARTIAL_GRAPH) }) { mut v =>
-            if v.begin_memo("bars", stamp) is .Some(memo) {
-                v.stack("levels", ui.Box { w: .Fill, h: .Fill }) { mut v => partial_bars(mut v, x, side) }
-                v.end_memo(move memo)
-            }
+            draw_harmonics_field(mut v, m, x, side)
             if m.drag is .Some(d) && d.grab is .Columns { id: held, .. } && held == id {
                 let path = [(14.0 + i.to_f64() * 28.0, (1.0 - d.steps[i]) * PARTIAL_GRAPH / 2.0) for i in 0..d.steps.len()]
                 v.canvas_static("stroke", ui.Size { w: 896.0, h: PARTIAL_GRAPH.to_f32() }, |mut c| { join(mut c, path, 0xffde9d) })
