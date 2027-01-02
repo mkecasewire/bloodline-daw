@@ -975,6 +975,11 @@ test('Tab does not stop at an area that only takes the pointer', () => {
   assert.deepEqual(forKeys(controls), [controls[0], controls[2], controls[3]])
 })
 
+test('Tab stops at a list row whose words are in its value', () => {
+  const row = { role: ROLE.listItem, name: '', value: 'Bass and Kick, 50 to 90 Hz, at 0:09' }
+  assert.deepEqual(forKeys([row, { role: ROLE.button, name: '' }]), [row])
+})
+
 test('a panel over the page is named after its title, and a menu has none', () => {
   const run = (text, size, overlay = true) => ({ text, size, overlay })
   assert.equal(panelTitle([run('My song', 14, false), run('Undo', 11), run('Change the key', 14), run('−1 dBFS', 13)]), 'Change the key')

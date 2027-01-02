@@ -12,6 +12,12 @@ pub enum ClashAction {
     EqCut { index: u64 }
     DuckerOrDyn { index: u64 }
     PanOrOctave { index: u64 }
+    /// Choose a pair in the list, without listening yet.
+    Pick { index: u64 }
+    /// Show what a way out would change: 1 EQ cut, 2 ducker or dynamic EQ, 3 pan or octave, 0 none.
+    Preview { way: u64 }
+    /// A click on the song strip, as a part of the song from 0 to 1.
+    Strip { at: f64 }
 }
 
 /// Raw JSON row emitted by `advice_clashes`.
@@ -25,6 +31,8 @@ pub struct ClashRow {
     pub len: f64
     pub score: f32
     pub pan: f32
+    pub sa: Vec<f64> = []
+    pub sb: Vec<f64> = []
 }
 
 /// One filtered clash item displayed to the user.
@@ -38,6 +46,8 @@ pub struct ClashItem {
     pub score: f32
     pub pan_gap: f32
     pub text: str
+    pub spec_a: Vec<f64> = []
+    pub spec_b: Vec<f64> = []
 }
 
 /// State of the Find clashes dialog.
@@ -50,6 +60,15 @@ pub struct Clashes {
     /// Previous `(a, b, score)` recorded when a fix button is pressed, for before/after feedback.
     pub before_scores: Vec<(u32, u32, f32)> = []
     pub feedback: str = ""
+    /// The pair on show, worst first.
+    pub chosen: u64 = 0
+    /// Which way out is previewed, or 0.
+    pub preview: u64 = 0
+    /// The list of pairs, kept so the keyboard can move through it.
+    /// In a box: the compiler for the browser takes at most 128 KB for `State`.
+    pub pairs: Option<std.Box<poraui.Collection>> = .None
+    /// Where the pointer or the keyboard is on the spectrum chart.
+    pub chart_state: poraui.ChartState = poraui.ChartState.new()
 }
 
 priv const MAX_CLASH_ITEMS: u64 = 5
@@ -117,7 +136,8 @@ pub fn on_clashes(mut m: Model, action: ClashAction) {
     m.quiet_clash()
     if action is .Listen { index } && was == .Some(index) { return }
     let row = match action {
-        .Listen { index } | .EqCut { index } | .DuckerOrDyn { index } | .PanOrOctave { index } => index
+        .Listen { index } | .EqCut { index } | .DuckerOrDyn { index } | .PanOrOctave { index } | .Pick { index } => index
+        .Strip { .. } => if m.clashes.chosen < m.clashes.items.len() { m.clashes.chosen } else { std.u64.MAX }
         _ => std.u64.MAX
     }
     if row < m.clashes.items.len() {
@@ -148,7 +168,89 @@ pub fn on_clashes(mut m: Model, action: ClashAction) {
         .EqCut { index } => apply_eq_cut(mut m, index)
         .DuckerOrDyn { index } => apply_ducker_or_dyn(mut m, index)
         .PanOrOctave { index } => apply_pan_or_octave(mut m, index)
+        .Pick { index } => {
+            if index < m.clashes.items.len() { m.clashes.chosen = index }
+        }
+        .Preview { way } => { m.clashes.preview = way }
+        .Strip { at } => listen_clash_strip(mut m, at)
     }
+    sync_clash_pairs(mut m)
+    m.stale = true
+}
+
+/// The name of the second way out for a clash.
+pub fn clash_second_name(item: ClashItem) -> str {
+    if item.low_hz < 150 { "Ducker" } else { "Dynamic EQ" }
+}
+
+/// The name of the third way out for a clash.
+pub fn clash_third_name(s: session.Session, item: ClashItem) -> str {
+    if item.low_hz >= 150 && pair_has_notes(s, item.b) { "Up an octave" } else { "Pan apart" }
+}
+
+/// What a way out would change, as one line, before it is applied.
+pub fn clash_preview_line(m: Model, item: ClashItem, way: u64) -> str {
+    let na = if m.song.track(item.a) is .Some(t) { t.name.clone() } else { "Track ${item.a}" }
+    let nb = if m.song.track(item.b) is .Some(t) { t.name.clone() } else { "Track ${item.b}" }
+    let mid = std.f64.round((item.low_hz.to_f64() + item.high_hz.to_f64()) * 0.5).to_u32()
+    if way == 1 { return "EQ cut would take 3.5 dB from $nb around $mid Hz." }
+    if way == 2 {
+        if item.low_hz < 150 { return "Ducker would turn $nb down when $na plays." }
+        return "Dynamic EQ would take 6 dB from $nb around $mid Hz when it is loud."
+    }
+    if way == 3 {
+        if item.low_hz >= 150 && pair_has_notes(m.song, item.b) { return "Up an octave would lift the notes of $nb by 12 semitones." }
+        return "Pan apart would move $na left and $nb right."
+    }
+    ""
+}
+
+/// Keeps the list of pairs in step with the items.
+pub fn sync_clash_pairs(mut m: Model) {
+    let rows: Vec<poraui.Item> = []
+    for i in 0..m.clashes.items.len() {
+        let it = m.clashes.items[i]
+        rows.push(poraui.Item { key: "$i", label: it.text.clone(), detail: "${short_number(it.score.to_f64(), 1)}", hint: "" })
+    }
+    let held = std.mem.replace(mut m.clashes.pairs, .None)
+    if held is .Some(b) {
+        let c = b.take()
+        c.replace(move rows)
+        b.set(move c)
+        m.clashes.pairs = .Some(b)
+    } else { m.clashes.pairs = .Some(std.Box.new(poraui.Collection.new(move rows, poraui.core.SelectionMode.Single))) }
+    if m.clashes.chosen >= m.clashes.items.len() { m.clashes.chosen = 0 }
+    if m.clashes.chosen < m.clashes.items.len() {
+        let again = std.mem.replace(mut m.clashes.pairs, .None)
+        if again is .Some(b) {
+            let c = b.take()
+            let _ = c.selected.activate("${m.clashes.chosen}", poraui.core.SelectionMode.Single, poraui.core.SelectionBehavior.Replace, true)
+            b.set(move c)
+            m.clashes.pairs = .Some(b)
+        }
+    }
+}
+
+/// Moves through the list of pairs.
+pub fn on_clash_list(mut m: Model, event: poraui.ListEvent, mut cmds: ui.Cmds<Msg>) {
+    m.menu = .Clashes
+    sync_clash_pairs(mut m)
+    let held = std.mem.replace(mut m.clashes.pairs, .None)
+    if held is .Some(b) {
+        let c = b.take()
+        let _ = c.apply(event, mut cmds)
+        b.set(move c)
+        m.clashes.pairs = .Some(b)
+        if event is .Pick { index } | .Navigate { index, .. } {
+            if index < m.clashes.items.len() { m.clashes.chosen = index }
+        }
+    }
+    m.stale = true
+}
+
+/// Reads the spectrum chart with the pointer or the keyboard.
+pub fn on_clash_chart(mut m: Model, event: poraui.ChartEvent) {
+    m.clashes.chart_state.apply(event)
     m.stale = true
 }
 
@@ -162,7 +264,7 @@ pub fn Clashes.failed(mut state: Clashes, message: str) {
 
 /// Leave an audition before another edit can commit the temporary solos.
 pub fn Model.end_clash(mut m: Model, msg: Msg) -> bool {
-    if m.clashes.listening.is_none() || msg is .Hover { .. } | .Clashes { .. } { return false }
+    if m.clashes.listening.is_none() || msg is .Hover { .. } | .Clashes { .. } | .ClashList { .. } | .ClashChart { .. } { return false }
     m.quiet_clash()
     msg is .PlayStop | .Continue | .Stop
 }
@@ -296,9 +398,19 @@ pub fn Clashes.receive(mut state: Clashes, s: session.Session, bpm: session.Temp
         if s.track(r.a).is_none() || s.track(r.b).is_none() { continue }
         if same_notes_pair(s, r.a, r.b) { continue }
         let text = format_clash(p, bpm, r.a, r.b, r.low, r.high, r.at)
-        items.push(ClashItem { a: r.a, b: r.b, low_hz: r.low, high_hz: r.high, at_s: r.at, len_s: r.len, score: r.score, pan_gap: r.pan, text })
-        if items.len() >= MAX_CLASH_ITEMS { break }
+        items.push(ClashItem { a: r.a, b: r.b, low_hz: r.low, high_hz: r.high, at_s: r.at, len_s: r.len, score: r.score, pan_gap: r.pan, text, spec_a: clash_spectrum(r.sa, r.low, r.high, r.score, true), spec_b: clash_spectrum(r.sb, r.low, r.high, r.score, false) })
     }
+    // Worst first, even if a report arrives in another order.
+    for i in 1..items.len() {
+        let item = items[i].clone()
+        let pos = i
+        while pos > 0 && item.score > items[pos - 1].score {
+            items[pos] = items[pos - 1].clone()
+            pos -= 1
+        }
+        items[pos] = item
+    }
+    while items.len() > MAX_CLASH_ITEMS { let _ = items.pop() ?? break }
     if !state.before_scores.is_empty() {
         let msgs: Vec<str> = []
         for (a, b, old_score) in state.before_scores {
@@ -314,9 +426,58 @@ pub fn Clashes.receive(mut state: Clashes, s: session.Session, bpm: session.Temp
         state.before_scores = []
     }
     state.items = move items
+    state.chosen = 0
+    state.preview = 0
+    state.pairs = .None
     state.running = false
     state.status = if state.items.is_empty() { "No track clashes found." } else { "Showing the worst ${state.items.len()} ${if state.items.len() == 1 { "clash" } else { "clashes" }}." }
     true
+}
+
+/// Places the analysis found, as start and length in seconds.
+pub fn clash_places(items: [ClashItem]) -> Vec<(f64, f64)> {
+    [(it.at_s, it.len_s) for it in items]
+}
+
+priv fn clash_spectrum(raw: [f64], low_hz: u32, high_hz: u32, score: f32, first: bool) -> Vec<f64> {
+    if raw.len() == 31 {
+        let out: Vec<f64> = []
+        for v in raw { out.push(if v.is_finite() { v } else { -120.0 }) }
+        return out
+    }
+    // Tests and older reports have no spectra: raise the shared band so the chart still shows the clash.
+    let out: Vec<f64> = []
+    for i in 0..31u64 {
+        let hz = meter.spectrum_band_hz(i).to_f64()
+        let inn = hz >= low_hz.to_f64() / 1.13 && hz <= high_hz.to_f64() * 1.13
+        let lift = if inn { 18.0 + std.f64.min(12.0, score.to_f64()) } else { 0.0 }
+        let tilt = if first { (15.0 - i.to_f64()) * 0.4 } else { (i.to_f64() - 15.0) * 0.4 }
+        out.push(-72.0 + lift + tilt)
+    }
+    out
+}
+
+priv fn listen_clash_strip(mut m: Model, at: f64) {
+    if m.clashes.items.is_empty() { return }
+    let song_s = std.f64.max(0.001, session.beats_to_seconds(m.song.project().length(), m.bpm()))
+    let t = std.f64.clamp(at, 0.0, 1.0) * song_s
+    let best = m.clashes.chosen
+    let found = for i in 0..m.clashes.items.len() {
+        let it = m.clashes.items[i]
+        if t + 0.05 >= it.at_s && t <= it.at_s + std.f64.max(0.2, it.len_s) {
+            best = i
+            break true
+        }
+    } else { false }
+    if !found {
+        let dist = 1.0e9
+        for i in 0..m.clashes.items.len() {
+            let d = std.f64.abs(m.clashes.items[i].at_s - t)
+            if d < dist { dist = d; best = i }
+        }
+    }
+    m.clashes.chosen = best
+    listen_clash_pair(mut m, best)
 }
 
 /// Receives clash JSON from `web/advice-worker.js` without trapping.
@@ -331,45 +492,12 @@ pub fn app_clashes(handle: u64, data: [u8]) -> bool {
         s.model.stale = true
         return false
     }
+    sync_clash_pairs(mut s.model)
     s.model.stale = true
     true
 }
 
 /// Draws the Find clashes dialog.
 pub fn clashes_panel(mut v: ui.View<Msg>, m: Model) {
-    let st = m.clashes
-    let count = st.items.len()
-    let w = std.f64.clamp(m.w - 24.0, 480.0, 680.0)
-    let h = 132.0 + count.to_f64() * 64.0
-    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
-        v.col("clashes", ui.Box { h: .Fill, pad: ui.Insets.all(14.0), gap: 6.0 }) { mut v =>
-            line(mut v, "heading", "Find clashes", 14.0, ui.FACE_SEMIBOLD, TEXT)
-            let msg = if !st.feedback.is_empty() { st.feedback.clone() }
-                else if !st.status.is_empty() { st.status.clone() }
-                else { "Click Check again to listen for tracks competing in the same band." }
-            whole_line(mut v, "status", msg, 11.0, 0, DIM_TEXT)
-            for i in 0..count { v.col_ix(i, ui.Box { h: px(58.0) }) { mut v =>
-                let item = st.items[i]
-                let third = if item.low_hz >= 150 && pair_has_notes(m.song, item.b) { "Up an octave" } else { "Pan apart" }
-                let second = if item.low_hz < 150 { "Ducker" } else { "Dynamic EQ" }
-                v.col("item", ui.Box { h: px(58.0), gap: 4.0 }) { mut v =>
-                    block(mut v, 0.0, 0.0, w - 28.0, 1.0, rgb(SOFT_RULE))
-                    whole_line(mut v, "desc", item.text, 12.0, ui.FACE_SEMIBOLD, TEXT)
-                    v.row("actions", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
-                        button(mut v, "listen", if st.listening == .Some(i) { "Stop" } else { "Listen" }, .Plain, 68.0, 24.0, false, Msg.Clashes { action: .Listen { index: i } })
-                        button(mut v, "eq", "EQ cut", .Plain, 76.0, 24.0, false, Msg.Clashes { action: .EqCut { index: i } })
-                        button(mut v, "dyn", second, .Plain, 92.0, 24.0, false, Msg.Clashes { action: .DuckerOrDyn { index: i } })
-                        button(mut v, "sep", third, .Plain, 96.0, 24.0, false, Msg.Clashes { action: .PanOrOctave { index: i } })
-                    }
-                }
-            } }
-            v.space()
-            v.row("bottom", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
-                v.space()
-                if st.running { button(mut v, "stop", "Stop", .On, 80.0, 26.0, false, Msg.Clashes { action: .Stop }) }
-                else { button(mut v, "again", "Check again", .On, 100.0, 26.0, false, Msg.Clashes { action: .Again }) }
-                button(mut v, "close", "Close", .Plain, 72.0, 26.0, false, Msg.Escape)
-            }
-        }
-    }
+    clashes_look(mut v, m)
 }

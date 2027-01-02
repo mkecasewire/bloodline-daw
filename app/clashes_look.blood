@@ -1,0 +1,201 @@
+/// The Find clashes panel: pairs at the left, both spectra as areas, and the song as a strip of clash places.
+namespace app
+
+priv const CLASH_LOOK_W: f64 = 860.0
+priv const CLASH_LOOK_H: f64 = 540.0
+priv const CLASH_LOOK_NARROW: f64 = 720.0
+priv const CLASH_LIST_W: f64 = 280.0
+priv const CLASH_CHART_H: f64 = 240.0
+priv const CLASH_STRIP_H: f64 = 28.0
+priv const CLASH_SPEC_FLOOR: f64 = -72.0
+
+/// Draws the Find clashes dialog with the list, the spectra and the strip.
+pub fn clashes_look(mut v: ui.View<Msg>, m: Model) {
+    let narrow = m.w < CLASH_LOOK_NARROW
+    let w = std.f64.clamp(m.w - 24.0, 320.0, if narrow { 520.0 } else { CLASH_LOOK_W })
+    let h = std.f64.clamp(m.h - 24.0, 360.0, if narrow { 640.0 } else { CLASH_LOOK_H })
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
+        v.col("clashes", ui.Box { h: .Fill, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
+            line(mut v, "heading", "Find clashes", 14.0, ui.FACE_SEMIBOLD, TEXT)
+            let msg = if !m.clashes.feedback.is_empty() { m.clashes.feedback.clone() }
+                else if !m.clashes.status.is_empty() { m.clashes.status.clone() }
+                else { "Click Check again to listen for tracks competing in the same band." }
+            whole_line(mut v, "status", msg, 11.0, 0, DIM_TEXT)
+            if narrow {
+                clash_pair_list(mut v, m, w - 28.0, 240.0)
+                clash_spectra(mut v, m, w - 28.0, 180.0)
+            } else {
+                v.row("pair", ui.Box { h: px(CLASH_CHART_H), gap: 10.0 }) { mut v =>
+                    clash_pair_list(mut v, m, CLASH_LIST_W, CLASH_CHART_H)
+                    clash_spectra(mut v, m, w - CLASH_LIST_W - 48.0, CLASH_CHART_H)
+                }
+            }
+            clash_strip(mut v, m, w - 28.0)
+            clash_ways(mut v, m)
+            v.space()
+            v.row("bottom", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                v.space()
+                if m.clashes.running { button(mut v, "stop", "Stop", .On, 80.0, 26.0, false, Msg.Clashes { action: .Stop }) }
+                else { button(mut v, "again", "Check again", .On, 100.0, 26.0, false, Msg.Clashes { action: .Again }) }
+                button(mut v, "close", "Close", .Plain, 72.0, 26.0, false, Msg.Escape)
+            }
+        }
+    }
+}
+
+priv fn clash_pair_list(mut v: ui.View<Msg>, m: Model, w: f64, h: f64) {
+    v.col("pairs", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        line(mut v, "pairs-name", "Pairs, worst first", 11.0, ui.FACE_SEMIBOLD, DIM_TEXT)
+        if m.clashes.pairs is .Some(b) {
+            let rows = std.f64.max(1.0, (h - 22.0) / 40.0).to_u64()
+            poraui.list_box(mut v, "clash-pairs", b.view(), pora_theme(m), poraui.ListBox { width: .Fill, rows, checkmarks: false, follow_focus: true }, { event => Msg.ClashList { event } })
+        } else {
+            whole_line(mut v, "no-pairs", "No pairs yet.", 12.0, 0, DIM_TEXT)
+        }
+    }
+}
+
+priv fn clash_spectra(mut v: ui.View<Msg>, m: Model, w: f64, h: f64) {
+    v.col("spectra", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        if m.clashes.chosen >= m.clashes.items.len() {
+            whole_line(mut v, "no-spectrum", "Choose a pair to see both spectra.", 12.0, 0, DIM_TEXT)
+            return
+        }
+        let item = m.clashes.items[m.clashes.chosen]
+        let data = clash_chart_data(m, item)
+        let spec = poraui.Chart {
+            width: w.to_f32(), height: (h - 8.0).to_f32(), stretch: true, legend: true, tooltip: true,
+            axes: true, grid: true, animate: false, from_zero: true, ground: .Some(pora(FIELD))
+        }
+        poraui.area_chart(mut v, "clash-spectra", "Spectra of the two tracks", data, m.clashes.chart_state, pora_theme(m), spec, { event => Msg.ClashChart { event } })
+    }
+}
+
+/// Chart of both spectra, with the shared band drawn stronger.
+pub fn clash_chart_data(m: Model, item: ClashItem) -> poraui.ChartData {
+    let labels: Vec<str> = []
+    let a: Vec<f64> = []
+    let b: Vec<f64> = []
+    let meet: Vec<f64> = []
+    for i in 0..31u64 {
+        let hz = meter.spectrum_band_hz(i)
+        labels.push(if hz >= 1000.0 { "${std.f64.round(hz.to_f64() / 100.0) / 10.0}k" } else { "${std.f64.round(hz.to_f64()).to_u32()}" })
+        let va = clash_level(item.spec_a, i)
+        let vb = clash_level(item.spec_b, i)
+        a.push(va)
+        b.push(vb)
+        meet.push(std.f64.min(va, vb))
+    }
+    let ca = clash_track_pora(m, item.a)
+    let cb = clash_track_pora(m, item.b)
+    let na = if m.song.track(item.a) is .Some(t) { t.name.clone() } else { "Track ${item.a}" }
+    let nb = if m.song.track(item.b) is .Some(t) { t.name.clone() } else { "Track ${item.b}" }
+    let series: Vec<poraui.ChartSeries> = [
+        poraui.ChartSeries { label: na, values: a, color: .Some(ca) }
+        poraui.ChartSeries { label: nb, values: b, color: .Some(cb) }
+        poraui.ChartSeries { label: "Where they meet", values: meet, color: .Some(pora(SIGNAL)) }
+    ]
+    if m.clashes.preview == 1 {
+        series.push(poraui.ChartSeries { label: "EQ cut", values: clash_eq_preview(item), color: .Some(pora(LINK)), line: true, dashed: true })
+    } else if m.clashes.preview == 2 {
+        series.push(poraui.ChartSeries { label: clash_second_name(item), values: clash_dyn_preview(item), color: .Some(pora(LINK)), line: true, dashed: true })
+    } else if m.clashes.preview == 3 {
+        series.push(poraui.ChartSeries { label: clash_third_name(m.song, item), values: clash_sep_preview(item), color: .Some(pora(LINK)), line: true, dashed: true })
+    }
+    poraui.ChartData.new(move labels, move series, .Decimal).with_range(.Some(0.0), .Some(72.0)).with_titles("Level", "Hz")
+}
+
+priv fn clash_level(spec: [f64], i: u64) -> f64 {
+    let db = if i < spec.len() && spec[i].is_finite() { spec[i] } else { CLASH_SPEC_FLOOR }
+    std.f64.clamp(db - CLASH_SPEC_FLOOR, 0.0, 72.0)
+}
+
+priv fn clash_track_pora(m: Model, id: u32) -> poraui.core.RgbaColor {
+    let ix = if m.song.track(id) is .Some(t) { t.colour } else { 0 }
+    pora(TRACK_COLOURS[(ix % 12).to_u64()])
+}
+
+priv fn clash_eq_preview(item: ClashItem) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for i in 0..31u64 {
+        let hz = meter.spectrum_band_hz(i).to_f64()
+        let cut = if hz >= item.low_hz.to_f64() && hz <= item.high_hz.to_f64() { 3.5 } else { 0.0 }
+        out.push(std.f64.max(0.0, clash_level(item.spec_b, i) - cut))
+    }
+    out
+}
+
+priv fn clash_dyn_preview(item: ClashItem) -> Vec<f64> {
+    let cut: f64 = if item.low_hz < 150 { 4.0 } else { 6.0 }
+    let out: Vec<f64> = []
+    for i in 0..31u64 {
+        let hz = meter.spectrum_band_hz(i).to_f64()
+        let inn = item.low_hz >= 150 && hz >= item.low_hz.to_f64() && hz <= item.high_hz.to_f64()
+        out.push(std.f64.max(0.0, clash_level(item.spec_b, i) - if item.low_hz < 150 || inn { cut } else { 0.0 }))
+    }
+    out
+}
+
+priv fn clash_sep_preview(item: ClashItem) -> Vec<f64> {
+    // Pan or an octave leaves the shared band quieter on the second track.
+    let out: Vec<f64> = []
+    for i in 0..31u64 { out.push(clash_level(item.spec_b, i) * 0.85) }
+    out
+}
+
+priv fn clash_strip(mut v: ui.View<Msg>, m: Model, w: f64) {
+    line(mut v, "strip-name", "Where they clash", 11.0, ui.FACE_SEMIBOLD, DIM_TEXT)
+    let song_s = std.f64.max(0.001, session.beats_to_seconds(m.song.project().length(), m.bpm()))
+    v.stack("strip", ui.Box { w: px(w), h: px(CLASH_STRIP_H) }) { mut v =>
+        block(mut v, 0.0, 8.0, w, 12.0, rgb(METER))
+        for i in 0..m.clashes.items.len() {
+            let it = m.clashes.items[i]
+            let x = std.f64.clamp(it.at_s / song_s, 0.0, 1.0) * w
+            let span = std.f64.max(4.0, std.f64.clamp(it.len_s / song_s, 0.0, 1.0) * w)
+            let ink = if i == m.clashes.chosen { SIGNAL } else { METER_OTHER }
+            block(mut v, x, 6.0, std.f64.min(span, w - x), 16.0, rgb(ink))
+        }
+        v.row("places", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            let order: Vec<u64> = [i for i in 0..m.clashes.items.len()]
+            for i in 1..order.len() {
+                let item = order[i]
+                let pos = i
+                while pos > 0 && m.clashes.items[item].at_s < m.clashes.items[order[pos - 1]].at_s {
+                    order[pos] = order[pos - 1]
+                    pos -= 1
+                }
+                order[pos] = item
+            }
+            let cursor = 0.0
+            for i in order {
+                let it = m.clashes.items[i]
+                let x = std.f64.clamp(it.at_s / song_s, 0.0, 1.0) * w
+                let start = std.f64.min(std.f64.max(cursor, x), std.f64.max(0.0, w - 24.0))
+                if start > cursor { v.spacer("gap$i", px(start - cursor), .Fill) }
+                let at = if song_s > 0.0 { it.at_s / song_s } else { 0.0 }
+                value_button(mut v, "place$i", "Go to ${it.text}", "", .Bare, 24.0, CLASH_STRIP_H, ui.Font.sized(0.0, 0), Msg.Clashes { action: .Strip { at } })
+                cursor = start + 24.0
+            }
+        }
+    }
+}
+
+priv fn clash_ways(mut v: ui.View<Msg>, m: Model) {
+    if m.clashes.chosen >= m.clashes.items.len() { return }
+    let i = m.clashes.chosen
+    let item = m.clashes.items[i]
+    let second = clash_second_name(item)
+    let third = clash_third_name(m.song, item)
+    v.row("actions", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
+        button(mut v, "listen", if m.clashes.listening == .Some(i) { "Stop" } else { "Listen" }, .Plain, 68.0, 24.0, false, Msg.Clashes { action: .Listen { index: i } })
+        button(mut v, "eq", "EQ cut", .Plain, 76.0, 24.0, false, Msg.Clashes { action: .EqCut { index: i } })
+        button(mut v, "dyn", second, .Plain, 92.0, 24.0, false, Msg.Clashes { action: .DuckerOrDyn { index: i } })
+        button(mut v, "sep", third, .Plain, 96.0, 24.0, false, Msg.Clashes { action: .PanOrOctave { index: i } })
+    }
+    whole_line(mut v, "way-eq", clash_preview_line(m, item, 1), 11.0, 0, DIM_TEXT)
+    whole_line(mut v, "way-dyn", clash_preview_line(m, item, 2), 11.0, 0, DIM_TEXT)
+    whole_line(mut v, "way-sep", clash_preview_line(m, item, 3), 11.0, 0, DIM_TEXT)
+    if m.clashes.preview > 0 {
+        whole_line(mut v, "way-now", clash_preview_line(m, item, m.clashes.preview), 11.0, ui.FACE_SEMIBOLD, TEXT)
+    }
+}
