@@ -1,14 +1,32 @@
 namespace app;
 
 test "the Clipper passes levels below the knee and bends before the ceiling" {
-    for db in [-30.0, -18.0, -12.0] { assert std.f64.abs(fx.clip_curve_db(db, -6.0, 50.0) - db) < 0.000001 }
+    for db in [-30.0f64, -18.0, -12.0] { assert std.f64.abs(fx.clip_curve_db(db, -6.0, 50.0) - db) < 0.000001 }
     assert fx.clip_curve_db(-6.0, -6.0, 50.0) < -6.0
     assert std.f64.abs(fx.clip_curve_db(2.0, -6.0, 0.0) + 6.0) < 0.000001
 }
 
-test "the largest cut is the difference of the peaks of the same report" {
-    let rows = [Passed { before: 1.0, after: -3.0, cut: 9.0 }, Passed { before: -18.0, after: -24.0, cut: 0.0 }]
-    assert clipper_largest(rows) == 6.0
+test "the largest cut is the peak after Drive minus the peak that comes out, also while Hear cut plays" {
+    for (drive, hear) in [(0.0f64, 0.0f64), (6.0, 0.0), (6.0, 1.0)] {
+        let r = effects_rig()
+        add_named(mut r, "Clipper")
+        let .Some(found) = r.m.song.device(edited(r)) else { assert false; return }
+        let x = found.to_owned()
+        x.params = [-7.0, 0.0, drive, 0.0, 0.0, 1.0, hear, 100.0]
+        let .Some(d) = move fx.Device.new(catalog.CLIPPER, 48000.0) else { assert false; return }
+        for i in 0..x.params.len() { assert d.set(i.to_u32(), x.params[i]) }
+        let peak = 0.0
+        for block in 0..40u64 {
+            let left = [(0.5 * std.f64.sin(std.f64.TAU * (block * 1000 + i).to_f64() / 480.0)).to_f32() for i in 0..1000u64]
+            let right = left.clone()
+            d.process(mut left, mut right)
+            if block >= 20 { for y in left { peak = std.f64.max(peak, std.f64.abs(y.to_f64())) } }
+        }
+        let rows = [Passed { before: db_of(0.5), after: db_of(peak), cut: d.reduction().to_f64() }]
+        assert std.f64.abs(clipper_largest(rows, x) - (db_of(0.5) + drive + 7.0)) < 0.1
+        // Nothing was cut in this one, whatever Drive is now and however quiet the cut is.
+        assert clipper_largest([Passed { before: -20.0, after: -60.0, cut: 0.0 }], x) == 0.0
+    }
 }
 
 test "dragging over the Clipper chart edits the plateau and the knee separately" {
