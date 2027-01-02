@@ -79,6 +79,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.tick_fade()
     m.tick_moves()
     m.sound_written()
+    m.sound_tuning()
     m.sync_autos()
     m.check_takes()
     m.hold_marks()

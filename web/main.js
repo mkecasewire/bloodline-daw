@@ -329,6 +329,7 @@ const EFFECT = {
   hearPhrase: 236,
   keepSoundMarks: 237,
   hearChord: 245,
+  hearTuning: 189,
   hearGrip: 331,
   midiIn: 332,
   groove: 279,
@@ -1668,6 +1669,13 @@ const phrase = tool(show, async () => (await import('./phrase.js')).createPhrase
 }), 'stop')
 // Before the UI host, whose shortcuts must not see the keys that are notes.
 const playChord = createChordSound(audio.context)
+/** The keys of request 189: the first, then one more than the second when two play. −1 is none. */
+function unpackTuning(number) {
+  if (!(number >= 0)) return []
+  const first = number % 128
+  const rest = Math.floor(number / 128)
+  return rest > 0 ? [first, rest - 1] : [first]
+}
 const playGrip = tool(show, async () => (await import('./grip-sound.js')).createGripSound({
   context: audio.context,
   plan: () => pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_grip_plan(ui.handle, ptr, length)),
@@ -2740,6 +2748,9 @@ function perform(effect, argument) {
     case EFFECT.hearChord:
       audio.resume()
       return playChord(argument)
+    case EFFECT.hearTuning:
+      aimKeys()
+      return livePlay.hearTuning(unpackTuning(argument))
     case EFFECT.hearGrip:
       audio.resume()
       return settle(playGrip())

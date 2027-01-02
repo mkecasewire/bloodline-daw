@@ -93,6 +93,7 @@ takes the marks away.
 - **Find a song by looking.** **Songs…** shows each song as a card with a small picture of its tracks, its tempo, key, length and last change. Search by name, tempo, key or a word in its notes, and sort by date, name or length. **Plain list** goes back to the old list. See [Saving and backups](storage.md).
 - **See and hear a template before you start.** **New from template…** shows a card for each one, by kind of music, with its tracks, tempo and instruments. **Listen** plays four bars. Your own templates have a tab of their own, and **Empty song** is always one click away. [New from template…](app) See [Start from a template](templates.md).
 
+- **See a tuning as a circle.** **Tuning of the song…** draws the octave with each tone at its real place, and the usual twelve as thin marks. Click a tone to hear it, and a second to hear both. Point at two to read the step, and a ratio such as 3:2 when it is a simple one. See [Other tunings](tunings.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

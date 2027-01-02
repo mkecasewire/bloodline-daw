@@ -1,0 +1,54 @@
+/// The octave as a circle: places, ratios, and room for many tones.
+namespace app
+
+priv fn plain_places() -> Vec<f64> { [i.to_f64() for i in 0..128i32] }
+
+test "the usual tuning lies on all twelve marks" {
+    let tones = octave_tones(plain_places(), 60)
+    assert usual_on_marks(tones)
+    for i in 0..12u64 {
+        let (x, y) = tone_xy(tones[i].cents, TUNING_CIRCLE)
+        let (mx, my) = tone_xy(usual_marks()[i], TUNING_CIRCLE)
+        assert (x - mx).abs() < 0.01 && (y - my).abs() < 0.01
+    }
+}
+
+test "the usual fifth is the key a fifth above the root" {
+    let tones = octave_tones(plain_places(), 60)
+    assert tones.len() == 12 && tones[0].key == 60 && tones[7].key == 67
+    for i in 0..tones.len() {
+        for j in (i + 1)..tones.len() {
+            let heard = (tones[j].key.to_f64() - tones[i].key.to_f64()) * 100.0
+            assert (heard - step_cents(tones[i].cents, tones[j].cents)).abs() < 0.05
+        }
+    }
+}
+
+test "a pure fifth says 3:2" {
+    let m = Model.new(1440.0, 900.0)
+    on_tuning(mut m, .Choose { index: 5 })
+    let tones = octave_tones(m.tuning_places(), m.tuning_root_key())
+    let fifth = tones.view_of().find_index({ t => (t.cents - 1200.0 * std.f64.log2(3.0 / 2.0)).abs() < 0.05 }) ?? 0
+    assert fifth > 0
+    assert step_words(tones[0].cents, tones[fifth].cents).contains("3:2")
+    assert step_ratio(step_cents(0.0, 1200.0 * std.f64.log2(3.0 / 2.0))) == .Some("3:2")
+}
+
+test "another tuning drops the tones that were chosen" {
+    let m = Model.new(1440.0, 900.0)
+    on_tuning(mut m, .Open)
+    m.pick_tuning_tone(0)
+    m.pick_tuning_tone(7)
+    assert m.tuning_look.chosen.len() == 2
+    on_tuning(mut m, .Choose { index: 5 })
+    assert m.tuning_look.chosen.is_empty() && m.tuning_look.over.is_none()
+}
+
+test "53 tones do not cover each other" {
+    let m = Model.new(1440.0, 900.0)
+    on_tuning(mut m, .Choose { index: 4 })
+    let tones = octave_tones(m.tuning_places(), m.tuning_root_key())
+    assert tones.len() == 53
+    assert tones_apart(tones, TUNING_CIRCLE)
+    assert tones_apart(tones, circle_size(200.0))
+}

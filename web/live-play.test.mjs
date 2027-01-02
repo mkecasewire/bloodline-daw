@@ -229,6 +229,15 @@ test('a keyboard that goes with keys down leaves none sounding, is named once an
   assert.deepEqual(take(), ['7 60 1 true'])
 })
 
+test('the tuning panel plays one key and two together, and ends them when asked', (t) => {
+  const { live, take } = rig(t)
+  live.setTrack(3)
+  live.hearTuning([60])
+  live.hearTuning([60, 67])
+  live.hearTuning([])
+  assert.deepEqual(take(), ['3 60 0.8 true', '3 60 0 false', '3 60 0.8 true', '3 67 0.8 true', '3 60 0 false', '3 67 0 false'])
+})
+
 test('a key below an instrument is a played note, and ends when the window or the track is left', (t) => {
   const { live, window, notes, take } = rig(t)
   live.press(60, 0.8)
