@@ -11,6 +11,10 @@ takes the marks away.
 
 ## January 2027
 
+- **Stop and start shows the speed of the tape or record.** Press **Stop** in the middle to brake and
+  **Start** to let go. The ring counts down the remaining time. In **Catch up**, the number of seconds
+  behind the song falls as the reel runs faster.
+
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

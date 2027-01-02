@@ -295,3 +295,22 @@ priv fn stopper_process(mut u: Stopper, mut left: [f32], mut right: [f32], beat:
     u.next = beat + left.len().to_f64() * bpm / (60.0 * u.rate)
     u.bpm = bpm
 }
+
+/// What the reel shows, read only while watched. One turn per second at normal speed.
+pub const REEL_HEARD: u64 = 5
+
+/// The position follows the very same read head, including reverse and catch-up.
+/// A held stop has no known duration. There is no countdown until the key comes up.
+pub fn Device.read_reel(d: Device, mut out: [f32]) {
+    if out.len() < REEL_HEARD { return }
+    for i in 0..REEL_HEARD { out[i] = 0.0 }
+    if d.unit is .Stopper(u) {
+        let moving = u.phase is .Stopping | .Starting
+        let left = if moving { std.f64.max(0.0, u.length - u.passed) } else { 0.0 }
+        out[0] = std.f64.rem_euclid((u.head.to_f64() - u.lag) / u.rate, 1.0).to_f32()
+        out[1] = u.speed.to_f32()
+        out[2] = match u.phase { .Going => if u.speed > 1.0 { 4.0 } else { 0.0 }, .Stopping => 1.0, .Still => 2.0, .Starting => 3.0 }
+        out[3] = (left / u.length).to_f32()
+        out[4] = ((if u.phase == .Going && u.speed > 1.0 { u.lag } else { left }) / u.rate).to_f32()
+    }
+}
