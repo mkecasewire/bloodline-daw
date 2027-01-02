@@ -1,0 +1,24 @@
+namespace app;
+
+test "drum rings start only on a rise, not on silence or a held sound" {
+    let quiet = Passed { before: SILENT, after: SILENT, cut: 0.0 }
+    let loud = Passed { before: -8.0, after: -7.0, cut: 0.0 }
+    assert drum_hits([quiet, quiet]).is_empty()
+    let hits = drum_hits([quiet, loud, loud, loud])
+    assert hits.len() == 1 && hits[0].age == 2.0 / 30.0
+    assert drum_hits([quiet, loud, quiet, loud]).len() == 2
+}
+
+test "the outer drum ring needs Boom and measured bass at the chosen pitch" {
+    let e = EffectMeters { values: Vec.filled(WATCHED, SILENT.to_f32()) }
+    let p = catalog.DRUM_BUS_SOUNDS[1].values.to_vec()
+    assert drum_boom_name(NoteNames {}, p) == "A1"
+    assert drum_boom(e, p, 0.0) == 0.0
+    e.values[BANDS_OUT + 4] = -6.0
+    assert drum_boom(e, p, 0.0) > 0.0
+    assert drum_boom(e, p, p[catalog.DB_DECAY.to_u64()]) == 0.0
+    p[catalog.DB_BOOM.to_u64()] = 0.0
+    assert drum_boom(e, p, 0.0) == 0.0
+    p[catalog.DB_NOTE.to_u64()] = 36.0
+    assert drum_boom_name(NoteNames {}, p) == "C2"
+}
