@@ -29,7 +29,7 @@ priv const TWICE_NS: u64 = 500000000
 priv const READY_S: f64 = 0.1
 priv const RECORDINGS_S: f64 = 0.4
 /// The same for another instrument of a blood-sound family, while the one before still rings. The harps take longest.
-priv const FAMILY_READY_S: f64 = 0.2
+priv const FAMILY_READY_S: f64 = 0.3
 
 priv const BROWSER_W: f64 = 740.0
 priv const SOUND_GROUPS_W: f64 = 144.0

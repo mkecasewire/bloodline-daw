@@ -214,9 +214,12 @@ test "watching a sampler or granular says where in the recording it plays, and n
             assert e.read_watch(mut none) == 0
             assert e.play(0.0)
             let _ = render(mut e, 600, 64)
-            assert e.read_watch(mut none) == 1
+            // A sampler also says how loud each note is.
+            let count = if kind == catalog.SAMPLER { 2u64 } else { 1 }
+            assert e.read_watch(mut none) == count
             let out: [f32; 4] = [-1.0; 4]
-            assert e.read_watch(mut out) == 1 && out[1] == -1.0
+            assert e.read_watch(mut out) == count && out[count] == -1.0
+            if kind == catalog.SAMPLER { assert out[1] > 0.0 && out[1] <= 1.0 }
             let want = if kind == catalog.GRANULAR { 0.5 } else if backwards > 0.0 { 0.925 } else { 0.075 }
             assert std.f64.abs(out[0].to_f64() - want) < 0.11
             if kind == catalog.SAMPLER { assert std.f64.abs(out[0].to_f64() - want) < 0.01 }

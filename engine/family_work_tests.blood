@@ -46,7 +46,7 @@ test "boundary held piano key strikes the next model and still lifts" {
     assert e.play_live(1, 60, 0.0, false) && !e.live_held()
 }
 
-// The page asks for the note when the choice is made, sends the plan up to a frame later, and waits 0.2 s before the note.
+// The page asks for the note when the choice is made, sends the plan up to a frame later, and waits 0.3 s before the note.
 test "every other blood-sound instrument sounds when its note waits for the swap, also while the old one rings" {
     for kind in catalog.BS_PLUCKED..catalog.BS_ORGANS + 1 {
         for to in 0..catalog.bloodsound_count(kind) {
@@ -63,8 +63,8 @@ test "every other blood-sound instrument sounds when its note waits for the swap
             words[settings_at(1)] = to.to_f64()
             assert e.set_plan(words) == PLAN_OK
             let (l, r) = ([0.0f32; 128], [0.0f32; 128])
-            // 0.2 s less that frame, in whole blocks.
-            for _ in 0..69u64 {
+            // 0.3 s less that frame, in whole blocks.
+            for _ in 0..106u64 {
                 if family_busy(e.families) { assert e.warm_step() }
                 assert e.render(mut l, mut r) == 128
             }

@@ -440,8 +440,8 @@ test "only a loud bass moves the lowest band of a watched multiband compressor, 
 test "the watched Filter adds its two cutoff frequencies, base and sample rate" {
     let e = watched_song()
     let words = plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 40_000.0)])
-    assert e.set_plan(with_devices(words, [(5.0, 0.0, catalog.FILTER)])) == PLAN_OK
-    e.set_watch(5)
+    assert e.set_plan(with_devices(words, [(7.0, 0.0, catalog.FILTER)])) == PLAN_OK
+    e.set_watch(7)
     assert e.play(0.0)
     let _ = render(mut e, 256, 128)
     let out: Vec<f32> = Vec.filled(WATCHED + 4, 0.0)
