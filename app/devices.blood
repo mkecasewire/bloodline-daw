@@ -970,11 +970,12 @@ priv fn draw_device(mut v: ui.View<Msg>, m: Model, d: Dock, i: u64, x: session.D
             block(mut v, left, DEVICE_H - 2.0, FILES_W - left, 2.0, rgb(SIGNAL))
         }
         if d.gap == .Some(i + 2) && i + 1 == m.chain(d.track).len() { block(mut v, 0.0, DEVICE_H - 2.0, FILES_W, 2.0, rgb(SIGNAL)) }
-        icon_within(mut v, effect_glyph(x.kind), 32.0, DEVICE_H, 16.0, if x.on { ink } else if chosen { BASE } else { OFF_TEXT })
         let label = if x.kind == catalog.MULTIBAND { name.replace(" compressor", "") } else { name.clone() }
         if x.branch != 0 { draw_branch_mark(mut v, x.branch, ink) }
         let left = if x.branch != 0 { 49.0 } else { 35.0 }
         write(mut v, label, left, 6.0, 147.0 - left, 14.0, ink, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+        // After the texts: one written behind a part is not painted.
+        icon_within(mut v, effect_glyph(x.kind), 32.0, DEVICE_H, 16.0, if x.on { ink } else if chosen { BASE } else { OFF_TEXT })
         let clear = invisible(mut v)
         v.button_box("press", name, .Fill, .Fill, clear, Msg.Device { msg: .Pick { id } })
         v.describe(if chosen || along { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Effect ${i + 1}${if x.branch != 0 { ", in branch ${x.branch} of the Split" } else { "" }}")

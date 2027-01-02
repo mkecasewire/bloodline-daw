@@ -21,4 +21,6 @@ test "an effect has the same icon in the menu, the search and the chain" {
     r.key(0, 13.0)
     assert r.m.menu is .None && kinds(r) == [catalog.COMPRESSOR]
     assert painted_text(r).contains("\u{4}fx-compress")
+    // Its name is painted too, before the icon and the name of the button.
+    assert painted_text(r).contains("Compressor\u{4}fx-compressCompressor")
 }

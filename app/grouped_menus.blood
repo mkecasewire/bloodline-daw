@@ -683,7 +683,7 @@ priv fn draw_entry(mut v: ui.View<Msg>, m: Model, e: Entry, w: f64) {
     v.stack("line", ui.Box { w: px(w), h: px(ITEM_H) }) { mut v =>
         let dim = !e.why.is_empty()
         let keys = m.with_own_keys(e.keys)
-        let mark = if m.menu is .AddEffect { effect_entry_glyph(e) } else { .None }
+        let mark: Option<str> = if m.menu is .AddEffect { effect_entry_glyph(e) } else { .None }
         entry_button(mut v, e.label, w, e.on, dim, mark.is_some(), if dim { Msg.Grouped { msg: .Why { text: e.why.clone() } } } else { m.chain_entry(e) })
         if dim {
             v.describe(0, tr1(lang, "menu.not_now", e.why))
