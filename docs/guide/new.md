@@ -687,7 +687,7 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
 - **Soften room reflections after words.** Select the recording and choose [Less room…](app). Compare the result with
   the original in **Clean up**. See [Change and repair recordings](repair.md).
 - **Replace a recording everywhere at once.** Give all clips, cells, pads and zones that play a recording a better one, from a file or
-  from the song. The panel says before which clips do not fit, plays it in the song and lines the two up. [Replace a recording
+  from the song. Drag the lower wave or use its arrow keys to line up the recordings. Choose a clip or cell to hear the replacement before keeping it. Red marks show what falls outside the new recording. [Replace a recording
   everywhere…](app) See [Files and formats](files.md).
 - **Cut out pauses.** Select one or more audio clips and choose **Time › Cut out pauses…** to remove or split silent
   gaps with short fades, or close the gaps for speech. See [Change and repair recordings](repair.md).

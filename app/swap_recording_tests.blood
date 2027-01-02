@@ -131,3 +131,19 @@ test "a frozen track is named before and after" {
     r.press_button("Replace")
     assert playing_it(r.m, new) == 5 && r.m.notice.contains("Freeze again: “A”.")
 }
+
+test "pulling the replacement leaves the old recording alone until Replace" {
+    let r = swap_sound_rig()
+    let before = r.m.song.project().to_owned()
+    let _ = file_read(mut r, "same", 2.0)
+    assert swap_rows(r.m).len() == 5
+    r.m.on_swap(.Pull { at: 0.3, first: true })
+    r.m.on_swap(.Pull { at: 0.8, first: false })
+    r.m.on_swap(.Release)
+    assert swap_from(r.m.swap_sound) == 0.5
+    assert !swap_troubles(r.m).is_empty()
+    r.m.on_swap(.Listen { index: 1 })
+    assert r.m.trying_swap()
+    r.key(0, 27.0)
+    assert r.m.song.project() == before
+}

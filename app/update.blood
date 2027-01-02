@@ -656,7 +656,10 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Swell { msg: asked } => m.on_swell(asked)
         .WaitSound { msg: asked } => m.on_wait(asked)
         .TwoSongs { msg: asked } => m.on_two_songs(asked)
-        .SwapSound { msg: asked } => m.on_swap(asked)
+        .SwapSound { msg: asked } => {
+            if asked is .Focus { target } { cmds.focus(target) }
+            m.on_swap(asked)
+        }
         .PartOrder { msg: asked } => m.on_order(asked)
         .FitLength { msg: asked } => m.on_fit_length(asked)
         .Instrument { msg: choice } => instrument_command(mut m, choice)
