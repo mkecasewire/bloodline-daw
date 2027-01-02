@@ -2,14 +2,19 @@
 namespace app;
 
 priv const NOTEPAD_H: f64 = 390.0
-priv const MAX_BAR_CHIPS: u64 = 8
+const MAX_VISIBLE_LINES: u64 = 9
+const MAX_BAR_CHIPS: u64 = 8
 priv const WARN_BYTES: u64 = 12288
 
 /// Commands of the Notes panel.
 pub enum NotepadMsg {
     Toggle
     Close
+    SelectLine { index: u64 }
     Typed { change: ui.FieldChange }
+    Enter
+    Backspace
+    Step { down: bool }
     InsertHere
     JumpBar { bar: i64 }
 }
@@ -17,21 +22,29 @@ pub enum NotepadMsg {
 /// State of the Notes panel. The text itself lives on `Session`, separate from song undo.
 pub struct Notepad {
     pub open: bool = false
-    pub page: poraui.TextAreaState = poraui.TextAreaState.new("")
+    pub lines: Vec<str> = [""]
+    pub active: u64 = 0
+    pub field: ui.TextField = ui.TextField {}
     pub focus: bool = false
+    pub scroll: u64 = 0
     pub warning: str = ""
 }
 
-/// Refresh the document only when a different song or an external edit replaced the notes.
+/// Reloads lines from `m.session.notepad()` and resets local editor state (used on project load/reset).
 pub fn reset_notepad(mut m: Model) {
     m.notepad = Notepad {}
     sync_notepad(mut m)
 }
 
+/// Syncs `m.notepad.lines` and the active line's text field from `m.song.notepad()`.
 pub fn sync_notepad(mut m: Model) {
     let raw = m.song.notepad()
-    if m.notepad.page.value() != raw { m.notepad.page = poraui.TextAreaState.new(move raw) }
+    let lines = split_lines(raw)
+    m.notepad.lines = lines
+    if m.notepad.active >= m.notepad.lines.len() { m.notepad.active = m.notepad.lines.len() - 1 }
+    m.notepad.field.set(m.notepad.lines[m.notepad.active].clone())
     m.notepad.warning = ""
+    ensure_scroll(mut m.notepad)
 }
 
 /// Closes the Notes panel while leaving the saved text in the session untouched.
@@ -41,7 +54,7 @@ pub fn close_notepad(mut m: Model) {
     m.notepad.warning = ""
 }
 
-/// Requests focus for the Notes editor after opening or inserting the current bar.
+/// Requests focus for the active line field after opening or changing lines.
 pub fn focus_notepad(mut m: Model, mut cmds: ui.Cmds<Msg>) {
     if std.mem.replace(mut m.notepad.focus, false) && m.notepad.open && !m.mixer && !m.launch.open {
         cmds.focus(notepad_field_id())
@@ -49,7 +62,7 @@ pub fn focus_notepad(mut m: Model, mut cmds: ui.Cmds<Msg>) {
 }
 
 priv fn notepad_field_id() -> ui.Id {
-    ui.Id.root().child("root").child("notepad").child("box").child("body").child("input")
+    ui.Id.root().child("root").child("notepad").child("box").child("body").child("lines").child("active").child("input")
 }
 
 /// Handles one Notes panel message.
@@ -70,17 +83,103 @@ pub fn on_notepad(mut m: Model, move msg: NotepadMsg, move cmds: ui.Cmds<Msg>) -
             }
         }
         .Close => close_notepad(mut m)
-        .Typed { change } => if m.notepad.open { notepad_edit(mut m, change) }
+        .SelectLine { index } => {
+            if !m.notepad.open || index >= m.notepad.lines.len() { return cmds }
+            if index != m.notepad.active {
+                m.notepad.lines[m.notepad.active] = m.notepad.field.value.clone()
+                m.notepad.active = index
+                m.notepad.field.set(m.notepad.lines[index].clone())
+                let end = m.notepad.field.value.len()
+                m.notepad.field.select(end, end)
+                ensure_scroll(mut m.notepad)
+            }
+            m.notepad.focus = true
+        }
+        .Typed { change } => if m.notepad.open { notepad_typed(mut m, change) }
         .InsertHere => if m.notepad.open {
             let meter = m.bars()
             let bar = meter.number(meter.bars(m.key_beat()).to_u64())
-            let selection = m.notepad.page.range()
-            let before = std.num.min(selection.anchor, selection.caret)
-            let after = std.num.max(selection.anchor, selection.caret)
-            let text = m.notepad.page.value()
-            let left = if before > 0 && !std.text.is_ascii_space(text.byte(before - 1)) { " " } else { "" }
-            let right = if after < text.len() && !std.text.is_ascii_space(text.byte(after)) { " " } else { "" }
-            notepad_edit(mut m, ui.FieldChange { operation: .Type, selection, text: "${left}bar $bar$right", time_ns: m.clock.now })
+            let line = m.notepad.field.value.clone()
+            let selection = m.notepad.field.selection
+            let before = std.num.min(line.len(), std.num.min(selection.anchor, selection.caret))
+            let after = std.num.min(line.len(), std.num.max(selection.anchor, selection.caret))
+            let left = if before > 0 && !std.text.is_ascii_space(line.byte(before - 1)) { " " } else { "" }
+            let right = if after < line.len() && !std.text.is_ascii_space(line.byte(after)) { " " } else { "" }
+            notepad_typed(mut m, ui.FieldChange { operation: .Type, selection, text: "${left}bar $bar$right", time_ns: m.clock.now })
+            m.notepad.focus = true
+        }
+        .Enter => {
+            if !m.notepad.open { return cmds }
+            let current = m.notepad.field.value.clone()
+            let lo = std.text.floor_char_boundary(current, std.num.min(m.notepad.field.selection.anchor, m.notepad.field.selection.caret))
+            let hi = std.text.floor_char_boundary(current, std.num.max(m.notepad.field.selection.anchor, m.notepad.field.selection.caret))
+            let left = slice_utf8(current, 0, lo)
+            let right = slice_utf8(current, hi, current.len())
+            let next_lines: Vec<str> = []
+            for i in 0..m.notepad.lines.len() {
+                if i == m.notepad.active {
+                    next_lines.push(left.clone())
+                    next_lines.push(right.clone())
+                } else {
+                    next_lines.push(m.notepad.lines[i].clone())
+                }
+            }
+            let joined = join_lines(next_lines)
+            if joined.len() > session.MAX_NOTEPAD || !m.song.set_notepad(joined) {
+                let err_msg = "Notes cannot exceed ${session.MAX_NOTEPAD} bytes."
+                m.notepad.warning = err_msg.clone()
+                m.notice = err_msg
+            } else {
+                m.notepad.lines = move next_lines
+                m.notepad.active += 1
+                m.notepad.field.set(right)
+                m.notepad.field.select(0, 0)
+                m.notepad.warning = ""
+                ensure_scroll(mut m.notepad)
+            }
+            m.notepad.focus = true
+        }
+        .Backspace => {
+            if !m.notepad.open || m.notepad.active == 0 { return cmds }
+            if m.notepad.field.selection.anchor != 0 || m.notepad.field.selection.caret != 0 { return cmds }
+            let prev_idx = m.notepad.active - 1
+            let prev_len = m.notepad.lines[prev_idx].len()
+            let merged = "${m.notepad.lines[prev_idx]}${m.notepad.field.value}"
+            let next_lines: Vec<str> = []
+            for i in 0..m.notepad.lines.len() {
+                if i == prev_idx { next_lines.push(merged.clone()) }
+                else if i != m.notepad.active { next_lines.push(m.notepad.lines[i].clone()) }
+            }
+            m.notepad.lines = move next_lines
+            m.notepad.active = prev_idx
+            m.notepad.field.set(merged)
+            m.notepad.field.select(prev_len, prev_len)
+            m.notepad.warning = ""
+            let _ = m.song.set_notepad(join_lines(m.notepad.lines))
+            ensure_scroll(mut m.notepad)
+            m.notepad.focus = true
+        }
+        .Step { down } => {
+            if !m.notepad.open { return cmds }
+            if down {
+                if m.notepad.active + 1 < m.notepad.lines.len() {
+                    let caret = m.notepad.field.selection.caret
+                    m.notepad.lines[m.notepad.active] = m.notepad.field.value.clone()
+                    m.notepad.active += 1
+                    m.notepad.field.set(m.notepad.lines[m.notepad.active].clone())
+                    let pos = std.text.floor_char_boundary(m.notepad.field.value, std.num.min(caret, m.notepad.field.value.len()))
+                    m.notepad.field.select(pos, pos)
+                    ensure_scroll(mut m.notepad)
+                }
+            } else if m.notepad.active > 0 {
+                let caret = m.notepad.field.selection.caret
+                m.notepad.lines[m.notepad.active] = m.notepad.field.value.clone()
+                m.notepad.active -= 1
+                m.notepad.field.set(m.notepad.lines[m.notepad.active].clone())
+                let pos = std.text.floor_char_boundary(m.notepad.field.value, std.num.min(caret, m.notepad.field.value.len()))
+                m.notepad.field.select(pos, pos)
+                ensure_scroll(mut m.notepad)
+            }
             m.notepad.focus = true
         }
         .JumpBar { bar } => jump_to_bar(mut m, bar)
@@ -89,21 +188,22 @@ pub fn on_notepad(mut m: Model, move msg: NotepadMsg, move cmds: ui.Cmds<Msg>) -
     cmds
 }
 
-// Reject a paste before it enters the editor history or changes the saved document.
-priv fn notepad_edit(mut m: Model, change: ui.FieldChange) {
-    let page = m.notepad.page
-    let (a, b) = (change.selection.anchor, change.selection.caret)
-    if a > page.value().len() || b > page.value().len() { return }
-    let kept = page.value().len() - std.num.max(a, b) + std.num.min(a, b)
-    if change.operation is .Type | .Paste | .Commit && change.text.len() > session.MAX_NOTEPAD - kept {
-        m.notepad.warning = "Notes cannot exceed ${session.MAX_NOTEPAD} bytes."
-        m.notice = m.notepad.warning.clone()
-        return
-    }
-    if !m.notepad.page.apply(change) { return }
-    if !(change.operation is .Select) {
-        let text = m.notepad.page.value().to_owned()
-        if !m.song.set_notepad(text) { sync_notepad(mut m); return }
+// Changes the active line, or leaves everything as it is when the notes would get too long.
+priv fn notepad_typed(mut m: Model, change: ui.FieldChange) {
+    let prev = m.notepad.lines[m.notepad.active].clone()
+    let _ = m.notepad.field.apply_change(change)
+    let next = m.notepad.field.value.clone()
+    m.notepad.lines[m.notepad.active] = next
+    let joined = join_lines(m.notepad.lines)
+    if joined.len() > session.MAX_NOTEPAD || !m.song.set_notepad(joined) {
+        m.notepad.lines[m.notepad.active] = prev.clone()
+        m.notepad.field.set(prev)
+        let end = m.notepad.field.value.len()
+        m.notepad.field.select(end, end)
+        let err_msg = "Notes cannot exceed ${session.MAX_NOTEPAD} bytes."
+        m.notepad.warning = err_msg.clone()
+        m.notice = err_msg
+    } else {
         m.notepad.warning = ""
     }
 }
@@ -181,7 +281,32 @@ priv fn parse_bar_digits(digits: str) -> Option<i64> {
     .Some(val.to_i64())
 }
 
-priv fn slice_utf8(s: str, from: u64, to: u64) -> str {
+priv fn split_lines(text: str) -> Vec<str> {
+    if text.is_empty() { return [""] }
+    let out: Vec<str> = []
+    let start: u64 = 0
+    for i in 0..text.len() {
+        if text.byte(i) == 10 { // '\n'
+            let end = if i > start && text.byte(i - 1) == 13 { i - 1 } else { i }
+            out.push(slice_utf8(text, start, end))
+            start = i + 1
+        }
+    }
+    let tail_end = if text.len() > start && text.byte(text.len() - 1) == 13 { text.len() - 1 } else { text.len() }
+    out.push(slice_utf8(text, start, tail_end))
+    out
+}
+
+priv fn join_lines(lines: Vec<str>) -> str {
+    let out = std.text.Builder.new()
+    for i in 0..lines.len() {
+        if i > 0 { out.push_str("\n") }
+        out.push_str(lines[i])
+    }
+    out.to_str()
+}
+
+fn slice_utf8(s: str, from: u64, to: u64) -> str {
     let lo = std.text.floor_char_boundary(s, std.num.min(from, s.len()))
     let hi = std.text.floor_char_boundary(s, std.num.min(to, s.len()))
     if hi <= lo { return "" }
@@ -190,13 +315,19 @@ priv fn slice_utf8(s: str, from: u64, to: u64) -> str {
     b.to_str()
 }
 
+priv fn ensure_scroll(mut np: Notepad) {
+    if np.active < np.scroll { np.scroll = np.active }
+    if np.active >= np.scroll + MAX_VISIBLE_LINES {
+        np.scroll = np.active + 1 - MAX_VISIBLE_LINES
+    }
+}
+
 /// Returns true when the current notepad byte length is at or above 75% of `session.MAX_NOTEPAD`.
 pub fn notepad_near_limit(text: str) -> bool {
     text.len() >= WARN_BYTES
 }
 
 fn notepad_width(m: Model) -> f64 { std.f64.clamp(m.w - 20.0, 300.0, 516.0) }
-
 priv fn notepad_x(m: Model) -> f64 { std.f64.max(10.0, m.w - m.heads_w() - notepad_width(m) - 10.0) }
 priv fn notepad_y(m: Model) -> f64 { std.f64.max(BAR_H, m.lanes_y() + m.lanes_h() - NOTEPAD_H - 8.0) }
 
@@ -221,6 +352,6 @@ pub fn notepad_footer_text(m: Model) -> str {
     } else if notepad_near_limit(full) {
         "${full.len()} / ${session.MAX_NOTEPAD} bytes — nearing limit"
     } else {
-        "Enter for a new line · # for a heading · Esc to close"
+        "Enter: new line · # for a heading · Write \"bar 12\" to jump · Esc: close"
     }
 }

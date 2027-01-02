@@ -16,13 +16,13 @@ priv fn notepad_apply(mut r: Rig, move msg: NotepadMsg) {
 }
 
 priv fn notepad_type(mut r: Rig, text: str) {
-    let end = r.m.notepad.page.value().len()
+    let end = r.m.notepad.field.value.len()
     let change = ui.FieldChange {
         operation: .Type
         selection: ui.doc.Selection { anchor: end, caret: end }
         text: text.clone()
         time_ns: r.t
-        basis: .Some(r.m.notepad.page.revision())
+        basis: .Some(r.m.notepad.field.rev)
     }
     notepad_apply(mut r, .Typed { change })
 }
@@ -64,7 +64,10 @@ test "notes text survives save and load and older version 15 loads empty" {
     r2.m.song.load(saved)?
     reset_notepad(mut r2.m)
     assert r2.m.song.notepad() == sample
-    assert r2.m.notepad.page.value() == sample
+    assert r2.m.notepad.lines.len() == 3
+    assert r2.m.notepad.lines[0] == "Verse 1: café"
+    assert r2.m.notepad.lines[1] == "שלום עולם"
+    assert r2.m.notepad.lines[2] == "Drop at bar 8 🎵"
 
     // Version 15 JSON without "notepad" opens cleanly with empty notepad.
     let empty_r = Rig.new()
@@ -73,7 +76,8 @@ test "notes text survives save and load and older version 15 loads empty" {
     r3.m.song.load(old)?
     reset_notepad(mut r3.m)
     assert r3.m.song.notepad() == ""
-    assert r3.m.notepad.page.value().is_empty()
+    assert r3.m.notepad.lines.len() == 1
+    assert r3.m.notepad.lines[0] == ""
 }
 
 test "typing a space in focused notes field does not start playback" {
@@ -160,22 +164,29 @@ test "notes warn near the length limit and refuse edits past MAX_NOTEPAD" {
 
 test "enter splits lines and backspace at column zero joins them" {
     let r = Rig.new()
-    notepad_open(mut r)
+    notepad_apply(mut r, .Toggle)
     notepad_type(mut r, "hello world")
-    notepad_apply(mut r, .Typed { change: ui.FieldChange { operation: .Select, selection: ui.doc.Selection { anchor: 5, caret: 5 } } })
-    r.key(0, 13.0)
-    assert r.m.song.notepad() == "hello\n world"
-    assert r.m.notepad.page.range().caret == 6
-    r.key(0, 127.0)
-    assert r.m.notepad.page.value() == "hello world"
+    r.m.notepad.field.select(5, 5)
+    notepad_apply(mut r, .Enter)
+    assert r.m.notepad.lines.len() == 2
+    assert r.m.notepad.lines[0] == "hello"
+    assert r.m.notepad.lines[1] == " world"
+    assert r.m.notepad.active == 1
+
+    r.m.notepad.field.select(0, 0)
+    notepad_apply(mut r, .Backspace)
+    assert r.m.notepad.lines.len() == 1
+    assert r.m.notepad.lines[0] == "hello world"
     assert r.m.song.notepad() == "hello world"
 }
 
-test "a Notes bar chip jumps to bar 17 and inserting it is a page edit" {
+test "a Notes bar chip jumps to bar 17, and Insert bar writes the bar of now into the line" {
     let r = Rig.new()
     notepad_open(mut r)
-    notepad_type(mut r, "# Bridge\nListen")
-    assert notepad_heading(r.m.notepad.page.value(), r.m.notepad.page.range().caret) == "Bridge"
+    notepad_type(mut r, "# Bridge")
+    r.key(0, 13.0)
+    notepad_type(mut r, "Listen")
+    assert r.controls("Bridge").len() == 1
     let beat = r.m.bars().numbered(17) ?? 0.0
     r.m.mark(beat)
     r.press_button("Insert bar")
@@ -185,12 +196,10 @@ test "a Notes bar chip jumps to bar 17 and inserting it is a page edit" {
     assert r.m.marker == beat
 }
 
-test "an oversized Notes paste leaves the document and its history intact" {
+test "a paste that is too long leaves the notes as they are" {
     let r = Rig.new()
     notepad_open(mut r)
     notepad_type(mut r, "keep this")
-    notepad_apply(mut r, .Typed { change: ui.FieldChange { operation: .Paste, selection: r.m.notepad.page.range(), text: "a".repeat(50000) } })
-    assert r.m.notepad.warning.contains("exceed") && r.m.notepad.page.value() == "keep this"
-    r.key(CTRL, 122.0)
-    assert r.m.song.notepad().is_empty()
+    notepad_type(mut r, "a".repeat(50000))
+    assert r.m.notepad.warning.contains("exceed") && r.m.song.notepad() == "keep this"
 }
