@@ -135,8 +135,8 @@ priv fn group_name(at: u64) -> str {
 
 // The icon of a group by its place: those of `FIRST_GROUPS`, then those of `catalog.SOUND_GROUPS`.
 priv fn sound_group_glyph(at: u64) -> str {
-    let glyphs: [str; 19] = [
-        "music-notes", "star", "history", "user",
+    let glyphs: [str; 20] = [
+        "music-notes", "star", "history", "user", "wave-stack",
         "bass-clef", "treble-clef", "piano-keys", "guitar-pick", "cloud", "violin", "flute", "trombone",
         "bell", "microphone", "sine-wave", "sparkles", "drum", "synthesizer", "more",
     ]
