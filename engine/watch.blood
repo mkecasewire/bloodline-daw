@@ -113,9 +113,11 @@ pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
     }
     let id = e.watch[0].id
     let fits = e.units.find_index({ u => u.id == id && u.kind == catalog.PHASEFIT }).is_some()
-    let need = if fits { WATCHED + fx.PHASE_HEARD } else { WATCHED }
+    let harmony = e.units.find_index({ u => u.id == id && u.kind == catalog.PITCHER })
+    let need = if fits { WATCHED + fx.PHASE_HEARD } else if harmony.is_some() { WATCHED + fx.HARMONY_HEARD } else { WATCHED }
     if out.len() < need { return need }
     if fits { e.watch[0].pair.read(mut out[WATCHED..]) }
+    if harmony is .Some(i) { e.units[i].device.read_harmony(mut out[WATCHED..]) }
     let before = e.watch[0].before.read()
     let after = e.watch[0].after.read()
     let cut = std.mem.replace(mut e.watch[0].cut, 0.0)

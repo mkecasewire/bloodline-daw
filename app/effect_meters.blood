@@ -39,6 +39,7 @@ pub struct EffectMeters {
     /// Its settings, and the reports since they changed.
     pub settings: Vec<f64> = []
     pub steady: u64 = 0
+    harmony: HarmonyStaff = HarmonyStaff {}
 }
 
 priv fn watch_instrument(kind: u32) -> bool { kind == catalog.PATCHWORK || has_sample_view(kind) }
@@ -69,6 +70,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     if device == 0 && values.is_empty() {
         if !m.effect_meters.values.is_empty() {
             m.effect_meters.values = []
+            m.effect_meters.harmony = HarmonyStaff {}
             m.effect_meters.recent = []
             m.effect_meters.steady = 0
             m.stale = true
@@ -86,11 +88,18 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     if values.len() < WATCHED { return false }
     let x = found.to_owned()
     // What Phase fit heard comes behind the others.
-    if values.len() != WATCHED && !(x.kind == catalog.PHASEFIT && values.len() == WATCHED + fx.PHASE_HEARD) { return false }
+    let harmony = x.kind == catalog.PITCHER && values.len() == WATCHED + fx.HARMONY_HEARD
+    if values.len() != WATCHED && !harmony && !(x.kind == catalog.PHASEFIT && values.len() == WATCHED + fx.PHASE_HEARD) { return false }
     for y in values[..WATCHED] { if !(y.abs() <= 1000.0) { return false } }
     for y in values[WATCHED..] { if !y.is_finite() { return false } }
     let settings = x.params.clone()
     let quiet = values[LEVEL_IN] <= SILENT.to_f32()
+    if harmony {
+        let notes = values[WATCHED..]
+        if notes[0] < 0.0 || !notes[1..].all({ y => y == -1.0 || (y >= 0.0 && y <= 150.0) }) { return false }
+        if quiet && m.effect_meters.values == values[..WATCHED].to_vec() && m.effect_meters.settings == settings { return true }
+        m.effect_meters.harmony.listen(notes, quiet)
+    }
     m.effect_meters.steady = if quiet || settings != m.effect_meters.settings { 0 } else { std.num.min(1000, m.effect_meters.steady + 1) }
     m.effect_meters.settings = move settings
     // At rest, what was before is over too.

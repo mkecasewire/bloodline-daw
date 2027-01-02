@@ -11,6 +11,10 @@ takes the marks away.
 
 ## January 2027
 
+- **See the notes in Pitch and harmony.** Play one clear note at a time. The staff shows four seconds of the
+  original and both voices. Turn on **In key** to see the lighter lanes of the scale. A gap means there was
+  no clear note to name or that the voice was off.
+
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

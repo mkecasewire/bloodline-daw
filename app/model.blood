@@ -220,6 +220,7 @@ pub struct Edit {
 
 /// What a control or a key asks for.
 pub enum Msg {
+    InspectHarmony { event: poraui.ChartEvent }
     Spectrum { on: bool }
     Touch { area: Area, t: Touch }
     Hover { grab: Grab }

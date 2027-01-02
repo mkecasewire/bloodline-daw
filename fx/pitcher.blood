@@ -334,8 +334,8 @@ priv fn best_jump(u: Pitcher, late: f64, back: bool, least: f64, most: f64) -> f
     std.f64.clamp(peak.to_f64() + part, least, std.f64.max(least, most))
 }
 
-/// Finds the note that sounds now, or that there is none.
-priv fn find_note(mut u: Pitcher) {
+// Uses the scratch space for period differences without changing the pitch that steers the copies.
+priv fn pitch_period(mut u: Pitcher) -> f64 {
     let hz = u.rate / u.each.to_f64()
     let end = u.time / u.each
     let first = std.f64.floor(hz / PV_HIGHEST).to_u64()
@@ -367,7 +367,7 @@ priv fn find_note(mut u: Pitcher) {
             lag += 1
         }
     }
-    if found == 0 { u.period = 0.0; return }
+    if found == 0 { return 0.0 }
     // Then to a part of a frame, over several periods, so that high notes are exact too.
     let rough = parabola(u.differ[found - 1], u.differ[found], u.differ[found + 1], found.to_f64()) * u.each.to_f64()
     let step = std.num.max(1, frames_in(0.00004, u.rate))
@@ -382,7 +382,12 @@ priv fn find_note(mut u: Pitcher) {
         if x > most { most = x; best = n }
     }
     let exact = parabola(alike(u.both, u.time, u.time.wrapping_sub(best - 1), points, step), most, alike(u.both, u.time, u.time.wrapping_sub(best + 1), points, step), best.to_f64())
-    u.period = exact / periods
+    exact / periods
+}
+
+priv fn find_note(mut u: Pitcher) {
+    u.period = pitch_period(mut u)
+    if u.period == 0.0 { return }
     let pitch = 69.0 + 12.0 * std.f64.log2(u.rate / u.period / 440.0)
     let near = catalog.scale_note_near(u.set[catalog.PITCHER_SCALE].to_u32(), u.set[catalog.PITCHER_KEY].to_u32(), pitch)
     // A note between two others must not flutter.
@@ -662,4 +667,33 @@ priv fn pitcher_process(mut u: Pitcher, mut left: [f32], mut right: [f32]) {
         u.time += 1
     }
     u.copies = move copies
+}
+
+/// Seconds since reset, the sung pitch and the two shifted pitches in MIDI notes. A gap is -1.
+pub const HARMONY_HEARD: u64 = 4
+
+/// Only while watched. Fixed intervals normally skip detection, so measure from the same
+/// input history on demand. Neither the detector's steering nor the audio state changes.
+pub fn Device.read_harmony(mut d: Device, mut out: [f32]) {
+    if out.len() < HARMONY_HEARD { return }
+    out[0] = 0.0
+    for i in 1..HARMONY_HEARD { out[i] = -1.0 }
+    match move d.unit {
+        .Pitcher(u) => {
+            out[0] = (u.time.to_f64() / u.rate).to_f32()
+            let listens = u.set[catalog.PITCHER_NATURAL] != 0.0 || u.played || u.set[catalog.PITCHER_IN_KEY] != 0.0
+            let period = if listens { u.period } else { pitch_period(mut u) }
+            if period > 0.0 {
+                let pitch = 69.0 + 12.0 * std.f64.log2(u.rate / period / 440.0)
+                out[1] = pitch.to_f32()
+                for k in 0..PV_VOICES {
+                    if u.mix.now > 0.0 && (u.gains[2 * k].now > 0.0 || u.gains[2 * k + 1].now > 0.0) {
+                        out[2 + k] = (pitch + u.copies[k].semitones).to_f32()
+                    }
+                }
+            }
+            d.unit = .Pitcher(move u)
+        }
+        other => d.unit = move other
+    }
 }
