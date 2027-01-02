@@ -213,7 +213,7 @@ priv fn draw_caught(mut v: ui.View<Msg>, x: session.Device, stored: session.Devi
 priv fn draw_level_line(mut v: ui.View<Msg>, m: Model, x: session.Device, stored: session.Device, passed: [Passed], f: Frame) {
     let first = MARKED - passed.len()
     let levels = [if i < first { MARKS_LOW } else { std.f64.clamp(passed[i - first].before, MARKS_LOW, 0.0) } for i in 0..MARKED]
-    let data = poraui.ChartData.new(["" for _ in 0..MARKED], [poraui.ChartSeries { label: "Level", values: move levels, color: .Some(pora(if x.on { RULE } else { BUTTON_EDGE })) }], .Fixed { places: 0 })
+    let data = poraui.ChartData.new(["" for _ in 0..MARKED], [poraui.ChartSeries { label: "Level", values: move levels, color: .Some(pora(if x.on { FILL } else { BUTTON_EDGE })) }], .Fixed { places: 0 })
         .with_unit("", " dB").with_range(.Some(MARKS_LOW), .Some(0.0))
         .with_targets([poraui.ChartTarget { value: stored.params[catalog.DE_ESS_THRESHOLD], label: "Threshold", color: .Some(pora(SIGNAL)) }])
     let theme = poraui.theme.Theme { disabled_opacity: 1.0, ..pora_theme(m) }
