@@ -65,6 +65,18 @@ test('of a text with a mark only what stands before it is drawn, where it stands
   assert.equal(target.calls.find(([name]) => name === 'fillText')[1], 'Paper boats')
 })
 
+test('letters between two marks are bold, and the next ones follow where they end', () => {
+  const drawn = (text, w = 200) => {
+    const target = ink()
+    labels(target, [run(text, w)], 500, 500, 1)
+    return target.calls.filter(([name]) => name === 'fillText').map(([, part, x]) => [part, x])
+  }
+  assert.deepEqual(drawn('Add \u0004rev\u0004erb'), [['Add ', 10], ['rev', 30], ['erb', 45]])
+  assert.deepEqual(drawn('\u0004Rev\u0004'), [['Rev', 10]])
+  assert.deepEqual(drawn('\u0004Long\u0004er', 15), [['Long', 10]], 'nothing beside its box')
+  assert.deepEqual(drawn('\u0004של\u0004ום'), [['שלום', 10]], 'joined letters stay together')
+})
+
 test('a system font that is wider than the usual one is drawn narrower, so that its last letters stay', () => {
   const draw = (letter, size) => {
     const target = ink(letter)

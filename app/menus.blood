@@ -273,14 +273,18 @@ pub fn over_all(mut v: ui.View<Msg>, m: Model, body: |mut ui.View<Msg>| -> ()) {
     let over = v.style(ui.Style { overlay: true, blocks_input: true })
     v.stack("menu", ui.Box { w: .Fill, h: .Fill, style: over }) { mut v =>
         let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
-        // While a menu is open only its own shortcuts work, and those that also work while typing.
-        v.key(.Escape, ui.Mods {}, Msg.Escape)
-        for at in 0..m.shortcuts.bound.len() { if m.shortcuts.bound[at].reach is .Fields | .Page { v.key(m.shortcuts.bound[at].key, m.shortcuts.bound[at].mods, Msg.Shortcut { at }) } }
+        menu_keys(mut v, m)
         v.rect("behind", ui.Box { w: .Fill, h: .Fill, style: clear })
         v.on_click(Msg.Escape)
         v.decorative()
         body(mut v)
     }
+}
+
+/// While a menu is open only its own shortcuts work, and those that also work while typing.
+pub fn menu_keys(mut v: ui.View<Msg>, m: Model) {
+    v.key(.Escape, ui.Mods {}, Msg.Escape)
+    for at in 0..m.shortcuts.bound.len() { if m.shortcuts.bound[at].reach is .Fields | .Page { v.key(m.shortcuts.bound[at].key, m.shortcuts.bound[at].mods, Msg.Shortcut { at }) } }
 }
 
 /// A framed box that stays inside the window.

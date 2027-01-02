@@ -61,3 +61,17 @@ test "the letters that were found are marked in a name" {
     assert found_letters("Export MIDI of the clip", ["ex", "clip"]) == [("Ex", true), ("port MIDI of the ", false), ("clip", true)]
     assert found_letters("Über", ["er"]) == [("Üb", false), ("er", true)] && found_letters("Undo", []) == [("Undo", false)]
 }
+
+test "the chosen line always shows, and the first of a group with its title" {
+    let r = Rig.new()
+    r.find("a")
+    let firsts = [t.first for t in r.m.find.titles]
+    for _ in 0..r.m.find.found.len() { r.key(0, 63233.0) }
+    assert r.m.find.at == r.m.find.found.len() - 1 && r.controls(r.m.find.found[r.m.find.at].name).len() >= 1
+    for _ in 0..r.m.find.found.len() {
+        r.key(0, 63232.0)
+        let row = r.m.find.row_of(r.m.find.at)
+        assert row < r.m.find.top + SEARCH_ROWS && r.m.find.top <= if firsts.contains(r.m.find.at) { row - 1 } else { row }
+    }
+    assert r.m.find.at == 0 && r.m.find.top == 0
+}

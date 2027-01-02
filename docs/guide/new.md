@@ -11,6 +11,8 @@ takes the marks away.
 
 ## January 2027
 
+- **Find a command more easily.** Press **Ctrl+K**. Commands, panels, instruments, effects and the parts of your song now stand
+  in groups, the letters you typed are bold, and the keys of a command are at its right. See [Shortcuts](shortcuts.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
