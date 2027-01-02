@@ -16,8 +16,6 @@ priv const MOST_SPANS: u64 = 8000
 priv const SHAPE_STRIPS: u64 = 400
 // The ways of a tone are this close together at least; what is shorter is no way any more.
 priv const SHORTEST_SPAN: f64 = 0.000001
-/// A chosen tool: with the blue of our buttons its words are too pale in the dark themes.
-priv const PAINT_CHOSEN: u32 = 0x0A1830
 
 /// The tools in the order of their buttons, with their names and keys.
 priv const PAINT_TOOLS: [(PaintTool, str, u32); 5] = [(.Brush, "Brush", 'b'), (.Area, "Box", 'x'), (.Free, "Free shape", 'f'), (.Tone, "Tone", 't'), (.Eraser, "Eraser", 'e')]
@@ -214,7 +212,7 @@ priv fn finish_brush(mut m: Model) {
 
 priv fn paint_tools(mut v: ui.View<Msg>, m: Model) {
     let t = pora_theme(m)
-    t.accent = pora(PAINT_CHOSEN)
+    t.accent = pora(CHOSEN_TOOL)
     let items = [poraui.Item { key: name.clone(), label: name.clone() } for (_, name, _) in PAINT_TOOLS]
     let now = ""
     for (tool, name, _) in PAINT_TOOLS { if tool == m.paint.tool { now = name.clone() } }

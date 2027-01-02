@@ -49,12 +49,9 @@ priv fn glue_moment(i: u64) -> str {
 // The colours are pale, because the needle lies over them.
 priv fn glue_series(past: [[f64; 2]], apart: bool) -> Vec<poraui.ChartSeries> {
     let out: Vec<poraui.ChartSeries> = [poraui.ChartSeries { label: if apart { "Middle" } else { "Turns down" }, values: [x[0] for x in past], color: .Some(pora(SOFT_RULE)) }]
-    if apart { out.push(poraui.ChartSeries { label: "Sides", values: [x[1] for x in past], color: .Some(pora(GLUE_PALE)) }) }
+    if apart { out.push(poraui.ChartSeries { label: "Sides", values: [x[1] for x in past], color: .Some(pora(LINK_PALE)) }) }
     out
 }
-
-// `LINK` as pale as `SOFT_RULE`.
-priv const GLUE_PALE: u32 = 0x8FA9D3
 
 // How high the picture of the past reaches, in dB. In steps, so that it does not change with every beat.
 priv fn glue_room(past: [[f64; 2]]) -> f64 {

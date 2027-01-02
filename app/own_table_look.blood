@@ -159,7 +159,7 @@ priv fn land_picture(mut v: ui.View<Msg>, m: Model, t: OwnTables, w: f64, h: f64
                 v.stack("jumps", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     for k in t.jumps {
                         let y = h - LAND_BOTTOM - (h - LAND_TOP - LAND_BOTTOM) * land_place(k, count).0
-                        block(mut v, w - LAND_RIGHT, std.f64.round(y) - 1.0, LAND_RIGHT - 1.0, 3.0, rgb(RED))
+                        block(mut v, w - LAND_RIGHT, std.f64.round(y) - 1.0, LAND_RIGHT - 1.0, 3.0, rgb(SIGNAL))
                     }
                 }
             }
@@ -179,7 +179,7 @@ priv fn wave_slider(mut v: ui.View<Msg>, m: Model, t: OwnTables) {
             if count > 1 {
                 v.stack("jumps", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     v.decorative()
-                    for k in t.jumps { block(mut v, std.f64.round(WAVE_HANDLE + (WAVE_SLIDE_W - 2.0 * WAVE_HANDLE) * k.to_f64() / (count - 1).to_f64()) - 1.0, 24.0, 2.0, 6.0, rgb(RED)) }
+                    for k in t.jumps { block(mut v, std.f64.round(WAVE_HANDLE + (WAVE_SLIDE_W - 2.0 * WAVE_HANDLE) * k.to_f64() / (count - 1).to_f64()) - 1.0, 24.0, 2.0, 6.0, rgb(SIGNAL)) }
                 }
             }
             let look = poraui.Slider { min: 1.0, max: std.num.max(2, count).to_f32(), width: WAVE_SLIDE_W.to_f32(), disabled: count < 2, show_label: false }

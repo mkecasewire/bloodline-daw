@@ -135,7 +135,6 @@ takes the marks away.
 - **See where the song gets loud.** The song map at the top shows the loudness of the whole song as a line behind the clips, and the
   [named parts](song-parts.md) above them in their colours. Drag the box to move the view, or one of its ends to zoom.
 - **See what a compressor did in the last four seconds.** Open a **Compressor**, **Glue** or **Limiter** while the song plays.
-- **See what a compressor did in the last four seconds.** Open a **Compressor** or **Glue** while the song plays.
   The picture shows the sound before and after, and what was turned down hangs from the top. Drag the red line to the height
   where it should begin. See [Effects](effects.md).
 - **See whether a limiter works on a few peaks or all the time.** Open a **Limiter** while the song plays. What it held back in

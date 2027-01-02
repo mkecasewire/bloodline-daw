@@ -96,6 +96,6 @@ test "after the panel was closed, the picture of Throw begins anew" {
 
 test "the echo of Throw can be told from the ground in every theme" {
     for theme in [Theme.Light, Theme.Dark, Theme.Contrast] {
-        assert wcag_contrast(theme_colour(theme, THROW_ECHO_INK), theme_colour(theme, FIELD)) >= 3.0
+        assert wcag_contrast(theme_colour(theme, ECHO_LINE), theme_colour(theme, FIELD)) >= 3.0
     }
 }

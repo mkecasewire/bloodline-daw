@@ -57,7 +57,7 @@ https://github.com/rishabhx29/serumui
   - `app/wooden_body_shape_show.blood`: the ribs of `src/components/fluted_glass.blood`.
   - `app/moving_copies_show.blood`: the petals of `src/components/hypnotic_pattern.blood`.
   - `app/glitch_blocks_show.blood`: the cell with a falling flap of `split_flap_board`.
-  - `app/organ_show.blood`: the dot with three rings of `pulse_rings`.
+  - `app/face_organ_show.blood`: the dot with three rings of `pulse_rings`.
   - `app/endless_ring_show.blood`: the particles of `particle_glyph` and `src/particles.blood`, with the size, settings and colours of Endless.
   - Also: `app/choir_show.blood`, `app/face_drone_show.blood`, `app/face_drum_synth_show.blood`, `app/rotary_show.blood`, `app/sing_back_loop_show.blood`.
   Its licence:

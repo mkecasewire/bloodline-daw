@@ -12,9 +12,8 @@ priv const THROW_HEAD_H: f64 = 44.0
 priv const THROW_FOOT_H: f64 = 20.0
 priv const THROW_CHART_TOP: f64 = 8.0
 priv const THROW_CHART_EDGE: f64 = 6.0
-/// What was thrown, and its echo behind it. The echo has no track's colour, because those get dark in the dark themes.
+/// What was thrown. `ECHO_LINE` is its echo behind it.
 priv const THROW_INK: u32 = KEY_DOWN
-priv const THROW_ECHO_INK: u32 = 0xC25A12
 
 /// One report: the peak of the sound and of its echo and room, in dB, and whether this sound was thrown.
 @derive(Copy)
@@ -80,7 +79,7 @@ priv fn throw_chart(steps: [ThrowStep]) -> poraui.ChartData {
     let labels = [if i + 1 == THROW_KEPT { "now" } else { "${short_number((THROW_KEPT - 1 - i).to_f64() * each, 1)} s ago" } for i in 0..THROW_KEPT]
     // The echo first, so that it lies behind.
     poraui.ChartData.new(move labels, [
-        poraui.ChartSeries { label: "Echo", values: move echo, color: .Some(pora(THROW_ECHO_INK)) }
+        poraui.ChartSeries { label: "Echo", values: move echo, color: .Some(pora(ECHO_LINE)) }
         poraui.ChartSeries { label: "Sound", values: move sound, color: .Some(pora(FILL)) }
         poraui.ChartSeries { label: "Thrown", values: move thrown, color: .Some(pora(THROW_INK)) }
     ], .Fixed { places: 0 }).with_unit("", " dB").with_range(.Some(THROW_LOW), .Some(0.0))
@@ -135,7 +134,7 @@ pub fn draw_throw_moments(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f
         write(mut v, "\u{2212}8 s", left, foot, 24.0, 13.0, DIM_TEXT, small)
         write(mut v, "Now", left + wide - 24.0, foot, 24.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
         let middle = left + wide / 2.0 - 42.0
-        for (text, at, ink) in [("Thrown", 0.0f64, THROW_INK), ("Echo", 52.0, THROW_ECHO_INK)] {
+        for (text, at, ink) in [("Thrown", 0.0f64, THROW_INK), ("Echo", 52.0, ECHO_LINE)] {
             block(mut v, middle + at, foot + 5.0, 8.0, 3.0, rgb(if x.on { ink } else { BUTTON_EDGE }))
             write(mut v, text, middle + at + 11.0, foot, 38.0, 13.0, DIM_TEXT, small)
         }
