@@ -11,7 +11,7 @@ takes the marks away.
 
 ## January 2027
 
-- **Look inside Drip Synth.** Choose **See curves** below the wave. Pull the points on the note, hold a chord to see
+- **Look inside Drip Synth.** Choose **See curves** above its envelope. Pull the points on the note, hold a chord to see
   its arpeggio, or follow a test wave through the effects. **Back to front** returns to the original controls.
 - **Try real instruments while the song plays.** Choosing another bass, piano or brass section in the panel of a
   [blood-sound instrument](each-instrument.md) no longer interrupts the music.

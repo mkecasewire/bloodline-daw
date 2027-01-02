@@ -30,3 +30,13 @@ test "Drip attack point and front slider change the same setting in a single und
     assert std.f64.abs(turned_to(r, catalog.DRIP_ATTACK) - value) < 0.01
     assert r.m.song.undo() && r.m.song.save() == before
 }
+
+test "the tabs of the Drip curves are named buttons that can be clicked" {
+    let r = keys_face_rig(catalog.DRIP)
+    for (name, page) in [("See curves", 2u64), ("Movement", 3), ("Effects", 4), ("Note", 2), ("Back to front", 0)] {
+        r.click_on(0, name)
+        r.redraw()
+        assert r.m.dock is .Some(d) && d.page.to_u64() == page
+        if page == 4 { assert painted_text(r).contains("only a sketch") }
+    }
+}

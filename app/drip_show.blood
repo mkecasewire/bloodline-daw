@@ -4,10 +4,11 @@ namespace app;
 priv const DRIP_NAVY: u32 = 0x21343a
 priv const DRIP_ORANGE: u32 = 0xbc4e24
 priv const DRIP_TEAL: u32 = 0x006f73
+priv const DRIP_TAB_W: f64 = 144.0
 
 priv fn drip_screen_button(mut v: ui.View<Msg>, text: str, page: u64) {
     let style = v.style(ui.Style { bg: .Some(rgb(DRIP_NAVY)), color: .Some(rgb(0xffffff)), radius: 5.0, font: ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center) })
-    v.button_box("curves", text, px(124.0), px(28.0), style, Msg.Instrument { msg: .Page { page } })
+    v.button_box("curves", text, px(124.0), px(24.0), style, Msg.Instrument { msg: .Page { page } })
 }
 
 priv fn drip_plot(mut v: ui.View<Msg>, theme: poraui.theme.Theme, label: str, data: [f64], w: f64, h: f64, ink: u32, steps: bool) {
@@ -110,11 +111,23 @@ priv fn drip_show(mut v: ui.View<Msg>, m: Model, x: session.Device, page: u64) {
     block(mut v, 0.0, 0.0, 1080.0, 504.0, rgb(DRIP_GROUND))
     let sound = catalog.DRIP_SOUNDS[m.drip_heard(x)]
     write(mut v, sound.name, 752.0, 27.0, 296.0, 22.0, DRIP_NAVY, ui.Font.aligned(17.0, ui.FACE_BOLD, .Right))
-    at_place(mut v, 50, 32.0, 23.0) { mut v => drip_screen_button(mut v, "Back to front", 0) }
+    at_place(mut v, 50, 32.0, 28.0) { mut v => drip_screen_button(mut v, "Back to front", 0) }
+    let names = ["Note", "Movement", "Effects"]
+    // The keyboard and a screen reader do not get PoraUI's own tabs, so these only show, and named buttons lie over them.
     at_place(mut v, 51, 240.0, 22.0) { mut v =>
-        let items = [poraui.Item { key: word.clone(), label: word.clone() } for word in ["Note", "Movement", "Effects"]]
-        poraui.tabs(mut v, "curves", items, page, theme, poraui.Tabs { size: .Sm, item_width: 144.0 },
+        v.decorative()
+        // Blood guesses the width of a text, and without the spaces at its end the last letter would be cut.
+        let items = [poraui.Item { key: name.clone(), label: "$name\u{a0}\u{a0}" } for name in names]
+        let shown = poraui.theme.Theme { disabled_opacity: 1.0, ..theme }
+        poraui.tabs(mut v, "curves", items, page, shown, poraui.Tabs { size: .Sm, item_width: DRIP_TAB_W.to_f32(), disabled: true },
             |nav| Msg.Instrument { msg: .Page { page: 2 + nav.index } })
+    }
+    for i in 0..names.len() {
+        at_place(mut v, 53 + i, 244.0 + i.to_f64() * DRIP_TAB_W, 26.0) { mut v =>
+            let clear = invisible(mut v)
+            v.button_box("tab", names[i], px(DRIP_TAB_W), px(28.0), clear, Msg.Instrument { msg: .Page { page: 2 + i } })
+            v.describe(pressed(i == page), "")
+        }
     }
     let settings = [0.0f64; 22]
     for i in 0..22u64 { settings[i] = m.value_now(x, i.to_u32()) }
@@ -154,7 +167,8 @@ priv fn drip_show(mut v: ui.View<Msg>, m: Model, x: session.Device, page: u64) {
         }
     } else {
         let data = [std.f64.sin(std.f64.TAU * i.to_f64() / 64.0) for i in 0..64u64]
-        write(mut v, "One period of a wave through each effect. Wobble, Chorus, Echo and Space last longer, so theirs is only a sketch.", 48.0, 60.0, 952.0, 20.0, DRIP_NAVY, ui.Font.sized(13.0, 0))
+        // In a sheet of its own, because nothing painted after the tabs would appear.
+        air_sheet(mut v, 44.0, 62.0, 952.0, 20.0) { mut v => write(mut v, "One period of a wave through each effect. Wobble, Chorus, Echo and Space last longer, so theirs is only a sketch.", 0.0, 0.0, 952.0, 20.0, DRIP_NAVY, ui.Font.sized(13.0, 0)) }
         let names = ["Crush", "Drive", "Wobble", "Chorus", "Echo", "Space"]
         let stages = [drip.P_CRUSH, drip.P_DRIVE, drip.P_WOBBLE, drip.P_CHORUS, drip.P_ECHO, drip.P_SPACE]
         for i in 0..6u64 {
