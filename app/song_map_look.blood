@@ -137,7 +137,7 @@ pub fn Model.list_map_line(mut m: Model) {
     let loud = m.map_loudness(std.f64.clamp(std.f64.round(m.w / LOUD_PX), 3.0, 1000.0).to_u64())
     let data: Option<poraui.ChartData> = .None
     if loud.view_of().any({ x => x > 0.0 }) {
-        data = .Some(poraui.ChartData.new(["" for _ in loud], [poraui.ChartSeries { label: "", values: move loud, color: .Some(pora_colour(WAVE)) }], .Percent))
+        data = .Some(poraui.ChartData.new(["" for _ in loud], [poraui.ChartSeries { label: "", values: move loud, color: .Some(pora(WAVE)) }], .Percent))
     }
     m.map_line = [MapLine { stamp, beats, w: m.w, data: move data }]
 }
