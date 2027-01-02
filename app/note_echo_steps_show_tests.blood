@@ -1,0 +1,12 @@
+namespace app;
+
+test "note echo shows three repeats at their played velocity and delay" {
+    let p = defaults(catalog.NOTE_ECHO)
+    p[notefx.ECHO_FALL.to_u64()] = 0.5
+    assert note_echo_levels(p) == [0.5, 0.25, 0.125]
+    assert echo_step_beats(p) == 0.5
+    p[notefx.ECHO_FEEL.to_u64()] = 2.0
+    assert echo_step_beats(p) == 0.75
+    p[notefx.ECHO_FALL.to_u64()] = 0.0
+    assert note_echo_levels(p).is_empty()
+}
