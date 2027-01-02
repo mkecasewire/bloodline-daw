@@ -23,6 +23,9 @@ takes the marks away.
 - **Choose how new devices start.** Set the controls once and choose **Start with these settings from now on**.
   See [Choose starting settings](sounds.md).
 
+- **Set the level of a bad phone line.** [Bad line](mixing.md) has an **Output** knob, and its two radio sounds are rough again
+  without being louder than what goes in. **Guess all lines** in the lyrics no longer gives words a time after the voice has ended.
+
 - **Play a jazz quartet or a small orchestra.** Choose either [template](templates.md) for sixteen bars of original music to change. The first time, connect to the internet to get the instruments of blood-sound.
 
 - **Put all slices of a loop on drum pads at once.** Select the clips and choose **Sound › Put on a drum pad…**, or click

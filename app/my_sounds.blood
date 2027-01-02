@@ -270,6 +270,7 @@ priv fn read_starts(rows: [str]) -> Vec<DeviceStart> {
     for text in rows {
         let row = std.json.decode<DeviceStart>(text) catch { std.json.Bad { .. } => continue }
         let kind = row.kind
+        session.extend_bad_line(kind, mut row.values)
         if row.version != 1 || !can_set_start(kind) || result.any({ x => x.kind == kind }) { continue }
         if row.values.len() != catalog.param_count(kind).to_u64() { continue }
         let valid = true
@@ -1226,6 +1227,7 @@ priv fn read_book(json: [u8]) -> Option<SoundBook> {
             d = session.fill_instrument(d.clone())
             d.id = 0
             session.extend_arpeggiator(mut d)
+            session.extend_bad_line(d.kind, mut d.params)
             if d.motions.view_of().any({ x => x.track != 0 }) || !valid_saved(mut scratch, track, d, s.chain, known) { return .None }
         }
     }
