@@ -31,6 +31,7 @@ Every change is marked with a `Bloodline:` comment. To update, copy the new file
 | `host.js` | a pointer move waits for the next animation frame and takes the place of its step | a step draws the whole page; stock, every move draws once more |
 | `host.js` | after every step the surface gets the mouse cursor that `app_cursor` names | it tells what a drag will do |
 | `host.js` | field and focus colors from the variables of `web/style.css`, square corners | they follow the theme |
+| `host.js` | a list row without a name is named by its value | PoraUI names its rows so, and screen readers would not find them |
 | `host.js` | the canvases have a pixel for each of the screen's when CSS scales the surface | the size of the interface can be chosen |
 | `render.js` | text sits on the baseline CSS would give it | canvas's 'middle' is 1 to 2 pixels higher in system-ui |
 | `render.js` | a system font wider than the usual ones is drawn narrower | Blood guesses the width of a text, and DejaVu Sans lost its last letters |

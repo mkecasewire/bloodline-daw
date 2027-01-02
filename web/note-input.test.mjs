@@ -980,6 +980,12 @@ test('Tab stops at a list row whose words are in its value', () => {
   assert.deepEqual(forKeys([row, { role: ROLE.button, name: '' }]).map((c) => c.name), [row.value])
 })
 
+test('a list row without a name is named by its value', () => {
+  const [row] = forKeys([{ role: ROLE.button, name: '', value: 'Voice', flags: 16 }, { role: ROLE.button, name: '', value: 'Edge', flags: 0 }])
+  assert.equal(row.name, 'Voice')
+  assert.equal(forKeys([{ role: ROLE.button, name: '', value: 'Edge', flags: 0 }]).length, 0)
+})
+
 test('a panel over the page is named after its title, and a menu has none', () => {
   const run = (text, size, overlay = true) => ({ text, size, overlay })
   assert.equal(panelTitle([run('My song', 14, false), run('Undo', 11), run('Change the key', 14), run('−1 dBFS', 13)]), 'Change the key')

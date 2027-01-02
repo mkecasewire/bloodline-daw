@@ -152,6 +152,9 @@ takes the marks away.
 - **See each word of your lyrics as a block over the voice.** In **Word times…** the blocks touch, so dragging where two meet moves
   both. Guessed words are pale, and **Next guess →** takes you through them. See [Lyrics](lyrics.md).
 - **See how far each drum pad has played.** In the window of the [Drum machine](each-instrument.md), a ring around each pad runs from the hit to the end of its sound, as bright as it is loud now. Pads that cut each other off share a small mark, and a ring that is cut off ends.
+- **Check a folder of recordings before it becomes a song.** [Open files as the tracks of one song…](app) shows every
+  track in a table with its wave. Correct a name or a kind, part left and right, and see whether tempo and key are sure or guessed.
+  See [Files and formats](files.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

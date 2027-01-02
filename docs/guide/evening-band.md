@@ -9,10 +9,10 @@ You have one file for each microphone, all from the same start. You get a song t
 1. Start with an empty project. Click **Import audio** and choose all files together, each 40 seconds or longer and about equally long.
 2. Click **Open as the tracks of one song** at the bottom left.
 3. If the line **Tempo and bars** is wrong, take its tick away. The sound stays right.
-4. Click a kind on the right until it fits, such as **Drums** for a tambourine.
+4. Open the list under **Taken for** and choose a kind that fits, such as **Drums** for a tambourine.
 5. Click **Open as a song**, then press **W** to see all of it and **Space** to play.
 
-![The files of a band with a kind beside each track and the tempo option below.](band-tracks.png)
+![The files of a band in a table with a kind beside each track, and the tempo above it.](band-tracks.png)
 
 You should hear the whole band in time, but some of it too loud.
 
