@@ -482,9 +482,9 @@ priv fn name_states(mut v: ui.View<Msg>, from: u64, name: str) {
         let k = v.decl.marks[i]
         if k.node.to_u64() < from { continue }
         let at = k.value_at.to_u64()
-        let was = (std.text.from_utf8_slice(v.decl.bytes[at..at + k.value_len.to_u64()]) ?? "").clone()
+        let was = std.text.from_utf8_slice(v.decl.bytes[at..at + k.value_len.to_u64()]) ?? ""
         if was != "Radio option" && was != "Collapsed" && was != "Expanded" { continue }
-        let says = if was == "Radio option" { name.clone() } else { "$name, $was" }
+        let says = if was == "Radio option" { "$name" } else { "$name, $was" }
         v.decl.marks[i].value_at = v.decl.bytes.len().to_u32()
         v.decl.marks[i].value_len = says.len().to_u32()
         v.decl.bytes.push_bytes(says)

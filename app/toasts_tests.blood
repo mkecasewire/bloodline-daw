@@ -19,7 +19,7 @@ priv fn wait_s(mut r: Rig, seconds: u64) {
 priv fn toast_page_text(r: Rig) -> str {
     let bytes = Vec.filled(65536, 0u8)
     let n = r.s.copy_text(mut bytes).to_u64()
-    std.text.from_utf8_slice(bytes[..n]) catch { std.Malformed => "" }
+    (std.text.from_utf8_slice(bytes[..n]) ?? "the page is not text").to_owned()
 }
 
 test "three messages in a second can all be read, a fourth takes the place of the oldest" {
