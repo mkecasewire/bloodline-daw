@@ -63,6 +63,8 @@ fn Model.edit_cut(mut m: Model, at: f64, near: f64, action: u32) {
 
 priv fn slice_tools(mut v: ui.View<Msg>, m: Model, count: u64, w: f64) {
     let theme = pora_theme(m)
+    // The choice on its tint must stay easy to read in the dark themes too, so its blue is a deep one.
+    theme.accent = pora(0x0A1830)
     let x = m.slicing
     let names = ["Hits", "1/4", "1/8", "1/16", "1/32"]
     let items = [poraui.Item { key: name.clone(), label: name.clone() } for name in names]
@@ -75,10 +77,10 @@ priv fn slice_tools(mut v: ui.View<Msg>, m: Model, count: u64, w: f64) {
                 else if event is .Toggle { index: 0 } { slice_change(.Hits) } else { slice_change(.Ignore) }
             })
         }
-        poraui.slider(mut v, "sensitivity", "Sensitivity", x.sensitivity.to_f32() * 10.0, theme, poraui.Slider {
+        poraui.slider(mut v, "sensitivity", "Sensitivity", x.sensitivity.to_f32() * 10.0, pora_theme(m), poraui.Slider {
             min: 0.0, max: 100.0, step: 10.0, width: std.f64.max(90.0, w - 550.0).to_f32(), show_label: false
         }) { amount => slice_change(.Sensitivity { value: (amount / 10.0).to_u32() }) }
-        poraui.chip(mut v, "number", "$count pieces", theme, poraui.Chip { color: .Accent })
+        poraui.chip(mut v, "number", "$count pieces", theme, poraui.Chip {})
         v.space()
         button(mut v, "fewer", "Fewer hits", if x.sensitivity > 0 { .Plain } else { .Off }, 78.0, 24.0, false, slice_change(.More { up: false }))
         button(mut v, "more", "More hits", if x.sensitivity < 10 { .Plain } else { .Off }, 78.0, 24.0, false, slice_change(.More { up: true }))
