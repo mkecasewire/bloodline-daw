@@ -148,6 +148,24 @@ test "five hundred sets scroll, and the last one can be seen" {
     assert r.controls("Import Song 0").len() == 1
 }
 
+test "after scrolling, a sort, a filter or a shorter list puts the clicks on the rows that are seen" {
+    let r = Rig.empty()
+    let rows = [found_set(i, "Song $i", i + 1, if i < 250 { ",\"copy\":true" } else { "" }) for i in 0..500u64]
+    assert sets_told(mut r.m, news_of(rows, ",\"places\":1"))
+    r.m.menu = .LiveSets
+    r.redraw()
+    let (x, y, w, h) = r.control("Backups")
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    for name in ["Sort by Name", "Not yet imported", "Backups"] {
+        for _ in 0..20 { assert r.m.wheel_live_sets(10000.0) }
+        r.redraw()
+        assert r.m.live_sets.top > 250
+        let (x, y, w, h) = r.control(name)
+        r.click(0, x + w / 2.0, y + h / 2.0)
+        assert r.m.live_sets.top < 250 && r.m.live_sets.table.view().scroll_offset() == r.m.live_sets.top.to_f32() * SET_H.to_f32()
+    }
+}
+
 test "sorting keeps the ticks" {
     let r = some_sets()
     let (x, y, w, h) = r.control("Import alpha")

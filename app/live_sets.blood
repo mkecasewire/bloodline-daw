@@ -138,6 +138,7 @@ pub fn Model.on_live_sets(mut m: Model, move msg: LiveSetsMsg, mut cmds: ui.Cmds
             m.live_sets.copies = !m.live_sets.copies
             if m.live_sets.copies { m.ask(READ_COPIES, 0.0) }
             m.live_sets.list()
+            m.scroll_live_sets(0)
         }
         .Step { by } => m.scroll_live_sets(by)
         .Import { row } => { m.live_sets.queue.clear(); m.open_found_set(row) }
@@ -226,6 +227,7 @@ pub fn Model.next_live_set(mut m: Model, imported: bool) {
         if !m.live_sets.brought.contains(row) { m.live_sets.brought.push(row) }
         m.live_sets.ticks = [k.clone() for k in m.live_sets.ticks if k != "$row"]
         m.live_sets.list()
+        m.scroll_live_sets(0)
     }
     if m.live_sets.queue.is_empty() { return }
     let next = m.live_sets.queue[0]
@@ -312,7 +314,6 @@ priv fn LiveSets.remember_ticks(mut x: LiveSets) {
 fn LiveSets.fill_table(mut x: LiveSets) {
     let items: Vec<poraui.Item> = []
     for i in x.shown { items.push(live_item(x.rows[i], i, x.brought.contains(i))) }
-    let offset = x.table.view().scroll_offset()
     let table = x.table.take()
     table.replace(move items)
     let shown: Vec<str> = []
@@ -322,7 +323,8 @@ fn LiveSets.fill_table(mut x: LiveSets) {
     let visible = [k.clone() for k in x.ticks if shown.contains(k)]
     table.selected = poraui.core.SelectedKeys.from_keys(visible.view_of(), .Multiple)
     let cmds = ui.Cmds.new<Msg>()
-    let _ = table.apply(.Scroll { offset, smooth: false }, mut cmds)
+    // The names, the notes and the clicks lie over the table, so both begin at the same row.
+    let _ = table.apply(.Scroll { offset: x.top.to_f32() * SET_H.to_f32(), smooth: false }, mut cmds)
     x.table.set(move table)
 }
 
