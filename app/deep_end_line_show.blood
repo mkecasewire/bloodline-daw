@@ -12,7 +12,7 @@ priv const DEEP_LINE_EACH: u64 = 8
 /// The quietest level in the picture, in dB. Areas start at 0, so a value is the height above it.
 priv const DEEP_LINE_FLOOR: f64 = -72.0
 /// A pure tone is one line. It gets slopes of this many dB for each step, so that it can be seen as an area.
-priv const DEEP_LINE_SLOPE: f64 = 9.0
+priv const DEEP_LINE_SLOPE: f64 = 5.0
 /// The lowest tones that large and small speakers still play, about.
 priv const DEEP_LARGE_HZ: f64 = 50.0
 priv const DEEP_SMALL_HZ: f64 = 90.0
@@ -42,8 +42,8 @@ pub struct DeepLine {
 
 /// Nothing was heard yet.
 pub fn DeepLine.new() -> DeepLine {
-    let flat = Vec.filled(DEEP_LINE_STEPS + 1, 0.0f64)
-    let chart = poraui.ChartData.new(deep_line_names(), deep_line_series(flat.clone(), move flat), .Fixed { places: 0 }).with_range(.Some(0.0), .Some(-DEEP_LINE_FLOOR)).with_unit("", " dB")
+    let none = Vec.filled(DEEP_LINE_STEPS + 1, std.f64.NAN)
+    let chart = poraui.ChartData.new(deep_line_names(), deep_line_series(Vec.filled(DEEP_LINE_STEPS + 1, 0.0f64), move none), .Fixed { places: 0 }).with_range(.Some(0.0), .Some(-DEEP_LINE_FLOOR)).with_unit("", " dB")
     DeepLine { way: [], chart: move chart, state: poraui.ChartState.new() }
 }
 
@@ -69,10 +69,10 @@ pub fn deep_line_pitch(hz: f64) -> i32 { std.f64.round(69.0 + 12.0 * std.f64.log
 /// Whether all of the newest tone lies below what small speakers play. False without a tone.
 pub fn DeepLine.unheard(d: DeepLine) -> bool { !d.way.is_empty() && d.way.all({ p => p.0 < DEEP_SMALL_HZ }) }
 
-// Whether the open Deep end was at rest already and still is, so that there is nothing to draw.
+// Whether the open Deep end was at rest already and still is, so that there is nothing to draw: also not in the moving meter beside it.
 fn Model.deep_rests(m: Model, values: [f32]) -> bool {
     values[LEVEL_IN] <= SILENT.to_f32() && values[LEVEL_OUT] <= SILENT.to_f32() && m.deep_line.view().way.is_empty() && m.effect_meters.recent.is_empty()
-        && m.effect_meters.values.view_of() == values[..WATCHED] && m.moving_meter_w() == 0.0
+        && m.effect_meters.values.view_of() == values[..WATCHED] && m.effect_meters.passed.all({ p => p.before <= SILENT && p.after <= SILENT })
 }
 
 /// Takes what the engine measured of the open Deep end; see `Model.measured_effect`.
@@ -98,13 +98,15 @@ fn Model.see_deep_line(mut m: Model, x: session.Device, more: [f32]) {
         let (band, part) = (i / DEEP_LINE_EACH, (i % DEEP_LINE_EACH).to_f64() / DEEP_LINE_EACH.to_f64())
         let (a, b) = (m.effect_meters.at(BANDS_IN + band), m.effect_meters.at(BANDS_IN + band + 1))
         sound.push(deep_line_height(a + part * (b - a)))
-        tone.push(if sounds { deep_line_height(db - DEEP_LINE_SLOPE * (i.to_f64() - at).abs()) } else { 0.0 })
+        // No tone is a gap, so it has no line on the ground either.
+        let height = db - DEEP_LINE_SLOPE * (i.to_f64() - at).abs() - DEEP_LINE_FLOOR
+        tone.push(if sounds && height > -DEEP_LINE_SLOPE { std.f64.clamp(height, 0.0, -DEEP_LINE_FLOOR) } else { std.f64.NAN })
     }
     d.chart.update(deep_line_names(), deep_line_series(move sound, move tone))
     m.deep_line.set(move d)
 }
 
-priv fn deep_line_level(height: f64) -> str { if height <= 0.0 { "silent" } else { "${level_name(std.f64.round(height + DEEP_LINE_FLOOR))} dB" } }
+priv fn deep_line_level(height: f64) -> str { if !(height > 0.0) { "silent" } else { "${level_name(std.f64.round(height + DEEP_LINE_FLOOR))} dB" } }
 
 /// The words below the picture: the place of the pointer or the keyboard, or what small speakers leave out.
 priv fn deep_line_words(d: DeepLine) -> str {

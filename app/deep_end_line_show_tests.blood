@@ -22,9 +22,13 @@ priv fn deep_line_bass(t: f64) -> f64 { 0.3 * std.f64.sin(std.f64.TAU * 110.0 * 
 // A hit that falls from about 200 to 50 Hz.
 priv fn deep_line_kick(t: f64) -> f64 { 0.6 * std.f64.exp(-9.0 * t) * std.f64.sin(std.f64.TAU * (50.0 * t + 150.0 * 0.02 * (1.0 - std.f64.exp(-t / 0.02)))) }
 
+// The highest place of the added tone, -1 where nothing of it is drawn.
 priv fn deep_line_colour(r: Rig) -> f64 {
-    let most: f64 = 0.0
-    for i in 0..DEEP_LINE_STEPS + 1 { most = std.f64.max(most, r.m.deep_line.view().chart.value(1, i)) }
+    let most: f64 = -1.0
+    for i in 0..DEEP_LINE_STEPS + 1 {
+        let x = r.m.deep_line.view().chart.value(1, i)
+        if x > most { most = x }
+    }
     most
 }
 
@@ -35,12 +39,12 @@ test "the picture names the note that the effect adds, and a mix of 0 adds no co
     // An octave under 110 Hz.
     assert painted_text(r).contains("A1, 55 Hz") && painted_text(r).contains("Small speakers do not play this tone.")
     let d = r.m.deep_line.view()
-    let top = 0u64
-    for i in 0..DEEP_LINE_STEPS + 1 { if d.chart.value(1, i) > d.chart.value(1, top) { top = i } }
+    let top = 40u64
+    for i in 0..DEEP_LINE_STEPS + 1 { if d.chart.value(1, i) > d.chart.value(1, top) || !(d.chart.value(1, top) >= 0.0) { top = i } }
     assert (deep_line_hz(top) / 55.0 - 1.0).abs() < 0.03 && deep_line_colour(r) > 30.0
     for x in deep_line_reports([(catalog.DEEP_MIX, 0.0)], { t => deep_line_bass(t) }, 20) { assert r.m.measured_effect(id, x) }
     r.redraw()
-    assert deep_line_colour(r) == 0.0 && r.m.deep_line.view().way.is_empty() && !painted_text(r).contains("A1, 55 Hz")
+    assert deep_line_colour(r) == -1.0 && r.m.deep_line.view().way.is_empty() && !painted_text(r).contains("A1, 55 Hz")
 }
 
 test "a tone that small speakers play gets no warning" {
@@ -59,10 +63,11 @@ test "the way of a kick goes down while its tone falls, and silence rests withou
     rest[CUT] = 0.0
     rest[WATCHED + 1] = 0.0
     for _ in 0..3 { assert r.m.measured_effect(id, rest) }
-    assert r.m.deep_line.view().way.is_empty() && deep_line_colour(r) == 0.0
-    // Only with the moving meter beside it, which scrolls on, there is still something to draw.
+    assert r.m.deep_line.view().way.is_empty() && deep_line_colour(r) == -1.0
+    // The moving meter beside it has scrolled on to silence after three seconds.
+    for _ in 0..KEPT_CUTS { assert r.m.measured_effect(id, rest) }
     r.m.stale = false
-    assert r.m.measured_effect(id, rest) && r.m.stale == (r.m.moving_meter_w() > 0.0)
+    assert r.m.measured_effect(id, rest) && !r.m.stale
 }
 
 test "a frequency in the picture of Deep end is read out with the keyboard" {
