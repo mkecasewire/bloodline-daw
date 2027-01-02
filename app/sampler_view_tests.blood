@@ -318,10 +318,10 @@ test "lines show where the engine plays, for the open instrument only, and nothi
     assert r.m.effect_meters.device == id
     r.m.stale = false
     assert r.m.measured_effect(0, []) && !r.m.stale
-    assert r.m.measured_effect(id, [0.25f32, 0.5]) && r.m.stale && r.m.sample_view.heads == [0.25f32, 0.5]
+    assert r.m.measured_effect(id, [0.25f32, 1.0, 0.5, 1.0]) && r.m.stale && r.m.sample_view.heads == [0.25f32, 1.0, 0.5, 1.0]
     r.redraw()
     assert head_lines(r) == [220.0f32 + 210.0, 220.0 + 420.0]
-    assert !r.m.measured_effect(id, [2.0f32]) && !r.m.measured_effect(id, [std.f32.NAN])
+    assert !r.m.measured_effect(id, [2.0f32, 1.0]) && !r.m.measured_effect(id, [std.f32.NAN, 1.0]) && !r.m.measured_effect(id, [0.5f32])
     r.m.stale = false
     assert r.m.measured_effect(0, []) && r.m.stale && r.m.sample_view.heads.is_empty()
     r.redraw()

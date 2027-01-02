@@ -1,0 +1,50 @@
+/// The lines that run over a recording, its sliders and the cutoff of a note.
+namespace app;
+
+test "every note has its line, as high as the note is loud, and with less motion they go on four times a second" {
+    let r = sample_rig(catalog.SAMPLER)
+    let id = edited(r)
+    let heads: Vec<f32> = []
+    for i in 0..8 { heads.push(0.1 * (i + 1).to_f32()); heads.push(0.5) }
+    assert r.m.measured_effect(id, heads)
+    r.redraw()
+    let .Some(f) = r.m.sample_picture() else { assert false; return }
+    let half = std.f64.round((f.h - 2.0) / 2.0).to_f32()
+    let lines: u64 = 0
+    for q in r.s.shell.core.fb.quads {
+        let rect = std.simd.f32x4.to_array(q.rect)
+        if rect[2] == 2.0 && rect[3] == half { lines += 1 }
+    }
+    assert lines == 8
+    r.m.prefs.calm = true
+    let other = [1.0 - x for x in heads]
+    for _ in 0..7 { assert r.m.measured_effect(id, other) && r.m.sample_view.heads == heads }
+    assert r.m.measured_effect(id, other) && r.m.sample_view.heads == other
+    assert r.m.measured_effect(id, other[2..]) && r.m.sample_view.heads.len() == 14
+}
+
+test "a handle of a slider gives the setting whose place it shows, also backwards" {
+    let r = sample_rig(catalog.SAMPLER)
+    let id = edited(r)
+    for (index, value) in [(catalog.SAMPLER_START, 0.1f64), (catalog.SAMPLER_END, 0.8), (catalog.SAMPLER_LOOP, 1.0), (catalog.SAMPLER_LOOP_START, 0.5)] { r.m.song.set_device_param(id, index, value) }
+    for back in [0.0f64, 1.0] {
+        r.m.song.set_device_param(id, catalog.SAMPLER_REVERSE, back)
+        let .Some(found) = r.m.song.device(id) else { assert false; return }
+        let x = found.to_owned()
+        let p = sample_places(x.kind, x.params, 2.0)
+        for (looped, lower, place) in [(false, true, p.from), (false, false, p.to), (true, true, p.again), (true, false, p.to)] {
+            let (index, value) = range_setting(x, p, looped, lower, place)
+            assert std.f64.abs(value - x.params[index.to_u64()]) < 1.0e-9
+        }
+    }
+}
+
+test "the cutoff goes up in the attack, down to the sustain and back after the key" {
+    let p = [p.default for p in catalog.params(catalog.SAMPLER)]
+    for (index, value) in [(catalog.SAMPLER_CUTOFF, 500.0f64), (catalog.SAMPLER_FILTER_AMOUNT, 2.0), (catalog.SAMPLER_FILTER_ATTACK, 0.1), (catalog.SAMPLER_FILTER_ATTACK + 1, 0.2), (catalog.SAMPLER_FILTER_ATTACK + 2, 0.5), (catalog.SAMPLER_FILTER_ATTACK + 3, 0.1), (catalog.SAMPLER_ATTACK + 3, 0.4)] { p[index.to_u64()] = value }
+    let c = cutoff_course(p)
+    assert std.f64.abs(c.hz(0.0) - 500.0) < 0.01 && std.f64.abs(c.hz(0.05) - 1000.0) < 0.01 && std.f64.abs(c.hz(0.1) - 2000.0) < 0.01
+    assert std.f64.abs(c.hz(c.off) - 1000.0) < 20.0 && std.f64.abs(c.hz(c.end) - 500.0) < 1.0 && std.f64.abs(c.end - c.off - 0.4) < 1.0e-9
+    p[catalog.SAMPLER_ONE_SHOT.to_u64()] = 1.0
+    assert cutoff_course(p).end == cutoff_course(p).off
+}

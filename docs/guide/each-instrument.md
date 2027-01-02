@@ -604,7 +604,7 @@ a long list. Choose a recording to assign it.
   With a handle selected, use the left and right arrows to move one frame, or **Shift** and an arrow for ten. **Enter** lets you
   type, and a double-click resets.
 - Turn the wheel over the picture to look closer, and hold **Shift** to move along. **All** shows the whole recording.
-  A line shows where each note plays.
+  A line for each note shows where it plays, as high as the note is loud.
 - **Find loop** over the picture listens for a part between **Start** and **End** that can repeat unheard, so that a key can be held.
   It turns **Loop** on and sets its start, its end and the **Crossfade**. Press it again for up to five different ones. Drums have none.
 - The curve on the right is how loud each note is as it begins and ends: see [Choose an instrument](instruments.md).

@@ -11,6 +11,9 @@ takes the marks away.
 
 ## January 2027
 
+- **See where each note of the Sampler is playing.** In its [window](each-instrument.md), a red line for every note runs
+  over the recording, as high as the note is loud. Below it, pull the start, the end and the loop on two sliders, and
+  see how the filter moves during a note.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

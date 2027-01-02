@@ -1067,8 +1067,8 @@ priv fn Instrument.tick(mut i: Instrument) {
     }
 }
 
-/// Where each voice of a sampler, or each grain, reads its recording of `frames`, from 0 to 1. Writes the first `out.len()` of
-/// them and returns how many there are. 0 for other instruments.
+/// Where each voice of a sampler, or each grain, reads its recording of `frames`, from 0 to 1. Behind each of a sampler stands how
+/// loud its note is. Writes the first `out.len()` of them and returns how many there are. 0 for other instruments.
 pub fn Instrument.heads(i: Instrument, frames: u64, mut out: [f32]) -> u64 {
     if frames == 0 { return 0 }
     for s in i.samplers { return s.heads(i.notes, frames, mut out) }
