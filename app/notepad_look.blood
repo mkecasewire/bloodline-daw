@@ -6,7 +6,7 @@ priv const NOTE_LINE_H: f64 = 26.0
 // The words of a heading, which is a line that begins with #. The saved text keeps the #.
 priv fn note_heading(line: str) -> Option<str> {
     if !line.starts_with("#") { return .None }
-    let words = slice_utf8(line, 1, line.len()).trim().to_owned()
+    let words = slice_utf8(line, 1, line.len()).trim().clone()
     if words.is_empty() { .None } else { .Some(words) }
 }
 
