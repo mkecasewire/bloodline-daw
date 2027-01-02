@@ -140,3 +140,28 @@ test "plugin opening recognises a connected companion with an empty list" {
     r.redraw()
     assert !r.controls("Connect").is_empty() && painted_text(r).contains("not connected")
 }
+
+test "missing plugin counts distinguish silent instruments from bypassed effects" {
+    let (r, _) = lost_song()
+    let lead = r.m.song.add_track("Lead") ?? 0
+    assert r.m.song.set_plugin_instrument(lead, "CC01", "Player", "Studio").is_some()
+    let all = r.m.stand_order()
+    assert all[0].places.len() == 8 && all[4].places.len() == 1
+    assert stand_summary(r.m, all) == "5 of 5 still have no stand-in, and 1 track is silent because of them."
+}
+
+test "moving to another missing plugin offers a choice, previews it temporarily and takes suggestions in one undo" {
+    let (r, ids) = lost_song()
+    let before = r.m.song.save()
+    r.tell(Msg.Plugin { msg: .Stand { msg: .List } })
+    r.tell(Msg.Plugin { msg: .Stand { msg: .Row { event: .Navigate { index: 1, target: ui.Id.none(), offset: 0.0, follow: true } } } })
+    assert r.m.vst.stands.row == ids[0] && r.m.vst.stands.pending is .Some(by) && by.id == "AA01"
+    assert r.m.song.save() == before
+    r.tell(Msg.Plugin { msg: .Stand { msg: .Hear } })
+    assert r.m.song.in_trial() && r.m.vst.stands.hearing && r.m.saved() == before
+    r.tell(Msg.Plugin { msg: .Stand { msg: .Hear } })
+    assert !r.m.song.in_trial() && !r.m.vst.stands.hearing && r.m.song.save() == before
+    r.tell(Msg.Plugin { msg: .Stand { msg: .Suggestions } })
+    assert r.m.lost_plugins()[1].open.is_empty() && r.m.lost_plugins()[3].open.is_empty()
+    assert r.m.song.undo() && r.m.song.save() == before
+}

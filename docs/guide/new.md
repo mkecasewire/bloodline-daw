@@ -69,6 +69,9 @@ takes the marks away.
   into your notes. Click its number below the page to go back there. [Notes](app)
 
 - **Browse folders by sight.** The Sounds list counts files, shows a path back and adds short waveforms as local sounds come into view. Use the arrow keys to listen.
+- **Hear a stand-in before choosing it.** In [Missing plugins…](app), select a row and try a replacement with **Hear**.
+  **Take all suggestions** fills the open places with likely or remembered choices. One Undo restores them. See [Plugins](plugins.md).
+
 - **Try real instruments while the song plays.** Choosing another bass, piano or brass section in the panel of a
   [blood-sound instrument](each-instrument.md) no longer interrupts the music.
 - **Play a piano with strings, or a bass on the left and a piano on the right.** Thirty ready sounds put two to four instruments on your
