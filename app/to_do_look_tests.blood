@@ -1,0 +1,84 @@
+/// Tests for ticking notes to oneself off, the open count, and songs that already have notes.
+namespace app
+
+priv fn to_do_open_of(r: Rig) -> u64 { r.m.to_do_open_count() }
+
+priv fn Rig.look_note(mut r: Rig, text: str) {
+    r.key(SHIFT, 13.0)
+    assert r.m.to_do.open
+    let _ = on(mut r.m, .ToDo { msg: .Type { change: ui.FieldChange { operation: .Paste, selection: ui.doc.Selection { anchor: 0, caret: 0 }, text: text.clone(), time_ns: r.t, basis: .Some(r.m.to_do.field.rev) } } }, ui.Cmds.new())
+    r.redraw()
+    r.key(0, 13.0)
+}
+
+test "the badge number equals the notes that are still open" {
+    let r = Rig.new()
+    r.m.marker = 4.0
+    r.look_note("breath")
+    r.m.marker = 8.0
+    r.look_note("second")
+    r.redraw()
+    assert to_do_open_of(r) == 2
+    r.press_button("Done: breath")
+    r.redraw()
+    assert to_do_open_of(r) == 1 && r.m.song.to_dos().len() == 2
+    r.press_button("Done: second")
+    r.redraw()
+    assert to_do_open_of(r) == 0
+}
+
+test "an undone tick comes back as an open note" {
+    let r = Rig.new()
+    r.m.marker = 4.0
+    r.look_note("breath")
+    r.press_button("Done: breath")
+    assert r.m.song.to_dos()[0].done && to_do_open_of(r) == 0
+    r.press_button("Done: breath")
+    assert !r.m.song.to_dos()[0].done && to_do_open_of(r) == 1
+    assert r.m.song.undo() && r.m.song.to_dos()[0].done
+}
+
+test "old songs keep their notes to oneself" {
+    let r = Rig.new()
+    r.m.marker = 4.0
+    r.look_note("Breath too loud <b>here</b>")
+    r.m.marker = 8.0
+    r.look_note("try a second voice")
+    r.press_button("Done: try a second voice")
+    let saved = r.m.song.save()
+    let again = Rig.new()
+    again.m.song.load(std.bytes.of_str(saved))?
+    again.m.check_to_do()
+    assert again.m.song.to_dos().len() == 2
+    assert again.m.song.to_dos()[0].text == "Breath too loud <b>here</b>" && !again.m.song.to_dos()[0].done
+    assert again.m.song.to_dos()[1].text == "try a second voice" && again.m.song.to_dos()[1].done
+    assert again.m.to_do_open_count() == 1
+}
+
+test "notes stand by part of the song, and a click on the text goes to the place" {
+    let r = Rig.new()
+    assert r.m.song.add_marker(0.0, "Verse").is_some() && r.m.song.add_marker(8.0, "Chorus").is_some()
+    r.m.marker = 2.0
+    r.look_note("in the verse")
+    r.m.marker = 10.0
+    r.look_note("in the chorus")
+    let groups = r.m.to_do_groups()
+    assert groups.len() == 2 && groups[0].0 == "Verse" && groups[1].0 == "Chorus"
+    let hits = r.controls("in the verse")
+    assert hits.len() >= 1
+    let at = hits[hits.len() - 1]
+    r.click(0, at.0 + at.2 / 2.0, at.1 + at.3 / 2.0)
+    assert r.m.marker == 2.0 && r.m.to_do.field.value == "in the verse"
+}
+
+test "Enter in the last line makes a new note at the place of playing" {
+    let r = Rig.new()
+    r.m.marker = 4.0
+    r.look_note("breath")
+    r.key(0, 27.0)
+    r.m.transport(15.0, true)
+    r.key(SHIFT, 13.0)
+    assert r.m.to_do.open && r.m.to_do.field.value.is_empty()
+    r.key(0, 13.0)
+    assert r.m.to_do.chosen.is_none() && std.f64.abs(r.m.to_do.beat - 30.0) < 0.1
+}

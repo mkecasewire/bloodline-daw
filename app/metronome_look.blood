@@ -1,0 +1,145 @@
+/// The window of the metronome: the beats of the bar, the level, the sound and when it clicks.
+namespace app;
+
+priv const CLICK_W: f64 = 340.0
+priv const CLICK_H: f64 = 360.0
+priv const CLICK_BAR_W: f64 = 320.0
+priv const CLICK_LOW_DB: f64 = -24.0
+priv const CLICK_HIGH_DB: f64 = 12.0
+
+/// The select of when the metronome is on, with the choice of now.
+pub fn click_when_picker(time: ClickWhen) -> poraui.PickerState {
+    let items: Vec<poraui.Item> = [
+        poraui.Item { key: "0", label: "Always" }
+        poraui.Item { key: "1", label: "Recording" }
+        poraui.Item { key: "2", label: "Count-in only" }
+    ]
+    let s = poraui.PickerState.new(move items)
+    let key = match time { .Always => "0", .Recording => "1", .CountIn => "2" }
+    s.data.selected = poraui.core.SelectedKeys.from_keys([key], .Single)
+    s
+}
+
+/// Where the metronome is, in beats of the song, or none while it is still.
+pub fn Model.click_beat(m: Model) -> Option<f64> {
+    if m.rec.stage is .CountIn && m.rec.count > 0.0 {
+        let gone = (m.clock.now - m.rec.since).to_f64() / 1000000000.0 * m.bpm().at(m.rec.from) / 60.0
+        return .Some(m.rec.from - m.rec.count + gone)
+    }
+    if m.clock.playing { return .Some(m.playhead()) }
+    .None
+}
+
+/// The note of the bar that the metronome is on, from 0, or none while it is still. This is the beat that clicks.
+pub fn Model.click_note(m: Model) -> Option<u32> {
+    let .Some(beat) = m.click_beat() else { return .None }
+    let place = if m.rec.stage is .CountIn { m.rec.from } else { beat }
+    let sig = m.bars().change(place)
+    let origin = if m.rec.stage is .CountIn { m.rec.from } else { m.bars().beat_of(std.f64.floor(m.bars().bars(beat))) }
+    let into = std.f64.rem_euclid(beat - origin, sig.long())
+    let note = std.f64.floor(into / sig.note()).to_u32()
+    .Some(if note >= sig.beats { sig.beats - 1 } else { note })
+}
+
+/// The small window of the metronome.
+pub fn clicks_menu(mut v: ui.View<Msg>, m: Model) {
+    panel(mut v, m, signature_x(mut v, m) + 43.0, BAR_H, CLICK_W, CLICK_H) { mut v =>
+        v.col("clicks", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(10.0) }) { mut v =>
+            click_dots(mut v, m)
+            click_level(mut v, m)
+            click_caption(mut v, "sound-label", "Sound")
+            click_sounds(mut v, m)
+            click_caption(mut v, "parts-label", "Between the beats, softer")
+            click_parts(mut v, m)
+            click_caption(mut v, "time-label", "When it is on")
+            click_when_row(mut v, m)
+        }
+    }
+}
+
+priv fn click_caption(mut v: ui.View<Msg>, key: str, text: str) {
+    v.stack(key, ui.Box { w: .Fill, h: px(16.0) }) { mut v => write(mut v, text, 0.0, 2.0, 320.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
+}
+
+/// The notes of the bar as dots. They light with the click; a click on a dot does not change the accents, which belong to the signature.
+priv fn click_dots(mut v: ui.View<Msg>, m: Model) {
+    let beat = m.click_beat() ?? m.marker
+    let place = if m.rec.stage is .CountIn { m.rec.from } else { beat }
+    let sig = m.bars().change(place)
+    let lit = m.click_note()
+    let strong = sig.strong()
+    v.row("beats", ui.Box { w: .Fill, h: px(22.0), gap: 4.0, align: .Center }) { mut v =>
+        for i in 0..sig.beats {
+            let on = lit is .Some(n) && n == i
+            let accent = (strong >> i) & 1 == 1
+            v.stack_ix(i.to_u64(), ui.Box { w: px(16.0), h: px(16.0) }) { mut v =>
+                let fill = if on { ON } else if accent { TEXT } else { RULE }
+                let style = v.style(ui.Style { bg: .Some(rgb(fill)), corners: .Capsule, border_w: if on { 0.0 } else { 1.0 }, border: .Some(rgb(BUTTON_EDGE)) })
+                v.rect("dot", ui.Box { w: .Fill, h: .Fill, style })
+                v.describe(if on { ui.SELECTED } else { 0 }, "Beat ${i + 1}, ${if accent { "strong" } else { "normal" }}")
+            }
+        }
+    }
+}
+
+priv fn click_level(mut v: ui.View<Msg>, m: Model) {
+    let level = m.clicks.level
+    let text = "${if level > 0.0 { "+" } else if level < 0.0 { "\u{2212}" } else { "" }}${level.abs().to_u32()} dB"
+    v.stack("level-label", ui.Box { w: .Fill, h: px(18.0) }) { mut v =>
+        write(mut v, "Metronome level: $text", 0.0, 2.0, CLICK_BAR_W, 14.0, TEXT, ui.Font.sized(12.0, 0))
+    }
+    v.stack("level", ui.Box { w: px(CLICK_BAR_W), h: px(24.0) }) { mut v =>
+        // PoraUI draws the slider. It tells neither a double click nor a screen reader what the level is, so the control above it does, and
+        // a control without a name is passed over by the keyboard.
+        poraui.slider(mut v, "slider", "", level.to_f32(), pora_theme(m), poraui.Slider {
+            min: CLICK_LOW_DB.to_f32(), max: CLICK_HIGH_DB.to_f32(), step: 1.0, width: CLICK_BAR_W.to_f32(), show_label: false
+            preview: if v.is_hovered(v.scope_id().child("press")) { .Hover } else { .Rest }
+        }, |db| Msg.Click { msg: .Level { db: db.to_f64() } })
+        let clear = invisible(mut v)
+        v.button_box("press", "Metronome level", .Fill, .Fill, clear, Msg.Click { msg: .Level { db: level } })
+        // The middle of the handle stays 12 points away from either end.
+        let share = (level - CLICK_LOW_DB) / (CLICK_HIGH_DB - CLICK_LOW_DB)
+        describe_placed(mut v, (12.0 + share * (CLICK_BAR_W - 24.0)) / CLICK_BAR_W, text, "")
+        for (key, by) in [(ui.KeyIn.Right, 1.0f64), (.Up, 1.0), (.Left, -1.0), (.Down, -1.0), (.PageUp, 10.0), (.PageDown, -10.0), (.Home, -100.0), (.End, 100.0)] {
+            v.on_key(key, ui.Mods {}, Msg.Click { msg: .Level { db: level + by } })
+        }
+        v.on_drag(|e| {
+            if e.kind is .Cancel { return .None }
+            let at = std.f32.clamp((e.x - e.rect.x - 12.0) / std.f32.max(1.0, e.rect.w - 24.0), 0.0, 1.0).to_f64()
+            .Some(Msg.Click { msg: .Level { db: CLICK_LOW_DB + at * (CLICK_HIGH_DB - CLICK_LOW_DB) } })
+        })
+        v.on_input(|move e| { if e.kind is .Down { button: .Left, clicks: 2 } { .Send(Msg.Click { msg: .Plain }) } else { .Pass } })
+    }
+}
+
+priv fn click_sounds(mut v: ui.View<Msg>, m: Model) {
+    v.row("sound", ui.Box { h: px(26.0), gap: 4.0 }) { mut v =>
+        for (sound, name) in [(0u32, "Click"), (1, "Wood"), (2, "Beep")] {
+            v.col_ix(sound.to_u64(), ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                button(mut v, "choice", name, if m.clicks.sound == sound { .On } else { .Plain }, 78.0, 24.0, true, Msg.Click { msg: .Sound { sound } })
+                v.describe(if m.clicks.sound == sound { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                v.on_input(|move e| { if e.kind is .Move { .Send(Msg.Click { msg: .Hear { sound } }) } else { .Pass } })
+            }
+        }
+    }
+}
+
+priv fn click_parts(mut v: ui.View<Msg>, m: Model) {
+    let items: [poraui.Item; 4] = [
+        poraui.Item { key: "1", label: "Off" }
+        poraui.Item { key: "2", label: "Eighths" }
+        poraui.Item { key: "3", label: "Triplets" }
+        poraui.Item { key: "4", label: "Sixteenths" }
+    ]
+    let key = match m.clicks.parts { 2 => "2", 3 => "3", 4 => "4", _ => "1" }
+    let selected = poraui.core.SelectedKeys.from_keys([key], .Single)
+    poraui.toggle_button_group(mut v, "parts", items, selected, pora_theme(m), poraui.ToggleButtonGroup {
+        selection_mode: .Single, required: true, size: .Sm, radius: .Sm, full_width: true, color: .Default
+    }, |e| Msg.Click { msg: .PartsPick { event: e } })
+}
+
+priv fn click_when_row(mut v: ui.View<Msg>, m: Model) {
+    poraui.select(mut v, "when", "When it is on", m.click_when.get(), pora_theme(m), poraui.Picker {
+        width: 320.0, rows: 3, row_height: 28.0
+    }, |move e| Msg.ClickWhen { event: e })
+}

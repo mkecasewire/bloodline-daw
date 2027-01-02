@@ -1,0 +1,87 @@
+/// The monitor owns these levels. None enter a recording or the project.
+namespace app;
+
+fn reference_list(mut v: ui.View<Msg>, x: References, own: u64) {
+    let cols = if x.names.len() > 5 { 2u64 } else { 1u64 }
+    let width = if cols == 2 { 234.0f64 } else { 472.0 }
+    let i = 0u64
+    while i < x.names.len() {
+        if i == own { whole_line(mut v, "exports", "Earlier exports of this song", 11.0, 0, DIM_TEXT) }
+        let count = std.num.min(cols, (if i < own { own } else { x.names.len() }) - i)
+        v.row_ix(i, ui.Box { w: .Fill, h: px(24.0), gap: 4.0 }) { mut v =>
+            for j in i..i + count {
+                v.col_ix(j, ui.Box { w: px(width), h: px(24.0) }) { mut v =>
+                    item(mut v, "song", "${j + 1}. ${x.names[j]}", width, j == x.chosen, Msg.References { action: .Pick { index: j } })
+                    if j == x.chosen && x.hearing { v.describe(ui.SELECTABLE | ui.SELECTED, "Playing") }
+                }
+            }
+        }
+        i += count
+    }
+}
+
+fn reference_handles(mut v: ui.View<Msg>, m: Model) {
+    let x = m.references
+    let range = poraui.RangeValue { start: x.start.to_f32(), end: x.end.to_f32() }
+    let spec = poraui.RangeSlider { max: x.seconds.to_f32(), step: 0.01, min_distance: 0.02, width: 472.0, show_label: false }
+    poraui.range_slider(mut v, "loop-ends", "Reference loop", range, pora_theme(m), spec) { value =>
+        let end = value.start == range.start
+        let seconds = if end { value.end } else { value.start }
+        Msg.References { action: .Handle { end, fraction: seconds.to_f64() / x.seconds } }
+    }
+}
+
+priv fn reference_level(mut v: ui.View<Msg>, m: Model, key: str, name: str, index: u64, unit: str) {
+    let x = m.references
+    let pair = if x.mine.len() == 35 { "${short_number(x.mine[index], 1)} / ${short_number(x.other[index], 1)} $unit" } else { "—" }
+    v.col(key, ui.Box { w: px(103.0), h: px(66.0), gap: 4.0 }) { mut v =>
+        whole_line(mut v, "title", name, 11.0, ui.FACE_SEMIBOLD, TEXT)
+        whole_line(mut v, "pair", pair, 10.0, 0, TEXT)
+        if x.mine.len() == 35 {
+            for i in 0..2u64 {
+                let a = if i == 0 { x.mine[index] } else { x.other[index] }
+                let fraction = if index == 0 { (a + 60.0) / 60.0 } else if index == 1 { a / 30.0 } else { a / 100.0 }
+                v.col_ix(i, ui.Box { w: .Fill, h: px(5.0) }) { mut v =>
+                    poraui.meter(mut v, "level", "", fraction.to_f32(), pora_theme(m), poraui.Progress {
+                        width: 100.0, height: 5.0, show_value: false, color: if i == 0 { .Accent } else { .Warning }
+                    })
+                }
+            }
+        }
+    }
+}
+
+fn reference_comparison(mut v: ui.View<Msg>, m: Model, export_song: bool) {
+    let x = m.references
+    let other = if export_song { "Export" } else { "Reference" }
+    let items = [poraui.Item { key: "mine", label: m.with_key("Mine", "Q") }, poraui.Item { key: "other", label: m.with_key(other, "Q") }]
+    let selected = poraui.core.SelectedKeys.from_keys([if x.hearing { "other" } else { "mine" }], .Single)
+    let spec = poraui.ToggleButtonGroup { selection_mode: .Single, required: true, full_width: true, radius: .Sm }
+    v.row("listen", ui.Box { w: .Fill, h: px(42.0), gap: 8.0, align: .Center }) { mut v =>
+        v.col("sides", ui.Box { w: px(244.0), h: .Hug }) { mut v =>
+            poraui.toggle_button_group(mut v, "hear", items, selected, pora_theme(m), spec) { e =>
+                if e is .Toggle { index } && (index == 1) != x.hearing { Msg.References { action: .Switch } }
+                else { Msg.Hover { grab: .None } }
+            }
+        }
+        let down = if x.offset > 0.0 { "Mine" } else { other }
+        let info = if x.mine.is_empty() { "Equally loud · play to measure" } else { "Equally loud · $down −${short_number(std.f64.abs(x.offset), 1)} dB" }
+        whole_line(mut v, "gain", info, 11.0, 0, TEXT)
+    }
+    v.row("comparison", ui.Box { w: .Fill, h: px(74.0), gap: 4.0 }) { mut v =>
+        v.col("spectra", ui.Box { w: px(150.0), h: px(70.0) }) { mut v =>
+            if x.mine.len() == 35 {
+                let data = poraui.ChartData.new(["" for _ in 0..32u64], [
+                    poraui.ChartSeries { label: "Mine", values: x.mine[3..].to_vec(), color: .Some(pora(ON)) },
+                    poraui.ChartSeries { label: other, values: x.other[3..].to_vec(), color: .Some(pora(MUTE)) }
+                ], .Decimal).with_range(.Some(0.0), .Some(1.0))
+                poraui.area_chart(mut v, "plot", "Mine and reference", data, poraui.ChartState.new(), pora_theme(m), poraui.Chart {
+                    width: 150.0, height: 70.0, axes: false, legend: false, animate: false, tooltip: false, disabled: true
+                }) { _ => .Hover { grab: .None } }
+            } else { whole_line(mut v, "wait", "Mine / $other", 11.0, 0, DIM_TEXT) }
+        }
+        reference_level(mut v, m, "loud", "Loudness", 0, "LUFS")
+        reference_level(mut v, m, "range", "Dynamics", 1, "dB")
+        reference_level(mut v, m, "wide", "Width", 2, "%")
+    }
+}

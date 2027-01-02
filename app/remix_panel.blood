@@ -2,17 +2,39 @@
 /// The cuts come from the panel of `slices.blood`, which finds the hits.
 namespace app
 
-/// Before and After play the loop of the clip, or stop it.
+/// Before and After play the loop of the clip, or stop it. A block is named by its `id`.
 @derive(Copy)
-pub enum BeatMsg { Open, Ignore, Far { index: u32 }, Dense { index: u32 }, Fill, Another { back: bool }, Below { on: bool }, Before, After, Apply }
+pub enum BeatMsg {
+    Open
+    Ignore
+    Far { percent: f64 }
+    Dense { index: u32 }
+    Fill
+    Another { back: bool }
+    Below { on: bool }
+    /// Another way to cut, for the panel of `slices.blood`.
+    Cut { msg: SliceMsg }
+    Pick { id: u64 }
+    /// A drag over the blocks, in their pixels.
+    Drag { id: u64, x: f64, y: f64, phase: Phase }
+    Step { id: u64, right: bool }
+    Double { id: u64 }
+    Silence { id: u64 }
+    Lock { id: u64 }
+    Idea { index: u64 }
+    Group { which: BeatGroup, event: poraui.ToggleGroupEvent }
+    Before
+    After
+    Apply
+}
 
 @derive(Copy, Eq)
 priv enum Trial { None, Before, After }
 
 /// The choices of the panel. They stay for the next loop; the same ones give the same beat.
-@derive(Copy)
 pub struct NewBeat {
-    far: u32 = 1
+    /// How many of the hits that may move do, in percent. Up to 50 the hits on every beat stay, up to 80 those on every second one.
+    far: f64 = 70.0
     /// 0 for fewer hits, 1 for as many, 2 for more.
     dense: u32 = 1
     fill: bool = true
@@ -21,9 +43,18 @@ pub struct NewBeat {
     below: bool = false
     /// What plays. The song then holds it in a gesture that is always taken back.
     trial: Trial = .None
+    /// The blocks as they were changed by hand. Empty while the choices above make them.
+    hand: Vec<BeatBlock> = []
+    /// Locked blocks with their places, which the choices above leave alone.
+    kept: Vec<(u64, BeatBlock)> = []
+    /// What was tried for this loop, the oldest first. The one at `idea` is brought up to date when one leaves it.
+    ideas: Vec<BeatIdea> = []
+    idea: u64 = 0
+    /// The chosen block by its `id`, and the place that a dragged one is over.
+    picked: u64 = 0
+    held: Option<u64> = .None
 }
 
-priv const FAR: [(str, u64); 3] = [("A little", 35), ("Further", 70), ("A lot", 100)]
 priv const DENSE: [str; 3] = ["Sparser", "Same", "Denser"]
 /// Counts the package works in, for each beat.
 priv const UNITS: f64 = 4000000.0
@@ -31,9 +62,6 @@ priv const MAX_CUTS: u64 = 128
 priv const MAX_UNITS: f64 = 4294967295.0
 /// Shortest rest of a slot that is filled, in seconds of the recording.
 priv const LEAST_REST_S: f64 = 0.004
-priv const BEAT_W: f64 = 900.0
-priv const BEAT_H: f64 = 388.0
-priv const BEAT_WAVE_H: f64 = 84.0
 
 /// Whether a beat is being tried in the song.
 pub fn Model.trying_beat(m: Model) -> bool { m.beat.trial != .None && m.menu is .NewBeat && m.song.in_trial() }
@@ -47,7 +75,7 @@ pub fn Model.saved_apart(m: Model) -> str { m.song.save_apart(m.is_trying()) }
 /// The undo steps that lead to what `saved_apart` gives.
 pub fn Model.saved_steps(m: Model) -> str { m.song.save_steps(m.is_trying()) }
 
-fn Model.is_trying(m: Model) -> bool { m.clashes.listening.is_some() || m.trying_fill() || m.trying_beat() || m.trying_voices() || m.trying_swells() || m.trying_two_songs() || m.trying_swap() || m.trying_words() || m.trying_order() || m.speech.trial || m.trying_song() || m.trying_fit() || m.trying_groove() || m.trying_pauses() || m.moving_notes() || m.trying_mix() || m.making_versions() || m.trying_sound() || m.trying_similar() || m.practice.open || m.ears.device != 0 || m.other_key.open || m.trying_levels() || m.trying_alike() || m.trying_drums() || m.trying_blend() }
+fn Model.is_trying(m: Model) -> bool { m.clashes.listening.is_some() || m.trying_fill() || m.trying_beat() || m.trying_voices() || m.trying_swells() || m.trying_two_songs() || m.trying_swap() || m.trying_words() || m.trying_order() || m.speech.trial || m.trying_song() || m.trying_fit() || m.trying_groove() || m.trying_pauses() || m.moving_notes() || m.trying_mix() || m.making_versions() || m.trying_sound() || m.trying_similar() || m.practice.open || m.ears.device != 0 || m.other_key.open || m.trying_levels() || m.trying_alike() || m.trying_drums() || m.trying_blend() || m.trying_stand() }
 
 /// Takes a beat that is being tried out of the song before anything else happens. True if the message only had to stop it.
 pub fn Model.end_trial(mut m: Model, msg: Msg) -> bool {
@@ -91,15 +119,37 @@ priv fn put_beat(mut m: Model, c: session.Clip) -> Vec<u32> {
 
 /// Handles a message of the panel.
 pub fn Model.on_beat(mut m: Model, msg: BeatMsg) {
-    if msg is .Open { open_slicing(mut m, true); return }
+    if msg is .Open {
+        forget_beats(mut m)
+        open_slicing(mut m, true)
+        return
+    }
     if m.slicing.source.is_none() || !m.slicing.beat { return }
     m.menu = .NewBeat
     match msg {
         .Open | .Ignore => ()
-        .Far { index } => m.beat.far = index % 3
-        .Dense { index } => m.beat.dense = index % 3
-        .Fill => m.beat.fill = !m.beat.fill
-        .Another { back } => m.beat.number = if back { std.num.max(2, m.beat.number) - 1 } else { m.beat.number % 1000000 + 1 }
+        .Far { percent } => if percent.is_finite() { free_beat(mut m); m.beat.far = std.f64.clamp(std.f64.round(percent), LEAST_FAR, 100.0) }
+        .Dense { index } => if index % 3 != m.beat.dense { free_beat(mut m); m.beat.dense = index % 3 }
+        .Fill => { free_beat(mut m); m.beat.fill = !m.beat.fill }
+        .Cut { msg: asked } => {
+            free_beat(mut m)
+            // Their places are gone with the old cuts.
+            m.beat.kept = []
+            m.on_slices(asked)
+            return
+        }
+        .Another { back } => if back { earlier_beat(mut m) } else { another_beat(mut m) }
+        .Idea { index } => back_to_beat(mut m, index)
+        .Pick { id } => { m.beat.picked = id; return }
+        .Drag { id, x, y, phase } => if !beat_drag_block(mut m, id, x, y, phase) { return }
+        .Step { id, right } => beat_step_block(mut m, id, right)
+        .Double { id } => beat_change_block(mut m, id) { b => b.repeats = if b.repeats > 1 { 1 } else { 2 } }
+        .Silence { id } => beat_change_block(mut m, id) { b => b.silent = !b.silent }
+        .Lock { id } => beat_change_block(mut m, id) { b => b.locked = !b.locked }
+        .Group { which, event } => {
+            if event is .Toggle { index } && beat_choice(m, which, index) is .Some(asked) { m.on_beat(asked) }
+            return
+        }
         .Below { on } => m.beat.below = on
         .Before => { hear_beat(mut m, .Before); return }
         .After => { hear_beat(mut m, .After); return }
@@ -168,7 +218,7 @@ priv fn beat_cuts(m: Model, c: session.Clip) -> (Vec<Hit>, Vec<remix.Cut>) {
         cuts.push(remix.Cut {
             frame: ((x.start - c.start) * UNITS).to_u64(), grid: std.f64.round(line * UNITS).to_u64(), downbeat: in_bar != last_bar
             // What stays: the hits on every beat, on every second one, or only the first of a bar.
-            strong: m.beat.far == 0 && whole || m.beat.far == 1 && whole && std.f64.round(line) % 2.0 == 0.0
+            strong: whole && (m.beat.far <= 50.0 || m.beat.far <= 80.0 && std.f64.round(line) % 2.0 == 0.0)
         })
         slices.push(Hit { inside: x.inside, dur: 0.0, hit: x.hit })
         last_line = line
@@ -178,20 +228,22 @@ priv fn beat_cuts(m: Model, c: session.Clip) -> (Vec<Hit>, Vec<remix.Cut>) {
     (slices, cuts)
 }
 
-// The slots of the new beat with their starts, none if the loop would stay as it is.
-priv fn beat_steps(m: Model, cuts: [remix.Cut], total: u64) -> Vec<(u64, remix.Step)> {
+// The blocks that the choices make, each with its start. Locked ones are as they were.
+priv fn made_blocks(m: Model, cuts: [remix.Cut], total: u64) -> Vec<BeatBlock> {
     if cuts.len() < 2 || cuts.len() > MAX_CUTS { return [] }
     let x = m.beat
     let seed = x.number.to_u64() * 4
-    let .Some(steps) = remix.make(cuts, total, seed, remix.Settings { mode: .Shuffle, amount: FAR[x.far.to_u64()].1 }) else { return [] }
+    let fixed = cuts.to_vec()
+    for (place, _) in x.kept { if place < fixed.len() { fixed[place].strong = true } }
+    let .Some(steps) = remix.make(fixed, total, seed, remix.Settings { mode: .Shuffle, amount: x.far.to_u64() }) else { return [] }
     let out = with_starts(steps)
     if x.dense != 1 {
         let mode: remix.Mode = if x.dense == 0 { .Drop } else { .Roll }
-        let .Some(other) = remix.make(cuts, total, seed + 1, remix.Settings { mode, amount: 45 }) else { return [] }
+        let .Some(other) = remix.make(fixed, total, seed + 1, remix.Settings { mode, amount: 45 }) else { return [] }
         for i in 0..out.len() {
-            out[i].1.silent = other[i].silent
-            out[i].1.repeats = other[i].repeats
-            out[i].1.gain = other[i].gain
+            out[i].silent = other[i].silent
+            out[i].repeats = other[i].repeats
+            out[i].gain = other[i].gain.to_f64()
         }
     }
     if x.fill && remix.make(cuts, total, seed + 2, remix.Settings { mode: .Fill, amount: 100 }) is .Some(steps) {
@@ -203,17 +255,33 @@ priv fn beat_steps(m: Model, cuts: [remix.Cut], total: u64) -> Vec<(u64, remix.S
         for i in 1..out.len() { if cuts[i].grid >= from && !cuts[i].downbeat { out[i] = fill[i] } }
     }
     // A beat without its last slot would end early.
-    out[out.len() - 1].1.silent = false
-    let same = true
-    for i in 0..out.len() { if out[i].1.slice != i || out[i].1.silent || out[i].1.repeats != 1 { same = false } }
-    if same { [] } else { out }
+    out[out.len() - 1].silent = false
+    for (place, b) in x.kept {
+        if place >= out.len() || b.slice >= out.len() { continue }
+        // The slice that stood here goes where the locked one would have been.
+        for i in 0..out.len() { if out[i].slice == b.slice && !x.kept.any({ k => k.0 == i }) { out[i].slice = out[place].slice; break } }
+        out[place] = BeatBlock { id: place, ..b }
+    }
+    out
 }
 
-priv fn with_starts(steps: [remix.Step]) -> Vec<(u64, remix.Step)> {
+priv fn with_starts(steps: [remix.Step]) -> Vec<BeatBlock> {
     let at: u64 = 0
-    let out: Vec<(u64, remix.Step)> = []
-    for s in steps { out.push((at, s)); at += s.length }
+    let out: Vec<BeatBlock> = []
+    for s in steps {
+        out.push(BeatBlock { id: out.len(), from: at, slice: s.slice, repeats: s.repeats, gain: s.gain.to_f64(), silent: s.silent })
+        at += s.length
+    }
     out
+}
+
+/// The slices of the loop, the blocks of the new beat and its length. No blocks before the hits are known.
+priv fn beat_blocks(m: Model) -> (Vec<Hit>, Vec<BeatBlock>, u64) {
+    let .Some(c) = m.slicing.source else { return ([], [], 0) }
+    let (slices, cuts) = beat_cuts(m, c)
+    let total = std.f64.round((c.end(m.bpm()) - c.start) * UNITS).to_u64()
+    let blocks = if !m.beat.hand.is_empty() && m.beat.hand.len() == cuts.len() { m.beat.hand.clone() } else { made_blocks(m, cuts, total) }
+    (slices, blocks, total)
 }
 
 /// The clips of the new beat, in order. None before the hits are known or if nothing would change.
@@ -221,22 +289,28 @@ priv fn beat_pieces(m: Model) -> Vec<session.Piece> {
     let .Some(c) = m.slicing.source else { return [] }
     let bpm = m.bpm()
     let end = c.end(bpm)
-    let (slices, cuts) = beat_cuts(m, c)
-    let total = std.f64.round((end - c.start) * UNITS).to_u64()
-    let steps = beat_steps(m, cuts, total)
+    let (slices, blocks, total) = beat_blocks(m)
     let out: Vec<session.Piece> = []
-    for i in 0..steps.len() {
-        let (from, s) = steps[i]
+    if is_loop(blocks) { return out }
+    for i in 0..blocks.len() {
+        let s = blocks[i]
+        let from = s.from
         if s.silent { continue }
-        let to = if i + 1 == steps.len() { total } else { steps[i + 1].0 }
+        let to = if i + 1 == blocks.len() { total } else { blocks[i + 1].from }
         if to <= from { continue }
         for k in 0..s.repeats {
             let a = c.start + (from + (to - from) * k / s.repeats).to_f64() / UNITS
             let b = if to == total && k + 1 == s.repeats { end } else { c.start + (from + (to - from) * (k + 1) / s.repeats).to_f64() / UNITS }
-            fill_slot(mut out, c, slices[s.slice], a, b, s.gain.to_f64(), bpm)
+            fill_slot(mut out, c, slices[s.slice], a, b, s.gain, bpm)
         }
     }
     out
+}
+
+// Whether the loop would stay as it is.
+priv fn is_loop(blocks: [BeatBlock]) -> bool {
+    for i in 0..blocks.len() { if blocks[i].slice != i || blocks[i].silent || blocks[i].repeats != 1 { return false } }
+    true
 }
 
 // Plays a slice from one beat to another. If it is too short, its end goes on sounding, so that no hole opens.
@@ -259,82 +333,5 @@ priv fn fill_slot(mut out: Vec<session.Piece>, c: session.Clip, x: Hit, a: f64, 
         out.push(session.Piece { inside: x.inside + x.dur - part, dur: part, start: c.beat_at(c.inside(a, bpm) + at, bpm), gain })
         at += part
         rest -= part
-    }
-}
-
-priv fn beat_panel(mut v: ui.View<Msg>, m: Model) {
-    let .Some(c) = m.slicing.source else { return }
-    let x = m.beat
-    let w = std.f64.min(BEAT_W, std.f64.floor(m.w) - 20.0)
-    let wave = w - 32.0
-    let (slices, _) = beat_cuts(m, c)
-    let pieces = beat_pieces(m)
-    let ready = !pieces.is_empty()
-    panel(mut v, m, std.f64.floor((m.w - w) / 2.0), std.f64.floor((m.h - BEAT_H) / 2.0), w, BEAT_H) { mut v =>
-        v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
-            v.on_click(Msg.Beat { msg: .Ignore })
-            v.decorative()
-            v.col("beat", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 8.0 }) { mut v =>
-                whole_line(mut v, "title", "New beat from “${c.name}”", 14.0, ui.FACE_SEMIBOLD, TEXT)
-                v.stack("wave", ui.Box { w: px(wave), h: px(BEAT_WAVE_H) }) { mut v => paint_slices(mut v, m, c, slices_of_clip(m), wave, BEAT_WAVE_H) }
-                v.stack("result", ui.Box { w: px(wave), h: px(BEAT_WAVE_H) }) { mut v => paint_beat(mut v, m, c, pieces, wave) }
-                cut_choices(mut v, m.slicing)
-                v.row("how", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
-                    line(mut v, "far", "How far", 11.0, 0, TEXT)
-                    group(mut v, "fars") { mut v =>
-                        for i in 0..3u32 { beat_choice(mut v, FAR[i.to_u64()].0, 56.0, x.far == i, .Far { index: i }) }
-                    }
-                    line(mut v, "dense", "Density", 11.0, 0, TEXT)
-                    group(mut v, "densities") { mut v =>
-                        for i in 0..3u32 { beat_choice(mut v, DENSE[i.to_u64()], 56.0, x.dense == i, .Dense { index: i }) }
-                    }
-                    beat_choice(mut v, "Fill at the end", 92.0, x.fill, .Fill)
-                    v.space()
-                    line(mut v, "number", "Beat ${x.number}", 11.0, ui.FACE_SEMIBOLD, TEXT)
-                    button(mut v, "previous", "Previous", if x.number > 1 { .Plain } else { .Off }, 70.0, 24.0, false, Msg.Beat { msg: .Another { back: true } })
-                    button(mut v, "another", "Another one", .Plain, 86.0, 24.0, false, Msg.Beat { msg: .Another { back: false } })
-                }
-                v.row("places-row", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
-                    group(mut v, "places-of-beat") { mut v =>
-                        beat_choice(mut v, "Replace the loop", 116.0, !x.below, .Below { on: false })
-                        beat_choice(mut v, "New track below", 116.0, x.below, .Below { on: true })
-                    }
-                    let text = if m.slicing.hits.is_none() { "Listening for hits…" }
-                        else if slices.len() > MAX_CUTS { "This loop has more than $MAX_CUTS slices. Choose fewer hits or a coarser grid." }
-                        else if slices.len() < 2 { "No hits found. Try more hits, or a grid." }
-                        else if !ready { "Beat ${x.number} is the same as the loop. Try another one, more hits or a grid." }
-                        else { "${pieces.len()} clips. The recording stays as it is." }
-                    line(mut v, "count", text, 11.0, 0, DIM_TEXT)
-                }
-                v.space()
-                v.row("bottom", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
-                    button(mut v, "before", if x.trial == .Before { "Stop listening" } else { "Hear before" }, if x.trial == .Before { .On } else { .Plain }, 96.0, 26.0, false, Msg.Beat { msg: .Before })
-                    button(mut v, "after", if x.trial == .After { "Stop listening" } else { "Hear after" }, if x.trial == .After { .On } else if ready { .Plain } else { .Off }, 96.0, 26.0, false, Msg.Beat { msg: .After })
-                    v.space()
-                    button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
-                    button(mut v, "apply", "Use this beat", if ready { .On } else { .Off }, 100.0, 26.0, false, Msg.Beat { msg: .Apply })
-                    if !ready { v.describe(ui.DISABLED, "") }
-                }
-            }
-        }
-    }
-}
-
-priv fn beat_choice(mut v: ui.View<Msg>, label: str, w: f64, on: bool, msg: BeatMsg) {
-    button(mut v, label, label, if on { .On } else { .Plain }, w, 24.0, false, Msg.Beat { msg })
-    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-}
-
-// The new beat as it will look, with a line where each hit starts.
-priv fn paint_beat(mut v: ui.View<Msg>, m: Model, c: session.Clip, pieces: [session.Piece], w: f64) {
-    block(mut v, 0.0, 0.0, w, BEAT_WAVE_H, rgb(LANE))
-    let bpm = m.bpm()
-    let scale = w / c.dur
-    for x in pieces {
-        let at = std.f64.floor(c.inside(x.start, bpm) * scale)
-        let to = std.f64.min(w, std.f64.floor((c.inside(x.start, bpm) + x.dur) * scale))
-        if to > at { paint_part(mut v, m, c, x.inside, x.dur, at, to - at, BEAT_WAVE_H, x.gain) }
-        if x.hit && at > 0.0 { block(mut v, at, 0.0, 1.0, BEAT_WAVE_H, rgb(LINK)) }
     }
 }

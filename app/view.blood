@@ -59,8 +59,10 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
             draw_status(mut v, m)
         }
         draw_lines(mut v, m)
+        if !m.reduced() { draw_eq_points_panel(mut v, m) }
         if !m.mixer && !m.launch.open { draw_loudness(mut v, m); draw_ideas(mut v, m); draw_drummer(mut v, m); draw_notepad(mut v, m) }
         draw_mixes(mut v, m)
+        draw_positions(mut v, m)
         if !m.mixer && !m.launch.open { draw_take_panel(mut v, m) }
         draw_mix_view(mut v, m)
         draw_lyrics(mut v, m)
@@ -70,11 +72,16 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
         draw_chord_pads(mut v, m)
         draw_gamepad(mut v, m)
         if !m.mixer && !m.launch.open { draw_autos_menu(mut v, m) }
+        draw_toasts(mut v, m)
         draw_waiting(mut v, m)
         draw_tour_light(mut v, m, false)
         draw_menu(mut v, m)
+        if m.idea.asking {
+            draw_question_as(mut v, m, "Delete “${m.song.project().name}”?", "Its recordings go too. You cannot undo this.", "Keep it", "Delete it", Msg.Catch { act: .Cancel }, Msg.Catch { act: .Delete }, true)
+        }
         draw_first_steps(mut v, m)
         draw_held(mut v, m)
+        draw_explain_look(mut v, m)
     }
 }
 
@@ -152,8 +159,7 @@ priv fn draw_reduced(mut v: ui.View<Msg>, m: Model) {
 
 priv fn draw_empty(mut v: ui.View<Msg>, m: Model) {
     v.col("empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 14.0 }) { mut v =>
-        let title = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) })
-        v.text("title", "Drop audio or MIDI files here to start", title)
+        empty_song(mut v, m)
         v.row("buttons", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }) { mut v =>
             button(mut v, "import", "Import audio", .On, 110.0, 28.0, false, Msg.Import)
             button(mut v, "audio", "Add audio track", .Plain, 110.0, 28.0, false, Msg.AddTrack)
@@ -191,7 +197,7 @@ priv fn draw_status(mut v: ui.View<Msg>, m: Model) {
         let work = if m.stretching > 0 { "Stretching ${counted(m.stretching, "clip")}" } else { m.copy_text() }
         let taken: f64 = if work.is_empty() { 188.0 } else { 338.0 }
         let before_ears = m.finger_keys_w() + if m.reduced() { 12.0 } else { taken }
-        let right = before_ears + m.ears_w() + m.room_w() + m.explain_w()
+        let right = before_ears + m.ears_w() + m.room_w() + m.explain_w() + m.messages_w()
         if missing {
             let n = m.vst.stands.missing
             write(mut v, if n == 1 { "1 plugin is unavailable." } else { "$n plugins are unavailable." }, left, mid, m.w - right - left, 15.0, DARK, font)
@@ -205,6 +211,7 @@ priv fn draw_status(mut v: ui.View<Msg>, m: Model) {
         draw_ears(mut v, m, before_ears)
         draw_room_switch(mut v, m, before_ears + m.ears_w())
         draw_explain_switch(mut v, m, before_ears + m.ears_w() + m.room_w())
+        draw_messages_button(mut v, m, before_ears + m.ears_w() + m.room_w() + m.explain_w())
     }
 }
 
@@ -263,6 +270,7 @@ priv fn status_words(m: Model) -> str {
         .Head { .. } => "Drag to reorder tracks. Shift or Ctrl+click selects more. Double-click for effects and clip, F2 to rename."
         .HeadEdge { .. } => "Drag to change the height of the track. Alt+wheel changes all of them."
         .InstrumentEdge => "Drag up or down to change the height of the instrument. Double-click to switch between tall and normal."
+        .Handle { across, up, .. } if across.is_some() && up.is_some() => "Drag to change both, sideways and up or down; hold Shift first for fine changes. Double-click to reset."
         .Handle { up, .. } if up.is_some() => "Drag up or down to change, or turn the wheel; hold Shift first for fine changes. Double-click to reset. Click a number to type it."
         .Handle { .. } => "Drag sideways to change, or turn the wheel; hold Shift first for fine changes. Double-click to reset."
         .Drawbar { .. } => "Pull down for more, push up for less; hold Shift first for fine changes. Double-click to reset. Click the number to type it."
@@ -271,6 +279,7 @@ priv fn status_words(m: Model) -> str {
         .Source { .. } => "Drag it onto a control to move that. Click to choose from a list."
         .Room { .. } => ROOM_HOW.clone()
         .Cable { id, socket, .. } => m.socket_hint(id, socket)
+        .PatchShow { id, pad } => m.patch_show_hint(id, pad)
         .NotesEdge => "Drag up or down to change the height of the note editor. Double-click to switch between tall and normal."
         .Fold { .. } => "Click to fold or open the track. Alt+click folds or opens all of them."
         .Knob { knob: .Send { track, to } } => m.send_hint(track, to)
@@ -284,11 +293,15 @@ priv fn status_words(m: Model) -> str {
         .Setting { .. } => "Drag to change; hold Shift first for fine changes. Double-click a value to type it."
         .Band { .. } => "Drag sideways for the frequency, up or down for the gain. Hold Shift first for fine changes."
         .PictureHandle { index, .. } => m.picture_hint(index)
+        .HistoryLine { .. } => "Drag the line up or down. Hold Shift first for fine changes."
         .NotePattern => "Click a cell to put a note there or take it away, or drag across the steps. The rows below set how each step plays."
+        .Star { .. } => "Drag a corner to change it, or drag inside to move the nearest two."
         .Columns { .. } => "Drag across the columns to draw them. Right-click one to automate it."
         .Taps { lane, .. } => if lane == 0 { "Press beside the bars to add an echo. Drag a bar for its level and time, double-click it to remove it, right-click to automate it." } else { "Drag up or down to change the nearest echo. Double-click to reset it, right-click to automate it." }
         .Pattern { .. } => "Drag across the steps to draw them. Double-click a step to type, right-click to automate it."
         .Steps => if m.draws_points() { "Drag a point, or press beside the line to add one. Double-click a point to remove it." } else { "Drag across the steps to draw them." }
+        .MotionTurn => "Drag up or down to change how far it moves. The point is where the control is now."
+        .MotionAmount => "Drag sideways to change how far it moves."
         .None => if m.launch.open { m.launcher_hint() } else if m.wait_hint() is .Some(text) { text } else if m.launched() { "The launcher plays instead of the song on some tracks. Press ${m.key_or("G", "Launch")}, then All back, to return." } else if m.mixer { "Click a strip to select its track. ${m.key_or("M", "The Mixer button")} goes back to the arrangement." } else if m.reduced() { "Tap to set the start marker. Two fingers zoom." } else if m.fingers.now { "Two fingers zoom. Hold still for a menu." } else { "${m.key_or("Space", "Play")} plays from the start marker. ${m.key_or("Ctrl+K", "The search")} finds any command. Press ? for all shortcuts." }
     }
 }
@@ -304,6 +317,8 @@ pub fn Model.cursor(m: Model) -> u32 {
     if m.notes_h() > 0.0 && m.drag.is_none() && m.hover is .None && m.notes is .Some(n) { return n.roll.cursor() }
     if m.auto_touched() is .Some(i) { return m.autos.open[i].auto.cursor() }
     match if m.drag is .Some(d) { d.grab } else { m.hover } {
+        // A border between two ranges goes only sideways.
+        .PictureHandle { id, .. } if m.song.device(id) is .Some(x) && x.kind == catalog.DISTORTION => 2
         .Header { .. } | .Chord { .. } | .Lyric { .. } | .LoopBar | .Part { .. } | .File { .. } | .Builtin { .. } | .OwnSound { .. } | .ChordPad { .. } | .Cell { .. } | .Head { .. } | .Device { .. } | .StripEffect { .. } | .Band { .. } | .Source { .. } | .Cable { .. } | .PictureHandle { .. } => 1
         .Slip { .. } | .ChordEdge { .. } | .Edge { .. } | .Seam { .. } | .LoopEnd { .. } | .MapEnd { .. } => 2
         .Fade { .. } | .DetailFade { .. } => 3
@@ -312,7 +327,7 @@ pub fn Model.cursor(m: Model) -> u32 {
         .HeadEdge { .. } | .NotesEdge | .InstrumentEdge => 4
         .Body { .. } | .Lane | .TakeLane { .. } | .Detail { .. } => 5
         .Ruler | .MapBox => 6
-        .Tempo | .Fader { .. } | .BendLevel { .. } | .Drawbar { .. } | .Handle { across: .None, .. } => 7
+        .Tempo | .Fader { .. } | .HistoryLine { .. } | .BendLevel { .. } | .Drawbar { .. } | .Handle { across: .None, .. } => 7
         .PadBorder { .. } => 2
         .Handle { .. } => 1
         _ => 0
@@ -357,9 +372,10 @@ priv fn edit_id(m: Model, what: Editing) -> ui.Id {
         .Delay { .. } => ui.Id.root().child("root").child("menu").child("place").child("box").child("delay").child("value")
         .Part { id } => page.child("middle").child("timeline").child("ruler").child("part").index(id.to_u64())
         .ClipName { id } if m.song.cell_of(id).is_some() => if m.menu is .CellDetails { cell_settings_id().child("title") } else { page.child("middle").child("launcher").child("title") }
-        .Mix { id } => ui.Id.root().child("root").child("mixes").child("box").child("content").child("list").index(id.to_u64())
+        .Mix { id } => ui.Id.root().child("root").child("mixes").child("box").child("content").child("list").child("mix-$id").child("footer").index(id.to_u64())
+        .MacroPlace { number, .. } => ui.Id.root().child("root").child("positions").child("box").child("content").child("list").index(number.to_u64())
         .Tidy { id } => m.tidy_field(id)
-        .TakeName { take, .. } => ui.Id.root().child("root").child("take-panel").child("box").child("content").child("list").index(take.to_u64())
+        .TakeName { take, .. } => ui.Id.root().child("root").child("take-panel").child("box").child("content").child("list").index(take.to_u64()).child("take").child("tools")
         .Box { .. } => page.child("middle").child("timeline").child("lanes-box").child("box-name")
         .ClipName { .. } => page.child("middle").child("timeline").child("lanes-box").child("clip-name")
         .Clip { id, field } if m.song.cell_of(id).is_some() => cell_settings_id().child(if field is .Tempo | .Pitch { "tempo" } else { "part" })
@@ -375,7 +391,7 @@ priv fn edit_id(m: Model, what: Editing) -> ui.Id {
 /// The text field that stands in for a name or value while it is typed.
 pub fn edit_field(mut v: ui.View<Msg>, e: Edit, label: str, w: f64, h: f64) {
     let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
-    let spec = ui.FieldSpec { w: px(w), h: px(h), style, font: .Some(ui.Font.sized(12.0, if e.what is .Name | .Row { .. } | .Track { .. } | .Part { .. } | .ClipName { .. } | .Box { .. } | .Macro { .. } | .Pad { .. } | .Mix { .. } | .Tidy { .. } | .TakeName { .. } { 0 } else { ui.FACE_MONO })) }
+    let spec = ui.FieldSpec { w: px(w), h: px(h), style, font: .Some(ui.Font.sized(12.0, if e.what is .Name | .Row { .. } | .Track { .. } | .Part { .. } | .ClipName { .. } | .Box { .. } | .Macro { .. } | .Pad { .. } | .Mix { .. } | .MacroPlace { .. } | .Tidy { .. } | .TakeName { .. } { 0 } else { ui.FACE_MONO })) }
     v.text_field("edit", label, e.field, spec, |move change| Msg.Typed { change })
     v.on_key(.Enter, ui.Mods {}, Msg.EditEntered)
     v.on_key(.Escape, ui.Mods {}, Msg.Escape)

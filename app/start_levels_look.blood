@@ -1,0 +1,84 @@
+/// First balance: measurements and corrections stay aligned with the same track.
+namespace app;
+
+fn level_selector(part: advice.Part) -> poraui.PickerState {
+    let items = [poraui.Item { key: p.name(), label: p.name() } for p in advice.PARTS]
+    let state = poraui.PickerState.new(move items)
+    let _ = state.data.selected.activate(part.name(), poraui.core.SelectionMode.Single, poraui.core.SelectionBehavior.Replace, true)
+    move state
+}
+
+priv fn level_bar(mut v: ui.View<Msg>, before: f64, after: f64, w: f64) {
+    let a = w * std.f64.clamp(before / advice.MOST_GAIN, 0.0, 1.0)
+    let b = w * std.f64.clamp(after / advice.MOST_GAIN, 0.0, 1.0)
+    v.stack("bars", ui.Box { w: px(w), h: px(28.0) }) { mut v =>
+        block(mut v, 0.0, 5.0, w, 6.0, rgb(RULE))
+        block(mut v, 0.0, 16.0, w, 6.0, rgb(RULE))
+        if a > 0.0 { block(mut v, 0.0, 5.0, a, 6.0, rgb(DIM_TEXT)) }
+        if b > 0.0 { block(mut v, 0.0, 16.0, b, 6.0, rgb(SIGNAL)) }
+    }
+}
+
+fn levels_table(mut v: ui.View<Msg>, m: Model, w: f64, end: u64) {
+    let s = m.levels_start
+    let theme = pora_theme(m)
+    let items: Vec<poraui.Item> = []
+    for i in s.first..end {
+        let id = s.picks[i].id
+        let name = if m.song.track(id) is .Some(t) { t.name.clone() } else { "Track $id" }
+        let next = s.made.moves[i]
+        let why = m.why_still(i)
+        let gain = if why.is_empty() { "${gain_text(s.was[i].0)} → ${gain_text(next.gain)}${if next.short { " (most)" } else { "" }}" } else { why.clone() }
+        let cut = if next.low_cut is .Some(hz) { "${short_number(hz, 0)} Hz" } else { "—" }
+        items.push(poraui.Item { key: "$id", label: name, cells: [gain, pan_text(next.pan), cut] })
+    }
+    let table = poraui.Collection.new(move items, .None)
+    let columns = [
+        poraui.TableColumn { title: "Track", sortable: false }, poraui.TableColumn { title: "Before → after", sortable: false }
+        poraui.TableColumn { title: "Side", width: px(72.0), sortable: false }, poraui.TableColumn { title: "Low cut", width: px(82.0), sortable: false }
+    ]
+    let bar_w = std.f64.clamp(w * 0.11, 36.0, 98.0)
+    v.row("balance", ui.Box { h: px(48.0 + LEVELS_PAGE.to_f64() * LEVELS_ROW), gap: 6.0 }) { mut v =>
+        poraui.table(mut v, "tracks", table, columns, theme, poraui.ListBox {
+            width: px(w - 250.0 - bar_w), rows: LEVELS_PAGE, row_height: LEVELS_ROW.to_f32(), checkmarks: false
+        }) { _ => ask_levels(.Ignore) }
+        v.col("edits", ui.Box { w: px(244.0 + bar_w) }) { mut v =>
+            v.row("titles", ui.Box { h: px(40.0), align: .Center, gap: 6.0 }) { mut v =>
+                poraui.badge(mut v, "tracks", "${s.picks.len()}", theme, .Accent) { mut v =>
+                    v.spacer("mark", px(26.0), px(20.0))
+                }
+                whole_line(mut v, "title", "Before / after     ·     Part", 11.0, ui.FACE_SEMIBOLD, DIM_TEXT)
+            }
+            for i in s.first..end {
+                let x = s.picks[i]
+                let .Some(t) = m.song.track(x.id) else { continue }
+                v.row_ix(i, ui.Box { h: px(LEVELS_ROW), gap: 4.0, align: .Center }) { mut v =>
+                    level_bar(mut v, s.was[i].0, s.made.moves[i].gain, bar_w)
+                    value_button(mut v, "previous", "Part before, ${t.name}", "−", .Plain, 22.0, 24.0, ui.Font.aligned(14.0, 0, .Center), ask_levels(.Part { id: x.id, up: false }))
+                    // Its list of parts comes from `levels_parts`.
+                    v.spacer("part", px(118.0), px(36.0))
+                    value_button(mut v, "next", "Part after, ${t.name}", "+", .Plain, 22.0, 24.0, ui.Font.aligned(14.0, 0, .Center), ask_levels(.Part { id: x.id, up: true }))
+                    value_button_with(mut v, "leave", "Leave ${t.name} as it is", "Leave", if x.leave { .On } else { .Plain }, 58.0, 24.0, ui.Font.aligned(11.0, 0, .Center), ask_levels(.Leave { id: x.id })) { mut v =>
+                        v.describe(if x.leave { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The part of each track, in the gaps that the table leaves. Painted after everything else in the panel, and the open one last,
+/// so that its list lies on top.
+fn levels_parts(mut v: ui.View<Msg>, m: Model, w: f64) {
+    let s = m.levels_start
+    for open in [false, true] {
+        for i in s.first..std.num.min(s.first + LEVELS_PAGE, s.picks.len()) {
+            if s.selectors[i].overlay.open != open { continue }
+            let .Some(t) = m.song.track(s.picks[i].id) else { continue }
+            let anchor = ui.Rect.new((w - 200.0).to_f32(), (104.0 + (i - s.first).to_f64() * LEVELS_ROW).to_f32(), 118.0, 36.0)
+            poraui.select(mut v, "part-$i", "What ${t.name} is", s.selectors[i], pora_theme(m), poraui.Picker { width: 118.0, rows: 4, row_height: 32.0, anchor: .Some(anchor) }) { move event =>
+                Msg.LevelsPart { i, event: move event }
+            }
+        }
+    }
+}

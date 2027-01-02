@@ -1,0 +1,74 @@
+/// Measured left and right Filter responses and the range of the cutoff.
+namespace app;
+
+priv const SWEEP_N: u64 = 85
+priv const SWEEP_OCT: f64 = 9.965784284662087
+
+fn filter_sweep_band(base: f64, lfo: f64, env: f64) -> (f64, f64) {
+    (base * std.f64.exp2(-lfo.abs() + std.f64.min(0.0, env)), base * std.f64.exp2(lfo.abs() + std.f64.max(0.0, env)))
+}
+
+// Where the chart has this frequency: without axes it begins at the left edge and ends 6 before the right one.
+priv fn sweep_x(hz: f64, w: f64) -> f64 {
+    (w - 6.0) * std.f64.clamp(std.f64.log2(hz / 20.0) / SWEEP_OCT, 0.0, 1.0)
+}
+
+fn sweep_grab(c: Frame, x: session.Device, px: f64, py: f64) -> Grab {
+    let w = c.w + PLOT_X + 8.0
+    let p = x.params
+    let (lo, hi) = filter_sweep_band(p[catalog.FLT_CUTOFF], p[catalog.FLT_LFO_AMOUNT], p[catalog.FLT_ENV_AMOUNT])
+    let at = px - c.x + PLOT_X
+    let above = py - c.y + PLOT_Y
+    let index = if above <= 22.0 && (at - sweep_x(lo, w)).abs() < 12.0 {
+        if p[catalog.FLT_ENV_AMOUNT] < 0.0 { catalog.FLT_ENV_AMOUNT } else { catalog.FLT_LFO_AMOUNT }
+    } else if above <= 22.0 && (at - sweep_x(hi, w)).abs() < 12.0 {
+        if p[catalog.FLT_ENV_AMOUNT] >= 0.0 { catalog.FLT_ENV_AMOUNT } else { catalog.FLT_LFO_AMOUNT }
+    } else if above >= c.h + PLOT_Y - 10.0 { catalog.FLT_RESONANCE } else { catalog.FLT_CUTOFF }
+    .PictureHandle { id: x.id, index: index.to_u32() }
+}
+
+fn sweep_drag(c: Frame, d: Drag, t: Touch, index: u32, old: f64, env: f64) -> f64 {
+    let fine = if d.shift { 0.1 } else { 1.0 }
+    let change = (t.x - d.x) * SWEEP_OCT * fine / (c.w + PLOT_X + 2.0)
+    if index.to_u64() == catalog.FLT_CUTOFF { return old * std.f64.exp2(change) }
+    if index.to_u64() == catalog.FLT_RESONANCE { return old + (d.y - t.y) * fine * 100.0 / c.h }
+    if index.to_u64() == catalog.FLT_ENV_AMOUNT { return old + change }
+    old + change * (if env < 0.0 { 1.0 } else { -1.0 }) * (if old < 0.0 { -1.0 } else { 1.0 })
+}
+
+priv fn sweep_levels(p: [f64], frequencies: [f64], cutoff: f64, rate: f64) -> Vec<f64> {
+    [std.f64.clamp(60.0 + fx.filter_curve_db(p, std.f64.min(hz, 0.49 * rate), cutoff, rate), 0.0, 84.0) for hz in frequencies]
+}
+
+fn draw_filter_sweep_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let p = x.params
+    let measured = m.effect_meters.filter_hz
+    let live = x.on && m.effect_meters.device == x.id && !m.effect_meters.values.is_empty()
+        && measured.len() == 4 && measured.all({ a => a > 0.0 }) && measured[3] >= 8000.0
+    let base = if live { measured[2].to_f64() } else { p[catalog.FLT_CUTOFF] }
+    let left = if live { measured[0].to_f64() } else { base }
+    let right = if live { measured[1].to_f64() } else { base }
+    let rate = if live { measured[3].to_f64() } else { 48000.0 }
+    let (lo, hi) = filter_sweep_band(base, p[catalog.FLT_LFO_AMOUNT], p[catalog.FLT_ENV_AMOUNT])
+    let at = sweep_x(lo, w)
+    let end = sweep_x(hi, w)
+    let high = h - 18.0
+    if end > at {
+        block(mut v, at, 8.0, end - at, high - 14.0, rgb(BUTTON))
+        block(mut v, at - 2.0, 7.0, 4.0, 11.0, rgb(DIM_TEXT))
+        block(mut v, end - 2.0, 7.0, 4.0, 11.0, rgb(DIM_TEXT))
+    }
+    let hz = [20.0 * std.f64.exp2(SWEEP_OCT * i.to_f64() / (SWEEP_N - 1).to_f64()) for i in 0..SWEEP_N]
+    let lines: Vec<poraui.ChartSeries> = [poraui.ChartSeries { label: "Left", values: sweep_levels(p, hz, left, rate), color: .Some(pora(if x.on { LINK } else { DIM_TEXT })) }]
+    if left != right { lines.push(poraui.ChartSeries { label: "Right", values: sweep_levels(p, hz, right, rate), color: .Some(pora(TEXT)) }) }
+    let data = poraui.ChartData.new([short_number(f, 0) for f in hz], move lines, .Compact).with_range(.Some(0.0), .Some(84.0))
+    // Before the chart: what a stack paints itself after a child in it is lost.
+    let label = if left == right { "${short_number(left, 0)} Hz" } else { "L ${short_number(left, 0)}   R ${short_number(right, 0)} Hz" }
+    write(mut v, label, 6.0, h - 17.0, w - 12.0, 14.0, TEXT, ui.Font.sized(10.5, 0))
+    poraui.area_chart(mut v, "sweep", "Filter, dB above -60 by frequency in Hz", data, poraui.ChartState.new(), pora_theme(m), poraui.Chart {
+        width: w.to_f32(), height: high.to_f32(), stretch: true, curve: .Linear, grid: false, axes: false, legend: false
+        from_zero: true, animate: false, tooltip: false, line_width: 1.5
+    }, |_e| Msg.Hover { grab: .None })
+    v.rect("drag", ui.Box { w: .Fill, h: .Fill, style: invisible(mut v) })
+    v.on_input(|move e| { pointer(m, e, .Curve) })
+}

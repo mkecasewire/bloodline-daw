@@ -6,6 +6,8 @@ pub struct Patch {
     pub points: Vec<(f64, f64)>
     /// The overtones of a tone that follows the points, 1 for the tone itself. Without any the points are the corners of an area.
     pub partials: Vec<u32> = []
+    /// The points are then two corners of each box, the earlier and lower one first: what a brush has painted.
+    pub boxes: bool = false
     /// What is left of the sound, from 0 to 1. `.None` fills the place from what is around it.
     pub gain: Option<f64> = .None
 }
@@ -26,6 +28,8 @@ priv const MOST_CELLS: u64 = 12_000_000
 priv const LOUDEST: f32 = 1.0e5
 // Windows on either side that say what belongs into the gap.
 priv const AROUND: u64 = 8
+// Of the boxes of a brush.
+priv const MOST_CORNERS: u64 = 16384
 priv const MOST_PARTIALS: u32 = 32
 
 // The spectra of consecutive windows, `bins` numbers from the bin `low` on for each.
@@ -71,6 +75,13 @@ priv fn covers(p: Patch, t: f64, slack: f64, mut out: Vec<(f64, f64)>) {
         for k in p.partials { out.push((hz * k.to_f64() - slack, hz * k.to_f64() + slack)) }
         return
     }
+    if p.boxes {
+        for i in 0..n / 2 {
+            let ((a, f), (b, g)) = (p.points[2 * i], p.points[2 * i + 1])
+            if a <= t && t < b { out.push((f, g)) }
+        }
+        return
+    }
     // Where the outline crosses this moment. Between the first and second crossing is inside, and so on.
     let cuts: Vec<f64> = []
     for i in 0..n {
@@ -92,8 +103,10 @@ priv fn covers(p: Patch, t: f64, slack: f64, mut out: Vec<(f64, f64)>) {
 pub fn Sample.paint_out(mut s: Sample, p: Patch) -> Painted {
     let len = s.left.len()
     let rate = s.rate.to_f64()
-    if !valid(s) || s.left.is_empty() || p.points.len() < 2 || p.points.len() > 4096 || p.partials.len() > MOST_PARTIALS.to_u64() { return .Refused }
-    if p.partials.any({ k => k == 0 || k > MOST_PARTIALS }) || (p.partials.is_empty() && p.points.len() < 3) { return .Refused }
+    if !valid(s) || s.left.is_empty() || p.points.len() < 2 || p.points.len() > (if p.boxes { MOST_CORNERS } else { 4096 }) || p.partials.len() > MOST_PARTIALS.to_u64() { return .Refused }
+    if p.partials.any({ k => k == 0 || k > MOST_PARTIALS }) || (p.partials.is_empty() && !p.boxes && p.points.len() < 3) { return .Refused }
+    if p.boxes && (p.points.len() % 2 != 0 || !p.partials.is_empty()) { return .Refused }
+    if p.boxes { for i in 0..p.points.len() / 2 { if p.points[2 * i].0 > p.points[2 * i + 1].0 || p.points[2 * i].1 > p.points[2 * i + 1].1 { return .Refused } } }
     if p.gain is .Some(g) && !(g >= 0.0 && g <= 1.0) { return .Refused }
     let (from, to, low, high) = (p.points[0].0, p.points[0].0, p.points[0].1, p.points[0].1)
     let last = from
@@ -473,16 +486,18 @@ pub fn repair_tone(left: [f32], right: [f32], rate: u32, at: f64, hz: f64, mut o
 }
 
 /// Takes a shape out of the audio, in place. `points` are frame and Hz of each corner, or of the way of a tone if `partials`
-/// is not 0, as `repair_tone` writes them. `gain` is what stays, or negative to fill the place from what is around it.
+/// is not 0, as `repair_tone` writes them. If `partials` is -2, they are two corners of each box that a brush painted. `gain` is what stays, or negative to fill the place from what is around it.
 /// Returns 0 when done, 1 for bad input, 2 for a shape that is too large and 3 for audio that is over 100 dB too loud.
 @export("repair_paint")
 pub fn repair_paint(mut left: [f32], mut right: [f32], rate: u32, points: [f64], partials: f64, gain: f64) -> u32 {
-    if rate < 8000 || rate > 192000 || !(right.is_empty() || right.len() == left.len()) || points.len() % 2 != 0 || points.len() > 8192 { return 1 }
-    if !(partials >= 0.0 && partials < 4294967296.0) || !(gain <= 1.0) { return 1 }
-    let bits = partials.to_u32()
+    if rate < 8000 || rate > 192000 || !(right.is_empty() || right.len() == left.len()) || points.len() % 2 != 0 || points.len() > 2 * MOST_CORNERS { return 1 }
+    let boxes = partials == -2.0
+    if !(boxes || partials >= 0.0 && partials < 4294967296.0) || !(gain <= 1.0) { return 1 }
+    let bits = if boxes { 0 } else { partials.to_u32() }
     let patch = Patch {
         points: [(points[2 * i], points[2 * i + 1]) for i in 0..points.len() / 2]
         partials: [k + 1 for k in 0..MOST_PARTIALS if (bits >> k) & 1 == 1]
+        boxes
         gain: if gain < 0.0 { .None } else { .Some(gain) }
     }
     let s = Sample { rate: rate.to_u64(), left: left.to_vec(), right: right.to_vec() }

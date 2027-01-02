@@ -178,3 +178,27 @@ test('a song dropped on Reference songs joins the library without opening the pi
   assert.equal(saved[0].file, file)
   assert.deepEqual(state.names, ['Reference.wav'])
 })
+
+test('the panel compares the actual monitor gain and both dry inputs without interrupting playback', async () => {
+  let state
+  const channels = [new Float32Array(8000).fill(0.5)]
+  const library = createReferences({
+    store: async () => [], decode: () => ({ rate: 8000, channels }), measure: () => [0, 0, 0, 0, -12],
+    monitor: () => {}, show: value => { state = value },
+  })
+  await library.perform(1, [{ name: 'Reference' }])
+  await library.perform(50.25)
+  await library.perform(52.75)
+  assert.deepEqual([state.start, state.end], [0.25, 0.75])
+  const monitor = new ReferenceMonitor(8000, { channels, lufs: -12 })
+  monitor.select({ hearing: true, delay: 0, band: 0 })
+  const left = new Float32Array(1024).fill(0.25)
+  monitor.apply(left, left.slice(), 0, true)
+  assert.ok(left.every(x => x > 0))
+  library.compare(monitor.comparison())
+  assert.ok(Math.abs(state.offset + 6) < 1e-6)
+  assert.equal(state.mine[0], -18)
+  assert.equal(state.mine.length, 35)
+  assert.equal(state.other[2], 0)
+  assert.ok(Math.abs(state.other[0] + 12) < 1e-6)
+})

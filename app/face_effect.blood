@@ -1,0 +1,334 @@
+/// The window of an effect: one front for all of them, with the effect's own picture large at the top, the sound before and after it
+/// beside that, and its settings in groups below. The frame is PoraUI's, in the colours of app/theme.blood, and unlike the front of an
+/// instrument it follows the theme. See `face.blood`.
+namespace app;
+
+/// The size that the front of an effect is drawn for.
+pub const EFFECT_FACE: (f64, f64) = (960.0, 600.0)
+/// The same for an effect on notes without a picture. None has a sound to measure. It is as high as its tallest list, "My sounds".
+pub const NOTE_EFFECT_FACE: (f64, f64) = (960.0, 414.0)
+
+priv const FRONT_EDGE: f64 = 16.0
+priv const FRONT_TOP: f64 = 14.0
+priv const FRONT_GAP: f64 = 12.0
+priv const FRONT_W: f64 = 928.0
+priv const SHOW_W: f64 = 700.0
+/// The On switch of an effect on notes, above its settings.
+priv const FRONT_HEAD_H: f64 = 34.0
+priv const FRONT_TABS_H: f64 = 36.0
+priv const FRONT_PAD: f64 = 12.0
+priv const FRONT_KNOB_W: f64 = 100.0
+priv const FRONT_ROW_H: f64 = 84.0
+/// Switches and lists stand in columns of three for each row of knobs.
+priv const FRONT_CHOICE_W: f64 = 212.0
+priv const FRONT_CHOICE_H: f64 = 28.0
+priv const FRONT_LIST_W: f64 = 94.0
+/// The range of the two meters, in dB.
+priv const FRONT_LOW: f64 = -60.0
+priv const FRONT_HIGH: f64 = 6.0
+
+/// Whether an effect on notes has a picture in its window.
+fn has_note_show(kind: u32) -> bool { kind == catalog.NOTE_BASSPLAYER }
+
+/// The settings behind one tab: those that turn, and the switches and lists.
+struct FrontPage { name: str, knobs: Vec<u32> = [], choices: Vec<u32> = [] }
+
+/// Whether an effect has a window of its own. A plugin and the hardware synth have others.
+pub fn has_effect_face(kind: u32) -> bool { catalog.is_effect(kind) || catalog.is_note_effect(kind) }
+
+/// The effect in the window, if there is one.
+pub fn Model.effect_in_window(m: Model) -> Option<u32> {
+    if m.song.device(m.face.device) is .Some(x) && has_effect_face(x.kind) { .Some(x.id) } else { .None }
+}
+
+/// Whether the window of an effect is what is being drawn now.
+pub fn Model.effect_front(m: Model) -> bool { m.face.front && m.dock is .Some(d) && !d.instrument }
+
+/// Keeps the window on its effect, wherever that was moved. One that is gone stays named, so that the page closes the window.
+pub fn Model.keep_effect_front(mut m: Model, d: Dock) {
+    if m.song.device(d.device).is_some() { m.dock = .Some(Dock { track: m.track_of(d.device), ..d }) }
+}
+
+/// Takes the sound before or after the present one of the effect in the window.
+pub fn Model.next_effect_sound(m: Model, down: bool) -> Option<Msg> {
+    let .Some(d) = m.dock else { return .None }
+    let .Some(found) = m.song.device(d.device) else { return .None }
+    let x = found.to_owned()
+    let count = m.sound_total(x)
+    if count == 0 { return .None }
+    let to = if m.sound_place(x) is .Some(at) { (at + if down { 1 } else { count - 1 }) % count } else if down { 0 } else { count - 1 }
+    .Some(m.sound_at(x, to).1)
+}
+
+/// The kind of the effect in front, or 0.
+pub fn Model.effect_kind(m: Model) -> u32 { if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) { x.kind } else { 0 } }
+
+/// The list of sounds of an effect.
+pub fn effect_sounds_menu(kind: u32) -> Menu {
+    if catalog.preset_count(kind) > 0 { .Instrument { menu: .Sounds { first: 0 } } } else { .MySounds { view: .List { chain: false, first: 0 } } }
+}
+
+// Pages
+
+priv fn has_band_tabs(kind: u32) -> bool { kind == catalog.EQUALISER || kind == catalog.LARGE_EQ }
+
+/// Which band, branch or tone of an effect a setting belongs to, counted from 1. 0 for those of the whole effect.
+priv fn front_band(kind: u32, index: u32) -> u64 {
+    let i = index.to_u64()
+    match kind {
+        catalog.EQUALISER => i / catalog.BAND_PARAMS + 1
+        catalog.LARGE_EQ => if i >= catalog.LARGE_MIX.to_u64() || index == catalog.LARGE_LISTEN { 0 } else if i >= catalog.LARGE_CHANNEL { i - catalog.LARGE_CHANNEL + 1 }
+            else if i >= catalog.LARGE_SLOPE { i - catalog.LARGE_SLOPE + 1 } else { i / catalog.BAND_PARAMS + 1 }
+        catalog.DYNAMIC_EQ => i / catalog.DYNEQ_BAND_PARAMS + 1
+        catalog.MULTIBAND => if i < catalog.MULTIBAND_GLOBALS { 0 } else { (i - catalog.MULTIBAND_GLOBALS) / catalog.MULTIBAND_BAND_PARAMS + 1 }
+        catalog.SPLIT => if i < catalog.SPLIT_FIRST { 0 } else { (i - catalog.SPLIT_FIRST) / catalog.SPLIT_EACH + 1 }
+        catalog.RESONATORS => if i < catalog.RESON_FIRST { 0 } else { (i - catalog.RESON_FIRST) / catalog.RESON_EACH + 1 }
+        catalog.DISTORTION => if catalog.param(kind, index) is .Some(p) && p.name.byte(1) == 32 { (p.name.byte(0) - 48).to_u64() } else { 0 }
+        _ => 0
+    }
+}
+
+// Whether the settings of a page fit below the picture.
+priv fn front_fits(knobs: u64, choices: u64, rows: u64) -> bool { front_columns(choices, rows) * rows >= knobs && front_lists(choices, rows) <= 4 }
+
+priv fn front_lists(choices: u64, rows: u64) -> u64 { rows_of(choices, 3 * rows) }
+
+// How many knobs stand beside each other next to so many switches and lists.
+priv fn front_columns(choices: u64, rows: u64) -> u64 {
+    let taken = if choices == 0 { 0.0 } else { front_lists(choices, rows).to_f64() * FRONT_CHOICE_W + 2.0 * FRONT_PAD + FRONT_GAP }
+    std.f64.floor(std.f64.max(0.0, FRONT_W - 2.0 * FRONT_PAD - taken) / FRONT_KNOB_W).to_u64()
+}
+
+/// The pages of the settings of an effect, and whether they take one or two rows of knobs.
+fn Model.front_pages(m: Model, d: Dock, x: session.Device) -> (Vec<FrontPage>, u64) {
+    let shown: Vec<u32> = if has_band_tabs(x.kind) { [i.to_u32() for i in 0..x.params.len()] } else { [i for i in m.shown_settings(d, x) if i.to_u64() < x.params.len()] }
+    let most: u64 = 0
+    for i in shown { most = std.num.max(most, front_band(x.kind, i)) }
+    let whole: Vec<FrontPage> = []
+    let word = if x.kind == catalog.SPLIT { "Branch" } else if x.kind == catalog.RESONATORS { "Tone" } else { "Band" }
+    for k in 0..most + 1 {
+        // The equalisers begin with their bands, whose tabs are the numbers in the picture.
+        let band = if has_band_tabs(x.kind) { if k == most { 0 } else { k + 1 } } else { k }
+        let page = FrontPage { name: if band > 0 { "$word $band" } else if most > 0 { "Whole effect" } else { "Settings" } }
+        for i in shown {
+            if front_band(x.kind, i) != band { continue }
+            let .Some(p) = catalog.param(x.kind, i) else { continue }
+            if setting_choices(x.kind, i, p) || catalog.is_press(x.kind, i) { page.choices.push(i) } else { page.knobs.push(i) }
+        }
+        if !page.knobs.is_empty() || !page.choices.is_empty() { whole.push(move page) }
+    }
+    if whole.view_of().all({ p => front_fits(p.knobs.len(), p.choices.len(), 1) }) { return (move whole, 1) }
+    let out: Vec<FrontPage> = []
+    for page in whole {
+        if front_fits(page.knobs.len(), page.choices.len(), 2) { out.push(FrontPage { name: page.name.clone(), knobs: page.knobs.clone(), choices: page.choices.clone() }); continue }
+        let all = [i for i in shown if page.knobs.contains(i) || page.choices.contains(i)]
+        let part = FrontPage { name: "${page.name} 1" }
+        let n: u64 = 1
+        for i in all {
+            let turns = page.knobs.contains(i)
+            if !front_fits(part.knobs.len() + if turns { 1 } else { 0 }, part.choices.len() + if turns { 0 } else { 1 }, 2) {
+                n += 1
+                out.push(std.mem.replace(mut part, FrontPage { name: "${page.name} $n" }))
+            }
+            if turns { part.knobs.push(i) } else { part.choices.push(i) }
+        }
+        out.push(move part)
+    }
+    (move out, 2)
+}
+
+// The tab that is open.
+priv fn front_page(x: session.Device, d: Dock, pages: u64) -> u64 {
+    let last = std.u64.saturating_sub(pages, 1)
+    // A band grabbed in the picture opens its tab.
+    if has_band_tabs(x.kind) && !(x.kind == catalog.LARGE_EQ && d.page.to_u64() == last) { return std.num.min(d.band, last) }
+    std.num.min(d.page.to_u64(), last)
+}
+
+/// Opens a tab of the front.
+pub fn Model.open_front_tab(mut m: Model, page: u32) {
+    let .Some(d) = m.dock else { return }
+    let .Some(x) = m.song.device(d.device) else { return }
+    let bands = if has_band_tabs(x.kind) { eq_bands(x.to_owned()) } else { 0 }
+    m.dock = .Some(Dock { page, band: if page.to_u64() < bands { page.to_u64() } else { d.band }, ..d })
+}
+
+/// Where the picture of an effect lies in its window, as large as the settings below leave room for.
+pub fn Model.show_frame(m: Model) -> Frame {
+    let none = Frame { x: FRONT_EDGE, y: FRONT_TOP, w: SHOW_W, h: 300.0 }
+    let .Some(d) = m.dock else { return none }
+    let .Some(x) = m.song.device(d.device) else { return none }
+    let (pages, rows) = m.front_pages(d, x.to_owned())
+    Frame { h: EFFECT_FACE.1 - 2.0 * FRONT_TOP - front_settings_h(pages.len(), rows), ..none }
+}
+
+// The height of the settings, with their tabs and the gap above.
+priv fn front_settings_h(pages: u64, rows: u64) -> f64 { rows.to_f64() * FRONT_ROW_H + 2.0 * FRONT_PAD + FRONT_GAP + if pages > 1 { FRONT_TABS_H + 8.0 } else { 0.0 } }
+
+// Drawing
+
+// A card of PoraUI at a place of the front, with the outline that our boxes have.
+priv fn front_card(mut v: ui.View<Msg>, t: poraui.theme.Theme, key: u64, x: f64, y: f64, w: f64, h: f64, body: |mut ui.View<Msg>| -> ()) {
+    at_place(mut v, key, x, y) { mut v =>
+        v.stack("edge", ui.Box { w: px(w), h: px(h), pad: ui.Insets.all(1.0) }) { mut v =>
+            block(mut v, 0.0, 0.0, w, h, rgb(RULE))
+            poraui.card(mut v, "card", t, poraui.Card { width: px(w - 2.0), padding: FRONT_PAD.to_f32() - 1.0, bordered: false }) { mut v =>
+                v.stack("body", ui.Box { w: px(w - 2.0 * FRONT_PAD), h: px(h - 2.0 * FRONT_PAD) }, body)
+            }
+        }
+    }
+}
+
+/// Draws the front of an effect.
+pub fn draw_effect_face(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Device) {
+    let t = pora_theme(m)
+    let (pages, rows) = m.front_pages(d, stored)
+    let sound = catalog.is_effect(stored.kind)
+    let top = if sound {
+        let c = m.show_frame()
+        draw_effect_show(mut v, m, d, stored, c)
+        front_levels(mut v, m, t, stored, c)
+        c.y + c.h + FRONT_GAP
+    } else {
+        at_place(mut v, 2, FRONT_EDGE, FRONT_TOP) { mut v => front_switch(mut v, m, t, stored) }
+        if has_note_show(stored.kind) {
+            let h = EFFECT_FACE.1 - 2.0 * FRONT_TOP - FRONT_HEAD_H - front_settings_h(pages.len(), rows)
+            at_place(mut v, 1, FRONT_EDGE, FRONT_TOP + FRONT_HEAD_H) { mut v => bass_player_path_show(mut v, m, stored, FRONT_W, h) }
+            FRONT_TOP + FRONT_HEAD_H + h + FRONT_GAP
+        } else { FRONT_TOP + FRONT_HEAD_H }
+    }
+    if pages.is_empty() { return }
+    let open = front_page(stored, d, pages.len())
+    if pages.len() > 1 {
+        // Blood guesses the width of a text, and without the space at its end the last figure would be cut.
+        let names = [poraui.Item { key: p.name.clone(), label: "${p.name}\u{a0}" } for p in pages]
+        at_place(mut v, 4, FRONT_EDGE, top) { mut v =>
+            poraui.tabs(mut v, "tabs", names, open, t, poraui.Tabs { size: .Sm, secondary: true }, { n => Msg.Device { msg: .Tab { page: n.index.to_u32(), to: if n.from_key { .Some(n.target) } else { .None } } } })
+        }
+        top += FRONT_TABS_H + 8.0
+    }
+    front_settings(mut v, m, t, d, stored, pages[open], rows, top)
+}
+
+/// The picture of an effect in its window. One that is a file of its own, `app/…_show.blood`, gets its line here; without a picture
+/// there are the last three seconds of the sound before and after the effect.
+priv fn draw_effect_show(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Device, c: Frame) {
+    let x = m.heard(stored)
+    match x.kind {
+        // The panel leaves ten pixels before the curve.
+        catalog.EQUALISER | catalog.LARGE_EQ => at_place(mut v, 1, c.x - 10.0, c.y) { mut v => draw_curve(mut v, m, d, x) }
+        catalog.DUCKER => at_place(mut v, 1, c.x, c.y) { mut v => draw_ducking(mut v, m, x, c.w, c.h) }
+        catalog.MAKE_ROOM => at_place(mut v, 1, c.x, c.y) { mut v => make_room_areas_show(mut v, m, x, c.w, c.h) }
+        kind if has_drawing(kind) => at_place(mut v, 1, c.x, c.y) { mut v => draw_effect_picture(mut v, m, x) }
+        _ => at_place(mut v, 1, c.x, c.y) { mut v => draw_sound_show(mut v, m, x, c.w, c.h) }
+    }
+}
+
+priv fn draw_sound_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let e = m.effect_meters
+    let passed: Vec<Passed> = if e.device == x.id { e.passed.clone() } else { [] }
+    let cuts = catalog.turns_down(x.kind)
+    v.stack("sound", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        v.decorative()
+        // The levels at the lines.
+        for db in [0.0f64, -12.0, -24.0, -36.0, -48.0] { write(mut v, level_name(db), 0.0, meter_y(db, h - 18.0) - 7.0, 24.0, 14.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right)) }
+        write(mut v, "The last three seconds: ${if cuts { "grey in, line out, blue cut" } else { "grey in, line out" }}", 30.0, h - 15.0, w - 30.0, 15.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        at_place(mut v, 0, 30.0, 0.0) { mut v => v.stack("levels", ui.Box { w: px(w - 30.0), h: px(h - 18.0) }) { mut v => draw_passed(mut v, passed, x, w - 30.0, h - 18.0, cuts) } }
+    }
+}
+
+priv fn front_switch(mut v: ui.View<Msg>, m: Model, t: poraui.theme.Theme, x: session.Device) {
+    poraui.switch(mut v, "on", "On", x.on, t, poraui.Choice { size: .Sm }, Msg.Device { msg: .Switch { id: x.id } })
+}
+
+// Where a level lies on its meter.
+priv fn front_level(db: f64) -> f32 { std.f64.clamp((db - FRONT_LOW) / (FRONT_HIGH - FRONT_LOW), 0.0, 1.0).to_f32() }
+
+// On, and the level before and after.
+priv fn front_levels(mut v: ui.View<Msg>, m: Model, t: poraui.theme.Theme, x: session.Device, c: Frame) {
+    let w = FRONT_W - SHOW_W - FRONT_GAP
+    front_card(mut v, t, 2, c.x + c.w + FRONT_GAP, c.y, w, c.h) { mut v =>
+        let wide = w - 2.0 * FRONT_PAD
+        let e = m.effect_meters
+        let passed: Vec<Passed> = if e.device == x.id { e.passed.clone() } else { [] }
+        let levels = [falling_level([p.before for p in passed]), falling_level([p.after for p in passed])]
+        // What a box paints itself comes before what is in it.
+        if catalog.turns_down(x.kind) {
+            let cut = if passed.is_empty() { 0.0 } else { std.f64.max(0.0, falling_level([p.cut for p in passed])) }
+            write(mut v, "Turned down", 0.0, 136.0, 90.0, 15.0, TEXT, ui.Font.sized(11.0, 0))
+            write(mut v, "${std.text.fmt_f64_fixed(cut, 1)} dB", 90.0, 136.0, wide - 90.0, 15.0, TEXT, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Right))
+        }
+        let state = if !x.on { "Switched off" } else if levels[0] <= FRONT_LOW && levels[1] <= FRONT_LOW { "Play to see the levels" } else { "" }
+        write(mut v, state, 0.0, 162.0, wide, 15.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        at_place(mut v, 0, 0.0, 0.0) { mut v => front_switch(mut v, m, t, x) }
+        for i in 0..2u64 {
+            let db = levels[i]
+            at_place(mut v, 1 + i, 0.0, 42.0 + 44.0 * i.to_f64()) { mut v =>
+                poraui.meter(mut v, "level", "${["Before", "After"][i]} ${if db <= FRONT_LOW { "\u{2013}" } else { "${signed(db)} dB" }}", front_level(db), t,
+                    poraui.Progress { width: wide.to_f32(), show_value: false, color: if db > 0.0 { .Danger } else { .Success } })
+            }
+        }
+    }
+}
+
+// The knobs of a page in one card, and its switches and lists in another.
+priv fn front_settings(mut v: ui.View<Msg>, m: Model, t: poraui.theme.Theme, d: Dock, x: session.Device, page: FrontPage, rows: u64, top: f64) {
+    let h = rows.to_f64() * FRONT_ROW_H + 2.0 * FRONT_PAD
+    let lists = front_lists(page.choices.len(), rows)
+    let lists_w = lists.to_f64() * FRONT_CHOICE_W + 2.0 * FRONT_PAD
+    let knobs_w = if lists == 0 { FRONT_W } else if page.knobs.is_empty() { 0.0 } else { FRONT_W - lists_w - FRONT_GAP }
+    if knobs_w > 0.0 {
+        front_card(mut v, t, 5, FRONT_EDGE, top, knobs_w, h) { mut v =>
+            let across = front_columns(page.choices.len(), rows)
+            for i in 0..page.knobs.len() {
+                let index = page.knobs[i]
+                let left = (i % across).to_f64() * FRONT_KNOB_W
+                at_place(mut v, i, left, (i / across).to_f64() * FRONT_ROW_H) { mut v => picture_knob(mut v, m, x, index, m.front_name(x, index), "knob-metal-64", 44.0, FRONT_KNOB_W - 2.0, TEXT) }
+            }
+        }
+    }
+    if lists == 0 { return }
+    let left = FRONT_EDGE + if knobs_w > 0.0 { knobs_w + FRONT_GAP } else { 0.0 }
+    front_card(mut v, t, 6, left, top, lists_w, h) { mut v =>
+        for i in 0..page.choices.len() {
+            let (a, b) = ((i / (3 * rows)).to_f64() * FRONT_CHOICE_W, (i % (3 * rows)).to_f64() * FRONT_CHOICE_H)
+            at_place(mut v, i, a, b) { mut v => front_choice(mut v, m, t, x, page.choices[i], left + FRONT_PAD + a, top + FRONT_PAD + b) }
+        }
+    }
+}
+
+// The name of a setting without its band, which the tab has.
+priv fn Model.front_name(m: Model, x: session.Device, index: u32) -> str {
+    let .Some(p) = catalog.param(x.kind, index) else { return "" }
+    if x.kind == catalog.DISTORTION && front_band(x.kind, index) > 0 { return p.name[2..].clone() }
+    if front_band(x.kind, index) > 0 && (has_band_tabs(x.kind) && index.to_u64() < catalog.LARGE_SLOPE && index.to_u64() % catalog.BAND_PARAMS == 0
+        || x.kind == catalog.DYNAMIC_EQ && index.to_u64() % catalog.DYNEQ_BAND_PARAMS == 0
+        || x.kind == catalog.MULTIBAND && (index.to_u64() - catalog.MULTIBAND_GLOBALS) % catalog.MULTIBAND_BAND_PARAMS == 6) { return "Band on" }
+    m.setting_label(x, index, p, 200.0)
+}
+
+// A switch, a list or a button in a row of its own. `left` and `top` are its place in the window, for the menu.
+priv fn front_choice(mut v: ui.View<Msg>, m: Model, t: poraui.theme.Theme, x: session.Device, index: u32, left: f64, top: f64) {
+    let .Some((p, _)) = m.setting(x.id, index) else { return }
+    let value = m.value_now(x, index)
+    let name = m.front_name(x, index)
+    let id = x.id
+    v.stack("choice", ui.Box { w: px(FRONT_CHOICE_W - 12.0), h: px(FRONT_CHOICE_H) }) { mut v =>
+        let list = FRONT_CHOICE_W - 12.0 - FRONT_LIST_W
+        if catalog.is_press(x.kind, index) {
+            write(mut v, name, 0.0, 4.0, list - 4.0, 15.0, TEXT, ui.Font.sized(11.0, 0))
+            at_place(mut v, 0, list, 0.0) { mut v => button(mut v, "press", m.press_label(x, index), .Plain, FRONT_LIST_W, 23.0, false, Msg.Looper { msg: .Press { device: id, index } }) }
+        } else if p.max == 1.0 && p.min == 0.0 && !names_two(p) {
+            // The space at the end as for the tabs.
+            let on = value != 0.0
+            poraui.switch(mut v, "switch", "$name\u{a0}", on, t, poraui.Choice { size: .Sm }, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } })
+        } else {
+            write(mut v, name, 0.0, 4.0, list - 4.0, 15.0, TEXT, ui.Font.sized(11.0, 0))
+            let chosen = said_value(m.prefs.notes, x, index, p, value)
+            at_place(mut v, 0, list, 0.0) { mut v => group(mut v, "list") { mut v =>
+                value_button(mut v, "value", name, chosen, .Field, FRONT_LIST_W - 2.0, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .Choice { index, x: left + list, y: top + 24.0 } })
+            } }
+        }
+        v.on_input(|move e| { heed(m, e, .Setting { id, index }) })
+    }
+}

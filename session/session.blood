@@ -105,6 +105,9 @@ pub struct Track {
     /// `true` if it is locked, else nothing; see `lock.blood`.
     @std.Json(omit_empty)
     pub locked: Option<bool> = .None
+    /// Kept positions of its macros, by their numbers; see `positions.blood`.
+    @std.Json(omit_empty)
+    pub positions: Vec<MacroPosition> = []
     /// Stays audible alongside a solo. On a group this includes all its members.
     pub solo_safe: bool = false
 }
@@ -189,6 +192,8 @@ pub struct Project {
     /// How its volume moves by itself, at most one.
     pub main_motions: Vec<Motion> = []
     pub main_macros: Vec<Macro> = []
+    @std.Json(omit_empty)
+    pub main_positions: Vec<MacroPosition> = []
     /// The rows of the clip launcher, in display order.
     pub rows: Vec<Row> = []
     /// At most one for each row and track, in no particular order.
@@ -266,6 +271,7 @@ pub struct Session {
     priv curves: Vec<KeptCurves> = []
     priv next_curve: u32 = 1
     priv undos: Vec<UndoStep>
+    priv steps_made: u64 = 0
     priv redos: Vec<UndoStep>
     // Running sum of `weight` across `undos`, avoiding an O(history) rescan on every edit.
     priv history_weight: u64 = 0
@@ -716,6 +722,8 @@ priv fn merge_last_undo(mut s: Session) {
     s.undos[n].weight += last.weight
     s.undos[n].material = s.undos[n].material || last.material
     for d in move last.deltas { s.undos[n].deltas.push(move d) }
+    // Undo takes back both, so this is no longer the step from before.
+    s.undos[n].id = last.id
 }
 
 priv fn record(mut s: Session, move before: Project) {
@@ -729,7 +737,8 @@ priv fn record_with(mut s: Session, move before: Project, mat: bool) {
     let step = compare_songs(s.lists, before, s.p)
     let delta = diff_projects(before, s.p)
     let w = delta_weight(delta)
-    s.undos.push(UndoStep { deltas: [move delta], material: mat, weight: w, step: move step })
+    s.steps_made += 1
+    s.undos.push(UndoStep { deltas: [move delta], material: mat, weight: w, step: move step, id: s.steps_made })
     s.history_weight += w
     while s.undos.len() > MAX_UNDO || (s.history_weight > MAX_HISTORY_CLIPS && s.undos.len() > 1) {
         drop_oldest_undo(mut s)
@@ -745,6 +754,8 @@ priv struct UndoStep {
     material: bool
     weight: u64
     step: Step
+    // Counted from 1 since the program began; 0 for one that came with the file.
+    id: u64 = 0
 }
 
 priv fn apply_step_undo(mut p: Project, mut u: UndoStep) {
@@ -902,6 +913,8 @@ priv struct TrackPatch {
     @std.Json(omit_empty)
     macros: Option<Vec<Macro>> = .None
     @std.Json(omit_empty)
+    positions: Option<Vec<MacroPosition>> = .None
+    @std.Json(omit_empty)
     delay: Option<f64> = .None
     @std.Json(omit_empty)
     frozen: std.FieldPatch<Frozen> = .Unchanged
@@ -946,6 +959,7 @@ priv fn diff_track(index: u64, a: Track, b: Track) -> Option<TrackPatch> {
         lanes: diff_vec(a.lanes, b.lanes)
         motions: diff_opt(a.motions, b.motions)
         macros: diff_opt(a.macros, b.macros)
+        positions: diff_opt(a.positions, b.positions)
         delay: diff_opt(a.delay, b.delay)
         frozen: diff_patch(a.frozen, b.frozen)
         layer: diff_patch(a.layer, b.layer)
@@ -974,6 +988,7 @@ priv fn apply_track_patch(mut t: Track, mut p: TrackPatch) {
     apply_vec_patch(mut t.lanes, mut p.lanes)
     swap_opt(mut t.motions, mut p.motions)
     swap_opt(mut t.macros, mut p.macros)
+    swap_opt(mut t.positions, mut p.positions)
     swap_opt(mut t.delay, mut p.delay)
     swap_patch(mut t.frozen, mut p.frozen)
     swap_patch(mut t.layer, mut p.layer)
@@ -1056,6 +1071,8 @@ priv struct ProjectDelta {
     @std.Json(omit_empty)
     main_macros: Option<Vec<Macro>> = .None
     @std.Json(omit_empty)
+    main_positions: Option<Vec<MacroPosition>> = .None
+    @std.Json(omit_empty)
     rows: Option<Vec<Row>> = .None
     cells: VecPatch<Cell> = .None
     @std.Json(omit_empty)
@@ -1116,6 +1133,7 @@ priv fn diff_projects(a: Project, b: Project) -> ProjectDelta {
         main_lanes: diff_vec(a.main_lanes, b.main_lanes)
         main_motions: diff_opt(a.main_motions, b.main_motions)
         main_macros: diff_opt(a.main_macros, b.main_macros)
+        main_positions: diff_opt(a.main_positions, b.main_positions)
         rows: diff_opt(a.rows, b.rows)
         cells: diff_vec(a.cells, b.cells)
         markers: diff_opt(a.markers, b.markers)
@@ -1156,6 +1174,7 @@ priv fn apply_delta(mut p: Project, mut d: ProjectDelta) {
     apply_vec_patch(mut p.main_lanes, mut d.main_lanes)
     swap_opt(mut p.main_motions, mut d.main_motions)
     swap_opt(mut p.main_macros, mut d.main_macros)
+    swap_opt(mut p.main_positions, mut d.main_positions)
     swap_opt(mut p.rows, mut d.rows)
     apply_vec_patch(mut p.cells, mut d.cells)
     swap_opt(mut p.markers, mut d.markers)

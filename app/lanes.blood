@@ -12,6 +12,7 @@ pub fn draw_lanes(mut v: ui.View<Msg>, m: Model) {
         v.stack("lanes", ui.Box { h: .Fill, style: bg }) { mut v => paint_lanes(mut v, m, rows) }
         v.end_memo(move memo)
     }
+    draw_coming(mut v, m, rows)
     draw_lifted(mut v, m, rows)
     draw_level_keys(mut v, m, rows)
     draw_ground(mut v, m)

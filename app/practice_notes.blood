@@ -245,6 +245,13 @@ priv fn named_notes(m: Model, xs: [PracticeNote]) -> str {
 /// The count-in, and how the last round went.
 pub fn practice_report(mut v: ui.View<Msg>, m: Model) {
     v.row("count", ui.Box { h: px(26.0), gap: 6.0, align: .Center }) { mut v =>
+        if practice_narrow(m) {
+            practice_label(mut v, "lbl_count", "Count", 40.0, 0, DIM_TEXT)
+            for (key, name, text, count, w) in [("count_off", "Off", "Off", PracticeCount.Off, 36.0f64), ("count_first", "Before the first round", "First round", .First, 96.0), ("count_every", "Before each round", "Each round", .Every, 90.0)] {
+                value_button(mut v, key, name, text, if m.practice.ear.count == count { .On } else { .Plain }, w, 24.0, ui.Font.aligned(11.0, 0, .Center), Msg.Practice { action: .Count { when: count } })
+            }
+            return
+        }
         practice_label(mut v, "lbl_count", "Count a bar", 74.0, 0, DIM_TEXT)
         for (key, name, count, w) in [("count_off", "Off", PracticeCount.Off, 44.0f64), ("count_first", "Before the first round", .First, 148.0), ("count_every", "Before each round", .Every, 124.0)] {
             button(mut v, key, name, if m.practice.ear.count == count { .On } else { .Plain }, w, 24.0, false, Msg.Practice { action: .Count { when: count } })

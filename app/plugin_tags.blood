@@ -140,6 +140,8 @@ priv fn Model.change_mark(mut m: Model, id: str, star: bool, hide: bool) {
 
 /// Handles the plugin picker controls.
 pub fn Model.browse_plugins(mut m: Model, move action: PluginAction, mut cmds: ui.Cmds<Msg>) {
+    // A star or a tag can move a plugin in the list. It stays the chosen one, so that the next press does not change another.
+    let keep = match action { .Star { id } => id.clone(), .Save => m.vst.browser.editing.clone(), _ => "" }
     match move action {
         .Show { which } => { m.vst.browser.show = which; m.vst.page = 0 }
         .Order { order } => { m.vst.browser.order = order; m.vst.page = 0 }
@@ -157,24 +159,28 @@ pub fn Model.browse_plugins(mut m: Model, move action: PluginAction, mut cmds: u
             if m.vst.browser.field.value.len() > 128 { m.say("Use shorter tags."); return }
             let id = m.vst.browser.editing.clone()
             m.change_mark(id, false, false)
-            cmds.focus(filter_id())
+            cmds.focus(if m.menu is .Plugins { plugins_filter_id() } else { filter_id() })
         }
         .Step { down } => {
-            let found = m.matching()
-            if found.is_empty() { return }
-            let at = m.vst.page * PICK_ROWS + m.vst.browser.at
-            let next = std.num.min(if down { at + 1 } else { std.u64.saturating_sub(at, 1) }, found.len() - 1)
-            m.vst.page = next / PICK_ROWS
-            m.vst.browser.at = next % PICK_ROWS
-            let x: view Known = m.vst.known[found[next]]
+            let items = plugin_look_items(m)
+            let next = m.vst.browser.at
+            loop {
+                if next >= items.len() || (!down && next == 0) { return }
+                next = if down { next + 1 } else { next - 1 }
+                if next >= items.len() { return }
+                if plugin_pickable(items[next]) { break }
+            }
+            m.choose_plugin_row(next, items.len())
+            let .Some(i) = m.vst.known.find_index({ x => x.id == items[next].key }) else { return }
+            let x: view Known = m.vst.known[i]
             let label = x.plugin_label(m.vst.browser.order)
             m.say(if m.vst.is_twice(x.id) { "$label, ${plugin_format(x.id)}" } else { label })
             return
         }
         .Enter => {
-            let found = m.matching()
-            let at = m.vst.page * PICK_ROWS + m.vst.browser.at
-            if at < found.len() { m.on_plugin(.Add { id: m.vst.known[found[at]].id.clone() }, mut cmds) }
+            let items = plugin_look_items(m)
+            let at = m.vst.browser.at
+            if at < items.len() && plugin_pickable(items[at]) { m.on_plugin(.Add { id: items[at].key.clone() }, mut cmds) }
             return
         }
     }
@@ -182,6 +188,8 @@ pub fn Model.browse_plugins(mut m: Model, move action: PluginAction, mut cmds: u
     m.vst.browser.at = 0
     let n = m.matching().len()
     m.vst.page = std.num.min(m.vst.page, std.u64.saturating_sub(n, 1) / PICK_ROWS)
+    if !keep.is_empty() && plugin_look_items(m).find_index({ x => x.key == keep }) is .Some(i) { m.vst.browser.at = i }
+    m.sync_plugin_look()
     m.say("$n plugins")
 }
 
@@ -193,17 +201,23 @@ priv fn Known.plugin_label(x: Known, order: PluginOrder) -> str {
 
 priv fn browse_action(move action: PluginAction) -> Msg { Msg.Plugin { msg: .Browse { action } } }
 
-priv fn plugin_filters(mut v: ui.View<Msg>, b: PluginBrowser) {
+// In a narrow window the order stands below what is shown.
+priv fn plugin_filters(mut v: ui.View<Msg>, b: PluginBrowser, narrow: bool) {
     v.row("sort", ui.Box { h: px(24.0), gap: 4.0 }) { mut v =>
         for (which, label, width) in [(PluginView.All, "All", 42.0f64), (.Stars, "Favourites", 80.0), (.Recent, "Last ten", 70.0), (.Hidden, "Hidden", 62.0)] {
             button(mut v, label, label, if b.show == which { .On } else { .Plain }, width, 24.0, false, browse_action(.Show { which }))
             v.describe(if b.show == which { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Show plugins")
         }
         v.space()
-        for (order, label) in [(PluginOrder.Name, "By name"), (.Maker, "By maker"), (.Kind, "By kind")] {
-            button(mut v, label, label, if b.show is .Recent { .Off } else if b.order == order { .On } else { .Plain }, 72.0, 24.0, false, browse_action(.Order { order }))
-            v.describe(if b.order == order && !(b.show is .Recent) { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Group plugins")
-        }
+        if !narrow { plugin_orders(mut v, b) }
+    }
+    if narrow { v.row("order", ui.Box { h: px(24.0), gap: 4.0 }) { mut v => plugin_orders(mut v, b) } }
+}
+
+priv fn plugin_orders(mut v: ui.View<Msg>, b: PluginBrowser) {
+    for (order, label) in [(PluginOrder.Name, "By name"), (.Maker, "By maker"), (.Kind, "By kind")] {
+        button(mut v, label, label, if b.show is .Recent { .Off } else if b.order == order { .On } else { .Plain }, 72.0, 24.0, false, browse_action(.Order { order }))
+        v.describe(if b.order == order && !(b.show is .Recent) { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Group plugins")
     }
 }
 

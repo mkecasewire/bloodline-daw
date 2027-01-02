@@ -1,0 +1,275 @@
+/// The steps that Glitch works in, as the flaps of a departure board. A step that the effect changes has its flap turned over, with a
+/// sign and a word for what happens there. While the song plays, the flap of the step that sounds falls.
+namespace app;
+
+/// What Glitch does with a step.
+@derive(Copy, Eq)
+enum GlitchStep { Plain, Repeated, Backwards, Slowed, Started, Silent, Filtered }
+
+/// The tape of the open Glitch as `glitch/tape.blood` moves it: 1 is the usual speed and 0 is a halt.
+@derive(Copy)
+pub struct GlitchTape {
+    device: u32 = 0
+    mode: u32 = 0
+    speed: f64 = 1.0
+    beat: f64 = 0.0
+}
+
+/// Beats in the bar of the flaps, which is that of the gate: 16 sixteenths.
+priv const GLITCH_BAR: f64 = 4.0
+priv const GLITCH_ROW: u64 = 16
+/// How long a flap falls.
+priv const GLITCH_FALL_S: f64 = 0.12
+/// Below this level in and out there is no sound to show, in dB.
+priv const GLITCH_QUIET: f64 = -75.0
+priv const GLITCH_EDGE: f64 = 10.0
+priv const GLITCH_HEAD: f64 = 24.0
+priv const GLITCH_FOOT: f64 = 22.0
+
+priv fn glitch_mode(p: [f64]) -> u32 { p[catalog.GLITCH_MODE.to_u64()].to_u32() }
+
+/// How many steps are shown. Only Repeat goes by the division: Reverse turns whole beats around, and the gate counts sixteenths.
+fn glitch_count(p: [f64]) -> u64 {
+    match glitch_mode(p) { 0 | 1 => 4u64 << p[catalog.GLITCH_DIVISION.to_u64()].to_u64(), 2 => 4, _ => 16 }
+}
+
+/// How many beats all flaps together last: one bar, or one sweep there and back.
+fn glitch_span(p: [f64]) -> f64 { if glitch_mode(p) >= 5 { p[catalog.GLITCH_PERIOD.to_u64()] } else { GLITCH_BAR } }
+
+/// The beat of the bar at which a step begins. Swing delays every second step of the gate, as `gate_open` in `glitch/rhythm.blood`.
+fn glitch_start(p: [f64], step: u64) -> f64 {
+    let each = glitch_span(p) / glitch_count(p).to_f64()
+    let late = if glitch_mode(p) == 4 && step % 2 == 1 { 0.5 * p[catalog.GLITCH_SWING.to_u64()] * each } else { 0.0 }
+    step.to_f64() * each + late
+}
+
+/// The step that sounds at a beat of the song, and how many beats ago it began.
+fn glitch_at(p: [f64], beat: f64) -> (u64, f64) {
+    let span = glitch_span(p)
+    // Small errors of the clock at the start of a step count for the new one.
+    let here = std.f64.rem_euclid(beat + 2.0e-9, span)
+    let step = glitch_count(p) - 1
+    while step > 0 && glitch_start(p, step) > here { step -= 1 }
+    (step, here - glitch_start(p, step))
+}
+
+/// What the settings do to a step. The tape is shown as if it were switched on at the first one.
+fn glitch_step(p: [f64], step: u64) -> GlitchStep {
+    if p[catalog.GLITCH_MIX.to_u64()] == 0.0 { return .Plain }
+    match glitch_mode(p) {
+        0 => .Plain
+        1 => .Repeated
+        2 => .Backwards
+        3 => {
+            let moving = glitch_start(p, step) < p[catalog.GLITCH_TAPE_BEATS.to_u64()]
+            if p[catalog.GLITCH_STOP.to_u64()] == 1.0 { if moving { .Slowed } else { .Silent } } else if moving { .Started } else { .Plain }
+        }
+        4 => if p[catalog.GLITCH_PATTERN.to_u64()].to_u32() & (1u32 << step.to_u32()) != 0 { .Plain } else { .Silent }
+        _ => .Filtered
+    }
+}
+
+/// Moves the tape of the open Glitch on with the song. Runs before each frame.
+pub fn Model.follow_glitch(mut m: Model) {
+    let .Some(d) = m.dock else { return }
+    let .Some(found) = m.song.device(d.device) else { return }
+    if found.kind != catalog.GLITCH { return }
+    let p = m.heard(found.to_owned()).params
+    let old = m.glitch_tape
+    let beat = m.playhead()
+    let stop = p[catalog.GLITCH_STOP.to_u64()] == 1.0
+    let mode = glitch_mode(p)
+    let speed = if !m.clock.playing { 1.0 }
+        // It was running before the panel was opened.
+        else if old.device != d.device { if stop { 0.0 } else { 1.0 } }
+        // So does a jump, which clears the effect.
+        else if old.mode != mode || beat < old.beat || beat > old.beat + 1.0 { 1.0 }
+        else {
+            let way = std.f64.max(0.0, beat - old.beat) / p[catalog.GLITCH_TAPE_BEATS.to_u64()]
+            std.f64.clamp(old.speed + if stop { -way } else { way }, 0.0, 1.0)
+        }
+    m.glitch_tape = GlitchTape { device: d.device, mode, speed, beat }
+}
+
+/// The step that sounds now, how far its flap has fallen, and what the effect does there. Nothing while the song or the sound rests.
+fn Model.glitch_now(m: Model, x: session.Device) -> Option<(u64, f64, GlitchStep)> {
+    let e = m.effect_meters
+    if !m.clock.playing || !x.on || e.device != x.id || std.f64.max(e.at(LEVEL_IN), e.at(LEVEL_OUT)) <= GLITCH_QUIET { return .None }
+    let (step, since) = glitch_at(x.params, m.playhead())
+    let does = glitch_step(x.params, step)
+    if glitch_mode(x.params) == 3 && x.params[catalog.GLITCH_MIX.to_u64()] > 0.0 {
+        let speed = m.glitch_tape.speed
+        does = if x.params[catalog.GLITCH_STOP.to_u64()] == 1.0 { if speed > 0.0 { .Slowed } else { .Silent } } else if speed < 1.0 { .Started } else { .Plain }
+    }
+    let fallen = if m.prefs.calm { 1.0 } else { std.f64.min(1.0, since * 60.0 / m.bpm().at(m.playhead()) / GLITCH_FALL_S) }
+    .Some((step, fallen, does))
+}
+
+priv fn glitch_word(does: GlitchStep) -> str {
+    match does {
+        .Plain => "As it is", .Repeated => "Repeated", .Backwards => "Backwards", .Slowed => "Slows down", .Started => "Speeds up", .Silent => "Silent", .Filtered => "Filtered"
+    }
+}
+
+// What the mode does, in one line.
+priv fn glitch_text(m: Model, x: session.Device) -> str {
+    let p = x.params
+    if !x.on { return "Glitch is switched off." }
+    if p[catalog.GLITCH_MIX.to_u64()] == 0.0 { return "Mix is at 0, so nothing is changed." }
+    let beats = p[catalog.GLITCH_TAPE_BEATS.to_u64()]
+    let time = "${short_number(beats, 2)} ${if beats == 1.0 { "beat" } else { "beats" }}"
+    match glitch_mode(p) {
+        0 => "Every step plays as it is."
+        1 => "The last 1/${4u64 << p[catalog.GLITCH_DIVISION.to_u64()].to_u64()} is repeated."
+        2 => "The last beat plays backwards."
+        3 => if p[catalog.GLITCH_STOP.to_u64()] == 1.0 { "Slows to a halt in $time." } else { "After a stop, starts up in $time." }
+        4 => "Click a flap to open or silence it."
+        _ => "One sweep in ${short_number(p[catalog.GLITCH_PERIOD.to_u64()], 2)} beats"
+    }
+}
+
+/// Draws the flaps `w` wide and `h` high.
+fn glitch_show(mut v: ui.View<Msg>, m: Model, stored: session.Device, w: f64, h: f64) {
+    let x = m.heard(stored)
+    let p = x.params
+    let mode = glitch_mode(p)
+    let (count, span) = (glitch_count(p), glitch_span(p))
+    let now = m.glitch_now(x)
+    let rows = (count + GLITCH_ROW - 1) / GLITCH_ROW
+    let across = (w - 2.0 * GLITCH_EDGE) * rows.to_f64() / span
+    let tall = (h - GLITCH_HEAD - GLITCH_FOOT) / rows.to_f64()
+    let high = std.f64.min(tall - 6.0, 84.0)
+    let in_row = count / rows
+    let flaps: Vec<GlitchFlap> = []
+    for i in 0..count {
+        let first = glitch_start(p, i / in_row * in_row)
+        let left = std.f64.round(GLITCH_EDGE + (glitch_start(p, i) - first) * across)
+        let end = if (i + 1) % in_row == 0 { w - GLITCH_EDGE } else { std.f64.round(GLITCH_EDGE + (glitch_start(p, i + 1) - first) * across) }
+        let (does, fallen): (GlitchStep, f64) = if now is .Some((step, k, what)) && step == i { (what, k) } else if now is .Some((_, _, what)) && mode == 3 { (what, 1.0) } else { (if x.on || mode == 4 { glitch_step(p, i) } else { .Plain }, 1.0) }
+        flaps.push(GlitchFlap { x: left, y: GLITCH_HEAD + tall * (i / in_row).to_f64() + (tall - high) / 2.0, w: std.f64.max(2.0, end - left - 2.0), h: high, does, fallen, now: now is .Some((step, _, _)) && step == i, lit: x.on })
+    }
+    v.row("words", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: GLITCH_EDGE.to_f32(), top: 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        line(mut v, "mode", glitch_text(m, x), 11.0, 0, TEXT)
+    }
+    v.stack("flaps", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.decorative()
+        for i in 0..count { glitch_flap(mut v, flaps[i], if mode >= 5 { "" } else { "${i + 1}" }) }
+        // The container takes its texts before its first canvas.
+        if mode >= 5 { glitch_sweep(mut v, m, x, w, h, high, now) }
+        else {
+            let does: GlitchStep = if now is .Some((_, _, what)) { what } else if flaps.view_of().find_index({ f => f.does != .Plain }) is .Some(i) { flaps[i].does } else { .Plain }
+            let text = if now is .Some((step, _, _)) { "Step ${step + 1}: ${std.text.lower(glitch_word(does))}" } else if mode == 4 { "Turned over: silent" } else { glitch_word(does) }
+            write(mut v, text, GLITCH_EDGE, h - 18.0, w - 2.0 * GLITCH_EDGE, 13.0, DIM_TEXT, ui.Font.sized(10.0, 0))
+        }
+        // A canvas takes 256 strokes, and a sign needs up to four.
+        for r in 0..rows { v.canvas_static("signs$r", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| { for f in flaps[r * in_row..(r + 1) * in_row] { glitch_sign(mut c, f) } }) }
+    }
+    if mode == 4 { press_glitch(mut v, m, stored, flaps) }
+}
+
+@derive(Copy)
+struct GlitchFlap { x: f64, y: f64, w: f64, h: f64, does: GlitchStep, fallen: f64, now: bool, lit: bool }
+
+// The next function is from SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi: the cell with a hinge and a falling flap of its
+// `split_flap_board`. Here the flap is a rectangle that gets lower up to the hinge and then covers the lower half.
+priv fn glitch_flap(mut v: ui.View<Msg>, f: GlitchFlap, number: str) {
+    let turned = f.does != .Plain && f.does != .Filtered
+    let (back, edge): (u32, u32) = if f.does == .Silent { (MAP, RULE) } else if turned && f.lit { (ON, ON_EDGE) } else { (BUTTON, BUTTON_EDGE) }
+    let _ = v.paint_rect(ui.PaintRect {
+        at: ui.Rect.new(f.x.to_f32(), f.y.to_f32(), f.w.to_f32(), f.h.to_f32()), fill: rgb(back), radius: 3.0, border_w: 1.0, border_color: rgb(edge)
+    })
+    let middle = f.y + f.h / 2.0
+    let half = f.h / 2.0 - 1.0
+    if turned && f.fallen < 1.0 {
+        // What the flap shows until it has fallen: first its upper half gets lower, then the new one comes down over the lower half.
+        let up = half * std.f64.max(0.0, 1.0 - 2.0 * f.fallen)
+        let down = half * std.f64.max(0.0, 2.0 * f.fallen - 1.0)
+        block(mut v, f.x + 1.0, middle - up, f.w - 2.0, up, rgb(BUTTON_HOVER))
+        block(mut v, f.x + 1.0, middle + down, f.w - 2.0, half - down, rgb(BUTTON))
+    }
+    block(mut v, f.x + 1.0, middle - 0.5, f.w - 2.0, 1.0, rgb(if turned { edge } else { SOFT_RULE }))
+    if f.now { block(mut v, f.x, f.y + f.h + 1.0, f.w, 3.0, rgb(SIGNAL)) }
+    let ink = if !turned || f.fallen < 0.5 || f.does == .Silent || !f.lit { TEXT } else { WHITE }
+    if !number.is_empty() && f.w >= 13.0 { write(mut v, number, f.x, f.y + 3.0, f.w, 13.0, ink, ui.Font.aligned(10.0, FACE_DIGITS, .Center)) }
+    if turned && f.fallen >= 0.5 && f.w >= 58.0 { write(mut v, glitch_word(f.does), f.x, f.y + f.h - 17.0, f.w, 13.0, ink, ui.Font.aligned(10.0, 0, .Center)) }
+}
+
+priv fn glitch_pt(x: f64, y: f64, r: f64, right: f64, down: f64) -> ui.canvas.Pt { ui.canvas.Pt.new((x + right * r).to_f32(), (y + down * r).to_f32()) }
+
+// The sign of what happens, in the middle of a flap that is turned over.
+priv fn glitch_sign(mut c: ui.canvas.Ctx, f: GlitchFlap) {
+    if f.does == .Plain || f.does == .Filtered || f.fallen < 0.5 { return }
+    let (x, y) = (f.x + f.w / 2.0, f.y + f.h / 2.0 + if f.h < 40.0 { 5.0 } else { 0.0 })
+    let r = std.f64.min(6.0, f.w / 2.0 - 3.0)
+    if r < 1.5 { return }
+    let style = ui.canvas.StrokeStyle { width: 1.5, ink: rgb(if f.does == .Silent || !f.lit { TEXT } else { CHALK }) }
+    match f.does {
+        // An arrow that goes round.
+        .Repeated => {
+            c.arc(ui.canvas.Pt.new(x.to_f32(), y.to_f32()), (r * 0.85).to_f32(), 0.0, 4.9, style)
+            c.line(glitch_pt(x, y, r, 0.16, -0.84), glitch_pt(x, y, r, -0.35, -1.25), style)
+            c.line(glitch_pt(x, y, r, 0.16, -0.84), glitch_pt(x, y, r, -0.35, -0.4), style)
+        }
+        .Backwards => {
+            c.line(glitch_pt(x, y, r, 1.0, 0.0), glitch_pt(x, y, r, -1.0, 0.0), style)
+            c.line(glitch_pt(x, y, r, -1.0, 0.0), glitch_pt(x, y, r, -0.35, -0.65), style)
+            c.line(glitch_pt(x, y, r, -1.0, 0.0), glitch_pt(x, y, r, -0.35, 0.65), style)
+        }
+        .Slowed => c.cubic_bezier(glitch_pt(x, y, r, -1.0, -0.8), glitch_pt(x, y, r, -0.2, -0.8), glitch_pt(x, y, r, 0.0, 0.8), glitch_pt(x, y, r, 1.0, 0.8), style)
+        .Started => c.cubic_bezier(glitch_pt(x, y, r, -1.0, 0.8), glitch_pt(x, y, r, 0.0, 0.8), glitch_pt(x, y, r, 0.2, -0.8), glitch_pt(x, y, r, 1.0, -0.8), style)
+        _ => {
+            c.line(glitch_pt(x, y, r, -0.7, -0.7), glitch_pt(x, y, r, 0.7, 0.7), style)
+            c.line(glitch_pt(x, y, r, -0.7, 0.7), glitch_pt(x, y, r, 0.7, -0.7), style)
+        }
+    }
+}
+
+/// The cutoff at a part of the sweep, as `sweep_step` in `glitch/rhythm.blood` has it.
+fn glitch_cutoff(p: [f64], part: f64, rate: f64) -> f64 {
+    let u = 1.0 - (2.0 * part - 1.0).abs()
+    let most = if rate > 0.0 { rate * 0.42 } else { 20000.0 }
+    let low = std.f64.log2(std.num.min(p[catalog.GLITCH_START_HZ.to_u64()], most))
+    let top = std.f64.log2(std.num.min(p[catalog.GLITCH_END_HZ.to_u64()], most))
+    std.f64.exp2(low + (top - low) * u * u * (3.0 - 2.0 * u))
+}
+
+priv fn glitch_height(hz: f64, top: f64, high: f64) -> f64 { top + (high - 12.0) * (1.0 - std.f64.log2(hz / 20.0) / std.f64.log2(1000.0)) }
+
+// The way of the cutoff through all flaps, with a dot where it is now.
+priv fn glitch_sweep(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64, high: f64, now: Option<(u64, f64, GlitchStep)>) {
+    let p = x.params
+    let rate = m.host.rate
+    let top = GLITCH_HEAD + (h - GLITCH_HEAD - GLITCH_FOOT - high) / 2.0 + 6.0
+    let wide = w - 2.0 * GLITCH_EDGE - 2.0
+    let points = [((GLITCH_EDGE + wide * i.to_f64() / 64.0).to_f32(), glitch_height(glitch_cutoff(p, i.to_f64() / 64.0, rate), top, high).to_f32()) for i in 0..65u64]
+    let here = std.f64.rem_euclid(m.playhead() / p[catalog.GLITCH_PERIOD.to_u64()], 1.0)
+    let hz = glitch_cutoff(p, here, rate)
+    let (dot_x, dot_y) = (GLITCH_EDGE + wide * here, glitch_height(hz, top, high))
+    let ink = rgb(if x.on && p[catalog.GLITCH_MIX.to_u64()] > 0.0 { LINK } else { BUTTON_EDGE })
+    let small = ui.Font.sized(10.0, 0)
+    write(mut v, "From ${hz_text(p[catalog.GLITCH_START_HZ.to_u64()])}", GLITCH_EDGE, h - 18.0, 100.0, 13.0, DIM_TEXT, small)
+    write(mut v, "to ${hz_text(p[catalog.GLITCH_END_HZ.to_u64()])}", w / 2.0 - 50.0, h - 18.0, 100.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Center))
+    write(mut v, if now.is_some() { "now ${hz_text(hz)}" } else { "and back" }, w - GLITCH_EDGE - 100.0, h - 18.0, 100.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
+    v.canvas_static("sweep", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
+        trace(mut c, points, 2.0, ink)
+        if now.is_some() { c.arc(ui.canvas.Pt.new(dot_x.to_f32(), dot_y.to_f32()), 2.5, 0.0, std.f64.TAU.to_f32(), ui.canvas.StrokeStyle { width: 5.0, ink: rgb(SIGNAL) }) }
+    })
+}
+
+// Every flap of the gate is a button.
+priv fn press_glitch(mut v: ui.View<Msg>, m: Model, stored: session.Device, flaps: [GlitchFlap]) {
+    let index = catalog.GLITCH_PATTERN
+    let mask = stored.params[index.to_u64()].to_u32()
+    let pad = ui.Insets { left: flaps[0].x.to_f32(), top: flaps[0].y.to_f32(), right: 0.0, bottom: 0.0 }
+    v.row("gate", ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
+        for i in 0..flaps.len() {
+            let wide = (if i + 1 < flaps.len() { flaps[i + 1].x } else { flaps[i].x + flaps[i].w }) - flaps[i].x
+            let clear = invisible(mut v)
+            v.row_at("step", i, ui.Box { w: px(wide), h: px(flaps[i].h) }) { mut v =>
+                v.button_box("press", "Gate step ${i + 1}", .Fill, .Fill, clear, Msg.Device { msg: .Set { index, value: (mask ^ (1u32 << i.to_u32())).to_f64() } })
+                let open = mask & (1u32 << i.to_u32()) != 0
+                teach(mut v, m, .Setting { id: stored.id, index }, if open { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if open { "Open" } else { "Silent" })
+            }
+        }
+    }
+}

@@ -3,10 +3,12 @@
 namespace app;
 
 /// The width and height that it is drawn for.
-pub const SAMPLED_FACE: (f64, f64) = (1000.0, 700.0)
+pub const SAMPLED_FACE: (f64, f64) = (1180.0, 794.0)
 
-priv const FIELDS_W: f64 = 968.0
-priv const FIELDS_H: f64 = 180.0
+priv const FIELDS_W: f64 = 1148.0
+/// The room for the filters over the fields.
+pub const SAMPLED_FILTER_W: f64 = 1148.0
+priv const FIELDS_H: f64 = 164.0
 priv const FIELD_KEYS_H: f64 = 62.0
 priv const FIELD_INKS: [u32; 6] = [0xE0A45C, 0x8FBF8A, 0x7FB2D6, 0xD98C8C, 0xB7A0D8, 0xD9C766]
 priv const FACE_STYLE_W: f64 = 146.0
@@ -20,19 +22,22 @@ pub fn draw_sampled_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         button(mut v, "zones", "Edit zones…", .Plain, 100.0, 24.0, false, Msg.Zones { msg: .Open })
         button(mut v, "sfz", "Save as SFZ…", .Plain, 110.0, 24.0, false, Msg.SaveSfz { msg: .Open })
     } }
-    at_place(mut v, 2, 16.0, 84.0) { mut v => sampled_fields(mut v, m, now) }
-    at_place(mut v, 3, 8.0, 352.0) { mut v => v.stack("about", ui.Box { w: px(FILES_W), h: px(330.0) }) { mut v => sampled_strip(mut v, m, x) } }
-    at_place(mut v, 4, 236.0, 352.0) { mut v => studio_knobs(mut v, m, x, [(catalog.SAMPLED_LEVEL, "Level"), (catalog.SAMPLED_VELOCITY, "Velocity"), (catalog.SAMPLED_RELEASE, "Release length"), (catalog.SAMPLED_TUNE, "Tune")]) }
+    at_place(mut v, 10, 16.0, 84.0) { mut v => draw_sampled_filters(mut v, m) }
+    at_place(mut v, 2, 16.0, 112.0) { mut v => sampled_fields(mut v, m, now) }
+    at_place(mut v, 11, 628.0, 368.0) { mut v => draw_sampled_table(mut v, m) }
+    at_place(mut v, 12, 236.0, 486.0) { mut v => draw_sampled_turns(mut v, m) }
+    at_place(mut v, 3, 8.0, 364.0) { mut v => v.stack("about", ui.Box { w: px(FILES_W), h: px(330.0) }) { mut v => sampled_strip(mut v, m, x) } }
+    at_place(mut v, 4, 236.0, 364.0) { mut v => studio_knobs(mut v, m, x, [(catalog.SAMPLED_LEVEL, "Level"), (catalog.SAMPLED_VELOCITY, "Velocity"), (catalog.SAMPLED_RELEASE, "Release length"), (catalog.SAMPLED_TUNE, "Tune")]) }
     let sliders = multisample.choices_of(x.zones()).sliders.len()
     let styles = style_keys(x)
     if sliders == 0 && styles.is_empty() {
-        at_place(mut v, 7, 236.0, 486.0) { mut v => sampler_heading(mut v, "The file has no sliders or playing styles of its own.", 500.0) }
+        at_place(mut v, 7, 236.0, 582.0) { mut v => sampler_heading(mut v, "The file has no sliders or playing styles of its own.", 500.0) }
         return
     }
     let page = if m.dock is .Some(d) && d.page == 1 && !styles.is_empty() || sliders == 0 { 1u32 } else { 0 }
-    if sliders > 0 && !styles.is_empty() { at_place(mut v, 5, 236.0, 478.0) { mut v => studio_pages(mut v, ["Sliders of the file", "Playing styles"], page) } }
-    else { at_place(mut v, 7, 236.0, 484.0) { mut v => sampler_heading(mut v, if sliders > 0 { "Sliders of the file" } else { "Playing styles" }, 300.0) } }
-    at_place(mut v, 8 + page.to_u64(), 236.0, 510.0) { mut v => if page == 0 { sampled_face_sliders(mut v, m, now, sliders) } else { sampled_face_styles(mut v, m, now, styles) } }
+    if sliders > 0 && !styles.is_empty() { at_place(mut v, 5, 236.0, 574.0) { mut v => studio_pages(mut v, ["Sliders of the file", "Playing styles"], page) } }
+    else { at_place(mut v, 7, 236.0, 580.0) { mut v => sampler_heading(mut v, if sliders > 0 { "Sliders of the file" } else { "Playing styles" }, 300.0) } }
+    at_place(mut v, 8 + page.to_u64(), 236.0, 606.0) { mut v => if page == 0 { sampled_face_sliders(mut v, m, now, sliders) } else { sampled_face_styles(mut v, m, now, styles) } }
 }
 
 // Smaller ones without the picture where a file has more than two rows of them.
@@ -71,37 +76,59 @@ priv fn sampled_face_styles(mut v: ui.View<Msg>, m: Model, x: session.Device, al
 
 // The zones as coloured fields over the keys that play them: sideways their keys, upwards how hard they are struck.
 priv fn sampled_fields(mut v: ui.View<Msg>, m: Model, x: session.Device) {
-    let (low, high) = zone_ends(x) ?? (48, 72)
+    // The window reads the zones before its first picture, see `sync_sampled_show`.
+    let none: Vec<SampledShow> = []
+    let show = if m.sampled_show.is_empty() { none[..] } else { m.sampled_show[..] }
+    let (low, high): (i32, i32) = if show.is_empty() { (48, 72) } else { show[0].ends() }
     let first = low / 12 * 12
     let last = std.num.min(128, std.num.max(high / 12 * 12 + 12, first + 24))
     let each = (FIELDS_W - 2.0) / (last - first).to_f64()
     let end = FIELDS_H + FIELD_KEYS_H
     v.stack("fields", ui.Box { w: px(FIELDS_W), h: px(end + 18.0) }) { mut v =>
         v.decorative()
-        if v.begin_memo("still", mix(mix(1, m.song.revision()), x.id.to_u64())) is .Some(memo) {
+        let stamp = if show.is_empty() { 0 } else { show[0].filtered() }
+        if v.begin_memo("still", mix(mix(mix(1, m.song.revision()), x.id.to_u64()), stamp)) is .Some(memo) {
             v.stack("still", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 paper(mut v, FIELDS_W, end)
-                let boxes = zone_boxes(x)
-                // Large ones first, so that none hides a smaller one.
-                boxes.sort_by { a, b => (((b.1 - b.0).to_f64() + 1.0) * (b.3 - b.2 + 1.0)).cmp(((a.1 - a.0).to_f64() + 1.0) * (a.3 - a.2 + 1.0)) }
-                for i in 0..std.num.min(MOST_BOXES, boxes.len()) {
-                    let z = boxes[i]
-                    let (from, to) = (zone_x(first, each, z.0), zone_x(first, each, z.1 + 1))
-                    let (top, under) = (1.0 + std.f64.round((FIELDS_H - 2.0) * (1.0 - (z.3 + 1.0) / 128.0)), 1.0 + std.f64.round((FIELDS_H - 2.0) * (1.0 - z.2 / 128.0)))
-                    block(mut v, from, top, to - from, under - top, rgb(TEXT))
-                    block(mut v, from + 1.0, top + 1.0, to - from - 1.0, under - top - 1.0, rgb(FIELD_INKS[i % 6]))
+                if !show.is_empty() {
+                    let fields = show[0].fields()
+                    for i in 0..fields.len() {
+                        let f = fields[i]
+                        let (left, top, w, h) = field_place(f, first, each)
+                        let strength: f32 = if f.left { 1.0 } else { 0.18 }
+                        block(mut v, left, top, w, h, rgb(TEXT).with_alpha(strength))
+                        block(mut v, left + 1.0, top + 1.0, w - 1.0, h - 1.0, rgb(FIELD_INKS[i % 6]).with_alpha(strength))
+                    }
                 }
                 sampled_keys(mut v, first, last, each)
                 for pitch in first..last { if pitch % 12 == 0 { write(mut v, m.pitch_text(pitch), zone_x(first, each, pitch), end + 3.0, 30.0, 14.0, TEXT, ui.Font.sized(11.0, 0)) } }
             }
             v.end_memo(move memo)
         }
-        let on = m.sounding_keys()
-        for pitch in first..last { if on[pitch.to_u64()] {
-            let left = zone_x(first, each, pitch)
-            block(mut v, left, FIELDS_H + 1.0, zone_x(first, each, pitch + 1) - left, FIELD_KEYS_H - 2.0, rgb(KEY_DOWN))
-        } }
+        // In a part of its own: what this one paints itself lies under the picture.
+        v.stack("lit", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            if !show.is_empty() { for f in show[0].lit() { field_mark(mut v, field_place(f, first, each)) } }
+            let on = m.sounding_keys()
+            for pitch in first..last { if on[pitch.to_u64()] {
+                let left = zone_x(first, each, pitch)
+                block(mut v, left, FIELDS_H + 1.0, zone_x(first, each, pitch + 1) - left, FIELD_KEYS_H - 2.0, rgb(KEY_DOWN))
+            } }
+        }
     }
+}
+
+// The left and upper edge of a field in the picture, its width and its height.
+priv fn field_place(f: SampledField, first: i32, each: f64) -> (f64, f64, f64, f64) {
+    let (left, right) = (zone_x(first, each, f.low), zone_x(first, each, f.high + 1))
+    let (top, under) = (1.0 + std.f64.round((FIELDS_H - 2.0) * (1.0 - (f.hard + 1.0) / 128.0)), 1.0 + std.f64.round((FIELDS_H - 2.0) * (1.0 - f.soft / 128.0)))
+    (left, top, right - left, under - top)
+}
+
+// A frame of three pixels around a field that sounds, with a tint inside that leaves the edges of smaller fields visible.
+priv fn field_mark(mut v: ui.View<Msg>, at: (f64, f64, f64, f64)) {
+    let (x, y, w, h) = at
+    block(mut v, x, y, w, h, rgb(KEY_DOWN).with_alpha(0.7))
+    for (a, b, c, d) in [(x, y, w, 3.0f64), (x, y + h - 3.0, w, 3.0), (x, y, 3.0, h), (x + w - 3.0, y, 3.0, h)] { block(mut v, a, b, c, d, rgb(TEXT)) }
 }
 
 priv fn sampled_keys(mut v: ui.View<Msg>, first: i32, last: i32, each: f64) {

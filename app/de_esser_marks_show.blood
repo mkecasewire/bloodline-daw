@@ -1,0 +1,224 @@
+/// The picture of the de-esser: the frequencies that it listens to, and under them the last four seconds with a mark for every "s"
+/// that it caught. All of it comes from what the engine measured.
+namespace app;
+
+/// Four seconds of reports.
+priv const MARKED: u64 = 116
+/// The quietest level of the line, in dB. A mark stands on the same scale.
+priv const MARKS_LOW: f64 = -60.0
+/// Below this, in dB, nothing counts as caught.
+priv const CAUGHT_LEAST: f64 = 0.1
+/// By how much the cut must rise again after it fell by half to be another "s", in dB.
+priv const CAUGHT_AGAIN: f64 = 1.0
+priv const MARKS_HEAD_H: f64 = 26.0
+priv const MARKS_HZ_LOW: f64 = 1000.0
+priv const MARKS_HZ_HIGH: f64 = 20000.0
+/// The first band of the spectrum that is shown, 1 kHz.
+priv const MARKS_FIRST_BAND: u64 = 17
+// What a line chart keeps free around its plot when it has no numbers.
+priv const CHART_TOP: f64 = 8.0
+priv const CHART_LEFT_OVER: f64 = 6.0
+
+/// One "s" that was caught: its first report, the one after its last, and the most it was turned down, in dB.
+@derive(Copy, Eq, Show)
+pub struct CaughtS { pub from: u64, pub to: u64, pub most: f64 }
+
+/// Every "s" among these reports. Two that follow closely count as two if the cut fell by half between them.
+pub fn caught_in(passed: [Passed]) -> Vec<CaughtS> {
+    let out: Vec<CaughtS> = []
+    let open = false
+    let low: f64 = 0.0
+    for i in 0..passed.len() {
+        let cut = passed[i].cut
+        if cut < CAUGHT_LEAST { open = false; continue }
+        if open {
+            let last = out.len() - 1
+            low = std.f64.min(low, cut)
+            if low > out[last].most / 2.0 || cut < low + CAUGHT_AGAIN {
+                out[last] = CaughtS { from: out[last].from, to: i + 1, most: std.f64.max(out[last].most, cut) }
+                if cut == out[last].most { low = cut }
+                continue
+            }
+        }
+        out.push(CaughtS { from: i, to: i + 1, most: cut })
+        open = true
+        low = cut
+    }
+    out
+}
+
+// The reports that the picture shows, the newest last.
+fn Model.de_ess_passed(m: Model, x: session.Device) -> Vec<Passed> {
+    let e = m.effect_meters
+    if e.device != x.id { return [] }
+    e.newest(MARKED)
+}
+
+// The two drawings in a picture of this size.
+priv fn marks_places(w: f64, h: f64) -> (Frame, Frame) {
+    let wide = w - PLOT_X - 8.0
+    let ear = Frame { x: PLOT_X, y: MARKS_HEAD_H, w: wide, h: std.f64.clamp(std.f64.floor(h * 0.27), 28.0, 110.0) }
+    let top = ear.y + ear.h + 24.0
+    (ear, Frame { x: PLOT_X, y: top, w: wide, h: std.f64.max(20.0, h - top - 9.0) })
+}
+
+priv fn de_ess_hz_part(hz: f64) -> f64 { std.f64.log10(hz / MARKS_HZ_LOW) / std.f64.log10(MARKS_HZ_HIGH / MARKS_HZ_LOW) }
+priv fn de_ess_hz_at(part: f64) -> f64 { MARKS_HZ_LOW * std.f64.pow(MARKS_HZ_HIGH / MARKS_HZ_LOW, part) }
+
+// How far down a level lies, and how high a mark is.
+priv fn marks_y(f: Frame, db: f64) -> f64 { f.y + f.h * std.f64.clamp(db / MARKS_LOW, 0.0, 1.0) }
+
+// Where the whole picture lies on the surface.
+fn Model.marks_frame(m: Model, x: session.Device) -> Option<Frame> {
+    let .Some(c) = m.picture_plot(x) else { return .None }
+    .Some(Frame { x: c.x - PLOT_X, y: c.y - PLOT_Y, w: c.w + PLOT_X + 8.0, h: c.h + PLOT_Y + 20.0 })
+}
+
+/// What a press takes: the frequency in the upper drawing, in the lower one the square for the range, else the threshold.
+fn Model.grab_marks(m: Model, x: session.Device, at_x: f64, at_y: f64) -> Grab {
+    let .Some(b) = m.marks_frame(x) else { return .None }
+    let (ear, level) = marks_places(b.w, b.h)
+    let (across, down) = (at_x - b.x, at_y - b.y)
+    if across < ear.x - HANDLE_NEAR || across > ear.x + ear.w + HANDLE_NEAR || down < ear.y || down > level.y + level.h + HANDLE_NEAR { return .None }
+    if down <= ear.y + ear.h + HANDLE_NEAR { return .PictureHandle { id: x.id, index: catalog.DE_ESS_FREQ.to_u32() } }
+    let high = marks_y(level, MARKS_LOW + x.params[catalog.DE_ESS_RANGE])
+    let near = std.f64.abs(down - high) <= HANDLE_NEAR && across >= ear.x + ear.w - 2.0 * HANDLE_NEAR
+    .PictureHandle { id: x.id, index: (if near { catalog.DE_ESS_RANGE } else { catalog.DE_ESS_THRESHOLD }).to_u32() }
+}
+
+/// Moves what was taken. A press beside the line of the threshold or the frequency brings it there.
+fn Model.drag_marks(mut m: Model, x: session.Device, index: u32, d: Drag, t: Touch) {
+    let .Some(b) = m.marks_frame(x) else { return }
+    let .Some((p, stored)) = m.setting(x.id, index) else { return }
+    let old = m.held_from(m.setting_control(x.id, index)) ?? stored
+    let (ear, level) = marks_places(b.w, b.h)
+    let fine = if d.shift { 0.1 } else { 1.0 }
+    let want = if index == catalog.DE_ESS_FREQ.to_u32() {
+        let held = d.shift || std.f64.abs(d.x - b.x - ear.x - ear.w * de_ess_hz_part(old)) <= HANDLE_NEAR
+        if held && t.x == d.x { return }
+        de_ess_hz_at(if held { de_ess_hz_part(old) + (t.x - d.x) / ear.w * fine } else { (t.x - b.x - ear.x) / ear.w })
+    } else {
+        let each = -MARKS_LOW / level.h
+        let held = d.shift || index == catalog.DE_ESS_RANGE.to_u32() || std.f64.abs(d.y - b.y - marks_y(level, old)) <= HANDLE_NEAR
+        if held && t.y == d.y { return }
+        if held { old + (d.y - t.y) * each * fine } else { (b.y + level.y - t.y) * each }
+    }
+    let _ = write_setting(mut m, x.id, index, std.f64.clamp(three_digits(want), p.min, p.max))
+}
+
+/// Draws the picture `w` wide and `h` high. `x` has the settings as they sound now, `stored` those that the handles move.
+pub fn draw_de_esser_marks(mut v: ui.View<Msg>, m: Model, x: session.Device, stored: session.Device, w: f64, h: f64) {
+    let (ear, level) = marks_places(w, h)
+    let passed = m.de_ess_passed(x)
+    let caught = caught_in(passed)
+    let listens = x.params[catalog.DE_ESS_LISTEN] != 0.0
+    v.stack("drawn", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        v.decorative()
+        draw_ear(mut v, m, x, stored, ear)
+        // What is painted behind a closed part needs one of its own.
+        v.stack("caught", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_caught(mut v, x, stored, passed, caught, level) }
+    }
+    v.stack("line", ui.Box { w: px(w), h: px(h), pad: ui.Insets { left: level.x.to_f32(), top: (level.y - CHART_TOP).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+        draw_level_line(mut v, m, x, stored, passed, level)
+    }
+    // Over the chart, which would take the pointer for itself.
+    v.col("hands", ui.Box { w: px(w), h: px(h), pad: ui.Insets { left: 0.0, top: MARKS_HEAD_H.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.stack("area", ui.Box { w: .Fill, h: .Fill }) { mut v => v.decorative() }
+        v.on_input(|move e| { pointer(m, e, .Curve) })
+    }
+    v.row("head", ui.Box { w: px(w), h: px(MARKS_HEAD_H), align: .Center, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+        let most: f64 = 0.0
+        for c in caught { most = std.f64.max(most, c.most) }
+        let words = if listens && x.on { "Only what it takes away" } else if !x.on { "Switched off" } else if !passed.view_of().any({ p => p.before > MARKS_LOW }) { "Play to see it" }
+            else if caught.is_empty() { "No \u{201C}s\u{201D} caught" } else { "${caught.len()} caught, most ${short_number(most, 1)} dB" }
+        line(mut v, "words", words, 11.0, if listens { ui.FACE_SEMIBOLD } else { 0 }, if listens && x.on { LINK } else { TEXT })
+        v.space()
+        let index = catalog.DE_ESS_LISTEN.to_u32()
+        word_button(mut v, "listen", "Listen to what the de-esser takes away", if listens { "Listening" } else { "Listen" }, if listens { .On } else { .Plain }, 66.0, 20.0,
+            Msg.Device { msg: .Set { index, value: if listens { 0.0 } else { 1.0 } } }) { mut v => teach(mut v, m, .Setting { id: x.id, index }, pressed(listens), "") }
+    }
+}
+
+// The spectrum of the sound now, the part that the effect listens to, and its frequency as a line to drag.
+priv fn draw_ear(mut v: ui.View<Msg>, m: Model, x: session.Device, stored: session.Device, f: Frame) {
+    let small = ui.Font.aligned(10.0, 0, .Center)
+    for (hz, name) in [(1000.0f64, "1"), (2000.0, "2"), (5000.0, "5"), (10000.0, "10"), (20000.0, "20 kHz")] {
+        let at = std.f64.round(f.x + f.w * de_ess_hz_part(hz))
+        block(mut v, at, f.y, 1.0, f.h, rgb(MAP_VIEW))
+        write(mut v, name, if hz == 20000.0 { f.x + f.w - 34.0 } else { at - 17.0 }, f.y + f.h + 2.0, 36.0, 13.0, DIM_TEXT, small)
+    }
+    let e = m.effect_meters
+    if e.device == x.id && e.values.len() == WATCHED {
+        for i in MARKS_FIRST_BAND..BANDS {
+            let middle = de_ess_hz_part(20.0 * std.f64.pow(10.0, i.to_f64() / 10.0))
+            let half = 0.05 / std.f64.log10(MARKS_HZ_HIGH / MARKS_HZ_LOW)
+            let from = std.f64.round(f.x + f.w * std.f64.max(0.0, middle - half))
+            let to = std.f64.round(f.x + f.w * std.f64.min(1.0, middle + half))
+            let high = spectrum_height(e.at(BANDS_IN + i), f.h)
+            block(mut v, from, f.y + f.h - high, to - from - 1.0, high, rgb(SOFT_RULE))
+        }
+    }
+    block(mut v, f.x, f.y + f.h, f.w, 1.0, rgb(RULE))
+    // Half of the power comes through at both ends of it.
+    let hz = x.params[catalog.DE_ESS_FREQ]
+    let half = 0.5 / DE_ESS_WIDTH
+    let middle = std.f64.sqrt(1.0 + half * half)
+    let ink = if x.on { LINK } else { BUTTON_EDGE }
+    v.stack("heard", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        let from = f.x + f.w * std.f64.clamp(de_ess_hz_part(hz * (middle - half)), 0.0, 1.0)
+        let to = f.x + f.w * std.f64.clamp(de_ess_hz_part(hz * (middle + half)), 0.0, 1.0)
+        block(mut v, from, f.y, to - from, f.h, rgb(ink).with_alpha(0.25))
+        let at = std.f64.round(f.x + f.w * de_ess_hz_part(stored.params[catalog.DE_ESS_FREQ]))
+        block(mut v, at - 1.0, f.y, 2.0, f.h, rgb(ink))
+        marks_handle(mut v, at, f.y + f.h / 2.0, ink)
+    }
+}
+
+// The Q of the filter in `fx/de_esser.blood`.
+priv const DE_ESS_WIDTH: f64 = 1.5
+
+priv fn marks_handle(mut v: ui.View<Msg>, x: f64, y: f64, ink: u32) {
+    block(mut v, std.f64.round(x) - 5.0, std.f64.round(y) - 5.0, 11.0, 11.0, rgb(ink))
+    block(mut v, std.f64.round(x) - 4.0, std.f64.round(y) - 4.0, 9.0, 9.0, rgb(WHITE))
+}
+
+// A mark for each "s", and the highest that one can be, which is the range.
+priv fn draw_caught(mut v: ui.View<Msg>, x: session.Device, stored: session.Device, passed: [Passed], caught: [CaughtS], f: Frame) {
+    for db in [0.0f64, -20.0, -40.0, -60.0] {
+        let y = std.f64.round(marks_y(f, db))
+        block(mut v, f.x, y, f.w, 1.0, rgb(MAP_VIEW))
+        write(mut v, level_name(db), 0.0, y - 7.0, f.x - 4.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
+    }
+    let ink = if x.on { LINK } else { BUTTON_EDGE }
+    let each = f.w / MARKED.to_f64()
+    let first = MARKED - passed.len()
+    let floor = f.y + f.h
+    for c in caught {
+        for i in c.from..c.to {
+            let from = std.f64.round(f.x + (first + i).to_f64() * each)
+            let to = std.f64.round(f.x + (first + i + 1).to_f64() * each)
+            let top = marks_y(f, MARKS_LOW + passed[i].cut)
+            block(mut v, from, top, to - from, floor - top, rgb(ink).with_alpha(0.35))
+        }
+        let from = std.f64.round(f.x + (first + c.from).to_f64() * each)
+        let to = std.f64.round(f.x + (first + c.to).to_f64() * each)
+        block(mut v, from, std.f64.round(marks_y(f, MARKS_LOW + c.most)) - 1.0, std.f64.max(2.0, to - from - 2.0), 2.0, rgb(ink))
+    }
+    let y = marks_y(f, MARKS_LOW + stored.params[catalog.DE_ESS_RANGE])
+    block(mut v, f.x + f.w - 40.0, std.f64.round(y), 36.0, 1.0, rgb(ink))
+    marks_handle(mut v, f.x + f.w - 6.0, y, ink)
+}
+
+// The level of the sound that comes in, with the threshold as a line that can be dragged.
+priv fn draw_level_line(mut v: ui.View<Msg>, m: Model, x: session.Device, stored: session.Device, passed: [Passed], f: Frame) {
+    let first = MARKED - passed.len()
+    let levels = [if i < first { MARKS_LOW } else { std.f64.clamp(passed[i - first].before, MARKS_LOW, 0.0) } for i in 0..MARKED]
+    let data = poraui.ChartData.new(["" for _ in 0..MARKED], [poraui.ChartSeries { label: "Level", values: move levels, color: .Some(pora(if x.on { FILL } else { BUTTON_EDGE })) }], .Fixed { places: 0 })
+        .with_unit("", " dB").with_range(.Some(MARKS_LOW), .Some(0.0))
+        .with_targets([poraui.ChartTarget { value: stored.params[catalog.DE_ESS_THRESHOLD], label: "Threshold", color: .Some(pora(SIGNAL)) }])
+    let theme = poraui.theme.Theme { disabled_opacity: 1.0, ..pora_theme(m) }
+    poraui.line_chart(mut v, "chart", "Level of the last four seconds", data, poraui.ChartState.new(), theme, poraui.Chart {
+        width: (f.w + CHART_LEFT_OVER).to_f32(), height: (f.h + CHART_TOP + CHART_LEFT_OVER).to_f32(), curve: .Linear, grid: false, axes: false, legend: false
+        tooltip: false, line_width: 1.5, animate: false, disabled: true
+    }, { _ => Msg.Hover { grab: .None } })
+}

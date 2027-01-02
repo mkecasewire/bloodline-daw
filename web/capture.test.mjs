@@ -91,7 +91,8 @@ test('a captured performance sounds like it did live', () => {
   x.app_transport(app, frames / RATE, false)
   step()
   const before = plan()[15]
-  click(1440 / 2 + 190 - 14 - 55, 900 / 3 + 124 - 14 - 13)
+  // "Add to song" in the lower right corner of the question, which is 440 by 236.
+  click(1440 / 2 + 220 - 14 - 55, (900 - 236) / 3 + 236 - 14 - 13)
   const words = plan()
   assert.equal(before, 2)
   assert.ok(words[15] > 10, 'the performance is not in the song')

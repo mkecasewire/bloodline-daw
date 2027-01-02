@@ -7,6 +7,8 @@ priv const JUMP_S: f64 = 0.05
 /// Where playback is. While playing, `at` was the position at `since` on the UI clock.
 @derive(Copy)
 pub struct Clock {
+    reed_turn: f64 = 0.0
+    pipe_sag: f64 = 0.0
     pub playing: bool = false
     pub at: f64 = 0.0
     pub since: u64 = 0
@@ -41,7 +43,8 @@ pub fn Model.place(mut m: Model, at: f64, playing: bool) {
         m.keep_cells()
         m.strip.paused_from = .Some(m.marker)
     } else if !m.clock.playing && playing { m.forget_cells() }
-    m.clock = Clock { playing, at, since: m.clock.now, now: m.clock.now }
+    m.clock = Clock { playing, at, since: m.clock.now, now: m.clock.now, reed_turn: m.clock.reed_turn }
+    m.pass_which()
 }
 
 /// A report from the engine; see `app_transport`.
@@ -49,6 +52,7 @@ pub fn Model.transport(mut m: Model, at: f64, playing: bool) {
     if !at.is_finite() || at < 0.0 { return }
     if playing && m.clock.playing { m.ticked = true } else { m.stale = true }
     if m.follow_take(at, playing) || m.follow_practice(at, playing) { return }
+    if !playing && m.vst.stands.hearing { m.quiet_stand(); return }
     if !playing && m.clashes.listening.is_some() { m.quiet_clash(); return }
     if playing && m.clock.playing {
         m.clock.report = .Some(at)
@@ -63,31 +67,51 @@ pub fn Model.tick(mut m: Model, now: u64) {
     // The UI clock never runs backwards.
     let before = m.clock.now
     m.clock.now = std.num.max(now, before)
+    m.gather_toasts()
+    m.time_toasts()
+    m.stamp_drum_hits()
     // No further than a tenth of a second at once, should a frame take longer.
     let passed = std.f64.min(0.1, (m.clock.now - before).to_f64() / 1000000000.0)
+    m.tick_starts()
     m.scroll_drag(passed)
     m.scroll_notes(passed)
+    if m.dock is .Some(d) && d.rhythm.queued.is_some() { m.rhythm_due() }
     m.list_files()
+    m.tick_echo_lights()
+    m.sample_visible()
     m.sync_sample_view()
+    m.sync_sampled_show()
     m.place_builtins()
     m.place_folder_kit()
+    m.list_captured()
     m.list_grid()
+    m.list_map_line()
+    m.plan_smooth()
     m.sync_cell_lane()
     m.sync_notes()
+    m.sync_which()
     m.tick_fade()
     m.tick_moves()
+    m.tick_positions()
     m.sound_written()
+    m.sound_tuning()
     m.sync_autos()
     m.check_takes()
     m.hold_marks()
     m.check_tracks()
     m.check_hues()
+    m.check_colours()
     m.check_changes()
+    m.tick_versions()
     m.check_hint()
     m.turn_rotor(passed)
+    m.tick_reeds(passed)
     m.fade_space(passed)
     m.turn_rotary(passed)
-    if !m.rotor.still && m.face.device != 0 && m.song.device(m.face.device) is .Some(wind) && wind.on && (wind.kind == catalog.BS_WOODWINDS || wind.kind == catalog.EKEYS || wind.kind == catalog.STRINGS_SECTION || wind.kind == catalog.MINNOW) {
+    m.light_rhythm()
+    m.turn_wheel()
+    m.tick_pipe_sag(passed)
+    if !m.rotor.still && m.face.device != 0 && m.song.device(m.face.device) is .Some(wind) && wind.on && (wind.kind == catalog.PIANOFORTE || wind.kind == catalog.BS_WOODWINDS || wind.kind == catalog.EKEYS || wind.kind == catalog.MINNOW || wind.kind == catalog.SYNTH80) {
         for track in m.song.project().tracks {
             if track.instrument is .Some(inst) && inst.id == wind.id && m.sounding_on(track.id).any({ on => on }) {
                 m.rotor.turns = true
@@ -96,20 +120,28 @@ pub fn Model.tick(mut m: Model, now: u64) {
         }
     }
     m.advance_bow(passed)
+    m.advance_section(passed)
     m.advance_strum()
     m.advance_kick()
     m.advance_chip()
     m.shake_strings(passed)
     m.shake_bass_guitar(passed)
+    m.shake_bass_show(passed)
     m.shake_mallets(passed)
     m.follow_harmonics(passed)
     m.run_drum_light()
+    m.follow_synth()
+    m.shake_struck(passed)
+    m.follow_bass_path()
     m.advance_juniper(passed)
     m.advance_drone(passed)
     m.advance_choir(passed)
     m.advance_vector(passed)
     m.advance_six(passed)
     m.advance_phase(passed)
+    m.advance_dice()
+    m.advance_ornament()
+    m.advance_canon()
     tick_practice(mut m)
     m.check_ears()
     m.keep_late()
@@ -120,9 +152,17 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.check_tour()
     m.fly_light()
     m.check_fill()
+    m.check_drummer()
     m.tick_chain()
     if m.clashes.listening.is_some() && (!(m.menu is .Clashes) || !m.clock.playing || m.clock.now >= m.clashes.until) { m.quiet_clash() }
     m.pace_meters(passed)
+    m.follow_organ(passed)
+    m.hear_clip_velocities()
+    m.follow_glitch()
+    // Rings of the Drum machine still run after a hit, also when the song is stopped.
+    if m.face.device != 0 && m.song.device(m.face.device) is .Some(kit) && kit.kind == catalog.DRUMS && m.drums_show_live() { m.ticked = true }
+    m.hear_hold_clips()
+    m.tick_tape_waver(passed)
     if !m.clock.playing { return }
     m.ticked = true
     let reached = m.position()
@@ -161,7 +201,7 @@ pub fn Model.meters(mut m: Model, peaks: [f32]) {
         m.levels.push(Level { now: std.f64.max(x, was.now * 0.8), peak: std.f64.max(x, was.peak * 0.97) })
     }
     // Active stereo reports wake the host, so release the scope at silence.
-    if !m.mix_view.open && m.face.device != 0 && m.song.device(m.face.device) is .Some(x) && x.kind == catalog.SIBYL {
+    if !m.mix_view.open && m.face.device != 0 && m.song.device(m.face.device) is .Some(x) && (x.kind == catalog.SIBYL || x.kind == catalog.WINDS) {
         m.check_mix_view()
     }
     m.ticked = true

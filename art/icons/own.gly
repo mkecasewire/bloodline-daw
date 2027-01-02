@@ -209,3 +209,62 @@ icon organ-pipes in=music tags=organ,pipes
 icon f-holes in=music tags=violin,strings
   path M10 5A2.25 2.25 0 1 0 7.25 6.5C9 10 5 14 6.75 17.5A2.25 2.25 0 1 1 4 19
   path M14 5A2.25 2.25 0 1 1 16.75 6.5C15 10 19 14 17.25 17.5A2.25 2.25 0 1 0 20 19
+
+icon fx-compress in=media tags=dynamics,threshold
+  line 3 21 14 10 21 8
+  line 8 3 8 11
+  line 4 7 8 11 12 7
+
+icon fx-limit in=media tags=dynamics,ceiling
+  line 3 4 21 4
+  line 3 21 15 9 21 9
+
+icon fx-taps in=media tags=echo,rhythm
+  line 3 4 3 20
+  line 8 14 8 20
+  line 14 8 14 20
+  line 21 16 21 20
+
+icon fx-delay in=media tags=echo,time
+  line 3 3 3 21
+  line 9 6 9 18
+  line 15 8 15 16
+  line 21 10 21 14
+
+icon fx-reverb in=media tags=diffuse,space
+  line 3 5 3 19
+  path M8 5Q15 12 8 19
+  path M15 3Q24 12 15 21
+
+icon fx-room in=media tags=reflection,space
+  line 3 5 3 19
+  path M8 5Q15 12 8 19
+  line 15 3 21 3 21 21 15 21
+
+icon fx-space in=media tags=shimmer,space
+  line 3 5 3 19
+  path M8 5Q15 12 8 19
+  line 18 3 18 11
+  line 14 7 22 7
+  path M19 14Q18 18 15 21
+
+icon fx-crush in=media tags=bit,steps
+  line 2 12 5 12 5 5 10 5 10 12 14 12 14 19 19 19 19 12 22 12
+
+icon fx-duck in=media tags=beat,sidechain
+  path M3 5H6V19Q14 19 17 5H21
+
+icon fx-clip in=media tags=peaks,clip
+  line 2 12 6 5 10 5 14 19 18 19 22 12
+  line 2 2 12 2
+  line 12 22 22 22
+
+icon fx-flange in=media tags=comb,sweep
+  path M2 4Q5 33 9 4Q12 33 15 4Q19 33 22 4
+
+icon fade-out in=music tags=fade,outro,volume
+  line 3 3 3 21
+  line 7.5 5 7.5 19
+  line 12 7 12 17
+  line 16.5 9 16.5 15
+  line 21 11 21 13

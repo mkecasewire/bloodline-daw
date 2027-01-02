@@ -14,9 +14,13 @@
 /// The filters are trapezoidal state-variable filters. Without a key the effect takes nothing away.
 namespace fx
 
-priv const MAKE_BANDS: u64 = 24
+/// How many bands Make room measures, from 40 Hz to 16 kHz.
+pub const MAKE_ROOM_BANDS: u64 = 24
+priv const MAKE_BANDS: u64 = MAKE_ROOM_BANDS
 priv const MAKE_LOWEST: f64 = 40.0
 priv const MAKE_HIGHEST: f64 = 16_000.0
+/// Key level of each band, then how far that band is turned down, both in dB.
+pub const MAKE_ROOM_HEARD: u64 = 2 * MAKE_ROOM_BANDS
 /// How sharp the bells are, and each of the two filters in a row that measure.
 priv const MAKE_BELL_Q: f64 = 1.7
 priv const MAKE_KEY_Q: f64 = 3.0
@@ -89,7 +93,12 @@ priv fn make_room_width(q: f64, omega: f64) -> f64 {
     2.0 * std.f64.sinh(half * omega / std.f64.sin(omega))
 }
 
-priv fn make_room_hz(i: u64) -> f64 { MAKE_LOWEST * std.f64.pow(MAKE_HIGHEST / MAKE_LOWEST, i.to_f64() / (MAKE_BANDS - 1).to_f64()) }
+/// The centre of band `i`, in Hz. 0 if there is no such band.
+pub fn make_room_band_hz(i: u64) -> f64 {
+    if i >= MAKE_BANDS { 0.0 } else { MAKE_LOWEST * std.f64.pow(MAKE_HIGHEST / MAKE_LOWEST, i.to_f64() / (MAKE_BANDS - 1).to_f64()) }
+}
+
+priv fn make_room_hz(i: u64) -> f64 { make_room_band_hz(i) }
 
 priv fn new_make_room(rate: f64) -> MakeRoom {
     // About 0.7 ms.
@@ -165,6 +174,22 @@ priv fn make_room_reset(mut u: MakeRoom) {
         x.share = 0.0
         x.slope = 0.0
         x.goal = 0.0
+    }
+}
+
+/// Writes the key of each band and how far it is turned down, if `out` holds `MAKE_ROOM_HEARD` numbers.
+priv fn make_room_heard(u: MakeRoom, mut out: [f32]) {
+    if out.len() < MAKE_ROOM_HEARD { return }
+    for i in 0..MAKE_ROOM_BANDS {
+        if i < u.bands.len() {
+            let level = u.bands[i].level
+            out[i] = std.f64.max(-120.0, if level.is_finite() { level } else { -120.0 }).to_f32()
+            let cut = u.bands[i].wish
+            out[MAKE_ROOM_BANDS + i] = std.f64.max(0.0, if cut.is_finite() { cut } else { 0.0 }).to_f32()
+        } else {
+            out[i] = -120.0
+            out[MAKE_ROOM_BANDS + i] = 0.0
+        }
     }
 }
 

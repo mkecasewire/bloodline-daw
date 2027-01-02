@@ -1,0 +1,93 @@
+/// The confirmation questions share one look, and the safe answer is the one that waits.
+namespace app
+
+priv fn question_focus_name(r: Rig) -> str {
+    let id = r.s.win.focused().bits
+    let bytes = Vec.filled<u8>(30000, 0)
+    let _ = r.s.copy_names(mut bytes)
+    for n in r.s.controls { if n.id == id { return spoken_part(bytes, n.label_at, n.label_len) } }
+    ""
+}
+
+priv fn unused_files(mut r: Rig) -> u32 {
+    let n = 8000u64
+    let data: Vec<f32> = [0.5f32 for _ in 0..n]
+    let keep = r.m.song.begin_sample("History", 8000.0, 1, n) ?? 0
+    assert r.m.song.feed_sample(keep, data, data)
+    let remove = r.m.song.begin_sample("Discard", 8000.0, 1, n) ?? 0
+    assert r.m.song.feed_sample(remove, data, data)
+    let clip = r.m.song.add_clip(1, keep, 30.0) ?? 0
+    assert r.m.song.delete_clips([clip])
+    r.redraw()
+    remove
+}
+
+test "Enter never deletes by accident" {
+    let r = Rig.new()
+    let remove = unused_files(mut r)
+    r.press_button("Remove unused")
+    assert r.m.menu is .RemoveUnused && question_focus_name(r) == "Cancel"
+    r.key(0, 13.0)
+    assert r.m.menu is .None && r.m.song.sample(remove).is_some()
+}
+
+test "the focus goes back to where it was" {
+    let r = Rig.new()
+    let _ = unused_files(mut r)
+    r.tab_to("Remove unused")
+    r.key(0, 13.0)
+    assert r.m.menu is .RemoveUnused && question_focus_name(r) == "Cancel"
+    r.key(0, 27.0)
+    assert r.m.menu is .None && question_focus_name(r) == "Remove unused"
+}
+
+test "each question of today still asks, or is named here" {
+    let r = Rig.new()
+    let _ = unused_files(mut r)
+    r.press_button("Remove unused")
+    assert !r.controls("Cancel").is_empty() && !r.controls("Remove files").is_empty()
+    r.press_button("Cancel")
+    r.m.host.save = 2
+    r.redraw()
+    r.m.menu = .Replace { demo: false }
+    r.redraw()
+    assert !r.controls("Cancel").is_empty() && !r.controls("New project").is_empty()
+    r.key(0, 27.0)
+    r.m.menu = .OpenFile
+    r.redraw()
+    assert !r.controls("Cancel").is_empty() && !r.controls("Open file").is_empty()
+    r.key(0, 27.0)
+    r.m.menu = .Capture
+    r.redraw()
+    assert !r.controls("Not now").is_empty() && !r.controls("Add to song").is_empty() && !r.controls("Discard").is_empty()
+    r.key(0, 27.0)
+    r.m.menu = .KeepPlayed
+    r.redraw()
+    assert !r.controls("Not now").is_empty() && !r.controls("Replace").is_empty() && !r.controls("Forget them").is_empty()
+    r.key(0, 27.0)
+    r.m.menu = .ReplaceCell
+    r.redraw()
+    assert !r.controls("Cancel").is_empty() && !r.controls("Replace").is_empty()
+}
+
+test "a host question puts the focus on Not now even without a message" {
+    let r = Rig.new()
+    r.m.menu = .KeepPlayed
+    r.redraw()
+    assert question_focus_name(r) == "Not now"
+    r.key(0, 13.0)
+    assert r.m.menu is .None
+}
+
+test "the confirmation names the song or version chosen on the second page" {
+    let songs = Rig.new()
+    songs.songs()
+    songs.press_button("Older")
+    songs.press_button("Delete…")
+    assert song_delete_title(songs.m.songs) == "Delete “Song 6”?"
+    let versions = Rig.new()
+    versions.versions(true)
+    versions.press_button("Older")
+    versions.press_button("Delete…")
+    assert version_delete_title(versions.m.versions) == "Delete “Mix 6”?"
+}

@@ -10,6 +10,8 @@ pub const MAX_MIXES: u64 = 16
 priv struct Mix {
     id: u32
     name: str
+    // Milliseconds since 1970 when it was kept; 0 if that was not known.
+    kept: u64 = 0
     // The main track.
     gain: f64
     effects: Vec<u32>
@@ -47,6 +49,11 @@ pub struct MixGaps {
 /// The ids and names of the mixes, the oldest first.
 pub fn Session.mixes(s: Session) -> Vec<(u32, str)> { [(x.id, x.name.clone()) for x in s.p.mixes] }
 
+/// When a mix was kept, in milliseconds since 1970, or 0 if that was not known.
+pub fn Session.mix_kept(s: Session, id: u32) -> u64 {
+    if s.p.mixes.find_index({ x => x.id == id }) is .Some(i) { s.p.mixes[i].kept } else { 0 }
+}
+
 /// Whether a mix sets everything as it does in another version of the song, whatever it is called. False if one of them lacks it.
 pub fn Session.same_mix(s: Session, other: Session, id: u32) -> bool {
     let (.Some(i), .Some(k)) = (s.p.mixes.find_index({ x => x.id == id }), other.p.mixes.find_index({ x => x.id == id })) else { return false }
@@ -67,7 +74,10 @@ priv fn same_places(p: Project, a: [u32], q: Project, b: [u32]) -> bool {
 }
 
 /// Keeps the mix as it is now. `.None` for a blank name, with `MAX_MIXES`, and if the settings of plugins need too much room.
-pub fn Session.keep_mix(mut s: Session, name: str) -> Option<u32> {
+pub fn Session.keep_mix(mut s: Session, name: str) -> Option<u32> { s.keep_mix_at(name, 0) }
+
+/// The same, with the time it was kept, in milliseconds since 1970, or 0 if that is not known.
+pub fn Session.keep_mix_at(mut s: Session, name: str, kept: u64) -> Option<u32> {
     let .Some(own) = clean_name(name) else { return .None }
     if s.p.mixes.len() >= MAX_MIXES { return .None }
     let before = s.p.clone()
@@ -78,7 +88,7 @@ pub fn Session.keep_mix(mut s: Session, name: str) -> Option<u32> {
         effects: pooled(mut pool, t.effects), macros: t.macros.clone()
     } for t in s.p.tracks]
     let effects = pooled(mut pool, s.p.main_effects)
-    s.p.mixes.push(Mix { id, name: own, gain: s.p.master_gain, effects, macros: s.p.main_macros.clone(), tracks })
+    s.p.mixes.push(Mix { id, name: own, kept, gain: s.p.master_gain, effects, macros: s.p.main_macros.clone(), tracks })
     s.p.mix_devices = pool
     if finish(mut s, move before) { .Some(id) } else { .None }
 }
@@ -239,6 +249,105 @@ priv fn turned_down(s: Session, move p: Project) -> Project {
     }
     for l in mut out.main_lanes { if l.target == 0 && l.param == VOLUME { for x in mut l.points { x.value *= s.quieter } } }
     out
+}
+
+/// One setting of a mix, as it stands for comparing.
+priv struct MixFace {
+    id: u32
+    sends: Vec<Send> = []
+    macros: Vec<Macro>
+    effects: Vec<Device>
+    name: str
+    gain: f64
+    pan: f64
+    mute: bool
+}
+
+priv struct MixBit {
+    weight: f64
+    text: str
+}
+
+priv fn mix_db(gain: f64) -> f64 { if gain > 0.0001 { 20.0 * std.f64.log10(gain) } else { -80.0 } }
+
+priv fn mix_db_text(db: f64) -> str {
+    let n = std.f64.round(std.f64.abs(db) * 10.0) / 10.0
+    let whole = n.to_u64()
+    let tenth = std.f64.round((n - whole.to_f64()) * 10.0).to_u64()
+    if tenth == 0 { "$whole" } else { "$whole.$tenth" }
+}
+
+priv fn kinds_on(chain: [Device]) -> Vec<u32> { [d.kind for d in chain if d.on] }
+
+priv fn faces_of_project(p: Project) -> Vec<MixFace> {
+    let out: Vec<MixFace> = [MixFace { id: 0, name: "Main", gain: p.master_gain, pan: 0.0, mute: false, effects: p.main_effects.clone(), macros: p.main_macros.clone() }]
+    for t in p.tracks {
+        out.push(MixFace { id: t.id, name: t.name.clone(), gain: t.gain, pan: t.pan, mute: t.mute, sends: t.sends.clone(), macros: t.macros.clone(), effects: t.effects.clone() })
+    }
+    out
+}
+
+priv fn faces_of(s: Session, id: u32) -> Option<Vec<MixFace>> {
+    if id == 0 {
+        if s.trial && s.base is .Some(b) { return .Some(faces_of_project(b)) }
+        return .Some(faces_of_project(s.p))
+    }
+    let .Some(i) = s.p.mixes.find_index({ x => x.id == id }) else { return .None }
+    let mix: view Mix = s.p.mixes[i]
+    let out: Vec<MixFace> = [MixFace { id: 0, name: "Main", gain: mix.gain, pan: 0.0, mute: false, macros: mix.macros.clone(), effects: [s.p.mix_devices[k.to_u64()].clone() for k in mix.effects] }]
+    for t in mix.tracks {
+        out.push(MixFace { id: t.id, name: t.name.clone(), gain: t.gain, pan: t.pan, mute: t.mute, sends: t.sends.clone(), macros: t.macros.clone(), effects: [s.p.mix_devices[k.to_u64()].clone() for k in t.effects] })
+    }
+    .Some(move out)
+}
+
+priv fn kind_label(kind: u32) -> str { catalog.kind_name(kind) ?? "effect" }
+
+/// What differs between two mixes, the largest first. `0` is the song as it was before comparing. Empty if one is missing.
+pub fn Session.mix_bits(s: Session, a: u32, b: u32) -> Vec<str> {
+    s.mix_bits_for(a, b, false, .None)
+}
+
+/// The differences within the scope of the comparison.
+pub fn Session.mix_bits_for(s: Session, a: u32, b: u32, volumes: bool, only: Option<Vec<u32>>) -> Vec<str> {
+    let (.Some(faces_a), .Some(faces_b)) = (faces_of(s, a), faces_of(s, b)) else { return [] }
+    let bits: Vec<MixBit> = []
+    for i in 0..faces_b.len() {
+        let x: view MixFace = faces_b[i]
+        if only is .Some(ids) && !has(ids, x.id) { continue }
+        let .Some(j) = faces_a.view_of().find_index({ y => y.id == x.id }) else {
+            bits.push(MixBit { weight: 4.0, text: "${x.name} only in the second" })
+            continue
+        }
+        let y: view MixFace = faces_a[j]
+        let db = mix_db(x.gain) - mix_db(y.gain)
+        if std.f64.abs(db) >= 0.1 { bits.push(MixBit { weight: std.f64.abs(db), text: "${x.name} ${if db > 0.0 { "+" } else { "−" }}${mix_db_text(db)} dB" }) }
+        else if x.gain != y.gain { bits.push(MixBit { weight: 0.05, text: "${x.name} volume" }) }
+        if volumes { continue }
+        if i != j { bits.push(MixBit { weight: 0.1, text: "${x.name} moved" }) }
+        if x.mute != y.mute { bits.push(MixBit { weight: 3.0, text: if x.mute { "${x.name} muted" } else { "${x.name} unmuted" } }) }
+        if x.pan != y.pan { bits.push(MixBit { weight: 1.0 + std.f64.abs(x.pan - y.pan), text: "${x.name} pan" }) }
+        if x.sends != y.sends { bits.push(MixBit { weight: 1.5, text: "${x.name} send" }) }
+        if x.macros != y.macros { bits.push(MixBit { weight: 1.5, text: "${x.name} macros" }) }
+        if x.effects == y.effects { continue }
+        let old = kinds_on(y.effects)
+        let now = kinds_on(x.effects)
+        let count = bits.len()
+        for kind in old { if !has(now, kind) { bits.push(MixBit { weight: 2.0, text: "${x.name} without ${kind_label(kind)}" }) } }
+        for kind in now { if !has(old, kind) { bits.push(MixBit { weight: 1.9, text: "${x.name} with ${kind_label(kind)}" }) } }
+        for d in x.effects {
+            if y.effects.view_of().any({ e => e.id == d.id && e.kind == d.kind && e.on == d.on && e != d }) {
+                bits.push(MixBit { weight: 1.7, text: "${x.name} ${kind_label(d.kind)} changed" })
+            }
+        }
+        if count == bits.len() { bits.push(MixBit { weight: 1.6, text: "${x.name} effects changed" }) }
+    }
+    for y in faces_a {
+        if only is .Some(ids) && !has(ids, y.id) { continue }
+        if faces_b.view_of().find_index({ x => x.id == y.id }).is_none() { bits.push(MixBit { weight: 4.0, text: "${y.name} only in the first" }) }
+    }
+    bits.sort_by { p, q => if p.weight > q.weight { Ordering.Less } else if p.weight < q.weight { Ordering.Greater } else { Ordering.Equal } }
+    [bit.text.clone() for bit in bits]
 }
 
 // Checks the mixes of a file. What depends on the song is checked when one is used.

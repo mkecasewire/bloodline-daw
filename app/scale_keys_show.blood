@@ -1,0 +1,279 @@
+/// The small keyboard of the Scale effect: twelve keys, those of the scale lit, and arrows from a wrong tone to the one it becomes.
+namespace app;
+
+/// White keys of one octave, C to B.
+priv const SCALE_WHITES: [u32; 7] = [0, 2, 4, 5, 7, 9, 11]
+/// Black keys, with the white key they sit after.
+priv const SCALE_BLACKS: [(u32, u64); 5] = [(1, 0), (3, 1), (6, 3), (8, 4), (10, 5)]
+priv const SCALE_GROUP: poraui.ToggleButtonGroup = poraui.ToggleButtonGroup {
+    selection_mode: .Multiple, required: true, detached: true, separators: false, full_width: true, size: .Sm, radius: .Sm
+}
+
+/// Where Scale sends a pitch class, 0 for C. `.None` if it drops the key.
+pub fn scale_keys_to(x: session.Device, class: u32) -> Option<u32> {
+    if class > 11 || x.params.len() < catalog.SCALE_MAP.to_u64() + 12 { return .None }
+    let pitch = 60i64 + class.to_i64()
+    let .Some(out) = scale_keys_pitch(x, pitch) else { return .None }
+    if out < 0 || out > 127 { return .None }
+    .Some((out % 12).to_u32())
+}
+
+/// Whether this pitch class belongs to the scale as it sounds now, before transpose.
+pub fn scale_keys_in(x: session.Device, class: u32) -> bool {
+    let plain = x.clone()
+    if plain.params.len() > catalog.SCALE_TRANSPOSE.to_u64() { plain.params[catalog.SCALE_TRANSPOSE.to_u64()] = 0.0 }
+    scale_keys_to(plain, class) is .Some(to) && to == class
+}
+
+/// The seven white keys of C major, as pitch classes.
+pub fn scale_keys_c_major() -> [u32; 7] { SCALE_WHITES }
+
+// Pitch classes have no octave. Low and High only limit which incoming keys the effect changes.
+priv fn scale_keys_pitch(x: session.Device, pitch: i64) -> Option<i64> {
+    let tonic = x.params[catalog.SCALE_TONIC.to_u64()]
+    let scale = x.params[catalog.SCALE_SCALE.to_u64()]
+    let up = x.params[catalog.SCALE_TRANSPOSE.to_u64()].to_i64()
+    if scale.to_u32() == catalog.SCALE_OWN {
+        let step = (pitch + 12 - tonic.to_i64()) % 12
+        let to = x.params[catalog.SCALE_MAP.to_u64() + step.to_u64()].to_i64()
+        return if to == 0 { .None } else { .Some(pitch - step + to - 1 + up) }
+    }
+    if x.params[catalog.SCALE_DROP.to_u64()] == 1.0 && !scale_keys_named(pitch, tonic, scale) { return .None }
+    .Some(scale_keys_snap(pitch, tonic, scale) + up)
+}
+
+priv fn scale_keys_named(pitch: i64, tonic: f64, scale: f64) -> bool {
+    if scale < 0.0 || scale.to_u32() >= catalog.SCALE_OWN { return false }
+    let bits = notefx.scale_bits(tonic.to_u32() % 12, scale.to_u32())
+    (bits >> ((pitch % 12 + 12) % 12).to_u32()) & 1 == 1
+}
+
+priv fn scale_keys_snap(pitch: i64, tonic: f64, scale: f64) -> i64 {
+    for away in 0..12i64 {
+        if pitch - away >= 0 && scale_keys_named(pitch - away, tonic, scale) { return pitch - away }
+        if pitch + away <= 127 && scale_keys_named(pitch + away, tonic, scale) { return pitch + away }
+    }
+    pitch
+}
+
+priv fn scale_keys_bits(x: session.Device) -> u32 {
+    let bits = 0u32
+    for i in 0..12u32 { if scale_keys_in(x, i) { bits |= 1u32 << i } }
+    bits
+}
+
+priv fn scale_keys_name(m: Model, x: session.Device) -> str {
+    let scale = x.params[catalog.SCALE_SCALE.to_u64()].to_u32()
+    let tonic = m.tone(x.params[catalog.SCALE_TONIC.to_u64()].to_i32())
+    if scale == catalog.SCALE_OWN { "Own notes" }
+    else if scale.to_u64() < notefx.SCALE_NAMES.len { "$tonic ${notefx.SCALE_NAMES[scale.to_u64()]}" }
+    else { "Scale" }
+}
+
+priv fn scale_keys_items(m: Model) -> Vec<poraui.Item> {
+    [poraui.Item { key: "$i", label: m.tone(i.to_i32()) } for i in 0..12u32]
+}
+
+priv fn scale_keys_toggles(mut v: ui.View<Msg>, items: [poraui.Item], selected: poraui.core.SelectedKeys, t: poraui.theme.Theme, key: str, from: u64) {
+    poraui.toggle_button_group(mut v, key, items, selected, t, SCALE_GROUP) { e =>
+        match e {
+            .Toggle { index } => Msg.ScaleKeys { event: .Toggle { index: index + from } }
+            .Focus { nav } => Msg.ScaleKeys { event: .Focus { nav } }
+        }
+    }
+}
+
+priv fn scale_keys_selected(x: session.Device) -> poraui.core.SelectedKeys {
+    let keys: Vec<str> = []
+    for i in 0..12u32 { if scale_keys_in(x, i) { keys.push("$i") } }
+    poraui.core.SelectedKeys.from_keys(keys, .Multiple)
+}
+
+/// The keys that sound on the track of the open Scale, before the effect.
+priv fn Model.scale_keys_held(m: Model) -> [bool; 128] {
+    let .Some(d) = m.dock else { return [false; 128] }
+    m.sounding_on(d.track)
+}
+
+priv fn scale_keys_classes(held: [bool; 128]) -> [bool; 12] {
+    let out = [false; 12]
+    for k in 0..128u64 { if held[k] { out[k % 12] = true } }
+    out
+}
+
+/// Picture of Scale: device, width and height. The same function can stand in a larger window.
+pub fn scale_keys_show(mut v: ui.View<Msg>, m: Model, stored: session.Device, w: f64, h: f64) {
+    if stored.kind != catalog.NOTE_SCALE || w < 80.0 || h < 80.0 { return }
+    let x = m.heard(stored)
+    let held = m.scale_keys_held()
+    let arrive = scale_keys_classes(held)
+    let leave = [false; 12]
+    for i in 0..12u32 {
+        if !arrive[i.to_u64()] { continue }
+        if scale_keys_to(x, i) is .Some(to) { leave[to.to_u64()] = true }
+    }
+    let silent = held.all({ k => !k })
+    let still = m.rotor.still || silent
+    v.col("scale-keys", ui.Box { w: px(w), h: px(h), gap: 6.0 }) { mut v =>
+        v.stack("name", ui.Box { w: .Fill, h: px(16.0) }) { mut v =>
+            write(mut v, scale_keys_name(m, x), 0.0, 0.0, w, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+        }
+        let keys_h = std.f64.max(48.0, h - 16.0 - 72.0 - 18.0)
+        scale_keys_piano(mut v, m, x, w, keys_h, arrive, leave, still)
+        let t = pora_theme(m)
+        let items = scale_keys_items(m)
+        // Two rows of six: twelve names with PoraUI's padding do not fit on one line of the picture.
+        scale_keys_toggles(mut v, items[0..6], scale_keys_selected(x), t, "scale-tones-low", 0)
+        scale_keys_toggles(mut v, items[6..12], scale_keys_selected(x), t, "scale-tones-high", 6)
+    }
+}
+
+// Piano keys and arrows. Triangles of the arrows sit on the canvas so they stay whole in Chromium and Firefox.
+priv fn scale_keys_piano(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64, arrive: [bool; 12], leave: [bool; 12], still: bool) {
+    let white_w = w / 7.0
+    let black_w = white_w * 0.62
+    let black_h = h * 0.58
+    v.stack("piano", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        v.decorative()
+        for i in 0..7u64 {
+            let class = SCALE_WHITES[i]
+            let lit = scale_keys_in(x, class)
+            let colour = if arrive[class.to_u64()] || leave[class.to_u64()] { KEY_DOWN } else if lit { ON } else { IVORY }
+            block(mut v, white_w * i.to_f64(), 0.0, white_w - 1.0, h, rgb(colour))
+            write(mut v, m.tone(class.to_i32()), white_w * i.to_f64(), h - 16.0, white_w - 1.0, 14.0, if lit || arrive[class.to_u64()] { CHALK } else { TEXT }, ui.Font.aligned(10.0, 0, .Center))
+        }
+        for (class, after) in SCALE_BLACKS {
+            let lit = scale_keys_in(x, class)
+            let colour = if arrive[class.to_u64()] || leave[class.to_u64()] { KEY_DOWN } else if lit { ON } else { EBONY }
+            let left = white_w * (after + 1).to_f64() - black_w / 2.0
+            block(mut v, left, 0.0, black_w, black_h, rgb(colour))
+        }
+        v.canvas_static("arrows", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
+            for i in 0..12u32 {
+                let .Some(to) = scale_keys_to(x, i) else { continue }
+                if to == i { continue }
+                let (ax, ay) = scale_keys_spot(i, w, h)
+                let (bx, by) = scale_keys_spot(to, w, h)
+                scale_keys_arrow(mut c, ax, ay, bx, by, rgb(if arrive[i.to_u64()] && !still { SIGNAL } else { TEXT }))
+            }
+        })
+    }
+}
+
+priv fn scale_keys_spot(class: u32, w: f64, h: f64) -> (f32, f32) {
+    let white_w = w / 7.0
+    if class is 1 | 3 | 6 | 8 | 10 {
+        let after = if class == 1 { 0u64 } else if class == 3 { 1 } else if class == 6 { 3 } else if class == 8 { 4 } else { 5 }
+        ((white_w * (after + 1).to_f64()).to_f32(), (h * 0.28).to_f32())
+    } else {
+        let i = if class == 0 { 0u64 } else if class == 2 { 1 } else if class == 4 { 2 } else if class == 5 { 3 } else if class == 7 { 4 } else if class == 9 { 5 } else { 6 }
+        ((white_w * i.to_f64() + white_w / 2.0).to_f32(), (h * 0.72).to_f32())
+    }
+}
+
+priv fn scale_keys_arrow(mut c: ui.canvas.Ctx, ax: f32, ay: f32, bx: f32, by: f32, ink: ui.Color) {
+    c.line(ui.canvas.Pt.new(ax, ay), ui.canvas.Pt.new(bx, by), ui.canvas.StrokeStyle { width: 1.4, ink })
+    let dx = bx - ax
+    let dy = by - ay
+    let len = std.f32.sqrt(dx * dx + dy * dy)
+    if len < 4.0 { return }
+    let ux = dx / len
+    let uy = dy / len
+    let px = -uy
+    let py = ux
+    let tip = ui.canvas.Pt.new(bx, by)
+    let left = ui.canvas.Pt.new(bx - ux * 7.0 + px * 3.5, by - uy * 7.0 + py * 3.5)
+    let right = ui.canvas.Pt.new(bx - ux * 7.0 - px * 3.5, by - uy * 7.0 - py * 3.5)
+    c.line(tip, left, ui.canvas.StrokeStyle { width: 1.4, ink })
+    c.line(tip, right, ui.canvas.StrokeStyle { width: 1.4, ink })
+}
+
+/// Stands right of the settings of Scale, in the room of the other pictures.
+pub fn draw_scale_keys(mut v: ui.View<Msg>, m: Model, stored: session.Device) {
+    let .Some(c) = m.picture_plot(stored) else { return }
+    v.col("picture", ui.Box { w: px(c.w + 20.0), h: .Fill }) { mut v =>
+        let bg = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(RULE)), corners: .Sharp, clip_children: true })
+        v.stack("box", ui.Box { w: px(c.w + 8.0), h: px(c.h + 16.0), style: bg }) { mut v =>
+            scale_keys_show(mut v, m, stored, c.w + 8.0, c.h + 16.0)
+        }
+    }
+}
+
+/// A click or a key of the toggle group takes a tone in or out.
+pub fn Model.on_scale_keys(mut m: Model, event: poraui.ToggleGroupEvent) {
+    let .Some(d) = m.dock else { return }
+    let .Some(found) = m.song.device(d.device) else { return }
+    if found.kind != catalog.NOTE_SCALE { return }
+    let x = m.heard(found.to_owned())
+    if event is .Toggle { index } {
+        if index > 11 { return }
+        m.scale_keys_toggle(d.device, x, index.to_u32())
+    }
+}
+
+fn Model.scale_keys_toggle(mut m: Model, id: u32, x: session.Device, class: u32) {
+    let bits = scale_keys_bits(x)
+    let next = bits ^ (1u32 << class)
+    if next == 0 { m.notice = "A scale keeps at least one tone."; return }
+    let drop = x.params[catalog.SCALE_DROP.to_u64()] == 1.0
+    let tonic_now = x.params[catalog.SCALE_TONIC.to_u64()].to_u32() % 12
+    let scale_now = x.params[catalog.SCALE_SCALE.to_u64()].to_u32()
+    // An imported map may mute keys or send them somewhere other than the nearest tone.
+    let own = scale_now == catalog.SCALE_OWN
+    let map = [0.0f64; 12]
+    for step in 0..12u32 {
+        let i = (tonic_now + step) % 12
+        let old = x.params[(catalog.SCALE_MAP + step).to_u64()]
+        let routed = old > 0.0 && (tonic_now + old.to_u32() - 1) % 12 == class
+        map[step.to_u64()] = if own && i != class && !routed { old }
+            else if (next >> i) & 1 == 1 { (step + 1).to_f64() }
+            else if drop { 0.0 }
+            else { (((scale_keys_near(next, i) + 12 - tonic_now) % 12) + 1).to_f64() }
+    }
+    let named: Option<(u32, u32)> = .None
+    for offset in 0..12u32 {
+        let tonic = (tonic_now + offset) % 12
+        for scale in 0..notefx.SCALE_NAMES.len {
+            if notefx.scale_bits(tonic, scale.to_u32()) != next { continue }
+            if own {
+                let matches = true
+                for step in 0..12i64 {
+                    let pitch = 60 + tonic_now.to_i64() + step
+                    let to = map[step.to_u64()].to_i64()
+                    let expected = if drop && !scale_keys_named(pitch, tonic.to_f64(), scale.to_f64()) { -1i64 }
+                        else { scale_keys_snap(pitch, tonic.to_f64(), scale.to_f64()) }
+                    if (if to == 0 { -1i64 } else { pitch - step + to - 1 }) != expected { matches = false; break }
+                }
+                if !matches { continue }
+            }
+            named = .Some((tonic, scale.to_u32()))
+            break
+        }
+        if named.is_some() { break }
+    }
+    m.song.begin()
+    if named is .Some((tonic, scale)) {
+        let _ = m.song.set_device_param(id, catalog.SCALE_TONIC, tonic.to_f64())
+        let _ = m.song.set_device_param(id, catalog.SCALE_SCALE, scale.to_f64())
+        m.notice = "${m.tone(tonic.to_i32())} ${notefx.SCALE_NAMES[scale.to_u64()]}"
+    } else {
+        if !own { let _ = m.song.set_device_param(id, catalog.SCALE_SCALE, catalog.SCALE_OWN.to_f64()) }
+        for step in 0..12u32 {
+            if !own || x.params[(catalog.SCALE_MAP + step).to_u64()] != map[step.to_u64()] {
+                let _ = m.song.set_device_param(id, catalog.SCALE_MAP + step, map[step.to_u64()])
+            }
+        }
+        m.notice = "Own notes"
+    }
+    m.song.commit()
+}
+
+priv fn scale_keys_near(bits: u32, class: u32) -> u32 {
+    for away in 0..12u32 {
+        let down = (class + 12 - away) % 12
+        if (bits >> down) & 1 == 1 { return down }
+        let up = (class + away) % 12
+        if (bits >> up) & 1 == 1 { return up }
+    }
+    class
+}

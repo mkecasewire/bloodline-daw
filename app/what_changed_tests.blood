@@ -2,6 +2,7 @@ namespace app;
 
 priv fn Rig.compares(mut r: Rig, saved: str) {
     r.versions(true)
+    r.press_button("What changed")
     assert r.m.compare_version(40, std.bytes.of_str(saved))
     r.redraw()
 }

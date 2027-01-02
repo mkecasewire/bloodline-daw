@@ -1,0 +1,326 @@
+/// The short answer of an import: three numbers, then the groups of what came, changed and was left out.
+namespace app;
+
+/// How many sentences of `part` a list holds.
+pub fn import_part_count(x: session.ImportList, part: session.ImportPart) -> u64 {
+    let n: u64 = 0
+    for l in x.lines { if l.part == part { n += 1 } }
+    n
+}
+
+/// The same sentence once, with how often it stands in the list and the tracks it names.
+pub struct ImportBunch {
+    pub text: str
+    pub n: u64
+    pub tracks: Vec<u32>
+    pub lines: Vec<u64>
+}
+
+/// Groups the sentences of one part: the same text is one line.
+pub fn import_bunches(x: session.ImportList, part: session.ImportPart) -> Vec<ImportBunch> {
+    let out: Vec<ImportBunch> = []
+    for i in 0..x.lines.len() {
+        if x.lines[i].part != part { continue }
+        let text = x.lines[i].text.clone()
+        if out.find_index({ b => b.text == text }) is .Some(k) {
+            out[k].n += 1
+            out[k].lines.push(i)
+            for id in x.lines[i].tracks { if !out[k].tracks.contains(id) { out[k].tracks.push(id) } }
+        } else {
+            out.push(ImportBunch { text, n: 1, tracks: x.lines[i].tracks.clone(), lines: [i] })
+        }
+    }
+    out
+}
+
+/// The line of a group, with its number when the same sentence stands more than once.
+pub fn import_bunch_label(b: ImportBunch) -> str {
+    if b.n <= 1 { b.text.clone() } else { "${b.text} (${b.n})" }
+}
+
+/// One sentence with the three numbers of a list.
+pub fn import_short_answer(x: session.ImportList) -> str {
+    let brought = import_part_count(x, .Came)
+    let changed = import_part_count(x, .Changed)
+    let left = import_part_count(x, .LeftOut)
+    if left == 0 && x.lost.is_empty() { "The import brought $brought, changed $changed and left nothing out." }
+    else { "The import brought $brought, changed $changed and left out $left." }
+}
+
+priv fn import_part_of(n: u64) -> session.ImportPart {
+    match n { 1 => .Changed, 2 => .LeftOut, _ => .Came }
+}
+
+priv fn import_part_name(part: session.ImportPart) -> str {
+    match part { .Came => "Brought", .Changed => "Changed", .LeftOut => "Left out" }
+}
+
+priv fn import_part_key(list: u64, part: u64) -> str { "$list:$part" }
+
+priv fn import_bunch_key(list: u64, part: u64, at: u64) -> str { "$list:$part:$at" }
+
+priv fn import_part_colour(part: session.ImportPart) -> poraui.core.Color {
+    match part { .Came => .Success, .Changed => .Accent, .LeftOut => .Warning }
+}
+
+/// A line of the new panel.
+priv struct LookRow {
+    title: bool = false
+    text: str
+    label: str = ""
+    list: Option<u64> = .None
+    part: Option<u64> = .None
+    bunch: Option<u64> = .None
+    track: Option<u32> = .None
+    head: Option<u64> = .None
+    chips: bool = false
+    group: bool = false
+}
+
+fn import_width(m: Model) -> f64 { std.f64.min(IMPORTED_W, std.f64.max(320.0, m.w - 24.0)) }
+
+// Wrap sentences between words. A long recording path may have no spaces.
+fn import_wrap(text: str, width: f64) -> Vec<str> {
+    let lines: Vec<str> = []
+    for line in in_lines(text, width) {
+        if text_width(line) <= width { lines.push(line.clone()); continue }
+        let piece = ""
+        for c in line.chars() {
+            let letter = ""
+            letter.push_char(c)
+            if text_width(piece) + text_width(letter) > width { lines.push(std.mem.replace(mut piece, "")) }
+            piece.push_char(c)
+        }
+        lines.push(piece)
+    }
+    lines
+}
+
+fn import_look_rows(m: Model) -> Vec<LookRow> {
+    let rows: Vec<LookRow> = []
+    let lists = m.song.imports()
+    for k in 0..lists.len() {
+        if k > 0 { rows.push(LookRow { text: "" }) }
+        add_look_list(mut rows, m, k, lists[k])
+    }
+    rows
+}
+
+priv fn add_look_list(mut rows: Vec<LookRow>, m: Model, list: u64, x: session.ImportList) {
+    rows.push(LookRow { title: true, text: head_text(x), head: .Some(list) })
+    let width = import_width(m) - 48.0
+    for text in import_wrap(import_short_answer(x), width) { rows.push(LookRow { text: text.clone() }) }
+    rows.push(LookRow { text: "" })
+    rows.push(LookRow { chips: true, list: .Some(list), text: "" })
+    rows.push(LookRow { text: "" })
+    rows.push(LookRow { text: "" })
+    let lost = lost_text(m, x)
+    if !lost.is_empty() {
+        rows.push(LookRow { title: true, text: "Silent until found" })
+        for text in import_wrap(lost, width) { rows.push(LookRow { text: text.clone() }) }
+    }
+    for part_n in 0..3u64 {
+        let part = import_part_of(part_n)
+        let n = import_part_count(x, part)
+        rows.push(LookRow { group: true, title: true, list: .Some(list), part: .Some(part_n), text: "${import_part_name(part)} ($n)" })
+        let open = m.import_open.contains(import_part_key(list, part_n))
+        if !open { continue }
+        if n == 0 {
+            rows.push(LookRow { text: if part is .LeftOut { "Nothing was left out." } else { "Nothing in this group." } })
+            continue
+        }
+        let bunches = import_bunches(x, part)
+        for i in 0..bunches.len() {
+            let label = import_bunch_label(bunches[i])
+            for text in import_wrap(label, width) {
+                rows.push(LookRow { text: text.clone(), label: label.clone(), list: .Some(list), part: .Some(part_n), bunch: .Some(i) })
+            }
+            if m.import_bunch == import_bunch_key(list, part_n, i) {
+                for id in bunches[i].tracks { if m.song.track(id).is_some() {
+                    rows.push(LookRow { text: bunches[i].text.clone(), list: .Some(list), part: .Some(part_n), bunch: .Some(i), track: .Some(id) })
+                } }
+            }
+        }
+    }
+    if x.cut > 0 { rows.push(LookRow { text: cut_text(x) }) }
+}
+
+fn import_look_fit(m: Model) -> u64 { std.f64.max(4.0, std.f64.floor((m.h - 80.0 - REPORT_FRAME) / REPORT_LINE)).to_u64() }
+
+/// Opens or closes one group of a list.
+fn Model.toggle_import_part(mut m: Model, list: u64, part: u64) {
+    let key = import_part_key(list, part)
+    if m.import_open.find_index({ k => k == key }) is .Some(i) {
+        let _ = m.import_open.remove(i) catch { NotFound { .. } => return }
+        if m.import_bunch.starts_with("$key:") { m.import_bunch = "" }
+    } else { m.import_open.push(key) }
+    m.stale = true
+}
+
+/// Shows the tracks of one grouped line, or hides them if they already show.
+fn Model.show_import_bunch(mut m: Model, list: u64, part: u64, at: u64) {
+    let key = import_bunch_key(list, part, at)
+    m.import_bunch = if m.import_bunch == key { "" } else { key }
+    let part_key = import_part_key(list, part)
+    if !m.import_open.contains(part_key) { m.import_open.push(part_key) }
+    m.stale = true
+}
+
+fn Model.import_keys(m: Model, list: u64) -> poraui.core.SelectedKeys {
+    let keys: Vec<str> = []
+    for part in 0..3u64 { if m.import_open.contains(import_part_key(list, part)) { keys.push("$part") } }
+    poraui.core.SelectedKeys.from_keys(keys.view_of(), .Multiple)
+}
+
+priv fn draw_import_chip(mut v: ui.View<Msg>, m: Model, list: u64, part_n: u64, x: session.ImportList, t: poraui.theme.Theme) {
+    let part = import_part_of(part_n)
+    let n = import_part_count(x, part)
+    let name = import_part_name(part)
+    let open = m.import_open.contains(import_part_key(list, part_n))
+    let chip_w = 124.0
+    v.stack("chip", ui.Box { w: px(chip_w), h: px(28.0) }) { mut v =>
+        poraui.badge(mut v, "n", "\u{a0}$n\u{a0}", t, import_part_colour(part)) { mut v =>
+            // Spaces that stay keep the word whole and leave room for the number, which lies over the end. A closed one is grey:
+            // words on a pale tint are hard to read, and the number has the colour.
+            poraui.chip(mut v, "tag", "$name\u{a0}\u{a0}\u{a0}\u{a0}\u{a0}", t, if open { poraui.Chip { color: import_part_colour(part), variant: .Primary } } else { poraui.Chip {} })
+        }
+        v.decorative()
+        let style = button_style(mut v, .Bare, true, ui.Font.sized(0.0, 0))
+        v.button_box("open", "$name $n", .Fill, .Fill, style, Msg.Imported { msg: .TogglePart { list, part: part_n } })
+    }
+}
+
+/// Draws the short answer, the three numbers and the groups.
+pub fn draw_imported_look(mut v: ui.View<Msg>, m: Model) {
+    let w = import_width(m)
+    let lists = m.song.imports()
+    let rows = import_look_rows(m)
+    let fit = import_look_fit(m)
+    let shown = std.num.min(rows.len(), fit)
+    let top = if rows.len() <= shown { 0 } else { std.num.min(m.report_top, rows.len() - shown) }
+    let h = REPORT_FRAME + shown.to_f64() * REPORT_LINE
+    let t = pora_theme(m)
+    panel(mut v, m, (m.w - w) / 2.0, std.f64.max(40.0, m.h / 2.0 - h / 2.0), w, h) { mut v =>
+        v.stack("live-report", ui.Box { h: .Fill }) { mut v =>
+            write(mut v, "What the import changed", 16.0, 12.0, w - 32.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+            // Text is painted on the container just opened, so every line is written before any control opens another.
+            for i in 0..shown {
+                let row = rows[top + i]
+                if row.chips || row.group || row.bunch.is_some() || row.track.is_some() { continue }
+                let y = 38.0 + i.to_f64() * REPORT_LINE
+                if row.head.is_some() {
+                    write(mut v, row.text.clone(), 16.0, y, w - 120.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+                } else {
+                    write(mut v, row.text.clone(), 16.0, y, w - 32.0, 14.0, TEXT, ui.Font.sized(11.0, if row.title { ui.FACE_SEMIBOLD } else { 0 }))
+                }
+            }
+            for i in 0..shown {
+                let row = rows[top + i]
+                let y = 38.0 + i.to_f64() * REPORT_LINE
+                if row.chips {
+                    let .Some(list) = row.list else { continue }
+                    if list >= lists.len() { continue }
+                    let pad = ui.Insets { left: 16.0, top: y.to_f32(), right: 16.0, bottom: 0.0 }
+                    v.col_ix(top + i, ui.Box { w: .Fill, h: .Hug, pad }) { mut v =>
+                        v.row("n", ui.Box { w: px(w - 32.0), h: px(28.0), gap: 10.0, align: .Center }) { mut v =>
+                            for part_n in 0..3u64 {
+                                v.col_ix(part_n, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                                    draw_import_chip(mut v, m, list, part_n, lists[list], t)
+                                }
+                            }
+                        }
+                    }
+                    continue
+                }
+                if row.group {
+                    let .Some(list) = row.list else { continue }
+                    let .Some(part_n) = row.part else { continue }
+                    let pad = ui.Insets { left: 12.0, top: (y - 2.0).to_f32(), right: 12.0, bottom: 0.0 }
+                    v.col_ix(top + i, ui.Box { w: .Fill, h: .Hug, pad }) { mut v =>
+                        v.stack("gwrap", ui.Box { w: px(w - 24.0), h: px(18.0) }) { mut v =>
+                            let items: [poraui.Item] = [poraui.Item { key: "$part_n", label: row.text.clone() }]
+                            let spec = poraui.DisclosureGroup { allows_multiple_expanded: true, plain: true, separators: false, trigger_height: 18.0, width: (w - 24.0).to_f32() }
+                            poraui.disclosure_group(mut v, "g", items, m.import_keys(list), t, spec) { e =>
+                                match e {
+                                    .Toggle { .. } => Msg.Imported { msg: .TogglePart { list, part: part_n } }
+                                    .Focus { .. } => Msg.Imported { msg: .Stay }
+                                }
+                            }
+                        }
+                    }
+                    continue
+                }
+                if row.bunch is .Some(at) && row.track is .None {
+                    let .Some(list) = row.list else { continue }
+                    let .Some(part_n) = row.part else { continue }
+                    // Keep the visible portion one focusable button, even across a page break.
+                    let first = top + i
+                    if i > 0 && same_import_bunch(rows[first - 1], row) { continue }
+                    let end = first + 1
+                    while end < top + shown && same_import_bunch(rows[end], row) { end += 1 }
+                    let pad = ui.Insets { left: 16.0, top: y.to_f32(), right: 16.0, bottom: 0.0 }
+                    v.col_ix(first, ui.Box { w: .Fill, h: .Hug, pad }) { mut v =>
+                        v.stack("bunch", ui.Box { w: px(w - 32.0), h: px(REPORT_LINE * (end - first).to_f64()) }) { mut v =>
+                            let style = button_style(mut v, .Bare, true, ui.Font.sized(0.0, 0))
+                            v.button_box("line", row.label.clone(), .Fill, .Fill, style, Msg.Imported { msg: .ShowBunch { list, part: part_n, at } })
+                            v.stack("words", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                                v.decorative()
+                                for k in first..end {
+                                    write(mut v, rows[k].text.clone(), 0.0, 2.0 + REPORT_LINE * (k - first).to_f64(), w - 40.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+                                }
+                            }
+                        }
+                    }
+                    continue
+                }
+                if row.track is .Some(id) {
+                    let .Some(tr) = m.song.track(id) else { continue }
+                    let pad = ui.Insets { left: 28.0, top: y.to_f32(), right: 16.0, bottom: 0.0 }
+                    v.col_ix(top + i, ui.Box { w: .Fill, h: .Hug, pad }) { mut v =>
+                        v.stack("go", ui.Box { w: px(w - 44.0), h: px(REPORT_LINE) }) { mut v =>
+                            let style = button_style(mut v, .Bare, true, ui.Font.sized(0.0, 0))
+                            v.button_box("go", "${row.text} Go to ${tr.name}", .Fill, .Fill, style, Msg.Imported { msg: .Go { track: id } })
+                            v.stack("words", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                                v.decorative()
+                                write(mut v, "${short_name(tr.name)} ›", 0.0, 2.0, w - 52.0, 14.0, LINK, ui.Font.sized(11.0, 0))
+                            }
+                        }
+                    }
+                    continue
+                }
+                if row.head is .Some(list) {
+                    let pad = ui.Insets { left: (w - 96.0).to_f32(), top: (y - 2.0).to_f32(), right: 16.0, bottom: 0.0 }
+                    v.col_ix(top + i, ui.Box { w: .Fill, h: .Hug, pad }) { mut v =>
+                        v.stack("line", ui.Box { w: px(80.0), h: px(REPORT_LINE) }) { mut v =>
+                            let style = button_style(mut v, .Bare, true, ui.Font.sized(0.0, 0))
+                            v.button_box("remove", "Remove the list of ${lists[list].name}", .Fill, .Fill, style, Msg.Imported { msg: .Remove { list } })
+                            v.stack("words", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                                v.decorative()
+                                write(mut v, "Remove list", 0.0, 2.0, 76.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
+                            }
+                        }
+                    }
+                    continue
+                }
+            }
+            let pad = ui.Insets { left: 16.0, top: (h - 38.0).to_f32(), right: 16.0, bottom: 0.0 }
+            v.row("place", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad }) { mut v =>
+                if rows.len() > fit {
+                    let step = fit.to_i64() - 1
+                    button(mut v, "up", "Earlier", if top == 0 { .Off } else { .Plain }, 80.0, 26.0, false, Msg.ScrollReport { by: -step })
+                    button(mut v, "down", "More", if top + shown == rows.len() { .Off } else { .Plain }, 80.0, 26.0, false, Msg.ScrollReport { by: step })
+                }
+                button(mut v, "copy", "Copy as text", .Plain, 110.0, 26.0, false, Msg.Imported { msg: .Copy })
+                v.space()
+                if lists.any({ x => !m.song.still_lost(x).is_empty() }) { button(mut v, "find", "Find missing audio…", .On, 150.0, 26.0, false, Msg.Imported { msg: .Find }) }
+                let lost = m.lost_plugins().len()
+                if lost > 0 { button(mut v, "lost", if lost == 1 { "1 missing plugin…" } else { "$lost missing plugins…" }, .On, 160.0, 26.0, false, Msg.Plugin { msg: .Stand { msg: .List } }) }
+                button(mut v, "close", "Close", if lost > 0 { .Plain } else { .On }, 80.0, 26.0, false, Msg.Escape)
+            }
+        }
+    }
+}
+
+priv fn same_import_bunch(a: LookRow, b: LookRow) -> bool {
+    a.track.is_none() && a.list == b.list && a.part == b.part && a.bunch == b.bunch
+}

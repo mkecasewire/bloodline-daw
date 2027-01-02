@@ -170,6 +170,7 @@ test "a performance takes the moves of the crossfader along, with the cells in o
     // It is not in the song yet, and stays where it went.
     assert r.m.song.lane(session.crossfader()).is_none() && fade_place(r) == 1.0 && r.m.knob(.Crossfader) == 1.0
     stop_at(mut r, 12.0)
+    r.click_on(0, "Add to song")
     let .Some(l) = r.m.song.lane(session.crossfader()) else { assert false; return }
     assert l.value_at(5.0) == 0.0 && std.f64.abs(l.value_at(7.0) - 0.5) < 0.06 && l.value_at(9.0) == 1.0
     assert r.m.notice.contains("clips and the automation of the crossfader") && track_beats(r, 0).contains("4-8")
@@ -193,7 +194,7 @@ test "a performance with the crossfader alone is added, and a discarded one is f
             accept(mut r, 1, row_id(r, 0), 0.0, 2.0)
         }
         stop_at(mut r, 12.0)
-        if !keep { r.click_on(0, "Discard") }
+        r.click_on(0, if keep { "Add to song" } else { "Discard" })
         assert r.m.song.lane(session.crossfader()).is_some() == keep && r.m.capture.fades.is_empty() && fade_place(r) == 1.0
         if keep { assert r.m.song.lane(session.crossfader()) is .Some(l) && l.value_at(0.0) == 1.0 && l.value_at(30.0) == 1.0 }
     }

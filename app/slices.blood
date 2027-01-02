@@ -2,22 +2,6 @@
 /// `web/slice-worker.js` finds the hits, once for each time the panel opens; the rest happens here.
 namespace app
 
-@derive(Copy)
-pub enum SliceMsg {
-    Open
-    /// A click inside the panel.
-    Ignore
-    /// Cuts at the hits.
-    Hits
-    /// Cuts on grid lines this many beats apart.
-    Grid { beats: f64 }
-    More { up: bool }
-    /// Moves each hit to its nearest grid line, or leaves it where it is.
-    Move
-    Apply
-    Pads
-}
-
 /// The panel and its choices, which stay for the next clip. "New beat from this loop…" shares them; see `remix_panel.blood`.
 pub struct Slicing {
     /// The clip as it was when the panel opened. An edit of it closes the panel.
@@ -32,12 +16,14 @@ pub struct Slicing {
     to_grid: bool = false
     /// The cuts are for a new beat.
     beat: bool = false
+    /// In a box, since `State` is almost as large as the compiler for the browser allows; see `app/frame.blood`.
+    edits: std.Box<CutEdits> = std.Box.new(CutEdits {})
 }
 
 priv const FIND_HITS: u32 = 133
 priv const STOP_HITS: u32 = 134
 priv const SLICE_W: f64 = 900.0
-priv const SLICE_H: f64 = 316.0
+priv const SLICE_H: f64 = 372.0
 priv const SLICE_WAVE_H: f64 = 120.0
 /// The grid that hits move to when they are not cut on a coarser or finer one, in beats.
 priv const HIT_GRID: f64 = 0.25
@@ -59,6 +45,8 @@ priv fn check_slices(mut m: Model) {
 
 priv fn end_slicing(mut m: Model) {
     if m.slicing.source.is_some() && m.slicing.hits.is_none() { m.ask(STOP_HITS, 0.0) }
+    if !m.slicing.edits.get().heard.is_empty() { m.ask(SLICE_PLAY, 0.0) }
+    m.slicing.edits.set(CutEdits {})
     m.slicing.source = .None
     m.slicing.hits = .None
     m.stale = true
@@ -81,6 +69,7 @@ pub fn Model.on_slices(mut m: Model, msg: SliceMsg) {
             let now = m.slicing.sensitivity
             m.slicing.sensitivity = if up { std.num.min(10, now + 1) } else { std.u32.saturating_sub(now, 1) }
         }
+        .Sensitivity { value } => m.slicing.sensitivity = std.num.min(10, value)
         .Move => m.slicing.to_grid = !m.slicing.to_grid
         .Apply => if !m.slicing.beat { apply_slices(mut m) }
         .Pads => if !m.slicing.beat && slicing_valid(m) {
@@ -90,6 +79,7 @@ pub fn Model.on_slices(mut m: Model, msg: SliceMsg) {
             end_slicing(mut m)
             m.menu = .Pads { x: (m.w - PADS_W) / 2.0, y: m.h / 3.0 }
         }
+        _ => if !m.slicing.beat { m.on_piece(msg) }
     }
     try_beat(mut m)
 }
@@ -132,9 +122,7 @@ priv fn slices_of_clip(m: Model) -> Vec<session.Slice> {
     let bpm = m.bpm()
     let speed = c.speed(bpm)
     let least = m.slicing.sensitivity.to_f64() / 10.0 + 0.000001
-    // Fades of the clip itself would jump at a cut.
-    let first = std.f64.max(SLICE_GAP_S * speed, std.f64.max(c.fade_in, c.cross_in * speed))
-    let last = c.dur - std.f64.max(SLICE_GAP_S * speed, std.f64.max(c.fade_out, c.cross_out * speed))
+    let (first, last) = cut_room(c, bpm)
     let hits: Vec<session.Slice> = []
     let hit_first = false
     for i in 0..rows.len() / 3 {
@@ -166,6 +154,7 @@ priv fn slices_of_clip(m: Model) -> Vec<session.Slice> {
             if cut.inside >= first && cut.inside <= last { cuts.push(cut) }
         }
     }
+    if !m.slicing.beat { edit_cuts(mut cuts, m.slicing.edits.get(), c, bpm) }
     if m.slicing.to_grid && !m.slicing.beat { move_to_grid(mut cuts, if step == 0.0 { HIT_GRID } else { step }, c.end(bpm), session.seconds_to_beats(SLICE_GAP_S, bpm)) }
     cuts
 }
@@ -202,12 +191,19 @@ priv fn slices_panel(mut v: ui.View<Msg>, m: Model) {
             v.col("slices", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 8.0 }) { mut v =>
                 line(mut v, "title", "Cut at hits", 14.0, ui.FACE_SEMIBOLD, TEXT)
                 whole_line(mut v, "clip", c.name, 11.0, 0, DIM_TEXT)
-                v.stack("wave", ui.Box { w: px(wave), h: px(SLICE_WAVE_H) }) { mut v => paint_slices(mut v, m, c, cuts, wave, SLICE_WAVE_H) }
-                cut_choices(mut v, x)
+                for i in 0..9u32 { v.key(.Char { ch: 49 + i }, ui.Mods {}, slice_change(.Hear { index: i.to_u64() })) }
+                v.stack("wave", ui.Box { w: px(wave), h: px(SLICE_WAVE_H) }) { mut v => paint_slices(mut v, m, c, cuts, wave, SLICE_WAVE_H); slice_pointer(mut v, m, c, cuts) }
+                slice_tools(mut v, m, cuts.len(), wave)
                 v.row("how", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
                     let step = if x.beats == 0.0 { HIT_GRID } else { x.beats }
                     slice_choice(mut v, "move", "Move hits to the grid", 146.0, x.to_grid, .Move)
                     line(mut v, "moving", if x.to_grid { "Each hit starts on its nearest ${grid_label(step)} line." } else { "Every hit stays where it is." }, 11.0, 0, DIM_TEXT)
+                    v.space()
+                    button(mut v, "add", "Add line", if cuts.is_empty() { .Off } else { .Plain }, 70.0, 24.0, false, slice_change(.Add))
+                    if cuts.is_empty() { v.describe(ui.DISABLED, "") }
+                    let first = x.edits.get().chosen == 0 || cuts.len() < 2
+                    button(mut v, "remove", "Remove line", if first { .Off } else { .Plain }, 92.0, 24.0, false, slice_change(.Remove))
+                    if first { v.describe(ui.DISABLED, "") }
                 }
                 v.space()
                 v.row("bottom", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
@@ -252,6 +248,16 @@ priv fn slice_choice(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool
 // The waveform of the clip with a line for each cut: blue at a hit, red elsewhere.
 priv fn paint_slices(mut v: ui.View<Msg>, m: Model, c: session.Clip, cuts: [session.Slice], w: f64, h: f64) {
     block(mut v, 0.0, 0.0, w, h, rgb(LANE))
+    if !m.slicing.beat {
+        let chosen = m.slicing.edits.get().chosen
+        for i in 0..cuts.len() {
+            let left = cuts[i].inside / c.dur * w
+            let end = if i + 1 < cuts.len() { cuts[i + 1].inside / c.dur * w } else { w }
+            if i % 2 == 1 { block(mut v, left, 0.0, end - left, h, rgb(BUTTON)) }
+            if i == chosen { block(mut v, left, h - 3.0, end - left, 3.0, rgb(LINK)) }
+            if end - left > 20.0 { write(mut v, "${i + 1}", left + 4.0, 4.0, end - left - 4.0, 13.0, TEXT, ui.Font.sized(10.5, 0)) }
+        }
+    }
     paint_part(mut v, m, c, 0.0, c.dur, 0.0, w, h, 1.0)
     // More cuts than columns are one line in each.
     let drawn: f64 = 0.0

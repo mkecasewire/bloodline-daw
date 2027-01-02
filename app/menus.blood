@@ -12,6 +12,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
     match m.menu {
         .Follow => follow_menu(mut v, m)
         .None => ()
+        .Messages => draw_messages(mut v, m)
         .Project | .Lane { .. } | .Track { .. } | .Cell | .AddEffect => draw_grouped(mut v, m)
         .Versions => draw_versions(mut v, m)
         .WhatChanged => draw_what_changed(mut v, m)
@@ -105,6 +106,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .UndoSteps => draw_undo_steps(mut v, m)
         .Tidy => draw_tidy(mut v, m)
         .Hues => draw_hues(mut v, m)
+        .OwnColours => draw_own_colours(mut v, m)
         .SongFiles => draw_song_files(mut v, m)
         .NoteCheck => draw_note_check(mut v, m)
         .Sampled => draw_sampled_menu(mut v, m)
@@ -113,6 +115,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .LoopPack => draw_loop_pack(mut v, m)
         .Band => draw_band(mut v, m)
         .ConvertFiles => draw_convert_files(mut v, m)
+        .Album => draw_album(mut v, m)
         .Reaper => if m.reaper is .Some(x) { draw_reaper(mut v, m, x) }
         .Audacity => if m.audacity is .Some(x) { draw_audacity(mut v, m, x) }
         .Aaf => if m.aaf is .Some(x) { draw_aaf(mut v, m, x) }
@@ -207,27 +210,14 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .Groove => groove_panel(mut v, m)
         .Chord => draw_chord_panel(mut v, m)
         .ChordNotes => draw_chord_notes(mut v, m)
-        .RemoveUnused => {
-            panel(mut v, m, (m.w - 340.0) / 2.0, m.h / 3.0, 340.0, 104.0) { mut v =>
-                v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
-                    line(mut v, "text", "Remove all unused audio files?", 12.0, ui.FACE_SEMIBOLD, TEXT)
-                    line(mut v, "more", "Files needed for undo stay. You cannot undo removal.", 11.0, 0, DIM_TEXT)
-                    v.space()
-                    v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
-                        v.space()
-                        button(mut v, "no", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
-                        button(mut v, "yes", "Remove files", .On, 110.0, 26.0, false, Msg.RemoveUnused)
-                    }
-                }
-            }
-        }
+        .RemoveUnused => draw_question(mut v, m, "Remove all unused audio files?", "Files needed for undo stay. You cannot undo removal.", "Remove files", Msg.RemoveUnused, true)
         .RemoveFiles => question(mut v, m, "Remove ${counted(m.files_picked.len(), "file")}?", "What the song or undo needs stays. You cannot undo removal.", "Remove files", Msg.ManyFiles { msg: .Remove })
         .Replace { demo } => {
             let text = if demo { "Replace this project with the demo song?" } else { "Start a new project?" }
             let yes = if demo { "Load demo song" } else { "New project" }
             question(mut v, m, text, "This project is not saved here and will be lost.", yes, Msg.ReplaceNow { demo })
         }
-        .OpenFile => question(mut v, m, "Replace this project with the file?", "This project is not saved, neither here nor to a file.", "Open file", Msg.OpenFileNow)
+        .OpenFile => draw_question(mut v, m, "Replace this project with the file?", "This project is not saved, neither here nor to a file.", "Open file", Msg.OpenFileNow, true)
         .Templates => draw_templates(mut v, m)
         .OwnTemplate { view } => draw_own_view(mut v, m, view)
         .UseTemplate { which } => question(mut v, m, "Replace this project with the ${template_name(which)} template?", "This project is not saved here and will be lost.", "Use template", Msg.Template { msg: .Make { which } })
@@ -236,19 +226,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
 
 // `msg` is what the button `yes` asks for.
 priv fn question(mut v: ui.View<Msg>, m: Model, text: str, more: str, yes: str, msg: Msg) {
-    panel(mut v, m, (m.w - 340.0) / 2.0, m.h / 3.0, 340.0, 104.0) { mut v =>
-        let pad = ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 }
-        v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad }) { mut v =>
-            line(mut v, "text", text, 12.0, ui.FACE_SEMIBOLD, TEXT)
-            line(mut v, "more", more, 11.0, 0, DIM_TEXT)
-            v.space()
-            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
-                v.space()
-                button(mut v, "no", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
-                button(mut v, "yes", yes, .On, 110.0, 26.0, false, msg.clone())
-            }
-        }
-    }
+    draw_question(mut v, m, text, more, yes, msg.clone(), more.contains("cannot undo") || more.contains("will be lost"))
 }
 
 /// A line of text in a dialog.
@@ -273,14 +251,18 @@ pub fn over_all(mut v: ui.View<Msg>, m: Model, body: |mut ui.View<Msg>| -> ()) {
     let over = v.style(ui.Style { overlay: true, blocks_input: true })
     v.stack("menu", ui.Box { w: .Fill, h: .Fill, style: over }) { mut v =>
         let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
-        // While a menu is open only its own shortcuts work, and those that also work while typing.
-        v.key(.Escape, ui.Mods {}, Msg.Escape)
-        for at in 0..m.shortcuts.bound.len() { if m.shortcuts.bound[at].reach is .Fields | .Page { v.key(m.shortcuts.bound[at].key, m.shortcuts.bound[at].mods, Msg.Shortcut { at }) } }
+        menu_keys(mut v, m)
         v.rect("behind", ui.Box { w: .Fill, h: .Fill, style: clear })
         v.on_click(Msg.Escape)
         v.decorative()
         body(mut v)
     }
+}
+
+/// While a menu is open only its own shortcuts work, and those that also work while typing.
+pub fn menu_keys(mut v: ui.View<Msg>, m: Model) {
+    v.key(.Escape, ui.Mods {}, Msg.Escape)
+    for at in 0..m.shortcuts.bound.len() { if m.shortcuts.bound[at].reach is .Fields | .Page { v.key(m.shortcuts.bound[at].key, m.shortcuts.bound[at].mods, Msg.Shortcut { at }) } }
 }
 
 /// A framed box that stays inside the window.
@@ -308,9 +290,18 @@ pub fn item(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool, move ms
     if on { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
 }
 
+// Device commands with and without shortcuts share one column.
+priv fn device_item(mut v: ui.View<Msg>, key: str, label: str, w: f64, move msg: Msg) {
+    v.stack(key, ui.Box { w: px(w), h: px(ITEM_H) }) { mut v =>
+        entry_button(mut v, label, w, false, false, move msg)
+        command_icon(mut v, label, TEXT)
+    }
+}
+
 pub fn shortcut_item(mut v: ui.View<Msg>, label: str, shortcut: str, w: f64, move msg: Msg) {
     v.stack(label, ui.Box { w: px(w), h: px(ITEM_H) }) { mut v =>
-        item(mut v, "item", label, w, false, move msg)
+        if msg is .Chain { .. } | .Device { .. } { device_item(mut v, "item", label, w, move msg) }
+        else { item(mut v, "item", label, w, false, move msg) }
         let style = v.style(ui.Style {
             font: ui.Font.aligned(11.0, 0, .Right), color: .Some(rgb(DIM_TEXT)), pad: ui.Insets.xy(10.0, 0.0)
         })

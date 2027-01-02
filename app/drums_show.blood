@@ -1,0 +1,293 @@
+/// How far each pad of the Drum machine has played, for the rings of its window.
+namespace app;
+
+/// What a ring of one pad shows now.
+@derive(Copy)
+pub struct DrumShow {
+    /// The pad still sounds.
+    pub live: bool = false
+    /// How far it has played, from 0 at the hit to 1 at the end.
+    pub gone: f64 = 0.0
+    /// How loud it is now, from 0 to 1.
+    pub loud: f64 = 0.0
+    /// A later hit of its cut-off group ended it.
+    pub cut: bool = false
+    pub group: u32 = 0
+    /// How long its sound lasts, in seconds.
+    pub seconds: f64 = 0.0
+}
+
+// Five milliseconds, as a choke in the engine.
+priv const DRUMS_CHOKE_S: f64 = 0.005
+priv const DRUMS_ATTACK_S: f64 = 0.001
+// −60 dB at the end of Decay, as `drum_picture` draws it.
+priv const DRUMS_FALL: f64 = 6.907755278982137
+
+/// How long a pad sounds: its Decay, or the part of the drum or recording that still plays, whichever ends first.
+pub fn drums_ring_seconds(decay: f64, pitch: f64, start: f64, length: f64, sample_s: f64, taped: bool) -> f64 {
+    let speed = std.f64.max(0.001, std.f64.exp2(pitch / 12.0))
+    let part = std.f64.max(0.0, std.f64.min(1.0, start + length) - start)
+    let play = (if taped { sample_s } else { 1.0 }) * part / speed
+    std.f64.max(0.001, std.f64.min(std.f64.max(0.01, decay), std.f64.max(0.001, play)))
+}
+
+/// Loudness of the envelope after `elapsed` seconds: a 1 ms attack, then Decay down to −60 dB.
+pub fn drums_ring_loud(elapsed: f64, decay: f64, seconds: f64) -> f64 {
+    if elapsed < 0.0 || elapsed >= seconds { return 0.0 }
+    if elapsed < DRUMS_ATTACK_S { return elapsed / DRUMS_ATTACK_S }
+    let left = elapsed - DRUMS_ATTACK_S
+    if decay <= 0.0 { return 0.0 }
+    std.f64.exp(-DRUMS_FALL * left / decay)
+}
+
+/// The Drum machine whose rings the window shows: the open panel, or the window if the page has moved on.
+fn Model.drums_kit(m: Model) -> Option<(u32, session.Device)> {
+    if m.open_drums() is .Some((d, x)) { return .Some((d.track, x)) }
+    if m.face.device == 0 { return .None }
+    let .Some(x) = m.song.device(m.face.device) else { return .None }
+    if x.kind != catalog.DRUMS { return .None }
+    for track in m.song.project().tracks {
+        if track.instrument is .Some(inst) && inst.id == x.id { return .Some((track.id, x.to_owned())) }
+    }
+    .None
+}
+
+/// The rings of the open Drum machine, one for each pad.
+pub fn Model.drums_shown(m: Model) -> [DrumShow; 16] {
+    let out: [DrumShow; 16] = [DrumShow {}; 16]
+    let .Some((track, stored)) = m.drums_kit() else { return out }
+    let x = m.heard(stored)
+    let hits = m.drums_last_hits(track, x)
+    let now = m.clock.now.to_f64() / 1000000000.0
+    for pad in 0..16u64 {
+        let first = pad.to_u32() * catalog.PAD_PARAMS
+        let p = x.params[first.to_u64()..(first + catalog.PAD_PARAMS).to_u64()]
+        let group = p[DRUM_PAD_CHOKE.to_u64()].to_u32()
+        let decay = p[DRUM_PAD_DECAY.to_u64()]
+        let seconds = if p[0].to_u32() == catalog.PAD_SAMPLE {
+            m.drum_sample_ring(x, pad, p, hits.vel[pad], hits.counts[pad])
+        } else {
+            drums_ring_seconds(decay, p[DRUM_PAD_PITCH.to_u64()], p[DRUM_PAD_START.to_u64()], p[DRUM_PAD_LENGTH.to_u64()], 0.0, false)
+        }
+        out[pad] = DrumShow { group, seconds, ..DrumShow {} }
+        if hits.seq[pad] == 0 { continue }
+        let ends = hits.at[pad] + seconds
+        let cut = false
+        if group > 0 {
+            for other in 0..16u64 {
+                if other == pad || hits.seq[other] == 0 { continue }
+                let og = x.params[(other.to_u32() * catalog.PAD_PARAMS + DRUM_PAD_CHOKE).to_u64()].to_u32()
+                if og != group { continue }
+                if hits.at[other] > hits.at[pad] || hits.at[other] == hits.at[pad] && hits.seq[other] > hits.seq[pad] {
+                    let stop = hits.at[other] + DRUMS_CHOKE_S
+                    if stop < ends { ends = stop; cut = true }
+                }
+            }
+        }
+        if p[DRUM_PAD_CUT.to_u64()] != 0.0 && hits.again[pad] > hits.at[pad] {
+            let stop = hits.again[pad] + DRUMS_CHOKE_S
+            if stop < ends { ends = stop; cut = true }
+        }
+        if now >= ends { out[pad].cut = cut; continue }
+        let elapsed = std.f64.max(0.0, now - hits.at[pad])
+        let level = std.f64.clamp(p[DRUM_PAD_LEVEL.to_u64()], 0.0, 1.0)
+        let vel = std.f64.clamp(hits.vel[pad], 0.0, 1.0)
+        out[pad] = DrumShow {
+            live: true
+            gone: std.f64.clamp(elapsed / seconds, 0.0, 1.0)
+            loud: std.f64.clamp(drums_ring_loud(elapsed, decay, seconds) * vel * level, 0.0, 1.0)
+            cut, group, seconds
+        }
+    }
+    out
+}
+
+// Use the synth's velocity selection. In round robin the app can count only hits it observes.
+fn Model.drum_sample_ring(m: Model, x: session.Device, pad: u64, p: [f64], velocity: f64, count: u64) -> f64 {
+    let first = pad * catalog.PAD_LAYERS.to_u64()
+    let layers = p[DRUM_PAD_LAYERS_USED.to_u64()].to_u32()
+    let row: [f64; 8] = [0.0; 8]
+    if !x.pad_borders.is_empty() {
+        for i in 0..8u64 { row[i] = x.pad_borders[first + i] }
+    }
+    let (layer, beside, _) = synth.drum_layers_for(row, layers, velocity)
+    let turns = p[DRUM_PAD_TURNS.to_u64()] == 1.0
+    let chosen = if turns && count > 0 { (count - 1) % layers.to_u64() } else { layer.to_u64() }
+    let mixes = session.layer_mixes(x, pad.to_u32())
+    let seconds = 0.001
+    for i in [chosen, beside] {
+        if i >= layers.to_u64() || turns && i != chosen { continue }
+        let .Some(s) = m.song.sample(x.samples[first + i]) else { continue }
+        let pitch = p[DRUM_PAD_PITCH.to_u64()] + mixes[i].tune
+        let ring = drums_ring_seconds(p[DRUM_PAD_DECAY.to_u64()], pitch, p[DRUM_PAD_START.to_u64()], p[DRUM_PAD_LENGTH.to_u64()], s.seconds(), true)
+        seconds = std.f64.max(seconds, ring)
+    }
+    seconds
+}
+
+/// Whether any pad of the open Drum machine still sounds, so the window keeps drawing.
+pub fn Model.drums_show_live(m: Model) -> bool {
+    m.drums_shown().any({ s => s.live })
+}
+
+/// Records a hit of a pad, for the rings after the pointer, a key or a tap.
+pub fn Model.note_drum_hit(mut m: Model, pad: u32, velocity: f64) {
+    m.note_drum_hit_at(pad, velocity, false)
+}
+
+/// A key can arrive while the song is at rest and the clock has not moved. The next tick stamps it.
+pub fn Model.note_drum_hit_later(mut m: Model, pad: u32, velocity: f64) {
+    m.note_drum_hit_at(pad, velocity, true)
+}
+
+fn Model.note_drum_hit_at(mut m: Model, pad: u32, velocity: f64, wait: bool) {
+    if pad >= catalog.DRUM_PADS { return }
+    let .Some((_, kit)) = m.drums_kit() else { return }
+    let log = m.take_drum_hits()
+    if log.device != kit.id { log = DrumHitLog { device: kit.id } }
+    log.counts[pad.to_u64()] = log.counts[pad.to_u64()].wrapping_add(1)
+    log.hit_seq = log.hit_seq.wrapping_add(1)
+    log.struck[pad.to_u64()] = true
+    log.struck_at[pad.to_u64()] = m.clock.now
+    log.struck_vel[pad.to_u64()] = velocity
+    log.struck_seq[pad.to_u64()] = log.hit_seq
+    log.struck_wait[pad.to_u64()] = wait
+    m.drum_hits = .Some(std.Box.new(move log))
+}
+
+/// Gives waiting key hits the time of this tick.
+pub fn Model.stamp_drum_hits(mut m: Model) {
+    let .Some(kept) = m.drum_hits else { return }
+    let log = kept.get()
+    let waiting = log.struck_wait.any({ w => w })
+    if !waiting { return }
+    let log = m.take_drum_hits()
+    for pad in 0..16u64 {
+        if log.struck_wait[pad] {
+            log.struck_at[pad] = m.clock.now
+            log.struck_wait[pad] = false
+        }
+    }
+    m.drum_hits = .Some(std.Box.new(move log))
+}
+
+fn Model.take_drum_hits(mut m: Model) -> DrumHitLog {
+    let .Some(kept) = std.mem.replace(mut m.drum_hits, .None) else { return DrumHitLog {} }
+    std.Box.into_inner(move kept)
+}
+
+fn Model.drum_hit_log(m: Model) -> DrumHitLog {
+    if m.drum_hits is .Some(kept) { return kept.get() }
+    DrumHitLog {}
+}
+
+struct DrumHits {
+    counts: [u64; 16] = [0; 16]
+    at: [f64; 16]
+    vel: [f64; 16]
+    seq: [u64; 16]
+    again: [f64; 16]
+}
+
+fn Model.drums_last_hits(m: Model, track: u32, x: session.Device) -> DrumHits {
+    let hits = DrumHits { at: [0.0; 16], vel: [0.0; 16], seq: [0; 16], again: [0.0; 16] }
+    let now = m.clock.now.to_f64() / 1000000000.0
+    let log = m.drum_hit_log()
+    for pad in 0..16u64 {
+        if log.device == x.id && log.struck[pad] {
+            hits.counts[pad] = log.counts[pad]
+            hits.at[pad] = if log.struck_wait[pad] { now } else { log.struck_at[pad].to_f64() / 1000000000.0 }
+            hits.vel[pad] = log.struck_vel[pad]
+            hits.seq[pad] = log.struck_seq[pad] + 1
+        }
+    }
+    if m.live_track() == track {
+        for pad in 0..16u64 {
+            let key = catalog.DRUM_FIRST.to_u64() + pad
+            if m.live_play.held[key] && hits.seq[pad] == 0 {
+                hits.at[pad] = now
+                hits.vel[pad] = m.live_play.velocity
+                hits.seq[pad] = 1
+                hits.counts[pad] = 1
+            }
+        }
+    }
+    if m.clock.playing { m.drums_song_hits(track, x, mut hits) }
+    hits
+}
+
+fn Model.drums_song_hits(m: Model, track: u32, x: session.Device, mut hits: DrumHits) {
+    let now = m.clock.now.to_f64() / 1000000000.0
+    let look = 16.0
+    m.drums_hits_from(session.Layer { of: track }, x, now, look, mut hits)
+    if m.song.track(track) is .Some(t) && t.layer is .Some(l) { m.drums_hits_from(l, x, now, look, mut hits) }
+}
+
+fn Model.drums_hits_from(m: Model, by: session.Layer, x: session.Device, now: f64, look: f64, mut hits: DrumHits) {
+    let beat = m.playhead()
+    let long = beat - session.seconds_to_beats(std.f64.max(0.0, m.position() - look), m.bpm())
+    let state = m.playing(by.of)
+    if state.now < 0.0 { return }
+    if state.now > 0.0 {
+        let id = state.now.to_u32()
+        if m.song.cell_of(id) is .Some(c) && c.clip is .Some(clip) {
+            let at = state.progress * clip.beats(m.bpm()) + clip.offset * clip.beats(m.bpm()) / std.f64.max(1.0e-9, clip.dur)
+            for n in m.song.clip_notes(id) ?? [] { take_drum_hit(m, mut hits, n, by, at - n.start, long, now) }
+        }
+        return
+    }
+    for c in m.song.project().clips {
+        if c.track != by.of || c.mute.is_some() || beat < c.start || beat >= c.start + c.dur { continue }
+        for n in m.song.clip_notes(c.id) ?? [] {
+            if n.start >= c.offset { take_drum_hit(m, mut hits, n, by, beat - (c.start - c.offset) - n.start, long, now) }
+        }
+    }
+    let _ = x
+}
+
+priv fn take_drum_hit(m: Model, mut hits: DrumHits, n: notes.Note, by: session.Layer, since: f64, long: f64, now: f64) {
+    if n.mute || since < 0.0 { return }
+    let key = n.pitch + by.transpose
+    if key < catalog.DRUM_FIRST.to_i32() || key >= (catalog.DRUM_FIRST + catalog.DRUM_PADS).to_i32() { return }
+    if n.pitch < by.low.to_i32() || n.pitch > by.high.to_i32() { return }
+    let strength = std.f64.round(n.velocity * 127.0)
+    if !(strength >= by.soft.to_f64() && strength <= by.loud.to_f64() || by == (session.Layer { of: by.of })) { return }
+    let pad = (key - catalog.DRUM_FIRST.to_i32()).to_u64()
+    hits.counts[pad] += 1
+    if since > long { return }
+    let elapsed = session.beats_to_seconds(since, m.bpm())
+    let at = now - elapsed
+    // A manual hit at this same instant follows the scheduled hit.
+    let seq = 1u64
+    if hits.seq[pad] == 0 || at > hits.at[pad] + 1.0e-6 {
+        if hits.seq[pad] != 0 { hits.again[pad] = hits.at[pad] }
+        hits.at[pad] = at
+        hits.vel[pad] = n.velocity
+        hits.seq[pad] = seq
+    } else if at > hits.again[pad] { hits.again[pad] = at }
+}
+
+/// A ring of PoraUI around a pad, or around the recording of the chosen pad.
+pub fn draw_drums_ring(mut v: ui.View<Msg>, m: Model, key: str, title: str, show: DrumShow, size: f32) {
+    let gone = if show.live { show.gone } else { 0.0 }
+    let colour = drums_ring_colour(show)
+    // Two equal rings sit together as one. A single ring of PoraUI writes its value in the hole, over the pad.
+    let data = poraui.ChartData.new(["Played", "Played"], [poraui.ChartSeries { label: "Played", values: [gone, gone] }], .Percent)
+        .with_range(.Some(0.0), .Some(1.0))
+        .with_colors([.Some(colour), .Some(colour)])
+    let spec = poraui.Radial {
+        size, width: size, thickness: if size > 140.0 { 14.0 } else { 8.0 }, gap: 0.0, legend: false
+        // The ring follows the sound. It does not sweep in or glide, and less motion changes nothing further.
+        animate: false
+        ground: .Some(pora(HIT_GROUND)), disabled: true
+    }
+    poraui.radial_chart(mut v, key, title, data, poraui.ChartState.new(), pora_theme(m), spec, |e| Msg.DrumShow { event: e })
+}
+
+priv fn drums_ring_colour(show: DrumShow) -> poraui.core.RgbaColor {
+    let rest = pora(HIT_DIM)
+    let lit = pora(if show.cut { HIT_DIM } else { HIT_INK })
+    if !show.live { return rest }
+    // Brightness follows how loud the pad is now. A quiet pad still shows a readable arc.
+    poraui.core.mix_oklab(rest, lit, std.f32.clamp(0.35 + 0.65 * show.loud.to_f32(), 0.0, 1.0))
+}

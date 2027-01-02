@@ -82,7 +82,8 @@ priv fn rack_cables(mut v: ui.View<Msg>, m: Model, x: session.Device, slots: [Ra
         let socket = PATCH_TAKES + 3 * b + k
         let source = x.params[cable_setting(socket).to_u64()].to_u32()
         if source == 0 || source <= catalog.PATCH_COUNT && box_kind(x, source - 1) == 0 { continue }
-        wires.push(rack_wire(rack_socket(slots, source), rack_socket(slots, socket), socket, RACK_WIRES[(source - 1).to_u64() % 6]))
+        let ink = rack_cable_ink(RACK_WIRES[(source - 1).to_u64() % 6], patch_cable_lit(m.effect_meters, x, source))
+        wires.push(rack_wire(rack_socket(slots, source), rack_socket(slots, socket), socket, ink))
     } }
     if m.drag is .Some(d) && d.moved && d.grab is .Cable { id, socket, from } && id == x.id {
         let at = m.patch_point(socket, d.at)
@@ -147,6 +148,14 @@ priv fn rack_jack(mut v: ui.View<Msg>, m: Model, x: session.Device, slots: [Rack
         }
         v.on_input(|move e| { pointer(m, e, .Cable { id, socket, from }) })
     }
+}
+
+priv fn rack_cable_ink(ink: u32, lit: f64) -> u32 {
+    let t = 0.22 + 0.78 * std.f64.clamp(lit, 0.0, 1.0)
+    let r = (((ink >> 16) & 255).to_f64() * t).to_u32()
+    let g = (((ink >> 8) & 255).to_f64() * t).to_u32()
+    let b = ((ink & 255).to_f64() * t).to_u32()
+    (r << 16) | (g << 8) | b
 }
 
 // Share the box readings between the rack and the smaller panel. Do not show
@@ -233,15 +242,23 @@ priv fn rack_box(mut v: ui.View<Msg>, m: Model, x: session.Device, b: u32, s: Ra
             picture(mut v, "jewel-4", if lit < 0.001 { 0 } else if lit < 0.25 { 3 } else if lit < 0.65 { 2 } else { 1 }, s.w - 27.0, (header - 14.0) / 2.0, 18.0, 18.0)
             if large { rack_scope(mut v, m, x, b, accent) }
         }
+        let show_h = if large { 22.0f64 } else { 16.0 }
+        let show_y = if large { 138.0f64 } else { header + 1.0 }
+        at_place(mut v, 300 + b.to_u64(), 6.0, show_y) { mut v =>
+            draw_patch_show(mut v, m, x, b, s.w - 12.0, show_h)
+        }
         let clear = invisible(mut v)
         v.button_box("press", "Box ${b + 1}", px(s.w), px(header), clear, Msg.Instrument { msg: .Pad { pad: b } })
         teach(mut v, m, .PatchBox, if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, catalog.BOX_KINDS[kind.to_u64()])
         for key in [ui.KeyIn.Delete, .Backspace] { v.on_key(key, ui.Mods {}, Msg.Device { msg: .Set { index: first, value: 0.0 } }) }
+        let id = x.id
+        v.on_input(|move e| { patch_show_hover(m, e, id, b) })
     }
     let count = [k for k in 0..catalog.PATCH_KNOBS if catalog.box_knob(kind, k).is_some()].len()
     let cols = std.num.min(count, 3)
     let rows = if count > 3 { 2.0f64 } else { 1.0 }
-    let top = if large { 146.0f64 } else { header + 3.0 }
+    let show_h = if large { 22.0f64 } else { 16.0 }
+    let top = if large { 164.0f64 } else { header + show_h + 4.0 }
     let step = (s.h - top - 3.0) / rows
     let each = std.f64.min(119.0, (s.w - 24.0) / cols.to_f64())
     let size = if step >= 72.0 && each >= 90.0 { std.f64.min(66.0, step - 38.0) } else { std.f64.min(33.0, step - 16.0) }

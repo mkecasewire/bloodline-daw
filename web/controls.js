@@ -63,7 +63,7 @@ const PRESS = {
 }
 
 /** The kinds of a press on the clip launcher; see `app_control_gesture`. */
-const PADS = { cell: 0, row: 1, stop: 2, stopAll: 3, backAll: 4, capture: 5, up: 6, down: 7, left: 8, right: 9, repeat: 11, slower: 12, faster: 13, throw: 15 }
+const PADS = { cell: 0, row: 1, stop: 2, stopAll: 3, backAll: 4, capture: 5, up: 6, down: 7, left: 8, right: 9, repeat: 11, slower: 12, faster: 13, throw: 15, position: 18 }
 /** The two buttons that go to other settings for the knobs. */
 const PAGES = { knobsBack: 0, knobsOn: 1 }
 const PAD_NAMES = {
@@ -96,6 +96,8 @@ function parseSnapshot(text) {
     tracks: [],
     returns: [],
     macros: new Map(),
+    // The names of the positions of macros, by their pads.
+    positions: new Map(),
     // From 0 for side A to 1 for side B, or null while no track is on either.
     crossfader: null,
     links: new Map(),
@@ -146,6 +148,8 @@ function parseSnapshot(text) {
       snap.links.set(`link.id.${cols[1]}`, { trackId: Number(cols[1]), value: Number(cols[2]), name: cols.slice(3).join('\t') })
     } else if (cols[0] === 'F' && cols.length >= 4) {
       snap.knobs.push({ id: cols[1], value: Number(cols[2]), choices: Number(cols[3]) })
+    } else if (cols[0] === 'P' && cols.length >= 4) {
+      snap.positions.set(`pad.position.${cols[1]}.${cols[2]}`, cols.slice(3).join('\t'))
     } else if (cols[0] === 'K' && cols.length >= 5) {
       snap.macros.set(`track.id.${cols[1]}.macro.${cols[2]}`, { trackId: Number(cols[1]), slot: Number(cols[2]), value: Number(cols[3]), name: cols.slice(4).join('\t') })
     }
@@ -196,7 +200,7 @@ function resolveTarget(snap, key) {
   return null
 }
 
-/** The parts of `pad.cell.0.1`, or null for another parameter. */
+/** The parts of `pad.cell.0.1`, or null for another parameter. A position has the id of its track and its number there. */
 function padOf(key) {
   const [head, name, row, col] = key.split('.')
   return head === 'pad' ? { name, row: Number(row ?? 0), col: Number(col ?? 0) } : null
@@ -226,6 +230,10 @@ function formatPad({ name, row, col }) {
 
 function formatTarget(snap, parameter) {
   const pad = padOf(parameter)
+  if (pad?.name === 'position') {
+    const track = pad.row === 0 ? 'Main' : snap.byId.get(pad.row)?.name ?? 'Deleted track'
+    return `${track} ${snap.positions.get(parameter) ?? 'deleted position'}`
+  }
   if (pad) return formatPad(pad)
   if (parameter === 'master.gain') return 'Main volume'
   if (parameter === 'crossfader') return 'Crossfader'
@@ -266,10 +274,44 @@ export function createControls({
   readSnapshot,
   gesture,
   report = () => {},
+  activity,
   navigator = globalThis.navigator,
   clock = realtime,
 } = {}) {
   let saved = parseSaved(settings?.get?.(SETTINGS_KEY))
+  let removal = null
+  const pending = new Map()
+  // Coalesce bursts per physical input. Resolve the row when reporting, since ports can move.
+  function observe(port, data) {
+    if (!activity || data.length < 2 || data[0] < 128 || data[0] >= 240) return
+    const type = data[0] >> 4
+    const label = type === 11 ? `Knob ${data[1]}: ${data[2]}`
+      : type === 8 || (type === 9 && !data[2]) ? `Released note ${data[1]}`
+        : type === 9 ? `Note ${data[1]}: ${data[2]}`
+          : type === 14 ? `Pitch bend ${(data[2] << 7) + data[1] - 8192}`
+            : type === 12 ? `Program ${data[1]}` : `Pressure ${data.at(-1)}`
+    const item = pending.get(port) ?? {}
+    item.label = label
+    const send = (text) => {
+      if (!connected || access?.inputs.get(port.id) !== port) return
+      const row = inputs.findIndex((input) => input.id === port.id)
+      if (row >= 0) activity(row, text)
+    }
+    if (item.flush == null) item.flush = clock.setTimeout(() => {
+      item.flush = null
+      send(item.label)
+    }, 40)
+    if (item.end != null) clock.clearTimeout(item.end)
+    item.end = clock.setTimeout(() => { send(''); pending.delete(port) }, 450)
+    pending.set(port, item)
+  }
+  function stopActivity() {
+    for (const item of pending.values()) {
+      if (item.flush != null) clock.clearTimeout(item.flush)
+      clock.clearTimeout(item.end)
+    }
+    pending.clear()
+  }
   let connected = null
   let access = null
   let inputs = []
@@ -471,8 +513,11 @@ export function createControls({
     lines.push(`B${saved.surfaces.length}`)
     if (suggestion) lines.push('N' + pairIndices(suggestion).join(' '))
     lines.push(`F${saved.knobs.list.length} ${saved.knobs.here ? 1 : 0} ${saved.knobs.macros ? 1 : 0}`)
+    if (removal && removal.after === saved.assignments) lines.push('U')
     for (const list of listed()) {
       const [a] = list
+      const duplicate = list.some(item => saved.assignments.some(b => !list.includes(b) && sameControl(item, b)) || saved.knobs.list.some(b => sameControl(item, b)))
+      if (duplicate) lines.push('X')
       const name = waits(a) ? a.input.slice(BY_NAME.length) : access?.inputs.get(a.input)?.name ?? 'a box'
       const later = waits(a) ? ', once it is connected' : ''
       lines.push(list.length > 1 ? `A${list.length} pads of ${name} for cells${later}` : `A${formatTarget(snap, a.parameter)} (${formatBinding(a)}${later && ` of ${name}${later}`})`)
@@ -660,6 +705,7 @@ export function createControls({
         // A stick moves a value while it is pushed, like an endless knob.
         if (port.id === GAMEPAD && learningKey && event.data[0] >> 4 === 11) connected?.learn(learningKey, 'twos-complement')
         original(event)
+        observe(port, event.data)
         if (learningKey) persistLearnedIfDone()
       }
       wrapped._bloodlineWrapped = true
@@ -772,6 +818,7 @@ export function createControls({
       emitState()
     },
     disconnect() {
+      stopActivity()
       flushCoalescing()
       endTurn()
       learningKey = null
@@ -809,13 +856,20 @@ export function createControls({
       connected?.learn(null)
       settled()
     },
+    undoRemove() {
+      if (!removal || removal.after !== saved.assignments) return
+      saved = { ...saved, assignments: removal.before }
+      removal = null
+      save()
+      if (connected) return reconnect()
+      emitState()
+    },
     remove(index) {
       const gone = listed()[index]
       if (!gone) return
-      saved = {
-        ...saved,
-        assignments: saved.assignments.filter((a) => !gone.includes(a)),
-      }
+      const after = saved.assignments.filter((a) => !gone.includes(a))
+      removal = { before: saved.assignments, after }
+      saved = { ...saved, assignments: after }
       save()
       if (connected) return reconnect()
       emitState()
@@ -862,6 +916,7 @@ export function createControls({
     },
     refresh: emitState,
     close() {
+      stopActivity()
       flushCoalescing()
       endTurn()
       if (connected) {

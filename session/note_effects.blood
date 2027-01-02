@@ -225,6 +225,11 @@ pub fn play_notes(kind: notefx.Kind, xs: [notes.Note], values: [f64], origin: f6
     play_through(kind, xs, values, [], origin, to, Tempo.steady(120.0))
 }
 
+/// Play one key at the local tempo in the song's scale for the Ornaments panel.
+pub fn Session.ornament_output(s: Session, n: notes.Note, values: [f64], bpm: f64) -> Vec<notes.Note> {
+    play_through(.Ornaments, [n], values, [(notefx.SONG_HARMONY, harmonies(s.p, false))], 0.0, n.length, Tempo.steady(bpm))
+}
+
 // The same with settings that follow the song.
 priv fn play_through(kind: notefx.Kind, xs: [notes.Note], values: [f64], courses: [(u32, Vec<(f64, f64)>)], origin: f64, to: f64, pace: Tempo) -> Vec<notes.Note> {
     let .Some(fx) = notefx.Effect.new(kind, FRAMES) else { return [] }
@@ -293,4 +298,36 @@ priv fn play_through(kind: notefx.Kind, xs: [notes.Note], values: [f64], courses
         out.push(notes.Note { start, length: std.f64.max(notes.MIN_LENGTH, to - origin - start), pitch: p.to_i32(), velocity })
     } }
     out
+}
+
+/// What the clips of a track give to an effect on its notes, and what comes out of it, each as start and end in seconds and pitch.
+/// It is what the plan has, so a note made by hand is not in it. Nothing if the effect is off or not on this track.
+pub fn Session.notes_around(s: Session, track: u32, id: u32) -> Option<(Vec<(f64, f64, u32)>, Vec<(f64, f64, u32)>)> {
+    let .Some(t) = track_index(s.p, track) else { return .None }
+    let chain = s.p.tracks[t].effects.clone()
+    let .Some(k) = chain.find_index({ d => d.id == id && d.on && catalog.is_note_effect(d.kind) }) else { return .None }
+    let p = s.p.clone()
+    let ends = p.heard_ends()
+    p.tracks[t].effects = chain[..k].to_vec()
+    let before = note_rows(s.lists, p, Take {}, ends)
+    p.tracks[t].effects = chain[..k + 1].to_vec()
+    let after = note_rows(s.lists, p, Take {}, ends)
+    .Some(([(r[0], r[1], r[2].to_u32()) for r in before[t]], [(r[0], r[1], r[2].to_u32()) for r in after[t]]))
+}
+
+/// Where a line is played that a canon follows: in the song, in a cell, which has no chords, or by hand at a beat where the song stands still.
+@derive(Copy)
+pub enum CanonPlace { Song, Cell, Still { beat: f64 } }
+
+/// What comes out of a canon up to beat `to`, with the key and the chords that it hears in that place.
+pub fn Session.canon_notes(s: Session, xs: [notes.Note], values: [f64], to: f64, place: CanonPlace) -> Vec<notes.Note> {
+    if xs.is_empty() { return [] }
+    let course = harmonies(s.p, !(place is .Cell))
+    if place is .Still { beat } {
+        // The chord that is there holds for every voice.
+        let now = course[0].1
+        for (at, word) in course { if at <= beat { now = word } }
+        course = [(0.0, now)]
+    }
+    play_through(.Canon, xs, values, [(notefx.SONG_HARMONY, course)], 0.0, to, Tempo.steady(120.0))
 }

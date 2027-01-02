@@ -15,6 +15,8 @@ pub struct ThrowHold {
     // When the mouse took the button, and whether it held on for long enough to be meant.
     priv since: u64 = 0
     priv meant: bool = false
+    /// The picture of the open Throw. In a box: the compiler for the browser refuses a `State` that is much larger.
+    pub seen: std.Box<ThrowSeen> = std.Box.new(ThrowSeen {})
 }
 
 /// What the button and the commands ask for.
@@ -27,6 +29,8 @@ pub enum ThrowMsg {
     Tap
     /// Throws what is selected, by automation.
     Words
+    /// A key or the pointer on the picture.
+    Chart { event: poraui.ChartEvent }
 }
 
 fn Model.on_throw(mut m: Model, msg: ThrowMsg) {
@@ -36,6 +40,11 @@ fn Model.on_throw(mut m: Model, msg: ThrowMsg) {
         .Up => { let _ = m.lift_throw(THROW_BY_MOUSE); m.throwing.meant = m.clock.now - m.throwing.since > THROW_TAP_NS }
         .Tap => if !std.mem.replace(mut m.throwing.meant, false) { m.notice = "Hold the button, the key X or an assigned pad while the word sounds." }
         .Words => m.throw_words()
+        .Chart { event } => {
+            let seen = m.throwing.seen.take()
+            seen.state.apply(event)
+            m.throwing.seen.set(move seen)
+        }
     }
     m.stale = true
 }
@@ -101,15 +110,17 @@ priv fn Model.throw_words(mut m: Model) {
 }
 
 /// The button that throws while it is held.
-priv fn throw_button(mut v: ui.View<Msg>, m: Model) {
-    v.stack("throw", ui.Box { w: px(104.0), h: px(23.0) }) { mut v =>
-        button(mut v, "hold", "Hold to throw", if m.throwing.by != 0 { .On } else { .Plain }, 104.0, 23.0, false, Msg.Throw { msg: .Tap })
-        teach_title(mut v, m, .HoldThrow, 0, "Sends the sound into the echo and the room for as long as you hold this, the key X or an assigned pad")
+priv fn throw_button(mut v: ui.View<Msg>, m: Model, w: f64, h: f64) {
+    v.stack("throw", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        button(mut v, "hold", "Hold to throw", if m.throwing.by != 0 { .On } else { .Plain }, w, h, false, Msg.Throw { msg: .Tap })
+        // One handler for both, because the first one on a control wins: with the explanations on, holding would do nothing.
+        let topic: Topic = .Title { button: .HoldThrow }
+        v.describe(0, m.taught(topic, "Sends the sound into the echo and the room for as long as you hold this, the key X or an assigned pad"))
         v.on_input(|move e| {
             match e.kind {
                 .Down { button: .Left, .. } => .Send(Msg.Throw { msg: .Down })
                 .Up { .. } | .Cancel => if m.throwing.by & THROW_BY_MOUSE != 0 { .Send(Msg.Throw { msg: .Up }) } else { .Pass }
-                _ => .Pass
+                _ => heed(m, e, topic)
             }
         })
     }

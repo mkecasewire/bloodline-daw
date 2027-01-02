@@ -32,12 +32,16 @@ pub struct Songs {
     asking: Asking = .Nothing
     pub busy: bool = false
     view: SongView = SongView {}
+    /// Cards with a picture, or the plain list.
+    cards: bool = true
+    sort_menu: Option<std.Box<poraui.PickerState>> = .None
 }
 
 /// Controls of the songs panel.
 pub enum SongAction {
     Show, Load { id: u64 }, Copy { id: u64 }, Rename { id: u64 }, Type { change: ui.FieldChange }, Save, Ask { id: u64 }, Delete, Cancel, Older, Newer, BackUp, MoveSongs
     Filter { change: ui.FieldChange }, Clear, Take { id: u64 }, Folders { action: FolderAction }
+    Look { action: SongLookAction }
 }
 
 /// Only sends one request at a time, and keeps the open song still until the host answers.
@@ -52,6 +56,8 @@ pub fn Model.on_songs(mut m: Model, move action: SongAction, mut cmds: ui.Cmds<M
         m.menu = .Songs
         let old = std.mem.replace(mut m.songs, Songs {})
         m.songs.view = SongView { sort: old.view.sort, mark: old.view.mark, inside: old.view.inside.clone() }
+        m.songs.cards = old.cards
+        m.songs.fit_look()
         m.ask(LIST_SONGS, 0.0)
         return
     }
@@ -99,6 +105,7 @@ pub fn Model.on_songs(mut m: Model, move action: SongAction, mut cmds: ui.Cmds<M
         .Delete => if m.songs.asking is .Delete { id } { m.ask_song(DELETE_SONG, id) }
         .Cancel => m.songs.asking = .Nothing
         .Folders { action: asked } => m.on_song_folders(move asked, mut cmds)
+        .Look { action: look } => m.on_song_look(move look, mut cmds)
         .Show | .BackUp | .MoveSongs => ()
     }
 }
@@ -138,6 +145,7 @@ pub fn Model.show_songs(mut m: Model, json: [u8]) -> bool {
     if !fair_folders(list) { return false }
     m.songs.list = .Some(move list)
     m.songs.fit_folders()
+    m.songs.fit_look()
     m.songs.find(m.prefs.notes)
     true
 }
@@ -174,6 +182,14 @@ pub fn app_song_name(handle: u64, mut out: [u8]) -> u32 {
     name.len().to_u32()
 }
 
+/// One song as a card: picture, tempo, key, length and the last change, with the same controls as the list.
+priv fn song_look_card(mut v: ui.View<Msg>, m: Model, x: SongRow, open: bool, state: Songs, place: u64, small: bool, installed: bool) {
+    let t = pora_theme(m)
+    poraui.card(mut v, "card", t, poraui.Card { padding: 4.0, gap: 0.0, clip: false }) { mut v =>
+        song_row(mut v, m.prefs.notes, x, open, state, place, small, installed)
+    }
+}
+
 priv fn song_row(mut v: ui.View<Msg>, names: NoteNames, x: SongRow, open: bool, state: Songs, place: u64, small: bool, installed: bool) {
     let asking = state.asking
     let field = state.field
@@ -198,7 +214,7 @@ priv fn song_row(mut v: ui.View<Msg>, names: NoteNames, x: SongRow, open: bool, 
                     label(mut v, "details", "${if open { "Open now" } else { x.changed }}    ${clock_text(x.seconds, 0)}    ${size}", false)
                 }
             }
-            if !small { song_grip(mut v, x.id, place, if x.search.unreadable { 0.0 } else { 34.0 }, state.view.held is .Some((id, _)) && id == x.id) }
+            if !small { song_grip(mut v, x.id, place, if x.search.unreadable { 0.0 } else { 34.0 }, state.view.held is .Some((id, _)) && id == x.id, songs_step(state.cards && !small), if state.cards { SONG_CARD_PAD } else { 0.0 }) }
         }
         if installed { button(mut v, "folder", "Show in folder", .Plain, 108.0, 24.0, false, Msg.FolderCopies { action: .Show { id: x.id } }) }
         if small {
@@ -206,11 +222,7 @@ priv fn song_row(mut v: ui.View<Msg>, names: NoteNames, x: SongRow, open: bool, 
             if !open { button(mut v, "open", "Open", .Plain, 64.0, 36.0, false, Msg.Song { action: .Load { id: x.id } }) }
             return
         }
-        if asking == (Asking.Delete { id: x.id }) {
-            button(mut v, "cancel", "Cancel", .Plain, 64.0, 24.0, false, Msg.Song { action: .Cancel })
-            button(mut v, "delete", "Delete song", .On, 100.0, 24.0, false, Msg.Song { action: .Delete })
-            return
-        }
+        if asking == (Asking.Delete { id: x.id }) { return }
         v.col("buttons", ui.Box { w: px(284.0), h: px(50.0), gap: 2.0 }) { mut v =>
             v.row("first", ui.Box { w: .Fill, h: px(24.0), gap: 6.0 }) { mut v =>
                 v.space()
@@ -236,7 +248,8 @@ pub fn draw_songs(mut v: ui.View<Msg>, m: Model) {
     let state = m.songs
     let small = m.reduced()
     let w = if small { m.w - 16.0 } else { std.f64.min(960.0, m.w - 16.0) }
-    panel(mut v, m, (m.w - w) / 2.0, (m.h - 498.0) / 2.0, w, 498.0) { mut v =>
+    let tall = std.f64.min(m.h - 16.0, if state.cards && !small { 552.0 } else { 498.0 })
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - tall) / 2.0, w, tall) { mut v =>
         v.col("songs", ui.Box { w: .Fill, h: .Fill, gap: 5.0, pad: ui.Insets.all(14.0) }) { mut v =>
             label(mut v, "title", "Songs", true)
             let hint = if state.busy { "Working…" }
@@ -248,16 +261,21 @@ pub fn draw_songs(mut v: ui.View<Msg>, m: Model) {
                 else { "Search songs, tracks, clips, recordings, parts and words. Try bpm:120, key:Aminor or uses:piano, and a copy takes them along." }
             label(mut v, "hint", hint, false)
             if state.list is .Some(list) && !state.busy {
-                song_search_field(mut v, state.filter)
+                song_look_search(mut v, m, small)
                 song_order(mut v, state, small)
-                v.row("body", ui.Box { w: .Fill, h: px(6.0 * SONG_STEP), gap: FOLDERS_GAP.to_f32() }) { mut v =>
+                let step = songs_step(state.cards && !small)
+                v.row("body", ui.Box { w: .Fill, h: px(6.0 * step), gap: FOLDERS_GAP.to_f32() }) { mut v =>
                     if !small { song_folders(mut v, state, list) }
                     v.col("rows", ui.Box { w: .Fill, h: .Fill, gap: 5.0 }) { mut v =>
-                        if list.rows.is_empty() { label(mut v, "empty", "No saved songs yet.", false) }
-                        else if state.shown.is_empty() { label(mut v, "none", if state.filter.value.trim().is_empty() { "No songs here." } else { "No songs match your search." }, false) }
+                        if list.rows.is_empty() { empty_songs(mut v, m) }
+                        else if state.shown.is_empty() { if state.filter.value.trim().is_empty() { label(mut v, "none", "No songs here.", false) } else { empty_search(mut v, m, "No songs match your search.", .Songs) } }
                         for at in state.first..std.num.min(state.shown.len(), state.first + SONGS_PER_PAGE) {
                             let i = state.shown[at]
-                            song_row(mut v, m.prefs.notes, list.rows[i], list.rows[i].id == list.open, state, at - state.first, small, m.prefs.copies.installed)
+                            if state.cards && !small {
+                                song_look_card(mut v, m, list.rows[i], list.rows[i].id == list.open, state, at - state.first, small, m.prefs.copies.installed)
+                            } else {
+                                song_row(mut v, m.prefs.notes, list.rows[i], list.rows[i].id == list.open, state, at - state.first, small, m.prefs.copies.installed)
+                            }
                         }
                     }
                 }
@@ -278,4 +296,16 @@ pub fn draw_songs(mut v: ui.View<Msg>, m: Model) {
             }
         }
     }
+    if state.asking is .Delete { .. } {
+        draw_question_as(mut v, m, song_delete_title(state), "Its earlier versions go with it. You cannot undo this.", "Cancel", "Delete song", Msg.Song { action: .Cancel }, Msg.Song { action: .Delete }, true)
+    } else if state.view.asking is .Remove && state.view.inside is .Only { name } {
+        draw_question_as(mut v, m, "Take “$name” away?", "Its songs stay, in no folder.", "Cancel", "Take away", Msg.Song { action: .Folders { action: .Cancel } }, Msg.Song { action: .Folders { action: .Remove } }, false)
+    }
+}
+
+priv fn song_delete_title(state: Songs) -> str {
+    if state.asking is .Delete { id } && state.list is .Some(list) {
+        for row in list.rows { if row.id == id { return "Delete “${row.name}”?" } }
+    }
+    "Delete this song?"
 }

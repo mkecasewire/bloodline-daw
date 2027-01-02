@@ -81,7 +81,7 @@ export function watchText() {
       const full = page(r.full), shown = page(r.shown), wanted = page(r.wanted)
       const middle = (shown[1] + shown[3]) / 2
       if ([shown[0] + 1, (shown[0] + shown[2]) / 2, shown[2] - 1].some((x) => !surface.contains(document.elementFromPoint(x, middle) ?? surface))) continue
-      const off = [...document.querySelectorAll('#access :disabled, #access [aria-disabled=true]')].some((e) => {
+      const off = [...document.querySelectorAll('#access :disabled, #access-overlay :disabled, #access [aria-disabled=true], #access-overlay [aria-disabled=true]')].some((e) => {
         const b = e.getBoundingClientRect()
         const [x, y] = [(full[0] + full[2]) / 2, (full[1] + full[3]) / 2]
         return b.x <= x && x <= b.right && b.y <= y && y <= b.bottom

@@ -1,0 +1,95 @@
+/// Where six bands go through Shifter. The same scale above and below makes a straight line mean no change.
+namespace app;
+
+/// Above so many rounds of the LFO in a second the beams do not swing: both ends are shown instead.
+priv const SHIFTER_FASTEST: f64 = 8.0
+
+/// How much of the shift to draw: what the engine reports, or both ends of an LFO that is too fast to follow or may not move.
+priv fn shifter_shares(p: [f64], heard: f64, bpm: f64, calm: bool) -> Vec<f64> {
+    if p[catalog.SHIFT_MOVE] != 1.0 { return [heard] }
+    let time = p[catalog.SHIFT_TIME].to_u64()
+    let a_second = if time == 0 { p[catalog.SHIFT_RATE] } else { bpm / (60.0 * catalog.SHIFT_BEATS[time - 1] * catalog.SHIFT_FEELS[p[catalog.SHIFT_FEEL].to_u64()]) }
+    if !calm && a_second <= SHIFTER_FASTEST { return [heard] }
+    [1.0, 1.0 - 2.0 * std.f64.abs(p[catalog.SHIFT_AMOUNT]) / 100.0]
+}
+
+// Ring gives a sum and a difference. At full width the right channel shifts the other way.
+priv fn shifter_offsets(p: [f64], share: f64) -> Vec<f64> {
+    if p[catalog.SHIFT_MIX] == 0.0 { return [0.0] }
+    if p[catalog.SHIFT_MODE] != 0.0 {
+        let hz = p[catalog.SHIFT_RING] * share
+        return [hz, -hz]
+    }
+    let way = p[catalog.SHIFT_WAY]
+    let hz = (p[catalog.SHIFT_BY] + p[catalog.SHIFT_FINE]) * share * (if way == 1.0 { -1.0 } else { 1.0 })
+    let out: Vec<f64> = [hz]
+    if way == 2.0 { out.push(-hz) }
+    let right = hz * (1.0 - 2.0 * p[catalog.SHIFT_WIDTH] / 100.0)
+    if !out.contains(right) { out.push(right) }
+    if way == 2.0 && !out.contains(-right) { out.push(-right) }
+    out
+}
+
+priv fn shifter_x(hz: f64, width: f64) -> f64 {
+    36.0 + (width - 56.0) * std.f64.clamp(std.f64.log10(std.f64.max(20.0, hz) / 20.0) / 3.0, 0.0, 1.0)
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+// animated_beam, turned down the page. Six beams share the endpoint labels. Their dots show signal level.
+priv fn shifter_animated_beam(mut c: ui.canvas.Ctx, from: f64, to: f64, h: f64, phase: f32, ink: u32, width: f32, first: bool) {
+    let t: f32 = if std.f32.is_finite(phase) { std.num.clamp(phase, 0.0, 1.0) } else { 0.0 }
+    let top = ui.canvas.Pt.new(from.to_f32(), 21.0)
+    let bottom = ui.canvas.Pt.new(to.to_f32(), h.to_f32() - 21.0)
+    let accent = rgb(ink).with_alpha(0.42 + t * 0.58)
+    c.line(top, bottom, ui.canvas.StrokeStyle { width, ink: accent })
+    if !first { return }
+    let dot = ui.canvas.StrokeStyle { width: 2.4, ink: accent }
+    c.arc(top, 1.2, 0.0, std.f32.TAU, dot)
+    c.arc(bottom, 1.2, 0.0, std.f32.TAU, dot)
+}
+
+priv fn draw_shifter_beams(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let p = m.heard(x).params
+    let e = m.effect_meters
+    let peak = if x.on && e.device == x.id { e.at(PEAK_IN) } else { SILENT }
+    let shifts: Vec<f64> = []
+    if x.on {
+        let shares: Vec<f64> = if peak > SILENT { shifter_shares(p, e.shift_share, m.bpm().at(m.playhead()), m.prefs.calm || m.rotor.still) } else { [1.0] }
+        for share in shares { for shift in shifter_offsets(p, share) { if !shifts.contains(shift) { shifts.push(shift) } } }
+    } else { shifts.push(0.0) }
+    let feedback = if x.on && p[catalog.SHIFT_MIX] > 0.0 { p[catalog.SHIFT_FEEDBACK] / 100.0 } else { 0.0 }
+    for (label, y) in [("In", 3.0f64), ("Out", h - 16.0)] {
+        write(mut v, label, 4.0, y, 24.0, 13.0, TEXT, ui.Font.sized(10.0, ui.FACE_SEMIBOLD))
+        for (hz, text) in [(20.0f64, "20"), (200.0, "200"), (2000.0, "2k"), (20000.0, "20k")] {
+            write(mut v, text, shifter_x(hz, w) - 12.0, y, 24.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Center))
+        }
+        block(mut v, 34.0, if label == "In" { 20.0 } else { h - 21.0 }, w - 52.0, 1.0, rgb(RULE))
+    }
+    v.canvas_static("shifter", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
+        for group in 0..6u64 {
+            // Pick the strongest band in each half-decade. At rest show a fixed example in each.
+            let first = group * BANDS / 6
+            let best = first + 2
+            let level = SILENT
+            if peak > SILENT {
+                for i in first..(group + 1) * BANDS / 6 {
+                    let db = e.at(BANDS_IN + i)
+                    if db > level { best = i; level = db }
+                }
+            }
+            let hz = 20.0 * std.f64.pow(1000.0, best.to_f64() / (BANDS - 1).to_f64())
+            let light = std.f64.clamp(1.0 - level / SPECTRUM_LOW, 0.0, 1.0).to_f32()
+            for shift in shifts {
+                let ink = if !x.on { FILL } else if shift < 0.0 { SIGNAL } else { LINK }
+                let from = shifter_x(hz, w)
+                let strength = 1.0f64
+                for round in 1..4u64 {
+                    if strength < 0.06 { break }
+                    let to = shifter_x(std.f64.abs(hz + shift * round.to_f64()), w)
+                    shifter_animated_beam(mut c, from, to, h, light, ink, (1.8 * strength / round.to_f64()).to_f32(), round == 1)
+                    strength *= feedback
+                }
+            }
+        }
+    })
+}

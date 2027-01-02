@@ -10,13 +10,14 @@ namespace app;
 pub enum Theme { Light, Dark, Contrast }
 
 /// Areas, lines and icons: light, dark, high contrast.
-pub const SHADES: [(u32, u32, u32); 55] = [
+pub const SHADES: [(u32, u32, u32); 63] = [
     (BASE, 0x262728, 0x000000), (PANEL, 0x2E2F31, 0x000000), (FIELD, 0x1D1E1F, 0x000000), (WHITE, 0x131415, 0x000000)
     (BUTTON, 0x3B3D3F, 0x333333), (BUTTON_HOVER, 0x494B4E, 0x4D4D4D), (BUTTON_EDGE, 0x74777A, 0xFFFFFF)
     (TEXT, 0xE8E9EA, 0xFFFFFF), (DIM_TEXT, 0xB6B8BA, 0xE6E6E6), (DARK, 0x696C70, 0x4F4F4F), (WAVE, 0xAFB2B5, 0xE6E6E6), (CHOSEN, 0x56595D, 0x4F4F4F), (LOOP_OFF, 0x4A4C4F, 0x333333)
-    (CHALK, 0xFFFFFF, 0xFFFFFF), (SIGNAL, 0xEC4A5E, 0xFF5C70), (IVORY, 0x404347, 0x444444), (EBONY, 0x0A0A0B, 0x000000), (LINK, 0x93BBF3, 0x9CCBFF), (KEY_DOWN, 0x93BBF3, 0x9CCBFF), (ON_LINK, 0x131415, 0x000000), (OUTLINE, 0xF4F4F4, 0xFFFFFF)
+    (CHALK, 0xFFFFFF, 0xFFFFFF), (SIGNAL, 0xEC4A5E, 0xFF5C70), (IVORY, 0x404347, 0x444444), (EBONY, 0x0A0A0B, 0x000000), (LINK, 0x93BBF3, 0x9CCBFF), (LINK_PALE, 0x3A4D6B, 0x6F9BD0), (CHOSEN_TOOL, 0xCFDDF5, 0xCFDDF5), (ECHO_LINE, 0xED853D, 0xED853D), (KEY_DOWN, 0x93BBF3, 0x9CCBFF), (ON_LINK, 0x131415, 0x000000), (OUTLINE, 0xF4F4F4, 0xFFFFFF)
     (RULE, 0x5F6265, 0x595959), (DETAIL_RULE, 0x74777A, 0xFFFFFF), (SOFT_RULE, 0x45474A, 0x8C8C8C)
     (ON, 0x2F62B5, 0x0A4B9E), (ON_EDGE, 0x86AEEB, 0x9CCBFF), (RED, 0xC22C40, 0xA3152A), (RED_EDGE, 0xF09AA4, 0xFFB3BC)
+    (TAIL_FILL, 0x2F4468, 0x1F3F73), (LOWS_FILL, 0x4A4D52, 0x555555), (HIGHS_FILL, 0x2D5638, 0x246034)
     (MUTE, 0x855B10, 0x6B4700), (TAKE, 0x4A1C22, 0x3A0A10)
     (MAP, 0x18191A, 0x000000), (MAP_VIEW, 0x37393B, 0x262626)
     (LANE, 0x1F2021, 0x000000), (LANE_LOOP, 0x292B2D, 0x1A1A1A), (GRID_MINOR, 0x2D2F31, 0x2E2E2E), (GRID_MAJOR, 0x424548, 0x5C5C5C)
@@ -27,12 +28,16 @@ pub const SHADES: [(u32, u32, u32); 55] = [
     (LINE_STEP, 0x333537, 0x333333), (LINE_BEAT, 0x4A4D50, 0x666666), (LINE_LANE, 0x2C2E30, 0x333333), (LINE_BAR, 0x505356, 0x808080)
     (0x000000, 0x000000, 0x000000)
     (OFF_TEXT, 0x8D9093, 0xBFBFBF)
+    // PoraUI paints the chosen toggle as a see-through mix of ON. The recovered light values have no name of their own.
+    (0x0078C0, 0x2F62B5, 0x0A4B9E), (0x007BC1, 0x2F62B5, 0x0A4B9E)
 ]
 
 /// Text whose colour is not the one its light value has as an area.
-pub const INKS: [(u32, u32, u32); 6] = [
+pub const INKS: [(u32, u32, u32); 8] = [
     (WHITE, 0xFFFFFF, 0xFFFFFF), (DARK, 0xD2D4D6, 0xFFFFFF), (ON, 0x93BBF3, 0x9CCBFF), (RED, 0xFF99A3, 0xFFB3BC)
     (FILL, 0xAFB2B5, 0xE6E6E6), (RULE, 0xAFB2B5, 0xE6E6E6)
+    // The chosen toggle and the tone chip of PoraUI: mixed ink, and chalk that comes out one step from white.
+    (0x224377, 0xFFFFFF, 0xFFFFFF), (0xFDFDFD, 0xFFFFFF, 0xFFFFFF)
 ]
 
 /// Track colours, by palette index. They carry light text here, so they are darker than in the light theme.
@@ -317,12 +322,28 @@ priv fn Repaint.half(p: Repaint, c: simd<f16, 4>) -> simd<f16, 4> {
 
 priv fn unmixed(x: f16, a: f32) -> f32 { std.f32.clamp(x.to_f32() / a, 0.0, 1.0) }
 
-/// Repaints rectangles. A waveform is thousands of them in one colour, so the last answer is kept.
-pub fn Repaint.quads(p: Repaint, mut out: [ui.engine.QuadInst]) {
+// Whether a place lies in one of the frames that show colours as they are.
+priv fn in_plain(plain: [Frame], x: f32, y: f32, w: f32, h: f32) -> bool {
+    for f in plain {
+        if x.to_f64() >= f.x - 1.0 && y.to_f64() >= f.y - 1.0 && (x + w).to_f64() <= f.x + f.w + 1.0 && (y + h).to_f64() <= f.y + f.h + 1.0 { return true }
+    }
+    false
+}
+
+/// Repaints rectangles.
+pub fn Repaint.quads(p: Repaint, mut out: [ui.engine.QuadInst]) { p.quads_but(mut out, []) }
+
+/// Repaints rectangles, but not those inside the frames of `plain`. A waveform is thousands of them in one colour, so the last answer
+/// is kept.
+pub fn Repaint.quads_but(p: Repaint, mut out: [ui.engine.QuadInst], plain: [Frame]) {
     let last: [u16; 4] = [0, 0, 0, 0]
     let to = std.simd.f16x4.from_array([0.0, 0.0, 0.0, 0.0])
     for i in 0..out.len() {
         let q = out[i]
+        if !plain.is_empty() {
+            let at = std.simd.f32x4.to_array(q.rect)
+            if in_plain(plain, at[0], at[1], at[2], at[3]) { continue }
+        }
         let c = std.simd.f16x4.to_array(q.fill)
         let now = [c[0].to_bits(), c[1].to_bits(), c[2].to_bits(), c[3].to_bits()]
         if now != last { last = now; to = p.half(q.fill) }
@@ -331,8 +352,25 @@ pub fn Repaint.quads(p: Repaint, mut out: [ui.engine.QuadInst]) {
 }
 
 /// Repaints lines.
-pub fn Repaint.strokes(p: Repaint, mut out: [ui.engine.StrokeInst]) {
-    for i in 0..out.len() { out[i] = ui.engine.StrokeInst { ink: p.half(out[i].ink), ..out[i] } }
+pub fn Repaint.strokes(p: Repaint, mut out: [ui.engine.StrokeInst]) { p.strokes_but(mut out, []) }
+
+/// Repaints lines, but not those that begin inside the frames of `plain`.
+pub fn Repaint.strokes_but(p: Repaint, mut out: [ui.engine.StrokeInst], plain: [Frame]) {
+    for i in 0..out.len() {
+        if !plain.is_empty() {
+            let at = std.simd.f32x4.to_array(out[i].ctrl)
+            if in_plain(plain, at[0], at[1], 0.0, 0.0) { continue }
+        }
+        out[i] = ui.engine.StrokeInst { ink: p.half(out[i].ink), ..out[i] }
+    }
+}
+
+/// Repaints triangles.
+pub fn Repaint.tris(p: Repaint, mut out: [ui.engine.TriInst]) {
+    for i in 0..out.len() {
+        let t = out[i]
+        out[i] = ui.engine.TriInst { ink_a: p.half(t.ink_a), ink_b: p.half(t.ink_b), ink_c: p.half(t.ink_c), ..t }
+    }
 }
 
 /// Repaints text.

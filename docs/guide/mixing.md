@@ -30,9 +30,11 @@ or down, or click the number below it to type a level. You need not hit the hand
 from where it is, and a click alone changes nothing. Double-click for 0 dB. **Main** controls the
 combined mix. Click **Arrangement** to go back.
 
-The line in a meter stays at the highest [peak](words.md#peak), and the number above the fader
-says how high that was. If a meter hits red, lower the level. Click the number of any
-strip to reset the peaks of all, and play the passage again.
+A meter is filled up to the average level of the last moments: green, yellow from −6 dB, red above 0 dB. The line in it stays at a
+[peak](words.md#peak) for two seconds and then falls. The number below the meter says how high the highest peak was, and the thin
+bar under it how much room is left up to 0 dB. If it got too loud, a red mark stays at the top, in a wide strip with how many dB it
+was over. Lower the level, and click the mark to clear it. Click the number of any strip to reset the peaks and marks of all, and play the
+passage again.
 
 You can change levels while listening. To keep those moves, click **Write** at the top of
 the mixer, or draw them in a lane. See [Automation](automation.md).
@@ -211,8 +213,9 @@ and track delay are not part of a mix and stay as they are. A setting that autom
 - A track that came after the mix was kept stays as it is, and one that was deleted stays away. The line at the bottom names both.
 - A frozen track has its effects in its audio, so only its volume, pan, mute and sends change.
 
-**Compare** goes back and forth between the song now and a mix. Bloodline first measures up to 30 seconds from the playhead, or the
-[loop](words.md#loop), and turns the louder one down, because louder often seems better. What you compare is not kept: press **Stop** and click the
+**Compare** puts the song now on **A** and that mix on **B**. Choose another mix for either side, press **A** or **B** to hear it
+without a gap, and read what differs, the largest first. Bloodline first measures up to 30 seconds from the playhead, or the
+[loop](words.md#loop), and turns the louder one down if **Equally loud** is on, because louder often seems better. What you compare is not kept: press **Stop** and click the
 name if you want it. Any other change ends comparing too, and your song is as before.
 
 **Export each as WAV** writes the whole song once for every mix, in one ZIP.

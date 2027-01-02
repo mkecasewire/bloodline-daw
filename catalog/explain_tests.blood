@@ -85,3 +85,15 @@ test "the bands, pads and operators of a kind share their texts" {
     assert explain(FM, FM_PRESSURE) == explain(SYNTH, SYNTH_PRESSURE) && explain(WAVETABLE, WT_PRESSURE) == explain(SYNTH, SYNTH_PRESSURE)
     assert explain(MULTIBAND, 5) == explain(MULTIBAND, 35) && explain(HARDWARE, HARDWARE_VALUES) == explain(HARDWARE, HARDWARE_VALUES + 7)
 }
+
+test "a blood-sound name finds only that instrument" {
+    assert bloodsound_matches(BS_MALLETS, 9, "timpani", 3) && !bloodsound_matches(BS_MALLETS, 9, "timpani", 2)
+    for kind in [BS_PIANOS, BS_PLUCKED, BS_BOWED, BS_HORNS, BS_WOODWINDS, BS_MALLETS, BS_ORGANS] {
+        for i in 0..bloodsound_count(kind) {
+            let .Some(entry) = bloodsound_at(kind, i) else { assert false; return }
+            let found = [j for j in 0..bloodsound_count(kind) if bloodsound_matches(kind, j, entry.name, 0)]
+            assert found.find_index({ j => j == i }) is .Some(_)
+            assert bloodsound_about(kind, i).split(" ").len() >= 3
+        }
+    }
+}

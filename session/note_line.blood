@@ -1,0 +1,137 @@
+/// What goes into an effect on notes and what comes out of it, for a picture of it. The same way as the plan goes, for one track alone.
+namespace session
+
+/// The notes before and after an effect, in beats of the song, or of the cell or the keys they belong to.
+pub struct NoteLine { pub keys: Vec<notes.Note> = [], pub notes: Vec<notes.Note> = [] }
+
+/// A key that the hand pressed or let go, in beats since the first of them.
+@derive(Copy)
+pub struct HandKey { pub beat: f64, pub pitch: u32, pub on: bool }
+
+// The song with only what decides what this effect plays, and the place of its track and of the effect. The effect is the last one
+// of its chain and on. A bass player lets no chords through, so that only its line is left.
+priv fn line_song(s: Session, device: u32) -> Option<(Project, u64, u64)> {
+    let whole = if s.held.is_empty() { s.p.clone() } else { with_held(s.p, s.held) }
+    let at = whole.tracks.view_of().find_index({ t => t.effects.view_of().any({ d => d.id == device }) })?
+    let track = whole.tracks[at].id
+    let k = whole.tracks[at].effects.view_of().find_index({ d => d.id == device })?
+    if !catalog.is_note_effect(whole.tracks[at].effects[k].kind) { return .None }
+    let bass = whole.tracks[at].effects[k].kind == catalog.NOTE_BASSPLAYER
+    let ids = note_sources(whole, track)
+    ids.push(track)
+    // The kicks come from every kit.
+    for t in whole.tracks { if is_drum_track(t) && !has(ids, t.id) { ids.push(t.id) } }
+    let end = live_end(whole)
+    let p = Project {
+        bpm: whole.bpm.clone(), beats_per_bar: whole.beats_per_bar.clone(), key: whole.key, chords: whole.chords.clone(), throws: whole.throws
+        tracks: [Track { lanes: track_lanes_until(t, end), ..t.clone() } for t in whole.tracks if has(ids, t.id)]
+        clips: [c.clone() for c in whole.clips if has(ids, c.track)], rows: whole.rows.clone(), ..empty_project()
+    }
+    let i = track_index(p, track)?
+    p.tracks[i].effects.truncate(k + 1)
+    p.tracks[i].effects[k].on = true
+    if bass {
+        p.tracks[i].effects[k].params[catalog.BASS_CHORDS_TOO.to_u64()] = 0.0
+        p.tracks[i].lanes = [l.clone() for l in p.tracks[i].lanes if l.target != device || l.param != catalog.BASS_CHORDS_TOO]
+    }
+    .Some((move p, i, k))
+}
+
+// The same song without the effect itself.
+priv fn before_effect(p: Project, track: u64, place: u64) -> Project {
+    let out = p.clone()
+    out.tracks[track].effects.truncate(place)
+    out
+}
+
+priv fn line_notes(rows: Vec<[f64; 7]>) -> Vec<notes.Note> {
+    [notes.Note { start: r[0], length: r[1] - r[0], pitch: r[2].to_i32(), velocity: r[3] } for r in rows if r[1] > r[0]]
+}
+
+/// What an effect on notes gets and makes of the clips of its track, in beats of the song.
+pub fn Session.effect_line(s: Session, device: u32) -> NoteLine {
+    let .Some((p, i, k)) = line_song(s, device) else { return NoteLine {} }
+    NoteLine { keys: song_line(s, before_effect(p, i, k), i), notes: song_line(s, p, i) }
+}
+
+priv fn song_line(s: Session, p: Project, track: u64) -> Vec<notes.Note> {
+    let rows = note_rows(s.lists, p, Take {}, p.heard_ends())[track].clone()
+    for r in mut rows { r[0] = whole_beats(r[0], p.bpm); r[1] = whole_beats(r[1], p.bpm) }
+    line_notes(rows)
+}
+
+/// The same for the cell with this clip, in beats from its beginning.
+pub fn Session.effect_cell_line(s: Session, device: u32, clip: u32) -> NoteLine {
+    let .Some((p, i, k)) = line_song(s, device) else { return NoteLine {} }
+    let .Some(found) = s.cell_of(clip) else { return NoteLine {} }
+    let (row, track) = (found.row, found.track)
+    if p.tracks[i].id != track || p.tracks[i].layer.is_some() { return NoteLine {} }
+    p.cells = [c.clone() for c in s.p.cells if c.row == row && track_index(p, c.track).is_some()]
+    let .Some(at) = p.cells.view_of().find_index({ c => c.track == track }) else { return NoteLine {} }
+    NoteLine { keys: line_notes(cell_rows(s.lists, before_effect(p, i, k), Take {})[at]), notes: line_notes(cell_rows(s.lists, p, Take {})[at]) }
+}
+
+/// What an effect makes of keys that the hand plays from beat `from` of the song on, until `to` beats later. While the song stands still, it
+/// stays at that beat. Beats count from the first key, as `keys` has them.
+pub fn Session.effect_hand_line(s: Session, device: u32, keys: [HandKey], from: f64, playing: bool, to: f64) -> NoteLine {
+    let .Some((p, i, _)) = line_song(s, device) else { return NoteLine {} }
+    let t: view Track = p.tracks[i]
+    let line = [(frame_of(x.beat), notefx.Event { frame: 0, pitch: x.pitch, velocity: HAND_STRENGTH, on: x.on }) for x in keys]
+    let before = line.clone()
+    for d in t.effects {
+        if !d.on || !catalog.is_note_effect(d.kind) { continue }
+        before = line.clone()
+        let .Some(kind) = notefx.kind_of(d.kind) else { continue }
+        let .Some(fx) = notefx.Effect.new(kind, FRAMES) else { continue }
+        let courses = courses_of(t.lanes, d.id)
+        if catalog.hears_song(d.kind) { courses.push((notefx.SONG_HARMONY, harmonies(p, true))) }
+        if d.kind == catalog.NOTE_BASSPLAYER {
+            let kicks = kick_beats_from_lists(p, s.lists, t.id, 0.0, std.f64.INFINITY)
+            let bars = bass_bars(p, t, true)
+            if !kicks.is_empty() { courses.push((notefx.SONG_KICK, move kicks)) }
+            if !bars.is_empty() { courses.push((notefx.SONG_BARS, move bars)) }
+        }
+        fx.follow(courses)
+        for k in 0..d.params.len() { fx.set(k.to_u32(), d.params[k]) }
+        line = through_by_hand(mut fx, before, from, playing, frame_of(to), p.bpm)
+    }
+    NoteLine { keys: notes_of_events(before, to), notes: notes_of_events(line, to) }
+}
+
+// How hard a key of the computer is played.
+priv const HAND_STRENGTH: f64 = 0.8
+
+priv fn through_by_hand(mut fx: notefx.Effect, line: Vec<(u64, notefx.Event)>, from: f64, playing: bool, last: u64, pace: Tempo) -> Vec<(u64, notefx.Event)> {
+    let out: Vec<(u64, notefx.Event)> = []
+    let next: u64 = 0
+    let at: u64 = 0
+    while at < last && out.len() < MAX_NOTES {
+        let size = std.num.min(notefx.MAX_BLOCK, last - at)
+        let input: Vec<notefx.Event> = []
+        while next < line.len() && line[next].0 < at + size {
+            input.push(notefx.Event { frame: line[next].0 - at, ..line[next].1 })
+            next += 1
+        }
+        let beat = if playing { from + at.to_f64() / FRAMES } else { from }
+        if !fx.process(input, notefx.Time { beat, bpm: 60.0, playing, pace: pace.at(std.f64.max(0.0, beat)) }, size) { return out }
+        for e in fx.events() { out.push((at + e.frame, e)) }
+        at += size
+    }
+    out
+}
+
+// Notes from keys that go down and up. What is still down at `to` ends there.
+priv fn notes_of_events(line: [(u64, notefx.Event)], to: f64) -> Vec<notes.Note> {
+    let out: Vec<notes.Note> = []
+    let open = Vec.filled(128, Option<(f64, f64)>.None)
+    for (frame, e) in line {
+        let beat = frame.to_f64() / FRAMES
+        if beat >= to { break }
+        let p = e.pitch.to_u64()
+        if open[p] is .Some((start, velocity)) { if beat > start { out.push(notes.Note { start, length: beat - start, pitch: e.pitch.to_i32(), velocity }) } }
+        open[p] = if e.on { .Some((beat, e.velocity)) } else { .None }
+    }
+    for p in 0..128u64 { if open[p] is .Some((start, velocity)) { out.push(notes.Note { start, length: to - start, pitch: p.to_i32(), velocity }) } }
+    out.sort_by { a, b => a.start.cmp(b.start) }
+    out
+}

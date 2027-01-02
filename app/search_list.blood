@@ -1,0 +1,253 @@
+/// The picture of the search with Ctrl+K, and the groups of what it finds. The group with the best hit stands first, so the first line stays the first.
+namespace app;
+
+/// How many of the last used lines an empty search shows first.
+pub const SEARCH_USED: u64 = 5
+
+// How many rows show at most, titles among them, and the least in a low window.
+priv const SEARCH_ROWS: u64 = 14
+priv const SEARCH_ROWS_LEAST: u64 = 3
+// What the window of the search has besides its rows, and what PoraUI leaves free around it.
+priv const SEARCH_FIELD_H: f64 = 42.0
+priv const SEARCH_FOOT_H: f64 = 28.0
+priv const SEARCH_AROUND: f64 = 32.0
+
+priv const SEARCH_W: f64 = 680.0
+priv const SEARCH_ROW_H: f64 = 28.0
+
+/// A kind of line in the search.
+@derive(Copy, Eq)
+pub enum SearchGroup { Used, Fits, Command, Panel, Instrument, Effect, Song, Sound, Guide }
+
+/// Its title.
+pub fn SearchGroup.title(g: SearchGroup) -> str {
+    match g {
+        .Used => "Last used", .Fits => "For what is selected", .Command => "Commands", .Panel => "Panels", .Instrument => "Instruments"
+        .Effect => "Effects", .Song => "In this song", .Sound => "Sounds", .Guide => "The guide"
+    }
+}
+
+/// Lines in a row that belong together: the first of them, counted in what was found.
+@derive(Copy, Eq)
+pub struct SearchTitle { pub group: SearchGroup, pub first: u64 }
+
+/// The group of a line. A command whose name ends with "…" opens a panel.
+pub fn Found.group(f: Found) -> SearchGroup {
+    match f.target {
+        .Command { name } => if name.starts_with("Add effect") { .Effect } else if name.starts_with("Use instrument") || name.starts_with("Use drum kit") { .Instrument } else if name.ends_with("…") { .Panel } else { .Command }
+        .Track { .. } | .Clip { .. } | .File { .. } | .Jump { .. } => .Song
+        .Sound { .. } | .Sounds => .Sound
+        .Question { .. } | .Definition { .. } => .Guide
+    }
+}
+
+/// Puts the lines of each group together, in the order in which the groups and their lines came. The `last` ones stay at the end.
+pub fn grouped_found(move found: Vec<Found>, last: u64) -> (Vec<Found>, Vec<SearchTitle>) {
+    let end = std.u64.saturating_sub(found.len(), last)
+    let order: Vec<SearchGroup> = []
+    let parts: Vec<Vec<Found>> = []
+    let tail: Vec<Found> = []
+    let at: u64 = 0
+    for f in move found {
+        if at >= end { tail.push(move f) } else {
+            let group = f.group()
+            if order.find_index({ g => g == group }) is .Some(i) { parts[i].push(move f) } else { order.push(group); parts.push([move f]) }
+        }
+        at += 1
+    }
+    let out: Vec<Found> = []
+    let titles: Vec<SearchTitle> = []
+    let i: u64 = 0
+    for part in move parts {
+        titles.push(SearchTitle { group: order[i], first: out.len() })
+        out.append_move(part)
+        i += 1
+    }
+    for f in move tail {
+        let group = f.group()
+        if titles.is_empty() || titles[titles.len() - 1].group != group { titles.push(SearchTitle { group, first: out.len() }) }
+        out.push(move f)
+    }
+    (out, titles)
+}
+
+/// What an empty search shows: the `used` first lines, at most `SEARCH_USED` of them, what fits the selection, and then the rest in groups.
+pub fn opening_found(move found: Vec<Found>, used: u64) -> (Vec<Found>, Vec<SearchTitle>) {
+    let out: Vec<Found> = []
+    let fits: Vec<Found> = []
+    let rest: Vec<Found> = []
+    let at: u64 = 0
+    for f in move found {
+        if at < used && at < SEARCH_USED { out.push(move f) } else if f.fits { fits.push(move f) } else { rest.push(move f) }
+        at += 1
+    }
+    let titles: Vec<SearchTitle> = []
+    if !out.is_empty() { titles.push(SearchTitle { group: .Used, first: 0 }) }
+    if !fits.is_empty() { titles.push(SearchTitle { group: .Fits, first: out.len() }) }
+    out.append_move(fits)
+    let (others, more) = grouped_found(move rest, 0)
+    for t in more { titles.push(SearchTitle { first: t.first + out.len(), ..t }) }
+    out.append_move(others)
+    (out, titles)
+}
+
+/// Whether a command works on selected clips or selected time.
+pub fn Need.on_selection(n: Need) -> bool {
+    n is .Selected | .Clip | .Audio | .AudioClips | .Recording | .NoteClip | .OneNote | .Wheels | .Time | .Clips | .Fits
+}
+
+/// The pieces of a name, each with whether one of the typed `words`, in small letters, is there.
+pub fn found_letters(name: str, words: [str]) -> Vec<(str, bool)> {
+    let low = std.text.lower(name)
+    // A few letters get longer when they get small, and then the places differ.
+    if low.len() != name.len() || name.is_empty() { return [(name.clone(), false)] }
+    let hit = Vec.filled<bool>(name.len(), false)
+    for w in words {
+        if w.is_empty() { continue }
+        for i in 0..low.len() {
+            if i + w.len() <= low.len() && std.bytes.of_str(low)[i..i + w.len()] == std.bytes.of_str(w) { for k in i..i + w.len() { hit[k] = true } }
+        }
+    }
+    let out: Vec<(str, bool)> = []
+    let from: u64 = 0
+    for i in 1..name.len() + 1 {
+        if i < name.len() && hit[i] == hit[from] { continue }
+        out.push((name[from..i].clone(), hit[from]))
+        from = i
+    }
+    out
+}
+
+// Rows
+
+/// How many rows the search has: what was found, and the titles.
+pub fn Finder.rows(f: Finder) -> u64 { f.found.len() + f.titles.len() }
+
+// The row of a line.
+fn Finder.row_of(f: Finder, at: u64) -> u64 {
+    let above: u64 = 0
+    for t in f.titles { if t.first <= at { above += 1 } }
+    at + above
+}
+
+/// How many rows fit in the window, titles among them.
+pub fn Model.search_rows_shown(m: Model) -> u64 {
+    let room = (m.h - SEARCH_AROUND - SEARCH_FIELD_H - SEARCH_FOOT_H) / SEARCH_ROW_H
+    std.f64.clamp(room, SEARCH_ROWS_LEAST.to_f64(), SEARCH_ROWS.to_f64()).to_u64()
+}
+
+/// Scrolls so that the chosen line shows among `shown` rows, with its title if it is the first of its group.
+pub fn Finder.reveal(mut f: Finder, shown: u64) {
+    let row = f.row_of(f.at)
+    let first = if f.titles.view_of().any({ t => t.first == f.at }) { row - 1 } else { row }
+    f.top = std.num.clamp(f.top, row + 1 - std.num.min(row + 1, shown), first)
+}
+
+// The search
+
+/// Draws the search: the window, the magnifying glass and the keys are parts of PoraUI.
+pub fn draw_find(mut v: ui.View<Msg>, m: Model) {
+    let t = pora_theme(m)
+    let shown = m.search_rows_shown()
+    let h = SEARCH_FIELD_H + SEARCH_ROW_H * shown.to_f64() + SEARCH_FOOT_H
+    let window = poraui.Panel { backdrop: .Transparent, width: SEARCH_W.to_f32(), height: h.to_f32(), fixed_height: true, padding: 0.0, gap: 0.0, close_button: false }
+    poraui.modal(mut v, "menu", "", t, window, Msg.Escape) { mut v =>
+        menu_keys(mut v, m)
+        v.col("find", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            // The mark of the focus goes around the glass and the field together.
+            let bar = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp }.with_focus_for(v.scope_id().child("bar").child("text")))
+            v.row("bar", ui.Box { w: .Fill, h: px(SEARCH_FIELD_H), align: .Center, gap: 8.0, pad: ui.Insets { left: 14.0, top: 0.0, right: 9.0, bottom: 0.0 }, style: bar }) { mut v =>
+                poraui.pora_icon(mut v, "glass", .Search, 16.0, t.muted, "")
+                search_field(mut v, m)
+            }
+            v.col("rows", ui.Box { w: .Fill, h: px(SEARCH_ROW_H * shown.to_f64()) }) { mut v =>
+                if m.find.found.is_empty() { empty_search(mut v, m, "Nothing has this in its name.", .Commands) }
+                search_rows(mut v, m, t)
+            }
+            v.stack("foot", ui.Box { w: .Fill, h: px(SEARCH_FOOT_H) }) { mut v =>
+                block(mut v, 0.0, 0.0, SEARCH_W, 1.0, rgb(SOFT_RULE))
+                write(mut v, "Type parts of words, or what is wrong. Up and Down choose, Enter runs it or goes there, Esc closes.", 14.0, 8.0, SEARCH_W - 28.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            }
+        }
+    }
+}
+
+priv fn search_field(mut v: ui.View<Msg>, m: Model) {
+    let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), corners: .Sharp, color: .Some(rgb(TEXT)) })
+    let spec = ui.FieldSpec { h: px(38.0), style, font: .Some(ui.Font.sized(14.0, 0)) }
+    v.text_field("text", "Find a command, track, clip or audio file", m.find.field, spec, |move change| Msg.Find { msg: .Typed { change } })
+    v.on_key(.Enter, ui.Mods {}, Msg.Find { msg: .Enter })
+    v.on_key(.Escape, ui.Mods {}, Msg.Escape)
+    let page = (m.search_rows_shown() - 2).to_i64()
+    for (key, by) in [(ui.KeyIn.Down, 1i64), (.Up, -1), (.PageDown, page), (.PageUp, -page)] { v.on_key(key, ui.Mods {}, Msg.Find { msg: .Step { by } }) }
+}
+
+priv fn search_rows(mut v: ui.View<Msg>, m: Model, t: poraui.theme.Theme) {
+    let words = [w.clone() for w in std.text.lower(m.find.field.value).split(" ") if !w.is_empty()]
+    let (from, to) = (m.find.top, m.find.top + m.search_rows_shown())
+    let row: u64 = 0
+    let next: u64 = 0
+    for at in 0..m.find.found.len() {
+        if next < m.find.titles.len() && m.find.titles[next].first == at {
+            if row >= from && row < to { search_title(mut v, next, m.find.titles[next].group.title()) }
+            row += 1
+            next += 1
+        }
+        if row >= to { break }
+        if row >= from { search_line(mut v, m.find.found[at], at, at == m.find.at, words, t) }
+        row += 1
+    }
+}
+
+priv fn search_title(mut v: ui.View<Msg>, at: u64, title: str) {
+    v.stack_at("title", at, ui.Box { w: .Fill, h: px(SEARCH_ROW_H) }) { mut v =>
+        write(mut v, title, 14.0, 10.0, SEARCH_W - 28.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, ui.FACE_BOLD))
+    }
+}
+
+// A text of 11 pixels that has this much room, with an ellipsis if it is longer.
+priv fn search_text(text: str, room: f64) -> str {
+    if text_width(text) <= room { text.clone() } else { "${cut_name(text, (room - 14.0) * 10.0 / 11.0)}…" }
+}
+
+// Marks the letters that were found for `paintBold` of `web/blood-ui/render.js`, which draws them bold.
+priv fn with_bold(name: str, words: [str]) -> str {
+    let out = ""
+    for (part, bold) in found_letters(name, words) { out = if bold { "$out\u{5}$part\u{5}" } else { "$out$part" } }
+    out
+}
+
+priv fn search_line(mut v: ui.View<Msg>, f: Found, at: u64, on: bool, words: [str], t: poraui.theme.Theme) {
+    let free = f.why.is_empty()
+    v.stack_ix(at, ui.Box { w: .Fill, h: px(SEARCH_ROW_H) }) { mut v =>
+        let style = v.style(ui.Style {
+            bg: .Some(rgb(if on { ON } else { FIELD })), hover_bg: .Some(rgb(if on { ON } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { PANEL }))
+            border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE)), corners: .Sharp, font: ui.Font.sized(0.0, 0)
+        })
+        v.button_box("run", f.name, .Fill, .Fill, style, Msg.Find { msg: .Run { at } })
+        let said = if !free { f.why.clone() } else if f.place.is_empty() { f.side.clone() } else if f.side.is_empty() { f.place.clone() } else { "${f.place} · ${f.side}" }
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, said)
+        // What cannot be used now is grey, and says why where the others have their place and keys.
+        let ink = if on { WHITE } else if free { TEXT } else { FILL }
+        if f.target is .Command { name } { v.stack("mark", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 0.0, top: 2.0, right: 0.0, bottom: 0.0 } }) { mut v => command_icon(mut v, name, ink) } }
+        let dim = if on { WHITE } else { DIM_TEXT }
+        let keys = f.keyed && free
+        let beside = if !free { f.why.clone() } else if keys { f.place.clone() } else { said }
+        v.row("words", ui.Box { w: .Fill, h: .Fill, align: .Center, pad: ui.Insets { left: COMMAND_LEFT.to_f32(), top: 0.0, right: 10.0, bottom: 0.0 } }) { mut v =>
+            v.decorative()
+            // The name comes first; what is beside it gets what is left.
+            let all = SEARCH_W - COMMAND_LEFT - 18.0 - if keys { text_width(f.side) * 1.1 + 24.0 } else { 0.0 }
+            let name = search_text(f.name, all / 1.15)
+            let room = all - 16.0 - text_width(name) * 1.15
+            let short = if room < 40.0 { "" } else { search_text(beside, room) }
+            v.stack("text", ui.Box { w: .Fill, h: px(18.0) }) { mut v =>
+                v.text_box("name", with_bold(name, words), .Fill, .Fill, v.style(ui.Style { font: ui.Font.sized(12.0, 0), color: .Some(rgb(ink)) }))
+                v.text_box("beside", short, .Fill, .Fill, v.style(ui.Style { font: ui.Font.aligned(11.0, 0, .Right), color: .Some(rgb(dim)) }))
+            }
+            if keys {
+                v.spacer("gap", px(8.0), px(1.0))
+                poraui.kbd(mut v, "keys", f.side, t)
+            }
+        }
+    }
+}

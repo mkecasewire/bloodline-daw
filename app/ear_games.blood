@@ -8,7 +8,7 @@ pub enum EarGame { Band, Level, Squeeze, Side, Reverb, Notes }
 
 /// What the buttons of the panel ask for.
 @derive(Copy)
-pub enum EarAction { Open, Start { game: EarGame }, Plain, Changed, Quiet, Choose { index: u64 }, Next, Games, Close }
+pub enum EarAction { Open, Start { game: EarGame }, Plain, Changed, Quiet, Choose { index: u64 }, Next, Games, Close, AskForget, Forget, Keep }
 
 /// One question: what can be chosen, which of it is right, and how strong the change is.
 pub struct EarQuestion {
@@ -46,6 +46,8 @@ pub struct EarGames {
     /// The spectrum of the song as it was measured, in dB, and its loudness.
     pub spectrum: Vec<f64> = []
     pub loudness: f64 = -18.0
+    /// True after Forget results… and before Delete results or Keep them.
+    pub asking_forget: bool = false
 }
 
 pub const EAR_QUESTIONS: u32 = 10
@@ -63,8 +65,8 @@ priv const KEEP_EARS: u32 = 385
 /// One result is less than this: right answers times six and the level.
 priv const EAR_BASE: f64 = 66.0
 priv const EAR_LOOP: f64 = 32.0
-priv const EAR_W: f64 = 500.0
-priv const EAR_INNER: f64 = 468.0
+priv const EAR_W: f64 = 644.0
+priv const EAR_INNER: f64 = 612.0
 
 /// The best result of each game as right answers and level, kept by the browser.
 @derive(Copy)
@@ -245,6 +247,7 @@ pub fn Model.on_ears(mut m: Model, action: EarAction) {
             if m.song.in_gesture() { return }
             m.finish_edit()
             m.ears = EarGames { open: true }
+            if !m.ear_rounds.sound() { m.ear_rounds = EarRounds.fresh() }
             m.menu = .EarGames
         }
         .Start { game } => start_ears(mut m, game)
@@ -258,6 +261,15 @@ pub fn Model.on_ears(mut m: Model, action: EarAction) {
             m.ears = EarGames { open: true }
         }
         .Close => m.close_ears()
+        .AskForget => if m.ears.game.is_none() { m.ears.asking_forget = true }
+        .Keep => m.ears.asking_forget = false
+        .Forget => if m.ears.asking_forget {
+            m.ear_best = EarBest {}
+            m.ear_rounds = EarRounds.fresh()
+            m.ears.asking_forget = false
+            m.ask(KEEP_EARS, m.ear_best.packed())
+            m.keep_ear_rounds()
+        }
     }
     m.stale = true
 }
@@ -386,6 +398,9 @@ priv fn answer_ears(mut m: Model, index: u64) {
     if m.ears.done < EAR_QUESTIONS { return }
     m.ears.finished = true
     let place = ear_place(game)
+    if !m.ear_rounds.sound() { m.ear_rounds = EarRounds.fresh() }
+    m.ear_rounds.add(place, m.ears.right)
+    m.keep_ear_rounds()
     if m.ears.right * 6 + m.ears.reached > m.ear_best.right[place] * 6 + m.ear_best.level[place] {
         m.ears.record = true
         m.ear_best.right[place] = m.ears.right
@@ -423,8 +438,10 @@ priv fn ear_result(right: u32, level: u32) -> str {
 
 /// Draws the panel.
 pub fn ears_panel(mut v: ui.View<Msg>, m: Model) {
-    let h = if m.ears.game.is_none() { 316.0 } else { 376.0 }
-    panel(mut v, m, (m.w - EAR_W) / 2.0, (m.h - h) / 2.0, EAR_W, h) { mut v =>
+    let w = if m.reduced() { std.f64.max(280.0, m.w - 16.0) } else { EAR_W }
+    let want = if m.ears.game.is_none() { if m.ears.asking_forget { 500.0 } else { 468.0 } } else { 412.0 }
+    let h = std.f64.min(want, std.f64.max(280.0, m.h - 16.0))
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
         v.col("ears", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 8.0 }) { mut v =>
             if m.ears.game is .Some(game) { draw_ear_game(mut v, m, game) } else { draw_ear_list(mut v, m) }
         }
@@ -435,20 +452,35 @@ priv fn draw_ear_list(mut v: ui.View<Msg>, m: Model) {
     let empty = m.song.project().clips.is_empty()
     whole_line(mut v, "title", "Train your ears", 14.0, ui.FACE_SEMIBOLD, TEXT)
     whole_line(mut v, "about", if empty { "The first five games need a song. Yours is empty." } else { "Ten questions each, with your song as the sound. The song stays as it is." }, 11.0, 0, DIM_TEXT)
+    if m.ears.asking_forget {
+        whole_line(mut v, "ask", "Delete the results of these games from this browser?", 12.0, ui.FACE_SEMIBOLD, TEXT)
+    }
     for i in 0..EAR_GAMES.len() {
         let (game, name, about) = EAR_GAMES[i]
         let off = empty && !(game is .Notes)
-        v.row_ix(i, ui.Box { w: .Fill, h: px(26.0), gap: 10.0, align: .Center }) { mut v =>
-            button(mut v, "start", name, if off { .Off } else { .Plain }, 168.0, 24.0, false, Msg.Ears { action: .Start { game } })
-            // Not disabled: a click would go through it and close the panel.
-            v.describe(0, if off { "Needs a song" } else { about })
-            let best = ear_result(m.ear_best.right[i], m.ear_best.level[i])
-            whole_line(mut v, "best", if best.is_empty() { about } else { best }, 11.0, 0, DIM_TEXT)
+        v.row_ix(i, ui.Box { w: .Fill, h: px(48.0), gap: 8.0, align: .Center }) { mut v =>
+            v.col("start", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                v.row("go", ui.Box { w: .Fill, h: px(26.0), gap: 10.0, align: .Center }) { mut v =>
+                    button(mut v, "start", name, if off { .Off } else { .Plain }, if m.reduced() { 140.0 } else { 168.0 }, 24.0, false, Msg.Ears { action: .Start { game } })
+                    // Not disabled: a click would go through it and close the panel.
+                    v.describe(0, if off { "Needs a song" } else { about })
+                    let best = ear_result(m.ear_best.right[i], m.ear_best.level[i])
+                    whole_line(mut v, "best", if best.is_empty() { about } else { best }, 11.0, 0, DIM_TEXT)
+                }
+                whole_line(mut v, "way", ear_ring_line(m.ear_rounds.of(i)), 11.0, 0, DIM_TEXT)
+            }
+            draw_ear_ring(mut v, m, i, name)
         }
     }
     v.space()
     v.row("end", ui.Box { w: .Fill, h: px(26.0), gap: 8.0 }) { mut v =>
         if empty { button(mut v, "demo", "Load the demo song", .Plain, 140.0, 26.0, false, Msg.Demo) }
+        if m.ears.asking_forget {
+            button(mut v, "keep", "Keep them", .Plain, 88.0, 26.0, false, Msg.Ears { action: .Keep })
+            button(mut v, "forget", "Delete results", .On, 112.0, 26.0, false, Msg.Ears { action: .Forget })
+        } else {
+            button(mut v, "forget", "Forget results…", .Plain, 120.0, 26.0, false, Msg.Ears { action: .AskForget })
+        }
         v.space()
         button(mut v, "close", "Close", .Plain, 72.0, 26.0, false, Msg.Ears { action: .Close })
     }
@@ -460,6 +492,7 @@ priv fn draw_ear_game(mut v: ui.View<Msg>, m: Model, game: EarGame) {
     let notes_game = game is .Notes
     let number = if x.chosen.is_some() { x.done } else { x.done + 1 }
     whole_line(mut v, "title", EAR_GAMES[ear_place(game)].1, 14.0, ui.FACE_SEMIBOLD, TEXT)
+    draw_ear_progress(mut v, m, number)
     whole_line(mut v, "count", "Question $number of $EAR_QUESTIONS · Level ${x.level} · ${x.right} right", 11.0, 0, DIM_TEXT)
     v.row("hear", ui.Box { w: .Fill, h: px(28.0), gap: 8.0 }) { mut v =>
         let playing = m.clock.playing && !notes_game
@@ -481,6 +514,7 @@ priv fn draw_ear_game(mut v: ui.View<Msg>, m: Model, game: EarGame) {
     }
     if x.chosen is .Some(chosen) {
         whole_line(mut v, "fact", "${if chosen == q.right { "Right." } else { "Not this time." }} ${q.fact}", 12.0, ui.FACE_SEMIBOLD, TEXT)
+        whole_line(mut v, "again", if notes_game { "Hear both again with Lowest note and All notes." } else { "Hear both again with Plain and Changed." }, 11.0, 0, DIM_TEXT)
         if x.finished {
             whole_line(mut v, "result", "${x.right} of $EAR_QUESTIONS right, up to level ${x.reached}.${if x.record { " Your best so far." } else { "" }}", 12.0, 0, TEXT)
         }
@@ -509,7 +543,7 @@ priv fn draw_ear_answer(mut v: ui.View<Msg>, m: Model, game: EarGame) {
         match game {
             .Band => draw_ear_curve(mut v, m, g, x.params)
             .Squeeze => draw_levels(mut v, m, g, x, x)
-            .Reverb => draw_tail(mut v, m, g, x.params)
+            .Reverb => draw_reverb_tail(mut v, m, g, x, false)
             _ => {
                 let at = g.x + g.wide * (0.5 + x.params[catalog.ST_BALANCE] / 200.0)
                 block(mut v, g.x, g.y + 45.0, g.wide, 2.0, rgb(RULE))

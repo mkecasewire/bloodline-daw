@@ -325,8 +325,9 @@ effect on the track adds a little more.
 ## See what your keyboard sends
 
 If a pedal works the wrong way round, a knob does nothing or keys are too soft, look at what arrives. Open **Preferences**,
-**Controllers** and click **What comes in…**. The last forty messages appear in plain words, such as "C3, strength 84", "Pedal down"
-or "Knob 21 at 64", and the keys you hold light up. Meanwhile you play and record as always.
+**Controllers** and click **What comes in…**. Each key, knob and pedal is one line, with its value now as a bar and when it
+last moved. Chips filter by device and channel. The last forty messages stay behind **Plain list**, in plain words, such as
+"C3, strength 84", "Pedal down" or "Knob 21 at 64". The keys you hold light up. Meanwhile you play and record as always.
 
 **Test my keyboard** asks for your softest and your hardest key, the pedal and the wheels. Then it says what it found, and
 **Use the better settings** takes that over. You can also set the three yourself, for each device:

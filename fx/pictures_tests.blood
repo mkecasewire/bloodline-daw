@@ -31,13 +31,24 @@ test "the picture of the saturator is the wave that comes out" {
             let (d, v) = effect_with(SATURATOR, 48000.0, [(SAT_CURVE, curve.to_f64()), (SAT_DRIVE, drive), (SAT_TONE, tone), (SAT_OUTPUT, output), (SAT_MIX, mix)])
             let sound = [picture_wave((i % each).to_f64() / each.to_f64()).to_f32() for i in 0..500 * each]
             let (left, _) = ran(mut d, sound)
-            let shown = picture_saturated(v, each)
+            let shown = picture_saturated(v, each, PICTURE_PEAK)
             assert shown.len() == 2 * each
             for i in 0..2 * each {
                 let heard = left[400 * each + i + d.latency().to_u64()].to_f64()
                 // The filter that puts the tube's middle back turns 500 Hz by a fiftieth, which the picture leaves out.
                 assert std.f64.abs(shown[i] - heard) < (if curve == SAT_TUBE.to_u64() { 0.03 } else { 0.012 })
             }
+        }
+    }
+}
+
+test "the curve of the saturator's picture is what comes out for a steady level" {
+    for curve in 0..4u64 {
+        for level in [-4.0f64, -1.7, -1.0, -0.3, 0.0, 0.3, 1.0, 1.7, 4.0] {
+            let (d, _) = effect_with(SATURATOR, 48000.0, [(SAT_CURVE, curve.to_f64()), (SAT_DRIVE, 20.0 * std.f64.log10(4.0)), (SAT_OUTPUT, 0.0), (SAT_MIX, 100.0)])
+            let (left, _) = ran(mut d, Vec.filled(80, (level / 4.0).to_f32()))
+            // The filter that keeps the tube's middle in place has taken away a little by then.
+            assert std.f64.abs(picture_bend(curve, level) - left[50].to_f64()) < (if curve == SAT_TUBE.to_u64() { 0.06 } else { 0.005 })
         }
     }
 }
@@ -52,16 +63,21 @@ test "the picture of the bitcrusher is the wave that comes out" {
 }
 
 test "the picture of the transient shaper is the hit that comes out at any rate" {
+    let levels = [picture_hit(i.to_f64() * HIT_STEP_S - 0.02) for i in 0..100u64]
     for (attack, sustain) in [(100.0f64, 0.0f64), (-100.0, 0.0), (0.0, 100.0), (60.0, -80.0), (0.0, 0.0)] {
         let (d, v) = effect_with(TRANSIENT_SHAPER, 48000.0, [(TS_ATTACK, attack), (TS_SUSTAIN, sustain)])
-        let shown = picture_shaped_hit(v, 0.02, 3200)
-        let (left, _) = ran(mut d, [picture_hit(i.to_f64() / 48000.0 - 0.12).to_f32() for i in 0..3 * 4800u64])
-        for i in 0..3200u64 { assert std.f64.abs(20.0 * std.f64.log10(shown[i] / left[4800 + 3 * i].to_f64())) < 1.0 }
+        let shown = picture_shaped(v, levels)
+        let (left, _) = ran(mut d, [levels[std.u64.saturating_sub(i / 96, 50)].to_f32() for i in 0..150 * 96u64])
+        for i in 0..100u64 {
+            assert std.f64.abs(db(shown[i].0 / peak(left[(50 + i) * 96..(51 + i) * 96]).to_f64())) < 1.0
+            if attack == 0.0 && sustain == 0.0 { assert std.f64.abs(shown[i].0 - levels[i]) < 1.0e-6 && shown[i].1 == 0.5 }
+        }
     }
-    let v = [100.0f64, 0.0]
-    let most: f64 = 0.0
-    for x in picture_shaped_hit(v, 0.02, 3200) { most = std.f64.max(most, x) }
-    assert most > 1.0
+    // More attack makes only the start higher, and it is what Attack did.
+    let plain = picture_shaped([0.0, 0.0], levels)
+    let hard = picture_shaped([100.0, 0.0], levels)
+    assert db(hard[12].0 / plain[12].0) > 4.0 && hard[12].1 == 1.0
+    for i in 60..100u64 { assert std.f64.abs(db(hard[i].0 / plain[i].0)) < 0.5 }
 }
 
 test "the picture of the stereo tool is where the sides end up" {
@@ -152,4 +168,75 @@ test "the phaser is as loud as its picture says, and says where it is in its rou
     }
     let (other, _) = effect_with(DELAY, 48000.0, [])
     assert other.turn().is_none()
+}
+
+test "a reverb is first heard at the first of its pictured reflections" {
+    let .Some(d) = move Device.new(catalog.REVERB, 48000.0) else { assert false; return }
+    let v = [p.default for p in catalog.params(catalog.REVERB)]
+    for (index, value) in [(REVERB_PRE_DELAY, 50.0f64), (REVERB_SIZE, 150.0), (REVERB_MIX, 100.0)] {
+        assert d.set(index.to_u32(), value)
+        v[index] = value
+    }
+    d.reset()
+    let heard: Vec<f32> = []
+    for block in 0..8u64 {
+        let left = [if block == 0 && i == 0 { 1.0f32 } else { 0.0f32 } for i in 0..1000u64]
+        let right = left.clone()
+        d.process(mut left, mut right)
+        for x in left { heard.push(x) }
+    }
+    let times = picture_reflections(v)
+    assert times.len() == 16 && times[0] == picture_first_echo(v)
+    // The click itself is over after a thousandth of a second.
+    let assert .Some(after) = heard[48..].find_index({ x => x.abs() > 1.0e-6 })
+    assert std.f64.abs((after + 48).to_f64() / 48000.0 - times[0]) < 0.001
+}
+
+test "dropouts of the picture are the ones Worn tape plays" {
+    let worn = new_worn(48000.0)
+    let begun = tape_worn_drop_begin(0)
+    assert begun.drop_due == worn.drop_due
+    assert begun.random == worn.random
+    let (wow, flutter) = worn_phases(0)
+    assert wow == worn.wow_phase && flutter == worn.flutter_phase
+    let seed = 7u64
+    let quiet: [(u64, f64)] = [
+        (catalog.WORN_KIND, 0.0), (catalog.WORN_WOW, 0.0), (catalog.WORN_FLUTTER, 0.0), (catalog.WORN_SATURATION, 0.0), (catalog.WORN_HIGHS, 0.0)
+        (catalog.WORN_CRACKLE, 0.0), (catalog.WORN_HISS, 0.0), (catalog.WORN_HUM, 0.0), (catalog.WORN_DROPOUTS, 0.0)
+        (catalog.WORN_MIX, 100.0)
+    ]
+    let (dry_d, _) = effect_with(catalog.WORN, 48000.0, quiet)
+    let wet_changes: [(u64, f64)] = [
+        (catalog.WORN_KIND, 0.0), (catalog.WORN_WOW, 0.0), (catalog.WORN_FLUTTER, 0.0), (catalog.WORN_SATURATION, 0.0), (catalog.WORN_HIGHS, 0.0)
+        (catalog.WORN_CRACKLE, 0.0), (catalog.WORN_HISS, 0.0), (catalog.WORN_HUM, 0.0), (catalog.WORN_DROPOUTS, 100.0)
+        (catalog.WORN_MIX, 100.0)
+    ]
+    let (wet_d, v) = effect_with(catalog.WORN, 48000.0, wet_changes)
+    dry_d.set_seed(seed)
+    wet_d.set_seed(seed)
+    let sound = [0.4f32 * std.f64.sin(TAU_F64 * 400.0 * i.to_f64() / 48000.0).to_f32() for i in 0..144_000]
+    let (dry, _) = ran(mut dry_d, sound)
+    let (wet, _) = ran(mut wet_d, sound)
+    let walk = tape_worn_drop_begin(seed)
+    let hits = 0u64
+    let miss = 0u64
+    let first_heard = sound.len()
+    let first_shown = sound.len()
+    for i in 0..sound.len() {
+        let next = tape_worn_drop_step(walk, v)
+        walk = next
+        if dry[i].abs() < 0.12 { continue }
+        let fade = 1.0 - wet[i].abs().to_f64() / dry[i].abs().to_f64()
+        let shown = tape_worn_drop_now(walk, v)
+        if first_heard == sound.len() && fade > 0.5 { first_heard = i }
+        if first_shown == sound.len() && shown > 0.5 { first_shown = i }
+        let faded = fade > 0.25
+        let seen = shown > 0.25
+        if faded && seen { hits += 1 }
+        if faded != seen { miss += 1 }
+    }
+    assert first_heard < sound.len() && first_shown < sound.len()
+    assert first_shown + 400 > first_heard && first_heard + 400 > first_shown
+    assert hits > 20
+    assert miss * 2 < hits
 }

@@ -1,0 +1,243 @@
+/// The picture of "Cut at hits…": pieces to hear, and lines that can be pulled, added and taken away by hand.
+namespace app
+
+priv const SLICE_PLAY: u32 = 976
+/// How far a key pulls a line, in seconds of the song.
+priv const SLICE_NUDGE_S: f64 = 0.005
+/// The grids to cut on, in beats.
+priv const SLICE_STEPS: [f64; 4] = [1.0, 0.5, 0.25, 0.125]
+/// The height of the heads, where a line is pulled. Below it every piece can be clicked, however short.
+priv const SLICE_HEAD_H: f64 = 25.0
+
+@derive(Copy)
+pub enum SliceMsg {
+    Open
+    /// A click inside the panel.
+    Ignore
+    /// Cuts at the hits.
+    Hits
+    /// Cuts on grid lines this many beats apart.
+    Grid { beats: f64 }
+    More { up: bool }
+    /// In tenths.
+    Sensitivity { value: u32 }
+    /// Chooses a piece and plays it.
+    Hear { index: u64 }
+    /// Chooses the piece before or after and plays it.
+    Step { later: bool }
+    /// The pointer on the waveform, `at` from 0 to 1 over the clip. A line counts within `near`.
+    Press { at: f64, near: f64 }
+    Pull { at: f64 }
+    LetGo
+    AddAt { at: f64 }
+    RemoveAt { at: f64, near: f64 }
+    /// Pulls the line before the chosen piece a little.
+    Nudge { later: bool }
+    /// Cuts the chosen piece in the middle.
+    Add
+    /// Takes the line before the chosen piece away.
+    Remove
+    /// Moves each hit to its nearest grid line, or leaves it where it is.
+    Move
+    Apply
+    Pads
+}
+
+/// What a hand did to the cuts. It stays when the sensitivity changes. Places are seconds in the clip.
+struct CutEdits {
+    lines: Vec<f64> = []
+    /// Hits and grid lines that were taken away or pulled elsewhere.
+    gone: Vec<f64> = []
+    /// The line that the pointer pulls.
+    held: Option<f64> = .None
+    /// The piece that the keys and the buttons change.
+    chosen: u64 = 0
+    /// What the host plays: the recording, from and how long in it in seconds, the speed and the gain. Empty before the first.
+    heard: Vec<f64> = []
+}
+
+/// Handles what a hand does in the picture.
+fn Model.on_piece(mut m: Model, msg: SliceMsg) {
+    let cuts = slices_of_clip(m)
+    let .Some(c) = m.slicing.source.clone() else { return }
+    if cuts.is_empty() { return }
+    let e = m.slicing.edits.get()
+    let chosen = std.num.min(e.chosen, cuts.len() - 1)
+    let line = cuts[chosen].inside
+    match msg {
+        .Hear { index } => m.hear_slice(index)
+        .Step { later } => m.hear_slice(if later { std.num.min(chosen + 1, cuts.len() - 1) } else { std.u64.saturating_sub(chosen, 1) })
+        .Press { at, near } => {
+            let head = nearest_cut(cuts, at * c.dur, near * c.dur)
+            e.held = head
+            m.slicing.edits.set(e)
+            if head is .Some(x) { m.choose_piece(x) } else { m.hear_slice(slice_at(cuts, at * c.dur)) }
+        }
+        .Pull { at } => if e.held is .Some(from) && m.change_cut(.Some(from), .Some(at * c.dur)) {
+            let now = m.slicing.edits.get()
+            now.held = .Some(at * c.dur)
+            m.slicing.edits.set(now)
+        }
+        .LetGo => { e.held = .None; m.slicing.edits.set(e) }
+        .AddAt { at } => { let _ = m.change_cut(.None, .Some(at * c.dur)) }
+        .RemoveAt { at, near } => if nearest_cut(cuts, at * c.dur, near * c.dur) is .Some(x) { let _ = m.change_cut(.Some(x), .None) }
+        .Nudge { later } => if chosen > 0 {
+            let step = SLICE_NUDGE_S * c.speed(m.bpm())
+            let _ = m.change_cut(.Some(line), .Some(line + if later { step } else { -step }))
+        }
+        .Add => {
+            let end = if chosen + 1 < cuts.len() { cuts[chosen + 1].inside } else { c.dur }
+            let _ = m.change_cut(.None, .Some((line + end) / 2.0))
+        }
+        .Remove => if chosen > 0 { let _ = m.change_cut(.Some(line), .None) }
+        _ => ()
+    }
+}
+
+// The cut closest to a place, but not the beginning of the clip, which stays.
+priv fn nearest_cut(cuts: [session.Slice], inside: f64, near: f64) -> Option<f64> {
+    let out: Option<f64> = .None
+    let least = near
+    for i in 1..cuts.len() {
+        let off = (cuts[i].inside - inside).abs()
+        if off <= least { least = off; out = .Some(cuts[i].inside) }
+    }
+    out
+}
+
+priv fn slice_at(cuts: [session.Slice], inside: f64) -> u64 {
+    let out: u64 = 0
+    for i in 1..cuts.len() { if cuts[i].inside <= inside { out = i } }
+    out
+}
+
+fn Model.choose_piece(mut m: Model, inside: f64) {
+    let e = m.slicing.edits.get()
+    e.chosen = slice_at(slices_of_clip(m), inside)
+    m.slicing.edits.set(e)
+}
+
+// The first and last place in the clip where a cut may be. Fades of the clip itself would jump at a cut.
+priv fn cut_room(c: session.Clip, bpm: session.Tempo) -> (f64, f64) {
+    let speed = c.speed(bpm)
+    (std.f64.max(SLICE_GAP_S * speed, std.f64.max(c.fade_in, c.cross_in * speed)), c.dur - std.f64.max(SLICE_GAP_S * speed, std.f64.max(c.fade_out, c.cross_out * speed)))
+}
+
+// Takes the line at `old` away and puts one at `new`. False if there is no room for it.
+fn Model.change_cut(mut m: Model, old: Option<f64>, new: Option<f64>) -> bool {
+    let .Some(c) = m.slicing.source else { return false }
+    let (first, last) = cut_room(c, m.bpm())
+    let gap = SLICE_GAP_S * c.speed(m.bpm())
+    if new is .Some(x) {
+        if !(x >= first && x <= last) { return false }
+        for cut in slices_of_clip(m) { if old != .Some(cut.inside) && (cut.inside - x).abs() < gap { return false } }
+    }
+    let e = m.slicing.edits.get()
+    if old is .Some(x) {
+        if e.lines.contains(x) { e.lines.retain { at => at != x } } else { e.gone.push(x) }
+    }
+    if new is .Some(x) { e.lines.push(x) }
+    m.slicing.edits.set(e)
+    if new is .Some(x) { m.choose_piece(x) } else if old is .Some(x) { m.choose_piece(x) }
+    true
+}
+
+// Puts the work of a hand over the cuts that were found.
+priv fn edit_cuts(mut cuts: Vec<session.Slice>, e: CutEdits, c: session.Clip, bpm: session.Tempo) {
+    if e.lines.is_empty() && e.gone.is_empty() { return }
+    let gap = SLICE_GAP_S * c.speed(bpm)
+    cuts.retain { cut => cut.inside == 0.0 || !e.gone.contains(cut.inside) && !e.lines.view_of().any({ x => (x - cut.inside).abs() < gap }) }
+    for at in e.lines { cuts.push(session.Slice { inside: at, start: c.beat_at(at, bpm) }) }
+    cuts.sort_by { a, b => a.inside.cmp(b.inside) }
+}
+
+fn Model.hear_slice(mut m: Model, index: u64) {
+    let .Some(c) = m.slicing.source else { return }
+    let cuts = slices_of_clip(m)
+    if index >= cuts.len() { return }
+    let from = cuts[index].inside
+    let end = if index + 1 < cuts.len() { cuts[index + 1].inside } else { c.dur }
+    let e = m.slicing.edits.get()
+    e.chosen = index
+    e.heard = [c.sample.to_f64(), c.offset + from, end - from, c.speed(m.bpm()), c.gain]
+    m.slicing.edits.set(e)
+    m.ask(SLICE_PLAY, 1.0)
+}
+
+/// What to play of the recording: its id, from and how long in seconds, the speed and the gain. Nothing if no piece was chosen.
+@export("app_slice_preview")
+pub fn app_slice_preview(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let info = s.model.slicing.edits.get().heard
+    if out.len() >= info.len() { for i in 0..info.len() { out[i] = info[i] } }
+    info.len().to_u32()
+}
+
+priv fn slice_change(msg: SliceMsg) -> Msg { Msg.Slices { msg } }
+
+/// A button of the row that says where to cut: hits, or one of the grids.
+fn Model.on_slice_places(mut m: Model, event: poraui.ToggleGroupEvent) {
+    if event is .Toggle { index } { m.on_slices(if index == 0 || index > SLICE_STEPS.len { .Hits } else { .Grid { beats: SLICE_STEPS[index - 1] } }) }
+}
+
+// Two rows: where to cut with the number of pieces, and how quiet a hit may be.
+priv fn slice_tools(mut v: ui.View<Msg>, m: Model, count: u64, w: f64) {
+    let theme = pora_theme(m)
+    // The choice on its tint must stay easy to read in the dark themes too, so its blue is a deep one.
+    let deep = pora_theme(m)
+    deep.accent = pora(CHOSEN_TOOL)
+    let x = m.slicing
+    let items: Vec<poraui.Item> = [poraui.Item { key: "Hits", label: "Hits" }]
+    for beats in SLICE_STEPS { items.push(poraui.Item { key: grid_label(beats), label: grid_label(beats) }) }
+    let selected = poraui.core.SelectedKeys.from_keys([if x.beats == 0.0 { "Hits" } else { grid_label(x.beats) }], .Single)
+    v.row("where", ui.Box { w: .Fill, h: px(32.0), align: .Center, gap: 8.0 }) { mut v =>
+        v.stack("places", ui.Box { w: px(250.0), h: px(32.0) }) { mut v =>
+            poraui.toggle_button_group(mut v, "cuts", items, selected, deep, poraui.ToggleButtonGroup { size: .Sm, radius: .Sm, full_width: true, selection_mode: .Single }) { event =>
+                Msg.SlicePlaces { event }
+            }
+        }
+        v.space()
+        // Blood gives a short text less room than its letters take, so spaces keep them whole.
+        poraui.chip(mut v, "number", if count == 1 { " 1 piece " } else { " $count pieces " }, theme, poraui.Chip { size: .Sm })
+    }
+    v.row("quiet", ui.Box { w: .Fill, h: px(32.0), align: .Center, gap: 8.0 }) { mut v =>
+        v.stack("amount", ui.Box { w: px(96.0), h: px(14.0) }) { mut v => line(mut v, "sensitivity", "Sensitivity ${x.sensitivity * 10}%", 11.0, 0, TEXT) }
+        poraui.slider(mut v, "slider", "Sensitivity", x.sensitivity.to_f32() * 10.0, theme, poraui.Slider {
+            min: 0.0, max: 100.0, step: 10.0, width: std.f64.max(60.0, w - 276.0).to_f32(), show_label: false
+        }) { amount => slice_change(.Sensitivity { value: std.f32.round(std.f32.clamp(amount, 0.0, 100.0) / 10.0).to_u32() }) }
+        button(mut v, "fewer", "Fewer hits", if x.sensitivity > 0 { .Plain } else { .Off }, 78.0, 24.0, false, slice_change(.More { up: false }))
+        button(mut v, "more", "More hits", if x.sensitivity < 10 { .Plain } else { .Off }, 78.0, 24.0, false, slice_change(.More { up: true }))
+    }
+}
+
+// The pieces under the pointer and the keys: a slider that goes from piece to piece.
+priv fn slice_pointer(mut v: ui.View<Msg>, m: Model, c: session.Clip, cuts: [session.Slice]) {
+    let e = m.slicing.edits.get()
+    let clear = invisible(mut v)
+    let chosen = if cuts.is_empty() { 0 } else { std.num.min(e.chosen, cuts.len() - 1) }
+    v.button_box("pieces", "Pieces", .Fill, .Fill, clear, slice_change(.Hear { index: chosen }))
+    if !cuts.is_empty() {
+        let end = if chosen + 1 < cuts.len() { cuts[chosen + 1].inside } else { c.dur }
+        describe_slider_about(mut v, chosen.to_f64() / std.num.max(1, cuts.len() - 1).to_f64(),
+            "Piece ${chosen + 1} of ${cuts.len()}, from ${short_number(cuts[chosen].inside, 2)} to ${short_number(end, 2)} seconds",
+            "The arrow keys choose a piece and play it. With Shift they pull the line before it.")
+    }
+    for (key, later) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
+        v.on_key(key, ui.Mods {}, slice_change(.Step { later }))
+        v.on_key(key, ui.Mods { shift: true }, slice_change(.Nudge { later }))
+    }
+    let pulls = e.held.is_some()
+    v.on_input(|move e| {
+        let width = std.f64.max(1.0, e.rect.w.to_f64())
+        let at = std.f64.clamp(e.x.to_f64() / width, 0.0, 1.0)
+        let near = 6.0 / width
+        match e.kind {
+            .Down { button: .Left, clicks } => .Send(slice_change(if clicks == 2 { .AddAt { at } } else { .Press { at, near: if e.y.to_f64() < SLICE_HEAD_H { near } else { 0.0 } } }))
+            .Down { button: .Right, .. } => .Send(slice_change(.RemoveAt { at, near }))
+            .Move => if pulls { .Send(slice_change(.Pull { at })) } else { .Pass }
+            .Up { .. } | .Cancel => if pulls { .Send(slice_change(.LetGo)) } else { .Pass }
+            _ => .Pass
+        }
+    })
+}

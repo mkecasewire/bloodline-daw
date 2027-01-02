@@ -594,7 +594,7 @@ priv fn menu_place(m: Model, kind: MenuKind) -> (f64, f64, f64, f64) {
         .Lane { x, y } => (x, y, 200.0, 0.0)
         .Track { id } => {
             let (x, y) = track_menu_at(m, id)
-            (x, y, 170.0, 66.0)
+            (x, y, 184.0, 140.0)
         }
         .Cell => {
             let g = m.launch.grid
@@ -606,14 +606,28 @@ priv fn menu_place(m: Model, kind: MenuKind) -> (f64, f64, f64, f64) {
     }
 }
 
-priv const SIDE_MENU_W: f64 = 200.0
+// Size each box to its longest line, counting the keys on that same line.
+priv fn command_width(mut v: ui.View<Msg>, label: str, keys: str) -> f64 {
+    let font = ui.Font.sized(11.0, 0)
+    let right = if keys.is_empty() { 0.0 } else { 12.0 + v.measure_text(keys, font).to_f64() }
+    std.f64.ceil(COMMAND_LEFT + v.measure_text(label, font).to_f64() + right + 10.0)
+}
 
 /// Draws the open menu and its open group.
 pub fn draw_grouped(mut v: ui.View<Msg>, m: Model) {
     let .Some(kind) = kind_of(m) else { return }
     let all = entries(m)
     let lines = menu_lines(all)
-    let (x, y, w, tail) = menu_place(m, kind)
+    let (x, y, base, tail) = menu_place(m, kind)
+    // The swatches and the effect search field need their own space.
+    let w = if kind is .Track | .Effects { base } else { 0.0 }
+    for l in lines {
+        let width = match l {
+            .Entry { at } => command_width(mut v, all[at].label, m.with_own_keys(all[at].keys))
+            .Group { name } => command_width(mut v, group_label(m.prefs.lang, name), "›")
+        }
+        w = std.f64.max(w, width)
+    }
     let h = lines.len().to_f64() * ITEM_H + tail
     let inner = members(all, m.grouped.open)
     if m.finds_effects() { draw_effects_found(mut v, m); return }
@@ -623,7 +637,9 @@ pub fn draw_grouped(mut v: ui.View<Msg>, m: Model) {
     let left = std.f64.clamp(x, 0.0, std.f64.max(0.0, m.w - w - 2.0))
     let top = std.f64.clamp(y, 0.0, std.f64.max(0.0, m.h - h - 2.0))
     // Whether the group has room on the right.
-    let after = left + w + SIDE_MENU_W + 3.0 <= m.w
+    let side_w: f64 = 0.0
+    for at in inner { side_w = std.f64.max(side_w, command_width(mut v, all[at].label, m.with_own_keys(all[at].keys))) }
+    let after = left + w + side_w + 3.0 <= m.w
     over_all(mut v, m) { mut v =>
         v.key(.Down, ui.Mods {}, Msg.Grouped { msg: .Step { by: 1 } })
         v.key(.Up, ui.Mods {}, Msg.Grouped { msg: .Step { by: -1 } })
@@ -635,13 +651,15 @@ pub fn draw_grouped(mut v: ui.View<Msg>, m: Model) {
                 .Entry { at } => draw_entry(mut v, m, all[at], w)
                 .Group { name } => draw_group_line(mut v, m, name, w, after)
             } } }
-            if m.menu is .Track { id } && m.song.track(id) is .Some(t) { swatches(mut v, t.colour, |colour| Msg.Colour { id, colour }) }
+            if m.menu is .Track { id } && m.song.track(id) is .Some(t) {
+                v.col("swatches", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.all(8.0) }) { mut v => colour_swatches(mut v, m, TRACK_COLOURS, .Some(TRACK_COLOURS[(t.colour % 12).to_u64()]), 4, .Track { id }) }
+            }
         }
         if !inner.is_empty() {
             let row = lines.find_index({ l => l is .Group { name } && name == m.grouped.open }) ?? 0
-            let side = if after { left + w + 1.0 } else { left - SIDE_MENU_W - 1.0 }
-            box_at(mut v, m, "side", side, top + field_h + row.to_f64() * ITEM_H, SIDE_MENU_W, inner.len().to_f64() * ITEM_H) { mut v =>
-                for i in 0..inner.len() { v.col_ix(i, ui.Box {}) { mut v => draw_entry(mut v, m, all[inner[i]], SIDE_MENU_W) } }
+            let side = if after { left + w + 1.0 } else { left - side_w - 1.0 }
+            box_at(mut v, m, "side", side, top + field_h + row.to_f64() * ITEM_H, side_w, inner.len().to_f64() * ITEM_H) { mut v =>
+                for i in 0..inner.len() { v.col_ix(i, ui.Box {}) { mut v => draw_entry(mut v, m, all[inner[i]], side_w) } }
             }
         }
     }
@@ -683,12 +701,15 @@ priv fn draw_entry(mut v: ui.View<Msg>, m: Model, e: Entry, w: f64) {
     v.stack("line", ui.Box { w: px(w), h: px(ITEM_H) }) { mut v =>
         let dim = !e.why.is_empty()
         let keys = m.with_own_keys(e.keys)
+        let mark: Option<str> = if m.menu is .AddEffect { effect_entry_glyph(e) } else { .None }
         entry_button(mut v, e.label, w, e.on, dim, if dim { Msg.Grouped { msg: .Why { text: e.why.clone() } } } else { m.chain_entry(e) })
         if dim {
             v.describe(0, tr1(lang, "menu.not_now", e.why))
             let text = e.why.clone()
             v.on_input(|move i| { if i.kind is .Move && m.notice != text { .Send(Msg.Grouped { msg: .Why { text: text.clone() } }) } else { .Pass } })
         } else { v.describe(if e.on { ui.SELECTABLE | ui.SELECTED } else { 0 }, keys) }
+        let ink = if e.on { WHITE } else if dim { FILL } else { TEXT }
+        if mark is .Some(glyph) { icon_within(mut v, glyph, COMMAND_LEFT, ITEM_H, 16.0, ink) } else { command_icon(mut v, e.name, ink) }
         right_text(mut v, keys, e.on)
     }
 }
@@ -703,6 +724,7 @@ priv fn draw_group_line(mut v: ui.View<Msg>, m: Model, name: str, w: f64, after:
         // On the way over to an open group the pointer crosses the near ends of other lines. Those leave it open.
         let any = m.grouped.open.is_empty()
         v.on_input(|move i| { if i.kind is .Move && m.grouped.open != of && (any || (i.x.to_f64() < w * 0.6) == after) { .Send(Msg.Grouped { msg: .Open { name: of.clone() } }) } else { .Pass } })
+        if name == "Import" || name == "Export" { command_icon(mut v, name, if open { WHITE } else { TEXT }) }
         right_text(mut v, "›", open)
     }
 }
@@ -712,7 +734,7 @@ priv fn entry_button(mut v: ui.View<Msg>, label: str, w: f64, on: bool, dim: boo
         bg: .Some(rgb(if on { ON } else { FIELD })), hover_bg: .Some(rgb(if on { ON } else if dim { FIELD } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { PANEL }))
         border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE))
         color: .Some(rgb(if on { WHITE } else if dim { FILL } else { TEXT })), corners: .Sharp
-        font: ui.Font.sized(11.0, 0), pad: ui.Insets.xy(10.0, 0.0)
+        font: ui.Font.sized(11.0, 0), pad: ui.Insets { left: COMMAND_LEFT.to_f32(), right: 10.0, top: 0.0, bottom: 0.0 }
     })
     v.button_box("press", label, px(w), px(ITEM_H), style, move msg)
 }
@@ -726,7 +748,8 @@ priv fn right_text(mut v: ui.View<Msg>, text: str, on: bool) {
 /// Handles the pointer and the keys in a menu.
 pub fn Model.on_grouped(mut m: Model, msg: GroupedMsg) {
     // Smaller menus have lines of this kind too.
-    if msg is .Why { text } { m.notice = text.clone(); return }
+    // It comes while the pointer moves over the entries, so it is for the line at the bottom only.
+    if msg is .Why { text } { m.notice = text.clone(); m.toasts.seen = text.clone(); return }
     if msg is .Typed { change } {
         if !(m.menu is .AddEffect) { return }
         let _ = m.grouped.find.apply_change(change)

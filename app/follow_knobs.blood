@@ -270,7 +270,11 @@ priv fn Model.turn_to(mut m: Model, of: session.Control, place: f64) -> bool {
 // Preferences
 
 /// How high the lines about the knobs are.
-pub fn knobs_h(m: Model) -> f64 { if m.controllers.state is .Connected | .Learning { KNOBS_H } else { 0.0 } }
+pub fn knobs_h(m: Model) -> f64 {
+    if !(m.controllers.state is .Connected | .Learning) { return 0.0 }
+    // Without knobs there are no settings below the button.
+    if m.knobs.count == 0 { 76.0 } else { KNOBS_H }
+}
 
 /// The button that ends learning before all eight were turned.
 pub fn draw_knobs_done(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {

@@ -1,0 +1,81 @@
+namespace app;
+
+// A song whose first track holds C for two bars and then F, with a bass player of this style in its panel.
+priv fn path_rig(style: f64) -> (Rig, u32) {
+    let r = Rig.new()
+    let track = r.m.song.add_track("Bass") ?? 0
+    r.m.song.set_instrument(track, catalog.SYNTH)
+    let id = r.m.song.add_effect(track, catalog.NOTE_BASSPLAYER, 0) ?? 0
+    assert r.m.song.set_device_param(id, catalog.BASS_STYLE, style)
+    let chords = [notes.Note { start, length: 8.0, pitch, velocity: 0.8 } for (start, pitch) in [(0.0f64, 60i32), (0.0, 64), (0.0, 67), (8.0, 60), (8.0, 65), (8.0, 69)]]
+    assert r.m.song.add_note_clip(track, "Chords", 0.0, 16.0, chords).is_some()
+    r.m.dock = .Some(Dock { track, device: id })
+    r.m.place(0.0, false)
+    r.wait(1)
+    (r, id)
+}
+
+// What the picture shows from a beat on, until another.
+priv fn path_draws(r: Rig, from: f64, to: f64) -> str {
+    std.text.join(["${n.start}:${n.pitch}" for n in r.m.bass_path[0].steps if n.start >= from && n.start < to], " ")
+}
+
+priv fn path_plays(r: Rig, id: u32, from: f64, to: f64) -> str {
+    std.text.join(["${n.start}:${n.pitch}" for n in r.m.song.effect_line(id).notes if n.start >= from && n.start < to], " ")
+}
+
+test "the picture of a walking bass has a step on each beat, and after a jump the steps that play there" {
+    let (r, id) = path_rig(3.0)
+    assert [n.start for n in r.m.bass_path[0].steps if n.start < 8.0] == [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]
+    assert path_draws(r, 0.0, 8.0) == path_plays(r, id, 0.0, 8.0)
+    r.m.place(session.beats_to_seconds(6.25, r.m.bpm()), false)
+    r.wait(1)
+    assert !path_draws(r, 6.0, 14.0).is_empty() && path_draws(r, 6.0, 14.0) == path_plays(r, id, 6.0, 14.0)
+    assert r.m.bass_path[0].chords.len() == 2 && r.m.bass_path[0].chords[0].name == "C" && r.m.bass_path[0].chords[1].name == "F/C"
+}
+
+test "before the end of a loop the picture goes on with its beginning" {
+    let (r, id) = path_rig(3.0)
+    assert r.m.song.set_loop(4.0, 12.0) && r.m.song.set_loop_on(true)
+    r.m.place(session.beats_to_seconds(10.0, r.m.bpm()), false)
+    r.wait(1)
+    let again = ["${n.start + 8.0}:${n.pitch}" for n in r.m.song.effect_line(id).notes if n.start >= 4.0 && n.start < 10.0]
+    assert path_draws(r, 12.0, 18.0) == std.text.join(again, " ")
+}
+
+test "a busier bass is drawn at once, and a style is chosen with its button" {
+    let (r, id) = path_rig(0.0)
+    assert r.m.song.set_device_param(id, catalog.BASS_BUSY, 0.0)
+    r.wait(1)
+    assert path_draws(r, 0.0, 8.0) == "0.0:36 4.0:36"
+    assert r.m.song.set_device_param(id, catalog.BASS_BUSY, 1.0)
+    r.wait(1)
+    assert [n.start for n in r.m.bass_path[0].steps if n.start < 8.0].len() == 8
+    r.redraw()
+    press_on(mut r, "Octaves", 0)
+    assert r.m.song.device(id) is .Some(d) && d.params[catalog.BASS_STYLE.to_u64()] == 2.0
+    // The picture can be looked at, one place after the other.
+    press_on(mut r, "The next two bars of the bass", 0)
+    assert r.m.bass_path[0].look.is_some()
+}
+
+test "without a chord the bass rests, and a held key gives it a line that begins there" {
+    let (r, id) = path_rig(2.0)
+    r.m.place(session.beats_to_seconds(20.0, r.m.bpm()), false)
+    r.wait(1)
+    assert r.m.bass_path[0].steps.is_empty()
+    r.m.track = .Some(r.m.track_of(id))
+    r.m.live_play.held[62] = true
+    r.wait(1)
+    assert [n.pitch for n in r.m.bass_path[0].steps if n.start < 8.0] == [38, 50, 38, 50]
+    r.m.live_play.held[62] = false
+    r.wait(1)
+    assert r.m.bass_path[0].steps.is_empty()
+}
+
+test "the picture asks for no frame while nothing changes" {
+    let (r, _) = path_rig(3.0)
+    r.m.stale = false
+    r.m.follow_bass_path()
+    assert !r.m.stale
+}

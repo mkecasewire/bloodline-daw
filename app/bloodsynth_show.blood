@@ -1,0 +1,221 @@
+/// The character of a Bloodsynth sound as a star of five corners: Tight, Bright, Warm, Grit and Punch.
+/// The picture is PoraUI's radar chart. Dragging a corner turns that setting; dragging inside moves the nearest two.
+namespace app;
+
+/// Where the star sits on the face, and the size of its plot.
+pub const BLOODSYNTH_STAR_X: f64 = 984.0
+pub const BLOODSYNTH_STAR_Y: f64 = 108.0
+pub const BLOODSYNTH_STAR_W: f64 = 288.0
+pub const BLOODSYNTH_STAR_H: f64 = 240.0
+
+priv const STAR_COUNT: u64 = 5
+priv const STAR_CORNER_PX: f64 = 16.0
+// Same gaps as PoraUI's radar: names sit outside the rim, ticks are 16 px, names stand 10 px from the web.
+priv const STAR_NAME_GAP: f64 = 10.0
+priv const STAR_TICK_H: f64 = 16.0
+priv const STAR_NAMES: [str; 5] = ["Tight", "Bright", "Warm", "Grit", "Punch"]
+priv const STAR_INDEX: [u32; 5] = [
+    catalog.BLOODSYNTH_TIGHT, catalog.BLOODSYNTH_BRIGHT, catalog.BLOODSYNTH_WARM, catalog.BLOODSYNTH_GRIT, catalog.BLOODSYNTH_PUNCH
+]
+
+/// The five settings of the star, in spoke order, as they are heard now.
+pub fn bloodsynth_star_values(m: Model, x: session.Device) -> [f64; 5] {
+    [
+        m.value_now(x, catalog.BLOODSYNTH_TIGHT), m.value_now(x, catalog.BLOODSYNTH_BRIGHT), m.value_now(x, catalog.BLOODSYNTH_WARM)
+        m.value_now(x, catalog.BLOODSYNTH_GRIT), m.value_now(x, catalog.BLOODSYNTH_PUNCH)
+    ]
+}
+
+/// The five settings as the sound was made.
+pub fn bloodsynth_star_made() -> [f64; 5] {
+    [
+        catalog.BLOODSYNTH_PARAMS[catalog.BLOODSYNTH_TIGHT.to_u64()].default
+        catalog.BLOODSYNTH_PARAMS[catalog.BLOODSYNTH_BRIGHT.to_u64()].default
+        catalog.BLOODSYNTH_PARAMS[catalog.BLOODSYNTH_WARM.to_u64()].default
+        catalog.BLOODSYNTH_PARAMS[catalog.BLOODSYNTH_GRIT.to_u64()].default
+        catalog.BLOODSYNTH_PARAMS[catalog.BLOODSYNTH_PUNCH.to_u64()].default
+    ]
+}
+
+// Direction of a spoke. The first points up, and the rest follow clockwise, as PoraUI draws them.
+priv fn star_dir(index: u64) -> (f64, f64) {
+    let (sin, cos) = std.f64.sin_cos(index.to_f64() / STAR_COUNT.to_f64() * std.f64.TAU - std.f64.TAU * 0.25)
+    (cos, sin)
+}
+
+// Width of a spoke name, as PoraUI measures it: at most 32% of the plot, plus two pixels.
+priv fn star_name_w(name: str) -> f64 {
+    let sum: f64 = 0.0
+    for b in std.bytes.of_str(name) {
+        if b >= 128 && b < 192 { continue }
+        sum += match b {
+            32 | 39 | 44 | 46 | 58 | 59 | 102 | 105 | 106 | 108 | 116 => 3.3
+            109 | 119 => 9.2
+            _ => if b >= 65 && b <= 90 { 8.0 } else { 6.2 }
+        }
+    }
+    std.f64.min(BLOODSYNTH_STAR_W * 0.32, std.f64.ceil(sum) + 2.0)
+}
+
+/// How far a value of 1 sits from the centre. Names sit outside, in the Forge's own ink, so the web keeps this room.
+pub fn bloodsynth_star_reach() -> f64 {
+    let r = std.f64.min(BLOODSYNTH_STAR_W, BLOODSYNTH_STAR_H) * 0.5 - 6.0
+    for i in 0..STAR_COUNT {
+        let (x, y) = star_dir(i)
+        let across = std.f64.abs(x)
+        let name = star_name_w(STAR_NAMES[i])
+        let beside = if across > 0.2 { name } else { name * 0.5 }
+        if across > 0.02 { r = std.f64.min(r, (BLOODSYNTH_STAR_W * 0.5 - beside) / across - STAR_NAME_GAP) }
+        r = std.f64.min(r, (BLOODSYNTH_STAR_H * 0.5 - STAR_TICK_H) / std.f64.max(0.2, std.f64.abs(y)) - STAR_NAME_GAP * 0.4)
+    }
+    std.f64.floor(std.f64.max(16.0, r))
+}
+
+/// The side of the chart. Without names of its own PoraUI draws the rim 6 px from the edge, and that has to be `bloodsynth_star_reach`.
+pub fn bloodsynth_star_chart() -> f64 { 2.0 * (bloodsynth_star_reach() + 6.0) }
+
+// Spoke names in the Forge's light ink. PoraUI's own names follow the light theme and vanish on this dark face.
+priv fn star_names(mut v: ui.View<Msg>) {
+    let reach = bloodsynth_star_reach()
+    for i in 0..STAR_COUNT {
+        let (dx, dy) = star_dir(i)
+        let name = STAR_NAMES[i]
+        let wide = star_name_w(name)
+        let ax = BLOODSYNTH_STAR_W * 0.5 + dx * (reach + STAR_NAME_GAP)
+        let ay = BLOODSYNTH_STAR_H * 0.5 + dy * (reach + STAR_NAME_GAP * 0.4) + dy * STAR_TICK_H * 0.5
+        let left = if dx > 0.2 { ax } else if dx < -0.2 { ax - wide } else { ax - wide * 0.5 }
+        let x = std.f64.clamp(left, 0.0, std.f64.max(0.0, BLOODSYNTH_STAR_W - wide))
+        let y = std.f64.clamp(ay - STAR_TICK_H * 0.5, 0.0, BLOODSYNTH_STAR_H - STAR_TICK_H)
+        let align = if dx > 0.2 { ui.TextAlign.Left } else if dx < -0.2 { ui.TextAlign.Right } else { ui.TextAlign.Center }
+        write(mut v, name, x, y, wide, STAR_TICK_H, FORGE_INK, ui.Font.aligned(11.0, 0, align))
+    }
+}
+
+/// Where a corner of the plot lies, in the plot's own pixels.
+pub fn bloodsynth_star_at(index: u64, value: f64) -> (f64, f64) {
+    let (dx, dy) = star_dir(index)
+    let r = bloodsynth_star_reach() * std.f64.clamp(value, 0.0, 1.0)
+    (BLOODSYNTH_STAR_W * 0.5 + dx * r, BLOODSYNTH_STAR_H * 0.5 + dy * r)
+}
+
+/// The value a point of the plot gives a spoke, from the centre to the rim.
+pub fn bloodsynth_star_value(index: u64, x: f64, y: f64) -> f64 {
+    let (dx, dy) = star_dir(index)
+    let along = (x - BLOODSYNTH_STAR_W * 0.5) * dx + (y - BLOODSYNTH_STAR_H * 0.5) * dy
+    std.f64.clamp(along / bloodsynth_star_reach(), 0.0, 1.0)
+}
+
+// The spoke nearest to a point. The centre belongs to none.
+priv fn star_spoke(x: f64, y: f64) -> Option<u64> {
+    let dx = x - BLOODSYNTH_STAR_W * 0.5
+    let dy = y - BLOODSYNTH_STAR_H * 0.5
+    if std.f64.hypot(dx, dy) < 4.0 { return .None }
+    let turn = (std.f64.atan2(dy, dx) / std.f64.TAU + 1.25) % 1.0
+    .Some(std.f64.round(turn * STAR_COUNT.to_f64()).to_u64() % STAR_COUNT)
+}
+
+// The two spokes nearest to a point, the nearer first.
+priv fn star_pair(x: f64, y: f64) -> Option<(u64, u64)> {
+    let .Some(one) = star_spoke(x, y) else { return .None }
+    let dx = x - BLOODSYNTH_STAR_W * 0.5
+    let dy = y - BLOODSYNTH_STAR_H * 0.5
+    let turn = std.f64.atan2(dy, dx)
+    let (ax, ay) = star_dir(one)
+    let spoke = std.f64.atan2(ay, ax)
+    let other = if std.f64.sin(turn - spoke) >= 0.0 { (one + 1) % STAR_COUNT } else { (one + STAR_COUNT - 1) % STAR_COUNT }
+    .Some((one, other))
+}
+
+// A corner under the pointer, if one is near enough.
+priv fn star_corner(values: [f64; 5], x: f64, y: f64) -> Option<u64> {
+    let best = STAR_CORNER_PX * STAR_CORNER_PX
+    let found: Option<u64> = .None
+    for i in 0..STAR_COUNT {
+        let (cx, cy) = bloodsynth_star_at(i, values[i])
+        let d = (x - cx) * (x - cx) + (y - cy) * (y - cy)
+        if d <= best { best = d; found = .Some(i) }
+    }
+    found
+}
+
+/// Draws the star, the shape as the sound was made behind it, and As made.
+pub fn draw_bloodsynth_star(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let now = bloodsynth_star_values(m, x)
+    let made = bloodsynth_star_made()
+    let data = poraui.ChartData.new(
+        [STAR_NAMES[i].clone() for i in 0..STAR_COUNT]
+        [
+            poraui.ChartSeries { label: "As made", values: [made[i] for i in 0..STAR_COUNT], color: .Some(pora(FORGE_DIM)), dashed: true }
+            poraui.ChartSeries { label: "Now", values: [now[i] for i in 0..STAR_COUNT], color: .Some(pora(FORGE_SALMON)) }
+        ]
+        poraui.core.ChartFormat.Fixed { places: 2 }
+    ).with_range(.Some(0.0), .Some(1.0))
+    let side = bloodsynth_star_chart()
+    let spec = poraui.Radar {
+        size: side.to_f32(), width: side.to_f32(), levels: 4, fill: true, points: true
+        axes: false, legend: false, tooltip: true, animate: false, ground: .Some(pora(FORGE_PANEL))
+    }
+    v.col("star", ui.Box { w: px(BLOODSYNTH_STAR_W), gap: 8.0 }) { mut v =>
+        v.stack("plot", ui.Box { w: px(BLOODSYNTH_STAR_W), h: px(BLOODSYNTH_STAR_H) }) { mut v =>
+            // Texts of this plot stand before its parts: what comes after a part is not painted.
+            star_names(mut v)
+            at_place(mut v, 0, (BLOODSYNTH_STAR_W - side) * 0.5, (BLOODSYNTH_STAR_H - side) * 0.5) { mut v =>
+                poraui.radar_chart(mut v, "radar", "Character of the sound", data, m.forge.radar, pora_theme(m), spec, { event =>
+                    Msg.Instrument { msg: .Bloodsynth { msg: .Chart { event } } }
+                })
+            }
+            // Above the chart, which is there for the eyes, the keyboard and screen readers.
+            let id = x.id
+            v.rect("hold", ui.Box { w: .Fill, h: .Fill })
+            v.decorative()
+            v.on_input(|move e| { if e.kind is .Down { button: .Right, .. } { .Pass } else { pointer(m, e, .Star { id }) } })
+        }
+        forge_button(mut v, "made", "As made", star_is_made(now, made), 100.0, 26.0, Msg.Instrument { msg: .Bloodsynth { msg: .AsMade } })
+        v.describe(ui.SELECTABLE, "Put Tight, Bright, Warm, Grit and Punch back as the sound was made")
+    }
+}
+
+priv fn star_is_made(now: [f64; 5], made: [f64; 5]) -> bool {
+    for i in 0..STAR_COUNT { if std.f64.abs(now[i] - made[i]) > 0.0005 { return false } }
+    true
+}
+
+/// Handles the chart and As made.
+pub fn Model.on_bloodsynth_star(mut m: Model, msg: BloodsynthMsg) {
+    match msg {
+        .Chart { event } => m.forge.radar.apply(event)
+        .AsMade => m.star_as_made()
+        _ => ()
+    }
+}
+
+fn Model.star_device(m: Model) -> Option<session.Device> {
+    let .Some((d, _)) = m.open_bloodsynth() else { return .None }
+    if m.song.device(d.device) is .Some(view) { .Some(view.to_owned()) } else { .None }
+}
+
+fn Model.star_as_made(mut m: Model) {
+    let .Some(x) = m.star_device() else { return }
+    let now = bloodsynth_star_values(m, x)
+    let made = bloodsynth_star_made()
+    if star_is_made(now, made) { return }
+    m.song.begin()
+    for i in 0..STAR_COUNT { let _ = write_setting(mut m, x.id, STAR_INDEX[i], made[i]) }
+    m.song.commit()
+}
+
+/// What a press on the star takes hold of: a corner, or the nearest two. Nothing at the centre.
+pub fn Model.grab_star(m: Model, id: u32, t: Touch) -> Option<Grab> {
+    let .Some(x) = m.song.device(id) else { return .None }
+    let (px, py) = (t.x - t.left, t.y - t.top)
+    if star_corner(bloodsynth_star_values(m, x), px, py) is .Some(one) { return .Some(.Star { id, one, two: .None }) }
+    let .Some((one, two)) = star_pair(px, py) else { return .None }
+    .Some(.Star { id, one, two: .Some(two) })
+}
+
+/// Turns the settings that a drag of the star holds to where the pointer is.
+pub fn Model.drag_star(mut m: Model, id: u32, one: u64, two: Option<u64>, t: Touch) {
+    for spoke in [Option.Some(one), two] {
+        if spoke is .Some(i) { let _ = write_setting(mut m, id, STAR_INDEX[i], bloodsynth_star_value(i, t.x - t.left, t.y - t.top)) }
+    }
+}

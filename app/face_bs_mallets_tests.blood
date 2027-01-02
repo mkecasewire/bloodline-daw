@@ -18,9 +18,9 @@ test "bs_mallets offers every setting, plays the chosen octave and turns a knob"
     let before = turned_to(r, catalog.BS_CONTROLS)
     r.drag(0, (x + width / 2.0, y + 40.0), (x + width / 2.0, y + 5.0))
     assert turned_to(r, catalog.BS_CONTROLS) != before
-    assert mallet_bar(0, 50.0, 185.0) == 72
+    assert mallet_bar(0, 50.0, 265.0) == 72
     r.press_button("Timpani")
     let which = turned_to(r, catalog.BS_INSTRUMENT).to_u64()
-    assert which == 9 && mallet_bar(which, 50.0, 185.0) == 36
-    assert mallet_bar(which, 880.0, 185.0) == 0
+    assert which == 9 && mallet_bar(which, 50.0, 265.0) == 36
+    assert mallet_bar(which, 880.0, 265.0) == 0
 }

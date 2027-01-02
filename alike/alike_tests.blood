@@ -129,3 +129,12 @@ test "silence and nonsense have no description, and are never found" {
     for v in good { all.push(v) }
     assert nearest(good, all, 9) == [(1, 0.0)] && nearest(good, all, 0).is_empty() && nearest(bad, all, 9).is_empty() && nearest([1.0], all, 9).is_empty()
 }
+
+test "a row tells how many octaves it is longer and brighter" {
+    let one = [0.0f32; 23]
+    let other = one
+    other[LENGTH] = 2.0
+    for i in 0..3u64 { other[BRIGHT + i] = -1.0 }
+    let (longer, brighter) = beside(one, other)
+    assert longer == 2.0 && (brighter + 1.0).abs() < 1.0e-6
+}

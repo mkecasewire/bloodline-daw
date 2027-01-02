@@ -228,7 +228,7 @@ pub fn scale_map(scale: u32) -> [f64; 12] {
 }
 
 // Moves by steps of the scale. Outside the keyboard the result is just some pitch outside it.
-priv fn walk(pitch: i64, steps: i64, tonic: f64, scale: f64) -> i64 {
+pub fn walk(pitch: i64, steps: i64, tonic: f64, scale: f64) -> i64 {
     let at = snap(pitch, tonic, scale)
     let left = steps
     let by: i64 = if steps < 0 { -1 } else { 1 }

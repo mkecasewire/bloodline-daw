@@ -45,6 +45,9 @@ priv struct Tremolo {
     next: f64 = 0.0
     bpm: f64 = DEFAULT_BPM
     frame: u64 = 0
+    /// Where the left side was last in its turn, from 0 to 1, and how many turns a second it made there.
+    at: f64 = 0.0
+    turns_hz: f64 = 0.0
 }
 
 priv fn new_tremolo(rate: f64) -> Tremolo {
@@ -140,6 +143,8 @@ priv fn tremolo_process_at(mut u: Tremolo, mut left: [f32], mut right: [f32], be
     let rel = u.env_rel
     let leak = u.dyn_leak
     let quiet_f32 = 0.0f32
+    let turns_hz = u.turns_hz
+    let at = u.at
 
     for i in 0..n {
         let level_on = glide_next(mut u.level_on)
@@ -166,8 +171,10 @@ priv fn tremolo_process_at(mut u: Tremolo, mut left: [f32], mut right: [f32], be
         let p_l: f64 = if sync {
             let cur_beat = (first + i.to_f64()) * beat_per_frame
             let base_p = cur_beat / beats
+            turns_hz = safe_bpm / (60.0 * beats)
             if dyn != 0.0 {
                 let factor = std.f64.exp(dyn * TRM_DYN_LN * env_clamped)
+                turns_hz *= factor
                 u.dyn_phase += (factor - 1.0) * (beat_per_frame / beats)
                 u.dyn_phase *= leak
             } else {
@@ -182,11 +189,13 @@ priv fn tremolo_process_at(mut u: Tremolo, mut left: [f32], mut right: [f32], be
             } else {
                 rate_hz
             }
+            turns_hz = eff_rate
             let next_p = cur + eff_rate / sr
             u.phase = next_p - std.f64.floor(next_p)
             cur
         }
 
+        at = p_l
         let p_r = p_l + offset
         let raw_l = trm_shape(shape, p_l, hardness)
         let raw_r = trm_shape(shape, p_r, hardness)
@@ -250,6 +259,8 @@ priv fn tremolo_process_at(mut u: Tremolo, mut left: [f32], mut right: [f32], be
     }
     u.next = first + n.to_f64()
     u.bpm = safe_bpm
+    u.at = at
+    u.turns_hz = turns_hz
 }
 
 @budget(max_heap_allocs: 0)
@@ -272,4 +283,6 @@ priv fn tremolo_reset(mut u: Tremolo) {
     u.lfo_r = 0.5
     u.next = 0.0
     u.frame = 0
+    u.at = 0.0
+    u.turns_hz = 0.0
 }

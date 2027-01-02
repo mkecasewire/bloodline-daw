@@ -1,0 +1,137 @@
+/// The empty places: each shows only while there is nothing, and its buttons do what the commands do.
+namespace app;
+
+priv fn shown_button(r: Rig, name: str) -> bool { !r.controls(name).is_empty() }
+
+priv fn place_says(r: Rig, text: str) -> bool {
+    let bytes = Vec.filled<u8>(40000, 0)
+    let n = r.s.copy_text(mut bytes).to_u64()
+    (std.text.from_utf8_slice(bytes[0..std.num.min(n, 40000)]) ?? "").contains(text)
+}
+
+fn Rig.told(mut r: Rig, move msg: Msg) {
+    let _ = on(mut r.m, move msg, ui.Cmds.new())
+    r.redraw()
+}
+
+test "empty places: a song says how to begin until something is in it, and again after undo" {
+    let r = Rig.empty()
+    assert shown_button(r, "Record something") && shown_button(r, "Open a template")
+    r.press_button("Open a template")
+    assert r.m.menu is .Templates
+    r.told(Msg.Escape)
+    r.told(Msg.AddInstrument)
+    assert !shown_button(r, "Record something")
+    r.told(Msg.Undo)
+    assert shown_button(r, "Record something")
+}
+
+test "empty places: the record button does what the command does" {
+    let (a, b) = (Rig.empty(), Rig.empty())
+    a.press_button("Record something")
+    b.told(Msg.Record)
+    assert a.m.song.project().tracks.len() == b.m.song.project().tracks.len()
+    assert a.m.notice == b.m.notice && a.m.menu == b.m.menu
+}
+
+test "empty places: the launcher offers a row, and the mixer an instrument" {
+    let r = Rig.empty()
+    r.told(Msg.Launcher { act: .Toggle })
+    r.press_button("Add a row")
+    assert r.m.song.project().rows.len() == 1 && !shown_button(r, "Add a row")
+    r.told(Msg.Undo)
+    assert shown_button(r, "Add a row")
+    let s = Rig.empty()
+    s.told(Msg.ToggleMixer)
+    s.press_button("Add an instrument")
+    assert s.m.song.project().tracks.len() == 1
+    if s.m.mixer { assert !shown_button(s, "Add an instrument") }
+    s.told(Msg.Undo)
+    assert s.m.song.project().tracks.is_empty()
+}
+
+test "empty places: effects offer the first one until it is there" {
+    let r = Rig.new()
+    let track = r.m.song.project().tracks[0].id
+    r.told(Msg.ShowEffects { track })
+    r.press_button("Add an effect")
+    assert r.m.menu is .AddEffect
+    r.told(Msg.Escape)
+    r.told(Msg.Find { msg: .AddEffect { kind: catalog.REVERB } })
+    assert !shown_button(r, "Add an effect")
+}
+
+test "empty places: the lyrics go away with the first line" {
+    let r = Rig.new()
+    r.told(ask_lyrics(.Toggle))
+    assert shown_button(r, "Import a file")
+    assert r.m.song.set_lyrics([session.LyricLine { text: "One" }])
+    r.redraw()
+    assert !shown_button(r, "Import a file")
+}
+
+test "empty places: a search without a hit can be cleared" {
+    let r = Rig.new()
+    r.m.filter.set("zzzz")
+    r.m.files_of = .None
+    r.redraw()
+    r.press_button("Clear the search")
+    assert r.m.filter.value.is_empty() && r.m.files.len() == 1 && !shown_button(r, "Clear the search")
+    r.find("zzzzqq")
+    assert r.m.find.found.is_empty()
+    r.press_button("Clear the search")
+    assert r.m.find.field.value.is_empty() && !r.m.find.found.is_empty() && !shown_button(r, "Clear the search")
+}
+
+test "empty places: notes offer recording until the first note, and again after undo" {
+    let r = Rig.empty()
+    r.told(Msg.AddInstrument)
+    r.run("New note clip")
+    if r.m.notes.is_none() { r.run("Edit notes") }
+    assert shown_button(r, "Record something")
+    let (x, y) = r.spot(0.1, 60)
+    r.click(0, x, y)
+    assert !shown_button(r, "Record something")
+    r.told(Msg.Undo)
+    assert shown_button(r, "Record something")
+}
+
+test "empty places: the files of an empty song ask for some, as the command does" {
+    let (a, b) = (Rig.empty(), Rig.empty())
+    a.m.effects.clear()
+    b.m.effects.clear()
+    a.press_button("Choose files")
+    b.told(Msg.Import)
+    assert a.m.effects == b.m.effects && !a.m.effects.is_empty()
+    assert !shown_button(Rig.new(), "Choose files")
+}
+
+test "empty places: own sounds offer an instrument, and a search there can be cleared" {
+    let r = Rig.empty()
+    r.told(Msg.MySound { msg: .ShowAll })
+    r.m.own.search.set("zzz")
+    r.redraw()
+    r.press_button("Clear the search")
+    assert r.m.own.search.value.is_empty()
+    r.press_button("Add an instrument")
+    assert r.m.song.project().tracks.len() == 1
+}
+
+test "empty places: versions and songs show theirs only while the list is empty" {
+    let r = Rig.empty()
+    r.told(Msg.Version { action: .Open })
+    assert r.m.show_versions(std.bytes.of_str("{\"writable\":true,\"rows\":[]}"))
+    r.redraw()
+    assert place_says(r, "No earlier versions yet")
+    assert r.m.show_versions(std.bytes.of_str("{\"writable\":true,\"rows\":[{\"id\":4,\"name\":\"Mix\",\"time\":\"09:41\",\"tracks\":2,\"clips\":3,\"seconds\":90}]}"))
+    r.redraw()
+    assert !place_says(r, "No earlier versions yet")
+    r.told(Msg.Escape)
+    r.told(Msg.Song { action: .Show })
+    assert r.m.show_songs(std.bytes.of_str("{\"open\":0,\"rows\":[]}"))
+    r.redraw()
+    assert shown_button(r, "Load the demo")
+    assert r.m.show_songs(std.bytes.of_str("{\"open\":20,\"rows\":[{\"id\":20,\"name\":\"One\",\"changed\":\"09:41\",\"seconds\":90,\"bytes\":2500000}]}"))
+    r.redraw()
+    assert !shown_button(r, "Load the demo")
+}

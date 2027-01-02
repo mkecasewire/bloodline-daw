@@ -233,7 +233,7 @@ priv fn pad_start(mut d: DrumSynth, slot: u64, n: Note, v: Values) {
 
 priv fn PadHit.aim_filter(mut h: PadHit, rate: f64) {
     let hz = h.recipe.centre * if h.recipe.follows { h.turn } else { 1.0 }
-    h.filter.set_params_at_sr(std.f64.min(hz, 0.42 * rate).to_f32(), h.recipe.q.to_f32(), rate.to_f32())
+    h.filter.set_params(std.f64.min(hz, 0.42 * rate).to_f32(), h.recipe.q.to_f32(), rate.to_f32())
 }
 
 /// Aims at the pitch in `TICK` frames.

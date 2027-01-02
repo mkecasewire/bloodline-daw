@@ -1,0 +1,262 @@
+/// The picture of the transient shaper: the newest hit as it went in and as it came out, with what Attack and what Sustain did in
+/// a colour each, and the five hits before it. The engine measures the outlines, see `fx.HitEar`.
+namespace app;
+
+/// How much of a hit is shown, and what of it lies before its start, in steps of `fx.HIT_STEP_S`: 220 ms after 30.
+priv const SHOWN_STEPS: u64 = 125
+priv const LEAD_STEPS: u64 = 15
+/// A hit begins where the sound gets this much louder within `RISE_STEPS`, in dB, and is at least this loud.
+priv const RISE_DB: f64 = 8.0
+priv const RISE_STEPS: u64 = 10
+priv const LEAST_DB: f64 = -50.0
+/// Nothing is another hit so soon after one.
+priv const APART_STEPS: u64 = 20
+priv const KEPT_HITS: u64 = 6
+/// The levels at the top and bottom, in dB from the loudest moment of the hit as it came in.
+priv const HIT_TOP_DB: f64 = 15.0
+priv const HIT_LOW_DB: f64 = -45.0
+priv const HIT_HEAD_H: f64 = 20.0
+/// The last step whose press takes Attack, and the step that the handle of Sustain stands at.
+priv const START_ENDS: u64 = 45
+priv const TAIL_STEP: u64 = 85
+// What a line chart keeps free above and right of its plot when it has no numbers.
+priv const HIT_CHART_TOP: f64 = 8.0
+priv const HIT_CHART_RIGHT: f64 = 6.0
+
+/// One hit, a value for each step. It is shorter than `SHOWN_STEPS` if the next one came soon.
+pub struct ShapedHit {
+    /// The level before and after the effect, in dB.
+    pub before: Vec<f64> = []
+    pub after: Vec<f64> = []
+    /// The share of Attack in the change, from 0 to 1. The rest is from Sustain.
+    pub share: Vec<f64> = []
+    /// The settings that it was heard with.
+    pub settings: Vec<f64> = []
+}
+
+/// The hits that the open transient shaper has heard.
+pub struct HeardHits {
+    /// The newest last, each of them whole.
+    pub hits: Vec<ShapedHit> = []
+    /// The hit that sounds now, empty for none.
+    pub now: ShapedHit = ShapedHit {}
+    /// The last steps, in case a hit begins: the level before and after, and the share of Attack.
+    pub lead: Vec<(f64, f64, f64)> = []
+}
+
+priv fn ShapedHit.add(mut h: ShapedHit, step: (f64, f64, f64)) {
+    h.before.push(step.0)
+    h.after.push(step.1)
+    h.share.push(step.2)
+}
+
+priv fn HeardHits.finish(mut h: HeardHits) {
+    if h.now.before.is_empty() { return }
+    h.hits.push(std.mem.replace(mut h.now, ShapedHit {}))
+    if h.hits.len() > KEPT_HITS { h.hits = h.hits[1..].to_vec() }
+}
+
+/// Takes the next step of the sound.
+pub fn HeardHits.step(mut h: HeardHits, before: f64, after: f64, share: f64, settings: [f64]) {
+    let low = if h.lead.is_empty() { fx.HIT_SILENT } else { before }
+    for i in std.u64.saturating_sub(h.lead.len(), RISE_STEPS)..h.lead.len() { low = std.f64.min(low, h.lead[i].0) }
+    let heard = h.now.before.len()
+    if before >= LEAST_DB && before - low >= RISE_DB && (heard == 0 || heard >= LEAD_STEPS + APART_STEPS) {
+        h.finish()
+        h.now.settings = settings.to_vec()
+        for _ in h.lead.len()..LEAD_STEPS { h.now.add((fx.HIT_SILENT, fx.HIT_SILENT, 0.5)) }
+        for i in 0..h.lead.len() { h.now.add(h.lead[i]) }
+    }
+    if !h.now.before.is_empty() {
+        h.now.add((before, after, share))
+        if h.now.before.len() == SHOWN_STEPS { h.finish() }
+    }
+    h.lead.push((before, after, share))
+    if h.lead.len() > LEAD_STEPS { h.lead = h.lead[1..].to_vec() }
+}
+
+/// Takes what the engine heard since its last report; see `Model.measured_effect`.
+fn Model.hear_hits(mut m: Model, x: session.Device, more: [f32]) {
+    if x.kind != catalog.TRANSIENT_SHAPER || more.len() != fx.HITS_HEARD { return }
+    let steps = std.f64.clamp(more[0].to_f64(), 0.0, 1.0e6).to_u64()
+    if steps == 0 { m.heard_hits.finish(); return }
+    // Some are missing, so what comes does not belong to what was there.
+    if steps > fx.HIT_STEPS { m.heard_hits.now = ShapedHit {}; m.heard_hits.lead = [] }
+    for i in 0..std.num.min(steps, fx.HIT_STEPS) {
+        let at = 1 + i * fx.HIT_EACH
+        m.heard_hits.step(std.f64.clamp(more[at].to_f64(), fx.HIT_SILENT, 200.0), std.f64.clamp(more[at + 1].to_f64(), fx.HIT_SILENT, 200.0), std.f64.clamp(more[at + 2].to_f64(), 0.0, 1.0), x.params)
+    }
+}
+
+/// What these settings make of a hit that came in like this, in dB.
+pub fn shaped_hit(before: [f64], settings: [f64]) -> ShapedHit {
+    let out = ShapedHit { before: before.to_vec(), settings: settings.to_vec() }
+    for (level, share) in fx.picture_shaped(settings, [std.f64.pow(10.0, db / 20.0) for db in before]) {
+        out.after.push(std.f64.max(fx.HIT_SILENT, db_of(level)))
+        out.share.push(share)
+    }
+    out
+}
+
+/// The hit to draw and what to call it: the newest, or a made-up one until there is any. Once the song has stopped, a changed setting
+/// shows what it would do to that hit.
+pub fn Model.large_hit(m: Model, x: session.Device) -> (ShapedHit, str) {
+    let h = m.heard_hits
+    if m.effect_meters.device != x.id || h.hits.is_empty() {
+        return (shaped_hit([db_of(fx.picture_hit((i.to_f64() - LEAD_STEPS.to_f64()) * fx.HIT_STEP_S)) for i in 0..SHOWN_STEPS], x.params), "An example")
+    }
+    let last = h.hits[h.hits.len() - 1]
+    if !m.clock.playing && last.settings != x.params { return (shaped_hit(last.before, x.params), "As it will be") }
+    (last.clone(), "Newest hit")
+}
+
+// Where the large hit and the five small ones lie in a picture of this size. Without room the small ones go.
+priv fn hit_places(w: f64, h: f64) -> (Frame, Frame) {
+    let side = if w < 250.0 { 0.0 } else { std.f64.clamp(std.f64.round(w * 0.18), 44.0, 110.0) }
+    let high = std.f64.max(20.0, h - HIT_HEAD_H - 20.0)
+    let wide = std.f64.max(20.0, w - PLOT_X - 8.0 - side)
+    (Frame { x: PLOT_X, y: HIT_HEAD_H, w: wide, h: high }, Frame { x: PLOT_X + wide + 8.0, y: HIT_HEAD_H, w: std.f64.max(0.0, side - 8.0), h: high })
+}
+
+priv fn hit_x(f: Frame, step: f64) -> f64 { f.x + f.w * std.f64.clamp(step / (SHOWN_STEPS - 1).to_f64(), 0.0, 1.0) }
+priv fn hit_y(f: Frame, db: f64) -> f64 { f.y + f.h * std.f64.clamp((HIT_TOP_DB - db) / (HIT_TOP_DB - HIT_LOW_DB), 0.0, 1.0) }
+
+priv fn loudest_in(h: ShapedHit) -> f64 {
+    let most = fx.HIT_SILENT
+    for x in h.before { most = std.f64.max(most, x) }
+    most
+}
+
+// The steps that the two handles stand at: the top of the start, and a place in the end.
+priv fn handle_steps(h: ShapedHit) -> (u64, u64) {
+    let last = h.before.len() - 1
+    let top = std.num.min(last, LEAD_STEPS)
+    for i in top..std.num.min(last, START_ENDS) { if h.after[i] > h.after[top] { top = i } }
+    (top, std.num.min(last, TAIL_STEP))
+}
+
+/// What a press takes: in the start of the hit Attack, in the rest Sustain.
+fn Model.grab_hit(m: Model, x: session.Device, at_x: f64, at_y: f64) -> Grab {
+    let .Some(c) = m.picture_plot(x) else { return .None }
+    let (f, _) = hit_places(c.w + PLOT_X + 8.0, c.h + PLOT_Y + 20.0)
+    let (across, down) = (at_x - c.x + PLOT_X, at_y - c.y + PLOT_Y)
+    if across < f.x - HANDLE_NEAR || across > f.x + f.w + HANDLE_NEAR || down < f.y - HANDLE_NEAR || down > f.y + f.h + HANDLE_NEAR { return .None }
+    .PictureHandle { id: x.id, index: (if across <= hit_x(f, START_ENDS.to_f64()) { catalog.TS_ATTACK } else { catalog.TS_SUSTAIN }).to_u32() }
+}
+
+/// Moves Attack or Sustain: up for more, by 100 over a third of the picture.
+fn Model.drag_hit(mut m: Model, x: session.Device, index: u32, d: Drag, t: Touch) {
+    let .Some(c) = m.picture_plot(x) else { return }
+    let .Some((p, stored)) = m.setting(x.id, index) else { return }
+    if t.y == d.y { return }
+    let old = m.held_from(m.setting_control(x.id, index)) ?? stored
+    let (f, _) = hit_places(c.w + PLOT_X + 8.0, c.h + PLOT_Y + 20.0)
+    let want = old + (d.y - t.y) * 300.0 / f.h * (if d.shift { 0.1 } else { 1.0 })
+    let _ = write_setting(mut m, x.id, index, std.f64.clamp(three_digits(want), p.min, p.max))
+}
+
+/// Draws the picture `w` wide and `h` high. `x` has the settings as they sound now.
+pub fn draw_transient_hits(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let (f, small) = hit_places(w, h)
+    let (hit, name) = m.large_hit(x)
+    let top = loudest_in(hit)
+    v.stack("drawn", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        v.decorative()
+        let font = ui.Font.aligned(10.0, 0, .Right)
+        for db in [HIT_TOP_DB, 0.0, -15.0, -30.0, HIT_LOW_DB] {
+            let y = std.f64.round(hit_y(f, db))
+            block(mut v, f.x, y, f.w, 1.0, rgb(MAP_VIEW))
+            write(mut v, level_name(db), 0.0, y - 7.0, f.x - 4.0, 13.0, DIM_TEXT, font)
+        }
+        for i in 0..5u64 {
+            let at = std.f64.round(hit_x(f, (LEAD_STEPS + 25 * i).to_f64()))
+            block(mut v, at, f.y, 1.0, f.h, rgb(MAP_VIEW))
+            let text = if i == 4 { "200 ms" } else if f.w < 220.0 && i % 2 == 1 { "" } else { "${50 * i}" }
+            write(mut v, text, at - 20.0, h - 17.0, 40.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Center))
+        }
+        draw_hit_changes(mut v, hit, top, f, x.on)
+        draw_hit_head(mut v, if x.on { name } else { "Switched off" }, f, x.on)
+        draw_small_hits(mut v, m, x, small)
+    }
+    v.stack("line", ui.Box { w: px(w), h: px(h), pad: ui.Insets { left: f.x.to_f32(), top: (f.y - HIT_CHART_TOP).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+        draw_outlines(mut v, m, hit, top, f, x.on)
+    }
+    v.stack("handles", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        v.decorative()
+        let (start, end) = handle_steps(hit)
+        for (step, ink) in [(start, LINK), (end, MUTE)] {
+            let (at, y) = (std.f64.round(hit_x(f, step.to_f64())), std.f64.round(hit_y(f, hit.after[step] - top)))
+            block(mut v, at - 6.0, y - 6.0, 13.0, 13.0, rgb(TEXT))
+            block(mut v, at - 5.0, y - 5.0, 11.0, 11.0, rgb(if x.on { ink } else { BUTTON_EDGE }))
+            block(mut v, at - 2.0, y - 2.0, 5.0, 5.0, rgb(WHITE))
+        }
+    }
+    // Over the chart, which would take the pointer for itself.
+    v.rect("hands", ui.Box { w: px(w), h: px(h) })
+    v.on_input(|move e| { pointer(m, e, .Curve) })
+}
+
+// Between the two outlines, in the colour of the setting that did it.
+priv fn draw_hit_changes(mut v: ui.View<Msg>, hit: ShapedHit, top: f64, f: Frame, on: bool) {
+    v.stack("changes", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        for i in 0..hit.before.len() {
+            let (a, b) = (hit_y(f, hit.before[i] - top), hit_y(f, hit.after[i] - top))
+            if std.f64.abs(a - b) < 0.5 { continue }
+            // Whole pixels, so that neighbours meet without a seam.
+            let from = std.f64.round(hit_x(f, i.to_f64() - 0.5))
+            let to = std.f64.round(hit_x(f, i.to_f64() + 0.5))
+            block(mut v, from, std.f64.min(a, b), to - from, std.f64.abs(a - b), rgb(if !on { SOFT_RULE } else if hit.share[i] >= 0.5 { LINK } else { MUTE }).with_alpha(0.55))
+        }
+    }
+}
+
+priv fn draw_hit_head(mut v: ui.View<Msg>, name: str, f: Frame, on: bool) {
+    v.stack("head", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        write(mut v, name, f.x, 3.0, 90.0, 13.0, TEXT, ui.Font.sized(10.0, ui.FACE_SEMIBOLD))
+        let right = f.x + f.w
+        for (word, ink, at) in [("Attack", LINK, right - 98.0), ("Sustain", MUTE, right - 46.0)] {
+            if at < f.x + 80.0 { continue }
+            block(mut v, at, 6.0, 8.0, 8.0, rgb(if on { ink } else { BUTTON_EDGE }))
+            write(mut v, word, at + 11.0, 3.0, 40.0, 13.0, TEXT, ui.Font.sized(10.0, 0))
+        }
+    }
+}
+
+// The levels that the chart shows, and gaps after the end of a hit that the next one cut short.
+priv fn hit_outline(levels: [f64], top: f64) -> Vec<f64> {
+    [if i < levels.len() { std.f64.clamp(levels[i] - top, HIT_LOW_DB, HIT_TOP_DB) } else { std.f64.NAN } for i in 0..SHOWN_STEPS]
+}
+
+// The outline before pale and the one after strong, on the line chart of PoraUI.
+priv fn draw_outlines(mut v: ui.View<Msg>, m: Model, hit: ShapedHit, top: f64, f: Frame, on: bool) {
+    let data = poraui.ChartData.new(["${i.to_i64() * 2 - 30} ms" for i in 0..SHOWN_STEPS], [
+        poraui.ChartSeries { label: "Before", values: hit_outline(hit.before, top), color: .Some(pora(BUTTON_EDGE)) }
+        poraui.ChartSeries { label: "After", values: hit_outline(hit.after, top), color: .Some(pora(if on { TEXT } else { BUTTON_EDGE })) }
+    ], .Fixed { places: 0 }).with_unit("", " dB").with_range(.Some(HIT_LOW_DB), .Some(HIT_TOP_DB))
+    let theme = poraui.theme.Theme { disabled_opacity: 1.0, ..pora_theme(m) }
+    poraui.line_chart(mut v, "chart", "A hit before and after", data, poraui.ChartState.new(), theme, poraui.Chart {
+        width: (f.w + HIT_CHART_RIGHT).to_f32(), height: (f.h + HIT_CHART_TOP + HIT_CHART_RIGHT).to_f32(), curve: .Linear, grid: false, axes: false
+        legend: false, tooltip: false, line_width: 2.0, animate: false, disabled: true
+    }, { _ => Msg.Hover { grab: .None } })
+}
+
+// The five hits before the newest, which is the large one. The last of them is at the top.
+priv fn draw_small_hits(mut v: ui.View<Msg>, m: Model, x: session.Device, f: Frame) {
+    if f.w < 20.0 { return }
+    let heard = if m.effect_meters.device == x.id { m.heard_hits.hits.len() } else { 0 }
+    let each = f.h / 5.0
+    let g = Plot { w: f.x + f.w, h: f.y + f.h, x: f.x, y: f.y, wide: f.w, high: f.h, on: x.on }
+    for k in 0..5u64 {
+        let c = Frame { x: f.x + 1.0, y: std.f64.round(f.y + k.to_f64() * each) + 1.0, w: f.w - 2.0, h: std.f64.floor(each) - 4.0 }
+        v.stack_ix(k, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            block(mut v, c.x - 1.0, c.y - 1.0, c.w + 2.0, c.h + 2.0, rgb(MAP_VIEW))
+            block(mut v, c.x, c.y, c.w, c.h, rgb(FIELD))
+            if k + 2 > heard { return }
+            let hit = m.heard_hits.hits[heard - 2 - k]
+            let top = loudest_in(hit)
+            let places = [i * 3 for i in 0..(hit.before.len() + 2) / 3]
+            effect_line(mut v, "before", g, [(hit_x(c, i.to_f64()), hit_y(c, hit.before[i] - top)) for i in places], BUTTON_EDGE, 1.0)
+            effect_line(mut v, "after", g, [(hit_x(c, i.to_f64()), hit_y(c, hit.after[i] - top)) for i in places], if x.on { TEXT } else { BUTTON_EDGE }, 1.0)
+        }
+    }
+}

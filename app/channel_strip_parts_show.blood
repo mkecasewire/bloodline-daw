@@ -1,0 +1,256 @@
+/// The channel strip as six parts that open and close, in the order the sound runs.
+/// One function draws it for the effects panel and, later, for a window of its own.
+namespace app;
+
+/// What a person leaves open. It is not in the song.
+@derive(Copy, Eq)
+pub enum StripPartsMsg {
+    Toggle { part: u32 }
+}
+
+priv const STRIP_PARTS: u32 = 6
+priv const STRIP_SIGN_H: f64 = 26.0
+priv const STRIP_TRIGGER_H: f32 = 28.0
+priv const STRIP_SIGN_W: f64 = 72.0
+priv const STRIP_CURVE_N: u64 = 32
+priv const STRIP_CURVE_DB: f64 = 18.0
+
+/// The six parts, cut first. Tone first puts the tone before the compressor.
+pub fn channel_strip_order(tone_first: bool) -> [u32; 6] {
+    if tone_first { [0, 1, 3, 2, 4, 5] } else { [0, 1, 2, 3, 4, 5] }
+}
+
+priv fn strip_part_name(part: u32) -> str {
+    match part {
+        0 => "Cut"
+        1 => "Gate"
+        2 => "Compressor"
+        3 => "Tone"
+        4 => "Warmth"
+        _ => "Level"
+    }
+}
+
+priv fn strip_part_switch(part: u32) -> u64 {
+    match part {
+        0 => catalog.STRIP_CUT_ON
+        1 => catalog.STRIP_GATE_ON
+        2 => catalog.STRIP_SQUEEZE_ON
+        3 => catalog.STRIP_TONE_ON
+        4 => catalog.STRIP_WARMTH_ON
+        _ => catalog.STRIP_LEVEL_ON
+    }
+}
+
+priv fn strip_part_settings(part: u32) -> Vec<u32> {
+    match part {
+        0 => [catalog.STRIP_CUT.to_u32()]
+        1 => [catalog.STRIP_GATE.to_u32()]
+        2 => [catalog.STRIP_SQUEEZE.to_u32(), catalog.STRIP_SPEED.to_u32()]
+        3 => [
+            catalog.STRIP_GAINS.to_u32(), (catalog.STRIP_GAINS + 1).to_u32(), (catalog.STRIP_GAINS + 2).to_u32(), (catalog.STRIP_GAINS + 3).to_u32()
+            catalog.STRIP_FREQS.to_u32(), (catalog.STRIP_FREQS + 1).to_u32(), (catalog.STRIP_FREQS + 2).to_u32(), (catalog.STRIP_FREQS + 3).to_u32()
+        ]
+        4 => [catalog.STRIP_WARMTH.to_u32()]
+        _ => [catalog.STRIP_LEVEL.to_u32()]
+    }
+}
+
+priv fn strip_part_open(m: Model, part: u32) -> bool { m.strip_parts_open & (1u32 << part) != 0 }
+
+/// Opens or closes one part. The song is left as it is.
+pub fn Model.on_strip_parts(mut m: Model, msg: StripPartsMsg) {
+    match msg {
+        .Toggle { part } => if part < STRIP_PARTS { m.strip_parts_open ^= 1u32 << part }
+    }
+}
+
+/// Draws the channel strip as parts. `x` is the device as it sounds now.
+pub fn channel_strip_parts_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    if x.kind != catalog.STRIP || w < 80.0 || h < 40.0 { return }
+    let heard = m.heard(x)
+    let theme = pora_theme(m)
+    let tone_first = heard.params[catalog.STRIP_TONE_FIRST] != 0.0
+    let order = channel_strip_order(tone_first)
+    v.scroll("channel strip parts", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        v.describe(0, if tone_first { "Channel strip, tone before the compressor" } else { "Channel strip, compressor before the tone" })
+        for i in 0..6u64 {
+            let part = order[i]
+            draw_strip_part(mut v, m, heard, theme.clone(), part, w)
+        }
+    }
+}
+
+priv fn draw_strip_part(mut v: ui.View<Msg>, m: Model, x: session.Device, theme: poraui.theme.Theme, part: u32, w: f64) {
+    let open = strip_part_open(m, part)
+    let name = strip_part_name(part)
+    let settings = strip_part_settings(part)
+    // PoraUI keeps 16 points under the body, so the slider of the last setting stays whole.
+    let body_h = if open { settings.len().to_f64() * CELL_H + 24.0 } else { 0.0 }
+    let switch_i = strip_part_switch(part)
+    let on = x.params[switch_i] != 0.0
+    let switch_name = if catalog.param(x.kind, switch_i.to_u32()) is .Some(p) { p.name.clone() } else { "$name on" }
+    v.col_ix(part.to_u64(), ui.Box { w: .Fill }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, h: px(STRIP_TRIGGER_H.to_f64()), align: .Center, gap: 8.0 }) { mut v =>
+            v.stack("fold", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                poraui.disclosure(mut v, "part", name, open, theme, poraui.Disclosure { height: 0.0, trigger_height: STRIP_TRIGGER_H, plain: true, width: w.to_f32() }, Msg.StripParts { msg: .Toggle { part } }) { mut _v => () }
+            }
+            // Closed, the part still shows what it does.
+            draw_strip_sign(mut v, m, x, part, STRIP_SIGN_W, STRIP_SIGN_H)
+            poraui.switch(mut v, "on", switch_name, on, theme, poraui.Choice { size: .Sm, compact: true }, Msg.Device { msg: .Set { index: switch_i.to_u32(), value: if on { 0.0 } else { 1.0 } } })
+        }
+        if open {
+            poraui.disclosure(mut v, "body", name, true, theme, poraui.Disclosure { height: body_h.to_f32(), trigger_height: 0.0, plain: true, width: w.to_f32(), fixed_height: true }, Msg.StripParts { msg: .Toggle { part } }) { mut v =>
+                for i in 0..settings.len() { draw_setting(mut v, m, x, settings[i], i) }
+            }
+        }
+    }
+}
+
+priv fn strip_meter(m: Model, place: u64) -> f64 {
+    let e = m.effect_meters
+    if e.values.len() == WATCHED { e.values[place].to_f64() } else { if place == CUT { 0.0 } else { SILENT } }
+}
+
+priv fn strip_silent(m: Model) -> bool { strip_meter(m, LEVEL_IN) <= SILENT }
+
+priv fn strip_cut_db(hz: f64, cut: f64) -> f64 {
+    if cut <= catalog.LOW_CUT_OFF { return 0.0 }
+    let x = hz / std.f64.max(1.0, cut)
+    let p = x * x
+    10.0 * std.f64.log10(std.f64.max(1.0e-12, (p * p) / (1.0 + p * p)))
+}
+
+priv fn strip_tone_db(v: [f64], hz: f64, rate: f64) -> f64 {
+    if v[catalog.STRIP_TONE_ON] == 0.0 { return 0.0 }
+    let sum: f64 = 0.0
+    for i in 0..4u64 {
+        let gain = v[catalog.STRIP_GAINS + i]
+        if gain == 0.0 { continue }
+        let freq = v[catalog.STRIP_FREQS + i]
+        let shape = if i == 0 { catalog.LOW_SHELF } else if i == 3 { catalog.HIGH_SHELF } else { catalog.BELL }
+        // The same bands as the equaliser, which this package already draws.
+        let fake: Vec<f64> = [1.0, shape.to_f64(), freq, gain, if shape == catalog.BELL { 0.9 } else { 0.7 }]
+        if band_filter(fake, 0, rate) is .Some(f) { sum += 10.0 * std.f64.log10(std.f64.max(1.0e-12, f.power(warped(hz, rate)))) }
+    }
+    sum
+}
+
+priv fn strip_level_curve(kind: u32, v: [f64]) -> Vec<(f64, f64)> {
+    let points: Vec<(f64, f64)> = []
+    if kind == 1 {
+        let below = v[catalog.STRIP_GATE]
+        let on = v[catalog.STRIP_GATE_ON] != 0.0 && below > catalog.STRIP_GATE_OFF
+        for i in 0..=STRIP_CURVE_N {
+            let db = -80.0 + 80.0 * i.to_f64() / STRIP_CURVE_N.to_f64()
+            let cut = if on && db < below { std.f64.min(40.0, (below - db) * 3.0) } else { 0.0 }
+            points.push((db, db - cut))
+        }
+        return move points
+    }
+    let amount = v[catalog.STRIP_SQUEEZE] / 100.0
+    let on = v[catalog.STRIP_SQUEEZE_ON] != 0.0 && amount > 0.0
+    let threshold = -10.0 - 26.0 * amount
+    let ratio = 1.0 + 5.0 * amount
+    for i in 0..=STRIP_CURVE_N {
+        let db = -60.0 + 60.0 * i.to_f64() / STRIP_CURVE_N.to_f64()
+        let over = db - threshold
+        let cut = if !on { 0.0 } else if over >= 4.0 { (1.0 - 1.0 / ratio) * over } else if over <= -4.0 { 0.0 } else { (1.0 - 1.0 / ratio) * (over + 4.0) * (over + 4.0) / 16.0 }
+        points.push((db, db - cut))
+    }
+    move points
+}
+
+priv fn draw_strip_sign(mut v: ui.View<Msg>, m: Model, x: session.Device, part: u32, w: f64, h: f64) {
+    let name = match part {
+        0 => "Cut curve"
+        1 => "Gate curve"
+        2 => "Compressor needle"
+        3 => "Tone curve"
+        4 => "Warmth lamp"
+        _ => "Level needle"
+    }
+    let silent = strip_silent(m)
+    let on = x.params[strip_part_switch(part)] != 0.0 && x.on
+    v.stack_ix(part.to_u64(), ui.Box { w: px(w), h: px(h) }) { mut v =>
+        let ink = if on { LINK } else { BUTTON_EDGE }
+        v.canvas_static(name, ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut ctx| {
+            if part == 0 || part == 3 { paint_strip_curve(mut ctx, m, x, part, w, h, ink) }
+            else if part == 1 { paint_strip_levels(mut ctx, strip_level_curve(1, x.params), w, h, ink, if silent { .None } else { .Some(strip_meter(m, LEVEL_IN)) }) }
+            else if part == 2 { paint_strip_needle(mut ctx, if silent { 0.0 } else { strip_meter(m, CUT) }, CUT_RANGE, w, h, ink) }
+            else if part == 4 { paint_strip_lamp(mut ctx, x.params[catalog.STRIP_WARMTH] / 100.0, on && !silent, w, h) }
+            else { paint_strip_needle(mut ctx, if silent { 0.0 } else { std.f64.max(0.0, strip_meter(m, LEVEL_OUT) + 60.0) }, 60.0, w, h, ink) }
+        })
+        let clear = invisible(mut v)
+        v.button_box("sign", name, .Fill, .Fill, clear, Msg.StripParts { msg: .Toggle { part } })
+        v.describe(0, name)
+    }
+}
+
+priv fn paint_strip_curve(mut ctx: ui.canvas.Ctx, m: Model, x: session.Device, part: u32, w: f64, h: f64, ink: u32) {
+    let pen = ui.canvas.StrokeStyle { width: 1.5, ink: rgb(ink) }
+    let mid = h / 2.0
+    ctx.line(ui.canvas.Pt.new(0.0, mid.to_f32()), ui.canvas.Pt.new(w.to_f32(), mid.to_f32()), ui.canvas.StrokeStyle { width: 1.0, ink: rgb(SOFT_RULE) })
+    let last: Option<(f64, f64)> = .None
+    for i in 0..=STRIP_CURVE_N {
+        let hz = 20.0 * std.f64.pow(1000.0, i.to_f64() / STRIP_CURVE_N.to_f64())
+        let db = if part == 0 {
+            if x.params[catalog.STRIP_CUT_ON] == 0.0 { 0.0 } else { strip_cut_db(hz, x.params[catalog.STRIP_CUT]) }
+        } else { strip_tone_db(x.params, hz, m.rate()) }
+        let px_x = w * i.to_f64() / STRIP_CURVE_N.to_f64()
+        let px_y = mid - (h / 2.0 - 2.0) * std.f64.clamp(db, -STRIP_CURVE_DB, STRIP_CURVE_DB) / STRIP_CURVE_DB
+        if last is .Some((ax, ay)) { ctx.line(ui.canvas.Pt.new(ax.to_f32(), ay.to_f32()), ui.canvas.Pt.new(px_x.to_f32(), px_y.to_f32()), pen) }
+        last = .Some((px_x, px_y))
+    }
+}
+
+priv fn paint_strip_levels(mut ctx: ui.canvas.Ctx, line: Vec<(f64, f64)>, w: f64, h: f64, ink: u32, now: Option<f64>) {
+    let pen = ui.canvas.StrokeStyle { width: 1.5, ink: rgb(ink) }
+    let last: Option<(f64, f64)> = .None
+    for (before, after) in line {
+        let px_x = w * (before + 80.0) / 80.0
+        let px_y = h - 2.0 - (h - 4.0) * (after + 80.0) / 80.0
+        if last is .Some((ax, ay)) { ctx.line(ui.canvas.Pt.new(ax.to_f32(), ay.to_f32()), ui.canvas.Pt.new(px_x.to_f32(), px_y.to_f32()), pen) }
+        last = .Some((px_x, px_y))
+    }
+    if now is .Some(db) && db > SILENT {
+        let x = std.f64.clamp(w * (db + 80.0) / 80.0, 1.0, w - 2.0)
+        ctx.line(ui.canvas.Pt.new(x.to_f32(), 1.0), ui.canvas.Pt.new(x.to_f32(), (h - 1.0).to_f32()), ui.canvas.StrokeStyle { width: 1.0, ink: rgb(TEXT) })
+    }
+}
+
+priv fn paint_strip_needle(mut ctx: ui.canvas.Ctx, value: f64, range: f64, w: f64, h: f64, ink: u32) {
+    let cx = w / 2.0
+    let cy = h - 3.0
+    let r = std.f64.min(w / 2.0 - 4.0, h - 6.0)
+    ctx.arc(ui.canvas.Pt.new(cx.to_f32(), cy.to_f32()), r.to_f32(), 3.34, 6.08, ui.canvas.StrokeStyle { width: 1.0, ink: rgb(SOFT_RULE) })
+    let part = std.f64.clamp(value / std.f64.max(1.0, range), 0.0, 1.0)
+    let ang = 3.34 + part * 2.74
+    let tip = ui.canvas.Pt.new((cx + r * std.f64.cos(ang)).to_f32(), (cy + r * std.f64.sin(ang)).to_f32())
+    ctx.line(ui.canvas.Pt.new(cx.to_f32(), cy.to_f32()), tip, ui.canvas.StrokeStyle { width: 2.0, ink: rgb(ink) })
+    if part > 0.0 { ctx.arc(tip, 1.0, 0.0, 6.28, ui.canvas.StrokeStyle { width: 2.0, ink: rgb(ink) }) }
+}
+
+priv fn paint_strip_lamp(mut ctx: ui.canvas.Ctx, amount: f64, lit: bool, w: f64, h: f64) {
+    let cx = w / 2.0
+    let cy = h / 2.0
+    let r = std.f64.min(8.0, h / 2.0 - 2.0)
+    let glow = if lit { std.f64.clamp(amount, 0.15, 1.0) } else { 0.0 }
+    ctx.arc(ui.canvas.Pt.new(cx.to_f32(), cy.to_f32()), r.to_f32(), 0.0, 6.28, ui.canvas.StrokeStyle { width: 1.5, ink: rgb(if glow > 0.0 { METER_LEVEL } else { BUTTON_EDGE }) })
+    if glow > 0.0 {
+        let inner = r * (0.35 + 0.5 * glow)
+        ctx.arc(ui.canvas.Pt.new(cx.to_f32(), cy.to_f32()), (inner / 2.0).to_f32(), 0.0, 6.28, ui.canvas.StrokeStyle { width: inner.to_f32(), ink: rgb(METER_LEVEL) })
+    }
+}
+
+/// Six personal expansion switches. A negative value reads the mask without changing it.
+@export("app_strip_parts_open")
+pub fn app_strip_parts_open(handle: u64, set: f64) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return -1.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if set >= 0.0 && set <= 63.0 && set == std.f64.floor(set) {
+        s.model.strip_parts_open = set.to_u32()
+        s.model.stale = true
+    }
+    s.model.strip_parts_open.to_f64()
+}

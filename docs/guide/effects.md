@@ -31,6 +31,19 @@ In the mixer, the strip itself lists the effects:
 - The square before a name switches the effect off and on. Click the name to open it. Drag the name to another place or another
   strip, with **Ctrl** to copy it. With the keyboard, hold **Alt** and use the up and down arrows.
 
+## Open an effect in its own window
+
+Click **Window** in the title of an effect. A large picture of what it does stands at the top, with its knobs, switches and lists below. Turning a
+knob there is the same as in the panel, and **Ctrl+Z** takes it back.
+
+- **Before** and **After** show the level of the sound on both sides of the effect while the song plays. A bar turns red above 0 dB.
+- An effect with many settings has tabs, such as one for each band.
+- The name of the sound in the bar at the top opens the list of sounds. **‹** and **›** try the one before and the next.
+- Drag the bar at the top to move the window and a corner to change its size. **Own window** makes it a window of the system, for a second screen.
+- The window stays on its effect when you choose another track. Only one window is open at a time. **Escape** closes it.
+
+The grids of **Step effect**, **Drawn echoes**, **Step pattern** and **Rhythm** stay in the panel. Plugins have windows of their own.
+
 ## Choose a built-in effect
 
 The tables follow the groups of the **+ Add** menu. Effects on notes, such as an [arpeggiator](words.md#arpeggiator), stand there too, on a track with an
@@ -40,7 +53,7 @@ These three stand at the top of the menu:
 
 | Effect | What to try |
 | --- | --- |
-| **Equaliser** | Select one of four bands. Drag a point sideways for [frequency](words.md#frequency) or vertically for [gain](words.md#gain). **Band on** toggles the band. **Reset** restores that band. |
+| **Equaliser** | Select one of four bands. Drag a point sideways for [frequency](words.md#frequency) or vertically for [gain](words.md#gain). Click a point to type its numbers beside it. **Band on** toggles the band. **Reset** restores that band. |
 | **Compressor** | Turn down loud moments. Lower [**Threshold**](words.md#threshold) to catch more of them. Raise [**Ratio**](words.md#ratio) for a stronger change. **Makeup** restores level. |
 | [**Reverb**](words.md#reverb) | Add a sense of space. **Size** changes the room. **Decay** changes how long it rings. |
 
@@ -60,7 +73,7 @@ Under **Loudness and tone**:
 | **Transient shaper** | Raise [**Attack**](words.md#attack) to bring out the hit. Lower **Sustain** to shorten the sound behind it. |
 | **Dynamic EQ** | Change the tone only when a band crosses its threshold. |
 | **Multiband compressor** | Control the bass, middle and treble separately. |
-| **Equaliser 8** | Change both channels, one channel, the middle or the sides. Choose one of eight bands, then drag its point or use the controls. |
+| **Equaliser 8** | Change both channels, one channel, the middle or the sides. Choose one of eight bands, then drag its point or use the controls. Click a point to type its numbers beside it. |
 | **Make room** | Let a voice through: turn down only the frequencies that another track has at that moment. |
 | **Clipper** | Cut off drum peaks cleanly at the **Ceiling** with a hard or soft **Knee**, 4x or 8x **Oversampling**, a **True peak** option and **Hear cut** to audition what is removed. |
 | **Harshness** | Turn down whistling and ringing in voices, cymbals and guitars, only while it is there. |
@@ -195,20 +208,34 @@ Play the song and open an effect. The line above its controls shows what it does
 
 At the right of every effect a meter moves with the sound. **In** and **Out** are the sound before and after the effect; the white
 marks are the loudest of the last three seconds. Effects that turn the sound down also have **Cut**, which grows from the top. Where
-there is room you see the last three seconds as well: grey is before, the line is after, and blue is what was turned down. The red
-line is the **Ceiling** of a limiter or clipper, or the **Threshold** of a compressor or gate. In a narrow
+there is room you see the last four seconds as well: grey is before, the line is after, and blue is what was turned down. The red
+line is the **Ceiling** of a limiter or clipper, or the **Threshold** of a compressor or gate. In the **Compressor**, **Glue** and
+**Limiter** you can drag it up or down, with Shift for fine changes, and thin lines mark the beats while the song plays. The
+**Limiter** shows five seconds: the pale line is before, the strong one after, and what it held back is yellow. Below stand the most it
+held back and for how much of the time. If that is more than half, turning the input down may sound better. In a narrow
 window only the bars are left, and an effect with many columns of settings leaves them out too.
 
 Behind the curve of the **Equaliser** you see the sound itself: areas for before, a line for after.
 
 Beside the settings, a picture shows what they do. It changes while you drag:
 
-- **Compressor**, **Gate**, **Limiter** and **De-esser** draw level in against level out, and the dark square is the sound now. The
-  de-esser shows it only while it turns something down. Drag the black line sideways for the threshold or the ceiling. Drag the
-  white square for the **Ratio**, or the **Range** of the de-esser: up or down, and for the gate sideways. Hold Shift for fine
-  changes, double-click to type a value and right-click for [automation](words.md#automation), as on the sliders.
-- **Delay** shows the echoes over the beats of the song and how loud they are, **Reverb** how fast the lows and the highs die away.
-- **Saturator** and **Bitcrusher** show a wave before and after, **Transient shaper** the level of a drum hit.
+- **Compressor**, **Gate** and **Limiter** draw level in against level out, and the dark square is the sound now. Drag the black
+  line sideways for the threshold or the ceiling. Drag the white square for the **Ratio**: up or down, and for the gate sideways.
+  Hold Shift for fine changes, double-click to type a value and right-click for [automation](words.md#automation), as on the sliders.
+- **De-esser** shows the last four seconds of the sound as a line. Every S that it caught has a mark, as high as it was turned down.
+  Drag the **Threshold** up or down, and the white square at the right for the **Range**. Above it is the sound now with the part
+  that the effect listens to: drag that sideways for the **Frequency**. Press **Listen** to hear only what is taken away.
+  The threshold is for the sound at that frequency, so the line can be over it without a mark.
+- **Delay** shows the echoes over the beats of the song and how loud they are.
+- **Reverb** shows the room fade away: a gap for the **Pre-delay**, the first reflections as thin lines, then the tail. Its highs end earlier by
+  **Damping**, and its lows are weaker by the **Low cut**. Drag the upper square sideways for the **Pre-delay** and the lower one for the **Decay**.
+  When the sound stops, the dark square runs down the tail with what still rings.
+- **Saturator** shows its curve from in to out. The strong part is what the sound reaches now, and **Drive** makes it longer. Beside it is
+  a plain wave before and after. Click one of the four small curves to choose it, or go through them with the arrow keys.
+- **Bitcrusher** shows a wave before and after.
+- **Transient shaper** shows the newest hit while the song plays, pale as it came in and dark as it comes out. Blue is what **Attack**
+  changed, yellow what **Sustain** changed. Drag the start of the hit up or down for **Attack** and its end for **Sustain**. The five
+  hits before it are small beside it. Until there is a hit it shows an example.
 - **Chorus** and **Flanger** show how late each side is over time, **Phaser** the frequencies it takes away.
 - **Grain cloud** shows each grain of the last seconds as a spark. They fly to the right, and those that play backwards to the
   left. They rise when they are pitched up and sink when pitched down. Long grains are large, loud sound makes them bright, and **Pan
@@ -277,4 +304,24 @@ A setting that a macro moves is blue, and you change it with the macro. Right-cl
 automation lane or to assign it to a knob of your MIDI controller. A setting that has a lane of its own follows that
 instead, and the macro says so. For a plugin, open its list of settings for automation and click **Macro** beside one.
 
-A chain that you save in **Chains** keeps the macros that move its effects, and a copied track has macros of its own.
+A chain that you save in **Chains** keeps the macros that move its effects, with their positions, and a copied track has macros of its own.
+
+## Keep positions of the macros and switch between them
+
+1. Turn the macros until you like the sound. Click **Positions** below the word **Macros**, then **Keep this position**, and type a name.
+2. Turn them to something else and keep that too. A track keeps up to 16 positions.
+3. Click the name of a position to go back to it. That is one step for undo.
+
+- **Get there** says how long it takes: at once, or within 1, 2, 4 or 8 [beats](words.md#beat). The knobs move with it. If you turn
+  a macro meanwhile, it stays in your hand.
+- **New by chance** turns the macros to other places. Click the name of a macro below the list to lock it, so that it stays. Keep the
+  position if you like it, or undo it.
+- **In the song** writes a position into the [automation](automation.md) of the macros, from the playhead on and with the time beside
+  **Get there**. There you can see it, move it and change it like all automation. Each position holds until the next point.
+  With **Write** on, clicking a name while the song plays does the same.
+- A macro that has automation goes on following it when you click a position. The panel names those macros.
+- **Pad…** waits for a pad or a key of your [MIDI](words.md#midi) controller, which then goes to that position. For a key of
+  the computer, search **Go to position** in [Shortcuts](shortcuts.md). Those keys work on the track whose effects are open, or
+  else on the selected one.
+
+The positions are saved with the song. A new macro is in no position until you keep one again.

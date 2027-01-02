@@ -313,6 +313,8 @@ test "Enter on a found sound uses it on the chosen instrument track, and asks if
     enter_found_sound(mut r, "marimba", "Marimba", "Sound · Wavetable")
     assert r.m.menu is .SoundBrowser && r.m.browse.asking && r.m.saved() == own
     r.key(0, 27.0)
+    assert !r.m.browse.asking && r.m.trying_sound() && r.m.saved() == own
+    r.key(0, 27.0)
     assert r.m.menu is .None && r.m.song.save() == own
     enter_found_sound(mut r, "marimba", "Marimba", "Sound · Wavetable")
     r.press_button("Replace sound")

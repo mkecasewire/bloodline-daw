@@ -18,6 +18,7 @@ priv const TAPS_FIELDS: [u32; 3] = [catalog.TAPS_LEVELS, catalog.TAPS_PLACES, ca
 /// What a control of the pattern asks for.
 @derive(Copy, Eq)
 pub enum TapsMsg {
+    Pen { lane: u64 }
     /// One of `catalog.TAPS_SHAPES` for all echoes.
     Shape { shape: u32 }
     /// Puts an echo into the longest gap.
@@ -37,7 +38,7 @@ pub fn taps_height(m: Model) -> f64 {
     TAPS_TOP_H + taps_lane_h(m, 0) + taps_lane_h(m, 1) + taps_lane_h(m, 2) + 3.0 * TAPS_LANE_GAP + TAPS_BEATS_H
 }
 
-priv fn taps_width(m: Model) -> f64 { std.f64.max(100.0, m.w - FILES_W - 24.0 - m.moving_meter_w() - TAPS_NAMES_W) }
+priv fn taps_width(m: Model) -> f64 { std.f64.max(100.0, m.w - FILES_W - 24.0 - m.moving_meter_w() - TAPS_NAMES_W - echo_room(m)) }
 priv const TAPS_NAMES_W: f64 = 66.0
 
 priv fn taps_span(values: [f64]) -> f64 { catalog.TAPS_SPANS[values[catalog.TAPS_SPAN.to_u64()].to_u64()] }
@@ -107,6 +108,7 @@ priv fn put_echo(mut m: Model, id: u32, echo: u64, time: f64, level: f64) {
 /// new echo, and a drag sideways moves it; the other lanes change the nearest one.
 pub fn Model.drag_echo(mut m: Model, id: u32, lane: u64, d: Drag, t: Touch) {
     let .Some(values) = m.taps_values_of(id) else { return }
+    if lane >= 3 { draw_echo_line(mut m, id, values, lane - 3, d, t); return }
     let up = std.f64.clamp(1.0 - (t.y - t.top) / std.f64.max(1.0, t.height), 0.0, 1.0)
     let near = taps_nearest(values, d.x, t)
     if lane > 0 {
@@ -133,6 +135,7 @@ priv const TAPS_FULL: str = "There are 16 echoes already. Double-click one to re
 pub fn Model.reset_echo(mut m: Model, id: u32, lane: u64, t: Touch) {
     let .Some(values) = m.taps_values_of(id) else { return }
     let .Some((echo, far)) = taps_nearest(values, t.x, t) else { return }
+    if lane >= 3 { return }
     if lane == 0 && far > TAPS_NEAR { return }
     write_echo(mut m, id, TAPS_FIELDS[lane], echo, [0.0f64, 0.0, 100.0][lane])
 }
@@ -140,8 +143,10 @@ pub fn Model.reset_echo(mut m: Model, id: u32, lane: u64, t: Touch) {
 /// Handles the buttons and keys of the pattern.
 pub fn Model.on_taps(mut m: Model, id: u32, msg: TapsMsg) {
     let .Some(values) = m.taps_values_of(id) else { return }
+    if msg is .Pen { lane } { m.echo_pen = lane; return }
     m.song.begin()
     match msg {
+        .Pen { .. } => {}
         .Shape { shape } => {
             let _ = write_setting(mut m, id, catalog.TAPS_GRID, catalog.taps_shape_grid(shape).to_f64())
             let made = catalog.taps_shape(shape, taps_span(values))

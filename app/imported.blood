@@ -3,21 +3,15 @@ namespace app;
 
 /// What the list and its buttons ask for.
 @derive(Copy)
-pub enum ImportedMsg { Open, Go { track: u32 }, Copy, Find, Remove { list: u64 } }
+pub enum ImportedMsg { Open, Go { track: u32 }, Copy, Find, Remove { list: u64 }, TogglePart { list: u64, part: u64 }, ShowBunch { list: u64, part: u64, at: u64 }, Stay }
 
 /// Asks the host to copy the text of `app_import_text`.
 priv const COPY_IMPORT: u32 = 228
 // Asks for a folder with audio, with 2 for that of the lists; see `CHOOSE_AUDIO_FOLDER`.
 priv const FIND_LOST: u32 = 12
 priv const IMPORTED_W: f64 = 780.0
-// Letters that surely fit in a line, the room of the track beside it, and the height of everything but the lines.
-priv const LINE_LETTERS: u64 = 100
-priv const GO_W: f64 = 140.0
 priv const REPORT_FRAME: f64 = 82.0
 priv const REPORT_LINE: f64 = 18.0
-
-/// A line of the window. `of` is the sentence that it is a part of, by its list and its place there. `head` is the list that begins here.
-priv struct ReportRow { title: bool = false, text: str, of: Option<(u64, u64)> = .None, head: Option<u64> = .None }
 
 // The JSON of `app_lost_needs`, with the same words as that of `app_live_needs`.
 @derive(std.Json)
@@ -42,7 +36,9 @@ fn Model.keep_import(mut m: Model, name: str, lines: Vec<session.ImportLine>) {
 
 /// Opens the lists at the first line of the last one.
 pub fn Model.open_imported(mut m: Model) {
-    let rows = report_lines(m)
+    m.import_open = []
+    m.import_bunch = ""
+    let rows = import_look_rows(m)
     m.report_top = 0
     for i in 0..rows.len() { if rows[i].head.is_some() { m.report_top = i } }
     m.scroll_report(0)
@@ -57,6 +53,7 @@ pub fn Model.on_imported(mut m: Model, msg: ImportedMsg) {
         .Go { track } => if m.song.track(track).is_some() {
             choose_track(mut m, track)
             m.show_track(track)
+            m.menu = .None
         }
         .Copy => {
             m.menu = .LeftOut
@@ -68,9 +65,13 @@ pub fn Model.on_imported(mut m: Model, msg: ImportedMsg) {
         }
         .Remove { list } => {
             let _ = m.song.remove_import(list)
+            m.import_bunch = ""
             m.menu = if m.song.is_imported() { .LeftOut } else { .None }
             m.scroll_report(0)
         }
+        .TogglePart { list, part } => m.toggle_import_part(list, part)
+        .ShowBunch { list, part, at } => m.show_import_bunch(list, part, at)
+        .Stay => ()
     }
 }
 
@@ -118,129 +119,16 @@ priv fn list_text(m: Model, x: session.ImportList) -> str {
     out
 }
 
-/// The lists in lines, long sentences cut between words. A title and a gap stand in for each part.
-fn report_lines(m: Model) -> Vec<ReportRow> {
-    let rows: Vec<ReportRow> = []
-    let lists = m.song.imports()
-    for k in 0..lists.len() {
-        if k > 0 { rows.push(ReportRow { text: "" }) }
-        add_list_lines(mut rows, m, k, lists[k])
-    }
-    rows
-}
-
-priv fn add_list_lines(mut rows: Vec<ReportRow>, m: Model, list: u64, x: session.ImportList) {
-    rows.push(ReportRow { title: true, text: head_text(x), head: .Some(list) })
-    let lost = lost_text(m, x)
-    if !lost.is_empty() {
-        rows.push(ReportRow { text: "" })
-        rows.push(ReportRow { title: true, text: "Silent until found" })
-        rows.push(ReportRow { text: lost })
-    }
-    let last: Option<session.ImportPart> = .None
-    for i in 0..x.lines.len() {
-        let part = x.lines[i].part
-        if last != .Some(part) {
-            rows.push(ReportRow { text: "" })
-            rows.push(ReportRow { title: true, text: part_title(part) })
-        }
-        last = .Some(part)
-        let line = ""
-        for word in x.lines[i].text.split(" ") {
-            if !line.is_empty() && line.len() + word.len() >= LINE_LETTERS {
-                rows.push(ReportRow { text: std.mem.replace(mut line, "    "), of: .Some((list, i)) })
-            } else if !line.is_empty() { line.push(" ") }
-            line.push(word)
-        }
-        rows.push(ReportRow { text: line, of: .Some((list, i)) })
-    }
-    if x.cut > 0 { rows.push(ReportRow { text: "" }); rows.push(ReportRow { text: cut_text(x) }) }
-}
-
-fn report_fit(m: Model) -> u64 { std.f64.max(4.0, std.f64.floor((m.h - 80.0 - REPORT_FRAME) / REPORT_LINE)).to_u64() }
-
 /// Scrolls the list by lines.
 pub fn Model.scroll_report(mut m: Model, by: i64) {
-    let lines = report_lines(m).len()
-    let most = std.num.max(0, lines.to_i64() - report_fit(m).to_i64())
+    let lines = import_look_rows(m).len()
+    let most = std.num.max(0, lines.to_i64() - import_look_fit(m).to_i64())
     m.report_top = std.num.clamp(m.report_top.to_i64() + by, 0, most).to_u64()
     m.stale = true
 }
 
 /// Draws what came across, what changed and what was left out. A sentence that names a track of the song goes to it.
-pub fn draw_imported(mut v: ui.View<Msg>, m: Model) {
-    let w = IMPORTED_W
-    let lists = m.song.imports()
-    let rows = report_lines(m)
-    let fit = report_fit(m)
-    let shown = std.num.min(rows.len(), fit)
-    let top = std.num.min(m.report_top, rows.len() - shown)
-    let h = REPORT_FRAME + shown.to_f64() * REPORT_LINE
-    // The sentences that go to a track: the track, and the first and the last row in sight.
-    let goes: Vec<(u32, u64, u64)> = []
-    let is_go = [false for _ in 0..shown]
-    let i: u64 = 0
-    while i < shown {
-        let from = i
-        i += 1
-        let .Some(of) = rows[top + from].of else { continue }
-        while i < shown && rows[top + i].of == .Some(of) { i += 1 }
-        for id in lists[of.0].lines[of.1].tracks { if m.song.track(id).is_some() {
-            goes.push((id, from, i))
-            for k in from..i { is_go[k] = true }
-            break
-        } }
-    }
-    panel(mut v, m, (m.w - w) / 2.0, std.f64.max(40.0, m.h / 2.0 - h / 2.0), w, h) { mut v =>
-        v.stack("live-report", ui.Box { h: .Fill }) { mut v =>
-            write(mut v, "What the import changed", 16.0, 12.0, w - 32.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-            for i in 0..shown {
-                if is_go[i] { continue }
-                write(mut v, rows[top + i].text, 16.0, 38.0 + i.to_f64() * REPORT_LINE, w - 32.0, 14.0, TEXT, ui.Font.sized(11.0, if rows[top + i].title { ui.FACE_SEMIBOLD } else { 0 }))
-            }
-            for i in 0..shown {
-                let .Some(list) = rows[top + i].head else { continue }
-                let pad = ui.Insets { left: (w - 96.0).to_f32(), top: (36.0 + i.to_f64() * REPORT_LINE).to_f32(), right: 16.0, bottom: 0.0 }
-                v.col_ix(top + i, ui.Box { w: .Fill, h: .Fill, pad }) { mut v => v.stack("line", ui.Box { w: px(80.0), h: px(REPORT_LINE) }) { mut v =>
-                    let style = button_style(mut v, .Bare, true, ui.Font.sized(0.0, 0))
-                    v.button_box("remove", "Remove the list of ${lists[list].name}", .Fill, .Fill, style, Msg.Imported { msg: .Remove { list } })
-                    v.stack("words", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                        v.decorative()
-                        write(mut v, "Remove list", 0.0, 2.0, 76.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
-                    }
-                } }
-            }
-            for (id, from, to) in goes {
-                let .Some(t) = m.song.track(id) else { continue }
-                let pad = ui.Insets { left: 8.0, top: (36.0 + from.to_f64() * REPORT_LINE).to_f32(), right: 8.0, bottom: 0.0 }
-                v.col_ix(top + from, ui.Box { w: .Fill, h: .Fill, pad }) { mut v => v.stack("line", ui.Box { w: px(w - 16.0), h: px((to - from).to_f64() * REPORT_LINE) }) { mut v =>
-                    let style = button_style(mut v, .Bare, true, ui.Font.sized(0.0, 0))
-                    let text = if rows[top + from].of is .Some(of) { lists[of.0].lines[of.1].text.clone() } else { "" }
-                    v.button_box("go", "$text Go to ${t.name}", .Fill, .Fill, style, Msg.Imported { msg: .Go { track: id } })
-                    v.stack("words", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                        v.decorative()
-                        for k in from..to { write(mut v, rows[top + k].text, 8.0, 2.0 + (k - from).to_f64() * REPORT_LINE, w - 40.0 - GO_W, 14.0, TEXT, ui.Font.sized(11.0, 0)) }
-                        write(mut v, "${short_name(t.name)} ›", w - 24.0 - GO_W, 2.0, GO_W, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
-                    }
-                } }
-            }
-            let pad = ui.Insets { left: 16.0, top: (h - 38.0).to_f32(), right: 16.0, bottom: 0.0 }
-            v.row("place", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad }) { mut v =>
-                if rows.len() > fit {
-                    let step = fit.to_i64() - 1
-                    button(mut v, "up", "Earlier", if top == 0 { .Off } else { .Plain }, 80.0, 26.0, false, Msg.ScrollReport { by: -step })
-                    button(mut v, "down", "More", if top + shown == rows.len() { .Off } else { .Plain }, 80.0, 26.0, false, Msg.ScrollReport { by: step })
-                }
-                button(mut v, "copy", "Copy as text", .Plain, 110.0, 26.0, false, Msg.Imported { msg: .Copy })
-                v.space()
-                if lists.any({ x => !m.song.still_lost(x).is_empty() }) { button(mut v, "find", "Find missing audio…", .On, 150.0, 26.0, false, Msg.Imported { msg: .Find }) }
-                let lost = m.lost_plugins().len()
-                if lost > 0 { button(mut v, "lost", if lost == 1 { "1 missing plugin…" } else { "$lost missing plugins…" }, .On, 160.0, 26.0, false, Msg.Plugin { msg: .Stand { msg: .List } }) }
-                button(mut v, "close", "Close", if lost > 0 { .Plain } else { .On }, 80.0, 26.0, false, Msg.Escape)
-            }
-        }
-    }
-}
+pub fn draw_imported(mut v: ui.View<Msg>, m: Model) { draw_imported_look(mut v, m) }
 
 // All that is still missing in every list, by file and by the way it is played. The samples stay in `lost_asked`, in the order of the sources.
 fn Model.lost_needs(mut m: Model) -> str {

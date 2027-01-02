@@ -319,6 +319,13 @@ pub fn nearest(want: [f32], all: [f32], most: u64) -> Vec<(u64, f32)> {
     found
 }
 
+/// How many octaves `row` is longer than `want`, and brighter over its three parts.
+pub fn beside(want: [f32], row: [f32]) -> (f32, f32) {
+    let bright = 0.0f32
+    for i in BRIGHT..BRIGHT + 3 { bright += (row[i] - want[i]) / 3.0 }
+    (row[LENGTH] - want[LENGTH], bright)
+}
+
 priv fn usable(row: [f32]) -> bool { row.all({ v => v.is_finite() && v.abs() < 1000.0 }) }
 
 priv fn distance(a: [f32], b: [f32], scale: [f32; 23]) -> f32 {

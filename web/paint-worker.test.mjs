@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { removed } from './clip-job.js'
 import { paintClip } from './paint-worker.js'
-import { moved, readPaintView } from './paint-view.js'
+import { contrasted, moved, readPaintView } from './paint-view.js'
 import { instantiate, lend } from './wasm.js'
 
 const module = new WebAssembly.Module(await readFile(new URL('../dist/repair.wasm', import.meta.url)))
@@ -88,11 +88,33 @@ test('in ten minutes of stereo only the part around the shape is worked on', () 
 
 test('the numbers for the picture are read as a view and lines, and an old picture lands where it belongs', () => {
   assert.equal(readPaintView(new Float64Array(0)), null)
-  const view = readPaintView(Float64Array.from([1, 2, 0, 9, 10, 20, 300, 200, 0, 9, 20, 20000, 2, 0, 1, 2, 1, 2, 3, 4, 1, 0, 1, 5, 6]))
+  const view = readPaintView(Float64Array.from([1, 2, 0, 9, 10, 20, 300, 200, 0, 9, 20, 20000, 2, 25, 14, 7, 8, 0, 1, 2, 1, 2, 3, 4, 1, 0, 1, 5, 6]))
   assert.equal(view.steps, 2)
-  assert.deepEqual(view.lines.map((l) => [l.kind, l.closed, [...l.points]]), [[0, true, [1, 2, 3, 4]], [1, false, [5, 6]]])
+  assert.deepEqual(view.lines.map((l) => [l.kind, l.form, [...l.points]]), [[0, 1, [1, 2, 3, 4]], [1, 0, [5, 6]]])
+  assert.deepEqual([view.contrast, view.brush], [25, { radius: 14, x: 7, y: 8 }])
   const old = { from: 0, span: 10, low: 100, high: 10000 }
   assert.deepEqual(moved(old, old, 200, 100), [0, 0, 200, 100])
   const [left, top, wide, tall] = moved(old, { from: 5, span: 5, low: 100, high: 1000 }, 200, 100)
   assert.ok(left === -200 && wide === 400 && Math.abs(top + 100) < 1e-9 && Math.abs(tall - 200) < 1e-9)
+})
+
+test('louder is lighter at every contrast, in grey too, and more contrast sets the middle further apart', () => {
+  const light = (word) => 0.2126 * (word & 255) + 0.7152 * (word >> 8 & 255) + 0.0722 * (word >> 16 & 255)
+  for (const contrast of [0, 50, 100]) {
+    const grey = [...contrasted(contrast)].map(light)
+    assert.ok(grey.every((v, i) => !i || v >= grey[i - 1]) && grey[255] - grey[0] > (contrast < 50 ? 70 : 200))
+  }
+  const apart = (contrast) => light(contrasted(contrast)[150]) - light(contrasted(contrast)[106])
+  assert.ok(apart(100) > 2 * apart(0))
+})
+
+test('painted boxes take out what they cover and nothing between them', () => {
+  const plain = make(3, ...music)
+  const clip = { offset: 0, dur: 3 }
+  const boxes = { partials: -2, gain: 0, points: [1, 300, 2, 360, 1, 1000, 1.5, 1100, 1.5, 1000, 2, 1100] }
+  const { channels: [made], notes } = run(x, { ...clip, channels: [plain.slice()] }, [boxes])
+  assert.equal(notes, undefined)
+  const left = removed({ rate: RATE, channels: [plain] }, { channels: [made] }).channels[0]
+  assert.ok(Math.abs(rms(left, 1.2, 1.8) - 0.2 / Math.SQRT2) < 0.01, 'only the lower tone went')
+  assert.deepEqual(made.subarray(0, 0.9 * RATE), plain.subarray(0, 0.9 * RATE))
 })

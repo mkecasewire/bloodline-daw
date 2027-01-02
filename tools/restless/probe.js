@@ -44,7 +44,8 @@
   // It has no test dialog in Chrome, and would wait for ever.
   delete window.showDirectoryPicker
   // Chrome asks whether to open the companion, and the page gets no keys or clicks until a person answers.
-  Object.defineProperty(HTMLIFrameElement.prototype, 'src', { set() {} })
+  // The window of an instrument is a frame too, with a page of the app.
+  Object.defineProperty(HTMLIFrameElement.prototype, 'src', { set(url) { if (/^[\w-]+\.html$/.test(url)) this.setAttribute('src', url) } })
   // Another page would come to the front, and Chrome then draws nothing of this one.
   window.open = () => null
 

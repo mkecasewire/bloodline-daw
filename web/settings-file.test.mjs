@@ -40,7 +40,7 @@ async function computer(t, kept = {}, lists = {}) {
 const mine = {
   shortcuts: 'Split clips\tCtrl+Shift+Y\n!set live\n!playing',
   theme: 'dark', ownTheme: 'bloodline-theme-1:dark:101418:-5:ff8800:334455:60', trackColours: 'apart', size: 120, motion: 'less', language: 6, notes: 3, trackHues: 12345678901,
-  notesHeight: 333, instrumentHeight: 222, carryLanes: false, explain: false, panelKeys: false, ruler: 1,
+  notesHeight: 333, instrumentHeight: 222, carryLanes: false, explain: false, explainBeside: false, panelKeys: false, ruler: 1,
   sounds: JSON.stringify({ stars: [5, 1e15 + 7], used: [3, 1e15 + 7] }),
   pluginTags: { entries: [{ id: 'ABC', tags: 'warm', star: true, hidden: false }], recent: ['ABC'] },
   clicks: { level: -9, sound: 1, parts: 2, time: 1 },
@@ -108,7 +108,7 @@ test('settings are saved, emptied and brought in the same', async (t) => {
   assert.ok(compare(found.parts, fresh.all()).every(({ equal, ticked }) => equal && !ticked))
   // The app itself has them too, not only the storage.
   assert.equal(fresh.text('app_key_changes'), mine.shortcuts)
-  assert.deepEqual([fresh.x.app_notes_height(fresh.handle, -1), fresh.x.app_ruler_mode(fresh.handle, 3), fresh.x.app_explain(fresh.handle, 2)], [333, 1, 0])
+  assert.deepEqual([fresh.x.app_notes_height(fresh.handle, -1), fresh.x.app_ruler_mode(fresh.handle, 3), fresh.x.app_explain(fresh.handle, 2), fresh.x.app_explain_beside(fresh.handle, 2)], [333, 1, 0, 0])
   assert.deepEqual(JSON.parse(fresh.text('app_sound_marks')), { stars: [5], starts: [], used: [3] })
   // And after a reload.
   assert.deepEqual(openSettings(() => fresh.storage).get('clicks'), mine.clicks)
@@ -232,4 +232,12 @@ test('a controller that came by its name works once one of that name is connecte
   assert.deepEqual(asked[0], [4, 0, 0, 0])
   // The desk is not here, and what leaves again has names alone.
   assert.deepEqual(controls.takeAlong(), { ...parts[0].values.controllers, unknown: 0 })
+})
+
+test('a channel strip remembers all six switches and refuses invalid masks', async () => {
+  for (const value of [0, 37, 63, -1, 64, 2.5, '4']) {
+    const values = { stripPartsOpen: value }
+    const { parts } = await readSettings(await craft([HEAD, ['settings.json', [{ part: 'work', values }]]]))
+    assert.deepEqual(parts, Number.isInteger(value) && value >= 0 && value <= 63 ? [{ id: 'work', values }] : [])
+  }
 })

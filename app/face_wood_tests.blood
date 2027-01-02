@@ -44,7 +44,7 @@ test "every setting of Struck can be reached in its window, and a small picture 
     wood_found(mut r, [(catalog.STRK_SHAPE, "Bell"), (catalog.STRK_SHAPE_B, "Bell"), (catalog.STRK_DAMP, "Ring on")], 1, mut found)
     assert found.all({ x => x })
     let text = painted_text(r)
-    for word in ["Second body", "Mallet and material", "When the key is let go"] { assert text.contains(word) }
+    for word in ["Second body", "Mallet and material", "When the key is let go", "Tones that ring", "High", "Low"] { assert text.contains(word) }
     let (x, y, w, h) = r.controls("Bell")[0]
     r.click(0, x + w / 2.0, y + h / 2.0)
     assert r.m.song.device(edited(r)) is .Some(d) && d.params[catalog.STRK_SHAPE.to_u64()] == 4.0

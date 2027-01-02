@@ -179,3 +179,27 @@ test "enter splits lines and backspace at column zero joins them" {
     assert r.m.notepad.lines[0] == "hello world"
     assert r.m.song.notepad() == "hello world"
 }
+
+test "a Notes bar chip jumps to bar 17, and Insert bar writes the bar of now into the line" {
+    let r = Rig.new()
+    notepad_open(mut r)
+    notepad_type(mut r, "# Bridge")
+    r.key(0, 13.0)
+    notepad_type(mut r, "Listen")
+    assert r.controls("Bridge").len() == 1
+    let beat = r.m.bars().numbered(17) ?? 0.0
+    r.m.mark(beat)
+    r.press_button("Insert bar")
+    assert r.m.song.notepad() == "# Bridge\nListen bar 17"
+    r.m.mark(0.0)
+    r.press_button("Bar 17")
+    assert r.m.marker == beat
+}
+
+test "a paste that is too long leaves the notes as they are" {
+    let r = Rig.new()
+    notepad_open(mut r)
+    notepad_type(mut r, "keep this")
+    notepad_type(mut r, "a".repeat(50000))
+    assert r.m.notepad.warning.contains("exceed") && r.m.song.notepad() == "keep this"
+}

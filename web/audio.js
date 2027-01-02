@@ -316,12 +316,13 @@ export function planSender(read, post, now = () => performance.now(), later = se
  * through plugins, which is not in the store. `onPlayed(track)` hears that the sound of a `playStream` has ended,
  * `onLayerKey(track, pitch, velocity, on)` gets what the effects on notes of a layer made for an instrument that is not in the engine,
  * `onHits(track, hits)` tells what repeating keys played, as `{ pitch, velocity, time }` on the audio clock, with velocity 0 for an end,
+ * `onHeld(place, values)` what the Hold that `watchHeld` chose plays, as `bl_held_notes` writes it,
  * `onLate(device, times)` that a stream of `openBus` came too late, and `onCells(any)` whether the song has launcher cells. `onRenew()` hears that
  * there is a new AudioContext, perhaps with another sample rate: whatever used the old one has to start again. `onLoading()` hears
  * that `loading` may have changed. `onTooLoud(true)` hears that the sound was far too loud and has faded out until `goOn`, and
  * `onTooLoud(false)` that this engine is gone.
  */
-export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onMidiKey = () => {}, onLayerKey = () => {}, onPlayed = () => {}, onHits = () => {}, onLate = () => {}, onCells = () => {}, onRenew = () => {}, onLoading = () => {}, onMissingFamilies = () => {}, onTooLoud = () => {} }) {
+export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onMidiKey = () => {}, onLayerKey = () => {}, onPlayed = () => {}, onHits = () => {}, onHeld = () => {}, onLate = () => {}, onCells = () => {}, onRenew = () => {}, onLoading = () => {}, onMissingFamilies = () => {}, onTooLoud = () => {} }) {
   let context = null
   let driver = null, switchNumber = 0, bridge
   // Another sample rate than the output's own, if `renew` got one.
@@ -337,6 +338,8 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   let clicks = null
   // The effect that is open in the page, or 0.
   let watching = 0
+  // The place of the Hold whose notes the page shows, among the effects on played notes.
+  let holding = -1
   let showLoad = false
   // What the Meters panel shows, and how the person listens.
   let views = []
@@ -566,6 +569,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     if (skipping) port.postMessage({ type: 'skipLate', on: true })
     if (clicks) port.postMessage(clicks)
     if (watching) port.postMessage({ type: 'watch', device: watching })
+    if (holding >= 0) port.postMessage({ type: 'watchHeld', place: holding })
     if (showLoad) port.postMessage({ type: 'showLoad', on: true })
     if (views.length) port.postMessage({ type: 'view', sources: views })
     if (ears) port.postMessage({ type: 'ears', way: ears })
@@ -597,6 +601,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       lead = message.lead - 1
       for (const [track, id] of played) if (message.id === id) endPlayed(track)
     } else if (message.type === 'tooLoud' && guarded) onTooLoud(true)
+    else if (message.type === 'held') onHeld(message.place, message.values)
     else if (message.type === 'hits') onHits(message.track, message.hits)
     else if (message.type === 'late') onLate(message.device, message.times)
     else if (message.type === 'answer') waiting.shift()?.(message)
@@ -895,9 +900,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       return Promise.all(answers)
     },
 
-    /** Starts or ends a note played by hand, in the next block of the engine. See `bl_live`. */
-    live(track, pitch, velocity, on, outside = false) {
-      sendLive({ type: 'live', track, pitch, velocity, on, midi: outside ? midi : 0 })
+    /** Starts or ends a note played by hand, in the next block of the engine. See `bl_live`. `past` skips the effects on notes. */
+    live(track, pitch, velocity, on, outside = false, past = false) {
+      sendLive({ type: 'live', track, pitch, velocity, on, midi: outside ? midi : 0, ...(past && { past }) })
     },
 
     /** Says that a synth outside the computer plays a note, for the effects that take their notes from its track. */
@@ -1092,6 +1097,17 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       port?.postMessage({ type: 'watch', device })
     },
 
+    /** Has `onHeld` hear what the Hold at this place among the effects on played notes holds, each time that changes, or not any more for −1. */
+    watchHeld(place) {
+      holding = place
+      port?.postMessage({ type: 'watchHeld', place })
+    },
+
+    /** Has that Hold end a key, its bass note for 128, or everything for 129. See `bl_let_held_go`. */
+    letHeldGo(key) {
+      if (holding >= 0) port?.postMessage({ type: 'letGo', place: holding, key })
+    },
+
     /** One round of what a looper plays, as `{ rate, channels }`, or null if it has nothing. It is read in parts, so that the sound goes on. */
     async readLoop(device) {
       await open()
@@ -1199,6 +1215,12 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
 
     /** Whether the engine still gets recordings, also those that Play does not wait for. */
     arriving: () => uploads.arriving().length > 0,
+
+    /** The ids of the recordings that the engine still gets, and of those that it cannot get. */
+    recordings() {
+      const own = (id) => id < FIRST_RENDER
+      return { coming: uploads.arriving().filter(own), gone: uploads.lost().filter(own) }
+    },
 
     /** Where the engine is in the song now, in seconds. What is heard may be a little behind. Without reports it stands still. */
     playhead: () => ({ position: made + (playing ? Math.min(LONGEST_GUESS, Math.max(0, clock().currentTime - heardAt)) : 0), playing }),

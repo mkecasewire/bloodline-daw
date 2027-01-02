@@ -138,19 +138,8 @@ pub fn draw_song_key(mut v: ui.View<Msg>, m: Model) {
     let loops = if x.before is .Some(from) && now is .Some(to) { m.loops_to_move(from, to) } else { 0 }
     let what = if loops == 0 { "notes" } else if many == 0 { "loops" } else { "notes and loops" }
     if x.asking && many + loops > 0 && x.before is .Some(from) && now is .Some(to) {
-        panel(mut v, m, (m.w - w) / 2.0, m.h / 3.0, w, 124.0) { mut v =>
-            v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
-                line(mut v, "text", "Move the $what from ${m.key_words(from)} to ${m.key_words(to)}?", 12.0, ui.FACE_SEMIBOLD, TEXT)
-                line(mut v, "count", "${notes_and_loops(many, loops)}${if many > 0 && loops == 0 { " on ${counted(tracks, "track")}" } else { "" }} will change, in the song and the launcher.", 11.0, 0, TEXT)
-                line(mut v, "more", "${if loops > 0 { "Other recordings" } else { "Recordings" }} and drums stay as they are, so recordings may no longer fit.", 11.0, 0, DIM_TEXT)
-                v.space()
-                v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
-                    v.space()
-                    button(mut v, "no", "Back", .Plain, 80.0, 26.0, false, Msg.SongKey { msg: .Ask { on: false } })
-                    button(mut v, "yes", if loops == 0 { "Move notes" } else if many == 0 { "Move loops" } else { "Move both" }, .On, 110.0, 26.0, false, Msg.SongKey { msg: .Move })
-                }
-            }
-        }
+        let count = "${notes_and_loops(many, loops)}${if many > 0 && loops == 0 { " on ${counted(tracks, "track")}" } else { "" }} will change, in the song and the launcher. ${if loops > 0 { "Other recordings" } else { "Recordings" }} and drums stay as they are, so recordings may no longer fit. You can undo it."
+        draw_question_as(mut v, m, "Move the $what from ${m.key_words(from)} to ${m.key_words(to)}?", count, "Back", if loops == 0 { "Move notes" } else if many == 0 { "Move loops" } else { "Move both" }, Msg.SongKey { msg: .Ask { on: false } }, Msg.SongKey { msg: .Move }, false)
         return
     }
     let h = SONG_KEY_HEAD + 12.0 * ITEM_H + SONG_KEY_FOOT

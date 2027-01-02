@@ -1,0 +1,128 @@
+/// The purpose, the rest under More, and the steps of an export.
+namespace app;
+
+priv const PURPOSE_H: f64 = 280.0
+priv const MORE_H: f64 = 32.0
+priv const PROGRESS_H: f64 = 78.0
+
+/// Height that the purpose, More and the longer progress add to the dialog.
+pub fn export_look_extra(m: Model) -> f64 {
+    let progress = if m.export_ui.is_running() { PROGRESS_H - 42.0 } else { 0.0 }
+    PURPOSE_H + MORE_H + progress
+}
+
+/// The four purposes, each with the size and the length of the file.
+pub fn draw_export_purpose(mut v: ui.View<Msg>, m: Model, running: bool) {
+    let t = pora_theme(m)
+    let items = [
+        purpose_item(m, .Release, "release", "For a release"),
+        purpose_item(m, .Friend, "friend", "For a friend"),
+        purpose_item(m, .Video, "video", "For a video"),
+        purpose_item(m, .Program, "program", "For another program")
+    ]
+    let selected = match m.export_ui.purpose {
+        .Release => 0u64
+        .Friend => 1
+        .Video => 2
+        .Program => 3
+        .Own => 4
+    }
+    v.col("purpose", ui.Box { gap: 4.0 }) { mut v =>
+        let label_style = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(DIM_TEXT)) })
+        v.text("label", "What is the file for?", label_style)
+        poraui.radio_group(mut v, "choices", items, selected, t, poraui.Choice { disabled: running, size: .Sm }, { n => Msg.ExportPurpose { nav: n } })
+    }
+}
+
+/// Opens or closes the rest of the choices.
+pub fn draw_export_more(mut v: ui.View<Msg>, m: Model, running: bool) {
+    let t = pora_theme(m)
+    v.row("more", ui.Box { h: px(MORE_H), gap: 12.0, align: .Center }) { mut v =>
+        poraui.switch(mut v, "toggle", "More", m.export_ui.more, t, poraui.Choice { disabled: running, size: .Sm, min_height: 24.0 }, Msg.ExportAct { act: .More { on: !m.export_ui.more } })
+        if m.export_ui.purpose is .Own && !m.export_ui.more {
+            let range = match m.export_effective_range() {
+                .Song => "whole song"
+                .Loop => "loop only"
+                .Selection => "selection only"
+                .Parts => "named parts"
+            }
+            let format = m.export_effective_format()
+            let detail = if format is .Wav | .Flac | .Aiff { ", ${m.export_ui.bits}-bit" } else { "" }
+            whole_line(mut v, "summary", "Own choice · ${format_label(format)}$detail · $range", 11.0, 0, DIM_TEXT)
+        }
+    }
+}
+
+/// Named steps, the bar, and the time that is left once it is known.
+pub fn draw_export_progress(mut v: ui.View<Msg>, m: Model) {
+    let e = m.export_ui
+    let t = pora_theme(m)
+    let stage = if e.note.is_empty() { "Exporting\u{2026}" } else { e.note.clone() }
+    let left = export_time_left(m)
+    v.col("progress", ui.Box { h: px(PROGRESS_H), gap: 4.0 }) { mut v =>
+        let style = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) })
+        let note = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(DIM_TEXT)) })
+        v.row("now", ui.Box { h: px(16.0), align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.text("steps", export_steps_line(e), style)
+            // A fixed width: the measured one cuts the sign off.
+            let right = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Right), color: .Some(rgb(TEXT)) })
+            v.text_box("percent", "${std.f64.round(e.progress * 100.0).to_u32()}%", px(48.0), px(16.0), right)
+        }
+        poraui.progress_bar(mut v, "bar", stage, .Some(e.progress.to_f32()), t, poraui.Progress { width: 516.0, height: 8.0, show_value: false })
+        if !left.is_empty() { v.text("left", left, note) }
+    }
+}
+
+fn purpose_item(m: Model, purpose: ExportPurpose, key: str, label: str) -> poraui.Item {
+    poraui.Item { key: key.clone(), label: label.clone(), detail: purpose_about(m, purpose) }
+}
+
+fn purpose_about(m: Model, purpose: ExportPurpose) -> str {
+    let (start_s, end_s) = m.export_bounds_s()
+    let dur = std.f64.max(0.0, end_s - start_s)
+    let (format, rate) = m.purpose_format_rate(purpose)
+    let bytes = purpose_bytes(m, purpose, format, rate, dur)
+    let kind = match format { .Wav => "WAV", .Mp3 => "MP3", .Aac => "AAC", .Flac => "FLAC", .Aiff => "AIFF", .Opus => "Opus" }
+    let prefix = if format is .Wav { "" } else { "~" }
+    "$kind, ${short_number(rate.to_f64() / 1000.0, 1)} kHz  \u{00b7}  $prefix${format_bytes(bytes)}  \u{00b7}  ${clock_text(dur, 1)}"
+}
+
+fn purpose_bytes(m: Model, purpose: ExportPurpose, format: ExportFormat, rate: u32, dur: f64) -> u64 {
+    if dur <= 0.0 { return 0 }
+    let frames = std.f64.max(1.0, std.f64.round(dur * rate.to_f64()))
+    if purpose is .Release | .Program | .Own || format is .Wav {
+        return clamp_u64(44.0 + frames * 6.0)
+    }
+    clamp_u64(4096.0 + dur * 192000.0 / 8.0)
+}
+
+fn export_steps_line(e: ExportState) -> str {
+    let now = export_step_index(e)
+    let names = ["Preparing", "Mixing", "Writing"]
+    let parts: Vec<str> = []
+    for i in 0..names.len() {
+        let mark = if i < now { "\u{2713} " } else if i == now { "\u{2022} " } else { "" }
+        parts.push("$mark${names[i]}")
+    }
+    std.text.join(parts, "   ")
+}
+
+fn export_step_index(e: ExportState) -> u64 {
+    let note = e.note.lower()
+    if note.contains("prepar") || note.contains("starting") || e.progress < 0.08 { 0 }
+    else if note.contains("encod") || note.contains("zip") || note.contains("picture") || note.contains("pack") || e.progress >= 0.9 { 2 }
+    else { 1 }
+}
+
+/// Empty until progress and the clock can say how long is left.
+pub fn export_time_left(m: Model) -> str {
+    let e = m.export_ui
+    if !(e.run is .Running) || e.progress < 0.08 || e.started_ns == 0 || m.clock.now <= e.started_ns { return "" }
+    let elapsed = (m.clock.now - e.started_ns).to_f64() / 1_000_000_000.0
+    if elapsed < 0.4 { return "" }
+    let left = elapsed * (1.0 - e.progress) / e.progress
+    if !left.is_finite() || left < 0.0 { return "" }
+    if left < 1.5 { "About a second left" }
+    else if left < 90.0 { "About ${std.f64.round(left).to_u64()} seconds left" }
+    else { "About ${std.f64.round(left / 60.0).to_u64()} minutes left" }
+}

@@ -104,7 +104,7 @@ test "similar sounds go on after a click in the other window" {
     let id = with_panel(h, catalog.DRUMS)
     assert app_face_open(h, id, 900.0, 520.0, true)
     for window in [false, true] {
-        let _ = tell(h, window, .Similar { msg: .Pad { pad: 2, next: false } }, { mut m => m.similar_found(m.similar.turn, [50.0, 100.0, 1.0, 5.0, 6.0]) })
+        let _ = tell(h, window, .Similar { msg: .Pad { pad: 2, next: false } }, { mut m => m.similar_found(m.similar.turn, [50.0, 100.0, 1.0, 5.0, 6.0], []) })
         let before = tell(h, window, .Hover { grab: .None }, { mut m => m.song.save() }) ?? ""
         for at in 0..2u64 {
             // The same sound can be chosen again, too.
@@ -117,4 +117,25 @@ test "similar sounds go on after a click in the other window" {
         assert tell(h, window, .Escape, { mut m => m.menu is .None && !m.similar.open && m.song.save() == before }) == .Some(true)
     }
     assert close_surface(h)
+}
+
+test "the instrument window times two clicks even while the page rests" {
+    for delay in [16000000u64, 600000000] {
+        let h = open_surface(1280.0, 720.0, false)
+        let id = with_panel(h, catalog.SYNTH)
+        let header: [u32; 32] = [0u32; 32]
+        assert app_face_open(h, id, 900.0, 520.0, true)
+        let _ = tell(h, true, .Browse { msg: .Open }, { _ => () })
+        let _ = step_surface(h, 2000000000, 0, 0, 0, 0, mut header)
+        assert app_face_front(h, 1)
+        let _ = step_surface(h, 5000000000, 0, 0, 0, 0, mut header)
+        let first = tell(h, true, .Browse { msg: .Pick { at: 3 } }, { mut m => m.menu is .SoundBrowser })
+        assert first == .Some(true)
+        let _ = step_surface(h, 5010000000, 0, 0, 0, 0, mut header)
+        assert app_face_front(h, 1)
+        let _ = step_surface(h, 5000000000 + delay, 0, 0, 0, 0, mut header)
+        let kept = tell(h, true, .Browse { msg: .Pick { at: 3 } }, { mut m => m.menu is .None })
+        assert close_surface(h)
+        assert kept == .Some(delay < 500000000)
+    }
 }

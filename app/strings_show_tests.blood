@@ -1,0 +1,27 @@
+namespace app;
+
+test "a centre pluck stays symmetric as its two corners travel and the string stops in silence" {
+    for phase in [0.0f64, 0.15, 0.6, 1.0] {
+        for k in 0..21u64 {
+            let t = k.to_f64() / 20.0
+            assert std.f64.abs(strings_at(t, 0.5, phase, 0.7, 1.0) - strings_at(1.0 - t, 0.5, phase, 0.7, 1.0)) < 0.00001
+            assert strings_at(t, 0.5, phase, 0.7, 0.0) == 0.0
+        }
+    }
+    assert strings_at(0.25, 0.25, 0.0, 1.0, 1.0) == 60.0
+    assert strings_at(0.25, 0.25, 0.25, 1.0, 1.0) < 30.0
+}
+
+test "the pick and the pickup each move in a single undo step" {
+    let r = wood_rig(catalog.STRINGS)
+    for index in [3u64, 7] {
+        let .Some(device) = r.m.song.device(edited(r)) else { assert false; return }
+        let before = r.m.song.save()
+        let grip = 20.0 + LONG_FROM + (LONG_TO - LONG_FROM) * device.params[index]
+        let y = if index == 3 { 140.0f64 } else { 240.0 }
+        r.drag(0, (grip, y), (grip + 65.0, y))
+        assert r.m.song.save() != before
+        assert r.m.song.undo() && r.m.song.save() == before
+        r.redraw()
+    }
+}

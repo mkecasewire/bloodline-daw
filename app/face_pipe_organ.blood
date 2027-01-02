@@ -8,6 +8,9 @@ priv const PO_GOLD: u32 = 0xebbe7d
 priv const PO_WELL: u32 = 0x151211
 priv const PO_RAIL: u32 = 0x624432
 priv const PO_LIT: u32 = 0xffb047
+priv const PO_SHUT: u32 = 0x514640
+priv const PO_REED: u32 = 0xc99144
+priv const PO_TIN: u32 = 0xb9b8ad
 
 // Pedal, lower manual, upper manual. The same divisions as pipes_aim in synth/pipe_organ.blood.
 priv fn po_division(stop: u32) -> u64 {
@@ -31,36 +34,6 @@ priv fn po_notes(down: [bool; 128], coupled: bool, split: u64, manual: u64) -> [
 
 priv fn po_pipe_line(mut c: ui.canvas.Ctx, x: f64, top: f64, bottom: f64, w: f64, ink: u32) {
     c.line(ui.canvas.Pt.new(x.to_f32(), top.to_f32()), ui.canvas.Pt.new(x.to_f32(), bottom.to_f32()), ui.canvas.StrokeStyle { width: w.to_f32(), ink: rgb(ink) })
-}
-
-priv fn po_rank(mut v: ui.View<Msg>, stop: u32, column: u64, amount: f64, notes: [bool; 128]) {
-    let lit = [false; 12]
-    if amount > 0.0 {
-        for i in 0..128u64 { if notes[i] { lit[i % 12] = true } }
-    }
-    let reed = stop >= catalog.PIPES_TRUMPET_8
-    let size = ui.Size { w: 88.0, h: 92.0 }
-    v.stack_at("rank", stop.to_u64(), ui.Box { w: px(88.0), h: px(92.0) }) { mut v =>
-        v.canvas_static("pipes", size, |mut c| {
-            for i in 0..12u64 {
-                let a = 5.5 + 7.0 * i.to_f64()
-                let outer = std.f64.abs(column.to_f64() * 88.0 + a - 264.0) / 264.0
-                let tip = 39.0 - 34.0 * outer + 7.0 * std.f64.sin(i.to_f64() * std.f64.PI / 11.0)
-                po_pipe_line(mut c, a, tip, 86.0, 6.0, if reed { 0x8b4c25 } else { 0x726b64 })
-                po_pipe_line(mut c, a - 0.5, tip, 83.0, 4.0, if reed { 0xc99144 } else { 0xb9b8ad })
-                po_pipe_line(mut c, a - 1.0, tip, 71.0, 1.5, if reed { 0xffdb86 } else { 0xf3eee2 })
-                po_pipe_line(mut c, a, 74.0, 76.0, 4.0, PO_WELL)
-            }
-        })
-        v.canvas_static("mouths", size, |mut c| {
-            for i in 0..12u64 {
-                if !lit[i] { continue }
-                let a = 5.5 + 7.0 * i.to_f64()
-                po_pipe_line(mut c, a, 72.0 - 6.0 * amount, 78.0, 6.0, PO_LIT)
-                po_pipe_line(mut c, a, 73.0, 76.0, 3.0, PO_INK)
-            }
-        })
-    }
 }
 
 // Two manuals and a narrow pedal board. Split pins mark the first available key of each manual.
@@ -111,12 +84,15 @@ pub fn draw_pipe_organ_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     block(mut v, 260.0, 52.0, 540.0, 308.0, rgb(PO_WELL))
     block(mut v, 266.0, 169.0, 528.0, 3.0, rgb(PO_RAIL))
     block(mut v, 37.0, 370.0, 986.0, 2.0, rgb(PO_RAIL))
-    write(mut v, "PIPE ORGAN", 268.0, 56.0, 260.0, 19.0, PO_GOLD, ui.Font.sized(14.0, ui.FACE_BOLD))
+    let pointed = if m.hover is .Handle { id, up: .Some(stop), .. } && id == x.id && stop < 12 { stop } else { 12u32 }
+    let title = if pointed < 12 { PIPE_WORDS[pointed.to_u64()] } else { "PIPE ORGAN" }
+    write(mut v, title, 268.0, 56.0, 260.0, 19.0, PO_GOLD, ui.Font.sized(14.0, ui.FACE_BOLD))
     let coupled = m.value_now(x, catalog.PIPES_COUPLED) >= 0.5
     let split = m.value_now(x, catalog.PIPES_SPLIT).to_u64()
     let manual = m.value_now(x, catalog.PIPES_MANUAL).to_u64()
     let state = if coupled { "All divisions coupled" } else { "Lower  ${m.pitch_text(split.to_i32())}     Upper  ${m.pitch_text(manual.to_i32())}" }
     write(mut v, state, 512.0, 57.0, 278.0, 16.0, PO_INK, ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Right))
+    let swell = m.travel_now(x, catalog.PIPES_SWELL)
     let notes = po_notes(m.grand_keys_down(x), coupled, split, manual)
     for i in 0..12u64 {
         let index = i.to_u32()
@@ -124,7 +100,7 @@ pub fn draw_pipe_organ_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         let side = i / 6
         let amount = m.travel_now(x, index)
         at_place(mut v, 10 + i, 266.0 + 88.0 * column.to_f64(), 76.0 + 97.0 * side.to_f64()) { mut v =>
-            po_rank(mut v, index, column, amount, notes[po_division(index)])
+            pipe_equaliser(mut v, index, amount, notes[po_division(index)], m.clock.pipe_sag, swell, pointed == index)
         }
         at_place(mut v, 30 + i, 36.0 + 110.0 * (column % 2).to_f64() + 770.0 * side.to_f64(), 52.0 + 105.0 * (column / 2).to_f64()) { mut v =>
             bso_pull(mut v, m, x, index, true)

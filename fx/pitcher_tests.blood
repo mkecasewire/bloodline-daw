@@ -218,3 +218,22 @@ test "a note far from the sung one stays within two octaves, on the same key of 
     // From A3 to E6 is 31 semitones; the voice sings E5.
     assert std.f64.abs(cents_off(l[24_000..], 659.2551, 48_000.0)) <= 5.0
 }
+
+test "harmony staff hears two steps from C as E, and fixed intervals stay fixed without changing sound" {
+    for keyed in [true, false] {
+        let settings = [(catalog.PITCHER_IN_KEY, if keyed { 1.0f64 } else { 0.0 }), (catalog.PITCHER_STEPS_1, 2.0), (catalog.PITCHER_VOICE_1, 4.0)]
+        let watched = voices(RATE, settings)
+        let plain = voices(RATE, settings)
+        for (hz, note) in [(261.625565f64, 60.0f64), (293.664768, 62.0)] {
+            let x = sine(24000, hz, 0.5, 48000.0)
+            let (l, r) = both(mut watched, x)
+            let (a, b) = both(mut plain, x)
+            assert l == a && r == b
+            let got = Vec.filled(HARMONY_HEARD, 0.0f32)
+            watched.read_harmony(mut got)
+            assert std.f64.round(got[1].to_f64()) == note
+            assert std.f64.round(got[2].to_f64()) == if keyed && note == 62.0 { 65.0 } else { note + 4.0 }
+            assert got[3] == -1.0
+        }
+    }
+}

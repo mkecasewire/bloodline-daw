@@ -125,3 +125,13 @@ test "the strip shows the sound of a clip that starts later in the song" {
     for part in wave { if part[3].to_f64() > h / 6.0 { wide += part[2].to_f64() } }
     assert wide > w * 0.95
 }
+
+test "the length slider keeps the marked noise within the clip" {
+    let r = cleanup_rig()
+    on_cleanup(mut r.m, .Mark { at: 0.8, first: true })
+    on_cleanup(mut r.m, .Mark { at: 0.9, first: false })
+    on_cleanup(mut r.m, .Length { fraction: 0.5 })
+    let settings = cleaning(r)
+    assert std.f64.abs(settings.from - r.m.tool.dur * 0.5) < 0.001
+    assert std.f64.abs(settings.to - r.m.tool.dur) < 0.001
+}

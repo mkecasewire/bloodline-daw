@@ -115,17 +115,22 @@ every place before you give the song away.
 ## Remove a sound from a take
 
 **Edit audio › Remove a sound…** shows the spectrum of an audio clip: time from left to right, low sounds at the bottom, louder ones
-darker. [Remove a sound…](app)
+lighter. The names of the pitches stand at the left. Less **Contrast** brings out quiet sounds, and more hides them. [Remove a sound…](app)
 
 1. Zoom in on the noise with Ctrl and the wheel, or with **+** beside **Time**. The wheel alone moves through time. With Alt it
    does the same for the [pitch](words.md#pitch).
-2. Choose **Box** or **Free shape** and draw over the noise. For a phone or a whistle choose **Tone** and click on its lowest line.
+2. Choose **Brush** and paint over the noise. The circle at the pointer shows what it covers. **Size** makes it larger or smaller, and so does
+   the wheel with Shift. **Eraser** takes away paint where there is too much, and never any sound.
+   Or choose **Box** or **Free shape** and draw around the noise. For a phone or a whistle choose **Tone** and click on its lowest line.
    Its overtones go with it.
 3. **Fill from around** brings the place to the level of what sounds before and after it, and held notes go on through it.
    **Turn down** makes everything in the shape quieter by as much as you set.
 4. **Before** and **After** play a second on both sides of the last shape. **Hear what was removed** plays only what is taken away. If
    you hear music in it, draw a smaller shape.
 5. Draw more shapes if you need to. **Undo** takes back one at a time. **Apply** puts a new recording in the clip, as one step.
+
+Each tool has a key: **B** for the brush, **X** box, **F** free shape, **T** tone and **E** eraser. Without a pointer, press Tab until you reach the
+picture. Shift and the arrow keys move the circle, and Enter paints, rubs out or picks a tone there.
 
 Everything more than a few milliseconds before or after a shape stays exactly as it was. The original recording stays in the project. A note
 that begins or ends under the noise cannot be brought back, so keep shapes as short and as low as the noise.
@@ -251,8 +256,11 @@ and choose **Sound › Add backing voices…**.
 2. Check **Key** and **Scale**. They begin with the key of the song. A wrong key gives wrong notes.
 3. Turn on **Follow the chords** if the song has chords in other tracks. Each voice then takes the nearest note
    of the chord that is heard. That takes longer, because Bloodline listens to the song first.
-4. Press **Listen in the song**. You can change **Level** and **Spread**, from left to right, meanwhile.
-5. Press **Keep the voices**. They become tracks in a group called **Backing voices**, and **Undo** takes all of
+4. Drag the cards around you: to the side for left and right, nearer to you for louder. With the keyboard, go to a card
+   with **Tab** and press the arrow keys. The bar on a card fills while its voice is made.
+5. Press **Listen in the song**, or **Hear voice 1 alone** for one of them. You can move the cards and change **Level** and
+   **Spread**, which sets how wide they all stand, meanwhile.
+6. Press **Keep the voices**. They become tracks in a group called **Backing voices**, and **Undo** takes all of
    them away again.
 
 The voices differ a little in time, pitch and vibrato. Your recording stays as it is. If you edit it later,

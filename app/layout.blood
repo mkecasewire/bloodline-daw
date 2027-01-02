@@ -259,24 +259,40 @@ pub fn Model.zoom_at(mut m: Model, x: f64, factor: f64) {
 pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) -> bool {
     if !x.is_finite() || !y.is_finite() || !dx.is_finite() || !dy.is_finite() { return false }
     if m.stage.on { return true }
+    if m.wheel_mixes(x, y, dy) { return true }
     if m.menu is .PaintOut { return m.wheel_paint(x, y, dx, dy, mods) }
     if m.menu is .Pencil { return m.wheel_pencil(x, dx, dy, mods) }
     if m.menu is .Cover { return m.wheel_cover(dx, dy, mods) }
+    if m.menu is .Groove && m.wheel_groove(x, y, dy, mods) { return true }
     if m.menu is .Tracks { return m.wheel_tracks(dy) }
+    if m.menu is .Plugins { return m.wheel_plugins(dy) }
     if m.menu is .Find { return m.wheel_find(dy) }
+    if m.menu is .MidiIn { return m.wheel_midi_in(dy) }
     if m.menu is .SoundBrowser { return m.wheel_sounds(dy) }
     if m.menu is .Similar { return m.wheel_similar(dy) }
     if m.menu is .WhatChanged { m.scroll_changes(m.wheel_rows(dy, DIFF_H)); return true }
+    // The cards of Check the mix scroll in the UI. The timeline must not take the wheel.
+    if m.menu is .MixCheck { return false }
     if m.menu is .Export && m.release.open { m.scroll_versions(m.wheel_rows(dy, VERSION_ROW_H)); return true }
+    // The result of Finish for release scrolls in the UI. The timeline must not take the wheel.
+    if m.menu is .Finish { return false }
+    // The choices of the export dialog scroll in the UI. The timeline must not take the wheel.
+    if m.menu is .Export { return false }
     if m.menu is .SongFiles { m.scroll_song_files(m.wheel_rows(dy, SONG_FILES_ROW_H)); return true }
     if m.menu is .SwapSound { m.scroll_swap(m.wheel_rows(dy, SWAP_ROW_H)); return true }
     if m.menu is .Tidy { m.scroll_tidy(m.wheel_rows(dy, TIDY_ROW_H)); return true }
     if m.menu is .LoopPack { return m.wheel_loop_pack(dy) }
     if m.menu is .ConvertFiles { return m.wheel_convert(dy) }
+    if m.menu is .Album { return m.wheel_album(dy) }
     if m.menu is .Practice { m.scroll_practice(m.wheel_rows(dy, PRACTICE_ROW_H)); return true }
     if m.menu is .UndoSteps { m.scroll_steps(m.wheel_rows(dy, STEP_H)); return true }
+    // An open list scrolls by itself.
+    if m.menu is .Preferences { .. } && m.prefs.parts.open.is_some() { return false }
     if m.menu is .Preferences { page: .Keyboard } { m.scroll_keys(m.wheel_rows(dy, ITEM_H)); return true }
+    if m.menu is .Preferences { page: .Audio | .Appearance | .Files } { m.scroll_prefs(m.wheel_rows(dy, ITEM_H)); return true }
     if m.menu is .LiveSets { return m.wheel_live_sets(dy) }
+    // The panel scrolls by itself in a low window.
+    if m.menu is .Harmonies { return false }
     if m.menu is .LeftOut {
         let lines = m.wheel_rows(dy, 18.0)
         m.scroll_report(lines)
@@ -294,10 +310,14 @@ pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) ->
     if m.wheel_notes(x, y, dx, dy, mods) { return true }
     if m.dock.is_some() && y >= m.h - m.status_h() - m.dock_h() && y < m.h - m.status_h() {
         if m.wheel_sample(x, y, dx, dy, mods) || m.wheel_drip(x, y, if dy == 0.0 { dx } else { dy }, mods) { m.stale = true; return true }
+        if m.wheel_dyneq(x, y, if dy == 0.0 { dx } else { dy }, mods & 2 != 0) { m.stale = true; return true }
         if x >= FILES_W && mods & 9 == 0 && (m.wheel_handle(if dy == 0.0 { dx } else { dy }, mods & 2 != 0) || m.wheel_drawbar(if dy == 0.0 { dx } else { dy }, mods & 2 != 0)) {
             m.stale = true
             return true
         }
+        // The parts of the channel strip scroll in the picture; the surface takes the wheel.
+        if m.dock is .Some(d) && m.song.device(d.device) is .Some(dev) && dev.kind == catalog.STRIP
+            && m.picture_plot(dev) is .Some(c) && x >= c.x - PLOT_X && y >= c.y - PLOT_Y { return false }
         if x < FILES_W && mods & 9 == 0 {
             let rows = m.wheel_rows(dy, 27.0)
             m.scroll_chain(rows)

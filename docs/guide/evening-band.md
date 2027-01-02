@@ -9,10 +9,10 @@ You have one file for each microphone, all from the same start. You get a song t
 1. Start with an empty project. Click **Import audio** and choose all files together, each 40 seconds or longer and about equally long.
 2. Click **Open as the tracks of one song** at the bottom left.
 3. If the line **Tempo and bars** is wrong, take its tick away. The sound stays right.
-4. Click a kind on the right until it fits, such as **Drums** for a tambourine.
+4. Open the list under **Taken for** and choose a kind that fits, such as **Drums** for a tambourine.
 5. Click **Open as a song**, then press **W** to see all of it and **Space** to play.
 
-![The files of a band with a kind beside each track and the tempo option below.](band-tracks.png)
+![The files of a band in a table with a kind beside each track, and the tempo above it.](band-tracks.png)
 
 You should hear the whole band in time, but some of it too loud.
 
@@ -37,8 +37,8 @@ You should hear quiet words as clearly as loud ones, and the voice in a room.
 
 1. Open [Finish for release…](app). Leave **Streaming** and click **Start**.
 2. Compare **Hear before** and **Hear after**, then click **Save WAV**.
-3. For an MP3, open [Convert files…](app), click **Choose files…** and take the [WAV](words.md#wav) that you just saved. Click **MP3**,
-   **Single files** and **Convert**. The MP3 of **Export…** has no finish.
+3. For an MP3, open [Convert files…](app), click **Choose files…** and take the [WAV](words.md#wav) that you just saved. Choose **MP3** under **Format**,
+   **Single files** under **Save as**, and click **Convert**. The MP3 of **Export…** has no finish.
 4. Keep the song itself with [Save a copy](app).
 
 You should hear the same mix from the new file, only louder: about −14 [LUFS](words.md#lufs).

@@ -108,3 +108,16 @@ test "filters with a memory, crossfades and the pedal play without allocating" {
     assert e.set_plan(pedalled(notes)) == PLAN_OK && e.play(0.0) && e.pedal(1, 1.0)
     assert render_without_heap(mut e, 80) == 10_240
 }
+
+test "a watched sampled instrument reports the zone that it plays, and nothing at rest" {
+    let e = loaded()
+    assert e.set_plan(split([note(0, 2000, 48), note(2000, 4000, 72)])) == PLAN_OK
+    e.set_watch(9)
+    let out = [0.0f32; 24]
+    assert e.read_watch(mut out) == 0 && e.play(0.0)
+    let _ = render(mut e, 1000, 128)
+    assert e.read_watch(mut out) == 3 && out[0] == 0.0 && out[1] == 48.0
+    let _ = render(mut e, 2000, 128)
+    let count = e.read_watch(mut out) / 3
+    assert count > 0 && [(out[3 * k], out[3 * k + 1]) for k in 0..count].contains((1.0f32, 72.0f32))
+}

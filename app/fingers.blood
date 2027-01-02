@@ -110,7 +110,7 @@ pub fn Model.refuses(m: Model, msg: Msg) -> bool {
         .Rename | .MoveSelection { .. } => !m.picked.is_empty()
         .Edit { what: .ClipName { .. } } | .Edit { what: .Clip { .. } } | .Edit { what: .Point { .. } } | .LinePoint { .. } => true
         .LevelLine { .. } => !(m.menu is .CellDetails)
-        .Tool { .. } | .EditSound { .. } | .Tune { .. } | .ClipEffect { .. } | .Cleanup { .. } | .Voice { .. } | .Cover { .. } | .Web { .. } | .Beats { .. } | .Hear { .. } | .SpeechMusic { .. } | .Beatbox { .. } | .Slices { .. } | .Beat { .. } => true
+        .Tool { .. } | .EditSound { .. } | .Tune { .. } | .ClipEffect { .. } | .Cleanup { .. } | .Voice { .. } | .Cover { .. } | .Web { .. } | .Beats { .. } | .Hear { .. } | .SpeechMusic { .. } | .Beatbox { .. } | .BeatboxPick { .. } | .Slices { .. } | .Beat { .. } => true
         .Groove { .. } | .Align { .. } | .Listen { action: .Choose } | .ClipSound { .. } | .NoteTones { .. } | .ClipColour { .. } | .MuteClips | .Lock { msg: .Clips } | .Open { menu: .ClipColour { .. } } => true
         .BeatMarks { .. } | .ChooseTake { .. } | .Takes { msg: .Keep } | .NewNotes { .. } | .DropWheels | .Launcher { act: .CopyClips } => true
         .Render { msg: .Bounce } | .Render { msg: .Flatten { .. } } | .Render { msg: .FlattenNow { .. } } => true

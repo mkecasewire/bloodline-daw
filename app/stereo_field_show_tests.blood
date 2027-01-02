@@ -1,0 +1,107 @@
+/// The half circle of the stereo tool. The test plays the host's part and lets a real ear listen to the real effect.
+namespace app;
+
+/// A report for the open stereo tool about two sounds of one second, as it comes out with these settings.
+priv fn field_report(own: [f32], other: [f32], settings: [(u64, f64)]) -> Vec<f32> {
+    let .Some(d) = move fx.Device.new(catalog.STEREO_TOOL, 48000.0) else { assert false; return [] }
+    for (i, value) in settings { assert d.set(i.to_u32(), value) }
+    d.reset()
+    let (l, r) = (own.to_vec(), other.to_vec())
+    let ear = fx.StereoEar.new()
+    ear.feed(false, l, r)
+    d.process(mut l, mut r)
+    ear.feed(true, l, r)
+    let report = report_of(0.0, -12.0, -12.0, -12.0)
+    let heard: Vec<f32> = Vec.filled(fx.STEREO_HEARD, 0.0)
+    ear.read(mut heard)
+    report.append_copy(heard)
+    report
+}
+
+priv fn field_noise(seed: u64) -> Vec<f32> {
+    let x = seed
+    [{ x = (x * 48271) % 2147483647; x.to_f32() / 2147483647.0 - 0.5 } for _ in 0..4000u64]
+}
+
+/// The directions that are not in the centre, after the effect.
+priv fn field_shown(r: Rig) -> Vec<u64> {
+    let levels = field_levels(r.m.effect_meters.field.heard, true)
+    [i for i in 0..levels.len() if levels[i] > -FIELD_RANGE]
+}
+
+test "a mono sound and a width of 0 are a line in the middle, and a side turned over brings the word for trouble" {
+    let (one, two) = (field_noise(5), field_noise(77))
+    let wide: u64 = 12
+    let cases: Vec<(Vec<f32>, Vec<(u64, f64)>, u64, str)> = [
+        (one.clone(), [], 1u64, "Together"), (two.clone(), [(catalog.ST_WIDTH, 0.0f64)], 1, "Together")
+        (two.clone(), [], wide, "Very wide"), (one.clone(), [(catalog.ST_INVERT_R, 1.0)], 1, "Cancels")
+    ]
+    for (other, settings, places, word) in cases {
+        let (r, id) = metered("Stereo tool")
+        assert r.m.measured_effect(id, field_report(one, other, settings))
+        r.redraw()
+        let shown = field_shown(r)
+        if places == 1 { assert shown == (if word == "Cancels" { [fx.STEREO_PLACES / 2] } else { [0u64] }) } else { assert shown.len() > places }
+        assert agrees_word(field_agrees(r.m.effect_meters.field.heard)) == word
+    }
+}
+
+test "the half circle rests in silence and takes no damaged report" {
+    let (r, id) = metered("Stereo tool")
+    let one = field_noise(5)
+    let report = field_report(one, one, [])
+    assert r.m.measured_effect(id, report) && !r.m.effect_meters.field.charts.is_empty()
+    report[WATCHED + 3] = std.f32.NAN
+    assert !r.m.measured_effect(id, report) && !r.m.measured_effect(id, report[..WATCHED + 9])
+    let quiet = report_of(0.0, -120.0, -120.0, -120.0)
+    quiet.append_copy(Vec.filled<f32>(fx.STEREO_HEARD, 0.0))
+    assert r.m.measured_effect(id, quiet) && r.m.effect_meters.field.charts.is_empty()
+    r.redraw()
+}
+
+test "without sound the picture shows what the settings do to sound from everywhere" {
+    let v = [p.default for p in catalog.params(catalog.STEREO_TOOL)]
+    let same = field_example(v)
+    for x in field_levels(same, true) { assert std.f64.abs(x) < 0.01 }
+    v[catalog.ST_WIDTH] = 0.0
+    let narrow = field_levels(field_example(v), true)
+    for i in 1..narrow.len() { assert narrow[i] == -FIELD_RANGE }
+    v[catalog.ST_WIDTH] = 100.0
+    v[catalog.ST_BALANCE] = 60.0
+    let leans = field_levels(field_example(v), true)
+    assert leans[6] > leans[26] + 3.0
+}
+
+test "the border is dragged along the bar as one undo step, and the switches turn a side over" {
+    let (r, id) = metered("Stereo tool")
+    let .Some(found) = r.m.song.device(id) else { assert false; return }
+    let .Some(c) = r.m.picture_plot(found.to_owned()) else { assert false; return }
+    // The bar lies above the line of words, 8 within the box and its border.
+    let left = c.x - PLOT_X + 9.0
+    let wide = c.w + PLOT_X + 8.0 - 2.0 - 16.0
+    let y = c.y + c.h + 20.0 - FIELD_WORDS_H - FIELD_BAR_H / 2.0 - 1.0
+    let steps = r.m.song.steps().len()
+    r.drag(0, (left, y), (left + wide * field_part(120.0), y))
+    assert std.f64.abs(shown_value(r, catalog.ST_MONO_BELOW) - 120.0) < 8.0 && r.m.song.steps().len() == steps + 1
+    r.drag(0, (left + wide * field_part(120.0), y), (left - 30.0, y))
+    assert shown_value(r, catalog.ST_MONO_BELOW) == 0.0
+    // Beyond its range it stops at the most that the setting takes.
+    r.drag(0, (left, y), (left + wide, y))
+    assert shown_value(r, catalog.ST_MONO_BELOW) == 500.0
+    press_on(mut r, "Turn the left side over", 0)
+    assert shown_value(r, catalog.ST_INVERT_L) == 1.0
+    press_on(mut r, "Turn the left side over", 0)
+    press_on(mut r, "Turn the right side over", 0)
+    assert shown_value(r, catalog.ST_INVERT_L) == 0.0 && shown_value(r, catalog.ST_INVERT_R) == 1.0
+}
+
+test "the keyboard walks around the upper half only" {
+    let f = StereoField {}
+    f.show(.Inspect { index: 16 })
+    f.show(.Inspect { index: 17 })
+    assert f.state.active == .Some(48)
+    f.show(.Inspect { index: 47 })
+    assert f.state.active == .Some(16)
+    f.show(.Leave)
+    assert f.state.active.is_none()
+}

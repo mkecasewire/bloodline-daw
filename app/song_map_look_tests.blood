@@ -1,0 +1,99 @@
+/// What the song map shows besides the clips.
+namespace app
+
+// Where a beat lies among `n` places.
+priv fn loud_at(r: Rig, xs: [f64], beat: f64) -> f64 { xs[std.f64.round(beat / r.m.map_beats() * (xs.len() - 1).to_f64()).to_u64()] }
+
+test "on the song map a loud chorus is higher than the verse, for recordings and for notes" {
+    let r = Rig.new()
+    r.m.song.set_loop(0.0, 12.0)
+    // The clips lie at 0, 4 and 8 beats. The last one is the chorus.
+    let (verse, chorus) = (r.m.song.project().clips[0].id, r.m.song.project().clips[1].id)
+    assert r.m.song.set_clip_gain(verse, 0.2)
+    let xs = r.m.map_loudness(121)
+    assert loud_at(r, xs, 10.0) > 0.99 && loud_at(r, xs, 2.0) > 0.1 && loud_at(r, xs, 2.0) < 0.5
+    // A quieter fader lowers only its own track, and a muted one is silent.
+    let b = r.m.song.project().tracks[1].id
+    assert r.m.song.set_track_gain(b, 0.5)
+    let ys = r.m.map_loudness(121)
+    assert loud_at(r, ys, 6.0) < 0.8 && loud_at(r, ys, 10.0) > 0.99
+    assert r.m.song.set_track_mute(b, true)
+    assert loud_at(r, r.m.map_loudness(121), 6.0) == 0.0
+    assert r.m.song.clip(chorus).is_some()
+
+    let n = Rig.empty()
+    let t = n.m.song.add_track("Keys") ?? 0
+    let played = [notes.Note { start: i.to_f64(), length: 1.0, pitch: 60, velocity: if i < 8 { 0.3 } else { 1.0 } } for i in 0..16]
+    assert n.m.song.add_note_clip(t, "Song", 0.0, 16.0, played).is_some()
+    n.redraw()
+    let zs = n.m.map_loudness(121)
+    assert loud_at(n, zs, 12.0) > 0.99 && loud_at(n, zs, 4.0) > 0.0 && loud_at(n, zs, 4.0) < 0.5
+}
+
+test "the song map draws the loudness as a line, and nothing for a silent song" {
+    let r = Rig.new()
+    let before = r.s.shell.core.fb.strokes.len()
+    for t in [x.id for x in r.m.song.project().tracks] { assert r.m.song.set_track_mute(t, true) }
+    r.redraw()
+    assert before > r.s.shell.core.fb.strokes.len() + 50
+}
+
+test "dragging an end of the box on the song map zooms, also with named parts above" {
+    let r = Rig.new()
+    r.m.song.set_loop(0.0, 100.0)
+    assert r.m.song.add_marker(8.0, "Chorus").is_some()
+    r.redraw()
+    let (zoom, end) = (r.m.zoom, r.m.map_box().1)
+    r.drag(0, (end, BAR_H + 5.0), (end / 2.0, BAR_H + 5.0))
+    assert std.f64.abs(r.m.zoom - zoom * 2.0) < 0.1 && r.m.left == 0.0
+}
+
+// Whether the line down from the beginning of a part is painted on the map at a beat.
+priv fn part_painted(r: Rig, beat: f64) -> bool {
+    let x = std.f64.floor(beat * r.m.map_zoom())
+    for q in r.s.shell.core.fb.quads {
+        let at = std.simd.f32x4.to_array(q.rect)
+        if at[0].to_f64() == x && at[1].to_f64() == BAR_H && at[2] == 1.0 && at[3].to_f64() == MAP_TALL { return true }
+    }
+    false
+}
+
+test "playing and scrolling neither paint the song map again nor calculate its loudness, and a change does" {
+    let r = Rig.new()
+    let other = Rig.new()
+    r.m.song.set_loop(0.0, 100.0)
+    other.m.song.set_loop(0.0, 100.0)
+    assert r.m.song.add_marker(40.0, "Chorus").is_some() && other.m.song.add_marker(60.0, "Chorus").is_some()
+    r.redraw()
+    r.redraw()
+    assert part_painted(r, 40.0) && r.m.map_line[0].data.is_some()
+    // Another song with the same revision, and an empty line: what is painted or calculated again shows them.
+    let stamp = r.m.map_stamp()
+    r.m.song = std.mem.replace(mut other.m.song, session.Session.new())
+    assert r.m.map_stamp() == stamp
+    r.m.map_line = [MapLine { stamp, beats: r.m.map_beats(), w: r.m.w, data: .None }]
+    let (box, head) = (r.m.map_box(), r.m.playhead())
+    r.key(0, 32.0)
+    for _ in 0..10 { r.send(0, 0, 0.0, 0.0) }
+    assert r.m.clock.playing && r.m.playhead() > head && part_painted(r, 40.0) && !part_painted(r, 60.0)
+    r.m.left = 20.0
+    r.redraw()
+    assert r.m.map_box() != box && part_painted(r, 40.0) && r.m.map_line[0].data.is_none()
+    assert r.m.song.set_clip_gain(r.m.song.project().clips[0].id, 0.5)
+    r.redraw()
+    assert !part_painted(r, 40.0) && part_painted(r, 60.0) && r.m.map_line[0].data.is_some()
+}
+
+test "the area under the line of the song map is repainted for the dark theme" {
+    let r = Rig.new()
+    let .Some(p) = Repaint.of(.Dark, false) else { assert false
+ return }
+    let tris = [x for x in r.s.shell.core.fb.tris]
+    // It fades to nothing at the bottom, so look where it can be seen.
+    let i = tris.find_index({ t => std.simd.f16x4.to_array(t.ink_a)[3] > 0.0 }) ?? tris.len()
+    assert i < tris.len()
+    let old = std.simd.f16x4.to_array(tris[i].ink_a)
+    p.tris(mut tris[0..tris.len()])
+    let new = std.simd.f16x4.to_array(tris[i].ink_a)
+    assert new[0] != old[0] && new[3] == old[3]
+}

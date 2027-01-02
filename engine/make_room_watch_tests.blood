@@ -1,0 +1,51 @@
+/// What an open Make room reports of the other track, without changing the sound.
+namespace engine
+
+priv fn room_watch_plan(follow: bool) -> Vec<f64> {
+    let words = with_devices(plan([1.0, 2.0], [clip(0.0, 1.0, 0.0, 0.0, 16_000.0), clip(1.0, 2.0, 0.0, 0.0, 16_000.0)]), [(13.0, 0.0, catalog.MAKE_ROOM)])
+    if follow { words[32 + 2] = 4.0 }
+    words[38 + catalog.MAKE_FROM] = 20.0
+    words[38 + catalog.MAKE_TO] = 20_000.0
+    words[38 + catalog.MAKE_THRESHOLD] = -50.0
+    words
+}
+
+priv fn room_watch_engine(follow: bool, key_level: f32) -> Engine {
+    let e = open()
+    let tone: Vec<f32> = [(0.4 * std.f64.sin(std.f64.TAU * 500.0 * i.to_f64() / RATE)).to_f32() for i in 0..16_000]
+    let key: Vec<f32> = [(key_level.to_f64() * std.f64.sin(std.f64.TAU * 500.0 * i.to_f64() / RATE)).to_f32() for i in 0..16_000]
+    assert e.begin_sample(1, 1, 16_000) && e.write_sample(1, 0, 0, tone)
+    assert e.begin_sample(2, 1, 16_000) && e.write_sample(2, 0, 0, key)
+    assert e.set_plan(room_watch_plan(follow)) == PLAN_OK
+    e
+}
+
+test "an open make room reports the other track and the gap, and the sound stays the same" {
+    let e = room_watch_engine(true, 0.4)
+    let plain = room_watch_engine(true, 0.4)
+    e.set_watch(13)
+    assert e.play(0.0) && plain.play(0.0)
+    assert render(mut e, 8_000, 128) == render(mut plain, 8_000, 128)
+    let small: Vec<f32> = [1.0]
+    assert e.read_watch(mut small) == WATCHED + fx.MAKE_ROOM_HEARD && small[0] == 1.0
+    let out: Vec<f32> = Vec.filled(WATCHED + fx.MAKE_ROOM_HEARD, 9.0)
+    assert e.read_watch(mut out) == out.len()
+    let most_key: f32 = -120.0
+    let most_cut: f32 = 0.0
+    for i in 0..fx.MAKE_ROOM_BANDS {
+        most_key = std.f32.max(most_key, out[WATCHED + i])
+        most_cut = std.f32.max(most_cut, out[WATCHED + fx.MAKE_ROOM_BANDS + i])
+    }
+    assert most_key > -40.0 && most_cut > 1.0
+    assert render_without_heap(mut e, 8) == 1024
+}
+
+test "without the other track playing an open make room reports no gap" {
+    let e = room_watch_engine(true, 0.0)
+    e.set_watch(13)
+    assert e.play(0.0)
+    let _ = render(mut e, 8_000, 128)
+    let out: Vec<f32> = Vec.filled(WATCHED + fx.MAKE_ROOM_HEARD, 9.0)
+    assert e.read_watch(mut out) == out.len()
+    for i in 0..fx.MAKE_ROOM_BANDS { assert out[WATCHED + fx.MAKE_ROOM_BANDS + i] == 0.0 }
+}

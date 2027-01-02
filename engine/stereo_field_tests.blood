@@ -1,0 +1,31 @@
+/// The stereo tool in a song: what the engine reports about the directions while the effect is open.
+namespace engine
+
+test "an open stereo tool reports the directions before and after it, without memory" {
+    for (width, turned) in [(0.0f64, 0.0f64), (100.0, 1.0)] {
+        let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 90_000.0)]), [(13.0, 0.0, catalog.STEREO_TOOL)])
+        // The settings stand behind the header, one track and one device.
+        words[20 + 6 + 6 + catalog.ST_WIDTH] = width
+        words[20 + 6 + 6 + catalog.ST_INVERT_L] = turned
+        let e = open()
+        let seed = 5u64
+        let noise: Vec<f32> = []
+        for _ in 0..90_000 {
+            seed = (seed * 48271) % 2147483647
+            noise.push(seed.to_f32() / 2147483647.0 - 0.5)
+        }
+        assert e.begin_sample(1, 1, 90_000) && e.write_sample(1, 0, 0, noise)
+        assert e.set_plan(words) == PLAN_OK
+        e.set_watch(13)
+        assert e.play(0.0)
+        let _ = render(mut e, 20_000, 128)
+        let small: Vec<f32> = [1.0]
+        assert e.read_watch(mut small) == WATCHED + fx.STEREO_HEARD && small[0] == 1.0
+        let out: Vec<f32> = Vec.filled(WATCHED + fx.STEREO_HEARD, 9.0)
+        assert e.read_watch(mut out) == out.len()
+        let (before, after) = (out[WATCHED..WATCHED + fx.STEREO_EACH].to_vec(), out[WATCHED + fx.STEREO_EACH..].to_vec())
+        assert before[0] > 1.0 && before[16] == 0.0
+        if turned == 1.0 { assert after[16] > 1.0 && after[0] < 0.01 * after[16] } else { assert after[0] > 1.0 && after[16] == 0.0 }
+        assert render_without_heap(mut e, 40) == 5120
+    }
+}

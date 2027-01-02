@@ -45,8 +45,10 @@ Your song is the sound, or load the demo song if yours is empty. The loop plays,
 Press **Plain** and **Changed** as often as you like, then choose. Both are equally loud, so you hear the change and not the
 level. The first seconds may still differ a little while the app measures your song.
 
-The answer shows the [effect](words.md#effect) that did it. Right answers make the questions harder and wrong ones easier. This browser keeps
-your best results.
+The answer shows the [effect](words.md#effect) that did it. Right answers make the questions harder and wrong ones easier. After each
+answer you see whether it was right and what it really was, and you can hear both again. A ring for each game shows the
+mean of the last ten rounds, and a small line shows whether it goes up. This browser keeps those rounds and your best
+results. **Forget results…** asks once before it deletes them.
 
 ## Nothing in the song changes
 

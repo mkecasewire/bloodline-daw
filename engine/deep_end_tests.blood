@@ -40,3 +40,29 @@ test "a lane brings the deep end in, the same in any block size and without the 
         for i in 0..first.len() { assert (other[i] - first[i]).abs() < 0.0005 }
     }
 }
+
+test "an open deep end reports the tone that it adds as the spectrum has it, and the sound stays the same" {
+    let e = deep_watch_engine()
+    let plain = deep_watch_engine()
+    e.set_watch(5)
+    assert e.play(0.0) && plain.play(0.0)
+    assert render(mut e, 8000, 128) == render(mut plain, 8000, 128)
+    let small: Vec<f32> = [1.0]
+    assert e.read_watch(mut small) == WATCHED + DEEP_HEARD && small[0] == 1.0
+    let out: Vec<f32> = Vec.filled(WATCHED + DEEP_HEARD, 9.0)
+    assert e.read_watch(mut out) == out.len()
+    // The octave under 98 Hz. Band 4 after the effect is the one around 50 Hz.
+    assert (out[WATCHED + 1] - 49.0).abs() < 0.3 && (out[WATCHED] - out[6 + meter.SPECTRUM_BANDS + 4]).abs() < 2.0
+    e.stop()
+    let _ = render(mut e, 24_000, 128)
+    assert e.read_watch(mut out) == out.len() && out[WATCHED] == meter.FLOOR_DB && out[WATCHED + 1] == 0.0
+}
+
+priv fn deep_watch_engine() -> Engine {
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 16_000.0)]), [(5.0, 0.0, catalog.DEEP)])
+    let sample = Vec.from_fn(16_000) { i => (0.3 * std.f64.sin(std.f64.TAU * 98.0 * i.to_f64() / 8000.0)).to_f32() }
+    let e = open()
+    assert e.begin_sample(1, 1, 16_000) && e.write_sample(1, 0, 0, sample)
+    assert e.set_plan(words) == PLAN_OK
+    e
+}

@@ -221,8 +221,8 @@ priv fn Reverb.next_losses(mut r: Reverb) {
 
 priv fn Reverb.tune(mut r: Reverb) {
     let hz = r.low_cut.now.to_f32()
-    r.cut_l.set_params_at_sr(hz, FLAT_Q, r.rate.to_f32())
-    r.cut_r.set_params_at_sr(hz, FLAT_Q, r.rate.to_f32())
+    r.cut_l.set_params(hz, FLAT_Q, r.rate.to_f32())
+    r.cut_r.set_params(hz, FLAT_Q, r.rate.to_f32())
 }
 
 priv fn reverb_reset(mut r: Reverb) {

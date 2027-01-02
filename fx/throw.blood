@@ -102,6 +102,12 @@ priv struct Throw {
     pressed: bool = false
     keyed: bool = false
     bpm: f64 = DEFAULT_BPM
+    // For the picture in the app, since the last `throw_marks`: how far Throw was open, the loudest echo and room as they are
+    // heard, and the word that it threw by itself: its length, 0 for none, and the place in `pre_at` after its end.
+    seen_gate: f32 = 0.0
+    seen_wet: f32 = 0.0
+    seen_word: u64 = 0
+    seen_end: u64 = 0
 }
 
 priv fn new_throw(rate: f64) -> Throw {
@@ -136,6 +142,21 @@ priv fn throw_delay_frames(u: Throw, bpm: f64) -> u64 {
 
 priv fn throw_open(mut u: Throw, snap: bool) {
     glide_to(mut u.gate, if u.pressed || u.keyed { 1.0 } else { 0.0 }, if snap { 0 } else { frames_in(THROW_FADE_S, u.rate) })
+}
+
+/// What it threw since the last call: how far Throw was open, from 0 to 1, the loudest sample of the echo and the room as they are
+/// heard, and how many seconds ago the word ended that it threw by itself, and how long that was; 0 for none.
+@budget(max_heap_allocs: 0)
+priv fn throw_marks(mut u: Throw) -> [f32; 4] {
+    let marks: [f32; 4] = [u.seen_gate, u.seen_wet, 0.0, 0.0]
+    if u.seen_word > 0 {
+        marks[2] = ((u.pre_at - u.seen_end).to_f64() / u.rate).to_f32()
+        marks[3] = (u.seen_word.to_f64() / u.rate).to_f32()
+    }
+    u.seen_gate = 0.0
+    u.seen_wet = 0.0
+    u.seen_word = 0
+    marks
 }
 
 /// While a key sounds the voice is thrown.
@@ -196,6 +217,7 @@ priv fn throw_reset(mut u: Throw) {
     u.since_throw = frames_in(10.0, u.rate)
     u.last_sound_at = 0
     u.env = 0.0
+    let _ = throw_marks(mut u)
     for c in mut u.combs_l { std.slice.fill(mut c.buf, 0.0); c.pos = 0; c.lp = 0.0 }
     for c in mut u.combs_r { std.slice.fill(mut c.buf, 0.0); c.pos = 0; c.lp = 0.0 }
     for a in mut u.ap_l { std.slice.fill(mut a.buf, 0.0); a.pos = 0 }
@@ -256,6 +278,8 @@ priv fn throw_process(mut u: Throw, mut left: [f32], mut right: [f32], bpm: f64)
                         u.feed_from = u.last_sound_at + pre_size - word_len + 1
                         u.feed_len = word_len
                         u.feed_pos = 0
+                        u.seen_word = word_len
+                        u.seen_end = u.last_sound_at + 1
                         u.since_throw = 0
                     }
                     u.in_sound = false
@@ -267,6 +291,7 @@ priv fn throw_process(mut u: Throw, mut left: [f32], mut right: [f32], bpm: f64)
 
         // Compute the thrown signal: manual gate on live input + optional one-shot word feeder.
         let gate = glide_next(mut u.gate).to_f32()
+        u.seen_gate = std.num.max(u.seen_gate, gate)
         let send_l = dry_l * gate
         let send_r = dry_r * gate
         if u.feed_pos < u.feed_len {
@@ -332,6 +357,7 @@ priv fn throw_process(mut u: Throw, mut left: [f32], mut right: [f32], bpm: f64)
         }
         let wet_l = (echo_l + wet_rev_l * room_amt) * duck_gain
         let wet_r = (echo_r + wet_rev_r * room_amt) * duck_gain
+        u.seen_wet = std.num.max(u.seen_wet, std.num.max(wet_l.abs(), wet_r.abs()) * mix)
         left[i] = within(left[i] + wet_l * mix, LOUDEST)
         right[i] = within(right[i] + wet_r * mix, LOUDEST)
     }

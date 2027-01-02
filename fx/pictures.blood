@@ -9,19 +9,26 @@ pub const PICTURE_RATE: f64 = 48_000.0
 /// The wave that the pictures of the saturator and the bitcrusher show, in Hz, and its peak.
 pub const PICTURE_HZ: f64 = 500.0
 pub const PICTURE_PEAK: f64 = 0.6
-/// The rate of the hit that `picture_hit` shapes. The effect sounds the same at every rate.
+/// The rate that `picture_shaped` works at. The effect sounds the same at every rate.
 pub const HIT_RATE: f64 = 16_000.0
 
 /// The wave of the pictures at a place in its period.
 pub fn picture_wave(turn: f64) -> f64 { PICTURE_PEAK * std.f64.sin(TAU_F64 * turn) }
 
-/// Two periods of that wave after a saturator, `each` values a period, once the filters have settled.
-pub fn picture_saturated(v: [f64], each: u64) -> Vec<f64> {
+/// What one of the saturator's curves makes of a level that Drive has raised already, without Tone, Output and Mix.
+pub fn picture_bend(curve: u64, level: f64) -> f64 {
+    let w = [if k == curve { 1.0 } else { 0.0f64 } for k in 0..4u64]
+    sat_eval(level, 1.0, w[0], w[1], w[2], w[3], std.f64.tanh(SAT_TUBE_BIAS))
+}
+
+/// Two periods of a sine as high as `peak` after a saturator, `each` values a period, once the filters have settled.
+pub fn picture_saturated(v: [f64], each: u64, peak: f64) -> Vec<f64> {
+    let wave = [peak * std.f64.sin(TAU_F64 * i.to_f64() / each.to_f64()) for i in 0..each]
     let curve = v[SAT_CURVE].to_u64()
     let w = [if k == curve { 1.0 } else { 0.0f64 } for k in 0..4u64]
     let drive = db_to_gain(v[SAT_DRIVE])
     let off = std.f64.tanh(SAT_TUBE_BIAS)
-    let shaped = [sat_eval(picture_wave(i.to_f64() / each.to_f64()), drive, w[0], w[1], w[2], w[3], off) for i in 0..each]
+    let shaped = [sat_eval(wave[i], drive, w[0], w[1], w[2], w[3], off) for i in 0..each]
     // Only the tube curve moves the middle, which a filter far below hearing puts back.
     let middle: f64 = 0.0
     for y in shaped { middle += y / each.to_f64() }
@@ -35,7 +42,7 @@ pub fn picture_saturated(v: [f64], each: u64) -> Vec<f64> {
         let clean = shaped[i % each] - (if curve == SAT_TUBE.to_u64() { middle } else { 0.0 })
         let soft = svf64_step(mut tone, clean).0
         if i < 3 * each { continue }
-        out.push(picture_wave(i.to_f64() / each.to_f64()) * (1.0 - mix) + (if dull { soft } else { clean }) * gain * mix)
+        out.push(wave[i % each] * (1.0 - mix) + (if dull { soft } else { clean }) * gain * mix)
     }
     out
 }
@@ -47,11 +54,6 @@ priv fn picture_run(kind: u32, v: [f64], rate: f64, mut left: [f32], mut right: 
             let u = new_bitcrusher(rate)
             for i in 0..v.len() { bitcrusher_set(mut u, i, v[i], true) }
             bitcrusher_process(mut u, mut left, mut right)
-        }
-        catalog.TRANSIENT_SHAPER => {
-            let u = new_transient_shaper(rate)
-            for i in 0..v.len() { transient_shaper_set(mut u, i, v[i], true) }
-            transient_shaper_process(mut u, mut left, mut right)
         }
         _ => {
             let u = new_stereo_tool(rate)
@@ -76,14 +78,30 @@ pub fn picture_hit(t: f64) -> f64 {
     PICTURE_PEAK * std.f64.max(bare, 0.0316)
 }
 
-/// The level of that hit after a transient shaper, `frames` values at `HIT_RATE` from `before` seconds before it.
-pub fn picture_shaped_hit(v: [f64], before: f64, frames: u64) -> Vec<f64> {
-    // The other sounds have been there for a while, so the effect is at rest when the hit comes.
-    let rest = frames_in(0.1, HIT_RATE)
-    let left = [picture_hit((i.to_f64() - rest.to_f64()) / HIT_RATE - before).to_f32() for i in 0..rest + frames]
-    let right = left.clone()
-    picture_run(catalog.TRANSIENT_SHAPER, v, HIT_RATE, mut left, mut right)
-    [x.to_f64() for x in left[rest..]]
+/// The outline of a sound after a transient shaper: for each of these levels, which last `HIT_STEP_S`, the level that comes out and
+/// the share of Attack in the change, from 0 to 1.
+pub fn picture_shaped(v: [f64], levels: [f64]) -> Vec<(f64, f64)> {
+    let u = new_transient_shaper(HIT_RATE)
+    for i in 0..v.len() { transient_shaper_set(mut u, i, v[i], true) }
+    let each = frames_in(HIT_STEP_S, HIT_RATE)
+    let out: Vec<(f64, f64)> = []
+    let share: f64 = 0.5
+    if levels.is_empty() { return out }
+    // What sounds at the start has been there for a while, so the effect is at rest when the hit comes.
+    let rest = frames_in(0.1, HIT_RATE) / each
+    for k in 0..rest + levels.len() {
+        let level = levels[std.u64.saturating_sub(k, rest)].to_f32()
+        let left = [level for _ in 0..each]
+        let right = left.clone()
+        transient_shaper_process(mut u, mut left, mut right)
+        if k < rest { continue }
+        let (attack, sustain) = (std.f64.abs(u.by_attack), std.f64.abs(u.by_sustain))
+        let most: f64 = 0.0
+        for x in left { most = std.num.max(most, x.to_f64()) }
+        if attack + sustain > 0.0 { share = attack / (attack + sustain) }
+        out.push((most, share))
+    }
+    out
 }
 
 /// A circle of `points` places between left and right after a stereo tool, as left and right. Even noise fills a circle.
@@ -156,3 +174,217 @@ pub fn picture_high_decay(v: [f64], rate: f64) -> f64 {
 
 /// When the first echo of a reverb arrives, in seconds.
 pub fn picture_first_echo(v: [f64]) -> f64 { v[REVERB_PRE_DELAY] / 1000.0 + LINE_MS[0] / 1000.0 * v[REVERB_SIZE] / 100.0 }
+
+/// When the sixteen ways through the room of a reverb come back for the first time, in seconds and in order.
+pub fn picture_reflections(v: [f64]) -> Vec<f64> { [v[REVERB_PRE_DELAY] / 1000.0 + ms / 1000.0 * v[REVERB_SIZE] / 100.0 for ms in LINE_MS] }
+
+/// The side, delay in ms, pitch in cents and loss in dB of one Doubler voice at a position in the song.
+/// As on a fresh start there. The display leaves out the short read window that wraps to hold a steady pitch.
+/// The pitch is that of the detuning together with the bend of a delay that wanders: up while it gets shorter.
+pub fn picture_double(v: [f64], k: u64, seconds: f64) -> (f64, f64, f64, f64) {
+    if k >= DBL_COPIES_MOST || v.len() < catalog.DBL_PARAMS { return (0.0, 0.0, 0.0, 0.0) }
+    let speed = v[catalog.DBL_SPEED]
+    let turn = seconds * speed * DBL_PACE[k] + DBL_SEED[k] * 7.0
+    let wander = v[catalog.DBL_WANDER] / 100.0
+    let far = std.num.min(DBL_WANDER_S, DBL_WANDER_BEND / (TAU_F64 * 1.53 * speed)) * wander
+    let delay = v[catalog.DBL_DELAY] + v[catalog.DBL_SPREAD] * DBL_LATE[k] + 1000.0 * far * (1.0 + doubler_wave(turn))
+    let soft = 0.6 * DBL_SOFT[k] + 0.2 * wander * (1.0 + doubler_wave(turn * 1.27 + 0.25))
+    // How fast `doubler_wave` goes up there.
+    let rise = TAU_F64 * (0.6 * std.f64.cos(TAU_F64 * turn) + 0.4 * 1.6180339887498949 * std.f64.cos(TAU_F64 * (turn * 1.6180339887498949 + 0.3)))
+    let bend = 1200.0 * std.f64.ln(1.0 - far * rise * speed * DBL_PACE[k]) / std.f64.ln(2.0)
+    (v[catalog.DBL_WIDTH] / 100.0 * DBL_SIDE[k], delay, v[catalog.DBL_DETUNE] * DBL_TUNE[k] + bend, v[catalog.DBL_UNEVEN] * soft)
+}
+
+/// Static wet curve of the clipper, in dB after Drive, before the true peak guard.
+pub fn clip_curve_db(input: f64, ceiling: f64, knee: f64) -> f64 {
+    20.0 * std.f64.log10(clip_mag(db_to_gain(input), db_to_gain(ceiling), knee / 100.0))
+}
+
+/// Hundredths of a semitone that Tape machine or Worn tape and vinyl bend the pitch at `t` seconds.
+/// Uses the same wow and flutter as the effect. Mix of Tape machine scales the delay, so it scales the bend.
+/// `run` is how far a Worn tape stop has gone, 1 while it plays and 0 once it has halted.
+pub fn tape_waver_cents(kind: u32, v: [f64], seed: u64, t: f64, run: f64) -> f64 {
+    let speed = tape_waver_speed(kind, v, seed, t) * std.f64.clamp(run, 0.0, 1.0)
+    if speed <= 0.0001 { return -2400.0 }
+    1200.0 * std.f64.log2(speed)
+}
+
+/// How fast the tape runs at `t` from wow and flutter, 1 being even. A stop is `run`, not this.
+pub fn tape_waver_speed(kind: u32, v: [f64], seed: u64, t: f64) -> f64 {
+    if kind == catalog.TAPE_MACHINE { return tape_machine_speed(v, t) }
+    if kind == catalog.WORN { return worn_speed(v, seed, t) }
+    1.0
+}
+
+/// How far a stop or a start has gone after `since` seconds. `from` is the speed when Stop last changed.
+pub fn tape_waver_run(stop: bool, stop_time: f64, since: f64, from: f64) -> f64 {
+    let time = std.f64.max(0.1, stop_time)
+    let start = std.f64.clamp(from, 0.0, 1.0)
+    if stop { std.f64.max(0.0, start - since / time) } else { std.f64.min(1.0, start + since / time) }
+}
+
+/// How far a Worn tape dropout has faded the sound after `t` seconds from a reset, 0 to 1. Tape machine has none.
+/// Walks the same two random numbers a frame as `fx/worn.blood`.
+pub fn tape_waver_drop(kind: u32, v: [f64], seed: u64, t: f64) -> f64 {
+    if kind != catalog.WORN { return 0.0 }
+    let w = tape_worn_drop_begin(seed)
+    let frames = std.f64.round(std.f64.max(0.0, t) * PICTURE_RATE).to_u64()
+    tape_worn_drop_now(tape_worn_drop_advance(w, v, frames), v)
+}
+
+/// How fast the reels turn. 0 when nothing is heard. `run` is the stop of Worn tape.
+pub fn tape_waver_reel(kind: u32, v: [f64], seed: u64, t: f64, heard: bool, run: f64) -> f64 {
+    if !heard { return 0.0 }
+    tape_waver_speed(kind, v, seed, t) * std.f64.clamp(run, 0.0, 1.0)
+}
+
+/// The dropout state of Worn tape, as `worn_begin` and each frame of `worn_process` leave it.
+@derive(Copy)
+pub struct TapeWornDrop {
+    pub random: u64 = 0
+    pub drop_due: f64 = 1.0
+    pub drop_left: u64 = 0
+    pub dropped: f64 = 0.0
+}
+
+/// Puts the noise at its beginning, with the seed of the device.
+pub fn tape_worn_drop_begin(seed: u64) -> TapeWornDrop {
+    // Worn tape keeps the counter, and each draw returns the scatter of the counter after one step.
+    let start = worn_scatter_pic(seed.wrapping_add(1))
+    let (after_click, _) = tape_worn_draw(start)
+    let (after_drop, drop_bits) = tape_worn_draw(after_click)
+    let drop_due = worn_wait_pic(drop_bits)
+    let (after_wow, _) = tape_worn_draw(after_drop)
+    let (random, _) = tape_worn_draw(after_wow)
+    TapeWornDrop { random, drop_due, drop_left: 0, dropped: 0.0 }
+}
+
+/// One frame of the dropouts, then the second random number of that frame, as the effect takes them.
+pub fn tape_worn_drop_step(w: TapeWornDrop, v: [f64]) -> TapeWornDrop {
+    let make = WORN_DROPS[worn_kind_of(v)]
+    let share = std.num.min(1.0, (if v.len() > 11 { v[11] } else { 0.0 }) / 100.0 * (if v.len() > 1 { v[1] } else { 100.0 }) / 100.0)
+    let drops = share * make.0 / PICTURE_RATE
+    let edge = std.f64.max(1.0e-6, make.2)
+    let drop_step = 1.0 / (edge * PICTURE_RATE)
+    let (drawn, dice) = tape_worn_draw(w.random)
+    let drop_due = w.drop_due - drops
+    let drop_left = w.drop_left
+    if drop_due <= 0.0 {
+        drop_due = worn_wait_pic(dice)
+        drop_left = frames_in(make.1 * (0.5 + worn_unit_pic(dice >> 32)), PICTURE_RATE)
+    }
+    let dropped = w.dropped
+    if drop_left > 0 {
+        drop_left -= 1
+        dropped = std.num.min(1.0, dropped + drop_step)
+    } else if dropped > 0.0 { dropped = std.num.max(0.0, dropped - drop_step) }
+    // The noise of the same frame takes the next number, whether or not a click follows.
+    let (random, _) = tape_worn_draw(drawn)
+    TapeWornDrop { random, drop_due, drop_left, dropped }
+}
+
+/// `frames` steps of the dropouts.
+pub fn tape_worn_drop_advance(w: TapeWornDrop, v: [f64], frames: u64) -> TapeWornDrop {
+    let out = w
+    for _ in 0..frames { out = tape_worn_drop_step(out, v) }
+    out
+}
+
+/// How far the current dropout has faded the sound, 0 to 1, as `kept` in the effect.
+pub fn tape_worn_drop_now(w: TapeWornDrop, v: [f64]) -> f64 {
+    if w.dropped <= 0.0 { return 0.0 }
+    let share = std.num.min(1.0, (if v.len() > 11 { v[11] } else { 0.0 }) / 100.0 * (if v.len() > 1 { v[1] } else { 100.0 }) / 100.0)
+    share * w.dropped * w.dropped * (3.0 - 2.0 * w.dropped)
+}
+
+priv fn tape_machine_speed(v: [f64], t: f64) -> f64 {
+    let wow = std.f64.clamp(if v.len() > 6 { v[6] } else { 0.0 }, 0.0, 0.5) * 0.01
+    let flt = std.f64.clamp(if v.len() > 7 { v[7] } else { 0.0 }, 0.0, 0.5) * 0.01
+    let mix = std.f64.clamp(if v.len() > 9 { v[9] } else { 100.0 }, 0.0, 100.0) * 0.01
+    if wow <= 1.0e-7 && flt <= 1.0e-7 { return 1.0 }
+    let w_pk = wow * 1.41421356
+    let a1 = std.f64.clamp(0.62 * w_pk / (TAU_F64 * 0.61), 0.0, 0.0012)
+    let a2 = std.f64.clamp(0.45 * w_pk / (TAU_F64 * 1.37), 0.0, 0.0006)
+    let f_pk = flt * 1.41421356
+    let f1 = std.f64.clamp(0.72 * f_pk / (TAU_F64 * 7.3), 0.0, 0.0002)
+    let f2 = std.f64.clamp(0.68 * f_pk / (TAU_F64 * 12.9), 0.0, 0.00015)
+    // Delay in seconds is centre + mod_s * mix; speed is 1 minus how fast that delay grows.
+    let dmod = a1 * TAU_F64 * 0.61 * std.f64.cos(TAU_F64 * (0.61 * t))
+        + a2 * TAU_F64 * 1.37 * std.f64.cos(TAU_F64 * (0.31 + 1.37 * t))
+        + f1 * TAU_F64 * 7.3 * std.f64.cos(TAU_F64 * (0.17 + 7.3 * t))
+        + f2 * TAU_F64 * 12.9 * std.f64.cos(TAU_F64 * (0.63 + 12.9 * t))
+    1.0 - dmod * mix
+}
+
+priv const WORN_TURNS: [(f64, f64); 5] = [(0.8, 9.0), (1.2, 7.0), (0.5555555555555556, 5.0), (0.5, 11.0), (1.0, 6.0)]
+priv const WORN_DROPS: [(f64, f64, f64); 5] = [(1.5, 0.06, 0.01), (2.5, 0.12, 0.02), (0.8, 0.03, 0.005), (0.5, 1.2, 0.4), (4.0, 0.025, 0.004)]
+
+priv fn worn_kind_of(v: [f64]) -> u64 {
+    let k = if v.len() > 0 { v[0].to_u64() } else { 0 }
+    if k > 4 { 4 } else { k }
+}
+
+priv fn worn_speed(v: [f64], seed: u64, t: f64) -> f64 {
+    let wear = if v.len() > 1 { v[1] } else { 100.0 }
+    let wow_c = (if v.len() > 2 { v[2] } else { 0.0 }) * wear / 100.0
+    let flt_c = (if v.len() > 3 { v[3] } else { 0.0 }) * wear / 100.0
+    let (wow_hz, flt_hz) = WORN_TURNS[worn_kind_of(v)]
+    let (wow0, flt0) = worn_phases(seed)
+    let wow_r = std.f64.exp2(wow_c / 1200.0) - 1.0
+    let flt_r = std.f64.exp2(flt_c / 1200.0) - 1.0
+    let bend = wow_r * std.f64.sin(TAU_F64 * (wow0 + wow_hz * t)) + flt_r * std.f64.sin(TAU_F64 * (flt0 + flt_hz * t))
+    1.0 - bend
+}
+
+/// One step of the Worn tape counter, and the bits that step gives back.
+priv fn tape_worn_draw(counter: u64) -> (u64, u64) {
+    let next = counter.wrapping_add(0x9e3779b97f4a7c15)
+    (next, worn_scatter_pic(next))
+}
+
+priv fn worn_unit_pic(bits: u64) -> f64 { (bits & 0xffffffff).to_f64() / 4294967296.0 }
+
+priv fn worn_wait_pic(bits: u64) -> f64 { -std.f64.ln(1.0 - worn_unit_pic(bits)) }
+
+priv fn worn_phases(seed: u64) -> (f64, f64) {
+    let start = worn_scatter_pic(seed.wrapping_add(1))
+    let (after_click, _) = tape_worn_draw(start)
+    let (after_drop, _) = tape_worn_draw(after_click)
+    let (after_wow, wow_bits) = tape_worn_draw(after_drop)
+    let (_, flutter_bits) = tape_worn_draw(after_wow)
+    let wow = (wow_bits & 0xffffffff).to_f64() / 4294967296.0
+    (wow, (flutter_bits & 0xffffffff).to_f64() / 4294967296.0)
+}
+
+priv fn worn_scatter_pic(x: u64) -> u64 {
+    let a = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9)
+    let b = (a ^ (a >> 27)).wrapping_mul(0x94d049bb133111eb)
+    b ^ (b >> 31)
+}
+
+/// Cutoffs of the most recent processed frame, including note, envelope and LFO modulation.
+pub fn Device.filter_cutoffs(d: Device) -> (f64, f64, f64) {
+    if d.unit is .Filter(u) { return (u.coeff_l.fc, u.coeff_r.fc, u.cutoff.now) }
+    (0.0, 0.0, 0.0)
+}
+
+/// Frequency response of the two-pole stage with the same prewarping and blend as filter_process.
+/// Work in complex amplitudes until after the optional second stage and the dry/wet mix.
+pub fn filter_curve_db(p: [f64], hz: f64, cutoff: f64, rate: f64) -> f64 {
+    let fc = std.f64.clamp(cutoff, FLT_MIN_FC, std.f64.min(FLT_MAX_FC, rate * 0.45))
+    let ratio = std.f64.tan(std.f64.PI * hz / rate) / std.f64.tan(std.f64.PI * fc / rate)
+    let resonance = 1.0 - p[catalog.FLT_RESONANCE] / 100.0
+    let re = 1.0 - ratio * ratio
+    let im = FLT_SQRT2 * resonance * resonance * ratio
+    let den = std.f64.max(1.0e-16, re * re + im * im)
+    let parts = filter_parts(p[catalog.FLT_TYPE].to_u32(), p[catalog.FLT_MORPH] * 0.03)
+    let a = parts[0] - parts[2] * ratio * ratio
+    let b = parts[1] * im
+    let x = (a * re + b * im) / den
+    let y = (b * re - a * im) / den
+    let steep = p[catalog.FLT_SLOPE] >= 0.5
+    let wet = p[catalog.FLT_MIX] / 100.0
+    let real = 1.0 - wet + wet * (if steep { x * x - y * y } else { x })
+    let imag = wet * (if steep { 2.0 * x * y } else { y })
+    10.0 * std.f64.log10(std.f64.max(1.0e-12, real * real + imag * imag))
+}

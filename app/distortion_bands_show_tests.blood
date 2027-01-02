@@ -1,0 +1,123 @@
+/// The picture of Distortion, driven with real events, and its colour against the effect itself.
+namespace app;
+
+priv fn distortion_rig(ranges: f64) -> (Rig, u32) {
+    let (r, id) = metered("Distortion")
+    assert r.m.song.set_device_param(id, catalog.DIST_BANDS, ranges - 1.0)
+    r.redraw()
+    (move r, id)
+}
+
+priv fn distortion_shown(r: Rig) -> Vec<u32> {
+    if r.m.dock is .Some(d) && r.m.song.device(d.device) is .Some(x) { r.m.distortion_settings(d, x.to_owned()) } else { [] }
+}
+
+priv fn distortion_border(r: Rig, index: u32) -> f64 { if r.m.setting(edited(r), index) is .Some((_, x)) { x } else { 0.0 } }
+
+// A place in the plot: a frequency, half way down.
+priv fn distortion_spot(mut r: Rig, hz: f64) -> (f64, f64) {
+    let (x, y, w, h) = r.control("What Distortion adds")
+    (x + (w - 6.0) * std.f64.log10(hz / 20.0) / 3.0, y + 0.7 * h)
+}
+
+test "a distortion of one range has no borders and no tabs, and shows all its settings" {
+    let (r, id) = distortion_rig(1.0)
+    let .Some(x) = r.m.song.device(id) else { assert false; return }
+    assert distortion_borders(x.params).is_empty() && distortion_shown(r).len() == catalog.DIST_ONE_BAND.to_u64()
+    assert !painted_text(r).contains("General")
+    for hz in [150.0f64, 2500.0] {
+        let (x, y) = distortion_spot(mut r, hz)
+        assert r.m.grab_band(x, y) == .None
+    }
+}
+
+test "a border of a distortion follows the pointer as one undo step, and never passes the other" {
+    let (r, id) = distortion_rig(3.0)
+    let from = distortion_spot(mut r, 150.0)
+    assert r.m.grab_band(from.0, from.1) == .PictureHandle { id, index: catalog.DIST_LOW_BORDER }
+    r.press(0, from.0, from.1)
+    for hz in [200.0f64, 300.0, 600.0] { let to = distortion_spot(mut r, hz); r.move_to(0, to.0, to.1) }
+    let to = distortion_spot(mut r, 600.0)
+    r.lift(0, to.0, to.1)
+    assert std.f64.abs(distortion_border(r, catalog.DIST_LOW_BORDER) / 600.0 - 1.0) < 0.02
+    r.key(CTRL, 122.0)
+    assert distortion_border(r, catalog.DIST_LOW_BORDER) == 150.0 && distortion_border(r, catalog.DIST_HIGH_BORDER) == 2500.0
+    // The upper one stops at the lower one.
+    assert r.m.song.set_device_param(id, catalog.DIST_LOW_BORDER, 1000.0)
+    r.redraw()
+    let (start, end) = (distortion_spot(mut r, 2500.0), distortion_spot(mut r, 600.0))
+    r.drag(0, start, end)
+    assert distortion_border(r, catalog.DIST_HIGH_BORDER) == 1000.0
+}
+
+test "a click on a range of a distortion or its tab shows only the settings of that range" {
+    let (r, id) = distortion_rig(3.0)
+    assert !distortion_shown(r).contains(1) && distortion_shown(r).contains(catalog.DIST_MIX)
+    let middle = distortion_spot(mut r, 700.0)
+    r.press(0, middle.0, middle.1)
+    r.lift(0, middle.0, middle.1)
+    r.redraw()
+    assert distortion_shown(r) == [16, 17, 18, 19, catalog.DIST_LOW_BORDER, catalog.DIST_HIGH_BORDER]
+    // PoraUI gives a tab its name as a value.
+    let .Some(i) = spoken_controls(r).find_index({ c => c.1 == "3 High" }) else { assert false; return }
+    let (x, y, w, h) = r.controls("")[i]
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    assert distortion_shown(r)[0] == 21
+    // The arrow keys go on from the tab that has the focus.
+    let .Some(now) = spoken_controls(r).find_index({ c => c.1 == "3 High" }) else { assert false; return }
+    let id_of = r.s.controls[now].id
+    for _ in 0..=r.s.controls.len() { if r.s.win.focused().bits == id_of { break }; r.send(7, 0, 9.0, 0.0) }
+    r.key(0, LEFT)
+    assert r.m.dock is .Some(d) && d.band == 2
+    // With one range the tabs have gone.
+    assert r.m.song.set_device_param(id, catalog.DIST_BANDS, 0.0)
+    r.redraw()
+    assert distortion_shown(r).contains(catalog.DIST_MIX)
+}
+
+test "what a range of a distortion leaves alone has no colour, and overtones have one" {
+    for (lower, upper) in [(0.0f64, 0.0f64), (1.0, 0.0)] {
+        let p = defaults(catalog.DISTORTION)
+        for (i, value) in [(catalog.DIST_BANDS, 1.0f64), (catalog.DIST_MATCH, 0.0), (11, lower), (19, upper)] { p[i.to_u64()] = value }
+        let .Some(d) = move fx.Device.new(catalog.DISTORTION, 48000.0) else { assert false; return }
+        for i in 0..p.len() { assert d.set(i.to_u32(), p[i]) }
+        d.reset()
+        let .Some(before) = move meter.Meter.new(48000.0) else { assert false; return }
+        let .Some(after) = move meter.Meter.new(48000.0) else { assert false; return }
+        for block in 0..1500u64 {
+            let l = [0.0f32; 64]
+            for i in 0..64u64 {
+                let t = (block * 64 + i).to_f64() / 48000.0
+                l[i] = (0.3 * std.f64.sin(std.f64.TAU * std.f64.fract(50.0 * t)) + 0.1 * std.f64.sin(std.f64.TAU * std.f64.fract(4000.0 * t))).to_f32()
+            }
+            let r = l
+            let _ = before.feed(l, r)
+            d.process(mut l, mut r)
+            let _ = after.feed(l, r)
+        }
+        let (a, b) = (before.read(), after.read())
+        let parts = distortion_added(a.spectrum, b.spectrum)
+        for i in 0..BANDS {
+            let hz = meter.spectrum_band_hz(i).to_f64()
+            if lower == 0.0 || hz > 3000.0 && hz < 5000.0 { assert parts[i].1 == 0.0 }
+        }
+        // The third overtone of 50 Hz.
+        assert (parts[9].1 > 6.0) == (lower == 1.0)
+    }
+}
+
+test "the picture of a distortion tells the level of each range, and rests without sound" {
+    let (r, id) = distortion_rig(2.0)
+    let values = report_of(0.0, -12.0, -12.0, -12.0)
+    for x in [-9.0f32, -24.0, -120.0] { values.push(x) }
+    hear_reports(mut r, id, values, 1)
+    assert painted_text(r).contains("Tube") && painted_text(r).contains("\u{2212}9 dB") && painted_text(r).contains("\u{2212}24 dB")
+    let (x, y) = distortion_spot(mut r, 1000.0)
+    r.move_to(0, x, y)
+    r.redraw()
+    assert painted_text(r).contains("1 kHz: ")
+    assert spoken_value(r, "What Distortion adds").contains("Range 2: Tube")
+    assert r.m.measured_effect(0, [])
+    let .Some(now) = r.m.song.device(id) else { assert false; return }
+    assert r.m.distortion_levels(now.to_owned()) == [SILENT; 3]
+}

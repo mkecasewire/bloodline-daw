@@ -87,10 +87,10 @@ priv fn Delay.tune(mut d: Delay) {
     let rate = d.rate.to_f32()
     let low = d.low_cut.now.to_f32()
     let high = d.high_cut.now.to_f32()
-    d.low_l.set_params_at_sr(low, FLAT_Q, rate)
-    d.low_r.set_params_at_sr(low, FLAT_Q, rate)
-    d.high_l.set_params_at_sr(high, FLAT_Q, rate)
-    d.high_r.set_params_at_sr(high, FLAT_Q, rate)
+    d.low_l.set_params(low, FLAT_Q, rate)
+    d.low_r.set_params(low, FLAT_Q, rate)
+    d.high_l.set_params(high, FLAT_Q, rate)
+    d.high_r.set_params(high, FLAT_Q, rate)
 }
 
 priv fn delay_reset(mut d: Delay) {

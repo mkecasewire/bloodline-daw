@@ -14,6 +14,7 @@ pub enum InstrumentMsg {
     Apply { kind: u32, index: u32 }
     Page { page: u64 }
     Zoom { way: SampleZoom }
+    Course { event: poraui.ChartEvent }
     Pad { pad: u32 }
     Layer { layer: u32 }
     Assign { sample: u32 }
@@ -98,6 +99,7 @@ priv fn instrument_command(mut m: Model, msg: InstrumentMsg) {
         .Apply { kind, index } => apply_sound(mut m, d, kind, index)
         .Page { page } => m.dock = .Some(Dock { page: page.to_u32(), ..d })
         .Zoom { way } => m.zoom_sample(way)
+        .Course { event } => { m.sample_view.chart.apply(event); m.stale = true }
         .Pad { pad } => select_pad(mut m, pad)
         .Layer { layer } => select_layer(mut m, layer)
         .Assign { sample } => if m.dock is .Some(d) { let _ = assign_sample(mut m, d, sample) }
@@ -253,7 +255,7 @@ priv fn put_sound(mut m: Model, d: Dock, kind: u32, index: u32) -> bool {
 priv fn instrument_menu(mut v: ui.View<Msg>, m: Model, menu: InstrumentMenu) {
     let .Some(d) = m.dock else { return }
     let left = m.column_w() + 12.0
-    let y = m.h - m.status_h() - m.dock_h() + TABS_H + TITLE_H
+    let y = if m.effect_front() { 4.0 } else { m.h - m.status_h() - m.dock_h() + TABS_H + TITLE_H }
     let kind = if m.song.device(d.device) is .Some(x) { x.kind } else { 0 }
     // Where its button has no room.
     let between = m.w < BLEND_WIDE && has_blends(kind)
@@ -294,13 +296,7 @@ priv fn instrument_menu(mut v: ui.View<Msg>, m: Model, menu: InstrumentMenu) {
             let replacing = kind != new_kind
             let title = if replacing { "Replace instrument" } else { "Replace sound" }
             let detail = if replacing { "Settings and assigned files will be lost." } else { "Discard your edits to this sound?" }
-            panel(mut v, m, left, y, 260.0, ITEM_H * 3.0) { mut v =>
-                v.stack("loss", ui.Box { h: px(ITEM_H) }) { mut v =>
-                    write(mut v, detail, 10.0, 5.0, 240.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
-                }
-                item(mut v, "cancel", "Cancel", 260.0, false, Msg.Escape)
-                item(mut v, "apply", title, 260.0, false, Msg.Instrument { msg: .Apply { kind: new_kind, index } })
-            }
+            draw_question(mut v, m, title, "$detail Undo brings the old sound back.", title, Msg.Instrument { msg: .Apply { kind: new_kind, index } }, false)
         }
         // Those of an effect. An instrument has the panel of `sound_browser.blood`.
         .Sounds { first } => {

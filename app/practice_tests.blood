@@ -297,8 +297,39 @@ test "a message in the practice panel has room above the buttons" {
     let (_, y, _, _) = r.controls("Loop off")[0]
     let (_, last, _, high) = r.controls("Solo")[5]
     let (_, close, _, tall) = r.controls("Close")[0]
-    // The padding and the title lie above the first button. Two lines and three gaps lie above the last.
-    assert close - last - high >= 54.0 && close + tall + 14.0 <= r.m.h - (y - 46.0) + 2.5
+    // The stair, the large buttons and the speeds lie above Loop. The report and the recording line lie above Close.
+    let h = practice_fixed_height(r.m) + 6.0 * PRACTICE_ROW_H
+    assert y > 46.0 && close - last - high >= 54.0 && close + tall + LOOK_PAD <= (r.m.h + h) / 2.0 + 1.0
+}
+
+test "a full practice report keeps Close inside the panel on a small screen" {
+    let r = Rig.new()
+    for i in 3..7 { assert r.m.song.add_track("Track $i").is_some() }
+    r.m.h = 600.0
+    open_practice(mut r.m)
+    let n = PracticeNote { beat: 1.0, pitch: 60 }
+    r.m.practice.ear.last = .Some(PracticeRound { notes: 3, missed: [n], early: [(n, -0.04)], late: [(n, 0.05)] })
+    r.m.practice.status = "Check your tempo."
+    r.redraw()
+    let rows = practice_rows_shown(r.m)
+    assert rows > 0 && rows < 6 && r.controls("Later tracks").len() == 1
+    let h = practice_fixed_height(r.m) + (rows + 1).to_f64() * PRACTICE_ROW_H
+    let (_, close, _, tall) = r.controls("Close")[0]
+    assert h <= r.m.h - 16.0 && close + tall + LOOK_PAD <= (r.m.h + h) / 2.0 + 1.0
+}
+
+test "every button of the practice panel can be reached in a window as narrow as a phone" {
+    let r = Rig.new()
+    r.m.w = 390.0
+    r.m.h = 800.0
+    open_practice(mut r.m)
+    r.redraw()
+    for name in ["Rounds for each step up", "Last speed up", "Before each round", "Once again", "Play", "Solo", "Close"] {
+        let (x, _, wide, _) = r.controls(name)[0]
+        assert x >= 12.0 && x + wide <= 378.0
+    }
+    r.press_button("Rounds for each step up")
+    assert r.m.practice.rounds_per_step == 3
 }
 
 test "settings from a plugin window stay after an ear game, which closes first" {
@@ -405,4 +436,67 @@ test "a knob that follows the instrument stays after practising" {
     assert r.m.follow_gesture(6, 1, 0.0) && r.m.song.step_counts().0 == steps + 1
     assert r.m.song.device(synth) is .Some(x) && x.params[index] == set
     assert r.m.song.undo() && r.m.song.device(synth) is .Some(y) && y.params[index] != set
+}
+
+test "the stair has the rounds that will be played" {
+    let speeds = practice_stair_rounds(70, 100, 10, 2, 0, true)
+    let expected: [u32; 8] = [70, 70, 80, 80, 90, 90, 100, 100]
+    assert speeds.len() == 8
+    for i in 0..8u64 { assert speeds[i] == expected[i] && speeds[i] == next_practice_speed(70, 100, 10, 2, i.to_u32(), true) }
+    let later = practice_stair_rounds(70, 100, 10, 2, 3, true)
+    assert later.len() == 5 && later[0] == 80 && later[4] == 100
+    let held = practice_stair_rounds(75, 100, 5, 2, 0, false)
+    assert held.len() == 1 && held[0] == 75
+}
+
+test "Once again while stopped asks the engine to play" {
+    let r = Rig.new()
+    assert r.m.song.set_bpm(120.0) && r.m.song.set_loop(0.0, 8.0) && r.m.song.set_loop_on(true)
+    open_practice(mut r.m)
+    assert !r.m.clock.playing
+    r.redraw()
+    r.m.effects.clear()
+    r.press_button("Once again")
+    assert r.m.clock.playing
+    assert r.m.effects.view_of().any({ e => e.0 == PLAY && (e.1 - session.beats_to_seconds(0.0, r.m.bpm())).abs() < 0.001 })
+}
+
+test "Slower goes one step back without leaving the loop" {
+    let r = Rig.new()
+    assert r.m.song.set_bpm(120.0) && r.m.song.set_loop(0.0, 8.0) && r.m.song.set_loop_on(true)
+    r.m.practice.from_speed = 70
+    r.m.practice.to_speed = 100
+    r.m.practice.step_pct = 10
+    r.m.practice.rounds_per_step = 2
+    r.m.practice.ramp = true
+    open_practice(mut r.m)
+    r.m.clock.playing = true
+    for _ in 0..3u32 {
+        r.m.practice.last_beat = 7.5
+        r.m.marker = 0.25
+        tick_practice(mut r.m)
+    }
+    assert r.m.practice.completed_rounds == 3 && r.m.practice.current_speed == 80
+    on_practice(mut r.m, .Slower)
+    assert r.m.practice.open && r.m.song.loops() && r.m.practice.current_speed == 70
+    assert r.m.practice.completed_rounds < 2
+    let beat = r.m.playhead()
+    assert beat >= r.m.song.project().loop_start && beat < r.m.song.project().loop_end
+}
+
+test "Slower goes one step back at once, however many rounds were played at the last speed" {
+    let r = Rig.new()
+    assert r.m.song.set_bpm(120.0) && r.m.song.set_loop(0.0, 8.0) && r.m.song.set_loop_on(true)
+    r.m.practice.from_speed = 85
+    r.m.practice.to_speed = 100
+    r.m.practice.step_pct = 10
+    r.m.practice.rounds_per_step = 2
+    r.m.practice.ramp = true
+    open_practice(mut r.m)
+    r.m.clock.playing = true
+    for _ in 0..11u32 { r.m.end_round() }
+    assert r.m.practice.current_speed == 100
+    let heard: Vec<u32> = []
+    for _ in 0..3u32 { on_practice(mut r.m, .Slower); heard.push(r.m.practice.current_speed) }
+    assert heard == [95, 85, 85]
 }

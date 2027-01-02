@@ -1,0 +1,68 @@
+/// The picture of the microphone against the pattern and the effect.
+namespace app;
+
+priv fn mic_params(direction: f64, distance: f64, angle: f64) -> Vec<f64> {
+    let v = [p.default for p in catalog.params(catalog.MICROPHONE)]
+    v[catalog.MIC_DIRECTION] = direction
+    v[catalog.MIC_DISTANCE] = distance
+    v[catalog.MIC_ANGLE] = angle
+    v[catalog.MIC_DRIVE] = 0.0
+    v[catalog.MIC_MODEL] = 0.0
+    v
+}
+
+priv fn mic_energy_at(hz: f64, params: [f64], angle: f64) -> f64 {
+    let .Some(made) = move fx.Device.new(catalog.MICROPHONE, 48000.0f32) else { assert false; return 0.0 }
+    let d = made
+    for i in 0..params.len() { assert d.set(i.to_u32(), params[i]) }
+    assert d.set(catalog.MIC_ANGLE, angle)
+    let left = [(0.2 * std.f64.sin(std.f64.TAU * hz * i.to_f64() / 48000.0)).to_f32() for i in 0..9600u64]
+    let right = [0.0f32; 9600]
+    // Device.process takes at most one block; walk in pieces of 128.
+    let at: u64 = 0
+    while at < left.len() {
+        let n = std.num.min(128, left.len() - at)
+        d.process(mut left[at..at + n], mut right[at..at + n])
+        at += n
+    }
+    let energy = 0.0
+    for x in left[4800..] { energy += x.to_f64() * x.to_f64() }
+    energy
+}
+
+test "a figure of eight is zero at the side" {
+    assert microphone_pattern_line(4, 90.0) == 0.0
+    assert microphone_pattern_line(4, 270.0) == 0.0
+    let v = mic_params(4.0, 35.0, 0.0)
+    assert microphone_pattern_band(v, 90.0, 0) == 0.0
+    assert microphone_pattern_band(v, 90.0, 1) == 0.0
+    assert microphone_pattern_band(v, 90.0, 2) == 0.0
+}
+
+test "the line equals the effect at six angles" {
+    let angles = [0.0f64, 30.0, 60.0, 90.0, 120.0, 180.0]
+    for direction in [0.0f64, 2.0, 4.0] {
+        for angle in angles {
+            let want = microphone_pattern_line(direction.to_u32(), angle)
+            let got = std.f64.abs(microphone_pattern_of(direction.to_u32()).gain(std.f64.cos(angle * std.f64.PI / 180.0).to_f32()).to_f64())
+            assert std.f64.abs(want - got) < 1.0e-6
+        }
+    }
+    // Highs of the picture follow the effect: turning aside softens the top, as `fx/microphone_tests.blood` holds.
+    let v = mic_params(2.0, 90.0, 0.0)
+    v[catalog.MIC_MODEL] = 5.0
+    let front = mic_energy_at(MIC_HIGH_HZ, v, 0.0)
+    let front_high = microphone_pattern_band(v, 0.0, 2)
+    // The Angle setting stops at 90°. Past that the line still follows the pattern.
+    for angle in [0.0f64, 30.0, 60.0, 90.0] {
+        let polar = microphone_pattern_line(2, angle)
+        let heard = mic_energy_at(MIC_HIGH_HZ, v, angle)
+        // The audio path keeps the polar size out of the samples; the picture puts it back.
+        let picture = microphone_pattern_band(v, angle, 2) / std.f64.max(1.0e-12, front_high) / polar
+        let effect = std.f64.sqrt(heard / std.f64.max(1.0e-18, front))
+        assert std.f64.abs(picture - effect) < 0.25
+        assert std.f64.abs(microphone_pattern_band(v, angle, 1) / polar - 1.0) < 0.02
+    }
+    assert microphone_pattern_line(2, 120.0) == std.f64.abs(microphone_pattern_of(2).gain(std.f64.cos(120.0 * std.f64.PI / 180.0).to_f32()).to_f64())
+    assert microphone_pattern_line(2, 180.0) == 0.0
+}

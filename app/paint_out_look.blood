@@ -1,0 +1,252 @@
+/// The brush and the eraser of "Remove a sound…": what they cover, what is left of a shape after the eraser, and their controls.
+namespace app;
+
+/// A box of paint in seconds of the clip and Hz.
+@derive(Copy, Eq)
+pub struct PaintSpan { from: f64, to: f64, low: f64, high: f64 }
+
+priv const LEAST_BRUSH: f64 = 4.0
+priv const MOST_BRUSH: f64 = 120.0
+// A stroke is cut into strips of this many pixels.
+priv const BRUSH_STRIP: f64 = 2.0
+priv const BRUSH_POINTS: u64 = 4000
+// `repair_paint` takes no more boxes at once.
+priv const MOST_SPANS: u64 = 8000
+// Strips of a shape that the eraser goes over.
+priv const SHAPE_STRIPS: u64 = 400
+// The ways of a tone are this close together at least; what is shorter is no way any more.
+priv const SHORTEST_SPAN: f64 = 0.000001
+
+/// The tools in the order of their buttons, with their names and keys.
+priv const PAINT_TOOLS: [(PaintTool, str, u32); 5] = [(.Brush, "Brush", 'b'), (.Area, "Box", 'x'), (.Free, "Free shape", 'f'), (.Tone, "Tone", 't'), (.Eraser, "Eraser", 'e')]
+
+pub fn PaintTool.is_round(t: PaintTool) -> bool { t is .Brush | .Eraser }
+
+// Adds a stretch of pixels to those of a strip, which never touch each other.
+priv fn add_reach(mut list: Vec<(f64, f64)>, low: f64, high: f64) {
+    let (from, to, i) = (low, high, 0u64)
+    while i < list.len() {
+        let (a, b) = list[i]
+        if b < from || a > to { i += 1; continue }
+        from = std.f64.min(from, a)
+        to = std.f64.max(to, b)
+        list[i] = list[list.len() - 1]
+        list.truncate(list.len() - 1)
+        i = 0
+    }
+    list.push((from, to))
+}
+
+/// What a round brush with a radius in pixels covers on its way through the picture.
+priv fn brush_spans(m: Model, path: [(f64, f64)], radius: f64) -> Vec<PaintSpan> {
+    let p = m.paint
+    let (_, _, w, h) = paint_box(m)
+    let tall = std.f64.ln(p.high / p.low)
+    let strips = Vec.filled<Vec<(f64, f64)>>(std.f64.ceil(w / BRUSH_STRIP).to_u64(), [])
+    let last: Option<(f64, f64)> = .None
+    for (t, hz) in path {
+        let (x, y) = ((t - p.left) / p.span * w, std.f64.ln(p.high / hz) / tall * h)
+        let (a, b) = last ?? (x, y)
+        // Circles so close together that no dent is left between them.
+        let count = std.f64.ceil(std.f64.hypot(x - a, y - b) / std.f64.max(1.0, radius / 6.0))
+        let i = if last.is_none() { 0.0f64 } else { 1.0 }
+        while i <= count {
+            let part = if count > 0.0 { i / count } else { 1.0 }
+            let (cx, cy) = (a + (x - a) * part, b + (y - b) * part)
+            let first = std.f64.max(0.0, std.f64.floor((cx - radius) / BRUSH_STRIP)).to_u64()
+            let end = std.num.min(strips.len(), std.f64.max(0.0, std.f64.ceil((cx + radius) / BRUSH_STRIP)).to_u64())
+            for k in first..end {
+                let off = (k.to_f64() + 0.5) * BRUSH_STRIP - cx
+                if off.abs() >= radius { continue }
+                let reach = std.f64.sqrt(radius * radius - off * off)
+                let (top, low) = (std.f64.max(0.0, cy - reach), std.f64.min(h, cy + reach))
+                if low > top { add_reach(mut strips[k], top, low) }
+            }
+            i += 1.0
+        }
+        last = .Some((x, y))
+    }
+    let out: Vec<PaintSpan> = []
+    for k in 0..strips.len() {
+        let from = p.left + k.to_f64() * BRUSH_STRIP / w * p.span
+        let to = std.f64.min(m.tool.dur, p.left + (k + 1).to_f64() * BRUSH_STRIP / w * p.span)
+        if to - from < SHORTEST_SPAN { continue }
+        for (top, low) in strips[k] {
+            let hz = p.high * std.f64.exp(-low / h * tall)
+            // What touches the lower edge takes in everything below it.
+            out.push(PaintSpan { from, to, low: if hz <= PAINT_LOW * 1.02 { 0.0 } else { hz }, high: p.high * std.f64.exp(-top / h * tall) })
+        }
+    }
+    out
+}
+
+// A drawn shape as strips, each with what lies inside.
+priv fn shape_spans(points: [(f64, f64)]) -> Vec<PaintSpan> {
+    let n = points.len()
+    if n == 4 && points[0].0 == points[3].0 && points[1].0 == points[2].0 && points[0].1 == points[1].1 && points[2].1 == points[3].1 {
+        return [PaintSpan { from: points[0].0, to: points[1].0, low: points[0].1, high: points[2].1 }]
+    }
+    let (from, to) = (std.f64.INFINITY, 0.0f64)
+    for (t, _) in points { from = std.f64.min(from, t); to = std.f64.max(to, t) }
+    let step = (to - from) / SHAPE_STRIPS.to_f64()
+    let out: Vec<PaintSpan> = []
+    if !(step > 0.0) { return out }
+    for k in 0..SHAPE_STRIPS {
+        let (start, end) = (from + k.to_f64() * step, from + (k + 1).to_f64() * step)
+        let t = (start + end) / 2.0
+        let cuts: Vec<f64> = []
+        for i in 0..n {
+            let ((a, f), (b, g)) = (points[i], points[(i + 1) % n])
+            if (a <= t) == (b <= t) { continue }
+            let at = cuts.len()
+            let hz = f + (g - f) * (t - a) / (b - a)
+            cuts.push(hz)
+            while at > 0 && cuts[at - 1] > hz { cuts[at] = cuts[at - 1]; at -= 1 }
+            cuts[at] = hz
+        }
+        let i: u64 = 0
+        while i + 1 < cuts.len() { out.push(PaintSpan { from: start, to: end, low: cuts[i], high: cuts[i + 1] }); i += 2 }
+    }
+    out
+}
+
+priv fn PaintSpan.meets(a: PaintSpan, b: PaintSpan) -> bool { a.from < b.to && b.from < a.to && a.low < b.high && b.low < a.high }
+
+// What is left of the boxes outside others.
+priv fn spans_without(spans: [PaintSpan], cut: [PaintSpan]) -> Vec<PaintSpan> {
+    let out: Vec<PaintSpan> = []
+    for s in spans {
+        let left: Vec<PaintSpan> = [s]
+        for c in cut {
+            if !c.meets(s) { continue }
+            let next: Vec<PaintSpan> = []
+            for x in left {
+                if !c.meets(x) { next.push(x); continue }
+                let (from, to) = (std.f64.max(x.from, c.from), std.f64.min(x.to, c.to))
+                for part in [PaintSpan { to: from, ..x }, PaintSpan { from: to, ..x }, PaintSpan { from, to, high: c.low, ..x }, PaintSpan { from, to, low: c.high, ..x }] {
+                    if part.to - part.from >= SHORTEST_SPAN && part.high > part.low { next.push(part) }
+                }
+            }
+            left = move next
+        }
+        for x in left { out.push(x) }
+    }
+    out
+}
+
+// A tone that the eraser went over, as the ways that are left. Overtones that lost the same stay together.
+priv fn tone_without(s: PaintStep, cut: [PaintSpan]) -> Vec<PaintStep> {
+    let kept: Vec<(Vec<bool>, f64)> = []
+    let bits = s.partials.to_u32()
+    for k in 0..32u32 {
+        if (bits >> k) & 1 == 0 { continue }
+        let times = (k + 1).to_f64()
+        let stays = [!cut.any({ c => t >= c.from && t <= c.to && hz * times >= c.low && hz * times <= c.high }) for (t, hz) in s.points]
+        let number = std.f64.pow(2.0, k.to_f64())
+        let known = false
+        for i in 0..kept.len() { if kept[i].0 == stays { kept[i].1 += number; known = true; break } }
+        if !known { kept.push((move stays, number)) }
+    }
+    let out: Vec<PaintStep> = []
+    for (stays, partials) in kept {
+        let points: Vec<(f64, f64)> = []
+        for i in 0..stays.len() + 1 {
+            if i < stays.len() && stays[i] { points.push(s.points[i]); continue }
+            if points.len() >= 2 { out.push(PaintStep { points: points.clone(), partials, gain: s.gain }) }
+            points.clear()
+        }
+    }
+    out
+}
+
+/// What the shapes come to once the eraser has gone over those before it. `last` tells which belong to the last shape.
+priv fn standing_paint(steps: [PaintStep]) -> Vec<(PaintStep, bool)> {
+    let out: Vec<(PaintStep, bool)> = []
+    let last = last_shape(steps)
+    for i in 0..steps.len() {
+        let s = steps[i]
+        if s.rubs { continue }
+        let is_last = last == .Some(i)
+        let cut: Vec<PaintSpan> = []
+        for later in steps[i + 1..] { if later.rubs { for x in later.spans { cut.push(x) } } }
+        if cut.is_empty() || s.partials == -1.0 { out.push((s.clone(), is_last)); continue }
+        if s.partials > 0.0 {
+            for x in tone_without(s, cut) { out.push((x.clone(), is_last)) }
+            continue
+        }
+        let before = if s.spans.is_empty() { shape_spans(s.points) } else { s.spans.clone() }
+        let spans = spans_without(before, cut)
+        if spans == before { out.push((s.clone(), is_last)) }
+        else if !spans.is_empty() { out.push((PaintStep { spans: move spans, gain: s.gain }, is_last)) }
+    }
+    out
+}
+
+// The last one that is no stroke of the eraser.
+priv fn last_shape(steps: [PaintStep]) -> Option<u64> {
+    let i = steps.len()
+    while i > 0 { i -= 1; if !steps[i].rubs { return .Some(i) } }
+    .None
+}
+
+priv fn finish_brush(mut m: Model) {
+    let path = m.paint.draft.clone()
+    m.paint.drawing = false
+    m.paint.draft = []
+    let spans = brush_spans(m, path, m.paint.brush / 2.0)
+    if spans.is_empty() { return }
+    if m.paint.tool is .Brush { add_paint(mut m, PaintStep { spans: move spans }); return }
+    let n = m.paint.steps.len()
+    if n > 0 && m.paint.steps[n - 1].partials == -1.0 { m.paint.note = "The tone is still being looked for. Rub again in a moment."; return }
+    let steps = m.paint.steps.clone()
+    steps.push(PaintStep { spans: move spans, rubs: true })
+    let left = standing_paint(steps)
+    if left == m.paint.standing { m.paint.note = "Nothing is painted there."; return }
+    if left.view_of().any({ x => x.0.spans.len() > MOST_SPANS }) { m.paint.note = "This is too fine to work out at once. Apply what you have first."; return }
+    m.paint.steps = move steps
+    m.paint.undone = []
+    run_paint(mut m)
+}
+
+// Drawing
+
+priv fn paint_tools(mut v: ui.View<Msg>, m: Model) {
+    let t = pora_theme(m)
+    t.accent = pora(CHOSEN_TOOL)
+    let items = [poraui.Item { key: name.clone(), label: name.clone() } for (_, name, _) in PAINT_TOOLS]
+    let now = ""
+    for (tool, name, _) in PAINT_TOOLS { if tool == m.paint.tool { now = name.clone() } }
+    let spec = poraui.ToggleButtonGroup { selection_mode: .Single, required: true, size: .Sm, radius: .Sm }
+    poraui.toggle_button_group(mut v, "draw", items, poraui.core.SelectedKeys.from_keys([now], .Single), t, spec) { event => paint_ask(.Group { event }) }
+}
+
+// A name, a slider of PoraUI and its value.
+priv fn paint_setting(mut v: ui.View<Msg>, key: str, short: str, name: str, text: str, value: f64, t: poraui.theme.Theme, spec: poraui.Slider, send: (f32) -> Msg) {
+    v.row(key, ui.Box { w: .Hug, h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
+        let ink = v.style(ui.Style { font: ui.Font.sized(12.0, 0), color: .Some(rgb(DIM_TEXT)) })
+        v.text_box("name", short, px(short.len().to_f64() * 7.0), px(16.0), ink)
+        v.decorative()
+        poraui.slider(mut v, "slider", name, value.to_f32(), t, poraui.Slider { show_label: false, ..spec }, send)
+        v.text_box("value", text, px(36.0), px(16.0), ink)
+        v.decorative()
+    }
+}
+
+/// Names of pitches beside the picture: every C, and the keys between them where there is room.
+priv fn paint_pitches(mut v: ui.View<Msg>, m: Model, h: f64) {
+    let p = m.paint
+    let tall = std.f64.ln(p.high / p.low)
+    let key = h / (tall / std.f64.ln(2.0) * 12.0)
+    let last = std.f64.INFINITY
+    for pitch in 12..136i32 {
+        let class = pitch % 12
+        // The white keys from 8 pixels for a semitone on, C and G from 2.
+        if class != 0 && !(key >= 8.0 && (class == 2 || class == 4 || class == 5 || class == 7 || class == 9 || class == 11)) && !(key >= 2.4 && class == 7) { continue }
+        let hz = 440.0 * std.f64.pow(2.0, (pitch - 69).to_f64() / 12.0)
+        if hz < p.low || hz > p.high { continue }
+        let y = std.f64.ln(p.high / hz) / tall * h
+        if last - y < 13.0 { continue }
+        last = y
+        write(mut v, m.pitch_text(pitch), 12.0, PAINT_TOP + std.f64.clamp(y - 7.0, -2.0, h - 12.0), 34.0, 14.0, if class == 0 { TEXT } else { DIM_TEXT }, ui.Font.sized(10.5, 0))
+    }
+}

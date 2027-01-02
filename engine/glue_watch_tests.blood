@@ -1,0 +1,25 @@
+/// An open Glue in a song: what the middle and the sides lose reaches the app, and the sound does not change for it.
+namespace engine
+
+test "an open glue reports what its two parts lose, sounds the same as a closed one and takes no memory" {
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 90_000.0)]), [(13.0, 0.0, catalog.BUS_GLUE)])
+    let at = settings_at(1)
+    words[at + catalog.GLUE_THRESHOLD] = -30.0
+    words[at + catalog.GLUE_APART] = 1.0
+    for block in [128u64, 4096] {
+        let closed = fit_engine(words)
+        assert closed.play(0.0)
+        let sound = render(mut closed, 20_000, block)
+        let e = fit_engine(words)
+        e.set_watch(13)
+        assert e.play(0.0) && render(mut e, 20_000, block) == sound
+        let small: Vec<f32> = [1.0]
+        assert e.read_watch(mut small) == WATCHED + 2 && small[0] == 1.0
+        let out: Vec<f32> = Vec.filled(WATCHED + 2, 9.0)
+        assert e.read_watch(mut out) == WATCHED + 2
+        // The same noise on both sides has nothing at the sides.
+        assert out[WATCHED] > 2.0 && out[WATCHED] == out[0] && out[WATCHED + 1] < 0.01
+        assert e.read_watch(mut out) == WATCHED + 2 && out[WATCHED] == 0.0
+        assert render_without_heap(mut e, 10) == 1280
+    }
+}

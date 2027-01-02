@@ -32,3 +32,135 @@ test "String section exposes the whole panel, selects a desk and turns Bow" {
     std.hot.box_put<State>(h, move done)
     assert app_face_close(h) && close_surface(h)
 }
+
+test "string section dots follow the players" {
+    assert section_show_count(1) == 5
+    assert section_show_count(4) == 20
+    assert section_show_count(12) == 60
+    assert section_show_count(16) == 80
+    let m = Model.new(1280.0, 720.0)
+    let track = m.song.add_track("String section") ?? 0
+    let id = m.song.set_instrument(track, catalog.STRINGS_SECTION) ?? 0
+    assert m.song.set_device_param(id, catalog.SECTION_PLAYERS, 4.0)
+    let .Some(x) = m.song.device(id) else { assert false; return }
+    let players = std.num.clamp(m.value_now(x, catalog.SECTION_PLAYERS).to_u64(), 1u64, 16u64)
+    let n = 0u64
+    for desk in 0..5u64 { for j in 0..players { let _ = section_show_at(m, x, desk, j); n += 1 } }
+    assert n == section_show_count(players) && n == 20
+}
+
+test "string section a divided group is two" {
+    assert section_show_ranks(false) == 1
+    assert section_show_ranks(true) == 2
+    let m = Model.new(1280.0, 720.0)
+    let track = m.song.add_track("String section") ?? 0
+    let id = m.song.set_instrument(track, catalog.STRINGS_SECTION) ?? 0
+    let .Some(x) = m.song.device(id) else { assert false; return }
+    assert m.song.set_device_param(id, catalog.SECTION_PLAYERS, 8.0)
+    assert m.song.set_device_param(id, catalog.SECTION_DIVIDE, 1.0)
+    let .Some(x) = m.song.device(id) else { assert false; return }
+    let front = (section_show_at(m, x, 0, 0).1 + section_show_at(m, x, 0, 3).1) / 2.0
+    let back = (section_show_at(m, x, 0, 4).1 + section_show_at(m, x, 0, 7).1) / 2.0
+    assert (front - back).abs() > 8.0
+}
+
+test "string section in silence nothing moves" {
+    let m = Model.new(1280.0, 720.0)
+    let track = m.song.add_track("String section") ?? 0
+    m.face.device = m.song.set_instrument(track, catalog.STRINGS_SECTION) ?? 0
+    m.clock.now = 1_000_000_000
+    m.advance_section(1.0 / 60.0)
+    let .Some(x) = m.song.device(m.face.device) else { assert false; return }
+    let first = section_show_at(m, x, 2, 0)
+    assert !section_show_moves(m, x)
+    m.rotor.turns = false
+    m.clock.now += 16_666_667
+    m.advance_section(1.0 / 60.0)
+    let next = section_show_at(m, x, 2, 0)
+    assert first.0 == next.0 && first.1 == next.1 && !m.rotor.turns
+}
+
+priv fn section_show_ready(players: f64) -> Model {
+    let m = Model.new(1280.0, 720.0)
+    let track = m.song.add_track("String section") ?? 0
+    let id = m.song.set_instrument(track, catalog.STRINGS_SECTION) ?? 0
+    m.face.device = id
+    m.track = .Some(track)
+    m.dock = .Some(Dock { track, device: id, instrument: true })
+    if players != 12.0 { let _ = m.song.set_device_param(id, catalog.SECTION_PLAYERS, players) }
+    m.clock.now = 1_000_000_000
+    m.advance_section(1.0 / 60.0)
+    m
+}
+
+test "string section a held Short note rests after its time" {
+    let m = section_show_ready(4.0)
+    assert m.song.set_device_param(m.face.device, catalog.SECTION_PLAY, 1.0)
+    m.live_play.held[60] = true
+    m.advance_section(1.0 / 60.0)
+    let .Some(x) = m.song.device(m.face.device) else { assert false; return }
+    assert section_show_moves(m, x)
+    for _ in 0..12u64 {
+        m.clock.now += 16_666_667
+        m.advance_section(1.0 / 60.0)
+    }
+    assert !section_show_moves(m, x)
+    let first = section_show_at(m, x, 0, 0)
+    m.rotor.turns = false
+    m.clock.now += 16_666_667
+    m.advance_section(1.0 / 60.0)
+    let next = section_show_at(m, x, 0, 0)
+    assert first.0 == next.0 && first.1 == next.1 && !m.rotor.turns
+}
+
+test "string section a released key of a chord gives no jump" {
+    let m = section_show_ready(4.0)
+    assert m.song.set_device_param(m.face.device, catalog.SECTION_PLAY, 2.0)
+    m.live_play.held[60] = true
+    m.live_play.held[64] = true
+    m.live_play.held[67] = true
+    m.advance_section(1.0 / 60.0)
+    assert m.face.section_jump[0] > 0.5 || m.face.section_jump[1] > 0.5
+    for _ in 0..10u64 { m.advance_section(1.0 / 60.0) }
+    assert m.face.section_jump[0] == 0.0 && m.face.section_jump[1] == 0.0 && m.face.section_jump[2] == 0.0 && m.face.section_jump[3] == 0.0
+    m.live_play.held[64] = false
+    m.advance_section(1.0 / 60.0)
+    assert m.face.section_jump[0] == 0.0 && m.face.section_jump[1] == 0.0 && m.face.section_jump[2] == 0.0 && m.face.section_jump[3] == 0.0
+}
+
+test "string section a second change during a walk does not move a dot back" {
+    let m = section_show_ready(8.0)
+    let .Some(x) = m.song.device(m.face.device) else { assert false; return }
+    let start = section_show_at(m, x, 0, 0)
+    assert m.song.set_device_param(m.face.device, catalog.SECTION_PLAYERS, 12.0)
+    m.advance_section(0.25)
+    let .Some(x) = m.song.device(m.face.device) else { assert false; return }
+    let mid = section_show_at(m, x, 0, 0)
+    assert (mid.0 - start.0).abs() + (mid.1 - start.1).abs() > 0.4
+    assert m.song.set_device_param(m.face.device, catalog.SECTION_PLAYERS, 16.0)
+    m.advance_section(1.0 / 60.0)
+    let .Some(x) = m.song.device(m.face.device) else { assert false; return }
+    let next = section_show_at(m, x, 0, 0)
+    let back = (next.0 - start.0).abs() + (next.1 - start.1).abs()
+    let kept = (next.0 - mid.0).abs() + (next.1 - mid.1).abs()
+    assert kept < back && kept < 4.0
+}
+
+test "choosing cellos alone brings their desk forward, immediately with less motion" {
+    let m = section_show_ready(8.0)
+    let .Some(x) = m.song.device(m.face.device) else { assert false; return }
+    let before = section_show_at(m, x, 3, 0)
+    assert m.song.set_device_param(m.face.device, catalog.SECTION_GROUP, 3.0)
+    m.advance_section(0.225)
+    let .Some(x) = m.song.device(m.face.device) else { assert false; return }
+    let halfway = section_show_at(m, x, 3, 0)
+    m.advance_section(0.3)
+    let .Some(x) = m.song.device(m.face.device) else { assert false; return }
+    let after = section_show_at(m, x, 3, 0)
+    assert before.1 < halfway.1 && halfway.1 < after.1
+    m.rotor.still = true
+    assert m.song.set_device_param(m.face.device, catalog.SECTION_GROUP, 0.0)
+    m.advance_section(0.01)
+    let .Some(x) = m.song.device(m.face.device) else { assert false; return }
+    assert section_show_at(m, x, 3, 0) == before
+}

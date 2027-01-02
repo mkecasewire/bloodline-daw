@@ -1,0 +1,541 @@
+/// Where the line of Bass player is going: its next two bars as steps, over the tones of the chords that it follows, and its styles as
+/// buttons. The notes come from `notefx` itself, through `session/note_line.blood`. At rest nothing moves.
+namespace app;
+
+/// Where the notes under the picture come from.
+@derive(Copy, Eq)
+enum PathFrom {
+    /// The launcher has stopped the track.
+    Nowhere
+    Song
+    Cell { id: u32 }
+    /// Keys held by hand, with how often one of them went down or up.
+    Hand { keys: u64, to: f64 }
+}
+
+/// A chord of the picture, in its beats. Without keys down there is none, because the bass rests.
+struct PathChord { from: f64, to: f64, name: str, tones: u32, of_song: bool }
+
+/// What the picture knows of one open bass player. Its beats go on past the end of a loop.
+pub struct BassPath {
+    pub device: u32 = 0
+    from: PathFrom = .Nowhere
+    revision: Option<u64> = .None
+    line: session.NoteLine = session.NoteLine {}
+    /// The lowest and highest key of the picture.
+    low: i32 = 28
+    high: i32 = 52
+    /// The stretch that plays again and again, in beats of the line.
+    round: Option<(f64, f64)> = .None
+    /// Where the line is now, and two bars.
+    now: f64 = 0.0
+    span: f64 = 8.0
+    /// The whole beat that what follows begins on.
+    start: Option<f64> = .None
+    pub steps: Vec<notes.Note> = []
+    chords: Vec<PathChord> = []
+    bars: Vec<(f64, str)> = []
+    /// Points in a beat of the chart, and the beat of the first one. That is never left of the picture, where no box can begin.
+    grid: u64 = 2
+    first: f64 = 0.0
+    data: Option<poraui.ChartData> = .None
+    words: Vec<str> = []
+    chart: poraui.ChartState = poraui.ChartState.new()
+    look: Option<u64> = .None
+    /// The styles in small, and the settings they are made from.
+    small: Vec<Vec<notes.Note>> = []
+    small_of: Vec<f64> = []
+    /// The keys of the hand since the last time that none was down.
+    down: [bool; 128] = [false; 128]
+    hand: Vec<session.HandKey> = []
+    presses: u64 = 0
+    hand_at: f64 = 0.0
+    hand_since: u64 = 0
+    hand_plays: bool = false
+}
+
+@derive(Copy)
+pub enum BassPathMsg {
+    Look { event: poraui.ChartEvent }
+    Focus { to: ui.Id }
+}
+
+/// How much of what has played stays in view, in beats.
+priv const PATH_BEFORE: f64 = 0.5
+priv const PATH_TOUCH: f64 = 0.0001
+priv const PATH_LABELS: f64 = 32.0
+/// The styles, and how wide each must be for its word. In a narrow panel they make way, because the list of styles is beside them.
+priv const PATH_BUTTONS: f64 = 36.0
+priv const PATH_BUTTON: f64 = 71.0
+priv const PATH_BUTTON_WIDE: f64 = 102.0
+/// How wide the picture likes to be in the panel, and how wide it gets.
+const PATH_WISH: f64 = 560.0
+const PATH_MOST: f64 = 700.0
+/// The names of the chords above the plot, and two lines of text below it.
+priv const PATH_TOP: f64 = 20.0
+priv const PATH_FOOT: f64 = 34.0
+/// A shorter name for a style whose own is too wide for a small button.
+priv const PATH_SHORT: [str; 7] = ["Roots", "Fifths", "Octaves", "Walking", "Off beat", "Kick", "Held"]
+
+// Following
+
+/// Keeps the pictures of the open bass players, in the panel and in the window, at the beat that plays.
+pub fn Model.follow_bass_path(mut m: Model) {
+    let window = m.effect_in_window() ?? 0
+    let panel = if m.face.front { if m.bass_path.len() == 2 { m.bass_path[0].device } else { 0 } } else if m.dock is .Some(d) && !d.instrument { d.device } else { 0 }
+    let open = [panel, window]
+    for i in 0..2u64 { if !(m.song.device(open[i]) is .Some(x) && x.kind == catalog.NOTE_BASSPLAYER) { open[i] = 0 } }
+    if open == [0u32, 0] { m.bass_path.clear(); return }
+    let all = std.mem.replace(mut m.bass_path, [])
+    while all.len() < 2 { all.push(BassPath {}) }
+    for i in 0..2u64 {
+        if all[i].device != open[i] { all[i] = BassPath { device: open[i] } }
+        if open[i] != 0 { m.follow_path(mut all[i]) }
+    }
+    m.bass_path = move all
+}
+
+priv fn Model.follow_path(mut m: Model, mut s: BassPath) {
+    let .Some(stored) = m.song.device(s.device) else { return }
+    let x = m.heard(stored.to_owned())
+    let track = m.track_of(x.id)
+    let calm = m.rotor.still || m.prefs.calm
+    let played = m.hear_hand(mut s, track)
+    let state = m.playing(track)
+    let (from, now) = if played is .Some(at) { (PathFrom.Hand { keys: s.presses, to: 16.0 * std.f64.ceil((at + 2.0 * s.span) / 16.0) }, if s.hand_plays { s.hand_at + at } else { at }) }
+        else if state.now > 0.0 && m.song.cell_of(state.now.to_u32()) is .Some(c) && c.clip is .Some(clip) { (PathFrom.Cell { id: clip.id }, state.progress * clip.dur) }
+        else if state.now < 0.0 { (PathFrom.Nowhere, 0.0f64) }
+        else { (PathFrom.Song, m.playhead()) }
+    let moves = m.clock.playing || played.is_some()
+    if calm && moves { now = std.f64.floor(now + PATH_TOUCH) }
+    if played.is_some() { m.rotor.turns = true }
+    if s.revision != .Some(m.song.revision()) || from != s.from {
+        s.from = from
+        s.revision = .Some(m.song.revision())
+        s.line = match from {
+            .Nowhere => session.NoteLine {}
+            .Song => m.song.effect_line(x.id)
+            .Cell { id } => m.song.effect_cell_line(x.id, id)
+            .Hand { to, .. } => m.hand_path(s, x.id, to)
+        }
+        s.start = .None
+        s.fit_keys(x.params)
+        s.draw_small(x.params)
+    }
+    let round: Option<(f64, f64)> = .None
+    if from is .Cell { id } && m.song.cell_of(id) is .Some(c) && c.clip is .Some(clip) { round = .Some((0.0, clip.dur)) }
+    if from is .Song && m.song.loops() {
+        let (a, b) = m.song.goes_round()
+        if now < b && b - a > 0.01 { round = .Some((a, b)) }
+    }
+    let span = 2.0 * m.path_bar(from, now)
+    let start = std.f64.floor(now - PATH_BEFORE)
+    if s.round != round || s.span != span || s.start != .Some(start) {
+        s.round = round
+        s.span = span
+        s.start = .Some(start)
+        m.lay_path(mut s, x, start)
+        m.stale = true
+    }
+    let first = std.f64.ceil((now - PATH_BEFORE) * s.grid.to_f64() - 0.001) / s.grid.to_f64()
+    if s.data.is_none() || first != s.first { m.lay_path_chart(mut s, x.on, first, start + span + 2.0) }
+    if now != s.now { s.now = now; m.stale = true }
+}
+
+// The beats in the bar at a place of the line. A cell and the hand count in the signature that `notefx` gives them.
+priv fn Model.path_bar(m: Model, from: PathFrom, at: f64) -> f64 {
+    m.bars().at(match from { .Cell { .. } | .Nowhere => 0.0, .Hand { .. } if !m.clock.playing => m.playhead(), _ => std.f64.max(0.0, at) })
+}
+
+// Follows the keys of the hand on this track. Gives the beats since the first one while one is down.
+priv fn Model.hear_hand(m: Model, mut s: BassPath, track: u32) -> Option<f64> {
+    let down = [false; 128]
+    if m.live_track() == track { down = m.live_play.held }
+    let beat = m.playhead()
+    let clock = (m.clock.now - std.num.min(m.clock.now, s.hand_since)).to_f64() / 1.0e9 * m.bpm().at(beat) / 60.0
+    let at = if s.hand_plays { beat - s.hand_at } else { clock }
+    let had = s.down.any({ x => x })
+    // After a jump or a stop the bars begin elsewhere.
+    let again = had && (m.clock.playing != s.hand_plays || s.hand_plays && std.f64.abs(at - clock) > 0.25)
+    if again { s.down = [false; 128] }
+    if s.down != down {
+        for key in 0..128u32 { if s.down[key.to_u64()] && !down[key.to_u64()] { s.hand.push(session.HandKey { beat: at, pitch: key, on: false }) } }
+        let goes_on = for k in 0..128u64 { if s.down[k] && down[k] { break true } } else { false }
+        if !goes_on {
+            s.hand.clear()
+            s.hand_at = beat
+            s.hand_since = m.clock.now
+            s.hand_plays = m.clock.playing
+            at = 0.0
+        }
+        for key in 0..128u32 { if !s.down[key.to_u64()] && down[key.to_u64()] { s.hand.push(session.HandKey { beat: at, pitch: key, on: true }) } }
+        s.down = down
+        s.presses += 1
+    }
+    if down.any({ x => x }) { .Some(at) } else { .None }
+}
+
+// In the song its beats are those of the song, otherwise they count from the first key.
+priv fn Model.hand_path(m: Model, s: BassPath, device: u32, to: f64) -> session.NoteLine {
+    let from = if s.hand_plays { s.hand_at } else { m.playhead() }
+    let line = m.song.effect_hand_line(device, s.hand, from, s.hand_plays, to)
+    if s.hand_plays {
+        for n in mut line.notes { n.start += from }
+        for n in mut line.keys { n.start += from }
+    }
+    line
+}
+
+// Room for the whole line, so that the picture stays as high while it moves on.
+priv fn BassPath.fit_keys(mut s: BassPath, p: [f64]) {
+    let low = std.num.min(127, p[catalog.BASS_LOW.to_u64()].to_i32())
+    let high = std.num.clamp(p[catalog.BASS_HIGH.to_u64()].to_i32(), low, 127)
+    if s.line.notes.is_empty() { high = std.num.min(high, low + 24) } else {
+        low = 127
+        high = 0
+        for n in s.line.notes { low = std.num.min(low, n.pitch); high = std.num.max(high, n.pitch) }
+    }
+    low -= 2
+    high += 2
+    while high - low < 13 { high += 1; if high - low < 13 { low -= 1 } }
+    s.low = low
+    s.high = high
+}
+
+// What every style makes of a bar of C major with these settings. The kicks are made up, because the song may have none.
+priv fn BassPath.draw_small(mut s: BassPath, p: [f64]) {
+    let values = p.to_vec()
+    values[catalog.BASS_STYLE.to_u64()] = 0.0
+    values[catalog.BASS_CHORDS_TOO.to_u64()] = 0.0
+    values[catalog.BASS_LEVEL.to_u64()] = 1.0
+    if values == s.small_of { return }
+    let chord = [notes.Note { start: 0.0, length: 4.0, pitch, velocity: 0.8 } for pitch in [60i32, 64, 67]]
+    s.small = []
+    for style in 0..catalog.BASS_STYLES.len {
+        let now = values.clone()
+        now[catalog.BASS_STYLE.to_u64()] = style.to_f64()
+        s.small.push(if style == 5 { [notes.Note { start, length: 0.5, pitch: 36, velocity: 0.8 } for start in [0.0f64, 1.5, 2.5]] }
+            else if notefx.kind_of(catalog.NOTE_BASSPLAYER) is .Some(kind) { session.play_notes(kind, chord, now, 0.0, 4.0) } else { [] })
+    }
+    s.small_of = move values
+}
+
+// The places of the line between two beats of the picture: where each begins in both, and how long it goes on.
+priv fn BassPath.pieces(s: BassPath, from: f64, to: f64) -> Vec<(f64, f64, f64)> {
+    let .Some((a, b)) = s.round else { return [(from, from, to - from)] }
+    let out: Vec<(f64, f64, f64)> = []
+    let at = from
+    let place = from
+    while at < to - PATH_TOUCH && out.len() < 64 {
+        let long = std.f64.min(b - place, to - at)
+        out.push((at, place, long))
+        at += long
+        place = a
+    }
+    out
+}
+
+// Works out everything that lies on the picture from beat `start` on.
+priv fn Model.lay_path(m: Model, mut s: BassPath, x: session.Device, start: f64) {
+    let end = start + s.span + 3.0
+    s.steps = []
+    s.chords = []
+    s.bars = []
+    let pieces = s.pieces(start, end)
+    for k in 0..pieces.len() {
+        let (at, place, long) = pieces[k]
+        for n in s.line.notes {
+            // Only the first piece shows a note that had begun before.
+            if n.start >= place + long - PATH_TOUCH || (if k == 0 { n.start + n.length <= place } else { n.start < place - PATH_TOUCH }) { continue }
+            s.steps.push(notes.Note { start: at + n.start - place, length: std.f64.min(n.length, place + long - n.start), ..n })
+        }
+        m.lay_path_chords(mut s, x, at, place, long)
+        m.lay_path_bars(mut s, at, place, long)
+    }
+    s.steps.sort_by { a, b => a.start.cmp(b.start) }
+    s.grid = path_grid(s.steps, start)
+    s.data = .None
+}
+
+priv fn Model.lay_path_bars(m: Model, mut s: BassPath, at: f64, place: f64, long: f64) {
+    if s.in_song() {
+        let bars = m.bars()
+        for (beat, _) in bars.lines(place, place + long - PATH_TOUCH, |sign| (sign.long(), sign.long())) {
+            if beat >= place - PATH_TOUCH { s.bars.push((at + beat - place, "${bars.number(std.f64.round(bars.bars(beat)).to_u64())}")) }
+        }
+        return
+    }
+    let bar = s.span / 2.0
+    let n = std.f64.max(0.0, std.f64.ceil((place - PATH_TOUCH) / bar))
+    while n * bar < place + long - PATH_TOUCH {
+        s.bars.push((at + n * bar - place, "${n.to_u64() + 1}"))
+        n += 1.0
+    }
+}
+
+// Whether the line counts in beats of the song.
+priv fn BassPath.in_song(s: BassPath) -> bool { s.from is .Song || (s.from is .Hand { .. } && s.hand_plays) }
+
+priv fn Model.lay_path_chords(m: Model, mut s: BassPath, x: session.Device, at: f64, place: f64, long: f64) {
+    let end = place + long
+    let keys = [n for n in s.line.keys if n.start < end && n.start + n.length > place]
+    if keys.is_empty() { return }
+    // A cell has no place in the song, and beside a song that stands still the hand hears the chord at the playhead.
+    let listens = x.params[catalog.BASS_SOURCE.to_u64()] == 0.0 && !(s.from is .Cell { .. })
+    let still: Option<f64> = if s.in_song() { .None } else { .Some(m.playhead()) }
+    let edges: Vec<f64> = [place, end]
+    for n in keys { edges.push(n.start); edges.push(n.start + n.length) }
+    if listens && still.is_none() { for c in m.song.chords() { edges.push(c.beat); edges.push(c.end()) } }
+    edges = [e for e in edges if e >= place && e <= end]
+    edges.sort_by { a, b => a.cmp(b) }
+    for i in 1..edges.len() {
+        let (a, b) = (edges[i - 1], edges[i])
+        if b - a < 0.01 { continue }
+        let middle = (a + b) / 2.0
+        let held = [false; 128]
+        let tones: u32 = 0
+        let lowest: i32 = 128
+        for n in keys {
+            if n.start > middle || n.start + n.length <= middle || n.pitch < 0 || n.pitch > 127 { continue }
+            held[n.pitch.to_u64()] = true
+            tones |= 1u32 << (n.pitch % 12).to_u32()
+            lowest = std.num.min(lowest, n.pitch)
+        }
+        if tones == 0 { continue }
+        let name = "${m.prefs.notes.tone(lowest)}, no chord"
+        let of_song = false
+        if listens && m.song.chord_at(still ?? middle) is .Some(c) {
+            name = m.prefs.notes.chord(c)
+            tones = 0
+            for k in 0..12i32 { if c.has(k) { tones |= 1u32 << k.to_u32() } }
+            of_song = true
+        } else if name_held(held, m.song.song_key()) is .Some(c) { name = m.prefs.notes.shown(c.name) }
+        let (from, to) = (at + a - place, at + b - place)
+        let last = s.chords.len()
+        if last > 0 && s.chords[last - 1].name == name && s.chords[last - 1].tones == tones && from - s.chords[last - 1].to < 0.01 { s.chords[last - 1].to = to; continue }
+        s.chords.push(PathChord { from, to, name, tones, of_song })
+    }
+}
+
+// The chart needs points that lie evenly, so they come as close together as the notes ask for. Two in a beat at least, so that the first
+// one in view has played already.
+priv fn path_grid(steps: [notes.Note], start: f64) -> u64 {
+    for g in [2u64, 4, 6, 12] {
+        if steps.all({ n => n.start < start || std.f64.abs((n.start - start) * g.to_f64() - std.f64.round((n.start - start) * g.to_f64())) < 0.01 }) { return g }
+    }
+    24
+}
+
+// The line of the chart stays on a key until the next one. The boxes show how long each sounds.
+priv fn Model.lay_path_chart(m: Model, mut s: BassPath, on: bool, start: f64, end: f64) {
+    s.first = start
+    let count = ((end - start) * s.grid.to_f64()).to_u64() + 1
+    let places: Vec<str> = []
+    let values: Vec<f64> = []
+    let words: Vec<str> = []
+    let bar: Option<(f64, str)> = .None
+    let (next, next_bar) = (0u64, 0u64)
+    let early = s.before_first_bar(m, start)
+    for i in 0..count {
+        let at = start + i.to_f64() / s.grid.to_f64()
+        while next < s.steps.len() && s.steps[next].start <= at + 0.02 { next += 1 }
+        while next_bar < s.bars.len() && s.bars[next_bar].0 <= at + PATH_TOUCH { bar = .Some((s.bars[next_bar].0, s.bars[next_bar].1.clone())); next_bar += 1 }
+        let (from, number) = if bar is .Some((a, b)) { (a, b.clone()) } else { (early.0, early.1.clone()) }
+        places.push("bar $number, beat ${short_number(at - from + 1.0, 2)}")
+        if next == 0 { values.push(std.f64.NAN); words.push("rest"); continue }
+        let n = s.steps[next - 1]
+        let sounds = at < n.start + n.length - 0.01
+        let goes_on = next < s.steps.len() && s.steps[next].start - n.start <= s.span / 2.0 + PATH_TOUCH
+        values.push(if sounds || goes_on { n.pitch.to_f64() } else { std.f64.NAN })
+        words.push(if sounds { m.prefs.notes.pitch(n.pitch) } else { "rest" })
+    }
+    let line = poraui.ChartSeries { label: "Bass", values: move values, color: .Some(pora(if on { LINK } else { BUTTON_EDGE })) }
+    s.words = ["In ${places[i]}: ${words[i]}" for i in 0..count]
+    s.data = .Some(poraui.ChartData.new(move places, [move line], .Fixed { places: 0 }).with_unit("key ", "").with_range(.Some(s.low.to_f64() - 0.5), .Some(s.high.to_f64() + 0.5)).with_notes(move words))
+}
+
+// The bar that the picture begins in, for what lies before its first bar line.
+priv fn BassPath.before_first_bar(s: BassPath, m: Model, start: f64) -> (f64, str) {
+    if s.in_song() {
+        let bars = m.bars()
+        let bar = std.f64.floor(bars.bars(std.f64.max(0.0, start)) + PATH_TOUCH)
+        return (bars.beat_of(bar), "${bars.number(bar.to_u64())}")
+    }
+    let bar = std.f64.max(0.0, std.f64.floor(start / (s.span / 2.0) + PATH_TOUCH))
+    (bar * s.span / 2.0, "${bar.to_u64() + 1}")
+}
+
+/// What the person does with the picture.
+pub fn Model.on_bass_path(mut m: Model, msg: BassPathMsg, mut cmds: ui.Cmds<Msg>) {
+    match msg {
+        .Focus { to } => cmds.focus(to)
+        .Look { event } => {
+            let i: u64 = if m.face.front { 1 } else { 0 }
+            if i >= m.bass_path.len() { return }
+            m.bass_path[i].chart.apply(event)
+            m.bass_path[i].look = if event is .Inspect { index } { .Some(index) } else if event is .Leave { .None } else { m.bass_path[i].look }
+        }
+    }
+}
+
+// Drawing
+
+// What to say below the picture: why nothing plays, or where the chords come from.
+priv fn Model.path_words(m: Model, s: BassPath, x: session.Device) -> str {
+    if !x.on { return "Switched off. It would play this." }
+    if s.from is .Nowhere { return "The launcher has stopped this track." }
+    let source = x.params[catalog.BASS_SOURCE.to_u64()]
+    if s.chords.is_empty() { return "No chord here, so the bass rests. Hold or write one." }
+    if s.steps.is_empty() && x.params[catalog.BASS_STYLE.to_u64()] == 5.0 { return "No kick here, so the bass rests." }
+    if source == 1.0 { return "Source: the held keys." }
+    let count = [c.from for c in s.chords if c.of_song].len()
+    if count == s.chords.len() { "Source: the chords of the song." }
+        else if s.from is .Cell { .. } { "Source: the held keys, as always in a cell." }
+        else if count == 0 { "Source: the held keys. The song has no chord here." }
+        else { "Source: the chords of the song, else the held keys." }
+}
+
+/// Draws the line that a bass player is going to play, in a box of this size, with its styles above.
+pub fn bass_player_path_show(mut v: ui.View<Msg>, m: Model, stored: session.Device, w: f64, h: f64) {
+    let x = m.heard(stored)
+    let slot: u64 = if m.face.front { 1 } else { 0 }
+    v.stack("bass_path", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        if slot >= m.bass_path.len() || m.bass_path[slot].device != x.id { return }
+        let s: view BassPath = m.bass_path[slot]
+        let top = if w / catalog.BASS_STYLES.len.to_f64() >= PATH_BUTTON { PATH_BUTTONS } else { 0.0 }
+        if top > 0.0 { draw_path_styles(mut v, m, s, x, w) }
+        let (wide, high) = (w - PATH_LABELS, h - top - PATH_TOP - PATH_FOOT)
+        if wide < 60.0 || high < 30.0 { return }
+        at_place(mut v, 1, 0.0, top) { mut v => v.stack("line", ui.Box { w: px(w), h: px(h - top) }) { mut v =>
+            draw_path_frame(mut v, m, s, x, w, wide, high)
+            at_place(mut v, 2, PATH_LABELS, PATH_TOP) { mut v => draw_path_plot(mut v, m, s, x, wide, high) }
+            at_place(mut v, 3, PATH_LABELS, PATH_TOP - 8.0) { mut v => draw_path_chart(mut v, m, s, wide, high) }
+        } }
+    }
+}
+
+// How wide a beat is, and the beat at the left edge.
+priv fn BassPath.scale(s: BassPath, wide: f64) -> (f64, f64) { (wide / (s.span + PATH_BEFORE), s.now - PATH_BEFORE) }
+
+// The words around the plot: keys on the left, chords above, bars below.
+priv fn draw_path_frame(mut v: ui.View<Msg>, m: Model, s: BassPath, x: session.Device, w: f64, wide: f64, high: f64) {
+    v.stack("words", ui.Box { w: px(w), h: .Fill }) { mut v =>
+        v.decorative()
+        let small = ui.Font.sized(10.0, 0)
+        let each = high / (s.high - s.low + 1).to_f64()
+        let last = std.f64.INFINITY
+        for pitch in s.low..s.high + 1 {
+            let y = PATH_TOP + ((s.high - pitch).to_f64() + 0.5) * each - 7.0
+            if pitch % 12 != 0 && pitch % 12 != 7 || y < PATH_TOP - 7.0 || last - y < 14.0 { continue }
+            write(mut v, m.prefs.notes.pitch(pitch), 0.0, y, PATH_LABELS - 5.0, 13.0, TEXT, ui.Font.aligned(10.0, 0, .Right))
+            last = y
+        }
+        let (beat, left) = s.scale(wide)
+        let bold = ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
+        let named: str = ""
+        for i in 0..s.chords.len() {
+            let c: view PathChord = s.chords[i]
+            if c.to <= left || c.from >= left + s.span + PATH_BEFORE || named == c.name { continue }
+            named = c.name.clone()
+            // The next other name ends this one. At the left edge a name stays until its chord is over.
+            let until = c.to
+            for other in s.chords[i + 1..] { if other.name == c.name { until = other.to } else { until = std.f64.max(until, other.from); break } }
+            let at = std.f64.max(0.0, (c.from - left) * beat)
+            let room = std.f64.min(wide, (until - left) * beat) - at - 4.0
+            if room >= 7.0 * c.name.len().to_f64() { write(mut v, c.name, PATH_LABELS + at, 3.0, room, 15.0, if x.on { TEXT } else { DIM_TEXT }, bold) }
+        }
+        for (at, number) in s.bars {
+            let a = (at - left) * beat
+            if a >= 0.0 && a + 40.0 <= wide { write(mut v, "Bar $number", PATH_LABELS + a + 3.0, PATH_TOP + high + 2.0, 44.0, 13.0, DIM_TEXT, small) }
+        }
+        let words = if s.look is .Some(i) && i < s.words.len() { s.words[i].clone() } else { m.path_words(s, x) }
+        write(mut v, words, 0.0, PATH_TOP + high + 18.0, w, 14.0, TEXT, ui.Font.sized(11.0, 0))
+    }
+}
+
+priv fn draw_path_plot(mut v: ui.View<Msg>, m: Model, s: BassPath, x: session.Device, wide: f64, high: f64) {
+    let (beat, left) = s.scale(wide)
+    let each = high / (s.high - s.low + 1).to_f64()
+    let paper = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(RULE)), corners: .Sharp, clip_children: true })
+    v.stack("plot", ui.Box { w: px(wide), h: px(high), style: paper }) { mut v =>
+        v.stack("lanes", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            for c in s.chords {
+                let (a, b) = (std.f64.max(0.0, (c.from - left) * beat), std.f64.min(wide, (c.to - left) * beat))
+                if b <= a { continue }
+                for pitch in s.low..s.high + 1 {
+                    if (c.tones >> (pitch % 12).to_u32()) & 1 == 1 { block(mut v, a, (s.high - pitch).to_f64() * each, b - a, std.f64.max(1.0, each - 1.0), rgb(PANEL)) }
+                }
+            }
+            for (at, _) in s.bars { block(mut v, std.f64.round((at - left) * beat), 0.0, 1.0, high, rgb(BUTTON_EDGE)) }
+        }
+        v.stack("notes", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            let tall = std.f64.clamp(each - 1.0, 3.0, 16.0)
+            let names: Vec<(f64, f64, i32)> = []
+            for i in 0..s.steps.len() {
+                let n = s.steps[i]
+                let (a, b) = (std.f64.max(-4.0, (n.start - left) * beat), std.f64.min(wide + 4.0, (n.start + n.length - left) * beat))
+                if b <= 0.0 || a >= wide { continue }
+                let y = ((s.high - n.pitch).to_f64() + 0.5) * each - tall / 2.0
+                let gone = n.start + n.length <= s.now + PATH_TOUCH
+                block(mut v, a, y, std.f64.max(2.0, b - a), tall, rgb(if !x.on { BUTTON_EDGE } else if gone { FILL } else if n.start <= s.now + PATH_TOUCH { TEXT } else { LINK }))
+                // The name stands over the step, or under it at the top, where the next one leaves room.
+                let room = if i + 1 < s.steps.len() { (s.steps[i + 1].start - n.start) * beat } else { wide }
+                if a >= 0.0 && a + 30.0 <= wide && room >= 30.0 { names.push((a + 2.0, if y >= 14.0 { y - 14.0 } else { y + tall }, n.pitch)) }
+            }
+            block(mut v, std.f64.round(PATH_BEFORE * beat), 0.0, 1.0, high, rgb(TEXT))
+            for (a, y, pitch) in names { write(mut v, m.prefs.notes.pitch(pitch), a, y, 30.0, 13.0, TEXT, ui.Font.sized(10.0, 0)) }
+        }
+    }
+}
+
+// The line of PoraUI over the boxes. It comes last, because a box that paints something takes the pointer.
+priv fn draw_path_chart(mut v: ui.View<Msg>, m: Model, s: BassPath, wide: f64, high: f64) {
+    let (beat, left) = s.scale(wide)
+    let .Some(data) = s.data else { return }
+    if s.steps.is_empty() || data.len() < 2 { return }
+    // The plot of the chart begins 8 from its top and ends 6 from its right and its bottom.
+    let long = (data.len() - 1).to_f64() / s.grid.to_f64() * beat + 6.0
+    let spec = poraui.Chart { width: long.to_f32(), height: (high + 14.0).to_f32(), curve: .Step, grid: false, axes: false, legend: false, tooltip: false, from_zero: false, line_width: 1.5, animate: false }
+    // It steps halfway between two points, so these lie half a step later than their beats.
+    v.stack("chart", ui.Box { w: px(wide), h: px(high + 14.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+        at_place(mut v, 0, std.f64.max(0.0, (s.first + 0.5 / s.grid.to_f64() - left) * beat), 0.0) { mut v =>
+            v.stack("long", ui.Box { w: px(long), h: px(high + 14.0) }) { mut v =>
+                poraui.line_chart(mut v, "line", "The next two bars of the bass", data, s.chart, pora_theme(m), spec, { event => Msg.BassPath { msg: .Look { event } } })
+            }
+        }
+    }
+}
+
+// The styles in a row, each with what it makes of a bar.
+priv fn draw_path_styles(mut v: ui.View<Msg>, m: Model, s: BassPath, x: session.Device, w: f64) {
+    let id = x.id
+    let chosen = x.params[catalog.BASS_STYLE.to_u64()].to_u64()
+    let count = catalog.BASS_STYLES.len
+    let each = w / count.to_f64()
+    let items = [poraui.Item { key: "$i", label: if each < PATH_BUTTON_WIDE { PATH_SHORT[i] } else { catalog.BASS_STYLES[i] } } for i in 0..count]
+    v.stack("styles", ui.Box { w: px(w), h: px(PATH_BUTTONS) }) { mut v =>
+        poraui.toggle_button_group(mut v, "group", items, poraui.core.SelectedKeys.from_keys(["$chosen"], .Single), pora_theme(m),
+            poraui.ToggleButtonGroup { selection_mode: .Single, required: true, full_width: true, size: .Sm, radius: .Sm }, { event => match event {
+                .Toggle { index } => Msg.Device { msg: .Set { index: catalog.BASS_STYLE, value: index.to_f64() } }
+                .Focus { nav } => Msg.BassPath { msg: .Focus { to: nav.target } }
+            } })
+        for i in 0..s.small.len() {
+            let (low, high) = (128i32, 0i32)
+            for n in s.small[i] { low = std.num.min(low, n.pitch); high = std.num.max(high, n.pitch) }
+            let wide = std.f64.min(each - 14.0, 56.0)
+            let left = (i.to_f64() + 0.5) * each - wide / 2.0
+            // Strokes, because the button under a box would not get the pointer.
+            v.canvas_static("small$i", ui.Size { w: w.to_f32(), h: 14.0 }, |mut c| {
+                for n in s.small[i] {
+                    let y = (if high == low { 5.0 } else { 3.0 + 5.0 * (high - n.pitch).to_f64() / (high - low).to_f64() }).to_f32()
+                    let (a, b) = (left + n.start / 4.0 * wide, left + (n.start + n.length) / 4.0 * wide - 1.0)
+                    c.line(ui.canvas.Pt.new(a.to_f32(), y), ui.canvas.Pt.new(std.f64.max(a + 1.0, b).to_f32(), y), ui.canvas.StrokeStyle { width: 2.0, ink: rgb(if i == chosen { LINK } else { DIM_TEXT }) })
+                }
+            })
+            v.decorative()
+        }
+        v.on_input(|move e| { heed(m, e, .Setting { id, index: catalog.BASS_STYLE }) })
+    }
+}

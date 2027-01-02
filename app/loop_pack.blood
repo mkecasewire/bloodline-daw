@@ -5,10 +5,10 @@ namespace app;
 /// Asks the page to make the pack, or with an argument below 0 to stop.
 pub const EFF_LOOP_PACK: u32 = 283
 
-priv const PACK_W: f64 = 560.0
+priv const PACK_W: f64 = 660.0
 priv const PACK_LABEL_W: f64 = 84.0
-priv const PACK_ROWS: u64 = 7
-priv const PACK_ROW_H: f64 = 22.0
+priv const PACK_ROWS: u64 = 3
+priv const PACK_ROW_H: f64 = 34.0
 // The longest text that the person may type into a field, and the most bytes that a file name keeps of a name.
 priv const PACK_TEXT: u64 = 2000
 priv const PACK_NAME: u64 = 80
@@ -35,6 +35,11 @@ pub enum LoopPackMsg {
     From { from: PackFrom }
     /// Takes one loop in or out, by its id, or all of them.
     Toggle { id: u32 }
+    Track { id: u32 }
+    Hear { id: u32 }
+    Page { next: bool }
+    /// The focus is on a row of those that show, or moves to it.
+    Row { place: u64, target: Option<ui.Id> }
     All { on: bool }
     Effects { on: bool }
     /// Tails go into the beginning, or are cut.
@@ -59,6 +64,9 @@ pub struct LoopPack {
     // The ids that stay out.
     priv out: Vec<u32> = []
     priv top: u64 = 0
+    /// The row with the focus, counted from the first that shows.
+    priv row: Option<u64> = .None
+    priv seams: Vec<u32> = []
     pub effects: bool = true
     pub fold: bool = true
     pub bits: u32 = 24
@@ -240,7 +248,8 @@ pub fn Model.on_loop_pack(mut m: Model, msg: LoopPackMsg) {
     let running = m.loop_pack.run is .Running
     m.stale = true
     if !(msg is .Open | .Close) { m.menu = .LoopPack }
-    if !running && !(msg is .Start | .Stop | .Stay) { m.loop_pack.run = .Idle; m.loop_pack.note = "" }
+    if !running && !(msg is .Start | .Stop | .Stay | .Row { .. }) { m.loop_pack.run = .Idle; m.loop_pack.note = "" }
+    if !running && msg is .Open | .From { .. } | .Effects { .. } | .Fold { .. } { m.loop_pack.seams.clear() }
     match msg {
         .Open => {
             m.finish_edit()
@@ -252,10 +261,35 @@ pub fn Model.on_loop_pack(mut m: Model, msg: LoopPackMsg) {
         .Stop => if running { m.ask(EFF_LOOP_PACK, -1.0) }
         .Close => m.menu = .None
         .Stay => ()
+        .Row { place, target } => { m.loop_pack.row = .Some(place); if target is .Some(at) { m.access.focus = .Some(at) } }
         .Start => if !running { m.start_loop_pack() }
         _ if running => ()
         .From { from } => { m.loop_pack.from = from; m.loop_pack.top = 0; m.loop_pack.out.clear() }
         .Toggle { id } => if m.loop_pack.out.contains(id) { m.loop_pack.out.retain { x => x != id } } else { m.loop_pack.out.push(id) }
+        .Track { id } => {
+            let ids = [x.id for x in m.pack_list() if x.track == id]
+            let all = !ids.view_of().any({ x => m.loop_pack.out.contains(x) })
+            m.loop_pack.out.retain { x => !ids.contains(x) }
+            if all { for x in ids { m.loop_pack.out.push(x) } }
+        }
+        .Page { next } => {
+            let last = std.u64.saturating_sub(m.pack_list().len(), PACK_ROWS)
+            m.loop_pack.top = if next { std.num.min(last, m.loop_pack.top + PACK_ROWS) } else { std.u64.saturating_sub(m.loop_pack.top, PACK_ROWS) }
+        }
+        .Hear { id } => {
+            if m.taking() { m.notice = stop_first("hear a loop"); return }
+            for x in m.pack_list() {
+                if x.id != id { continue }
+                if m.song.loop_trouble(x.of, !m.loop_pack.effects) is .Some(why) { m.loop_pack.note = m.pack_trouble(x, why); return }
+                m.loop_pack.making = [x.clone()]
+                m.loop_pack.left.clear()
+                m.loop_pack.progress = 0.0
+                m.loop_pack.run = .Running
+                m.loop_pack.note = "Preparing a preview…"
+                m.ask(EFF_LOOP_PACK, 1.0)
+                return
+            }
+        }
         .All { on } => m.loop_pack.out = if on { [] } else { [x.id for x in m.pack_list()] }
         .Effects { on } => m.loop_pack.effects = on
         .Fold { on } => m.loop_pack.fold = on
@@ -325,6 +359,11 @@ pub fn Model.type_loop_pack(mut m: Model, field: PackField, change: ui.FieldChan
 
 /// How far the page is: 1 at work, 2 done, 3 failed and otherwise stopped.
 pub fn Model.set_loop_pack(mut m: Model, state: u32, progress: f64, note: str) {
+    if (state == 4 || state == 5) && m.loop_pack.making.len() == 1 {
+        let id = m.loop_pack.making[0].id
+        m.loop_pack.seams.retain { x => x != id }
+        if state == 4 { m.loop_pack.seams.push(id) }
+    }
     m.loop_pack.run = match state { 1 => .Running, 2 => .Done, 3 => .Failed, _ => .Idle }
     m.loop_pack.progress = if progress.is_finite() { std.f64.clamp(progress, 0.0, 1.0) } else { 0.0 }
     m.loop_pack.note = note.clone()
@@ -449,8 +488,9 @@ pub fn draw_loop_pack(mut v: ui.View<Msg>, m: Model) {
     let running = s.run is .Running
     let list = m.pack_list()
     let chosen = m.pack_chosen(list)
+    let saved = pack_in_zip(m, chosen)
     let left = m.pack_left()
-    let h = 262.0 + 30.0 * 5.0 + PACK_ROW_H * PACK_ROWS.to_f64() + if left.is_empty() { 0.0 } else { 21.0 }
+    let h = 316.0 + 30.0 * 5.0 + PACK_ROW_H * PACK_ROWS.to_f64() + if left.is_empty() { 0.0 } else { 21.0 }
     panel(mut v, m, (m.w - PACK_W) / 2.0, std.f64.max(8.0, (m.h - h) / 2.0), PACK_W, h) { mut v => v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         // Clicks beside a field must not close the panel.
         v.rect("inside", ui.Box { w: .Fill, h: .Fill })
@@ -465,12 +505,16 @@ pub fn draw_loop_pack(mut v: ui.View<Msg>, m: Model) {
                     export_choice(mut v, "parts", "Named parts", s.from is .Parts, running, 90.0, pack_msg(.From { from: .Parts }))
                 }
                 v.space()
+                if list.len() > PACK_ROWS {
+                    button(mut v, "earlier", "Previous", .Plain, 62.0, 24.0, false, pack_msg(.Page { next: false }))
+                    button(mut v, "later", "Next", .Plain, 48.0, 24.0, false, pack_msg(.Page { next: true }))
+                }
                 button(mut v, "all", "All", .Plain, 48.0, 24.0, false, pack_msg(.All { on: true }))
                 button(mut v, "none", "None", .Plain, 52.0, 24.0, false, pack_msg(.All { on: false }))
             }
-            v.col("list", ui.Box { h: px(PACK_ROW_H * PACK_ROWS.to_f64()) }) { mut v =>
+            v.col("list", ui.Box { h: px(54.0 + PACK_ROW_H * PACK_ROWS.to_f64()) }) { mut v =>
                 if list.is_empty() { line(mut v, "empty", match s.from { .Clips => "There are no clips in the song.", .Cells => "There are no clips in the launcher.", .Parts => "Name the parts of the song first." }, 11.0, 0, DIM_TEXT) }
-                for i in s.top..std.num.min(list.len(), s.top + PACK_ROWS) { v.col_ix(i, ui.Box { h: px(PACK_ROW_H) }) { mut v => pack_choice(mut v, m, list[i], running) } }
+                else { pack_table(mut v, m, list, saved, running) }
             }
             let shown = std.num.min(list.len(), s.top + PACK_ROWS)
             line(mut v, "count", "${chosen.len()} of ${counted(list.len(), "loop")} chosen${if list.len() > PACK_ROWS { ", ${s.top + 1} to $shown shown. Scroll for more." } else { "" }}", 11.0, 0, DIM_TEXT)
@@ -503,7 +547,7 @@ pub fn draw_loop_pack(mut v: ui.View<Msg>, m: Model) {
             } }
             pack_text(mut v, "names", "File names", s.names, .Names)
             pack_row(mut v, "words", "Add") { mut v => for i in 0..PACK_WORDS.len { button(mut v, PACK_WORDS[i].0, PACK_WORDS[i].0, if running { .Off } else { .Plain }, 62.0, 24.0, false, pack_msg(.Word { place: i })) } }
-            let example = if chosen.is_empty() { "" } else { "${m.pack_paths(chosen)[0]}.wav" }
+            let example = if saved.is_empty() { "" } else { "${m.pack_paths(saved)[0]}.wav" }
             whole_line(mut v, "example", if example.is_empty() { "Choose a loop to see its file name." } else { "Example: $example" }, 11.0, ui.FACE_SEMIBOLD, TEXT)
             pack_text(mut v, "maker", "Made by", s.maker, .Maker)
             pack_text(mut v, "may", "Others may", s.may, .May)
@@ -514,7 +558,7 @@ pub fn draw_loop_pack(mut v: ui.View<Msg>, m: Model) {
             if !left.is_empty() { whole_line(mut v, "left", left, 11.0, ui.FACE_SEMIBOLD, TEXT) }
             v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
                 v.space()
-                if running { button(mut v, "stop", "Stop", .Record, 80.0, 26.0, false, pack_msg(.Stop)) } else {
+                if running { poraui.progress_bar(mut v, "progress", "", .Some(s.progress.to_f32()), pora_theme(m), poraui.Progress { width: 250.0, show_value: false }); button(mut v, "stop", "Stop", .Record, 80.0, 26.0, false, pack_msg(.Stop)) } else {
                     button(mut v, "close", "Close", .Plain, 80.0, 26.0, false, pack_msg(.Close))
                     button(mut v, "go", "Make the pack", if chosen.is_empty() { .Off } else { .On }, 110.0, 26.0, false, pack_msg(.Start))
                 }
@@ -529,19 +573,6 @@ priv fn pack_text(mut v: ui.View<Msg>, key: str, label: str, field: ui.TextField
         let spec = ui.FieldSpec { w: px(PACK_W - 40.0 - PACK_LABEL_W), h: px(24.0), style, font: .Some(ui.Font.sized(12.0, 0)) }
         v.text_field("value", label, field, spec, |move change| Msg.LoopPackText { field: what, change })
         v.on_key(.Escape, ui.Mods {}, Msg.Escape)
-    }
-}
-
-// One loop of the list: its name, its track and how long it is.
-priv fn pack_choice(mut v: ui.View<Msg>, m: Model, x: PackLoop, running: bool) {
-    let on = !m.loop_pack.out.contains(x.id)
-    let (from, to) = m.song.loop_span(x.of) ?? (0.0, 0.0)
-    let track = if m.song.track(x.track) is .Some(t) { "  \u{00b7}  ${t.name}" } else { "" }
-    let label = "${x.name}$track  \u{00b7}  ${session.length_text(to - from, m.bars().change(from))}"
-    v.row("row", ui.Box { h: px(PACK_ROW_H), align: .Center, gap: 8.0 }) { mut v =>
-        button(mut v, "in", if on { "In" } else { "Out" }, if on { .On } else { .Plain }, 38.0, 20.0, false, pack_msg(.Toggle { id: x.id }))
-        v.describe(ui.SELECTABLE | if on { ui.SELECTED } else { 0 } | if running { ui.DISABLED } else { 0 }, x.name)
-        whole_line(mut v, "name", label, 11.0, 0, if on { TEXT } else { DIM_TEXT })
     }
 }
 
@@ -574,7 +605,7 @@ pub fn app_loop_pack_midi(handle: u64, place: u32, mut out: [u8]) -> u32 {
     made.len().to_u32()
 }
 
-/// Reports how far the page is: 0 stopped, 1 at work, 2 done, 3 failed.
+/// Reports how far the page is: 0 stopped, 1 at work, 2 done, 3 failed, 4 preview with a seam, 5 smooth preview.
 @export("app_loop_pack_state")
 pub fn app_loop_pack_state(handle: u64, state: u32, progress: f64, note: [u8]) {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return }

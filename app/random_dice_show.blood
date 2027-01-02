@@ -1,0 +1,165 @@
+/// What Random did to the last notes: how far each was moved, and which were left out. Clips have it from the plan, and the keys that
+/// are played by hand go through an effect like that of the engine.
+namespace app;
+
+/// The dots that are shown.
+priv const DICE_LAST: u64 = 16
+/// The numbers and their bars stand above the dots.
+priv const DICE_HEAD: f64 = 62.0
+/// A number takes this long to roll, in nanoseconds, and does not where notes come faster than this.
+priv const DICE_ROLL: u64 = 120000000
+priv const DICE_FAST: u64 = 150000000
+
+pub struct DiceShow {
+    /// The track that is played by hand and its effects on notes. A change makes the engine begin anew.
+    hand_track: u32 = 0
+    hand_kinds: Vec<u32> = []
+    /// A Random that stands first takes the keys as they are. What comes behind another effect is not known here.
+    hand_device: u32 = 0
+    hand: Option<std.Box<notefx.Effect>> = .None
+    /// What it did to the last keys, the newest last, and when the last two came.
+    played: Vec<Option<i32>> = []
+    since: u64 = 0
+    before: u64 = 0
+    /// The hand came after the song.
+    by_hand: bool = false
+    /// What the song's clips get from each Random of the open track, at this revision.
+    track: u32 = 0
+    revision: u64 = 0
+    song: Vec<(u32, Vec<session.RandomMove>)> = []
+}
+
+/// The host asks for the effects of the played track, and has the engine begin anew if there are others.
+pub fn Model.dice_hand(mut m: Model, track: u32) {
+    let chain: Vec<(u32, u32)> = if m.song.track(track) is .Some(t) { [(d.id, d.kind) for d in t.effects if d.on && catalog.is_note_effect(d.kind)] } else { [] }
+    let kinds = [kind for (_, kind) in chain]
+    if (track == m.dice.hand_track || kinds.is_empty()) && kinds == m.dice.hand_kinds { return }
+    m.dice.hand_track = track
+    m.dice.hand_device = if !chain.is_empty() && chain[0].1 == catalog.NOTE_RANDOM { chain[0].0 } else { 0 }
+    m.dice.hand_kinds = move kinds
+    m.dice.hand = .None
+    if m.dice.hand_device != 0 && notefx.Effect.new(.Random, 48000.0) is .Some(fx) { m.dice.hand = .Some(std.Box.new(move fx)) }
+    m.dice.played = []
+    m.dice.by_hand = false
+}
+
+/// A key went down by hand.
+pub fn Model.dice_key(mut m: Model, pitch: u32) {
+    let .Some(held) = std.mem.replace(mut m.dice.hand, .None) else { return }
+    let fx = held.into_inner()
+    if m.song.device(m.dice.hand_device) is .Some(x) {
+        let now = m.heard(x)
+        for i in 0..now.params.len() { fx.set(i.to_u32(), now.params[i]) }
+    }
+    m.dice.played.push(session.random_move_of(mut fx, pitch, 0.0))
+    if m.dice.played.len() > DICE_LAST { m.dice.played = m.dice.played[1..].to_vec() }
+    m.dice.hand = .Some(std.Box.new(move fx))
+    m.dice.before = m.dice.since
+    m.dice.since = m.clock.now
+    m.dice.by_hand = true
+    m.stale = true
+}
+
+/// Keeps what the open Random does to the song, and has its number roll.
+pub fn Model.advance_dice(mut m: Model) {
+    if m.dice.by_hand {
+        if m.clock.playing && !some_held(m) { m.dice.by_hand = false; m.stale = true }
+        else if m.clock.now - m.dice.since <= 2 * DICE_ROLL && m.dock.is_some() { m.stale = true }
+    }
+    let .Some(d) = m.dock else { if !m.dice.song.is_empty() { m.dice.song = [] }; m.dice.track = 0; return }
+    if m.dice.track == d.track && m.dice.revision == m.song.revision() { return }
+    let ids: Vec<u32> = if m.song.track(d.track) is .Some(t) { [x.id for x in t.effects if x.on && x.kind == catalog.NOTE_RANDOM] } else { [] }
+    m.dice.song = [(id, m.song.random_moves(d.track, id)) for id in ids]
+    m.dice.track = d.track
+    m.dice.revision = m.song.revision()
+}
+
+/// The last moves for an effect, the newest last, with how long ago that note came and how long after the one before, in nanoseconds.
+pub fn Model.dice_moves(m: Model, device: u32) -> (Vec<Option<i32>>, u64, u64) {
+    let s: view DiceShow = m.dice
+    if s.by_hand && s.hand_device == device { return (s.played.clone(), m.clock.now - s.since, s.since - s.before) }
+    for (id, all) in s.song {
+        if id != device { continue }
+        let now = m.key_beat()
+        let until = all.view_of().partition_point({ x => x.beat <= now })
+        if until == 0 { break }
+        let first = std.u64.saturating_sub(until, DICE_LAST)
+        let at = all[until - 1].beat
+        let apart = std.f64.INFINITY
+        for x in all[first..until] { if x.beat < at { apart = at - x.beat } }
+        let ago = if m.clock.playing { dice_ns(m.dice_second(now) - m.dice_second(at)) } else { DICE_ROLL }
+        return ([x.moved for x in all[first..until]], ago, if apart < at + 1.0 { dice_ns(m.dice_second(at) - m.dice_second(at - apart)) } else { dice_ns(1.0) })
+    }
+    ([], 0, 0)
+}
+
+/// When a beat of the song comes, in seconds.
+pub fn Model.dice_second(m: Model, beat: f64) -> f64 { session.beats_to_seconds(beat, m.bpm()) }
+
+priv fn dice_ns(seconds: f64) -> u64 { (std.f64.clamp(seconds, 0.0, 1000.0) * 1000000000.0).to_u64() }
+
+priv fn random_dice_text(amount: Option<i32>) -> str {
+    let .Some(n) = amount else { return "Left out" }
+    if n > 0 { "+$n" } else if n < 0 { "\u{2212}${-n}" } else { "0" }
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+priv fn random_number_ticker(mut v: ui.View<Msg>, x: f64, w: f64, value: str, label: str, size: f64) {
+    write(mut v, label, x, 4.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, ui.FACE_MEDIUM))
+    write(mut v, value, x, 20.0, w, size + 5.0, TEXT, ui.Font.sized(size.to_f32(), ui.FACE_TABULAR_MONO))
+    block(mut v, x, 47.0, 24.0, 2.0, rgb(LINK))
+}
+
+// How high a dot stands, from 1 for the farthest that chance may go up to -1 for down.
+priv fn dice_height(moved: i32, range: f64) -> f64 { std.f64.clamp(moved.to_f64() / range, -1.0, 1.0) }
+
+// Where the dot of a note stands, with 0 for the newest at the right.
+priv fn dice_left(from: f64, wide: f64, i: u64) -> f64 { from + wide - 8.0 - (wide - 8.0) * i.to_f64() / DICE_LAST.to_f64() }
+
+// How far the settings let chance go, in semitones.
+priv fn dice_range(x: session.Device) -> f64 { std.f64.max(1.0, x.params[notefx.RANDOM_CHOICES.to_u64()] * x.params[notefx.RANDOM_INTERVAL.to_u64()]) }
+
+priv fn random_dice_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let (moves, ago, apart) = m.dice_moves(x.id)
+    if moves.is_empty() || !x.on {
+        write(mut v, if x.on { "Play notes to see the changes" } else { "Random is off" }, 4.0, h / 2.0 - 8.0, w - 8.0, 16.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Center))
+        return
+    }
+    let rolling = !m.prefs.calm && apart >= DICE_FAST && ago < DICE_ROLL
+    let phase = if rolling { ago.to_f64() / DICE_ROLL.to_f64() } else { 1.0 }
+    let range = dice_range(x)
+    let stamp = mix(mix(mix(w.to_bits(), h.to_bits()), phase.to_bits()), range.to_bits())
+    for n in moves { stamp = mix(stamp, if n is .Some(k) { (k + 1000).to_u64() } else { 1 }) }
+    let .Some(memo) = v.begin_memo("dice", stamp) else { return }
+    let last = moves.len() - 1
+    let value: Option<i32> = if moves[last] is .Some(n) { .Some(std.f64.round(n.to_f64() * phase).to_i32()) } else { .None }
+    let size = if w < 240.0 { 13.0 } else { 18.0 }
+    let column = (w - 8.0) / 3.0
+    random_number_ticker(mut v, 8.0, column, random_dice_text(value), "Pitch", size)
+    if value.is_some() {
+        random_number_ticker(mut v, 8.0 + column, column, "0", "Strength", size)
+        random_number_ticker(mut v, 8.0 + 2.0 * column, column, "0 ms", "Time", size)
+    }
+    let high = (h - DICE_HEAD - 16.0) / 2.0
+    let center = DICE_HEAD + high + 4.0
+    let (from, wide): (f64, f64) = (40.0, w - 50.0)
+    // Painting comes before the first child, or it would not show. The outer lines are as far as chance may go.
+    for side in [-1i32, 0, 1] {
+        let y = std.f64.round(center - side.to_f64() * high)
+        block(mut v, from, y, wide, 1.0, rgb(if side == 0 { RULE } else { MAP_VIEW }))
+        write(mut v, random_dice_text(.Some(side * range.to_i32())), 2.0, y - 7.0, from - 8.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
+    }
+    for i in 0..moves.len() {
+        if moves[last - i].is_none() { write(mut v, "\u{00d7}", dice_left(from, wide, i) - 1.0, center - 8.0, 10.0, 14.0, RED, ui.Font.sized(12.0, 0)) }
+    }
+    for i in 0..moves.len() {
+        let .Some(n) = moves[last - i] else { continue }
+        let y = center - dice_height(n, range) * high
+        let dot = v.style(ui.Style { bg: .Some(rgb(if i == 0 { LINK } else { DIM_TEXT })), corners: .Capsule })
+        v.col_ix(i, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: dice_left(from, wide, i).to_f32(), top: (y - 3.0).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.decorative()
+            v.rect("dot", ui.Box { w: px(6.0), h: px(6.0), style: dot })
+        }
+    }
+    v.end_memo(move memo)
+}

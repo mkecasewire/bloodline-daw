@@ -1,0 +1,73 @@
+/// The needle of Glue against what Glue does. The test plays the host's part.
+namespace app;
+
+priv fn glue_report(middle: f64, sides: f64) -> Vec<f32> {
+    let out = report_of(std.f64.max(middle, sides), -6.0, -6.0, -9.0)
+    out.push(middle.to_f32())
+    out.push(sides.to_f32())
+    out
+}
+
+// The open device as it is now.
+priv fn glue_open(r: Rig) -> Vec<session.Device> { if r.m.song.device(edited(r)) is .Some(x) { [x.to_owned()] } else { [] } }
+
+test "the needle of Glue equals what it takes away, and At most is the end that it never passes" {
+    for (gain, most, apart) in [(0.1f64, 40.0f64, 0.0f64), (0.5, 40.0, 0.0), (1.0, 40.0, 1.0), (1.0, 3.0, 0.0), (1.0, 3.0, 1.0)] {
+        let (r, id) = metered("Glue")
+        let .Some(d) = move fx.Device.new(catalog.BUS_GLUE, 48000.0) else { assert false; return }
+        for (index, value) in [(catalog.GLUE_THRESHOLD, -20.0f64), (catalog.GLUE_RATIO, 1.0), (catalog.GLUE_MOST, most), (catalog.GLUE_APART, apart)] {
+            assert r.m.song.set_device_param(id, index.to_u32(), value) && d.set(index.to_u32(), value)
+        }
+        // Louder on the left, so that the middle and the sides differ.
+        for _ in 0..60u64 {
+            let (left, right) = ([gain.to_f32(); 1000], [(gain * 0.5).to_f32(); 1000])
+            d.process(mut left, mut right)
+        }
+        let cuts = d.glue_cuts()
+        hear_reports(mut r, id, glue_report(cuts[0].to_f64(), cuts[1].to_f64()), 1)
+        let x = glue_open(r)
+        let seen = r.m.glue_seen.view()
+        for part in 0..2u64 {
+            assert std.f64.abs(glue_needle(seen, x[0], part) - glue_part(cuts[part].to_f64())) < 1.0e-6
+            assert glue_needle(seen, x[0], part) <= glue_part(most)
+        }
+        if most == 3.0 { assert std.f64.abs(cuts[0].to_f64() - 3.0) < 0.01 } else if gain == 1.0 { assert cuts[0] > cuts[1] + 2.0 }
+        assert painted_text(r).contains("${std.text.fmt_f64_fixed(cuts[0].to_f64(), 1)} dB") && painted_text(r).contains("Sides") == (apart == 1.0)
+        // Not even a report from before the setting changed gets past it.
+        hear_reports(mut r, id, glue_report(30.0, 30.0), 1)
+        assert glue_needle(r.m.glue_seen.view(), x[0], 0) <= glue_part(most)
+    }
+}
+
+test "the last four seconds of Glue can be read with the keyboard, and rest without sound" {
+    let (r, id) = metered("Glue")
+    hear_reports(mut r, id, glue_report(6.0, 6.0), 1)
+    hear_reports(mut r, id, glue_report(2.0, 2.0), 29)
+    press_on(mut r, "What Glue turned down in the last four seconds", 0)
+    command(mut r.m, Msg.GluePoint { event: poraui.ChartEvent.Inspect { index: GLUE_KEPT - 30 } })
+    r.redraw()
+    assert painted_text(r).contains("1.0 s ago: 6.0 dB") && spoken_value(r, "What Glue turned down in the last four seconds").contains("6.0 dB")
+    hear_reports(mut r, id, glue_report(2.0, 2.0), GLUE_KEPT)
+    assert r.m.glue_seen.view().past.view_of().all({ y => y[0] == 2.0 })
+    // Bad numbers change nothing.
+    assert !r.m.measured_effect(id, glue_report(std.f64.NAN, 0.0)) && !r.m.measured_effect(id, glue_report(1.0, 1.0)[..WATCHED + 1])
+    assert r.m.measured_effect(0, []) && r.m.glue_seen.view().now == [0.0, 0.0]
+    r.m.stale = false
+    assert r.m.measured_effect(0, []) && !r.m.stale
+}
+
+test "with less motion the needle of Glue changes four times a second, and Less bass is said in words" {
+    let (r, id) = metered("Glue")
+    r.m.prefs.calm = true
+    hear_reports(mut r, id, glue_report(5.0, 5.0), GLUE_CALM - 1)
+    assert r.m.glue_seen.view().now[0] == 0.0
+    hear_reports(mut r, id, glue_report(5.0, 5.0), 1)
+    assert r.m.glue_seen.view().now[0] == 5.0
+    // The last report before silence is never left out.
+    hear_reports(mut r, id, glue_report(0.0, 0.0), 1)
+    assert r.m.glue_seen.view().now[0] == 0.0
+    assert painted_text(r).contains("Listens to all of the sound")
+    assert r.m.song.set_device_param(id, catalog.GLUE_LOW_CUT.to_u32(), 90.0)
+    r.redraw()
+    assert painted_text(r).contains("Hardly listens below 90 Hz")
+}

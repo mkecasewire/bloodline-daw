@@ -1,0 +1,65 @@
+namespace app;
+
+// A track with a Random at 100% and a note on each of sixteen beats, with the effect open.
+priv fn dice_rig(pitch: i32) -> (Rig, u32, u32) {
+    let r = Rig.empty()
+    let track = r.m.song.add_track("Keys") ?? 0
+    r.m.song.set_instrument(track, catalog.SYNTH)
+    r.m.song.add_note_clip(track, "", 0.0, 16.0, [notes.Note { start: i.to_f64(), length: 0.5, pitch } for i in 0..16u64])
+    let id = r.m.song.add_effect(track, catalog.NOTE_RANDOM, 0) ?? 0
+    for (param, value) in [(0u32, 100.0f64), (1, 5.0), (2, 2.0), (3, 2.0)] { assert r.m.song.set_device_param(id, param, value) }
+    r.m.track = .Some(track)
+    r.m.dock = .Some(Dock { track, device: id })
+    r.m.advance_dice()
+    (r, track, id)
+}
+
+test "the dots are those of the song, wherever the playhead is" {
+    let (r, track, id) = dice_rig(60)
+    let all = [x.moved for x in r.m.song.random_moves(track, id)]
+    assert all.len() == 16 && all.view_of().any({ n => n != all[0] })
+    for beat in [0u64, 4, 8, 13] {
+        r.m.marker = beat.to_f64()
+        assert r.m.dice_moves(id).0 == all[0..beat + 1].to_vec()
+    }
+    // Nothing goes farther than the settings say, and without chance nothing moves.
+    let .Some(x) = r.m.song.device(id) else { return }
+    let range = dice_range(x)
+    assert range == 10.0 && all.view_of().all({ n => n is .Some(k) && k.abs().to_f64() <= range })
+    assert r.m.song.set_device_param(id, notefx.RANDOM_CHANCE, 0.0)
+    r.m.advance_dice()
+    assert r.m.dice_moves(id).0.view_of().all({ n => n == .Some(0) })
+}
+
+test "a note that Random leaves out is named and marked" {
+    let (r, _, id) = dice_rig(127)
+    r.m.marker = 15.0
+    let moves = r.m.dice_moves(id).0
+    assert moves.view_of().any({ n => n.is_none() }) && moves.view_of().any({ n => n.is_some() })
+    r.m.marker = (moves.view_of().find_index({ n => n.is_none() }) ?? 0).to_f64()
+    r.redraw()
+    let text = painted_text(r)
+    assert text.contains("Left out") && text.contains("\u{00d7}") && text.contains("+10") && text.contains("\u{2212}10")
+}
+
+test "keys played by hand take one chance after the other, as in the engine" {
+    let (r, track, id) = dice_rig(60)
+    // The engine keeps one effect for all keys and gives it a block at a time, in which the song may stand still.
+    let .Some(fx) = notefx.Effect.new(.Random, 48000.0) else { return }
+    let .Some(x) = r.m.song.device(id) else { return }
+    for i in 0..x.params.len() { assert fx.set(i.to_u32(), x.params[i]) }
+    r.m.dice_hand(track)
+    let heard: Vec<Option<i32>> = []
+    for _ in 0..6 {
+        r.m.dice_key(60)
+        assert fx.process([notefx.Event { frame: 0, pitch: 60, velocity: 0.8, on: true }], notefx.Time {}, 128)
+        heard.push(.Some(fx.events()[0].pitch.to_i32() - 60))
+        assert fx.process([notefx.Event { frame: 0, pitch: 60, on: false }], notefx.Time {}, 128)
+        // The host asks often. Only other effects begin anew.
+        r.m.dice_hand(track)
+    }
+    assert r.m.dice_moves(id).0 == heard && heard.view_of().any({ n => n != heard[0] })
+    assert r.m.song.add_effect(track, catalog.NOTE_PITCH, 9).is_some()
+    r.m.dice_hand(track)
+    assert r.m.dice.played.is_empty()
+}

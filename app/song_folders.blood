@@ -289,10 +289,7 @@ fn song_folders(mut v: ui.View<Msg>, state: Songs, list: SongList) {
             folder_pair(mut v, ("Cancel", .Plain, .Cancel), ("Save folder", if folder_name(x.name.value) { .On } else { .Plain }, .Save))
             return
         }
-        if x.asking is .Remove {
-            folder_pair(mut v, ("Cancel", .Plain, .Cancel), ("Take away", .On, .Remove))
-            return
-        }
+        if x.asking is .Remove { return }
         if list.folders.len() > FOLDERS_SHOWN { folder_pair(mut v, ("Folders up", .Plain, .Scroll { down: false }), ("Down", .Plain, .Scroll { down: true })) }
         if x.asking is .Place { .. } { folder_pair(mut v, ("Cancel", .Plain, .Cancel), ("New folder…", .Plain, .Make)); return }
         if x.inside is .Only { name } && !name.is_empty() { folder_pair(mut v, ("New name…", .Plain, .Rename), ("Take away…", .Plain, .Remove)) }
@@ -322,12 +319,12 @@ priv fn folder_line(mut v: ui.View<Msg>, at: u64, name: str, count: u64, on: boo
 }
 
 /// What a person takes a song by to drag it, over its picture and its name.
-fn song_grip(mut v: ui.View<Msg>, id: u64, row: u64, left: f64, held: bool) {
+fn song_grip(mut v: ui.View<Msg>, id: u64, row: u64, left: f64, held: bool, step: f64, top: f64) {
     v.rect("grip", ui.Box { w: .Fill, h: .Fill })
     v.decorative()
     v.on_input(|move e| {
         let x = left + e.x.to_f64()
-        let y = row.to_f64() * SONG_STEP + e.y.to_f64()
+        let y = row.to_f64() * step + top + e.y.to_f64()
         match e.kind {
             .Down { button: .Left, .. } => .Send(folders_msg(.Drag { id, x, y, phase: .Down }))
             .Move if held => .Send(folders_msg(.Drag { id, x, y, phase: .Move }))

@@ -1,0 +1,73 @@
+/// One round of the gain curve used by fx/ducker.blood.
+namespace app;
+
+priv fn duck_gain(p: [f64], phase: f64) -> f64 {
+    catalog.duck_level(phase, p[catalog.DUCK_DEPTH], p[catalog.DUCK_HOLD], p[catalog.DUCK_RECOVER], p[catalog.DUCK_SHAPE])
+}
+
+// PoraUI leaves six points at either end, eight above and six below when axes are off.
+priv fn duck_plot(x: f64, y: f64, w: f64, h: f64) -> Frame {
+    Frame { x: x + 6.0, y: y + 8.0, w: w - 12.0, h: h - 14.0 }
+}
+
+priv fn duck_sideways(index: u32) -> bool {
+    index.to_u64() == catalog.DUCK_HOLD || index.to_u64() == catalog.DUCK_RECOVER
+}
+
+priv fn duck_spot(p: [f64], c: Frame, i: u64) -> (f64, f64) {
+    let hold = p[catalog.DUCK_HOLD] / 100.0
+    let end = std.f64.min(1.0, hold + p[catalog.DUCK_RECOVER] / 100.0)
+    let phase = if i == catalog.DUCK_DEPTH { 0.0 } else if i == catalog.DUCK_HOLD { hold }
+        else if i == catalog.DUCK_SHAPE { (hold + end) / 2.0 } else { end }
+    // Keep all four grips reachable even at zero hold or a very short recovery.
+    let a = std.f64.clamp(hold * c.w, 14.0, c.w - 28.0)
+    let b = std.f64.max(a + 28.0, end * c.w)
+    let left = if i == catalog.DUCK_DEPTH { 0.0 } else if i == catalog.DUCK_HOLD { a }
+        else if i == catalog.DUCK_SHAPE { (a + b) / 2.0 } else { b }
+    (c.x + left, c.y + c.h * (1.0 - duck_gain(p, phase)))
+}
+
+priv fn duck_grab(x: session.Device, c: Frame, left: f64, top: f64) -> Grab {
+    for i in 1u64..5u64 {
+        let (a, b) = duck_spot(x.params, c, i)
+        if std.f64.abs(a - left) <= 7.0 && std.f64.abs(b - top) <= 9.0 {
+            return .PictureHandle { id: x.id, index: i.to_u32() }
+        }
+    }
+    .None
+}
+
+priv fn duck_to_beat_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let p = x.params
+    let beats = catalog.DUCK_BEATS[p[catalog.DUCK_EVERY].to_u64()]
+    let c = duck_plot(0.0, 0.0, w, h)
+    let levels = [duck_gain(p, i.to_f64() / 200.0) for i in 0..201u64]
+    let ink = if x.on { LINK } else { BUTTON_EDGE }
+    let data = poraui.ChartData.new(["" for _ in levels], [poraui.ChartSeries {
+        label: "Gain", values: move levels, color: .Some(pora(ink))
+    }], .Percent).with_range(.Some(0.0), .Some(1.0))
+    v.col("ducking", ui.Box { w: px(w + 12.0), h: .Fill }) { mut v =>
+        v.stack("box", ui.Box { w: px(w), h: px(h), style: v.style(ui.Style { bg: .Some(rgb(FIELD)) }) }) { mut v =>
+            v.decorative()
+            poraui.area_chart(mut v, "gain", "Duck to the beat", data, poraui.ChartState.new(), pora_theme(m), poraui.Chart {
+                width: w.to_f32(), height: h.to_f32(), axes: false, legend: false, animate: false, tooltip: false, curve: .Linear, disabled: true
+            }) { _ => .Hover { grab: .None } }
+            v.stack("handles", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                for beat in 1..4 {
+                    if beat.to_f64() < beats { block(mut v, c.x + c.w * beat.to_f64() / beats, c.y, 1.0, c.h, rgb(MAP_VIEW)) }
+                }
+                for i in 1u64..5u64 {
+                    let (a, b) = duck_spot(p, c, i)
+                    block(mut v, a - 6.0, b - 6.0, 12.0, 12.0, rgb(ink))
+                    block(mut v, a - 4.0, b - 4.0, 8.0, 8.0, rgb(WHITE))
+                }
+                if x.on && m.clock.playing {
+                    let at = m.playhead() / beats
+                    let phase = at - std.f64.floor(at)
+                    block(mut v, c.x + c.w * phase - 4.0, c.y + c.h * (1.0 - duck_gain(p, phase)) - 4.0, 8.0, 8.0, rgb(SIGNAL))
+                }
+            }
+        }
+        v.on_input(|move e| { pointer(m, e, .Curve) })
+    }
+}

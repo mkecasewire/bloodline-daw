@@ -1,0 +1,81 @@
+/// The picture of Deep end, fed with what the real effect reports. The test plays the host's part.
+namespace app;
+
+// What the engine reports of the open Deep end, 30 times a second, for a sound that goes through the effect with these settings.
+priv fn deep_line_reports(settings: [(u64, f64)], sound: (f64) -> f64, count: u64) -> Vec<Vec<f32>> {
+    let .Some(d) = move fx.Device.new(catalog.DEEP, 48000.0) else { assert false; return [] }
+    for (i, value) in settings { assert d.set(i.to_u32(), value) }
+    [{
+        let left = [sound((r * 1600 + i).to_f64() / 48000.0).to_f32() for i in 0..1600u64]
+        let right = left.clone()
+        d.process(mut left, mut right)
+        let (gain, hz) = d.deep_tone()
+        let report = report_of(0.0, -12.0, -12.0, -12.0)
+        report.push(std.f64.max(SILENT, db_of(gain)).to_f32())
+        report.push(hz.to_f32())
+        report
+    } for r in 0..count]
+}
+
+priv fn deep_line_bass(t: f64) -> f64 { 0.3 * std.f64.sin(std.f64.TAU * 110.0 * t) + 0.1 * std.f64.sin(std.f64.TAU * 220.0 * t) }
+
+// A hit that falls from about 200 to 50 Hz.
+priv fn deep_line_kick(t: f64) -> f64 { 0.6 * std.f64.exp(-9.0 * t) * std.f64.sin(std.f64.TAU * (50.0 * t + 150.0 * 0.02 * (1.0 - std.f64.exp(-t / 0.02)))) }
+
+// The highest place of the added tone, -1 where nothing of it is drawn.
+priv fn deep_line_colour(r: Rig) -> f64 {
+    let most: f64 = -1.0
+    for i in 0..DEEP_LINE_STEPS + 1 {
+        let x = r.m.deep_line.view().chart.value(1, i)
+        if x > most { most = x }
+    }
+    most
+}
+
+test "the picture names the note that the effect adds, and a mix of 0 adds no colour" {
+    let (r, id) = metered("Deep end")
+    for x in deep_line_reports([], { t => deep_line_bass(t) }, 20) { assert r.m.measured_effect(id, x) }
+    r.redraw()
+    // An octave under 110 Hz.
+    assert painted_text(r).contains("A1, 55 Hz") && painted_text(r).contains("Small speakers do not play this tone.")
+    let d = r.m.deep_line.view()
+    let top = 40u64
+    for i in 0..DEEP_LINE_STEPS + 1 { if d.chart.value(1, i) > d.chart.value(1, top) || !(d.chart.value(1, top) >= 0.0) { top = i } }
+    assert (deep_line_hz(top) / 55.0 - 1.0).abs() < 0.03 && deep_line_colour(r) > 30.0
+    for x in deep_line_reports([(catalog.DEEP_MIX, 0.0)], { t => deep_line_bass(t) }, 20) { assert r.m.measured_effect(id, x) }
+    r.redraw()
+    assert deep_line_colour(r) == -1.0 && r.m.deep_line.view().way.is_empty() && !painted_text(r).contains("A1, 55 Hz")
+}
+
+test "a tone that small speakers play gets no warning" {
+    let (r, id) = metered("Deep end")
+    for x in deep_line_reports([(catalog.DEEP_WAY, catalog.DEEP_SAME), (catalog.DEEP_TO, 160.0)], { t => deep_line_bass(t) }, 20) { assert r.m.measured_effect(id, x) }
+    r.redraw()
+    assert painted_text(r).contains("A2, 110 Hz") && !painted_text(r).contains("Small speakers do not")
+}
+
+test "the way of a kick goes down while its tone falls, and silence rests without a new frame" {
+    let (r, id) = metered("Deep end")
+    for x in deep_line_reports([(catalog.DEEP_WAY, catalog.DEEP_KICKS), (catalog.DEEP_FALL, 0.6), (catalog.DEEP_TO, 160.0)], { t => deep_line_kick(t) }, 10) { assert r.m.measured_effect(id, x) }
+    let way = r.m.deep_line.view().way.clone()
+    assert way.len() >= 6 && way[way.len() - 1].1 < way[2].1 - 6.0 && (way[way.len() - 1].0 - 50.0).abs() < 3.0
+    let rest: Vec<f32> = Vec.filled(WATCHED + DEEP_HEARD, -120.0)
+    rest[CUT] = 0.0
+    rest[WATCHED + 1] = 0.0
+    for _ in 0..3 { assert r.m.measured_effect(id, rest) }
+    assert r.m.deep_line.view().way.is_empty() && deep_line_colour(r) == -1.0
+    // The moving meter beside it has scrolled on to silence after three seconds.
+    for _ in 0..KEPT_CUTS { assert r.m.measured_effect(id, rest) }
+    r.m.stale = false
+    assert r.m.measured_effect(id, rest) && !r.m.stale
+}
+
+test "a frequency in the picture of Deep end is read out with the keyboard" {
+    let (r, id) = metered("Deep end")
+    for x in deep_line_reports([], { t => deep_line_bass(t) }, 20) { assert r.m.measured_effect(id, x) }
+    r.redraw()
+    press_on(mut r, "The lows of the sound, and the tone that is added", 0)
+    r.key(0, HOME)
+    r.redraw()
+    assert painted_text(r).contains("20 Hz: sound \u{2212}60 dB, added silent")
+}

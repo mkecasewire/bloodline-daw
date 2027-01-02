@@ -2,7 +2,7 @@
 namespace app;
 
 /// The width and height that it is drawn for.
-pub const SYNTH_FACE: (f64, f64) = (1152.0, 700.0)
+pub const SYNTH_FACE: (f64, f64) = (1528.0, 740.0)
 
 priv const SF_INK: u32 = 0xe5ecee
 priv const SF_MINT: u32 = 0x7ff1d8
@@ -20,25 +20,26 @@ priv fn sf_panel(mut v: ui.View<Msg>, name: str, left: f64, top: f64, w: f64, h:
 
 priv fn sf_case(mut v: ui.View<Msg>) {
     block(mut v, 0.0, 0.0, SYNTH_FACE.0, SYNTH_FACE.1, rgb(0x141a20))
-    block(mut v, 0.0, 0.0, 1152.0, 2.0, rgb(0x4c565f))
+    block(mut v, 0.0, 0.0, SYNTH_FACE.0, 2.0, rgb(0x4c565f))
     for i in 0..5u64 {
         block(mut v, 18.0 + 5.0 * i.to_f64(), 26.0 - 3.0 * i.to_f64(), 3.0, 10.0 + 3.0 * i.to_f64(), rgb(SF_MINT))
     }
     write(mut v, "SYNTH", 54.0, 9.0, 100.0, 32.0, SF_INK, ui.Font.sized(23.0, ui.FACE_SEMIBOLD))
     write(mut v, "DUAL OSCILLATOR", 148.0, 17.0, 160.0, 17.0, 0xb1c0cc, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
     for i in 0..42u64 {
-        block(mut v, 794.0 + 8.0 * i.to_f64(), 18.0, 4.0, 14.0, rgb(0x070a0e))
+        block(mut v, 1170.0 + 8.0 * i.to_f64(), 18.0, 4.0, 14.0, rgb(0x070a0e))
     }
     sf_panel(mut v, "OSCILLATOR  1", 16.0, 52.0, 296.0, 149.0, SF_MINT)
     sf_panel(mut v, "OSCILLATOR  2", 16.0, 209.0, 296.0, 149.0, SF_MINT)
     sf_panel(mut v, "MIXER", 320.0, 52.0, 150.0, 306.0, SF_MINT)
     sf_panel(mut v, "FILTER", 478.0, 52.0, 382.0, 306.0, SF_GOLD)
     sf_panel(mut v, "VOICES  /  OUTPUT", 868.0, 52.0, 268.0, 306.0, SF_INK)
-    sf_panel(mut v, "PITCH ENVELOPE", 16.0, 366.0, 368.0, 185.0, SF_BLUE)
-    sf_panel(mut v, "FILTER ENVELOPE", 392.0, 366.0, 368.0, 185.0, SF_GOLD)
-    sf_panel(mut v, "AMPLITUDE", 768.0, 366.0, 368.0, 185.0, SF_MINT)
-    sf_panel(mut v, "LFO  1", 16.0, 559.0, 556.0, 125.0, SF_BLUE)
-    sf_panel(mut v, "LFO  2", 580.0, 559.0, 556.0, 125.0, SF_BLUE)
+    sf_panel(mut v, "LFO  1", 16.0, 366.0, 556.0, 125.0, SF_BLUE)
+    sf_panel(mut v, "LFO  2", 580.0, 366.0, 556.0, 125.0, SF_BLUE)
+    sf_panel(mut v, "ONE NOTE", 16.0, 499.0, 1120.0, 225.0, SF_INK)
+    sf_panel(mut v, "PITCH ENVELOPE", 1144.0, 52.0, 368.0, 218.0, SF_BLUE)
+    sf_panel(mut v, "FILTER ENVELOPE", 1144.0, 279.0, 368.0, 218.0, SF_GOLD)
+    sf_panel(mut v, "AMPLITUDE", 1144.0, 506.0, 368.0, 218.0, SF_MINT)
 }
 
 priv fn sf_glass(mut v: ui.View<Msg>, w: f64, h: f64) {
@@ -126,12 +127,12 @@ priv fn sf_filter(mut v: ui.View<Msg>, m: Model, x: session.Device) {
 }
 
 // The envelope indices of all three generators follow the same saved ADSR order.
-priv fn sf_env(mut v: ui.View<Msg>, m: Model, x: session.Device, k: u64, left: f64, first: u32, ink: u32) {
+priv fn sf_env(mut v: ui.View<Msg>, m: Model, x: session.Device, k: u64, left: f64, top: f64, first: u32, ink: u32) {
     let w = if k == 2 { 344.0 } else { 248.0 }
-    let h = 70.0f64
+    let h = 103.0f64
     let e = Envelope { attack: .Some(first), decay: .Some(first + 1), sustain: .Some(first + 2), release: .Some(first + 3) }
     let (line, each) = m.envelope_line(x, e, w, h)
-    at_place(mut v, k + 10, left + 12.0, 398.0) { mut v =>
+    at_place(mut v, k + 10, left + 12.0, top + 32.0) { mut v =>
         v.stack("envelope", ui.Box { w: px(w), h: px(h) }) { mut v =>
             sf_glass(mut v, w, h)
             block(mut v, line[3].0, 3.0, 1.0, h - 7.0, rgb(0x647984))
@@ -143,9 +144,9 @@ priv fn sf_env(mut v: ui.View<Msg>, m: Model, x: session.Device, k: u64, left: f
             picture_handle(mut v, m, x.id, 2, line[1].0, line[1].1, e.attack, .None, each, h - 20.0)
         }
     }
-    if k < 2 { sf_dial(mut v, m, x, first - 1, "Amount", left + 314.0, 397.0, 36.0, 98.0) }
+    if k < 2 { sf_dial(mut v, m, x, first - 1, "Amount", left + 314.0, top + 48.0, 36.0, 98.0) }
     for i in 0..4u64 {
-        sf_dial(mut v, m, x, first + i.to_u32(), ["Attack", "Decay", "Sustain", "Release"][i], left + 52.0 + 88.0 * i.to_f64(), 474.0, 34.0, 84.0)
+        sf_dial(mut v, m, x, first + i.to_u32(), ["Attack", "Decay", "Sustain", "Release"][i], left + 52.0 + 88.0 * i.to_f64(), top + 141.0, 34.0, 84.0)
     }
 }
 
@@ -181,13 +182,14 @@ pub fn draw_synth_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     }
     sf_dial(mut v, m, x, catalog.SYNTH_PRESSURE, "Pressure", 937.0, 257.0, 46.0, 116.0)
     sf_dial(mut v, m, x, catalog.SYNTH_LEVEL, "Level", 1063.0, 247.0, 64.0, 110.0)
-    sf_env(mut v, m, x, 0, 16.0, catalog.SYNTH_PITCH_ATTACK, SF_BLUE)
-    sf_env(mut v, m, x, 1, 392.0, catalog.SYNTH_FILTER_ATTACK, SF_GOLD)
-    sf_env(mut v, m, x, 2, 768.0, catalog.SYNTH_ATTACK, SF_MINT)
+    sf_env(mut v, m, x, 0, 1144.0, 52.0, catalog.SYNTH_PITCH_ATTACK, SF_BLUE)
+    sf_env(mut v, m, x, 1, 1144.0, 279.0, catalog.SYNTH_FILTER_ATTACK, SF_GOLD)
+    sf_env(mut v, m, x, 2, 1144.0, 506.0, catalog.SYNTH_ATTACK, SF_MINT)
     for k in 0..2u64 {
         let names = ["Rate", "Sync", "Pitch", "Filter", "Level", "Pulse width", "Pan"]
         for i in 0..7u64 {
-            sf_dial(mut v, m, x, SYNTH_LFOS[k][i], names[i], 60.0 + 564.0 * k.to_f64() + 78.0 * i.to_f64(), 593.0, 46.0, 78.0)
+            sf_dial(mut v, m, x, SYNTH_LFOS[k][i], names[i], 60.0 + 564.0 * k.to_f64() + 78.0 * i.to_f64(), 400.0, 46.0, 78.0)
         }
     }
+    at_place(mut v, 4, 17.0, 524.0) { mut v => draw_synth_show(mut v, m, x, 1118.0, 198.0) }
 }

@@ -63,7 +63,10 @@ Click the name of the sound, or press **Ctrl+K** and type **Find a sound**. The 
   the panel, brings back the sound from before.
 - **All instruments** shows the sounds of the others too. Such a sound changes the instrument of the track. You are asked
   first if settings you changed or files you put in would be lost.
-- The star beside a sound puts it under **Favourites**. **Used last** has the sounds you kept. Both stay in this browser,
+- **Warm**, **Short**, **Bass** and **Moving** leave only sounds like that. Choose several to narrow the list further.
+- The small picture beside a sound shows a note of it from its beginning to its end. Your own sounds and the sounds of **Bloodsynth** have none.
+- **Like this** beside a sound lists the sounds that are nearest to it, of all instruments. **All sounds again** goes back.
+- The heart beside a sound puts it under **Favourites**. **Used last** has the sounds you kept. Both stay in this browser,
   for all your songs.
 
 **Previous** and **Next** in the panel of the instrument go through what you searched for last. If the sound you have is not
@@ -78,10 +81,13 @@ instrument to find it. You can also press **Ctrl+K** and type its name.
 1. Choose a sound on the left and one on the right. Your own sounds are in the list too, unless they have recordings.
    **As it was** is the sound you came with.
 2. Move the slider. [Frequencies](words.md#frequency) and times move in even musical steps, and choices such as a wave switch in the middle.
-   The sound plays when you let go. While the song plays, the track changes at once.
-3. **A little different** and **Very different** beside **Surprise me** make up to six relatives of the sound you hear. They are
+   Or walk in the field above it: its left and right edge are your two sounds. Bloodline listens to relatives of the middle first, which takes
+   a moment, and then puts the brightest one above and the darkest one below. Blue is soft and red is sharp. **Brighter** and **Darker** beside the
+   field mark a slider for the same. A short phrase goes on while you walk. While the song plays, the track changes at once.
+3. **Pin this sound** keeps what you hear at hand, up to five times. Click the pins to compare them. They go when you close the panel.
+4. **A little different** and **Very different** beside **Surprise me** make up to six relatives of the sound you hear. They are
    played out of your hearing first, so none of them is silent, much louder or shrill. Click one to hear it.
-4. **Save to My sounds** keeps what you hear in your list. **Apply** keeps it on the track, as one step for **Undo**.
+5. **Save to My sounds** keeps what you hear in your list. **Apply** keeps it on the track, as one step for **Undo**.
    **Cancel** or **Escape** brings back the sound from before.
 
 This works for instruments whose sounds are only settings: not for **Drum machine**, sampled instruments, **Bloodsynth**,

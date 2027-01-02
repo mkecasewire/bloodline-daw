@@ -175,3 +175,19 @@ test "a hundred steps in a large song have their names in a moment" {
     let all = s.steps()
     assert all.len() == MAX_UNDO && all.view_of().all({ x => x.name == "Move clip “N”" })
 }
+
+test "each step has its own number, which a recording that arrives does not change" {
+    let s = Session.new()
+    assert s.last_step_id() == 0
+    assert s.add_track("A").is_some()
+    let a = s.last_step_id()
+    assert s.add_track("A").is_some()
+    let b = s.last_step_id()
+    assert a != 0 && b != a
+    let _ = s.begin_sample("late", 8000.0, 1, 100)
+    assert s.last_step_id() == b
+    // The one that is made after Undo is not the one that was taken back.
+    assert s.undo() && s.last_step_id() == a
+    assert s.add_track("A").is_some()
+    assert s.last_step_id() != a && s.last_step_id() != b
+}

@@ -78,6 +78,80 @@ test "listen solos only the two clashing tracks" {
     }
 }
 
+test "picking a pair in the list shows that pair" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    let b = r.m.song.project().tracks[1].id
+    let .Some(c) = r.m.song.add_track("C") else { assert false; return }
+    let bpm = r.m.bpm().to_owned()
+    let json = "[{\"a\":$a,\"b\":$b,\"low\":50,\"high\":90,\"at\":0.0,\"len\":2.0,\"score\":3.0,\"pan\":0.1},{\"a\":$a,\"b\":$c,\"low\":200,\"high\":400,\"at\":1.0,\"len\":1.5,\"score\":9.0,\"pan\":0.2}]"
+    assert r.m.clashes.receive(r.m.song, bpm, std.bytes.of_str(json))
+    sync_clash_pairs(mut r.m)
+    let _ = on(mut r.m, .ClashList { event: .Pick { index: 1 } }, ui.Cmds.new())
+    assert r.m.clashes.chosen == 1
+}
+
+test "overlapping places play the named pair and list changes stop the audition" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    let b = r.m.song.project().tracks[1].id
+    let .Some(c) = r.m.song.add_track("C") else { assert false; return }
+    let bpm = r.m.bpm().to_owned()
+    let json = "[{\"a\":$a,\"b\":$b,\"low\":50,\"high\":90,\"at\":0.0,\"len\":2.0,\"score\":12.0,\"pan\":0.1},{\"a\":$a,\"b\":$c,\"low\":200,\"high\":400,\"at\":1.0,\"len\":1.5,\"score\":9.0,\"pan\":0.2}]"
+    assert r.m.clashes.receive(r.m.song, bpm, std.bytes.of_str(json))
+    sync_clash_pairs(mut r.m)
+    assert r.m.clashes.items[1].spec_a.is_empty() && r.m.clashes.items[1].spec_b.is_empty()
+    let before = r.m.song.save()
+    r.m.menu = .Clashes
+    r.redraw()
+    r.press_button("Go to ${r.m.clashes.items[1].text}")
+    assert r.m.clashes.chosen == 1 && r.m.clashes.listening == .Some(1)
+    // The press takes 0.016 seconds and a second passes after it.
+    assert r.m.clock.playing && std.f64.abs(r.m.position() - 2.016) < 1.0e-9
+    for t in r.m.song.project().tracks {
+        if t.kind == session.TRACK { assert t.solo == (t.id == a || t.id == c) }
+    }
+    let _ = on(mut r.m, .ClashList { event: .Pick { index: 0 } }, ui.Cmds.new())
+    assert r.m.clashes.chosen == 0 && r.m.clashes.listening.is_none()
+    assert !r.m.clock.playing && r.m.song.save() == before
+}
+
+test "the worst clash pair is first" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    let b = r.m.song.project().tracks[1].id
+    let .Some(c) = r.m.song.add_track("C") else { assert false; return }
+    let bpm = r.m.bpm().to_owned()
+    let json = "[{\"a\":$a,\"b\":$b,\"low\":50,\"high\":90,\"at\":0.0,\"len\":2.0,\"score\":3.0,\"pan\":0.1},{\"a\":$a,\"b\":$c,\"low\":200,\"high\":400,\"at\":1.0,\"len\":1.5,\"score\":9.0,\"pan\":0.2}]"
+    assert r.m.clashes.receive(r.m.song, bpm, std.bytes.of_str(json))
+    assert r.m.clashes.items.len() == 2
+    assert r.m.clashes.items[0].score == 9.0 && r.m.clashes.items[0].b == c
+    assert r.m.clashes.items[1].score == 3.0
+}
+
+test "the strip has the places that the analysis found" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    let b = r.m.song.project().tracks[1].id
+    let bpm = r.m.bpm().to_owned()
+    let json = "[{\"a\":$a,\"b\":$b,\"low\":50,\"high\":90,\"at\":1.5,\"len\":2.0,\"score\":6.0,\"pan\":0.1}]"
+    assert r.m.clashes.receive(r.m.song, bpm, std.bytes.of_str(json))
+    let places = clash_places(r.m.clashes.items)
+    assert places.len() == 1 && places[0].0 == 1.5 && places[0].1 == 2.0
+}
+
+test "closing Find clashes ends the listening" {
+    let r = Rig.new()
+    let a = r.m.song.project().tracks[0].id
+    let b = r.m.song.project().tracks[1].id
+    let bpm = r.m.bpm().to_owned()
+    assert r.m.clashes.receive(r.m.song, bpm, sample_clashes_json(a, b, 6.0))
+    on_clashes(mut r.m, .Listen { index: 0 })
+    assert r.m.clashes.listening == .Some(0) && r.m.clock.playing
+    r.key(0, 27.0)
+    assert r.m.clashes.listening.is_none() && !r.m.clock.playing
+}
+
 test "malformed clash JSON is rejected without changing state" {
     let r = Rig.new()
     let bpm = r.m.bpm().to_owned()

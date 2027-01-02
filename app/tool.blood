@@ -169,8 +169,10 @@ priv fn tool_panel(mut v: ui.View<Msg>, m: Model, title: str, body_h: f64, body:
                 }
                 v.space()
                 v.row("controls", ui.Box { w: .Fill, h: px(26.0), gap: 6.0 }) { mut v =>
-                    tool_button(mut v, "Before", ready, .Before)
-                    tool_button(mut v, "After", ready, .After)
+                    if !(m.menu is .Cleanup) {
+                        tool_button(mut v, "Before", ready, .Before)
+                        tool_button(mut v, "After", ready, .After)
+                    }
                     tool_button(mut v, "Stop", p >= 0.0 && !m.tool.applying && !idle, .Stop)
                     v.space()
                     button(mut v, "cancel", if m.tool.note.is_empty() { "Cancel" } else { "Close" }, .Plain, 68.0, 26.0, false, Msg.Escape)

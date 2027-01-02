@@ -162,3 +162,20 @@ test "volume shape: the time per 128 frames beside the reverb" {
     }
     let _ = dbg("TIMING 128 frames at 48 kHz: volume shape ${times[0]} ns, only the lows ${times[1]} ns, reverb ${times[2]} ns")
 }
+
+test "volume shape tells of each hit, how loud it became and when it came" {
+    let d = device(VOLUME_SHAPE, 48_000.0, [(6, 1.0), (7, -20.0)])
+    let left = Vec.filled(9600, 0.0f32)
+    // Two hits that first pass the level for a hit and then become louder.
+    for (at, top) in [(1000u64, 0.5f32), (6000, 0.25)] { for i in 0..400u64 { left[at + i] = if i < 100 { 0.15 } else { top } } }
+    let right = left.clone()
+    volume_shape_play(mut d, mut left[0..3000], mut right[0..3000], 48_000.0, 0.0, 120.0, 128)
+    let .Some(first) = d.shape_hits() else { assert false; return }
+    assert first[0] == 1.0 && first[1] == 0.5 && std.f64.abs(first[2] - 1999.0 / 48_000.0) < 1.0e-9
+    volume_shape_play(mut d, mut left[3000..], mut right[3000..], 48_000.0, 0.125, 120.0, 128)
+    let .Some(second) = d.shape_hits() else { assert false; return }
+    assert second[0] == 2.0 && second[1] == 0.25
+    d.reset()
+    assert d.shape_hits() is .Some(x) && x[0] == 0.0
+    assert device(CHORUS, 48_000.0, []).shape_hits().is_none()
+}

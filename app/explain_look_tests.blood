@@ -1,0 +1,145 @@
+/// Help that appears beside a control.
+namespace app
+
+priv fn taught_look(w: f64, h: f64) -> Rig {
+    let r = Rig.new()
+    r.m.w = w
+    r.m.h = h
+    r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
+    r.m.explain.on = true
+    r.m.explain.beside = true
+    let track = r.m.song.project().tracks[0].id
+    let _ = r.m.song.add_effect(track, catalog.COMPRESSOR, 0)
+    r.m.show_effects(track)
+    r.redraw()
+    r
+}
+
+priv fn rest_on_look(mut r: Rig, name: str) {
+    let (x, y, w, h) = r.controls(name)[0]
+    r.move_to(0, x + w / 2.0, y + h / 2.0)
+    r.redraw()
+}
+
+priv fn wait_look(mut r: Rig) {
+    r.t += 500000000
+    r.redraw()
+    r.redraw()
+}
+
+priv fn look_painted(r: Rig) -> str {
+    let bytes = Vec.filled<u8>(200000, 0)
+    let n = r.s.copy_text(mut bytes).to_u64()
+    std.text.from_utf8_slice(bytes[..n]) ?? ""
+}
+
+priv fn first_of(kind: u32, index: u32) -> str { first_sentence(catalog.explain(kind, index) ?? "") }
+
+test "every setting of five effects has its sentence" {
+    let r = taught_look(1440.0, 900.0)
+    let track = r.m.song.project().tracks[0].id
+    for kind in [catalog.COMPRESSOR, catalog.DELAY, catalog.REVERB, catalog.LIMITER, catalog.SATURATOR] {
+        let id = if kind == catalog.COMPRESSOR { r.m.song.project().tracks[0].effects[0].id } else { r.m.song.add_effect(track, kind, 0) ?? 0 }
+        r.m.show_effects(track)
+        r.m.pick_device(id)
+        r.redraw()
+        for i in 0..catalog.param_count(kind) {
+            let sentence = first_of(kind, i)
+            assert !sentence.is_empty()
+            let topic = Topic.Setting { id, index: i }
+            assert first_sentence(r.m.explanation(topic) ?? "") == sentence
+        }
+    }
+}
+
+test "the card comes after a rest and shows the sentence" {
+    let r = taught_look(1440.0, 900.0)
+    rest_on_look(mut r, "Threshold")
+    assert !r.m.explain.look_open
+    wait_look(mut r)
+    assert r.m.explain.look_open
+    let sentence = first_of(catalog.COMPRESSOR, 0)
+    assert look_painted(r).contains(sentence)
+    // The line at the bottom stays.
+    assert (r.m.explaining() ?? "") == (catalog.explain(catalog.COMPRESSOR, 0) ?? "")
+}
+
+test "the next control shows the card at once" {
+    let r = taught_look(1440.0, 900.0)
+    rest_on_look(mut r, "Threshold")
+    wait_look(mut r)
+    assert r.m.explain.look_open
+    rest_on_look(mut r, "Ratio")
+    assert r.m.explain.look_open
+    assert look_painted(r).contains(first_of(catalog.COMPRESSOR, 1))
+}
+
+test "nothing appears during a drag or while playing by hand" {
+    let r = taught_look(1440.0, 900.0)
+    rest_on_look(mut r, "Threshold")
+    wait_look(mut r)
+    assert r.m.explain.look_open
+    let (x, y, w, h) = r.controls("Threshold")[0]
+    r.press(0, x + w / 2.0, y + h / 2.0)
+    r.move_to(0, x + w / 2.0, y + 1.0)
+    r.redraw()
+    assert !r.m.look_ready()
+    assert !r.m.explain.look_open
+    r.lift(0, x + w / 2.0, y + 1.0)
+    r.m.live_play.on = true
+    r.move_to(0, 8.0, 8.0)
+    rest_on_look(mut r, "Threshold")
+    wait_look(mut r)
+    assert !r.m.explain.look_open
+    assert !r.m.look_ready()
+}
+
+test "the keyboard brings the card, and the switch in the preferences turns it off" {
+    let r = taught_look(1440.0, 900.0)
+    r.tab_to("Ratio")
+    assert r.m.explain.look_open
+    assert look_painted(r).contains(first_of(catalog.COMPRESSOR, 1))
+    r.m.menu = .Preferences { page: .Appearance }
+    r.redraw()
+    r.click_on(0, "Help beside a control")
+    assert !r.m.explain.beside
+    r.m.menu = .None
+    r.redraw()
+    rest_on_look(mut r, "Threshold")
+    wait_look(mut r)
+    assert !r.m.explain.look_open
+    // The line at the bottom still explains.
+    assert (r.m.explaining() ?? "") == (catalog.explain(catalog.COMPRESSOR, 0) ?? "")
+}
+
+test "the host keeps whether help appears beside a control" {
+    let h = open_surface(1440.0, 900.0, false)
+    assert app_explain_beside(h, 2) && !app_explain_beside(h, 0) && !app_explain_beside(h, 2) && app_explain_beside(h, 1)
+    assert !app_explain_beside(0, 1)
+    let _ = close_surface(h)
+}
+
+test "leaving the controls for two seconds restores the wait" {
+    let r = taught_look(1440.0, 900.0)
+    rest_on_look(mut r, "Threshold")
+    wait_look(mut r)
+    assert r.m.explain.look_open
+    r.move_to(0, 1.0, 899.0)
+    r.t += 2000000000
+    r.redraw()
+    r.redraw()
+    rest_on_look(mut r, "Ratio")
+    assert !r.m.explain.look_open
+    wait_look(mut r)
+    assert r.m.explain.look_open
+}
+
+test "the Record shortcut and a fader level use the current bindings and gain" {
+    let r = taught_look(1440.0, 900.0)
+    r.m.bind_keys()
+    assert r.m.look_keys(.Bar { button: .Record }) == "R"
+    let id = r.m.song.project().tracks[0].id
+    r.m.hover = .Fader { knob: .Volume { id } }
+    assert r.m.look_value(.Volume).contains("dB")
+    assert r.m.look_value(.Bar { button: .Tempo }).contains("BPM")
+}

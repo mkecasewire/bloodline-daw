@@ -1,16 +1,25 @@
 /// The panel of the resonators: which settings it shows, notes of one's own, and the key of the song.
 namespace app;
 
-// One column for each of the six.
-priv const RESON_COLUMNS: u64 = 6
-// Rows of settings: two for all six and three for each, or one and four.
-priv const RESON_ROWS: f64 = 5.0
+// Three columns leave room for the rings and the meter beside the settings, and keep each setting wide enough to read.
+priv const RESON_COLUMNS: u64 = 3
+// In a short window the six stay in one row, as they did, so the panel does not cover the arrangement.
+priv const RESON_COLUMNS_SHORT: u64 = 6
 
-// The settings in rows of six. In a chord, nobody needs six notes. With notes of their own, nobody needs a root.
-priv fn resonators_shown(x: session.Device) -> Vec<u32> {
+/// Three columns when the window is tall enough for those rows; otherwise six, as before the rings.
+fn resonators_columns(m: Model, x: session.Device) -> u64 {
+    let n = resonators_shown(x, RESON_COLUMNS).len()
+    let rows = ((n + RESON_COLUMNS - 1) / RESON_COLUMNS).to_f64()
+    let need = 1.0 + TABS_H + TITLE_H + rows * CELL_H
+    if m.h - m.status_h() - need >= 200.0 { RESON_COLUMNS } else { RESON_COLUMNS_SHORT }
+}
+
+// The settings in rows. In a chord, nobody needs six notes. With notes of their own, nobody needs a root.
+priv fn resonators_shown(x: session.Device, columns: u64) -> Vec<u32> {
     let own = x.params[catalog.RESON_CHORD] == 0.0
     let blank = x.params.len()
-    let out: Vec<u64> = if own { [0, 1, 4, 5, 6, 7] } else { [0, 1, 2, 3, 4, 5, 6, 7, blank, blank, blank, blank] }
+    let out: Vec<u64> = if own { [0, 1, 4, 5, 6, 7] } else { [0, 1, 2, 3, 4, 5, 6, 7] }
+    while out.len() % columns != 0 { out.push(blank) }
     for setting in (if own { 0u64 } else { 1 })..catalog.RESON_EACH {
         for i in 0..catalog.RESON_COUNT { out.push(catalog.RESON_FIRST + i * catalog.RESON_EACH + setting) }
     }

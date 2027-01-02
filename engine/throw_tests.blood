@@ -23,3 +23,19 @@ test "throw stays awake through a two-second pause and a twelve-second echo with
     assert silent(left[1000..104_000])
     assert loudest(left[108_000..120_000]) > 0.1
 }
+
+test "a watched Throw says behind the others what it threw, from when it is watched" {
+    let e = open()
+    assert e.begin_sample(1, 1, 8_000) && e.write_sample(1, 0, 0, Vec.filled(8_000, 0.5f32))
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 8_000.0)]), [(2.0, 0.0, catalog.THROW)])
+    words[settings_at(1) + catalog.THROW_THROW.to_u64()] = 1.0
+    words[settings_at(1) + catalog.THROW_ECHO_TIME.to_u64()] = 0.0
+    assert e.set_plan(words) == PLAN_OK && e.play(0.0)
+    let _ = render(mut e, 1280, 128)
+    e.set_watch(2)
+    let out: Vec<f32> = Vec.filled(WATCHED + fx.THROW_HEARD, 9.0)
+    assert e.read_watch(mut out) == WATCHED + fx.THROW_HEARD && out[WATCHED] == 0.0 && out[WATCHED + 1] == -120.0 && out[WATCHED + 3] == 0.0
+    let _ = render(mut e, 4096, 128)
+    assert e.read_watch(mut out) == WATCHED + fx.THROW_HEARD && out[WATCHED] == 1.0 && out[WATCHED + 1] > -20.0 && out[WATCHED + 1] < 6.0
+    assert render_without_heap(mut e, 4) == 512
+}

@@ -65,6 +65,8 @@ priv struct Shifter {
     lfo_hz: Glide = Glide {}
     lfo: f64 = 0.0
     loud: f64 = 0.0
+    /// How much of the shift or the ring the last frame had, from -1 to 1.
+    share: f64 = 1.0
     time: u64 = 0
     feel: u64 = 0
     /// The frame of the song that comes next, and the tempo.
@@ -167,6 +169,7 @@ priv fn shifter_reset(mut u: Shifter) {
     u.frame = 0
     u.lfo = 0.0
     u.loud = 0.0
+    u.share = 1.0
     u.next = 0.0
     u.bpm = DEFAULT_BPM
     tap_to(mut u.delay, u.delay.want, true)
@@ -283,6 +286,7 @@ priv fn shifter_process(mut u: Shifter, mut left: [f32], mut right: [f32], beat:
             let by = if amount < 0.0 { with_loud * (1.0 - loudness) - with_lfo * swing } else { with_loud * loudness + with_lfo * swing }
             share = 1.0 - depth * (with_lfo + with_loud) + depth * by
         }
+        u.share = share
         u.lfo = fraction(u.lfo + lfo_hz / u.rate)
 
         let blend = tap_blend(mut u.delay, u.fade)

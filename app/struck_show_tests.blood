@@ -1,0 +1,89 @@
+namespace app;
+
+fn struck_show_defaults() -> StruckShowBody { StruckShowBody {} }
+
+test "a hit in the middle silences the even partials as the instrument does" {
+    let body = StruckShowBody { position: 0.5, ..struck_show_defaults() }
+    let (amps, _) = struck_show_modes(body)
+    // Mode 0 is the first partial, mode 1 the second: a hit in the middle leaves only the floor of the even ones.
+    assert amps[0] > 0.0
+    assert amps[1] < 0.25 * amps[0]
+    assert amps[3] < 0.25 * amps[2]
+    assert amps[5] < 0.25 * amps[4]
+    let off = StruckShowBody { position: 0.22, ..struck_show_defaults() }
+    let (open, _) = struck_show_modes(off)
+    assert open[1] > amps[1]
+}
+
+test "more damping shortens the high ones" {
+    let low = StruckShowBody { high_damp: 0.1, ..struck_show_defaults() }
+    let high = StruckShowBody { high_damp: 0.9, ..struck_show_defaults() }
+    let (_, t_low) = struck_show_modes(low)
+    let (_, t_high) = struck_show_modes(high)
+    // The first partial keeps its ring: damping acts through the frequency ratio.
+    assert t_high[0] == t_low[0]
+    assert t_high[7] < t_low[7]
+    // The high partial loses more of its ring than the first.
+    assert t_high[7] / t_low[7] < t_high[0] / t_low[0]
+}
+
+test "the eight strongest partials stand from low to high" {
+    let eight = struck_show_strongest(struck_show_defaults())
+    for i in 1..eight.len() { assert eight[i].mode > eight[i - 1].mode }
+    let (amps, _) = struck_show_modes(struck_show_defaults())
+    let weakest = eight[0].start
+    for p in eight { if p.start < weakest { weakest = p.start } }
+    for m in 0..48u64 {
+        let chosen = false
+        for p in eight { if p.mode == m { chosen = true } }
+        if !chosen { assert amps[m] <= weakest + 1.0e-12 }
+    }
+}
+
+test "Struck keeps the hit pitch and velocity and damps only by hand" {
+    for damp in [0.0f64, 1.0] {
+        let r = wood_rig(catalog.STRUCK)
+        let id = edited(r)
+        r.m.face.playing = r.m.track_of(id)
+        r.m.face.device = id
+        let _ = r.m.song.set_device_param(id, catalog.STRK_DAMP, damp)
+        let _ = r.m.song.set_device_param(id, catalog.STRK_RELEASE, 0.25)
+        r.m.live_play.velocity = 0.2
+        r.m.live_play.held[84] = true
+        r.m.shake_struck(0.01)
+        let soft = r.m.struck_tones.get().live[0]
+        assert soft > 0.0
+        r.m.live_play.held[84] = false
+        r.m.shake_struck(0.01)
+        r.m.live_play.velocity = 1.0
+        r.m.live_play.held[84] = true
+        r.m.shake_struck(0.01)
+        let hard = r.m.struck_tones.get().live[0]
+        assert hard > soft
+        r.m.live_play.held[84] = false
+        r.m.shake_struck(0.25)
+        let after = r.m.struck_tones.get()
+        assert after.pitch == 84 && after.velocity == 1.0
+        if damp == 1.0 { assert after.live[0] <= hard * 0.0011 }
+        else { assert after.live[0] > hard * 0.1 }
+    }
+}
+
+test "Struck receives live velocity even with step entry off and two hits on the same key" {
+    let r = wood_rig(catalog.STRUCK)
+    let id = edited(r)
+    r.m.face.playing = r.m.track_of(id)
+    r.m.face.device = id
+    r.m.live_play.velocity = 0.6
+    r.m.live_play.held[72] = true
+    assert !r.m.step_note(72, 0.2, true)
+    r.m.shake_struck(0.01)
+    let soft = r.m.struck_tones.get()
+    assert soft.velocity == 0.2 && soft.pitch == 72
+    assert !r.m.step_note(72, 0.0, false)
+    assert !r.m.step_note(72, 0.95, true)
+    r.m.shake_struck(0.01)
+    let hard = r.m.struck_tones.get()
+    assert hard.velocity == 0.95 && hard.live[0] > soft.live[0]
+    assert r.m.live_play.velocity == 0.6
+}

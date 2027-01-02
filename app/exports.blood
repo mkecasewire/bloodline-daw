@@ -501,6 +501,7 @@ pub fn app_appearance(handle: u64, wanted: u32, theme: u32, percent: u32, motion
     if motion > 2 || !s.model.set_appearance(wanted, percent) { return false }
     s.model.prefs.motion = motion
     s.model.prefs.calm = calm
+    s.model.prefs.shown = look
     s.surface.win.prefer(if calm { .Instant } else { .Full })
     s.repaint = Repaint.of(look, s.model.prefs.apart)
     true
@@ -546,18 +547,19 @@ pub fn app_theme_text(handle: u64, shown: u32, mut out: [u8]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
     let base: Theme = match shown { 0 => .Light, 1 => .Dark, 2 => .Contrast, _ => return 0 }
-    let key = s.model.prefs.own_key
-    let own = if find_ready_own(key) is .Some(t) { t } else if decode_own_theme(key) is .Some(t) { t } else {
-        OwnTheme {
-            base, background: theme_colour(base, BASE), brightness: 0
-            accent: theme_colour(base, ON), grid: theme_colour(base, GRID_MINOR), tracks: 100
-        }
-    }
-    let text = encode_own_theme(own)
+    let text = encode_own_theme(s.model.theme_as_own(base))
     if out.len() >= text.len() {
         for i in 0..text.len() { out[i] = text.byte(i) }
     }
     text.len().to_u32()
+}
+
+/// Offers a colour of the person's own again, as the newest of the last eight. False for a number that is no colour.
+@export("app_own_colour")
+pub fn app_own_colour(handle: u64, colour: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.offer_colour(colour)
 }
 
 /// Gets or sets the interface language: 0 English, 1 German, 2 Spanish. Other values query without changing.

@@ -1,0 +1,21 @@
+/// Bass and air while its panel is open.
+namespace engine
+
+test "an open bass and air reports what it adds, and sounds the same as a closed one" {
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 90_000.0)]), [(13.0, 0.0, catalog.WARMTH)])
+    for block in [128u64, 4096] {
+        let closed = fit_engine(words)
+        assert closed.play(0.0)
+        let (l, r) = render(mut closed, 20_000, block)
+        let e = fit_engine(words)
+        e.set_watch(13)
+        assert e.play(0.0)
+        assert render(mut e, 20_000, block) == (l, r)
+        let out: Vec<f32> = Vec.filled(WATCHED + meter.SPECTRUM_BANDS, 9.0)
+        assert e.read_watch(mut out) == out.len()
+        let loudest = meter.FLOOR_DB
+        for db in out[WATCHED..] { assert db >= meter.FLOOR_DB && db < 0.0; loudest = std.num.max(loudest, db) }
+        assert loudest > -60.0
+        assert render_without_heap(mut e, 10) == 1280
+    }
+}

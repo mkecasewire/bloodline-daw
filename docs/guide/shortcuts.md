@@ -55,7 +55,7 @@ chain but not itself. Chains are kept with your keys and go along with **Save…
 
 | Keys | What happens |
 | --- | --- |
-| Ctrl+K | Find any command, [track](words.md#track), clip or audio file by typing parts of its name. Also works while you type elsewhere. |
+| Ctrl+K | Find any command, [track](words.md#track), clip or audio file by typing parts of its name. Also works while you type elsewhere. What it finds stands in groups with the keys at the right. Before you type, it shows the last five you used and what fits the selection. A grey line cannot be used now and says why. |
 | Ctrl+S | Save a copy of the project as a file. |
 | Ctrl+O | Choose a project file to open. |
 | Ctrl+Z | Undo. [Undo steps…](storage.md) in the command search goes back several steps at once. |

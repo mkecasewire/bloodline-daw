@@ -25,6 +25,7 @@ pub enum TakeMsg {
     Panel
     Mark { good: bool }
     Best
+    Plan { part: u64 }
     BestFirst
     Rename { take: u32 }
     Move { take: u32, down: bool }
@@ -187,7 +188,7 @@ priv fn fill_take(mut m: Model, track: u32, take: u32, beat: f64) {
 pub fn Model.step_take(mut m: Model, down: bool) -> bool {
     let .Some(id) = m.sole_clip() else { return false }
     let .Some(c) = m.song.clip(id) else { return false }
-    if c.takes.is_none() || !m.shows_takes(c.track) { return false }
+    if c.takes.is_none() || (!m.take_panel.open && !m.shows_takes(c.track)) { return false }
     if m.near_take(c, down) is .Some(take) { let all = m.whole(id); let _ = m.song.choose_take_together(all, take) }
     true
 }

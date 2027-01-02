@@ -863,6 +863,20 @@ test('keys played by hand go through the effects on notes, and end when those go
   assert.deepEqual(turned.render(20), plain.render(20))
 })
 
+test('a finished note goes past the effects on notes', () => {
+  const scale = Float64Array.from([203, 18, 0, 0, 0, 0, 0, 127, ...Array.from({ length: 12 }, (_, i) => i + 1), 0])
+  const press = (p, on, past) => p.send({ type: 'live', track: 1, pitch: 61, velocity: on ? 0.8 : 0, on, past })
+  const turned = withSynth()
+  const plain = withSynth()
+  turned.send({ type: 'noteEffects', track: 1, words: scale })
+  // C sharp stays C sharp, and its end is heard too.
+  for (const on of [true, false]) {
+    press(turned, on, true)
+    press(plain, on)
+    assert.deepEqual(turned.render(20), plain.render(20))
+  }
+})
+
 test('Room keeps the old recording while a replacement loads and passes missing audio through', () => {
   const p = loaded()
   const setRoom = (serial, id) => {

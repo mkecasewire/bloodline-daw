@@ -24,6 +24,11 @@ pub struct Controllers {
     pub learning: str = ""
     pub learn_key: str = ""
     pub inputs: Vec<str> = []
+    last: Vec<str> = []
+    active: Vec<bool> = []
+    monitor: bool = true
+    duplicate: Vec<bool> = []
+    restore: bool = false
     pub outputs: Vec<str> = []
     /// Paired Mackie Control input and output, counted from 1; 0 means none.
     pub pair_in: u32 = 0
@@ -49,7 +54,11 @@ pub enum ControllerMsg {
     /// The panel of what a pad can do, and the choice there.
     Pads
     LearnPad { pad: BoxPad }
+    /// Waits for a pad or a key that goes to a position of macros.
+    LearnPosition { track: u32, number: u32 }
     Remove { index: u32 }
+    Restore
+    Monitor
     PickIn
     PickOut
     Pair
@@ -110,6 +119,21 @@ pub fn Model.on_controllers(mut m: Model, msg: ControllerMsg) {
             m.ask(CONTROLLER_LEARN, 0.0)
             m.notice = pad_notice(m)
         }
+        .LearnPosition { track, number } => if m.position_pad(track, number) is .Some((key, label)) {
+            m.controllers.learn_key = key
+            m.controllers.learning = label
+            m.controllers.state = .Learning
+            m.ask(CONTROLLER_LEARN, 0.0)
+            m.notice = pad_notice(m)
+        }
+        .Monitor => {
+            m.menu = .Preferences { page: .Controllers }
+            m.controllers.monitor = !m.controllers.monitor
+        }
+        .Restore => {
+            m.menu = .Preferences { page: .Controllers }
+            if m.controllers.restore { m.ask(CONTROLLERS, 11.0) }
+        }
         .Remove { index } => {
             m.menu = .Preferences { page: .Controllers }
             m.ask(CONTROLLERS, CTRL_REMOVE_BASE + index.to_f64())
@@ -168,8 +192,7 @@ priv fn controller_label_for(m: Model, of: session.Control) -> str {
 pub fn controllers_page_h(m: Model) -> f64 {
     let c = m.controllers
     let devices = c.inputs.len() + c.outputs.len()
-    let rows = devices + c.assigned.len()
-    std.f64.max(290.0, 220.0 + knobs_h(m) + ITEM_H * rows.to_f64())
+    std.f64.max(338.0, 246.0 + knobs_h(m) + 20.0 * devices.to_f64() + controller_table_h(c))
 }
 
 /// Draws the Controllers page inside the preferences panel.
@@ -182,13 +205,14 @@ pub fn draw_controllers_page(mut v: ui.View<Msg>, m: Model, w: f64, text_x: f64,
             write(mut v, "Connect a MIDI knob box or Mackie Control desk to move the mix.", text_x, 38.0, content_w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
             write(mut v, "MIDI is asked for when you connect. Assignments stay here.", text_x, 56.0, content_w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
             placed(mut v, "connect", text_x, 82.0) { mut v => button(mut v, "press", "Connect", .On, 100.0, 26.0, false, Msg.Controllers { msg: .Connect }) }
-            v.stack("list", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_assigned(mut v, c, text_x, pages_w, w, 124.0) }
+            v.stack("list", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_assigned(mut v, m, c, text_x, pages_w, w, 124.0) }
         }
         .Refused => {
             let reason = if c.error.is_empty() { "Could not access MIDI devices. Check permission to use MIDI." } else { c.error }
             write(mut v, reason, text_x, 38.0, content_w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
-            placed(mut v, "retry", text_x, 66.0) { mut v => button(mut v, "press", "Try again", .On, 100.0, 26.0, false, Msg.Controllers { msg: .Connect }) }
-            v.stack("list", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_assigned(mut v, c, text_x, pages_w, w, 108.0) }
+            placed(mut v, "permission", text_x, 62.0) { mut v => controller_help(mut v, m, content_w) }
+            placed(mut v, "retry", text_x, 180.0) { mut v => button(mut v, "press", "Try again", .On, 100.0, 26.0, false, Msg.Controllers { msg: .Connect }) }
+            v.stack("list", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_assigned(mut v, m, c, text_x, pages_w, w, 214.0) }
         }
         .Connected | .Learning => {
             if c.state is .Learning {
@@ -208,8 +232,8 @@ pub fn draw_controllers_page(mut v: ui.View<Msg>, m: Model, w: f64, text_x: f64,
                 y += 18.0
             } else {
                 for i in 0..c.inputs.len() {
-                    write(mut v, "In: ${c.inputs[i]}", text_x, y, content_w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
-                    y += 16.0
+                    controller_row(mut v, c, i, text_x, y, content_w)
+                    y += 20.0
                 }
                 for i in 0..c.outputs.len() {
                     write(mut v, "Out: ${c.outputs[i]}", text_x, y, content_w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
@@ -229,6 +253,11 @@ pub fn draw_controllers_page(mut v: ui.View<Msg>, m: Model, w: f64, text_x: f64,
             } else {
                 placed(mut v, "disconnect", text_x, 62.0) { mut v => button(mut v, "press", "Disconnect", .Plain, 100.0, 24.0, false, Msg.Controllers { msg: .Disconnect }) }
             }
+            if !(c.state is .Learning) {
+                placed(mut v, "monitor", text_x + 120.0, 60.0) { mut v =>
+                    poraui.switch(mut v, "activity", "Show MIDI activity", c.monitor, pora_theme(m), poraui.Choice { size: .Sm }, Msg.Controllers { msg: .Monitor })
+                }
+            }
             placed(mut v, "desk", text_x, y) { mut v =>
                 v.row("row", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
                     if c.desks < 2 {
@@ -242,28 +271,24 @@ pub fn draw_controllers_page(mut v: ui.View<Msg>, m: Model, w: f64, text_x: f64,
             y += 32.0
             v.stack("follow", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_knobs(mut v, m, text_x, y, content_w) }
             y += knobs_h(m)
-            v.stack("list", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_assigned(mut v, c, text_x, pages_w, w, y) }
+            v.stack("list", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_assigned(mut v, m, c, text_x, pages_w, w, y) }
         }
     }
     placed(mut v, "came", w - 146.0, 8.0) { mut v => button(mut v, "press", "What comes in…", .Plain, 130.0, 24.0, false, Msg.MidiIn { msg: .Open }) }
 }
 
-priv fn draw_assigned(mut v: ui.View<Msg>, c: Controllers, text_x: f64, pages_w: f64, w: f64, start_y: f64) {
+priv fn draw_assigned(mut v: ui.View<Msg>, m: Model, c: Controllers, text_x: f64, pages_w: f64, w: f64, start_y: f64) {
     let content_w = w - text_x - 16.0
     write(mut v, "Assigned controls", text_x, start_y, content_w, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
     let y = start_y + 18.0
-    if c.assigned.is_empty() {
-        write(mut v, "Nothing assigned yet.", text_x, y, content_w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
-        return
+    if c.assigned.is_empty() { write(mut v, "Nothing assigned yet.", text_x, y, content_w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
+    if c.restore {
+        placed(mut v, "undo-remove", w - 134.0, start_y - 6.0) { mut v =>
+            button(mut v, "undo", "Undo removal", .Plain, 112.0, 22.0, false, Msg.Controllers { msg: .Restore })
+        }
     }
-    placed(mut v, "assigned", pages_w + 18.0, y) { mut v =>
-        for i in 0..c.assigned.len() { v.col_ix(i, ui.Box { h: px(ITEM_H) }) { mut v =>
-            v.row("row", ui.Box { w: px(w - pages_w - 34.0), h: px(ITEM_H), align: .Center, justify: .SpaceBetween }) { mut v =>
-                let label = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(TEXT)) })
-                v.text("label", c.assigned[i], label)
-                button(mut v, "remove", "Remove", .Plain, 64.0, 20.0, false, Msg.Controllers { msg: .Remove { index: i.to_u32() } })
-            }
-        } }
+    if !c.assigned.is_empty() {
+        placed(mut v, "assigned", pages_w + 18.0, y) { mut v => controller_table(mut v, m, c, content_w) }
     }
 }
 
@@ -283,6 +308,14 @@ priv fn rest_of_line(line: str) -> str {
 
 /// Takes the host's report on MIDI controllers. False changes nothing.
 pub fn Model.set_controllers(mut m: Model, state: u32, text: str) -> bool {
+    if state >= 100 {
+        let i = (state - 100).to_u64()
+        if i >= m.controllers.last.len() || text.len() > 96 { return false }
+        m.controllers.active[i] = !text.is_empty()
+        if !text.is_empty() { m.controllers.last[i] = text.clone() }
+        if m.controllers.monitor && m.menu is .Preferences { page: .Controllers } { m.stale = true }
+        return true
+    }
     let next: ControllerState = match state {
         0 => .Disconnected
         1 => .Connected
@@ -294,6 +327,9 @@ pub fn Model.set_controllers(mut m: Model, state: u32, text: str) -> bool {
     let inputs: Vec<str> = []
     let outputs: Vec<str> = []
     let assigned: Vec<str> = []
+    let duplicate: Vec<bool> = []
+    let twice = false
+    let restore = false
     let pad_box = false
     let error: str = ""
     let learning: str = ""
@@ -311,7 +347,9 @@ pub fn Model.set_controllers(mut m: Model, state: u32, text: str) -> bool {
             else if tag == 76 { learning = body }     // 'L'
             else if tag == 73 { inputs.push(body) }   // 'I'
             else if tag == 79 { outputs.push(body) }  // 'O'
-            else if tag == 65 { assigned.push(body) } // 'A'
+            else if tag == 85 { restore = true } // 'U'
+            else if tag == 88 { twice = true } // 'X'
+            else if tag == 65 { assigned.push(body); duplicate.push(twice); twice = false } // 'A'
             else if tag == 70 { if !m.set_follow_knobs(body) { return false } } // 'F'
             else if tag == 66 {                       // 'B'
                 desks = match body { "0" => 0, "1" => 1, "2" => 2, _ => return false }
@@ -343,6 +381,12 @@ pub fn Model.set_controllers(mut m: Model, state: u32, text: str) -> bool {
         m.controllers.draft_out = suggested.1
     }
     m.controllers.desks = desks
+    if inputs != m.controllers.inputs {
+        m.controllers.last = Vec.filled(inputs.len(), "")
+        m.controllers.active = Vec.filled(inputs.len(), false)
+    }
+    m.controllers.restore = restore
+    m.controllers.duplicate = duplicate
     m.controllers.inputs = inputs
     m.controllers.outputs = outputs
     m.controllers.pair_in = pair_in
@@ -408,6 +452,7 @@ pub fn Model.control_snapshot(m: Model) -> str {
         let value = m.led(macro_control(id, x.slot)) ?? x.value
         out.push("\nK\t${id}\t${x.slot}\t${value}\t${clean_name(x.name)}")
     } }
+    out.push(m.position_lines())
     out
 }
 
@@ -496,7 +541,7 @@ pub fn Model.control_gesture(mut m: Model, op: u32, kind: u32, track_id: u32, va
     if m.trying_blend() && (op == 0 || op == 5 || (op == 3 && kind < 2)) { m.close_blend() }
     if m.end_fill_by_hand(op == 3 && kind == 4) { return true }
     // A change from a controller takes back what is only being tried, or it would be lost or kept with it. Pads and the transport may play it.
-    if op < 3 || op == 5 || (op == 3 && kind != 4 && kind != 5 && kind < 8) { m.end_similar_by_hand(); m.end_tries() }
+    if op < 3 || op == 5 || (op == 4 && kind == POSITION_PAD) || (op == 3 && kind != 4 && kind != 5 && kind < 8) { m.end_similar_by_hand(); m.end_tries() }
     if kind >= SEND_KIND && op < 3 { return m.send_gesture(op, kind, track_id, value) }
     if kind == FADE_KIND && op < 3 { return m.fade_gesture(op, value) }
     if kind == LINK_KIND && op < 3 { return m.link_gesture(op, track_id, value) }

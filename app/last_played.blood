@@ -282,34 +282,22 @@ fn draw_keep(mut v: ui.View<Msg>, m: Model, w: f64) {
 
 /// Asks for the tempo of a song without clips, or before the notes replace something.
 pub fn ask_keep(mut v: ui.View<Msg>, m: Model) {
-    let w: f64 = 400.0
-    panel(mut v, m, (m.w - w) / 2.0, m.h / 3.0, w, if m.last.tempo.is_some() { 146.0 } else { 124.0 }) { mut v =>
-        v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
-            if m.last.tempo is .Some(bpm) {
-                let song = short_number(m.bpm().start(), 2)
-                line(mut v, "text", "You played at about ${short_number(bpm, 0)} beats a minute. Use that for the song?", 12.0, ui.FACE_SEMIBOLD, TEXT)
-                line(mut v, "more", "The song is at $song. The notes sound the same either way, but only", 11.0, 0, DIM_TEXT)
-                line(mut v, "rest", "with their own tempo do they fit the bars. You can undo it.", 11.0, 0, DIM_TEXT)
-                v.space()
-                v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
-                    button(mut v, "forget", "Forget them", .Plain, 86.0, 26.0, false, Msg.KeepPlayed { act: .Forget })
-                    v.space()
-                    button(mut v, "song", "Stay at $song", .Plain, 100.0, 26.0, false, Msg.KeepPlayed { act: .SongTempo })
-                    button(mut v, "own", "Use ${short_number(bpm, 0)}", .On, 90.0, 26.0, false, Msg.KeepPlayed { act: .OwnTempo })
-                }
-                return
-            }
-            line(mut v, "text", "Put the notes you played over what is there?", 12.0, ui.FACE_SEMIBOLD, TEXT)
-            line(mut v, "more", "They replace that part of the clips on their track. You can undo it.", 11.0, 0, DIM_TEXT)
-            v.space()
-            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
-                button(mut v, "forget", "Forget them", .Plain, 86.0, 26.0, false, Msg.KeepPlayed { act: .Forget })
-                v.space()
-                button(mut v, "no", "Not now", .Plain, 80.0, 26.0, false, Msg.Escape)
-                button(mut v, "yes", "Replace", .On, 90.0, 26.0, false, Msg.KeepPlayed { act: .Replace })
+    if m.last.tempo is .Some(bpm) {
+        let song = short_number(m.bpm().start(), 2)
+        let t = pora_theme(m)
+        let panel = poraui.Panel { header_icon: .Some(.Info), width: 448.0, padding: 24.0, dismiss_outside: false, close_button: false }
+        poraui.modal(mut v, "ask", "You played at about ${short_number(bpm, 0)} beats a minute. Use that for the song?", t, panel, Msg.Escape) { mut v =>
+            poraui.text(mut v, "detail", "The song is at $song. The notes sound the same either way, but only with their own tempo do they fit the bars. You can undo it.", t, poraui.Text { muted: true, width: .Fill })
+            v.row("actions", ui.Box { justify: .End, gap: 8.0 }) { mut v =>
+                poraui.button(mut v, "cancel", "Cancel", t, poraui.Button { variant: .Tertiary, radius: .None }, Msg.Escape)
+                poraui.button(mut v, "forget", "Forget them", t, poraui.Button { variant: .Tertiary, radius: .None }, Msg.KeepPlayed { act: .Forget })
+                poraui.button(mut v, "song", "Stay at $song", t, poraui.Button { variant: .Tertiary, radius: .None }, Msg.KeepPlayed { act: .SongTempo })
+                poraui.button(mut v, "confirm", "Use ${short_number(bpm, 0)}", t, poraui.Button { variant: .Primary, radius: .None }, Msg.KeepPlayed { act: .OwnTempo })
             }
         }
+        return
     }
+    draw_question_also(mut v, m, "Put the notes you played over what is there?", "They replace that part of the clips on their track. You can undo it.", "Not now", Msg.Escape, "Forget them", Msg.KeepPlayed { act: .Forget }, "Replace", Msg.KeepPlayed { act: .Replace }, false)
 }
 
 /// Whether the host remembers notes that are in no recording.

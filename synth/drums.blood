@@ -65,7 +65,7 @@ priv fn layer_own(d: Drums, layer: u64) -> LayerOwn {
 }
 
 /// The layer that a velocity plays, another that sounds along or `NO_LAYER`, and the gains of the two.
-priv fn layer_for(row: [f64], layers: u32, velocity: f64) -> (u32, u64, (f64, f64)) {
+pub fn drum_layers_for(row: [f64], layers: u32, velocity: f64) -> (u32, u64, (f64, f64)) {
     let blend = row[0] != 0.0
     let alone: (f64, f64) = (1.0, 0.0)
     if layers < 2 { return (0, NO_LAYER, alone) }
@@ -126,7 +126,7 @@ priv fn drum_start(mut d: Drums, slot: u64, n: Note, v: Values) {
         d.next[pad.to_u64()] = (next + 1) % layers
         (next, NO_LAYER, (1.0, 0.0))
     } else {
-        layer_for(d.borders[first..first + 8], layers, n.velocity)
+        drum_layers_for(d.borders[first..first + 8], layers, n.velocity)
     }
     let start = v.target(base + 2)
     let recorded = d.recorded[pad.to_u64()] && v.target(base).to_u32() == PAD_SAMPLE

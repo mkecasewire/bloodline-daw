@@ -30,7 +30,7 @@ test "acoustic kit face plays every piece, reaches every setting and edits the s
         }
     }
     assert found.len() == catalog.ACOUSTIC_KIT_PARAMS.len() && r.m.song.save() == before
-    for name in ["Crash level", "Overhead microphones"] {
+    for name in ["Crash level", "Overhead microphones", "Close mic", "Above mic", "Room mic"] {
         let (x, y, width, height) = r.control(name)
         let mid = (x + width / 2.0, y + height / 2.0)
         r.drag(0, mid, (mid.0, mid.1 - 16.0))

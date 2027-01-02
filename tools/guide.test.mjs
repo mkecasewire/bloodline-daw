@@ -211,6 +211,25 @@ test('the site brings the licences and the credit of the six operators', (t) => 
   assert.ok(readFileSync(join(root, 'dist/sw.js'), 'utf8').includes('"drip/LICENSE-Apache-2.0.txt"'))
 })
 
+test('the site brings the licence and the credit of PoraUI', (t) => {
+  const { root, guide, build } = site(t)
+  writeFileSync(join(guide, 'README.md'), '# Guide\n')
+  cpSync(new URL('../poraui', import.meta.url), join(root, 'poraui'), { recursive: true })
+  build()
+  assert.match(readFileSync(join(root, 'dist/poraui/LICENSE.txt'), 'utf8'), /Apache License/)
+  assert.match(readFileSync(join(root, 'dist/poraui/NOTICE.txt'), 'utf8'), /PoraUI contributors/)
+})
+
+test('the site brings the licence and the notices of PoraUI', (t) => {
+  const { root, guide, build } = site(t)
+  writeFileSync(join(guide, 'README.md'), '# Guide\n')
+  cpSync(new URL('../poraui', import.meta.url), join(root, 'poraui'), { recursive: true })
+  build()
+  assert.match(readFileSync(join(root, 'dist/poraui/LICENSE.txt'), 'utf8'), /Apache License/)
+  assert.match(readFileSync(join(root, 'dist/poraui/NOTICE.txt'), 'utf8'), /PoraUI contributors/)
+  assert.ok(readFileSync(join(root, 'dist/sw.js'), 'utf8').includes('"poraui/NOTICE.txt"'))
+})
+
 test('the offline blood-sound notice includes the licence and every recording credit', t => {
   const { root, guide, build } = site(t)
   writeFileSync(join(guide, 'README.md'), '# Guide\n')

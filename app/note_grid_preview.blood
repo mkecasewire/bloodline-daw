@@ -1,0 +1,83 @@
+/// What a grid of steps makes of the keys that are held: the note effect itself plays them from when they went down until now.
+namespace app;
+
+/// A key that is held, and the beat since when.
+@derive(Copy)
+struct GridKey { pitch: u32, velocity: f64, from: f64 }
+
+// How far back the notes are played again. A chord that is held for longer may show another of its keys.
+priv const GRID_BACK: f64 = 256.0
+
+priv fn grid_keys_now(m: Model) -> Vec<GridKey> {
+    let .Some(d) = m.dock else { return [] }
+    let keys: Vec<GridKey> = []
+    if m.live_track() == d.track {
+        let now = m.grid_beat(true)
+        let from = if m.clock.playing { m.live_play.canon.first ?? now } else { 0.0 }
+        // The song went round, and the steps began again.
+        if from > now { from = std.f64.min(now, m.song.project().loop_start) }
+        for i in 0..128u64 { if m.live_play.held[i] { keys.push(GridKey { pitch: i.to_u32(), velocity: m.live_play.velocity, from }) } }
+    }
+    let p = m.playing(d.track)
+    let heard = if m.song.track(d.track) is .Some(t) { m.song.project().audible(t) } else { false }
+    // A cell of the launcher takes the place of the clips.
+    if heard && m.clock.playing && p.now >= 1.0 && m.song.cell_of(p.now.to_u32()) is .Some(cell) && cell.clip is .Some(c) {
+        grid_add_keys(mut keys, m.song.clip_notes(c.id) ?? [], c.offset + p.progress * c.dur, m.playhead())
+    }
+    if heard && m.clock.playing && p.now == 0.0 {
+        let beat = m.playhead()
+        for c in m.song.project().clips {
+            if c.track != d.track || c.mute.is_some() || c.start > beat || c.start + c.dur <= beat { continue }
+            grid_add_keys(mut keys, m.song.clip_notes(c.id) ?? [], beat - c.start + c.offset, beat)
+        }
+    }
+    keys
+}
+
+// The notes of a clip that are held at a beat of it, which is `now` in the song.
+priv fn grid_add_keys(mut keys: Vec<GridKey>, all: [notes.Note], at: f64, now: f64) {
+    for n in all { if !n.mute && n.start <= at && n.start + n.length > at {
+        keys.push(GridKey { pitch: n.pitch.to_u32(), velocity: n.velocity, from: now - (at - n.start) })
+    } }
+}
+
+/// The beat that the steps of the open effect count from. With the song stopped they begin with the first key, as the effect does.
+fn Model.grid_beat(m: Model, held: bool) -> f64 {
+    if m.clock.playing || !held { m.key_beat() } else { m.canon_beat() - (m.live_play.canon.first ?? m.canon_beat()) }
+}
+
+// The notes that sound when the step that begins at `start` has begun.
+priv fn grid_output(x: session.Device, keys: [GridKey], start: f64, names: NoteNames) -> str {
+    if !x.on || keys.is_empty() { return "" }
+    let .Some(e) = notefx.Effect.new(if x.kind == catalog.NOTE_PATTERN { .Pattern } else { .Rhythm }, 8000.0) else { return "" }
+    for i in 0..x.params.len() { let _ = e.set(i.to_u32(), x.params[i]) }
+    let all = keys.to_vec()
+    all.sort_by { a, b => a.from.cmp(b.from) }
+    // As fast as it goes, because only beats count here.
+    let (bpm, each) = (1000.0f64, 1000.0f64 / 60.0 / 8000.0)
+    let at = std.f64.max(all[0].from, start - GRID_BACK)
+    let end = start + 2.0 * each
+    let sounds = [false; 128]
+    let next = 0u64
+    while at < end {
+        let frames = std.num.clamp(std.f64.ceil((end - at) / each).to_u64(), 1, notefx.MAX_BLOCK)
+        let input: Vec<notefx.Event> = []
+        while next < all.len() && all[next].from < at + frames.to_f64() * each {
+            let frame = std.num.min(frames - 1, std.f64.max(0.0, std.f64.round((all[next].from - at) / each)).to_u64())
+            input.push(notefx.Event { frame, pitch: all[next].pitch, on: true, velocity: all[next].velocity })
+            next += 1
+        }
+        if !e.process(input, notefx.Time { beat: at, playing: true, bpm }, frames) { return "" }
+        for n in e.events() { sounds[n.pitch.to_u64()] = n.on }
+        at += frames.to_f64() * each
+    }
+    std.text.join([names.pitch(i.to_i32()) for i in 0..128u64 if sounds[i]], " ")
+}
+
+// Count the delayed odd step with its preceding even one until it actually starts.
+priv fn grid_step_at(beat: f64, size: f64, feel: f64, swing: f64) -> (f64, f64) {
+    let unit = 4.0 / (1u64 << size.to_u64()).to_f64() * (if feel == 1.0 { 2.0 / 3.0 } else if feel == 2.0 { 1.5 } else { 1.0 })
+    let pair = 2.0 * std.f64.floor(beat / (unit * 2.0))
+    let odd = (pair + 1.0 + swing) * unit
+    if beat >= odd { (pair + 1.0, odd) } else { (pair, pair * unit) }
+}

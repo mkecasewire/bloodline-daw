@@ -9,6 +9,9 @@ export const TABLE_RATE = 65535
 const LONGEST_S = 61
 // What other synths write into a WAV file of tables.
 const FILE_RATE = 44100
+// How a wave is heard: turns of `HEARD_FRAMES` frames in app/own_table_look.blood at the pitch of C3, for three quarters of a second.
+const HEARD_RATE = 66976
+const HEARD_TURNS = 98
 
 /**
  * What the header of a WAV file says: `rate`, and `wave`, the length of its waves if it is a table, else 0. That is so if it has
@@ -80,9 +83,25 @@ const mono = (channels) => (channels.length === 1 ? channels[0] : channels[0].ma
 /**
  * `ui()` is the app. `decodeAt(file, rate)` reads a WAV file, `decode(file)` any other, `pick()` resolves to a file or null, `read(id)`
  * to a recording of the song and `keep(id, sample)` stores one. `download(blob, name)` saves a file, `report(text)` tells what went wrong.
+ * `preview()` plays what `sample` gives, and `select()` has it ask again what to play.
  */
-export function createOwnTables({ ui, pick, decode, decodeAt, read, keep, download, report }) {
+export function createOwnTables({ ui, pick, decode, decodeAt, read, keep, download, report, preview, select }) {
   const waiting = new Set()
+  // The wave that is heard. Each time it gets another id between -3 and -2, so that the preview loads it again.
+  let heard = null
+  let times = 0
+
+  function hear() {
+    const { exports: x, handle } = ui()
+    const turn = pull(x, Float32Array, (ptr, n) => x.app_table_wave(handle, ptr, n))
+    if (!turn.length) return
+    const sound = new Float32Array(turn.length * HEARD_TURNS)
+    for (let at = 0; at < sound.length; at += turn.length) sound.set(turn, at)
+    times = (times + 1) % 1000
+    heard = { id: -3 + (times + 1) / 1002, sample: { rate: HEARD_RATE, channels: [sound] } }
+    select()
+    preview().play()
+  }
 
   async function open(file) {
     const { exports: x, handle } = ui()
@@ -130,12 +149,27 @@ export function createOwnTables({ ui, pick, decode, decodeAt, read, keep, downlo
       if (waves.length) await keep(id, { rate: x.app_table_rate(handle, id) || TABLE_RATE, channels: [waves] })
     },
 
+    /** Saves a sample as WAV. With 0 it plays the wave that the panel has chosen. */
     async save(id) {
+      if (!id) return hear()
       const { exports: x, handle } = ui()
       const sample = await read(id)
       if (!sample) return report('The audio of this table is not here.')
       const name = new TextDecoder().decode(pull(x, Uint8Array, (ptr, n) => x.app_table_name(handle, id, ptr, n)))
       download(tableFile(sample.channels[0]), `${name.replace(/[\\/:*?"<>|]/g, '_') || 'Table'}.wav`)
+    },
+
+    playing: () => heard?.id ?? 0,
+    sample: (id) => (heard && id === heard.id ? heard.sample : undefined),
+
+    /** Takes note that the preview began or ended. True if it played a wave. */
+    onPreview(id, playing) {
+      if (!(id > -3 && id < -2)) return false
+      if (!playing && id === heard?.id) {
+        heard = null
+        select()
+      }
+      return true
     },
 
     /** Whether this drop is a single audio file over the panel of a wavetable. Call it before the event ends. */

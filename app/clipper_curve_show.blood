@@ -1,0 +1,94 @@
+/// Clipper transfer curve and the measured peaks of the last three seconds.
+namespace app;
+
+priv const CLIP_POINTS: u64 = 121
+
+/// How much one report lost: its peak after Drive minus the peak that came out. Never more than the clipper itself measured, because
+/// Drive can have been lower then and a peak can come out one report later. While Hear cut plays, what comes out says nothing about it.
+fn clipper_cut(p: Passed, x: session.Device) -> f64 {
+    let lost = p.before + x.params[catalog.CLIP_DRIVE.to_u64()] - p.after
+    std.f64.max(0.0, if x.params[catalog.CLIP_DELTA.to_u64()] != 0.0 { p.cut } else { std.f64.min(p.cut, lost) })
+}
+
+fn clipper_largest(rows: [Passed], x: session.Device) -> f64 {
+    let most = 0.0
+    for p in rows { most = std.f64.max(most, clipper_cut(p, x)) }
+    most
+}
+
+priv fn clipper_part(db: f64) -> f64 { std.f64.clamp((db + 36.0) / 48.0, 0.0, 1.0) }
+
+priv fn clipper_top(h: f64) -> f64 { std.f64.max(64.0, h - 48.0) }
+
+fn clipper_grab(c: Frame, x: session.Device, px: f64, py: f64) -> Grab {
+    let w = c.w + PLOT_X + 8.0
+    let h = clipper_top(c.h + PLOT_Y + 20.0)
+    if py > c.y - PLOT_Y + h { return .None }
+    let knee = px < c.x - PLOT_X + 6.0 + (w - 12.0) * clipper_part(x.params[0])
+    .PictureHandle { id: x.id, index: if knee { catalog.CLIP_KNEE } else { catalog.CLIP_CEILING } }
+}
+
+fn clipper_drag(c: Frame, d: Drag, t: Touch, index: u32, old: f64) -> f64 {
+    let fine = if d.shift { 0.1 } else { 1.0 }
+    if index == catalog.CLIP_KNEE { old + (d.x - t.x) * 200.0 * fine / c.w }
+    else { old + (d.y - t.y) * 48.0 * fine / (clipper_top(c.h + PLOT_Y + 20.0) - 14.0) }
+}
+
+fn draw_clipper_curve_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let rows: Vec<Passed> = if m.effect_meters.device == x.id && x.on { m.effect_meters.passed.clone() } else { [] }
+    let most = clipper_largest(rows, x)
+    // First, because a container takes no paint of its own after a child.
+    write(mut v, "3 s   Largest cut  ${short_number(most, 1)} dB", 5.0, h - 16.0, w - 10.0, 14.0, TEXT, ui.Font.sized(10.5, 0))
+    let top = clipper_top(h)
+    let ceiling = x.params[0]
+    let knee = x.params[1]
+    let drive = x.params[2]
+    let input = [-36.0 + 48.0 * i.to_f64() / (CLIP_POINTS - 1).to_f64() for i in 0..CLIP_POINTS]
+    let wet = [fx.clip_curve_db(db, ceiling, knee) for db in input]
+    let data = poraui.ChartData.new([short_number(db, 1) for db in input], [
+        poraui.ChartSeries { label: "In after Drive", values: input.clone(), color: .Some(pora(BUTTON_EDGE)) }
+        poraui.ChartSeries { label: "Clipped", values: wet.clone(), color: .Some(pora(if x.on { LINK } else { DIM_TEXT })) }
+    ], .Compact).with_range(.Some(-36.0), .Some(12.0))
+    poraui.line_chart(mut v, "transfer", "Clipper, input after Drive and clipped output in dB", data, poraui.ChartState.new(), pora_theme(m), poraui.Chart {
+        width: w.to_f32(), height: top.to_f32(), stretch: true, curve: .Linear, axes: false, grid: false, legend: false
+        from_zero: false, animate: false, tooltip: false, line_width: 2.0
+    }, |_e| Msg.Hover { grab: .None })
+    let peak = if rows.is_empty() { -120.0 } else { rows[rows.len() - 1].before + drive }
+    let cut = if x.on { RED } else { DIM_TEXT }
+    v.canvas_static("removed", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut ctx| {
+        let wide = w - 12.0
+        let high = top - 14.0
+        for i in 0..CLIP_POINTS {
+            if wet[i] >= input[i] - 0.01 { continue }
+            let at = (6.0 + wide * clipper_part(input[i])).to_f32()
+            let y = 8.0 + high * (1.0 - clipper_part(input[i]))
+            let end = 8.0 + high * (1.0 - clipper_part(wet[i]))
+            if end > y + 2.0 {
+                ctx.line(ui.canvas.Pt.new(at, y.to_f32()), ui.canvas.Pt.new(at, (end - 2.0).to_f32()), ui.canvas.StrokeStyle { width: (wide / 120.0 + 1.0).to_f32(), ink: rgb(cut) })
+            }
+        }
+        if peak > -90.0 {
+            let out = fx.clip_curve_db(peak, ceiling, knee)
+            let dot = ui.canvas.Pt.new((6.0 + wide * clipper_part(peak)).to_f32(), (8.0 + high * (1.0 - clipper_part(out))).to_f32())
+            ctx.line(dot, dot, ui.canvas.StrokeStyle { width: 7.0, ink: rgb(TEXT), caps: ui.CAP_ROUND })
+        }
+    })
+    v.decorative()
+    // A canvas of its own: one holds 256 strokes, and both together can have more.
+    v.canvas_static("passed", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut ctx| {
+        let base = h - 18.0
+        let reach = std.f64.max(0.0, base - top)
+        for i in 0..rows.len() {
+            let r = rows[i]
+            let at = (w * (90.5 - (rows.len() - i).to_f64()) / 90.0).to_f32()
+            let a = (base - reach * clipper_part(r.before + drive)).to_f32()
+            let b = (base - reach * clipper_part(r.before + drive - clipper_cut(r, x))).to_f32()
+            let width = (w / 100.0).to_f32()
+            if b < base.to_f32() { ctx.line(ui.canvas.Pt.new(at, base.to_f32()), ui.canvas.Pt.new(at, b), ui.canvas.StrokeStyle { width, ink: rgb(LINK) }) }
+            if a < b { ctx.line(ui.canvas.Pt.new(at, b), ui.canvas.Pt.new(at, a), ui.canvas.StrokeStyle { width, ink: rgb(cut) }) }
+        }
+    })
+    v.decorative()
+    v.rect("drag", ui.Box { w: .Fill, h: px(top), style: invisible(mut v) })
+    v.on_input(|move e| { pointer(m, e, .Curve) })
+}

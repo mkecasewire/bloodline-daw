@@ -1,0 +1,212 @@
+/// How the list of templates looks: cards by kind of music, with tracks, tempo and instruments.
+namespace app;
+
+priv const YOURS: u64 = 5
+priv const LOOK_CARD_W: f64 = 340.0
+priv const LOOK_LISTEN_W: f64 = 58.0
+priv const LOOK_LINES_H: f64 = 28.0
+
+priv const KIND_NAMES: [str; 6] = ["Start", "Dance", "Chill", "Play along", "Score", "Yours"]
+
+priv fn kind_templates(kind: u64) -> Vec<Template> {
+    match kind {
+        0 => [.Beat, .Song, .Voice, .Loops]
+        1 => [.House, .Techno, .Trap, .DrumAndBass, .LiveTechno]
+        2 => [.LoFi, .Ambient, .Rainy]
+        3 => [.Band, .Session, .Podcast, .Interview]
+        4 => [.Film, .SynthPop, .Quartet, .Orchestra]
+        _ => []
+    }
+}
+
+/// The tab that holds this template.
+priv fn template_kind_of(t: Template) -> u64 {
+    for i in 0..YOURS { if kind_templates(i).view_of().any({ x => x == t }) { return i } }
+    0
+}
+
+// Ordinary tracks of a template: colour and instrument kind, 0 when the track has none.
+priv fn look_tracks(t: Template) -> Vec<(u32, u32)> {
+    let m = Model.new(8.0, 8.0)
+    m.make_template(t)
+    let out: Vec<(u32, u32)> = []
+    for x in m.song.project().tracks {
+        if x.kind != session.TRACK { continue }
+        out.push((x.colour, if x.instrument is .Some(d) { d.kind } else { 0 }))
+    }
+    out
+}
+
+priv fn look_instruments(tracks: [(u32, u32)]) -> str {
+    let names: Vec<str> = []
+    for (_, kind) in tracks {
+        if kind == 0 { continue }
+        let name = catalog.kind_name(kind) ?? ""
+        if name.is_empty() || names.view_of().any({ x => x == name }) { continue }
+        names.push(name)
+    }
+    if names.is_empty() { "Ready for your own sound" } else { std.text.join(names, ", ") }
+}
+
+priv fn kind_items() -> Vec<poraui.Item> {
+    let items: Vec<poraui.Item> = []
+    for i in 0..6 { items.push(poraui.Item { key: KIND_NAMES[i].clone(), label: KIND_NAMES[i].clone() }) }
+    items
+}
+
+// PoraUI puts a tab's name in its value, which this app does not use as the name of a control. The tabs stay for the look;
+// named buttons on top take the press, the keys and the screen reader.
+priv const LOOK_TAB_W: f64 = 112.0
+priv const LOOK_TAB_H: f64 = 36.0
+priv const LOOK_TAB_GAP: f64 = 4.0
+
+priv fn look_kind_tabs(mut v: ui.View<Msg>, kind: u64, theme: poraui.theme.Theme) {
+    let items = kind_items()
+    // Disabled PoraUI tabs stay out of the tab order; opacity 1 keeps the look. Named buttons on top take the keys.
+    let look = poraui.theme.Theme { disabled_opacity: 1.0, ..theme }
+    v.stack("kinds", ui.Box { h: px(LOOK_TAB_H) }) { mut v =>
+        v.stack("kind-look", ui.Box { h: .Fill }) { mut v =>
+            v.decorative()
+            poraui.tabs(mut v, "look", items.view_of(), kind, look, poraui.Tabs { secondary: true, size: .Sm, item_width: LOOK_TAB_W.to_f32(), disabled: true }) { n =>
+                Msg.Template { msg: .Kind { index: n.index } }
+            }
+        }
+        v.row("kind-hits", ui.Box { h: .Fill, gap: LOOK_TAB_GAP.to_f32() }) { mut v =>
+            for i in 0..6 {
+                v.stack_ix(i, ui.Box { w: px(LOOK_TAB_W), h: .Fill }) { mut v =>
+                    // PoraUI draws a tab name with a guessed width that can cut the last letter. Cover that name and write it whole.
+                    v.col("cover", ui.Box { h: .Fill }) { mut v =>
+                        v.decorative()
+                        v.stack("name", ui.Box { h: .Fill }) { mut v =>
+                            v.rect("fill", ui.Box { w: .Fill, h: .Fill, style: fill(mut v, FIELD) })
+                            let ink = v.style(ui.Style {
+                                color: .Some(rgb(if i == kind { TEXT } else { DIM_TEXT }))
+                                font: ui.Font.aligned(theme.font_xs, ui.FACE_MEDIUM, .Center)
+                            })
+                            v.text_box("label", KIND_NAMES[i], .Fill, .Fill, ink)
+                        }
+                        v.spacer("underline", .Fill, px(3.0))
+                    }
+                    let clear = invisible(mut v)
+                    v.button_box("press", KIND_NAMES[i], .Fill, .Fill, clear, Msg.Template { msg: .Kind { index: i } })
+                    v.describe(if i == kind { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                    let left = if i == 0 { 5 } else { i - 1 }
+                    let right = if i == 5 { 0 } else { i + 1 }
+                    v.on_key(.Left, ui.Mods {}, Msg.Template { msg: .Kind { index: left } })
+                    v.on_key(.Right, ui.Mods {}, Msg.Template { msg: .Kind { index: right } })
+                    v.on_key(.Home, ui.Mods {}, Msg.Template { msg: .Kind { index: 0 } })
+                    v.on_key(.End, ui.Mods {}, Msg.Template { msg: .Kind { index: 5 } })
+                }
+            }
+        }
+    }
+}
+
+/// The templates in the middle of the screen, as cards under tabs.
+pub fn draw_templates_look(mut v: ui.View<Msg>, m: Model) {
+    let theme = pora_theme(m)
+    let inner_room = m.w - 44.0
+    // Three columns when they still have room, so a low window shows every card of a kind.
+    let across: u64 = if inner_room >= 3.0 * 250.0 + 16.0 { 3 } else if inner_room >= 2.0 * 250.0 + 8.0 { 2 } else { 1 }
+    let card_w = std.f64.min(LOOK_CARD_W, (inner_room - 8.0 * (across - 1).to_f64()) / across.to_f64())
+    let cards_w = card_w * across.to_f64() + 8.0 * (across - 1).to_f64()
+    let tabs_w = 6.0 * LOOK_TAB_W + 5.0 * LOOK_TAB_GAP
+    // Three own templates side by side, wide enough for every button on a card.
+    let own_need = 3.0 * 360.0 + 16.0
+    let inner = std.f64.min(inner_room, std.f64.max(cards_w, std.f64.max(tabs_w, own_need)))
+    let w = inner + 28.0
+    let h = m.h - 16.0
+    let kind = std.num.min(m.template_kind, YOURS)
+    panel(mut v, m, (m.w - w) / 2.0, std.f64.max(8.0, (m.h - h) / 3.0), w, h) { mut v =>
+        v.col("templates", ui.Box { h: .Fill, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
+            v.row("head", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+                whole_line(mut v, "title", "New song from a template", 13.0, ui.FACE_SEMIBOLD, TEXT)
+                v.space()
+                button(mut v, "empty", "Empty song", .Plain, 84.0, 24.0, false, Msg.OwnTemplate { msg: .Empty })
+            }
+            look_kind_tabs(mut v, kind, theme)
+            v.scroll("cards", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
+                if kind == YOURS {
+                    if m.templates.rows.is_empty() {
+                        line(mut v, "none", "Keep a song as a template, and it stands here.", 12.0, 0, DIM_TEXT)
+                    } else {
+                        draw_own_templates(mut v, m, inner)
+                    }
+                } else {
+                    let list = kind_templates(kind)
+                    let rows = (list.len() + across - 1) / across
+                    for y in 0..rows {
+                        v.row_ix(y, ui.Box { gap: 8.0 }) { mut v =>
+                            for i in across * y..std.num.min(across * (y + 1), list.len()) {
+                                v.col_ix(i, ui.Box { w: px(card_w) }) { mut v => look_card(mut v, m, list[i], theme, card_w) }
+                            }
+                        }
+                    }
+                }
+            }
+            v.row("bottom", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                own_template_buttons(mut v)
+                v.space()
+                button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+            }
+        }
+    }
+}
+
+priv fn look_card(mut v: ui.View<Msg>, m: Model, t: Template, theme: poraui.theme.Theme, card_w: f64) {
+    let (name, bpm, text) = about(t)
+    let tempo = "${bpm.to_u32()} BPM"
+    let silent = t is .Voice | .Loops
+    let tracks = look_tracks(t)
+    let instruments = look_instruments(tracks)
+    poraui.card(mut v, "card", theme, poraui.Card { width: .Fixed(card_w.to_f32()), padding: 10.0, gap: 6.0 }) { mut v =>
+        poraui.card_header(mut v) { mut v =>
+            v.row("title", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                // A hugged title can still cut the last letter. Fill gives the name the rest of the row.
+                let ink = v.style(ui.Style { color: .Some(rgb(TEXT)), font: ui.Font.sized(theme.font_md, ui.FACE_MEDIUM) })
+                v.text_box("card-title", name, .Fill, .Hug, ink)
+                v.describe_heading()
+                let beat = v.style(ui.Style { color: .Some(rgb(DIM_TEXT)), font: ui.Font.sized(11.0, 0) })
+                v.text_box("tempo", tempo, px(64.0), .Hug, beat)
+            }
+            let ink = v.style(ui.Style { color: .Some(rgb(DIM_TEXT)), font: ui.Font.sized(12.0, 0) })
+            v.text_box("about", text, .Fill, .Hug, ink)
+        }
+        poraui.card_content(mut v) { mut v =>
+            look_lines(mut v, tracks, card_w)
+            let ink = v.style(ui.Style { color: .Some(rgb(DIM_TEXT)), font: ui.Font.sized(11.0, 0) })
+            v.text_box("instruments", instruments, .Fill, .Hug, ink)
+        }
+        poraui.card_footer(mut v) { mut v =>
+            v.stack("choose", ui.Box { w: .Fill, h: px(26.0) }) { mut v =>
+                let style = v.style(ui.Style {
+                    bg: .Some(rgb(FIELD)), hover_bg: .Some(rgb(ROW_PICKED)), pressed_bg: .Some(rgb(PANEL)), corners: .Sharp, font: ui.Font.sized(0.0, 0)
+                })
+                v.button_box("press", "$name template", .Fill, .Fill, style, Msg.Template { msg: .Ask { which: t } })
+                v.describe(0, "$text, $tempo, $instruments")
+                v.stack("label", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.decorative()
+                    write(mut v, "Use", 8.0, 5.0, 80.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+                }
+            }
+            if !silent {
+                let on = m.template_heard == .Some(t)
+                value_button(mut v, "listen", if on { "Stop $name" } else { "Listen to $name" }, if on { "Stop" } else { "Listen" }, if on { .On } else { .Plain }, LOOK_LISTEN_W, 26.0
+                    ui.Font.aligned(11.0, 0, .Center), Msg.Template { msg: .Listen { which: t } })
+            }
+        }
+    }
+}
+
+priv fn look_lines(mut v: ui.View<Msg>, tracks: [(u32, u32)], card_w: f64) {
+    v.stack("lines", ui.Box { w: .Fill, h: px(LOOK_LINES_H) }) { mut v =>
+        v.decorative()
+        block(mut v, 0.0, 0.0, card_w - 20.0, LOOK_LINES_H, rgb(PANEL))
+        let step = std.f64.min(6.0, (LOOK_LINES_H - 2.0) / std.num.max(1, tracks.len()).to_f64())
+        for i in 0..tracks.len() {
+            let (colour, _) = tracks[i]
+            let y = 1.0 + step * i.to_f64()
+            block(mut v, 2.0, y, card_w - 24.0, std.f64.max(1.0, step - 1.0), track_colour(colour))
+        }
+    }
+}

@@ -26,6 +26,8 @@ pub enum CleanupMsg {
     Open
     LessRoom
     Choose { fault: Fault }
+    Pick { nav: poraui.Navigation, base: u64 }
+    Length { fraction: f64 }
     Slide { at: f64 }
     Nudge { up: bool }
     Mark { at: f64, first: bool }
@@ -62,6 +64,15 @@ priv fn on_cleanup(mut m: Model, msg: CleanupMsg) {
     if !(m.menu is .Cleanup) || m.tool.applying { return }
     match msg {
         .Open | .LessRoom => ()
+        .Pick { nav, base } => if nav.index < 3 && base + nav.index < FAULTS.len() {
+            on_cleanup(mut m, .Choose { fault: FAULTS[base + nav.index].0 })
+        }
+        .Length { fraction } => if m.tool.dur > 0.0 {
+            let width = std.f64.clamp(fraction, std.f64.min(1.0, LEAST_PLACE / m.tool.dur), 1.0)
+            let start = if m.cleanup.place is .Some((from, _)) { std.f64.min(from, 1.0 - width) } else { 0.0 }
+            m.cleanup.place = .Some((start, start + width))
+            run_cleanup(mut m)
+        }
         .Choose { fault } => if fault != m.cleanup.fault || m.tool.idle {
             m.cleanup.fault = fault
             run_cleanup(mut m)
@@ -155,14 +166,8 @@ priv fn cleanup_panel(mut v: ui.View<Msg>, m: Model) {
     let c = m.cleanup
     let noise = c.fault is .Noise
     let ready = m.tool.progress == 1.0 && !m.tool.applying
-    tool_panel(mut v, m, "Clean up", if noise { 165.0 } else { 113.0 }) { mut v =>
-        v.row("faults", ui.Box { h: px(26.0) }) { mut v => group(mut v, "box") { mut v =>
-            for i in 0..FAULTS.len() { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
-                let (fault, name) = FAULTS[i]
-                button(mut v, "fault", name, if fault == c.fault { .On } else { .Plain }, if fault is .Room { 76.0 } else { 60.0 }, 24.0, true, Msg.Cleanup { msg: .Choose { fault } })
-                v.describe(if fault == c.fault { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-            } }
-        } }
+    tool_panel(mut v, m, "Clean up", if noise { 322.0 } else { 288.0 }) { mut v =>
+        cleanup_choices(mut v, m)
         strength_row(mut v, c)
         let hint = match c.fault {
             .Noise => if c.place.is_some() { if m.tool_parts.parts.len() > 1 { "Learns the noise from the marked place, and in other recordings by itself." } else { "Learns the noise from the marked place." } } else { "Finds a quiet place by itself. Or drag over one that holds only noise." }
@@ -173,11 +178,13 @@ priv fn cleanup_panel(mut v: ui.View<Msg>, m: Model) {
             .Peaks => "Rebuilds clipped peaks and lowers the level if needed."
         }
         line(mut v, "hint", hint, 11.0, 0, DIM_TEXT)
-        if noise { noise_strip(mut v, m, c) }
+        noise_strip(mut v, m, c)
+        if noise { cleanup_range(mut v, m) }
         v.row("more", ui.Box { h: px(28.0), gap: 6.0, align: .End }) { mut v =>
+            tool_button(mut v, "Before", ready, .Before)
+            tool_button(mut v, "After", ready, .After)
             button(mut v, "removed", "Hear what was removed", if ready { .Plain } else { .Off }, 150.0, 24.0, false, Msg.Tool { action: .Removed })
             if !ready { v.describe(ui.DISABLED, "") }
-            if noise && c.place.is_some() { button(mut v, "find", "Find by itself", .Plain, 100.0, 24.0, false, Msg.Cleanup { msg: .Find }) }
         }
     }
 }
@@ -221,10 +228,14 @@ priv fn noise_strip(mut v: ui.View<Msg>, m: Model, c: Cleanup) {
     let w = CLEAN_W
     v.stack("strip", ui.Box { w: px(w), h: px(STRIP_H) }) { mut v =>
         block(mut v, 0.0, 0.0, w, STRIP_H, rgb(TROUGH))
-        if c.place is .Some((from, to)) { picked_span(mut v, from * w, to * w, 0.0, w, 0.0, STRIP_H, ui.Color.mix_srgb(rgb(TROUGH), rgb(ON), 0.35)) }
+        if c.fault is .Noise && c.place is .Some((from, to)) { picked_span(mut v, from * w, to * w, 0.0, w, 0.0, STRIP_H, ui.Color.mix_srgb(rgb(TROUGH), rgb(ON), 0.35)) }
         let peaks = std.Vec.filled(w.to_u64(), session.Peak { min: 0.0, max: 0.0 })
         // In seconds of the clip: where it starts in the song does not matter here.
         paint_wave_part(mut v, m, clip, fades_of(m, clip, []), 0.0, w.to_u64(), 0.0, clip.dur / w, STRIP_H / 2.0, STRIP_H / 2.0 - 2.0, rgb(TEXT), mut peaks)
+        if !(c.fault is .Noise) {
+            cleanup_marks(mut v, c, peaks[..])
+            return
+        }
         let clear = invisible(mut v)
         v.button_box("place", "Place that holds only noise", .Fill, .Fill, clear, Msg.Tool { action: .Ignore })
         describe_drawn(mut v, 0, if c.place is .Some((from, to)) { "${short_number(from * clip.dur, 2)} to ${short_number(to * clip.dur, 2)} s" } else { "Found by itself" })

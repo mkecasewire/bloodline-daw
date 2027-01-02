@@ -1,0 +1,101 @@
+/// How wide each part of the sound is, before and after an open Width: six spokes from low to high. The middle of the picture is
+/// mono, and the edge has only what differs between left and right. The engine measures the ranges; see `Engine.read_watch`.
+namespace app;
+
+priv const WIDTH_NAMES: [str; 6] = ["Bass", "Low mids", "Mids", "High mids", "Highs", "Air"]
+/// What is left of the past after each report, of which there are about 29 a second.
+priv const WIDTH_KEPT: f64 = 0.9
+/// The least power of a range that counts, alone and as a part of the loudest one.
+priv const WIDTH_SILENT: f64 = 0.0000001
+priv const WIDTH_PART: f64 = 0.00001
+/// From this width on, left and right work against each other more than by chance: two unrelated sides are at 0.5.
+priv const WIDTH_AGAINST: f64 = 0.55
+priv const WIDTH_TEXT_H: f64 = 30.0
+
+/// What was heard of the open Width.
+pub struct WidthSeen {
+    /// The layout of two `fx.WidthEar.read`, before and after, evened out over some reports.
+    pub heard: Vec<f64>
+    /// The same as a picture.
+    pub chart: poraui.ChartData
+    /// The spoke that the pointer or the keyboard is at.
+    pub state: poraui.ChartState
+}
+
+/// Nothing was heard yet.
+pub fn WidthSeen.new() -> WidthSeen {
+    let heard: Vec<f64> = Vec.filled(2 * fx.WIDTH_HEARD, 0.0)
+    let chart = poraui.ChartData.new([x.clone() for x in WIDTH_NAMES], width_series(heard), .Percent).with_range(.Some(0.0), .Some(1.0))
+    WidthSeen { heard: move heard, chart: move chart, state: poraui.ChartState.new() }
+}
+
+/// How wide a range is, from 0 for mono to 1 for sides that cancel each other. `after` the effect or before it.
+pub fn width_of(heard: [f64], after: bool, range: u64) -> f64 {
+    let from = if after { fx.WIDTH_HEARD } else { 0 }
+    let most = 0.0f64
+    for i in 0..fx.WIDTH_RANGES { most = std.f64.max(most, heard[from + 2 * i] + heard[from + 2 * i + 1]) }
+    let (middle, sides) = (heard[from + 2 * range], heard[from + 2 * range + 1])
+    if middle + sides <= std.f64.max(WIDTH_SILENT, WIDTH_PART * most) { return 0.0 }
+    std.f64.atan2(std.f64.sqrt(sides), std.f64.sqrt(middle)) * 4.0 / std.f64.TAU
+}
+
+// Before, after, and a red spoke for each range in which the sides work against each other.
+priv fn width_series(heard: [f64]) -> Vec<poraui.ChartSeries> {
+    let after = [width_of(heard, true, i) for i in 0..fx.WIDTH_RANGES]
+    let out: Vec<poraui.ChartSeries> = [
+        poraui.ChartSeries { label: "Before", values: [width_of(heard, false, i) for i in 0..fx.WIDTH_RANGES], color: .Some(pora(DIM_TEXT)) }
+        poraui.ChartSeries { label: "After", values: after.clone(), color: .Some(pora(LINK)) }
+    ]
+    if after.view_of().any({ w => w > WIDTH_AGAINST }) {
+        out.push(poraui.ChartSeries { label: "Against each other", values: [if w > WIDTH_AGAINST { w } else { 0.0 } for w in after], color: .Some(pora(SIGNAL)) })
+    }
+    out
+}
+
+/// What is lost in mono where left and right work against each other, or an empty text.
+pub fn width_warning(heard: [f64]) -> str {
+    let names: Vec<str> = []
+    let lost = 0.0f64
+    for i in 0..fx.WIDTH_RANGES {
+        if width_of(heard, true, i) <= WIDTH_AGAINST { continue }
+        names.push(WIDTH_NAMES[i].clone())
+        let (middle, sides) = (heard[fx.WIDTH_HEARD + 2 * i], heard[fx.WIDTH_HEARD + 2 * i + 1])
+        lost = std.f64.max(lost, 10.0 * std.f64.log10(1.0 + sides / std.f64.max(1.0e-12, middle)))
+    }
+    if names.is_empty() { return "" }
+    let where = if names.len() == fx.WIDTH_RANGES { "Everywhere" } else { std.text.join(names, ", ") }
+    "$where: left and right work against each other. Mono loses ${if lost >= 24.0 { "nearly all of it" } else { "${std.f64.round(lost).to_u32()} dB" }}."
+}
+
+// One spoke in numbers, for the pointer and the keyboard.
+priv fn width_reading(heard: [f64], range: u64) -> str {
+    "${WIDTH_NAMES[range]}: ${std.f64.round(100.0 * width_of(heard, false, range)).to_u32()}% wide before, ${std.f64.round(100.0 * width_of(heard, true, range)).to_u32()}% after."
+}
+
+/// Takes what the engine measured of the ranges; see `Model.measured_effect`.
+fn Model.see_width(mut m: Model, x: session.Device, more: [f32]) {
+    if x.kind != catalog.SURROUND_WIDTH || more.len() != 2 * fx.WIDTH_HEARD { return }
+    let seen = m.width_seen.take()
+    for i in 0..more.len() { seen.heard[i] = WIDTH_KEPT * seen.heard[i] + (1.0 - WIDTH_KEPT) * std.f64.max(0.0, more[i].to_f64()) }
+    let series = width_series(seen.heard)
+    seen.chart.update([name.clone() for name in WIDTH_NAMES], move series)
+    m.width_seen.set(move seen)
+}
+
+/// Draws the picture in a box of this size.
+pub fn draw_width_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let seen = m.width_seen.view()
+    let warning = if x.on { width_warning(seen.heard) } else { "" }
+    v.stack("width", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        write(mut v, "Before", 8.0, 4.0, 60.0, 13.0, DIM_TEXT, ui.Font.sized(10.0, ui.FACE_SEMIBOLD))
+        write(mut v, "After", w - 68.0, 4.0, 60.0, 13.0, LINK, ui.Font.aligned(10.0, ui.FACE_SEMIBOLD, .Right))
+        let read = if seen.state.active is .Some(i) && i < fx.WIDTH_RANGES { width_reading(seen.heard, i) } else { "" }
+        let lines = in_lines(if !read.is_empty() { read } else if warning.is_empty() { "Middle: mono. Edge: only the sides." } else { warning }, w - 24.0)
+        let (ink, face) = if !read.is_empty() || warning.is_empty() { (DIM_TEXT, 0u8) } else { (RED, ui.FACE_SEMIBOLD) }
+        for i in 0..std.num.min(2, lines.len()) {
+            write(mut v, lines[i], 8.0, h - 14.0 * (std.num.min(2, lines.len()) - i).to_f64() - 2.0, w - 16.0, 13.0, ink, ui.Font.aligned(10.0, face, .Center))
+        }
+        let spec = poraui.Radar { size: (h - WIDTH_TEXT_H).to_f32(), width: w.to_f32(), levels: 2, fill: false, legend: false, tooltip: false, ground: .Some(pora(FIELD)), disabled: !x.on }
+        poraui.radar_chart(mut v, "ranges", "How wide the sound is, from low to high", seen.chart, seen.state, pora_theme(m), spec, { event => Msg.WidthSpoke { event } })
+    }
+}

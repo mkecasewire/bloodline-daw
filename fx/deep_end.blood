@@ -54,6 +54,8 @@ priv const DEEP_HIT_EASE_S: f64 = 0.0006
 priv const DEEP_HIT: f64 = 3.0
 priv const DEEP_USUAL_S: f64 = 0.06
 priv const DEEP_WAIT_S: f64 = 0.01
+/// How long the frequency that is shown is averaged, so that the pull to the phase does not make it shake.
+priv const DEEP_SHOWN_S: f64 = 0.015
 /// Below this the added tone counts as over.
 priv const DEEP_GONE: f64 = 1.0e-8
 
@@ -111,6 +113,8 @@ priv struct DeepEnd {
     /// The sine: its angle, and how far it goes in a frame.
     sine: f64 = 0.0
     sine_step: f64 = 0.0
+    /// How fast the sine turns, in radians a second, evened out for whoever looks at it. The sound does not use it.
+    shown: f64 = 0.0
 }
 
 priv fn new_deep_end(rate: f64) -> DeepEnd {
@@ -173,6 +177,13 @@ priv fn deep_end_reset(mut u: DeepEnd) {
     u.step = 0.0
     u.sine = 0.0
     u.sine_step = 0.0
+    u.shown = 0.0
+}
+
+/// The tone that is added now: its peak level and its frequency in Hz, both 0 without one.
+priv fn deep_end_tone(u: DeepEnd) -> (f64, f64) {
+    let gain = u.now * u.mix.now
+    (gain, if gain > 0.0 { u.shown / TAU_F64 } else { 0.0 })
 }
 
 /// Empties the correlation.
@@ -407,6 +418,7 @@ priv fn deep_look(mut u: DeepEnd, x: f64, early: f64, level: f64) {
     }
     u.sine = deep_wrap(u.sine)
     u.sine_step = speed / u.rate
+    u.shown = if u.now == 0.0 { speed } else { u.shown + u.share(DEEP_SHOWN_S) * (speed - u.shown) }
 
     let ease = u.share(if u.wait > 0 { DEEP_HIT_EASE_S } else { DEEP_EASE_S })
     u.soft += ease * (u.hold * quiet - u.soft)

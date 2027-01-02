@@ -1,0 +1,211 @@
+/// The pictures of "Own table…": the recording with the places where it was cut, the waves one behind the other, and the one that is heard.
+namespace app;
+
+/// The distance to the wave before, as a part of the loudest wave, from which the tone jumps there. A sine that fades into its overtone
+/// over four waves stays below it.
+priv const TABLE_JUMP: f64 = 0.5
+/// Waves in one chart. PoraUI draws 64 rows at most: these, each once more if it is marked, and the ground that they stand on.
+priv const LAND_ROWS: u64 = 31
+/// How far a wave goes up and down, where the whole picture is 1.
+priv const LAND_HALF: f64 = 0.2
+/// The columns in which the recording is drawn.
+priv const RECORDED_COLUMNS: u64 = 220
+// What a chart without axes of PoraUI leaves free around its plot.
+priv const LAND_RIGHT: f64 = 6.0
+priv const LAND_TOP: f64 = 8.0
+priv const LAND_BOTTOM: f64 = 6.0
+// Half the handle of its slider: that far from the ends lie the first and the last wave.
+priv const WAVE_HANDLE: f64 = 12.0
+priv const WAVE_SLIDE_W: f64 = 260.0
+/// The frames of a wave as it is heard. The host plays them at `HEARD_RATE` in web/own-table.js, which makes it a C.
+pub const HEARD_FRAMES: u64 = 512
+/// As loud as the table then plays; see `OWN_PEAK` in synth/own_table.blood.
+priv const HEARD_PEAK: f32 = 0.55
+
+/// The lowest and the highest point of a recording in each column, where its loudest is 1.
+priv fn recorded_columns(sound: [f32]) -> Vec<(f64, f64)> {
+    let top = 1.0e-6f32
+    for x in sound { top = std.f32.max(top, x.abs()) }
+    let count = std.num.min(RECORDED_COLUMNS, sound.len())
+    [{
+        let (low, high) = (0.0f32, 0.0f32)
+        for x in sound[i * sound.len() / count..(i + 1) * sound.len() / count] { low = std.f32.min(low, x); high = std.f32.max(high, x) }
+        ((low / top).to_f64(), (high / top).to_f64())
+    } for i in 0..count]
+}
+
+/// The waves, counted from 0, that differ so much from the one before that the tone jumps there.
+priv fn table_jumps(waves: [f32]) -> Vec<u64> {
+    let n = synth.OWN_WAVE
+    let count = waves.len() / n
+    let loudest = 0.0f64
+    for k in 0..count {
+        let sum = 0.0f64
+        for x in waves[k * n..(k + 1) * n] { sum += x.to_f64() * x.to_f64() }
+        loudest = std.f64.max(loudest, sum)
+    }
+    [k for k in 1..count if {
+        let sum = 0.0f64
+        for i in 0..n { let d = waves[k * n + i].to_f64() - waves[(k - 1) * n + i].to_f64(); sum += d * d }
+        sum > TABLE_JUMP * TABLE_JUMP * loudest
+    }]
+}
+
+// The middle of a wave in the landscape, from 0 at the bottom, and how far it goes up and down. The first lies in front.
+priv fn land_place(k: u64, count: u64) -> (f64, f64) {
+    if count < 2 { return (0.5, 0.45) }
+    (LAND_HALF + (1.0 - 2.0 * LAND_HALF) * k.to_f64() / (count - 1).to_f64(), LAND_HALF)
+}
+
+/// The heights of every wave in the landscape, the first first. `points` are rows of `WAVE_STEPS`. The last point is the first again.
+priv fn table_land(points: [f32]) -> Vec<Vec<f64>> {
+    let count = points.len() / WAVE_STEPS
+    [{
+        let (middle, half) = land_place(k, count)
+        [middle + half * points[k * WAVE_STEPS + i % WAVE_STEPS].to_f64() for i in 0..WAVE_STEPS + 1]
+    } for k in 0..count]
+}
+
+/// One turn of the chosen wave as the instrument plays it, without the overtones that would not fit into it.
+pub fn OwnTables.heard_wave(t: OwnTables) -> Vec<f32> {
+    let .Some(cut) = t.cut else { return [] }
+    let n = synth.OWN_WAVE
+    if (t.chosen + 1) * n > cut.waves.len() { return [] }
+    let top = 1.0e-6f32
+    for x in cut.waves { top = std.f32.max(top, x.abs()) }
+    let (re, im) = (cut.waves[t.chosen * n..(t.chosen + 1) * n].to_vec(), Vec.filled<f32>(n, 0.0))
+    audio.fft_radix2_inplace(mut re, mut im, n)
+    let (a, b) = (Vec.filled<f32>(HEARD_FRAMES, 0.0), Vec.filled<f32>(HEARD_FRAMES, 0.0))
+    for h in 1..HEARD_FRAMES / 2 {
+        a[h] = re[h]
+        b[h] = im[h]
+        a[HEARD_FRAMES - h] = re[h]
+        b[HEARD_FRAMES - h] = -im[h]
+    }
+    audio.ifft_radix2_inplace(mut a, mut b, HEARD_FRAMES)
+    let scale = HEARD_PEAK / top * HEARD_FRAMES.to_f32() / n.to_f32()
+    [x * scale for x in a]
+}
+
+// A chart of PoraUI that is only looked at: what it shows, the words of the panel say.
+priv fn table_chart(mut v: ui.View<Msg>, m: Model, key: str, count: u64, low: f64, move series: Vec<poraui.ChartSeries>, w: f64, h: f64, line: f32) {
+    let data = poraui.ChartData.new(["${i + 1}" for i in 0..count], move series, .Fixed { places: 1 }).with_range(.Some(low), .Some(1.0))
+    let look = poraui.Chart {
+        width: w.to_f32(), height: h.to_f32(), axes: false, legend: false, tooltip: false, animate: false, grid: false, curve: .Linear
+        line_width: line, ground: .Some(pora(FIELD)), stack: if low < 0.0 { .Off } else { .Sum }
+    }
+    poraui.area_chart(mut v, key, key, data, poraui.ChartState.new(), pora_theme(m), look, { _ => Msg.OwnTable { msg: .LetGo } })
+}
+
+/// The recording, grey where it is not used, with a line at each place where a wave was cut.
+priv fn recording_picture(mut v: ui.View<Msg>, m: Model, t: OwnTables, w: f64, h: f64) {
+    v.stack("recording", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        v.decorative()
+        let wide = w - LAND_RIGHT
+        if v.begin_memo("wave", t.drawn) is .Some(memo) {
+            v.stack("paper", ui.Box { w: px(w), h: px(h) }) { mut v =>
+                paper(mut v, w, h)
+                let ink: Option<poraui.core.RgbaColor> = .Some(pora(FILL))
+                table_chart(mut v, m, "sound", t.recorded.len(), -1.0, [
+                    poraui.ChartSeries { label: "Up", values: [b for (_, b) in t.recorded], color: ink }
+                    poraui.ChartSeries { label: "Down", values: [a for (a, _) in t.recorded], color: ink }
+                ], w, h, 1.0)
+                v.stack("cuts", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    let veil = ui.Color { a: 0.75, ..rgb(FIELD) }
+                    block(mut v, 1.0, 1.0, wide * t.first - 1.0, h - 2.0, veil)
+                    block(mut v, wide * t.last, 1.0, w - 1.0 - wide * t.last, h - 2.0, veil)
+                    if t.cut is .Some(cut) {
+                        // Of very many cuts only so many that they can be told apart.
+                        let each = std.f64.ceil(3.0 * cut.places.len().to_f64() / std.f64.max(1.0, wide * (t.last - t.first))).to_u64()
+                        for k in 0..cut.places.len() {
+                            if t.jumps.contains(k) { block(mut v, std.f64.floor(wide * cut.places[k]), h - 15.0, 2.0, 14.0, rgb(RED)) }
+                            else if k % std.num.max(1, each) == 0 { block(mut v, std.f64.floor(wide * cut.places[k]), h - 9.0, 1.0, 8.0, rgb(TEXT)) }
+                        }
+                    }
+                }
+            }
+            v.end_memo(move memo)
+        }
+        v.stack("heard", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            if t.cut is .Some(cut) && t.chosen < cut.places.len() { block(mut v, std.f64.floor(wide * cut.places[t.chosen]), 1.0, 2.0, h - 2.0, rgb(LINK)) }
+        }
+    }
+}
+
+/// All waves of the table as a landscape: the first in front, and each hides what lies behind it. The chosen one lies over them.
+priv fn land_picture(mut v: ui.View<Msg>, m: Model, t: OwnTables, w: f64, h: f64) {
+    v.stack("picture", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        v.decorative()
+        let count = t.land.len()
+        if v.begin_memo("lines", t.drawn) is .Some(memo) {
+            v.stack("paper", ui.Box { w: px(w), h: px(h) }) { mut v =>
+                paper(mut v, w, h)
+                // What the waves in front of each chart hide. The last chart is drawn first, and the ones before it cover its ground.
+                let parts = (count + LAND_ROWS - 1) / LAND_ROWS
+                let below: Vec<Vec<f64>> = [Vec.filled(WAVE_STEPS + 1, 0.0f64)]
+                for k in 0..count { let was = below[k].clone(); below.push([std.f64.max(was[i], t.land[k][i]) for i in 0..WAVE_STEPS + 1]) }
+                for part in 0..parts {
+                    let first = (parts - 1 - part) * LAND_ROWS
+                    let last = std.num.min(count, first + LAND_ROWS)
+                    let series: Vec<poraui.ChartSeries> = [poraui.ChartSeries { label: "Ground", values: below[first].clone(), color: .Some(pora(FIELD)) }]
+                    for k in first..last { series.push(poraui.ChartSeries { label: "Wave ${k + 1}", values: [below[k + 1][i] - below[k][i] for i in 0..WAVE_STEPS + 1], color: .Some(pora(FILL)) }) }
+                    for k in first..last {
+                        if !t.jumps.contains(k) { continue }
+                        series.push(poraui.ChartSeries { label: "Jump ${k + 1}", values: [if t.land[k][i] >= below[k][i] { t.land[k][i] } else { std.f64.NAN } for i in 0..WAVE_STEPS + 1], color: .Some(pora(RED)), line: true })
+                    }
+                    table_chart(mut v, m, "waves $part", WAVE_STEPS + 1, 0.0, move series, w, h, 1.0)
+                }
+                // Not by colour alone.
+                v.stack("jumps", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    for k in t.jumps {
+                        let y = h - LAND_BOTTOM - (h - LAND_TOP - LAND_BOTTOM) * land_place(k, count).0
+                        block(mut v, w - LAND_RIGHT, std.f64.round(y) - 1.0, LAND_RIGHT - 1.0, 3.0, rgb(SIGNAL))
+                    }
+                }
+            }
+            v.end_memo(move memo)
+        }
+        if t.chosen < count { table_chart(mut v, m, "chosen", WAVE_STEPS + 1, 0.0, [poraui.ChartSeries { label: "Chosen", values: t.land[t.chosen].clone(), color: .Some(pora(LINK)), line: true }], w, h, 3.0) }
+    }
+}
+
+/// Runs through the waves and plays the one that it comes to.
+priv fn wave_slider(mut v: ui.View<Msg>, m: Model, t: OwnTables) {
+    let count = t.land.len()
+    v.row("choose", ui.Box { h: px(30.0), gap: 8.0, align: .Center }) { mut v =>
+        let caption = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(TEXT)) })
+        v.text_box("count", if count == 0 { "No wave" } else { "Wave ${t.chosen + 1} of $count" }, px(90.0), px(16.0), caption)
+        v.stack("waves", ui.Box { w: px(WAVE_SLIDE_W), h: px(30.0) }) { mut v =>
+            if count > 1 {
+                v.stack("jumps", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.decorative()
+                    for k in t.jumps { block(mut v, std.f64.round(WAVE_HANDLE + (WAVE_SLIDE_W - 2.0 * WAVE_HANDLE) * k.to_f64() / (count - 1).to_f64()) - 1.0, 24.0, 2.0, 6.0, rgb(SIGNAL)) }
+                }
+            }
+            let look = poraui.Slider { min: 1.0, max: std.num.max(2, count).to_f32(), width: WAVE_SLIDE_W.to_f32(), disabled: count < 2, show_label: false }
+            poraui.slider(mut v, "wave", "Wave to hear", (t.chosen + 1).to_f32(), pora_theme(m), look, { to => Msg.OwnTable { msg: .Wave { to } } })
+        }
+        v.space()
+        button(mut v, "hear", "Hear", if count > 0 { .Plain } else { .Off }, 54.0, 24.0, false, Msg.OwnTable { msg: .Hear })
+        v.describe(if count > 0 { 0 } else { ui.DISABLED }, "Play the chosen wave")
+    }
+}
+
+// Where the tone jumps, in words.
+priv fn jump_words(t: OwnTables) -> str {
+    if t.land.len() < 2 { return "" }
+    if t.jumps.is_empty() { return "Each wave goes smoothly into the next." }
+    let named = ["${k + 1}" for k in t.jumps[0..std.num.min(5, t.jumps.len())]]
+    let more = if t.jumps.len() > named.len() { " and ${t.jumps.len() - named.len()} more" } else { "" }
+    "The tone jumps at wave ${std.text.join(named, ", ")}$more: there it can click."
+}
+
+/// Writes one turn of the wave that "Own table…" has chosen, for hearing it, if `out` is long enough. Returns the numbers needed, 0 for none.
+@export("app_table_wave")
+pub fn app_table_wave(handle: u64, mut out: [f32]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let wave = s.model.table.heard_wave()
+    if out.len() >= wave.len() { for i in 0..wave.len() { out[i] = wave[i] } }
+    wave.len().to_u32()
+}

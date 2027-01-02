@@ -21,6 +21,8 @@ pub enum GrooveMsg {
     Slide { index: u64, at: f64, phase: Phase }
     Step { index: u64, up: bool }
     Reset { index: u64 }
+    /// A PoraUI slider set Timing, Strength or Chance to this percent.
+    Amount { index: u64, value: f64 }
     Apply
 }
 
@@ -69,11 +71,13 @@ pub struct Grooving {
     /// from before, so that it takes the place of the last one instead of adding to it.
     kept_lists: Vec<(u32, Vec<notes.Note>, Vec<Grain>)> = []
     kept_pieces: Vec<(Piece, Piece)> = []
+    /// The first small picture of the other feels that is in view.
+    feels_top: u64 = 0
 }
 
 priv const GROOVE_SLIDERS: [(str, f64); 3] = [("Timing", 100.0), ("Strength", 50.0), ("Chance", 0.0)]
-priv const GROOVE_W: f64 = 292.0
-priv const GROOVE_H: f64 = 430.0
+priv const GROOVE_W: f64 = 420.0
+priv const GROOVE_H: f64 = 574.0
 /// The row of the pads, with the gap above it.
 priv const PADS_H: f64 = 29.0
 /// The loudness of a hit is that of this many seconds from its start.
@@ -166,7 +170,7 @@ pub fn Model.on_groove(mut m: Model, msg: GrooveMsg) {
     match msg {
         .Open | .OpenCell | .Ignore => return
         .Pad { pitch } => m.groove.pad = pitch
-        .Page { index } => { m.groove.page = index % 4; return }
+        .Page { index } => { m.groove.page = index % 4; m.groove.feels_top = 0; return }
         .Listen => { m.ask(GROOVE_HOST, 1.0); return }
         .Library => { m.ask(GROOVE_HOST, 2.0); return }
         .Ready { index } => {
@@ -185,6 +189,9 @@ pub fn Model.on_groove(mut m: Model, msg: GrooveMsg) {
             m.groove.amounts[index] = std.f64.clamp(m.groove.amounts[index] + if up { 5.0 } else { -5.0 }, 0.0, 100.0)
         }
         .Reset { index } => if index < GROOVE_SLIDERS.len() { m.groove.amounts[index] = GROOVE_SLIDERS[index].1 }
+        .Amount { index, value } => if index < GROOVE_SLIDERS.len() {
+            m.groove.amounts[index] = std.f64.round(std.f64.clamp(value, 0.0, 100.0))
+        }
         .Apply => { m.keep_groove(); return }
     }
     m.try_groove()
@@ -221,6 +228,7 @@ priv fn Model.open_groove(mut m: Model, ids: Vec<u32>) {
     m.groove.pads = m.groove_pads()
     m.groove.problem = ""
     m.groove.waiting = 0
+    m.groove.feels_top = 0
     m.groove.open = true
     m.menu = .Groove
     m.song.begin_trial()
@@ -570,10 +578,11 @@ priv fn groove_panel(mut v: ui.View<Msg>, m: Model) {
             v.rect("inside", ui.Box { w: .Fill, h: .Fill })
             v.on_click(ask_groove(.Ignore))
             v.decorative()
-            v.col("groove", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(12.0), gap: 7.0 }) { mut v =>
+            v.col("groove", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(12.0), gap: 5.0 }) { mut v =>
                 v.text_box("title", if g.counted() > 0 { "Groove: ${g.counted()} ${if g.counted() == 1 { "note" } else { "notes" }}" } else { "Groove" }, .Fill, px(17.0), v.style(ui.Style { font: ui.Font.sized(14.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) }))
                 if !g.pads.is_empty() { groove_pads_row(mut v, g) }
                 groove_choices(mut v, g)
+                groove_look(mut v, m)
                 let text = if !g.problem.is_empty() { g.problem.clone() }
                     else if g.source is .Some((name, _)) { if g.waiting != 0 { "Listening to “$name”…" } else { "The feel of “$name”" } }
                     else if g.recording.is_some() { "You hear it after “Use groove”. Its strength stays." }
@@ -589,7 +598,7 @@ priv fn groove_panel(mut v: ui.View<Msg>, m: Model) {
                         }
                     }
                 }
-                v.col("sliders", ui.Box { h: px(3.0 * 22.0) }) { mut v => for i in 0..3u64 { groove_slider(mut v, g, i) } }
+                v.col("sliders", ui.Box { h: px(3.0 * 24.0) }) { mut v => for i in 0..3u64 { groove_pora_slider(mut v, m, i) } }
                 v.space()
                 v.row("bottom", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
                     v.space()
@@ -621,33 +630,3 @@ priv fn groove_pads_row(mut v: ui.View<Msg>, g: Grooving) {
     }
 }
 
-// Drag the bar, use the arrow keys, or double-click for the usual value.
-priv fn groove_slider(mut v: ui.View<Msg>, g: Grooving, i: u64) {
-    let w = 150.0
-    let value = g.amounts[i]
-    let text = "${value.to_u32()}%"
-    let sliding = g.sliding is .Some(x) && x == i
-    v.row_ix(i, ui.Box { h: px(22.0) }) { mut v =>
-        write(mut v, GROOVE_SLIDERS[i].0, 0.0, 3.0, 100.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
-        v.space()
-        v.stack("bar", ui.Box { w: px(w), h: px(19.0) }) { mut v =>
-            block(mut v, 0.0, 0.0, w, 19.0, rgb(BUTTON_EDGE))
-            block(mut v, 1.0, 1.0, w - 2.0, 17.0, rgb(BUTTON))
-            block(mut v, 1.0, 15.0, (w - 2.0) * value / 100.0, 3.0, rgb(LINK))
-            write(mut v, text, 0.0, 1.0, w, 14.0, TEXT, ui.Font.aligned(10.5, 0, .Center))
-            let clear = invisible(mut v)
-            v.button_box("press", GROOVE_SLIDERS[i].0, .Fill, .Fill, clear, ask_groove(.Reset { index: i }))
-            describe_placed(mut v, value / 100.0, text, "")
-            for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] { v.on_key(key, ui.Mods {}, ask_groove(.Step { index: i, up })) }
-            v.on_input(|move e| {
-                let at = e.x.to_f64() / w
-                match e.kind {
-                    .Down { button: .Left, clicks } => .Send(ask_groove(if clicks == 2 { .Reset { index: i } } else { .Slide { index: i, at, phase: .Down } }))
-                    .Move => if sliding { .Send(ask_groove(.Slide { index: i, at, phase: .Move })) } else { .Pass }
-                    .Up { .. } | .Cancel => .Send(ask_groove(.Slide { index: i, at, phase: .Up }))
-                    _ => .Pass
-                }
-            })
-        }
-    }
-}

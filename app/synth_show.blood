@@ -1,0 +1,463 @@
+/// One note of the Synth from its start to its end, in its window: how loud it is, where its filter stands and how high it sounds, with what
+/// the envelopes and the LFOs add. A mark on each line is where the newest note is now. In silence it rests and draws nothing.
+namespace app;
+
+// The lines in the order of the chart.
+priv const SHOW_LEVEL: u64 = 0
+priv const SHOW_CUTOFF: u64 = 1
+priv const SHOW_PITCH: u64 = 2
+
+// The range of the filter: ten octaves from 20 Hz.
+priv const SHOW_LOW_HZ: f64 = 20.0
+priv const SHOW_HIGH_HZ: f64 = 20000.0
+// Where `Envelope` in synth/notes.blood stops: -100 dB.
+priv const SHOW_FLOOR: f64 = 0.00001
+// With less motion the marks go on this often, in seconds.
+priv const SHOW_CALM_S: f64 = 0.25
+
+/// The settings that the three lines come from.
+@derive(Copy, Eq)
+struct NoteCourse {
+    level: Adsr
+    filter: Adsr
+    bend: Adsr
+    cutoff: f64
+    /// Octaves, and semitones.
+    filter_amount: f64
+    bend_amount: f64
+    /// For both LFOs: cycles in a second, and how far they move the pitch in semitones, the filter in octaves and the level.
+    hz: [f64; 2]
+    depths: [[f64; 3]; 2]
+    /// When the key was let go, in seconds from the start.
+    off: f64
+    /// A slide to this key: when it began, how many semitones it goes down, and how long it takes.
+    slide: Slide
+}
+
+@derive(Copy, Eq)
+struct Adsr { attack: f64, decay: f64, sustain: f64, release: f64 }
+
+@derive(Copy, Eq)
+struct Slide { at: f64 = 0.0, by: f64 = 0.0, time: f64 = 0.0 }
+
+/// A moment of a note: its loudness from 0 to 1, the filter in Hz, and the semitones away from its key. None after its end.
+@derive(Copy)
+struct NoteMoment { level: f64, hz: f64, pitch: f64 }
+
+/// The height of an envelope: a straight line up, then down to the sustain, and after the key towards nothing, by 60 dB in the time set.
+/// As `Envelope.step` in synth/notes.blood goes.
+fn Adsr.at(e: Adsr, t: f64, off: f64) -> f64 {
+    let held = std.f64.min(t, off)
+    let level = if held < e.attack { held / e.attack } else { e.sustain + (1.0 - e.sustain) * std.f64.pow(0.001, (held - e.attack) / e.decay) }
+    if t <= off { level } else { level * std.f64.pow(0.001, (t - off) / e.release) }
+}
+
+/// As `Movers.read`, `Motion.sway` and `aim_tone` in synth/ put it together.
+fn NoteCourse.at(c: NoteCourse, t: f64) -> Option<NoteMoment> {
+    let level = c.level.at(t, c.off)
+    if level < SHOW_FLOOR && t > c.level.attack { return .None }
+    let pitch = c.bend.at(t, c.off) * c.bend_amount
+    let octaves = std.f64.log2(c.cutoff) + c.filter.at(t, c.off) * c.filter_amount
+    for k in 0..2u64 {
+        let x = std.f64.sin(std.f64.TAU * std.f64.fract(c.hz[k] * t))
+        pitch += x * c.depths[k][0]
+        octaves += x * c.depths[k][1]
+        level *= 1.0 + (x - 1.0) * c.depths[k][2] / 2.0
+    }
+    if c.slide.time > 0.0 {
+        pitch += c.slide.by * (1.0 - std.f64.clamp((t - c.slide.at) / c.slide.time, 0.0, 1.0))
+    }
+    .Some(NoteMoment { level, hz: std.f64.clamp(std.f64.exp2(octaves), SHOW_LOW_HZ, SHOW_HIGH_HZ), pitch })
+}
+
+/// When the note is over: at the end of the release.
+fn NoteCourse.end(c: NoteCourse) -> f64 { c.off + c.level.release }
+
+// The four settings from the attack on. An attack of nothing is done at the first step.
+priv fn adsr_from(p: [f64], first: u32) -> Adsr {
+    let i = first.to_u64()
+    Adsr { attack: std.f64.max(0.0005, p[i]), decay: p[i + 1], sustain: p[i + 2], release: p[i + 3] }
+}
+
+fn Model.note_course(m: Model, x: session.Device, off: f64, slide: Slide) -> NoteCourse {
+    let p = x.params
+    let beats = m.bpm().at(m.playhead()) / 60.0
+    let hz = [0.0f64; 2]
+    let depths = [[0.0f64; 3]; 2]
+    for k in 0..2u64 {
+        let of = SYNTH_LFOS[k]
+        let sync = p[of[1].to_u64()]
+        hz[k] = if sync == 0.0 { p[of[0].to_u64()] } else { beats / synth_synced_beats(sync) }
+        depths[k] = [p[of[2].to_u64()] / 100.0, p[of[3].to_u64()], p[of[4].to_u64()]]
+    }
+    NoteCourse {
+        level: adsr_from(p, catalog.SYNTH_ATTACK), filter: adsr_from(p, catalog.SYNTH_FILTER_ATTACK), bend: adsr_from(p, catalog.SYNTH_PITCH_ATTACK)
+        cutoff: p[catalog.SYNTH_CUTOFF.to_u64()], filter_amount: p[catalog.SYNTH_FILTER_AMOUNT.to_u64()], bend_amount: p[catalog.SYNTH_PITCH_AMOUNT.to_u64()]
+        hz, depths, off, slide
+    }
+}
+
+/// What the window of the Synth knows of its newest note.
+pub struct SynthShow {
+    device: u32 = 0
+    course: Option<NoteCourse> = .None
+    /// Seconds between two values of the chart.
+    step: f64 = 0.0
+    data: Option<poraui.ChartData> = .None
+    /// What the person looks at and which lines are off.
+    chart: poraui.ChartState = poraui.ChartState.new()
+    /// Keys that were down a moment ago.
+    down: [bool; 128] = [false; 128]
+    note: Option<ShownNote> = .None
+    /// The key before, for a slide.
+    last: Option<u32> = .None
+    /// When the note that was started last began, on the clock of the app.
+    newest: u64 = 0
+    /// Where the song began on that clock, in seconds. It changes when the playhead jumps.
+    zero: f64 = 0.0
+    /// The value that the marks are on while a note sounds.
+    now: Option<u64> = .None
+    /// The window has to be drawn again. The page below it does not.
+    moved: bool = false
+}
+
+/// The newest note. All times are in seconds.
+@derive(Copy)
+priv struct ShownNote {
+    key: u32
+    /// On the clock of the app, when the voice began.
+    began: u64
+    /// When this key began within the voice: later than 0 only where one voice went on to another key.
+    since: f64 = 0.0
+    /// When it was let go, within the voice. None while a key is held by hand.
+    off: Option<f64> = .None
+    slide: Slide = Slide {}
+    /// It is written in the song, which is where its length comes from.
+    written: bool
+}
+
+// A written note that sounds or rings out: its key, and the seconds since it began and for which it is held.
+@derive(Copy)
+priv struct WrittenNote { key: u32, since: f64, length: f64 }
+
+// As `air_newer`, with the length and the key of the note.
+priv fn written_newer(mut newest: Option<WrittenNote>, n: notes.Note, by: session.Layer, since: f64, length: f64, ring: f64) {
+    let lit: [bool; 128] = [false; 128]
+    // `light_note` only looks whether the time lies within the length.
+    light_note(mut lit, n, by, since, length + ring)
+    if lit.find_index({ on => on }) is .Some(key) && since < (if newest is .Some(x) { x.since } else { since + 1.0 }) { newest = .Some(WrittenNote { key: key.to_u32(), since, length }) }
+}
+
+// The newest written note that this track plays or takes from another one.
+priv fn Model.written_note(m: Model, by: session.Layer, ring: f64, mut newest: Option<WrittenNote>) {
+    let state = m.playing(by.of)
+    if !m.clock.playing || state.now < 0.0 { return }
+    let tempo = m.bpm()
+    if state.now > 0.0 {
+        let id = state.now.to_u32()
+        if m.song.cell_of(id) is .Some(c) && c.clip is .Some(x) {
+            let beat = 1.0 / x.rate(tempo)
+            let at = state.progress * x.beats(tempo) + x.offset * x.beats(tempo) / std.f64.max(1.0e-9, x.dur)
+            for n in m.song.clip_notes(id) ?? [] { written_newer(mut newest, n, by, (at - n.start) * beat, n.length * beat, ring) }
+        }
+        return
+    }
+    let (now, beat) = (m.position(), m.playhead())
+    for c in m.song.project().clips {
+        if c.track != by.of || c.mute.is_some() || beat < c.start || beat >= c.start + c.dur { continue }
+        for n in m.song.clip_notes(c.id) ?? [] {
+            let start = c.start - c.offset + n.start
+            if n.start < c.offset || start > beat { continue }
+            let from = session.beats_to_seconds(start, tempo)
+            written_newer(mut newest, n, by, now - from, session.beats_to_seconds(start + n.length, tempo) - from, ring)
+        }
+    }
+}
+
+/// Follows the newest note. It asks for another picture only when the lines or the marks change.
+pub fn Model.follow_synth(mut m: Model) {
+    let s = m.synth_show.take()
+    m.follow_note(mut s)
+    m.synth_show.set(move s)
+}
+
+priv fn Model.follow_note(mut m: Model, mut s: SynthShow) {
+    let id = m.face.device
+    if id != s.device { s = SynthShow { device: id } }
+    if id == 0 { return }
+    let .Some(stored) = m.song.device(id) else { return }
+    if stored.kind != catalog.SYNTH { return }
+    let x = m.heard(stored.to_owned())
+    let track = m.track_of(id)
+    if x.on { m.hear_synth(mut s, x, track) } else { s.note = .None }
+    let note = s.note
+    let age = if note is .Some(n) { (m.clock.now - n.began).to_f64() / 1.0e9 } else { 0.0 }
+    let old = s.course
+    let sketch = x.params[catalog.SYNTH_ATTACK.to_u64()] + 0.5 * x.params[catalog.SYNTH_DECAY.to_u64()] + 0.25
+    let (off, slide) = if note is .Some(n) {
+        // Nobody knows yet when a key that is held will be let go. The line leaves room, and more when that is used up.
+        let off = n.off ?? std.f64.max(sketch, n.since + 0.25)
+        if n.off.is_none() { while off <= age { off *= 1.5 } }
+        (off, n.slide)
+    } else if old is .Some(c) && s.last.is_some() { (c.off, c.slide) } else { (sketch, Slide {}) }
+    let c = m.note_course(x, off, slide)
+    if old != .Some(c) { s.draw_course(c) }
+    let calm = m.rotor.still || m.prefs.calm
+    let now: Option<u64> = .None
+    if note is .Some(_) {
+        let seen = if calm { std.f64.floor(age / SHOW_CALM_S) * SHOW_CALM_S } else { age }
+        if age >= c.end() { s.note = .None } else { now = .Some(std.f64.round(seen / s.step).to_u64()) }
+        m.rotor.turns = true
+    }
+    if now != s.now { s.now = now; s.moved = true }
+}
+
+// Finds the newest note, and where one voice goes on from key to key.
+priv fn Model.hear_synth(m: Model, mut s: SynthShow, x: session.Device, track: u32) {
+    let glide = x.params[catalog.SYNTH_GLIDE.to_u64()]
+    // Without glide one voice starts each key anew, and goes back to none: see `note_on` and `note_off` in synth/synth.blood.
+    let one = x.params[catalog.SYNTH_ONE_VOICE.to_u64()] == 1.0 && glide > 0.0
+    let down = [false; 128]
+    if m.live_track() == track { down = m.live_play.held }
+    let clock = m.clock.now
+    // After a stop, a jump or a loop the notes begin again.
+    let zero = clock.to_f64() / 1.0e9 - m.position()
+    if !m.clock.playing || std.f64.abs(zero - s.zero) > 0.05 { s.newest = 0 }
+    s.zero = zero
+    let mine = session.Layer { of: track }
+    let written: Option<WrittenNote> = .None
+    let ring = x.params[catalog.SYNTH_RELEASE.to_u64()]
+    m.written_note(mine, ring, mut written)
+    if m.song.track(track) is .Some(t) && t.layer is .Some(l) {
+        m.written_note(l, ring, mut written)
+        if m.live_track() == l.of {
+            for key in l.low..std.num.min(l.high, 127) + 1 { if m.live_play.held[key.to_u64()] { light_key(mut down, key.to_i32() + l.transpose) } }
+        }
+    }
+    let pressed: Option<u32> = .None
+    for key in 0..128u64 { if down[key] && !s.down[key] { pressed = .Some(key.to_u32()) } }
+    s.down = down
+    if s.note is .Some(was) {
+        let n = was
+        let age = (clock - n.began).to_f64() / 1.0e9
+        if !n.written && n.off.is_none() && !down[n.key.to_u64()] {
+            if one && down.find_index({ on => on }) is .Some(back) { pressed = .Some(back.to_u32()) } else { n.off = .Some(age) }
+        }
+        // Stop lets go of what is written.
+        if n.written && written.is_none() && (n.off ?? age) > age { n.off = .Some(age) }
+        s.note = .Some(n)
+    }
+    if pressed is .Some(key) { s.begin(key, clock, 0.0, .None, one, glide) }
+    if written is .Some(w) {
+        let start = clock - std.num.min(clock, (w.since * 1.0e9).to_u64())
+        // One voice without glide has ended an older note for a newer one, and does not go back to it.
+        let single = x.params[catalog.SYNTH_ONE_VOICE.to_u64()] == 1.0 && !one
+        if single && start + 30000000 < s.newest { return }
+        if s.note is .Some(n) {
+            let own = n.began + (n.since * 1.0e9).to_u64()
+            if !n.written && own > start { return }
+            // The clock of the song and that of the app differ by a few milliseconds.
+            if n.written && n.key == w.key && std.num.max(own, start) - std.num.min(own, start) < 30000000 { return }
+        }
+        s.begin(w.key, clock, w.since, .Some(w.length), one, glide)
+    }
+}
+
+// A new note, or the next key of one voice that still has one down.
+priv fn SynthShow.begin(mut s: SynthShow, key: u32, clock: u64, since: f64, length: Option<f64>, one: bool, glide: f64) {
+    let written = length.is_some()
+    let start = clock - std.num.min(clock, (since * 1.0e9).to_u64())
+    let by = if s.last is .Some(last) && glide > 0.0 { last.to_f64() - key.to_f64() } else { 0.0 }
+    s.last = .Some(key)
+    s.newest = start
+    if one && s.note is .Some(n) && start >= n.began {
+        let at = (start - n.began).to_f64() / 1.0e9
+        if n.off.is_none() || (n.off ?? 0.0) >= at {
+            s.note = .Some(ShownNote { key, began: n.began, since: at, off: length.map({ move x => at + x }), slide: Slide { at, by, time: glide }, written })
+            return
+        }
+    }
+    // Alone, one voice starts at its key.
+    s.note = .Some(ShownNote { key, began: start, off: length, slide: if one { Slide {} } else { Slide { at: 0.0, by, time: glide } }, written })
+}
+
+// The chart
+
+/// How many semitones up and down the line of the pitch has room for.
+fn pitch_room(most: f64) -> f64 {
+    for x in [1.0f64, 2.0, 6.0, 12.0, 24.0, 48.0] { if most <= x + 1.0e-9 { return x } }
+    std.f64.ceil(most / 12.0) * 12.0
+}
+
+// A round time, so that the words below the chart are short. Fast LFOs get at least eight values a cycle while there is room for them.
+priv fn show_step(c: NoteCourse) -> f64 {
+    let fastest = 0.0f64
+    for k in 0..2u64 { if c.depths[k] != [0.0; 3] { fastest = std.f64.max(fastest, c.hz[k]) } }
+    let count = std.f64.clamp(c.end() * fastest * 8.0, 200.0, 800.0)
+    let wanted = c.end() / count
+    let size = 0.0001f64
+    while size * 10.0 <= wanted { size *= 10.0 }
+    for x in [1.0f64, 2.0, 5.0] { if size * x >= wanted { return size * x } }
+    size * 10.0
+}
+
+fn seconds_words(t: f64) -> str { if t < 1.0 { "${short_number(t * 1000.0, 1)} ms" } else { "${short_number(t, 2)} s" } }
+
+// Calculates the lines again.
+fn SynthShow.draw_course(mut s: SynthShow, c: NoteCourse) {
+    let step = show_step(c)
+    let count = std.f64.ceil(c.end() / step - 1.0e-6).to_u64() + 1
+    let all: Vec<Option<NoteMoment>> = [c.at(std.f64.min(c.end(), i.to_f64() * step)) for i in 0..count]
+    let most = 0.0f64
+    for x in all { if x is .Some(a) { most = std.f64.max(most, std.f64.abs(a.pitch)) } }
+    let room = pitch_room(most)
+    let times: Vec<str> = []
+    let words: Vec<str> = []
+    let lines: [Vec<f64>; 3] = [[], [], []]
+    for i in 0..count {
+        times.push("${seconds_words(i.to_f64() * step)} ")
+        if all[i] is .Some(a) {
+            lines[SHOW_LEVEL].push(a.level)
+            lines[SHOW_CUTOFF].push(std.f64.log2(a.hz / SHOW_LOW_HZ) / std.f64.log2(SHOW_HIGH_HZ / SHOW_LOW_HZ))
+            lines[SHOW_PITCH].push(0.5 + 0.5 * a.pitch / room)
+            words.push("Cutoff ${short_number(a.hz, 0)} Hz, pitch ${if a.pitch > 0.005 { "+" } else { "" }}${short_number(a.pitch, 2)} semitones")
+        } else {
+            lines[SHOW_LEVEL].push(0.0)
+            lines[SHOW_CUTOFF].push(std.f64.NAN)
+            lines[SHOW_PITCH].push(std.f64.NAN)
+            words.push("The note is over")
+        }
+    }
+    let series: Vec<poraui.ChartSeries> = [
+        poraui.ChartSeries { label: "Level", values: lines[SHOW_LEVEL].clone() }
+        poraui.ChartSeries { label: "Cutoff, 20 Hz to 20 kHz", values: lines[SHOW_CUTOFF].clone() }
+        poraui.ChartSeries { label: "Pitch, ${short_number(room, 0)} ${if room == 1.0 { "semitone" } else { "semitones" }} up or down", values: lines[SHOW_PITCH].clone() }
+    ]
+    s.data = .Some(poraui.ChartData.new(move times, move series, .Percent).with_unit("", SHOW_UNIT).with_range(.Some(0.0), .Some(1.0)).with_notes(move words))
+    s.course = .Some(c)
+    s.step = step
+    s.moved = true
+}
+
+/// What the person does on the chart.
+pub fn Model.on_synth_show(mut m: Model, event: poraui.ChartEvent) {
+    let s = m.synth_show.take()
+    s.chart.apply(event)
+    s.moved = true
+    m.synth_show.set(move s)
+}
+
+/// Whether the window has to be drawn again since this was asked last.
+pub fn Model.synth_moved(mut m: Model) -> bool {
+    if !m.synth_show.view().moved { return false }
+    let s = m.synth_show.take()
+    s.moved = false
+    m.synth_show.set(move s)
+    true
+}
+
+/// Which of the three lines a setting changes.
+fn synth_lines_of(x: session.Device, index: u32) -> [bool; 3] {
+    let out = [false; 3]
+    out[SHOW_LEVEL] = index >= catalog.SYNTH_ATTACK && index <= catalog.SYNTH_RELEASE
+    out[SHOW_CUTOFF] = index == catalog.SYNTH_CUTOFF || (index >= catalog.SYNTH_FILTER_AMOUNT && index <= catalog.SYNTH_FILTER_RELEASE)
+    out[SHOW_PITCH] = index == catalog.SYNTH_GLIDE || (index >= catalog.SYNTH_PITCH_AMOUNT && index <= catalog.SYNTH_PITCH_RELEASE)
+    for of in SYNTH_LFOS {
+        for (to, line) in [(of[2], SHOW_PITCH), (of[3], SHOW_CUTOFF), (of[4], SHOW_LEVEL)] {
+            // The speed changes each line that the LFO moves.
+            if index == to || ((index == of[0] || index == of[1]) && x.params[to.to_u64()] != 0.0) { out[line] = true }
+        }
+    }
+    out
+}
+
+// `pora_theme` holds light colours, because the page is repainted on its way to the browser. The window of an instrument is not: it gets
+// the colours of the theme that is on, also one of the person's own.
+fn show_theme(m: Model) -> poraui.theme.Theme {
+    if !m.face.front { return pora_theme(m) }
+    let key = m.prefs.own_key
+    if key.is_empty() { return show_look(m.prefs.shown, .None) }
+    if find_ready_own(key) is .Some(t) { return show_look(t.base, .Some(derive_palette(t))) }
+    if decode_own_theme(key) is .Some(t) { show_look(t.base, .Some(derive_palette(t))) } else { show_look(m.prefs.shown, .None) }
+}
+
+fn show_look(base: Theme, own: Option<OwnPalette>) -> poraui.theme.Theme {
+    let tone = [theme_colour(base, c) for c in [BASE, PANEL, FIELD, BUTTON, TEXT, DIM_TEXT, LINK, BUTTON_EDGE, SOFT_RULE]]
+    if own is .Some(p) { tone = [p.base_col, p.panel, p.field, p.button, p.text, p.dim_text, p.link, p.button_edge, p.soft_rule] }
+    let all = [poraui.core.rgba32((c << 8) | 255) for c in tone]
+    let (ground, panel, field, button, text, dim, link, edge, rule) = (all[0], all[1], all[2], all[3], all[4], all[5], all[6], all[7], all[8])
+    poraui.theme.ThemeDocument {
+        appearance: if wcag_luminance(tone[1]) < 0.18 { .Dark } else { .Light }
+        background: .Some(ground), surface: .Some(panel), surface_secondary: .Some(button), surface_tertiary: .Some(ground)
+        overlay: .Some(field), segment: .Some(field), default: .Some(button), field: .Some(field)
+        foreground: .Some(text), muted: .Some(dim), field_placeholder: .Some(dim), accent: .Some(link), link: .Some(link)
+        danger: .Some(poraui.core.rgba32((theme_ink(base, RED) << 8) | 255))
+        border: .Some(edge), separator: .Some(rule), field_border: .Some(edge)
+        radius: .Some(4.0), font_xs: .Some(11.0), font_sm: .Some(12.0), font_md: .Some(13.0)
+    }.resolve()
+}
+
+// The lines of the knob under the pointer or in the hand.
+fn Model.bold_lines(m: Model, x: session.Device) -> [bool; 3] {
+    let out = [false; 3]
+    let grab = if m.drag is .Some(d) { d.grab } else { m.hover }
+    if grab is .Handle { id, across, up } && id == x.id {
+        for index in [across, up] {
+            if index is .Some(i) {
+                let some = synth_lines_of(x, i)
+                for k in 0..3u64 { if some[k] { out[k] = true } }
+            }
+        }
+    }
+    out
+}
+
+// Blood gives a text in the readout less room than figures and % take. Spaces at the end keep their last letter.
+priv const SHOW_UNIT: str = "  "
+
+// Around the plot, as `margins` in PoraUI has it for a line chart with words at two sides.
+priv const SHOW_BELOW: f32 = 28.0
+priv const SHOW_LEGEND: f32 = 36.0
+
+// As wide as PoraUI takes a text of its axis to be.
+priv fn show_measure(mut v: ui.View<Msg>, text: str, size: f32) -> f32 {
+    let face = ui.Font { size_pt: size, face: ui.FACE_REGULAR, explicit_face: true }
+    if v.measure_text("iiii", ui.Font { size_pt: 13.0, face: ui.FACE_REGULAR, explicit_face: true }) < 24.0 { return v.measure_text(text, face) }
+    poraui.core.inter_advance_str(text, face.face, face.effective_scale(), face.letter_spacing)
+}
+
+/// The chart, `w` wide and `h` high.
+pub fn draw_synth_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let .Some(data) = m.synth_show.view().data else { return }
+    let t = show_theme(m)
+    let look = m.synth_show.view().chart
+    let own = look.active.is_some()
+    if !own { look.active = m.synth_show.view().now }
+    let spec = poraui.Chart {
+        width: w.to_f32() - 24.0, height: h.to_f32() - 8.0 - SHOW_LEGEND, curve: .Linear, ticks: .Some(4), animate: false
+        // The marks of a note that sounds need no words. Whoever points at a moment gets them.
+        tooltip: own
+    }
+    v.stack("note", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        block(mut v, 0.0, 0.0, w, h, ui.Color { r: t.surface.r, g: t.surface.g, b: t.surface.b, a: 1.0 })
+        let bold = m.bold_lines(x)
+        if bold.any({ on => on }) { v.stack("bold", ui.Box { w: px(w), h: px(h) }) { mut v =>
+            v.decorative()
+            // The same lines once more, wider and below the others, in the place of the plot.
+            let some = poraui.ChartState.new()
+            for k in 0..3u64 { if !bold[k] || !look.is_visible(k) { some.apply(.Toggle { index: k }) } }
+            let left = std.f32.ceil(show_measure(mut v, "100%${SHOW_UNIT}", t.font_xs)) + 10.0
+            let most = std.f32.max(8.0, spec.width * 0.1)
+            let right = std.f32.clamp(std.f32.ceil(show_measure(mut v, data.category(data.len() - 1), t.font_xs) * 0.5) + 1.0, 8.0, most)
+            at_place(mut v, 1, 12.0 + left.to_f64(), 4.0 + SHOW_LEGEND.to_f64()) { mut v =>
+                poraui.line_chart(mut v, "wide", "", data, some, t, poraui.Chart {
+                    width: spec.width - left - right + 6.0, height: spec.height - SHOW_BELOW + 6.0, line_width: 6.0
+                    axes: false, grid: false, legend: false, tooltip: false, ..spec
+                }) { event => Msg.SynthShow { event } }
+            }
+        } }
+        at_place(mut v, 2, 12.0, 4.0) { mut v =>
+            poraui.line_chart(mut v, "lines", "One note from its start to its end", data, look, t, spec) { event => Msg.SynthShow { event } }
+        }
+    }
+}

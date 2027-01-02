@@ -41,6 +41,9 @@ pub struct Macro {
     /// From 0 to 1.
     pub value: f64
     pub moves: Vec<Moved>
+    /// `true` if a position by chance leaves it alone, else nothing; see `positions.blood`.
+    @std.Json(omit_empty)
+    pub locked: Option<bool> = .None
 }
 
 /// Whether a control is a macro.
@@ -144,6 +147,7 @@ pub fn Session.move_by(mut s: Session, id: Control, slot: Option<u32>, now: Opti
     let name: str = ""
     for (of, given) in s.named { if of == id { name = given.clone() } }
     let before = s.p.clone()
+    if !all.view_of().any({ m => m.slot == place }) { forget_position_slot(mut s.p, id.track, place) }
     edit_macros(mut s.p, id.track) { mut macros =>
         drop_moved(mut macros, id)
         if !macros.view_of().any({ m => m.slot == place }) { macros.push(Macro { slot: place, name: "Macro ${place + 1}", value: at, moves: [] }) }
@@ -209,6 +213,7 @@ pub fn Session.add_macros(mut s: Session, track: u32, macros: Vec<Macro>) -> boo
         all.push(Macro { slot: next, ..m.clone() })
     }
     let made = fitted_macros(s.p, track, all)
+    for m in made { if find_macro(s.p, Control { track, target: 0, param: MACRO + m.slot }).is_none() { forget_position_slot(mut s.p, track, m.slot) } }
     edit_macros(mut s.p, track, { mut list => list = made.clone() })
     finish(mut s, move before)
 }

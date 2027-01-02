@@ -1,0 +1,48 @@
+/// Notes for the open note effect: those that its own track plays. A held key has no end yet. Give it a bar in the picture.
+namespace app;
+
+priv fn note_picture_keys(m: Model) -> Vec<notes.Note> {
+    let .Some(d) = m.dock else { return [] }
+    if m.live_track() == d.track {
+        let held = [notes.Note { start: 0.0, length: 4.0, pitch: i.to_i32(), velocity: m.live_play.velocity } for i in 0..128u64 if m.live_play.held[i]]
+        if !held.is_empty() { return held }
+    }
+    let .Some(t) = m.song.track(d.track) else { return [] }
+    if !m.song.project().audible(t) { return [] }
+    let keys: Vec<notes.Note> = []
+    let p = m.playing(d.track)
+    // A cell of the launcher takes the place of the clips. Its beats count from its beginning.
+    if p.now >= 1.0 && m.song.cell_of(p.now.to_u32()) is .Some(cell) && cell.clip is .Some(c) && c.mute.is_none() {
+        note_picture_add(mut keys, m.song.clip_notes(c.id) ?? [], (0.0, c.offset, c.dur), p.progress * c.dur)
+    }
+    if p.now == 0.0 {
+        for c in m.song.project().clips {
+            if c.track == d.track && c.mute.is_none() { note_picture_add(mut keys, m.song.clip_notes(c.id) ?? [], (c.start, c.offset, c.dur), m.key_beat()) }
+        }
+    }
+    keys.sort_by { a, b => if a.start == b.start { a.pitch.cmp(b.pitch) } else { a.start.cmp(b.start) } }
+    if keys.len() > 64 { keys = keys[keys.len() - 64..].to_vec() }
+    keys
+}
+
+priv fn note_picture_stamp(keys: [notes.Note], x: session.Device, w: f64, h: f64) -> u64 {
+    let stamp = mix(mix(w.to_bits(), h.to_bits()), if x.on { 1 } else { 0 })
+    for n in keys {
+        stamp = mix(mix(stamp, n.pitch.to_u64()), n.start.to_bits())
+        stamp = mix(mix(stamp, n.velocity.to_bits()), n.length.to_bits())
+    }
+    for p in x.params { stamp = mix(stamp, p.to_bits()) }
+    stamp
+}
+
+// The notes of a clip that began in the four beats before `now`. `place` is the start of the clip, how much of its beginning is cut off and
+// how long it is, in beats. It cuts the notes at its end.
+priv fn note_picture_add(mut keys: Vec<notes.Note>, all: [notes.Note], place: (f64, f64, f64), now: f64) {
+    let (from, offset, dur) = place
+    if from > now || from + dur < now - 4.0 { return }
+    for n in all {
+        let at = from + n.start - offset
+        if n.mute || at < from || at >= from + dur || at > now || at < now - 4.0 { continue }
+        keys.push(notes.Note { start: at, length: std.f64.min(n.length, from + dur - at), ..n })
+    }
+}

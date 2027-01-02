@@ -1,0 +1,335 @@
+/// Messages in the corner: each stays long enough to be read, and the last ones can be read again. Whoever has something to say
+/// still sets `m.notice`; `gather_toasts` takes it from there.
+namespace app;
+
+/// How long a message stays, unless the pointer or the focus is on it.
+pub const TOAST_NS: u64 = 6000000000
+/// The most that show at once, and that the list keeps.
+pub const TOASTS_SHOWN: u64 = 3
+pub const MESSAGES_LISTED: u64 = 20
+priv const TOAST_W: f64 = 400.0
+// What is left of it beside the text, and the place of the second line of a text in it.
+priv const TOAST_SIDES: f64 = 94.0
+priv const SECOND_LINE: f64 = 31.0
+priv const TOAST_LINE_H: f64 = 16.0
+priv const MESSAGES_W: f64 = 66.0
+priv const SAID_W: f64 = 460.0
+
+/// What a message of a person can mean. These words tell that something failed, and such a message waits to be closed.
+priv const FAILED: [str; 15] = ["could not", "cannot be read", "cannot be opened", "cannot read", "cannot open", "failed", "went wrong", "is damaged", "was damaged", "was not found", "were not found", "was lost", "were lost", "not saved", "missing:"]
+
+@derive(Copy, Eq)
+pub enum ToastMsg { Close { id: u64 }, Undo { id: u64 }, Over { on: bool }, List }
+
+/// One message that was said.
+pub struct Said {
+    pub id: u64
+    pub text: str
+    pub times: u64 = 1
+    pub failed: bool = false
+    /// When it was said last, in the time of `Clock.now`.
+    pub at: u64 = 0
+    /// Whether it still shows or waits for a place, and for how long.
+    pub live: bool = true
+    pub left: u64 = TOAST_NS
+    /// The step it tells of, and the number that the song gave it.
+    pub step: Option<(str, u64)> = .None
+}
+
+/// The last messages, the oldest first. None of it is saved.
+pub struct Toasts {
+    pub all: Vec<Said> = []
+    /// The notice and the step that were looked at last.
+    pub seen: str = ""
+    priv step: u64 = 0
+    priv next: u64 = 1
+    priv now: u64 = 0
+    /// Whether the pointer or the focus is on a message.
+    priv over: bool = false
+    priv focused: bool = false
+    /// The upper edge of the highest one on the page.
+    pub top: Option<f64> = .None
+}
+
+/// Empties the line at the bottom before something new is done. What is said next is new, even if it is the same.
+pub fn Model.clear_notice(mut m: Model) {
+    m.notice = ""
+    m.toasts.seen = ""
+}
+
+/// Takes over what `m.notice` says, once, after any drag has ended.
+pub fn Model.gather_toasts(mut m: Model) {
+    if m.drag.is_some() || m.song.in_gesture() { return }
+    let id = m.song.last_step_id()
+    let changed = id != 0 && id != m.toasts.step
+    m.toasts.step = id
+    if m.notice == m.toasts.seen { return }
+    m.toasts.seen = m.notice.clone()
+    if m.notice.is_empty() { return }
+    // After Undo there is something to repeat, and what is left was not done now.
+    let step: Option<(str, u64)> = if changed && m.song.step_counts().1 == 0 && m.song.next_step(true) is .Some(s) { .Some((s.name.clone(), id)) } else { .None }
+    let text = m.notice.clone()
+    m.toasts.tell(text, step, m.clock.now)
+    m.stale = true
+}
+
+priv fn Toasts.tell(mut t: Toasts, text: str, step: Option<(str, u64)>, now: u64) {
+    let times: u64 = 1
+    let same = t.all.find_index({ x => x.live && x.text == text })
+    // Work under way counts on in one message.
+    let goes_on = t.all.len() > 0 && t.all[t.all.len() - 1].live && counts_on(t.all[t.all.len() - 1].text, text)
+    if same is .Some(i) {
+        times = t.all[i].times + 1
+        let _ = t.all.remove(i) catch { NotFound { .. } => return }
+    } else if goes_on { let _ = t.all.try_pop() }
+    let failed = is_failure(text)
+    t.all.push(Said { id: t.next, text: text.clone(), times, failed, at: now, step: step.clone() })
+    t.next += 1
+    while t.all.len() > MESSAGES_LISTED { let _ = t.all.remove(0) catch { NotFound { .. } => return } }
+    // A failure that has no place any more waits below the others.
+    let shown: u64 = 0
+    for k in 0..t.all.len() {
+        let i = t.all.len() - 1 - k
+        if !t.all[i].live { continue }
+        shown += 1
+        if shown > TOASTS_SHOWN && !t.all[i].failed { t.all[i].live = false }
+    }
+}
+
+/// Whether a message says that something failed.
+pub fn is_failure(text: str) -> bool {
+    let low = text.lower()
+    FAILED.any({ x => low.contains(x) })
+}
+
+// Whether both tell of the same work under way, such as "Making Bass…" and "Making Drums…".
+priv fn counts_on(old: str, new: str) -> bool {
+    under_way(old) && under_way(new) && first_word(old) == first_word(new)
+}
+
+priv fn first_word(text: str) -> str {
+    for word in text.split(" ") { return word.clone() }
+    ""
+}
+
+priv fn under_way(text: str) -> bool { text.ends_with("…") || text.ends_with("...") || text.ends_with("%") || text.ends_with("%.") }
+
+/// The messages that show, the oldest first.
+pub fn Toasts.shown(t: Toasts) -> Vec<u64> {
+    let live = [i for i in 0..t.all.len() if t.all[i].live]
+    live[std.u64.saturating_sub(live.len(), TOASTS_SHOWN)..].to_vec()
+}
+
+/// Nothing covers what somebody drags.
+pub fn Model.shows_toasts(m: Model) -> bool { m.drag.is_none() && m.toasts.all.view_of().any({ x => x.live }) }
+
+/// Lets time pass for the messages that show.
+pub fn Model.time_toasts(mut m: Model) {
+    let passed = std.u64.saturating_sub(m.clock.now, m.toasts.now)
+    m.toasts.now = m.clock.now
+    if m.toasts.over || m.toasts.focused || m.drag.is_some() { return }
+    for x in mut m.toasts.all {
+        // One that was said since the last frame has all its time left.
+        if !x.live || x.failed || x.at >= m.clock.now { continue }
+        x.left = std.u64.saturating_sub(x.left, std.num.min(passed, m.clock.now - x.at))
+        if x.left == 0 { x.live = false; m.stale = true }
+    }
+}
+
+/// When the next message goes.
+pub fn Model.toasts_end(m: Model) -> ui.Wakeup {
+    if m.toasts.over || m.toasts.focused || m.drag.is_some() { return .Idle }
+    let end: ui.Wakeup = .Idle
+    for x in m.toasts.all { if x.live && !x.failed { end = sooner(end, .At { deadline_ns: m.clock.now + x.left }) } }
+    end
+}
+
+/// Whether the step that a message tells of is the one that Undo would take back now.
+priv fn Model.can_take_back(m: Model, x: Said) -> bool { x.step is .Some((_, id)) && id == m.song.last_step_id() && !m.taking() && !m.cell_taking() }
+
+/// Handles the buttons of the messages. None of them clears the line at the bottom.
+pub fn Model.on_toast(mut m: Model, msg: ToastMsg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Over { on } => m.toasts.over = on
+        .Close { id } => m.close_toast(id)
+        .Undo { id } => {
+            let .Some(i) = m.toasts.all.find_index({ x => x.id == id }) else { return cmds }
+            if !m.can_take_back(m.toasts.all[i]) || m.drag.is_some() { return cmds }
+            m.close_toast(id)
+            return on(mut m, .Undo, move cmds)
+        }
+        .List => if m.drag.is_none() {
+            m.finish_edit()
+            m.menu = if m.menu is .Messages { .None } else { .Messages }
+        }
+    }
+    cmds
+}
+
+priv fn Model.close_toast(mut m: Model, id: u64) {
+    for x in mut m.toasts.all { if x.id == id { x.live = false } }
+    m.toasts.over = false
+}
+
+priv fn toasts_id() -> ui.Id { ui.Id.root().child("root").child("toasts").child("list") }
+
+/// Notes how high the messages reach, for `app_toasts_size`, and whether one of them has the focus.
+pub fn Model.place_toasts(mut m: Model, s: ui.web.Surface<Msg>) {
+    m.toasts.top = .None
+    m.toasts.focused = false
+    if !m.shows_toasts() { return }
+    let focus = s.win.focused().bits
+    for i in m.toasts.shown() {
+        let one = toasts_id().child("toast").index(m.toasts.all[i].id)
+        let close = one.child("card").child("close").child("action").bits
+        // The button to close it stands 12 pixels below its upper edge.
+        for n in s.controls { if n.id == close { m.toasts.top = .Some(std.f64.min(m.toasts.top ?? m.h, n.y.to_f64() - 12.0)) } }
+        if focus != 0 && (focus == close || focus == one.child("undo").child("press").child("press").bits) { m.toasts.focused = true }
+    }
+}
+
+priv fn Model.toast_w(m: Model) -> f64 { std.f64.min(TOAST_W, std.f64.max(1.0, m.w - 20.0)) }
+
+/// How much of the lower right corner the messages take, 65536 times the width plus the height, or 0 if there are none. The floating
+/// window of an instrument leaves this place free.
+@export("app_toasts_size")
+pub fn app_toasts_size(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let .Some(top) = s.model.toasts.top else { return 0 }
+    let (w, h) = (s.model.toast_w() + 16.0, std.f64.clamp(s.model.h - top + 4.0, 0.0, 65535.0))
+    w.to_u32() * 65536 + h.to_u32()
+}
+
+/// Draws the messages in the lower right corner, the newest lowest. The screen reader gets them from `app_spoken`, so they do not
+/// announce themselves.
+pub fn draw_toasts(mut v: ui.View<Msg>, m: Model) {
+    if !m.shows_toasts() { return }
+    let theme = pora_theme(m)
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    let pad = ui.Insets { left: 8.0, top: 8.0, right: 12.0, bottom: (m.status_h() + 8.0).to_f32() }
+    v.col("toasts", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad, style: over }) { mut v =>
+        v.col("list", ui.Box { w: px(m.toast_w()), h: .Hug, gap: 8.0 }) { mut v =>
+            for i in m.toasts.shown() {
+                let x = m.toasts.all[i]
+                let back = m.can_take_back(x)
+                let solid = v.style(ui.Style { overlay: true, blocks_input: true })
+                // The page draws a text as one line and cuts it off at the width that Blood expects, which two spaces make up for. So a longer message gets its other lines here, on the card of PoraUI.
+                let lines = in_lines(m.with_own_keys(x.text), (m.toast_w() - TOAST_SIDES) * 0.8)
+                let more = said_more(x, back)
+                v.stack_at("toast", x.id, ui.Box { w: .Fill, h: .Hug, style: solid }) { mut v =>
+                    let color: poraui.core.Color = if x.failed { .Danger } else { .Default }
+                    let longer = lines.len() > 1 || back
+                    let detail = if longer { "" } else { more.clone() }
+                    poraui.toast(mut v, poraui.Toast { key: "card", title: "${lines[0]}\u{a0}\u{a0}", detail, color }, theme, Msg.Toast { msg: .Close { id: x.id } })
+                    if longer { draw_more_lines(mut v, lines, more, if x.failed { RED } else { TEXT }, back) }
+                    if back && x.step is .Some((name, _)) {
+                        v.col("undo", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets.all(9.0) }) { mut v =>
+                            value_button(mut v, "press", "Undo this step: $name", "Undo", .Plain, 46.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.Toast { msg: .Undo { id: x.id } })
+                        }
+                    }
+                }
+                v.on_input(|move e| {
+                    match e.kind {
+                        .Move => if m.toasts.over { .Pass } else { .Send(Msg.Toast { msg: .Over { on: true } }) }
+                        .Leave => .Send(Msg.Toast { msg: .Over { on: false } })
+                        _ => .Pass
+                    }
+                })
+            }
+        }
+    }
+}
+
+// The lines of a message after its first, and the smaller one below them. They lie on the card from its second line on.
+priv fn draw_more_lines(mut v: ui.View<Msg>, lines: Vec<str>, more: str, colour: u32, back: bool) {
+    let rise = ui.Style { animate: true, fade_enter: true, enter_dy: 16.0 }
+    // It hides the lower edge of the card, and leaves the button to close it free.
+    v.col("paper", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 0.0, top: 37.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.rect("sheet", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(FIELD)), corners: .Sharp, ..rise }) })
+    }
+    // Undo stands below the button to close it, with a gap.
+    let used = SECOND_LINE + TOAST_LINE_H * (lines.len() - 1).to_f64() + if more.is_empty() { 0.0 } else { TOAST_LINE_H + 2.0 }
+    let bottom = if back { std.f64.max(12.0, 73.0 - used) } else { 12.0 }
+    let pad = ui.Insets { left: 44.0, top: SECOND_LINE.to_f32(), right: 50.0, bottom: bottom.to_f32() }
+    v.col("lines", ui.Box { w: .Fill, h: .Hug, pad, style: v.style(rise) }) { mut v =>
+        let text = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), color: .Some(rgb(colour)) })
+        for i in 1..lines.len() { v.col_ix(i, ui.Box { h: px(TOAST_LINE_H) }) { mut v => v.text_box("text", lines[i], .Fill, px(TOAST_LINE_H), text) } }
+        if !more.is_empty() {
+            v.text_box("small", more, .Fill, px(TOAST_LINE_H + 2.0), v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(DIM_TEXT)) }))
+        }
+    }
+}
+
+// The smaller line of a message: how often it was said, and the step that Undo beside it takes back.
+priv fn said_more(x: Said, back: bool) -> str {
+    let often = if x.times > 1 { "${x.times} times" } else { "" }
+    if !back { return often }
+    let step = if x.step is .Some((name, _)) { name.clone() } else { "" }
+    if often.is_empty() { step } else { "$often. $step" }
+}
+
+// The list
+
+/// The room that the button for the list takes in the status bar, once something was said.
+pub fn Model.messages_w(m: Model) -> f64 {
+    if m.toasts.all.is_empty() || m.reduced() { return 0.0 }
+    let w = m.messages_button_w() + 8.0
+    // In a narrow window it makes way for a long hint, which is there only while the pointer is on something.
+    if w < MESSAGES_W && m.notice.is_empty() && text_width(status_text(m)) > m.w - 12.0 - 188.0 - m.explain_w() - w { 0.0 } else { w }
+}
+
+// In a narrow window the button is a small one, because the line beside it needs the room.
+priv fn Model.messages_button_w(m: Model) -> f64 { if m.w < 1100.0 { 22.0 } else { MESSAGES_W } }
+
+/// Draws the button that opens the list.
+pub fn draw_messages_button(mut v: ui.View<Msg>, m: Model, right: f64) {
+    if m.messages_w() == 0.0 { return }
+    let w = m.messages_button_w()
+    let pad = ui.Insets { left: std.f64.max(0.0, m.w - right - w).to_f32(), top: ((m.status_h() - 20.0) / 2.0).to_f32(), right: 0.0, bottom: 0.0 }
+    v.row("messages", ui.Box { w: .Fill, h: px(m.status_h()), pad }) { mut v =>
+        let look: Look = if m.menu is .Messages { .On } else { .Plain }
+        value_button(mut v, "press", "Messages", if w < MESSAGES_W { "…" } else { "Messages" }, look, w, 20.0, ui.Font.aligned(11.0, 0, .Center), Msg.Toast { msg: .List })
+    }
+}
+
+/// How long ago something was, as "3 min ago".
+pub fn ago(ns: u64) -> str {
+    let s = ns / 1000000000
+    if s < 5 { "now" } else if s < 60 { "$s s ago" } else if s < 3600 { "${s / 60} min ago" } else { "${s / 3600} h ago" }
+}
+
+priv fn said_again(m: Model, x: Said) -> str {
+    let often = if x.times > 1 { " (${x.times} times)" } else { "" }
+    "${m.with_own_keys(x.text)}$often"
+}
+
+/// Draws the last messages with their times, the newest first.
+pub fn draw_messages(mut v: ui.View<Msg>, m: Model) {
+    let w = std.f64.min(SAID_W, std.f64.max(1.0, m.w - 20.0))
+    let room = std.f64.max(1.0, w - 24.0 - 78.0)
+    let lines: f64 = 0.0
+    for x in m.toasts.all { lines += TOAST_LINE_H * in_lines(said_again(m, x), room * 0.85).len().to_f64() + 11.0 }
+    let h = std.f64.clamp(lines + 34.0, 62.0, std.f64.max(62.0, m.h - m.status_h() - 60.0))
+    panel(mut v, m, m.w - w - 12.0, m.h - m.status_h() - h - 8.0, w, h) { mut v =>
+        v.row("head", ui.Box { h: px(30.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+            v.text_box("title", "Last messages", .Fill, px(16.0), v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) }))
+            v.describe_heading()
+        }
+        v.scroll("rows", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            if m.toasts.all.is_empty() { line(mut v, "none", "  Nothing was said yet.", 12.0, 0, DIM_TEXT) }
+            let (small, body) = (v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(DIM_TEXT)) }), ui.Font.sized(12.0, 0))
+            for k in 0..m.toasts.all.len() {
+                let x = m.toasts.all[m.toasts.all.len() - 1 - k]
+                v.row_at("said", x.id, ui.Box { w: .Fill, h: .Hug, gap: 8.0, pad: ui.Insets.xy(12.0, 5.0) }) { mut v =>
+                    v.col("when", ui.Box { w: px(70.0), h: .Hug }) { mut v => v.text_box("text", ago(m.clock.now - std.num.min(m.clock.now, x.at)), .Fill, px(TOAST_LINE_H), small) }
+                    v.col("what", ui.Box { w: .Fill, h: .Hug }) { mut v =>
+                        let style = v.style(ui.Style { font: body, color: .Some(rgb(if x.failed { RED } else { TEXT })) })
+                        let parts = in_lines(said_again(m, x), room * 0.85)
+                        for i in 0..parts.len() { v.col_ix(i, ui.Box { h: px(TOAST_LINE_H) }) { mut v => v.text_box("text", parts[i], .Fill, px(TOAST_LINE_H), style) } }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -32,6 +32,20 @@ priv fn some_sets() -> Rig {
 
 priv fn asked_of(m: Model, effect: u32) -> Vec<f64> { [e.1 for e in m.effects if e.0 == effect] }
 
+priv fn live_sets_values(r: Rig, name: str) -> u64 {
+    let nodes = Vec.filled<ui.engine.A11yNode>(500, ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 })
+    let names = Vec.filled<u8>(20000, 0)
+    let count = r.s.copy_controls(mut nodes).to_u64()
+    assert count <= nodes.len() && r.s.copy_names(mut names).to_u64() <= names.len()
+    let want = std.bytes.of_str(name)
+    let nfound = 0
+    for n in nodes[0..count] {
+        let value = names[n.value_at.to_u64()..n.value_at.to_u64() + n.value_len.to_u64()]
+        if value == want { nfound += 1 }
+    }
+    nfound
+}
+
 test "a set is summed up with its tempo, length, recordings and missing plugins" {
     let clip = "<AudioClip Time=\"4\"><CurrentStart Value=\"4\"/><CurrentEnd Value=\"12\"/><Loop><LoopStart Value=\"0\"/><LoopEnd Value=\"8\"/><LoopOn Value=\"false\"/></Loop><SampleRef><FileRef><Path Value=\"D:/A/loop.wav\"/><OriginalFileSize Value=\"777\"/></FileRef><DefaultDuration Value=\"441000\"/><DefaultSampleRate Value=\"44100\"/></SampleRef></AudioClip>"
     let vst = "<PluginDevice><PluginDesc><Vst3PluginInfo><Name Value=\"Serum\"/><Vendor Value=\"Xfer\"/><Uid Value=\"5A1D0C113B7E4F029C6A2D8471E05B93\"/><DeviceType Value=\"2\"/></Vst3PluginInfo></PluginDesc></PluginDevice>"
@@ -39,7 +53,9 @@ test "a set is summed up with its tempo, length, recordings and missing plugins"
     let text = "<Ableton><LiveSet><Tracks>$track$track</Tracks></LiveSet></Ableton>"
     let xml = std.bytes.of_str(text)
     let unknown = std.json.decode<LiveSummary>(sum_up_live(xml, []))?
-    assert unknown.bpm == 120.0 && unknown.seconds == 6.0 && unknown.tracks == 2
+    assert unknown.bpm == 120.0 && unknown.seconds == 6.0 && unknown.tracks == 2 && unknown.live.is_empty()
+    let named_live = std.bytes.of_str("<Ableton Creator=\"Ableton Live 12.0.5\"><LiveSet><Tracks>$track</Tracks></LiveSet></Ableton>")
+    assert std.json.decode<LiveSummary>(sum_up_live(named_live, [] ))?.live == "12.0.5"
     assert unknown.files.len() == 1 && unknown.files[0].path == "D:/A/loop.wav" && unknown.files[0].size == 777
     assert unknown.plugins.is_empty() && unknown.unchecked == 2
     let other = Known { id: "00", name: "Rude", vendor: "Bloodline", instrument: false }
@@ -48,6 +64,12 @@ test "a set is summed up with its tempo, length, recordings and missing plugins"
     assert !sum.lost.view_of().any({ x => x.contains("Serum") })
     let why = std.json.decode<SetRefused>(sum_up_live(std.bytes.of_str("<Ableton"), []))?.why
     assert !why.is_empty()
+}
+
+test "a screen reader hears Sort by Name and Import alpha" {
+    let r = some_sets()
+    assert r.controls("Sort by Name").len() == 1 && r.controls("Import alpha").len() == 1
+    assert live_sets_values(r, "Name") == 0 && live_sets_values(r, "alpha") == 0
 }
 
 test "the list starts with the newest set, sorts by each column and leaves unread sets to the end" {
@@ -68,7 +90,7 @@ test "the list starts with the newest set, sorts by each column and leaves unrea
 
 test "the filters show what is whole, what is not, a name, and the backups" {
     let r = some_sets()
-    for (name, shown) in [("Everything is there", "Beta"), ("Something is missing", "Broken Gamma alpha"), ("All", "Broken Beta Gamma alpha Later"), ("Backups", "Broken Beta Gamma alpha Later Beta copy")] {
+    for (name, shown) in [("Everything is there", "Beta"), ("Something is missing", "Broken Gamma alpha"), ("Not yet imported", "Broken Beta Gamma alpha Later"), ("All", "Broken Beta Gamma alpha Later"), ("Backups", "Broken Beta Gamma alpha Later Beta copy")] {
         let (x, y, w, h) = r.control(name)
         r.click(0, x + w / 2.0, y + h / 2.0)
         assert named(r.m) == shown
@@ -83,6 +105,8 @@ test "the filters show what is whole, what is not, a name, and the backups" {
 test "a click opens the set, and Escape in the import goes back to the list" {
     let r = some_sets()
     let (x, y, w, h) = r.control("Import alpha")
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    let (x, y, w, h) = r.control("Import")
     r.click(0, x + w / 2.0, y + h / 2.0)
     assert asked_of(r.m, OPEN_FOUND_SET) == [1.0]
     assert r.m.open_live("alpha", std.bytes.of_str("<Ableton><LiveSet><Tracks><MidiTrack/></Tracks></LiveSet></Ableton>")) && r.m.menu is .LiveSet
@@ -110,4 +134,121 @@ test "thousands of sets scroll, and the last one can be seen" {
     for _ in 0..30 { assert r.m.wheel_live_sets(10000.0) }
     r.redraw()
     assert r.controls("Import Set 0").len() == 1
+}
+
+test "five hundred sets scroll, and the last one can be seen" {
+    let r = Rig.empty()
+    let rows = [found_set(i, "Song $i", i + 1, "") for i in 0..500u64]
+    assert sets_told(mut r.m, news_of(rows, ",\"places\":1"))
+    r.m.menu = .LiveSets
+    r.redraw()
+    assert r.controls("Import Song 499").len() == 1 && r.controls("Import Song 0").is_empty()
+    for _ in 0..20 { assert r.m.wheel_live_sets(10000.0) }
+    r.redraw()
+    assert r.controls("Import Song 0").len() == 1
+}
+
+test "after scrolling, a sort, a filter or a shorter list puts the clicks on the rows that are seen" {
+    let r = Rig.empty()
+    let rows = [found_set(i, "Song $i", i + 1, if i < 250 { ",\"copy\":true" } else { "" }) for i in 0..500u64]
+    assert sets_told(mut r.m, news_of(rows, ",\"places\":1"))
+    r.m.menu = .LiveSets
+    r.redraw()
+    let (x, y, w, h) = r.control("Backups")
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    for name in ["Sort by Name", "Not yet imported", "Backups"] {
+        for _ in 0..20 { assert r.m.wheel_live_sets(10000.0) }
+        r.redraw()
+        assert r.m.live_sets.top > 250
+        let (x, y, w, h) = r.control(name)
+        r.click(0, x + w / 2.0, y + h / 2.0)
+        assert r.m.live_sets.top < 250 && r.m.live_sets.table.view().scroll_offset() == r.m.live_sets.top.to_f32() * SET_H.to_f32()
+    }
+}
+
+test "sorting keeps the ticks" {
+    let r = some_sets()
+    let (x, y, w, h) = r.control("Import alpha")
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    let (x, y, w, h) = r.control("Import Beta")
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    assert r.m.live_sets.ticks.contains("1") && r.m.live_sets.ticks.contains("0")
+    let (x, y, w, h) = r.control("Sort by Name")
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    assert named(r.m) == "alpha Beta Broken Gamma Later"
+    assert r.m.live_sets.ticks.contains("1") && r.m.live_sets.ticks.contains("0")
+    assert r.m.live_sets.table.view().selected.contains("1") && r.m.live_sets.table.view().selected.contains("0")
+}
+
+test "a broken set is a line with its reason" {
+    let r = some_sets()
+    let .Some(i) = r.m.live_sets.shown.view_of().find_index({ at => r.m.live_sets.rows[at].name == "Broken" }) else { assert false; return }
+    let .Some(at) = r.m.live_sets.table.view().source(i) else { assert false; return }
+    let .Some(row) = r.m.live_sets.table.view().item(at) else { assert false; return }
+    assert row.detail.contains("the file is damaged")
+    assert r.controls("Import Broken").len() == 1
+    // Painted as well as read aloud, like what other sets lack. Only the painted line has the folder.
+    let bytes = Vec.filled<u8>(200000, 0)
+    let n = r.s.copy_text(mut bytes).to_u64()
+    let text = std.text.from_utf8_lossy(bytes[0..n])
+    assert text.contains("D:/Sets/Broken Project")
+    for part in ["Not readable: the file is damaged.", "Missing: Serum."] { assert text.split(part).len() == 3 }
+}
+
+test "ticked sets are imported one after the other" {
+    let r = some_sets()
+    let (x, y, w, h) = r.control("Import alpha")
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    let (x, y, w, h) = r.control("Import Beta")
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    let (x, y, w, h) = r.control("Import")
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    assert asked_of(r.m, OPEN_FOUND_SET) == [0.0]
+    assert r.m.open_live("Beta", std.bytes.of_str("<Ableton><LiveSet><Tracks><MidiTrack/></Tracks></LiveSet></Ableton>")) && r.m.menu is .LiveSet
+    r.key(0, 27.0)
+    assert r.m.menu is .LiveSets && asked_of(r.m, OPEN_FOUND_SET) == [0.0]
+    let (x, y, w, h) = r.control("Import")
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    assert r.m.open_live("Beta", std.bytes.of_str("<Ableton><LiveSet><Tracks><MidiTrack/></Tracks></LiveSet></Ableton>")) && r.m.build_live([])
+    assert asked_of(r.m, OPEN_FOUND_SET) == [0.0, 0.0, 1.0]
+}
+
+test "Import follows the active row after unticking in date order" {
+    let r = some_sets()
+    r.press_button("Import alpha")
+    r.press_button("Import alpha")
+    assert r.m.live_sets.ticks.is_empty()
+    r.press_button("Import")
+    assert asked_of(r.m, OPEN_FOUND_SET) == [1.0]
+}
+
+test "Live version order compares major, minor and patch numbers" {
+    assert live_version_key("9.7.7").cmp(live_version_key("12.0.5")) is .Less
+    assert live_version_key("11.3").cmp(live_version_key("11.10")) is .Less
+    assert live_version_key("12.0.10").cmp(live_version_key("12.0.5")) is .Greater
+}
+
+test "a refused set advances the queue and only a finished import counts" {
+    let r = some_sets()
+    r.m.live_sets.ticks = ["0", "1"]
+    r.m.import_ticked_sets()
+    assert !r.m.open_live("Beta", std.bytes.of_str("not a set"))
+    assert r.m.notice.contains("Beta") && r.m.live_sets.brought.is_empty()
+    assert asked_of(r.m, OPEN_FOUND_SET) == [0.0, 1.0]
+    assert r.m.open_live("alpha", std.bytes.of_str("<Ableton><LiveSet><Tracks><MidiTrack/></Tracks></LiveSet></Ableton>"))
+    assert r.m.live_sets.brought.is_empty()
+    assert r.m.build_live([])
+    assert r.m.live_sets.brought == [1u64] && r.m.live_sets.ticks == ["0"]
+}
+
+test "a set that the host cannot read is skipped, and after a stop no other one opens" {
+    let r = some_sets()
+    r.m.live_sets.ticks = ["0", "1", "2"]
+    r.m.import_ticked_sets()
+    r.m.miss_live_set(false)
+    assert asked_of(r.m, OPEN_FOUND_SET) == [0.0, 2.0]
+    r.m.miss_live_set(true)
+    assert asked_of(r.m, OPEN_FOUND_SET) == [0.0, 2.0] && r.m.live_sets.queue.is_empty() && r.m.live_sets.brought.is_empty()
+    assert r.m.open_live("Dropped", std.bytes.of_str("<Ableton><LiveSet><Tracks><MidiTrack/></Tracks></LiveSet></Ableton>")) && r.m.build_live([])
+    assert asked_of(r.m, OPEN_FOUND_SET) == [0.0, 2.0] && r.m.live_sets.brought.is_empty()
 }

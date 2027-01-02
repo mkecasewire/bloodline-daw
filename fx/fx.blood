@@ -93,6 +93,10 @@ pub const CLIPPER: u32 = catalog.CLIPPER
 pub const SURROUND_WIDTH: u32 = catalog.SURROUND_WIDTH
 /// Turns down narrow bands that stick out, for as long as they do.
 pub const SOFTEN: u32 = catalog.SOFTEN
+/// Bars of the Harshness picture, from 20 Hz to 20 kHz.
+pub const SOFTEN_BARS: u64 = 48
+/// Stick-out, cut and peak frequency of each bar, behind the other values of `bl_watched`.
+pub const SOFTEN_HEARD: u64 = SOFTEN_BARS * 3
 /// Wow, noise and other faults of tape, records, radios and early samplers, and a slow stop.
 pub const WORN: u32 = catalog.WORN
 /// Steps in time with the song.
@@ -1463,6 +1467,9 @@ pub fn Device.bad_line_gap(d: Device) -> bool {
 /// The frequency that Wooden body takes out now, in Hz; 0 while it takes none out, and for other kinds.
 pub fn Device.whistle(d: Device) -> f32 { match d.unit { .WoodenBody(u) => wooden_body_whistle(u), _ => 0.0 } }
 
+/// How much of its shift or ring a Shifter has now after its LFO or Follow, from -1 to 1; 1 for other kinds.
+pub fn Device.shift_share(d: Device) -> f64 { match d.unit { .Shifter(u) => u.share, _ => 1.0 } }
+
 /// Where the slow wave of a chorus, flanger or phaser is on the left, from 0 to 1 of a round; `.None` for other kinds.
 pub fn Device.turn(d: Device) -> Option<f64> {
     match d.unit {
@@ -1471,6 +1478,47 @@ pub fn Device.turn(d: Device) -> Option<f64> {
         .Phaser(u) => .Some(u.phase)
         _ => .None
     }
+}
+
+/// By how many dB Attack and Sustain of a Transient shaper change the sound now. Nothing for another effect.
+pub fn Device.shaped(d: Device) -> (f64, f64) { if d.unit is .TransientShaper(u) { (u.by_attack, u.by_sustain) } else { (0.0, 0.0) } }
+
+/// How many numbers `Device.throw_marks` has.
+pub const THROW_HEARD: u64 = 4
+
+/// What Throw threw since the last call: how far it was open, from 0 to 1, the loudest sample of its echo and room, and how many
+/// seconds ago the word ended that it threw by itself, and how long that was. All 0 for other kinds.
+pub fn Device.throw_marks(mut d: Device) -> [f32; 4] {
+    match move d.unit {
+        .Throw(u) => {
+            let marks = throw_marks(mut u)
+            d.unit = .Throw(move u)
+            marks
+        }
+        other => {
+            d.unit = move other
+            [0.0; 4]
+        }
+    }
+}
+
+/// What live tuning heard: the sung pitch and the pitch that came out, as MIDI numbers, or 0 in a pause.
+pub fn Device.live_tune_heard(d: Device) -> (f32, f32) {
+    match d.unit { .LiveTune(u) => live_tune_heard(u), _ => (0.0, 0.0) }
+}
+
+/// For Tremolo and pan, where the left side is in its turn, from 0 to 1, and the turns a second; zeros for other kinds.
+pub fn Device.tremolo_turn(d: Device) -> (f64, f64) { if d.unit is .Tremolo(u) { (u.at, u.turns_hz) } else { (0.0, 0.0) } }
+
+/// For Volume shape: how many hits have started the curve since the last reset (counted up to a million), how loud the newest one became,
+/// and the seconds since it came. None for other kinds.
+pub fn Device.shape_hits(d: Device) -> Option<[f64; 3]> { match d.unit { .VolumeShape(u) => .Some(volume_shape_hits(u)), _ => .None } }
+
+/// Writes the noise that the noise remover takes away now, in dB for each of its bands, -120 for none. Other kinds write nothing.
+@budget(max_heap_allocs: 0)
+pub fn Device.noise_in_use(d: Device, mut out: [f32]) {
+    if !d.pair.is_empty() { d.pair[0].noise_in_use(mut out); return }
+    if d.unit is .LiveClean(u) { for b in 0..std.num.min(CLEAN_BANDS, out.len()) { out[b] = std.f64.clamp(u.used[b], catalog.CLEAN_NONE, 0.0).to_f32() } }
 }
 
 /// How far the dynamics device is turning the sound down right now, in dB, 0 or more; 0 for other kinds.
@@ -1499,5 +1547,83 @@ pub fn Device.reduction(d: Device) -> f32 {
         .SurroundWidth(u) => surround_width_lost(u)
         .VolumeShape(u) => volume_shape_reduction(u)
         _ => 0.0
+    }
+}
+
+/// Level and gain of each Dynamic EQ band, two numbers a band, behind the other watched values.
+pub const DYNEQ_HEARD: u64 = 12
+
+/// Writes what each Dynamic EQ band hears and how far it has gone, if `out` holds `DYNEQ_HEARD` numbers.
+pub fn Device.dyneq_heard(d: Device, mut out: [f32]) -> bool {
+    if out.len() < DYNEQ_HEARD { return false }
+    match d.unit {
+        .DynamicEq(u) => {
+            for b in 0..6u32 {
+                let r = u.reading(b) ?? dyneq.Reading {}
+                let level = if r.level_db.is_finite() { std.f64.max(-120.0, r.level_db) } else { -120.0 }
+                let gain = if r.gain_db.is_finite() { r.gain_db } else { 0.0 }
+                out[2 * b.to_u64()] = level.to_f32()
+                out[2 * b.to_u64() + 1] = gain.to_f32()
+            }
+            true
+        }
+        _ => false
+    }
+}
+
+/// How loud each resonator is ringing now, or `.None` for another kind.
+pub fn Device.resonator_rings(d: Device) -> Option<[f32; 6]> {
+    match d.unit { .Resonators(u) => .Some(resonators_heard(u)), _ => .None }
+}
+
+/// What Make room hears of the other track and how far it turns each band down. Empty for other kinds.
+pub fn Device.make_room_heard(d: Device, mut out: [f32]) {
+    match d.unit {
+        .MakeRoom(u) => make_room_heard(u, mut out)
+        _ => ()
+    }
+}
+
+/// The tone that Deep end adds now: its peak level and its frequency in Hz, both 0 without one and for other kinds.
+pub fn Device.deep_tone(d: Device) -> (f64, f64) {
+    match d.unit {
+        .DeepEnd(u) => deep_end_tone(u)
+        _ => (0.0, 0.0)
+    }
+}
+
+/// How far one band of a multiband compressor is turning down, in dB. Zero for other kinds.
+pub fn Device.band_cut(d: Device, band: u32) -> f32 {
+    match d.unit { .Multiband(u) => u.reduction(band), _ => 0.0 }
+}
+
+/// Peak of one band of a multiband compressor in the last block, in dB. −120 for other kinds.
+pub fn Device.band_level(d: Device, band: u32) -> f32 {
+    match d.unit { .Multiband(u) => u.band_level(band), _ => -120.0 }
+}
+
+/// Starts or stops the extra Harshness values. Allocates only when watching begins.
+pub fn Device.watch_soften(mut d: Device, on: bool) {
+    match move d.unit {
+        .Soften(u) => {
+            soften_watch(mut u, on)
+            d.unit = .Soften(move u)
+        }
+        other => { d.unit = move other }
+    }
+}
+
+/// Writes stick-out and cut of each bar if `out` holds them, and begins anew. Returns the values needed.
+pub fn Device.read_soften(mut d: Device, mut out: [f32]) -> u64 {
+    match move d.unit {
+        .Soften(u) => {
+            let n = soften_read(mut u, mut out)
+            d.unit = .Soften(move u)
+            n
+        }
+        other => {
+            d.unit = move other
+            0
+        }
     }
 }

@@ -32,7 +32,7 @@ test "the tail takes the set time to fall by 60 dB, within 5%" {
 
 /// `xs` through a narrow band-pass.
 priv fn band(xs: [f32], hz: f32, rate: f32) -> Vec<f32> {
-    let f = audio.CytomicSvf.new_at_sr(hz, 8.0, rate)
+    let f = audio.CytomicSvf.new(hz, 8.0, rate)
     let out: Vec<f32> = Vec.with_capacity(xs.len())
     for x in xs { out.push(f.step(.BandPass, x)) }
     out
@@ -40,7 +40,7 @@ priv fn band(xs: [f32], hz: f32, rate: f32) -> Vec<f32> {
 
 /// What `xs` holds below 100 Hz.
 priv fn lows(xs: [f32], rate: f32) -> Vec<f32> {
-    let f = audio.CytomicSvf.new_at_sr(100.0, 0.7071, rate)
+    let f = audio.CytomicSvf.new(100.0, 0.7071, rate)
     let out: Vec<f32> = Vec.with_capacity(xs.len())
     for x in xs { out.push(f.step(.LowPass, x)) }
     out

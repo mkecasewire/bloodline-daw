@@ -153,6 +153,12 @@ async function startFace() {
   const pin = find('#pin')
   pin.setAttribute('aria-pressed', link.pinned)
   pin.onclick = () => { link.pin(); pin.setAttribute('aria-pressed', link.pinned) }
+  // An effect has no notes to play, and stays when another track is chosen.
+  if (link.effect) {
+    pin.hidden = find('#keyboard').hidden = true
+    surface.setAttribute('aria-label', 'Effect')
+    find('#close').setAttribute('aria-label', 'Close effect window')
+  }
   find('#keyboard').onclick = () => { link.play(null); link.keys(); fit() }
   find('#before').onclick = () => link.action(1)
   find('#after').onclick = () => link.action(2)
@@ -191,7 +197,8 @@ async function startFace() {
   const labels = new MutationObserver(() => nameButtons(access))
   labels.observe(access, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-label', 'aria-description'] })
   let ui
-  ui = await start({ app, onFrame() {
+  // Small things close together move here, as the marks on the note of the Synth.
+  ui = await start({ app, close: 20000, onFrame() {
     link.onFrame()
     front(ui)
     // The host hides the base controls while a modal is open. Include our toolbar and keyboard.

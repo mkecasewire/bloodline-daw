@@ -56,7 +56,8 @@ export const TRI = Object.freeze({
   inkA: 24,
   inkB: 32,
   inkC: 40,
-  meta: 48,
+  clip: 48,
+  flags: 52,
 })
 
 export const EDIT_OP = Object.freeze({
@@ -145,6 +146,8 @@ export const STROKE = Object.freeze({
   ink: 40,
   meta: 48,
 })
+// All three edges of a triangle are inside a mesh: TRI_SHARP_AB | TRI_SHARP_BC | TRI_SHARP_CA.
+export const TRI_SHARP = 8 | 16 | 32
 
 export const CLIP = Object.freeze({
   rect: 0,

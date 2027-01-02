@@ -423,7 +423,7 @@ priv fn en_text(key: str) -> Option<str> {
         "prefs.theme.light" => .Some("Light")
         "prefs.theme.dark" => .Some("Dark")
         "prefs.theme.contrast" => .Some("High contrast")
-        "prefs.theme.system" => .Some("The same as this computer")
+        "prefs.theme.system" => .Some("Like this computer")
         "prefs.files.heading" => .Some("Local storage")
         "prefs.files.unknown_used" => .Some("Storage figures are unavailable.")
         "prefs.files.used" => .Some("{0} used.")

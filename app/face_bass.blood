@@ -3,13 +3,20 @@
 namespace app;
 
 /// The width and height that it is drawn for.
-pub const BASS_FACE: (f64, f64) = (1000.0, 490.0)
+pub const BASS_FACE: (f64, f64) = (1000.0, 620.0)
 
 priv const BA_INK: u32 = 0x1a2b31
 priv const BA_DARK: u32 = 0x102127
 priv const BA_MINT: u32 = 0x7df3c4
 priv const BA_HOT: u32 = 0xff9262
 priv const BA_IVORY: u32 = 0xeff3e9
+/// The outer ink of the drop, light enough to be seen on the dark band.
+const BA_TIDE: u32 = 0x3d666d
+/// The orange and the mint of the window as they look over the ink below them in the drop.
+const BA_CORAL: u32 = 0xcf8765
+const BA_FOAM: u32 = 0x85e8ba
+/// The pattern sits this far below the metal plate, to leave room for the filter.
+priv const BA_DOWN: f64 = 130.0
 
 priv fn bass_key(mut v: ui.View<Msg>, key: u64, x: f64, y: f64, w: f64, h: f64, label: str, text: str, bg: u32, msg: Msg) {
     at_place(mut v, key, x, y) { mut v =>
@@ -41,23 +48,23 @@ priv fn bass_lamp(m: Model, track: u32, c: BassClip) -> i32 {
 priv fn bass_keys(mut v: ui.View<Msg>, m: Model, steps: [BassStep], over: f64, active: i32) {
     let font = ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center)
     for (name, y) in [("NOTE", 311.0f64), ("OCTAVE", 349.0), ("ACCENT", 382.0), ("SLIDE", 415.0), ("REST", 448.0)] {
-        write(mut v, name, 18.0, y, 65.0, 20.0, BA_IVORY, font)
+        write(mut v, name, 18.0, y + BA_DOWN, 65.0, 20.0, BA_IVORY, font)
     }
     for i in 0..16u64 {
         let x = 90.0 + i.to_f64() * 55.0 + (i / 4).to_f64() * 6.0
         let live = active == i.to_i32()
         let ink = if live { BA_HOT } else { 0xc0d2d2 }
-        write(mut v, "${i + 1}", x, 242.0, 49.0, 16.0, ink, font)
-        block(mut v, x + 7.0, 262.0, 35.0, 5.0, rgb(if live { BA_HOT } else { 0x43585b }))
+        write(mut v, "${i + 1}", x, 242.0 + BA_DOWN, 49.0, 16.0, ink, font)
+        block(mut v, x + 7.0, 262.0 + BA_DOWN, 35.0, 5.0, rgb(if live { BA_HOT } else { 0x43585b }))
         if i >= steps.len() {
-            block(mut v, x, 300.0, 49.0, 171.0, rgb(0x24363b))
+            block(mut v, x, 300.0 + BA_DOWN, 49.0, 171.0, rgb(0x24363b))
             continue
         }
         let s = steps[i]
         let accent = is_accent(s, over)
         let color = if accent { BA_HOT } else { BA_MINT }
         if s.on {
-            let y = 293.0 - std.f64.clamp((s.pitch.to_f64() - 24.0) * 0.55, 0.0, 20.0)
+            let y = 293.0 + BA_DOWN - std.f64.clamp((s.pitch.to_f64() - 24.0) * 0.55, 0.0, 20.0)
             block(mut v, x + 2.0, y, if s.slide { 56.0 } else { 45.0 }, 3.0, rgb(color))
         }
     }
@@ -71,23 +78,23 @@ priv fn bass_keys(mut v: ui.View<Msg>, m: Model, steps: [BassStep], over: f64, a
         let col = std.f64.min(x, 932.0)
         let pitch = if s.on { m.tone(s.pitch) } else { "–" }
         let octave = if s.on { "${s.pitch / 12 + m.prefs.notes.middle - 5}" } else { "–" }
-        bass_key(mut v, key, x, 300.0, 49.0, 41.0, "Note of step ${i + 1}", pitch, if live { BA_HOT } else if s.on { BA_IVORY } else { 0x374b52 },
-            Msg.Open { menu: .BassStep { step: i, octave: false, x: col, y: 18.0 } })
-        bass_key(mut v, key + 1, x, 345.0, 49.0, 27.0, "Octave of step ${i + 1}", octave, 0x374b52,
-            Msg.Open { menu: .BassStep { step: i, octave: true, x: col, y: 162.0 } })
+        bass_key(mut v, key, x, 300.0 + BA_DOWN, 49.0, 41.0, "Note of step ${i + 1}", pitch, if live { BA_HOT } else if s.on { BA_IVORY } else { 0x374b52 },
+            Msg.Open { menu: .BassStep { step: i, octave: false, x: col, y: 18.0 + BA_DOWN } })
+        bass_key(mut v, key + 1, x, 345.0 + BA_DOWN, 49.0, 27.0, "Octave of step ${i + 1}", octave, 0x374b52,
+            Msg.Open { menu: .BassStep { step: i, octave: true, x: col, y: 162.0 + BA_DOWN } })
         if s.on {
-            bass_key(mut v, key + 2, x, 378.0, 49.0, 27.0, "Accent of step ${i + 1}", if accent { "A" } else { "·" }, if accent { BA_HOT } else { 0x374b52 }, Msg.Bass { msg: .Accent { step: i } })
+            bass_key(mut v, key + 2, x, 378.0 + BA_DOWN, 49.0, 27.0, "Accent of step ${i + 1}", if accent { "A" } else { "·" }, if accent { BA_HOT } else { 0x374b52 }, Msg.Bass { msg: .Accent { step: i } })
             if i + 1 < steps.len() {
-                bass_key(mut v, key + 3, x, 411.0, 49.0, 27.0, "Slide of step ${i + 1}", if s.slide { "S" } else { "·" }, if s.slide { BA_MINT } else { 0x374b52 }, Msg.Bass { msg: .Slide { step: i } })
+                bass_key(mut v, key + 3, x, 411.0 + BA_DOWN, 49.0, 27.0, "Slide of step ${i + 1}", if s.slide { "S" } else { "·" }, if s.slide { BA_MINT } else { 0x374b52 }, Msg.Bass { msg: .Slide { step: i } })
             }
         }
-        bass_key(mut v, key + 4, x, 444.0, 49.0, 27.0, "Rest of step ${i + 1}", if s.on { "·" } else { "R" }, if s.on { 0x374b52 } else { 0xb8cdcf }, Msg.Bass { msg: .Rest { step: i } })
+        bass_key(mut v, key + 4, x, 444.0 + BA_DOWN, 49.0, 27.0, "Rest of step ${i + 1}", if s.on { "·" } else { "R" }, if s.on { 0x374b52 } else { 0xb8cdcf }, Msg.Bass { msg: .Rest { step: i } })
     }
 }
 
 pub fn draw_bass_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let .Some(d) = m.dock else { return }
-    block(mut v, 0.0, 0.0, 1000.0, 490.0, rgb(BA_INK))
+    block(mut v, 0.0, 0.0, 1000.0, 620.0, rgb(BA_INK))
     block(mut v, 6.0, 5.0, 988.0, 185.0, rgb(0xf6faf7))
     block(mut v, 6.0, 8.0, 988.0, 181.0, rgb(0xcdd8d8))
     block(mut v, 6.0, 171.0, 988.0, 18.0, rgb(0xb6c5c7))
@@ -97,8 +104,9 @@ pub fn draw_bass_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     write(mut v, "BASS  /  16", 26.0, 14.0, 150.0, 22.0, BA_INK, ui.Font.sized(18.0, ui.FACE_BOLD))
     block(mut v, 146.0, 22.0, 510.0, 3.0, rgb(BA_INK))
     block(mut v, 146.0, 27.0, 86.0, 3.0, rgb(0xb94c28))
-    block(mut v, 6.0, 190.0, 988.0, 294.0, rgb(BA_DARK))
-    write(mut v, "PATTERN", 24.0, 204.0, 70.0, 18.0, BA_MINT, small)
+    block(mut v, 6.0, 190.0, 988.0, 128.0, rgb(BA_DARK))
+    block(mut v, 6.0, 190.0 + BA_DOWN, 988.0, 294.0, rgb(BA_DARK))
+    write(mut v, "PATTERN", 24.0, 204.0 + BA_DOWN, 70.0, 18.0, BA_MINT, small)
     let clip = bass_clip(m, d.track)
     let steps: Option<Vec<BassStep>> = .None
     let active = -1i32
@@ -108,11 +116,12 @@ pub fn draw_bass_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         active = bass_lamp(m, d.track, c)
         info = if steps.is_some() { c.name.clone() } else { NOT_STEPS }
     }
-    write(mut v, info, 94.0, 204.0, 700.0, 18.0, BA_IVORY, ui.Font.sized(13.0, 0))
+    write(mut v, info, 94.0, 204.0 + BA_DOWN, 700.0, 18.0, BA_IVORY, ui.Font.sized(13.0, 0))
     // Finish painting the face before opening the first child control.
     bass_keys(mut v, m, steps ?? [], x.params[catalog.ACID_ACCENT_OVER.to_u64()], active)
+    draw_bass_show(mut v, m, x, 988.0, 128.0)
     if steps.is_some() || (clip.is_none() && !m.launch.open) {
-        bass_key(mut v, 1, 819.0, 199.0, 157.0, 29.0, "Another pattern", if steps.is_some() { "Another pattern" } else { "New pattern" }, BA_MINT, Msg.Bass { msg: .Another })
+        bass_key(mut v, 1, 819.0, 199.0 + BA_DOWN, 157.0, 29.0, "Another pattern", if steps.is_some() { "Another pattern" } else { "New pattern" }, BA_MINT, Msg.Bass { msg: .Another })
     }
     let knobs = [catalog.ACID_CUTOFF, catalog.ACID_RESONANCE, catalog.ACID_AMOUNT, catalog.ACID_DECAY, catalog.ACID_ACCENT, catalog.ACID_SLIDE,
         catalog.ACID_SQUARE, catalog.ACID_TUNE, catalog.ACID_DRIVE, catalog.ACID_ACCENT_OVER, catalog.ACID_PRESSURE, catalog.ACID_LEVEL]

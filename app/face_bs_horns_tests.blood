@@ -12,7 +12,7 @@ test "bs_horns exposes all the settings, turns Level and changes the horn at the
     let track = s.model.song.add_track("Horns") ?? 0
     let id = s.model.song.set_instrument(track, catalog.BS_HORNS) ?? 0
     std.hot.box_put<State>(h, move s)
-    assert app_face_open(h, id, 980.0, 560.0, true) && app_face_front(h, 1)
+    assert app_face_open(h, id, 980.0, 640.0, true) && app_face_front(h, 1)
     let header = [0u32; 32]
     let _ = step_surface(h, 1, 0, 0, 0, 0, mut header)
     let nodes = Vec.filled<ui.engine.A11yNode>(500, ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 })
@@ -25,13 +25,13 @@ test "bs_horns exposes all the settings, turns Level and changes the horn at the
         assert catalog.param(catalog.BS_HORNS, i) is .Some(p) && labels.contains(p.name)
     }
     let before = horn_setting(h, id, catalog.BS_LEVEL)
-    let _ = step_surface(h, 2, 4, 0, 900 * 16, 336 * 16, mut header)
-    let _ = step_surface(h, 3, 3, 0, 900 * 16, 376 * 16, mut header)
-    let _ = step_surface(h, 4, 5, 0, 900 * 16, 376 * 16, mut header)
+    let _ = step_surface(h, 2, 4, 0, 900 * 16, 416 * 16, mut header)
+    let _ = step_surface(h, 3, 3, 0, 900 * 16, 456 * 16, mut header)
+    let _ = step_surface(h, 4, 5, 0, 900 * 16, 456 * 16, mut header)
     assert horn_setting(h, id, catalog.BS_LEVEL) < before && app_face_waits(h)
     let trumpet = horn_setting(h, id, catalog.BS_INSTRUMENT).to_u32()
-    let _ = step_surface(h, 5, 4, 0, 99 * 16, 59 * 16, mut header)
-    let _ = step_surface(h, 6, 5, 0, 99 * 16, 59 * 16, mut header)
+    let _ = step_surface(h, 5, 4, 0, 99 * 16, 91 * 16, mut header)
+    let _ = step_surface(h, 6, 5, 0, 99 * 16, 91 * 16, mut header)
     let alto = horn_setting(h, id, catalog.BS_INSTRUMENT).to_u32()
     assert alto == 5 && horn_bell_height(trumpet) != horn_bell_height(alto)
     assert app_face_front(h, 0) && app_face_close(h) && close_surface(h)

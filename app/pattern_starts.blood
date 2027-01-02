@@ -6,11 +6,7 @@ namespace app;
 priv const HEAR_PATTERN: f64 = 3.0
 priv const HUSH_PATTERN: f64 = 4.0
 
-priv const START_KINDS_W: f64 = 112.0
-priv const START_NAME_W: f64 = 180.0
-priv const START_HEAR_W: f64 = 60.0
-/// As many as the largest kind has, so that the list keeps its size.
-priv const START_ROWS: u32 = 15
+priv const START_ROWS: u32 = 8
 /// Those that the person has kept come after the kinds of the catalog.
 priv const KEPT_KIND: u64 = 4
 
@@ -19,6 +15,11 @@ pub struct PatternStarts {
     /// The chosen kind, none for that of the pattern that is open.
     kind: Option<u64> = .None
     heard: Option<u32> = .None
+    queued: Option<(u32, u64)> = .None
+    began: u64 = 0
+    cursor: Option<u32> = .None
+    last: Option<(u32, u32)> = .None
+    watching: bool = false
     pub plan: Vec<f64> = []
 }
 
@@ -26,6 +27,8 @@ pub struct PatternStarts {
 pub enum StartMsg {
     Open
     Kind { kind: u64 }
+    /// Goes to the card after or before the one at `from`.
+    Walk { from: Option<u32>, down: bool }
     /// Plays the pattern at this place of the list of `Model.sound_at`, or stops it.
     Hear { place: u32 }
 }
@@ -38,29 +41,77 @@ priv fn Model.open_note_pattern(m: Model) -> Option<session.Device> {
 }
 
 /// Handles a message of the list.
-pub fn Model.on_starts(mut m: Model, msg: StartMsg) {
+pub fn Model.on_starts(mut m: Model, msg: StartMsg, mut cmds: ui.Cmds<Msg>) {
     let .Some(x) = m.open_note_pattern() else { return }
     m.menu = starts_menu(0)
     match msg {
-        .Open => m.starts.kind = .None
-        .Kind { kind } => { m.starts.kind = .Some(kind); m.hush_start() }
-        .Hear { place } => {
-            // The list stays as it was turned.
+        .Open => {
+            m.starts.kind = .None
+            m.starts.watching = true
+            m.starts.cursor = m.sound_place(x)
+            if m.starts.cursor is .Some(place) {
+                m.starts.last = .Some((x.id, place))
+                m.menu = starts_menu(m.start_page(x, place))
+            }
+        }
+        .Kind { kind } => {
+            if kind > KEPT_KIND { return }
+            m.starts.kind = .Some(kind)
+            m.starts.cursor = .None
+            m.hush_start()
+            cmds.focus(start_tab_id(kind))
+        }
+        .Walk { from, down } => {
+            let places = m.start_places(x, m.start_kind(x))
+            if places.is_empty() { return }
+            let at = places.find_index({ i => from == .Some(i) })
+            let i = if at is .Some(k) { (k + if down { 1 } else { places.len() - 1 }) % places.len() } else if down { 0 } else { places.len() - 1 }
+            let place = places[i]
+            m.starts.cursor = .Some(place)
             m.menu = starts_menu(m.start_page(x, place))
-            if m.starts.heard == .Some(place) { m.hush_start(); return }
+            cmds.focus(start_card_id(i, place))
+            if m.starts.heard.is_some() || m.starts.queued.is_some() { m.queue_start(x, place) }
+        }
+        .Hear { place } => {
+            m.menu = starts_menu(m.start_page(x, place))
+            if m.starts.heard == .Some(place) || m.starts.queued is .Some((p, _)) && p == place { m.hush_start(); return }
             if m.taking() { m.notice = stop_first("listen to a pattern"); return }
-            m.starts.plan = m.start_plan(x, place)
-            if m.starts.plan.is_empty() { m.hush_start(); return }
-            if m.preview.playing { m.preview_play(false) }
-            quiet_idea(mut m)
-            if m.clock.playing { stop(mut m, m.position()) }
-            m.starts.heard = .Some(place)
-            m.ask(SOUND_FILE, HEAR_PATTERN)
+            m.starts.cursor = .Some(place)
+            m.queue_start(x, place)
         }
     }
 }
 
+// At rest the first press supplies beat one. During playback, keep the old sound until the next beat.
+priv fn Model.queue_start(mut m: Model, x: session.Device, place: u32) {
+    if !m.clock.playing && m.starts.heard.is_none() { m.play_start(x, place); return }
+    let tick = 60000000000.0 / m.tempo_here().bpm
+    let phase = if m.clock.playing { std.f64.fract(m.playhead()) } else { std.f64.fract(std.u64.saturating_sub(m.clock.now, m.starts.began).to_f64() / tick) }
+    m.starts.queued = .Some((place, m.clock.now + ((1.0 - phase) * tick).to_u64()))
+}
+
+priv fn Model.play_start(mut m: Model, x: session.Device, place: u32) {
+    m.starts.queued = .None
+    m.starts.plan = m.start_plan(x, place)
+    if m.starts.plan.is_empty() { m.hush_start(); return }
+    if m.preview.playing { m.preview_play(false) }
+    quiet_idea(mut m)
+    if m.clock.playing { stop(mut m, m.position()) }
+    m.starts.heard = .Some(place)
+    m.starts.began = m.clock.now
+    m.ask(SOUND_FILE, HEAR_PATTERN)
+}
+
+fn Model.tick_starts(mut m: Model) {
+    if m.starts.queued is .Some((place, at)) && m.clock.now >= at {
+        if m.open_note_pattern() is .Some(x) && m.menu is .Instrument { menu: .Sounds { .. } } { m.play_start(x, place) }
+        else { m.hush_start() }
+    }
+    if m.starts.heard.is_some() { m.stale = true }
+}
+
 fn Model.hush_start(mut m: Model) {
+    m.starts.queued = .None
     if m.starts.heard.is_none() { return }
     m.start_ended()
     m.ask(SOUND_FILE, HUSH_PATTERN)
@@ -77,11 +128,16 @@ pub fn Model.start_ended(mut m: Model) -> bool {
 
 /// A pattern is heard only while the list is open and the song rests.
 pub fn Model.check_starts(mut m: Model) {
-    if !(m.menu is .Instrument { menu: .Sounds { .. } }) || m.clock.playing || m.open_note_pattern().is_none() { m.hush_start() }
+    let open = m.menu is .Instrument { menu: .Sounds { .. } }
+    if !open && m.starts.watching {
+        m.starts.watching = false
+        if m.open_note_pattern() is .Some(x) && m.sound_place(x) is .Some(place) { m.starts.last = .Some((x.id, place)) }
+    }
+    if !open || m.clock.playing && m.starts.queued.is_none() || m.open_note_pattern().is_none() { m.hush_start() }
 }
 
 // The places of a kind in the list of `Model.sound_at`, where the own patterns come first.
-priv fn Model.start_places(m: Model, x: session.Device, kind: u64) -> Vec<u32> {
+fn Model.start_places(m: Model, x: session.Device, kind: u64) -> Vec<u32> {
     let own = m.own_for(x).len().to_u32()
     if kind == KEPT_KIND { return [i for i in 0..own] }
     [own + i for i in 0..catalog.preset_count(x.kind) if catalog.pattern_group(i) == catalog.PATTERN_GROUPS[kind]]
@@ -93,9 +149,11 @@ priv fn Model.start_kind_of(m: Model, x: session.Device, place: u32) -> u64 {
 }
 
 // The kind that shows: the chosen one, or that of the open pattern.
-priv fn Model.start_kind(m: Model, x: session.Device) -> u64 {
+fn Model.start_kind(m: Model, x: session.Device) -> u64 {
     if m.starts.kind is .Some(k) && (k < KEPT_KIND || k == KEPT_KIND && !m.own_for(x).is_empty()) { return k }
-    if m.sound_place(x) is .Some(place) { m.start_kind_of(x, place) } else { 0 }
+    if m.sound_place(x) is .Some(place) { return m.start_kind_of(x, place) }
+    if m.starts.last is .Some((id, place)) && id == x.id && place < m.own_for(x).len().to_u32() + catalog.preset_count(x.kind) { return m.start_kind_of(x, place) }
+    0
 }
 
 // Where the page with this place begins.
@@ -107,7 +165,7 @@ priv fn Model.start_page(m: Model, x: session.Device, place: u32) -> u32 {
 // Listening
 
 // The settings at a place of the list.
-priv fn Model.start_values(m: Model, x: session.Device, place: u32) -> Vec<f64> {
+fn Model.start_values(m: Model, x: session.Device, place: u32) -> Vec<f64> {
     let own = m.own_for(x)
     let i = place.to_u64()
     if i < own.len() { return m.own.book.sounds[own[i]].devices[0].params.clone() }
@@ -162,40 +220,3 @@ priv fn Model.start_plan(m: Model, x: session.Device, place: u32) -> Vec<f64> {
 // Drawing
 
 priv fn ask_starts(msg: StartMsg) -> Msg { Msg.Device { msg: .Starts { msg } } }
-
-/// The list: the kinds on the left, and beside them the patterns of one, each with a button to hear it.
-pub fn draw_pattern_starts(mut v: ui.View<Msg>, m: Model, x: session.Device, y: f64, first: u32) {
-    let shown = m.start_kind(x)
-    let places = m.start_places(x, shown)
-    let selected = m.sound_place(x)
-    let list_w = START_NAME_W + START_HEAR_W
-    let w = START_KINDS_W + list_w
-    let from = std.num.min(first, places.len().to_u32() / START_ROWS * START_ROWS).to_u64()
-    let end = std.num.min(from + START_ROWS.to_u64(), places.len())
-    panel(mut v, m, m.w - w - 12.0, y, w, (START_ROWS + 1).to_f64() * ITEM_H) { mut v =>
-        v.row("starts", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            v.col("kinds", ui.Box { w: px(START_KINDS_W), h: .Fill }) { mut v =>
-                for i in 0..KEPT_KIND { v.col_ix(i, ui.Box {}) { mut v => item(mut v, "kind", catalog.PATTERN_GROUPS[i], START_KINDS_W, i == shown, ask_starts(.Kind { kind: i })) } }
-                if !m.own_for(x).is_empty() { item(mut v, "kept", "My patterns", START_KINDS_W, shown == KEPT_KIND, ask_starts(.Kind { kind: KEPT_KIND })) }
-                v.space()
-                sound_commands(mut v, "Save sound…", false, START_KINDS_W)
-            }
-            v.col("patterns", ui.Box { w: px(list_w), h: .Fill }) { mut v =>
-                for i in from..end { v.row_ix(i, ui.Box { h: px(ITEM_H) }) { mut v =>
-                    let (name, chosen) = m.sound_at(x, places[i])
-                    item(mut v, "sound", name, START_NAME_W, selected == .Some(places[i]), move chosen)
-                    let on = m.starts.heard == .Some(places[i])
-                    value_button(mut v, "hear", if on { "Stop $name" } else { "Listen to $name" }, if on { "Stop" } else { "Listen" }, if on { .On } else { .Plain },
-                        START_HEAR_W, ITEM_H, ui.Font.aligned(11.0, 0, .Center), ask_starts(.Hear { place: places[i] }))
-                } }
-                v.space()
-                if places.len() > START_ROWS.to_u64() {
-                    v.row("turn", ui.Box { h: px(ITEM_H) }) { mut v =>
-                        if from > 0 { item(mut v, "earlier", "Earlier", list_w / 2.0, false, Msg.Open { menu: starts_menu(from.to_u32() - START_ROWS) }) }
-                        if end < places.len() { item(mut v, "more", "More", list_w / 2.0, false, Msg.Open { menu: starts_menu(end.to_u32()) }) }
-                    }
-                }
-            }
-        }
-    }
-}

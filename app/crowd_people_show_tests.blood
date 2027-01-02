@@ -1,0 +1,26 @@
+namespace app;
+
+test "crowd points follow the number, distance and width of the voices" {
+    let p = [4.0f64, 100.0, 2.0, 1.0, 50.0, 100.0, 100.0, 70.0]
+    let a = crowd_points(p, [], 320.0, 160.0)
+    assert a.len() == 4 && a[0].shade != a[1].shade
+    p[0] = catalog.CROWD_MOST.to_f64()
+    let b = crowd_points(p, [], 320.0, 160.0)
+    assert b.len() == catalog.CROWD_MOST
+    p[3] = 60.0
+    let c = crowd_points(p, [], 320.0, 160.0)
+    assert c[0].size < b[0].size
+    p[5] = 0.0
+    let d = crowd_points(p, [], 320.0, 160.0)
+    assert d[0].x > c[0].x
+}
+
+test "crowd points jump together only at full togetherness and stand still in silence" {
+    let quiet = Passed { before: SILENT, after: SILENT, cut: 0.0 }
+    let peaks = Vec.filled(4, quiet)
+    peaks.push(Passed { before: -6.0, after: -6.0, cut: 0.0 })
+    for i in 0..catalog.CROWD_MOST { assert crowd_rise(peaks, i, 100.0) == crowd_rise(peaks, 0, 100.0) }
+    assert crowd_rise(peaks, 0, 0.0) > crowd_rise(peaks, 1, 0.0)
+    peaks.push(quiet)
+    for i in 0..catalog.CROWD_MOST { assert crowd_rise(peaks, i, 0.0) == 0.0 }
+}

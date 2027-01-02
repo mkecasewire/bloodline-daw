@@ -31,10 +31,11 @@ pub enum Topic {
     // What is on a panel without being a setting.
     Pad, KitPiece, KitPlace, Layer, Operator, Mover, Shape, Band, Source, Registration, Hear
     ChooseFile, OwnTable, SaveTable, EchoShape, AddEcho, NoteSteps, FitPhase, AddToBranch
-    LayerBorder, SoftBlend, ByLoudness, Evenly, LayerMix, EvenOut, WideBlend, KickCurve, TailKey, KeepKick, Credit, FootSwitch, PatchBox, PatchStart
+    LayerBorder, SoftBlend, ByLoudness, Evenly, LayerMix, EvenOut, WideBlend, KickCurve, TailKey, KeepKick, Credit, FootSwitch, PatchBox, PatchStart, NoisePicture
+    /// The picture of an effect, for what has no explanation of its own in it.
+    Drawing { kind: u32 }
 }
 
-@derive(Copy)
 pub struct Explain {
     /// Belongs to the person: the host keeps it, and turns it on for somebody who has never chosen.
     pub on: bool = false
@@ -43,30 +44,82 @@ pub struct Explain {
     focus: Option<Topic> = .None
     /// The keyboard moved last, not the pointer.
     pub keyed: bool = false
+    /// Help beside the control. The host keeps it; it is on until somebody turns it off.
+    pub beside: bool = true
+    /// Where the control under the pointer or the keyboard is.
+    pub at: ui.Rect = ui.Rect.zero()
+    /// The card is showing.
+    pub look_open: bool = false
+    /// A card has already come after a rest, so the next control shows at once.
+    pub warm: bool = false
+    /// Which rest a delayed opening belongs to.
+    pub rest: u64 = 0
+    read_at: u64 = 0
+    label: str = ""
+    knob: Option<Knob> = .None
 }
 
 @derive(Copy)
 pub enum ExplainMsg {
     Toggle
-    Over { topic: Option<Topic> }
-    Focus { topic: Option<Topic> }
+    Beside
+    Over { topic: Option<Topic>, at: ui.Rect = ui.Rect.zero() }
+    /// The pointer is somewhere in the picture of an effect of this kind, or has left it.
+    Inside { kind: Option<u32> }
+    Focus { topic: Option<Topic>, knob: Option<Knob> = .None, at: ui.Rect = ui.Rect.zero() }
+    Rest { gen: u64 }
+    Cool { gen: u64 }
+    Card { event: poraui.HoverCardEvent }
 }
 
 /// Handles the messages of the explanations.
 pub fn Model.on_explain(mut m: Model, msg: ExplainMsg) {
     match msg {
         .Toggle => {
-            m.explain = Explain { on: !m.explain.on }
+            m.explain = Explain { on: !m.explain.on, beside: m.explain.beside }
             m.clamp_view()
             m.notice = if !m.explain.on { "Explain is off." } else if m.has_explained() { "" } else { "Explain is on. Point at a control in the full view." }
         }
-        .Over { topic } => {
+        .Beside => {
+            m.explain.beside = !m.explain.beside
+            m.explain.look_open = false
+            m.explain.warm = false
+            m.menu = .Preferences { page: .Appearance }
+        }
+        .Over { topic, at } => {
             m.explain.over = topic
             m.explain.keyed = false
+            if at.w > 0.0 && at.h > 0.0 { m.explain.at = at }
             // A step of a pattern has a pointer of its own as well.
             if topic.is_none() { m.hover = .None }
         }
-        .Focus { topic } => { m.explain.focus = topic; m.explain.keyed = topic.is_some() }
+        .Inside { kind } => {
+            if kind is .Some(k) {
+                if topic_of_grab(m.hover).is_none() && (m.explain.over.is_none() || m.explain.over is .Some(.Drawing { .. })) {
+                    m.explain.over = .Some(.Drawing { kind: k })
+                    m.explain.keyed = false
+                }
+            } else if m.explain.over is .Some(.Drawing { .. }) { m.explain.over = .None }
+        }
+        .Focus { topic, knob, at } => {
+            m.explain.knob = knob
+            m.explain.focus = topic
+            m.explain.keyed = topic.is_some()
+            if at.w > 0.0 && at.h > 0.0 { m.explain.at = at }
+        }
+        .Cool { gen } => if gen == m.explain.rest { m.explain.warm = false }
+        .Rest { gen } => {
+            if gen == m.explain.rest && m.look_ready() { m.explain.look_open = true; m.explain.warm = true }
+        }
+        .Card { event } => {
+            match event {
+                .Close => { m.explain.look_open = false }
+                .Leave { zone: .Trigger, .. } | .Leave { zone: .Panel, .. } => {
+                    if m.explain.over.is_none() && m.explain.focus.is_none() { m.explain.look_open = false }
+                }
+                _ => ()
+            }
+        }
     }
 }
 
@@ -93,6 +146,8 @@ pub fn Model.forget_explained(mut m: Model, before: Explained) {
     if gone { m.explain.focus = .None }
     if gone || before.menu && !now.menu {
         m.explain.over = .None
+        m.explain.look_open = false
+        m.explain.warm = false
         if topic_of_grab(m.hover).is_some() { m.hover = .None }
     }
 }
@@ -123,6 +178,7 @@ priv fn topic_of_area(area: Area) -> Option<Topic> {
         .Knob { knob } | .Fader { knob } => topic_of_knob(knob)
         .Setting { id, index, .. } | .Drawbar { id, index } => .Some(.Setting { id, index })
         .Handle { id, across, up } => topic_of_handle(id, across, up)
+        .PhaseWave { id } => .Some(.Setting { id, index: catalog.FIT_DELAY.to_u32() })
         // Columns side by side share their explanation.
         .Columns { id, first, .. } => .Some(.Setting { id, index: first })
         .NotePattern => .Some(.NoteSteps)
@@ -137,7 +193,7 @@ priv fn topic_of_grab(grab: Grab) -> Option<Topic> {
     match grab {
         .Tempo => .Some(.Bar { button: .Tempo })
         .Knob { knob } | .Fader { knob } => topic_of_knob(knob)
-        .Setting { id, index, .. } | .Drawbar { id, index } | .PictureHandle { id, index } => .Some(.Setting { id, index })
+        .Setting { id, index, .. } | .Drawbar { id, index } | .PictureHandle { id, index } | .HistoryLine { id, index } => .Some(.Setting { id, index })
         .Handle { id, across, up } => topic_of_handle(id, across, up)
         .Band { id, band } => {
             let first = (band * catalog.BAND_PARAMS).to_u32()
@@ -164,10 +220,10 @@ priv fn topic_of_handle(id: u32, across: Option<u32>, up: Option<u32>) -> Option
 }
 
 // The control to explain: the one that is dragged, or the one that the pointer or the keyboard reached last.
-priv fn Model.topic(m: Model) -> Option<Topic> {
+pub fn Model.topic(m: Model) -> Option<Topic> {
     if m.drag is .Some(d) { return topic_of_grab(d.grab) }
     if m.explain.keyed { return m.explain.focus }
-    if m.explain.over is .Some(t) { return .Some(t) }
+    if m.explain.over is .Some(t) && (topic_of_grab(m.hover).is_none() || !(t is .Drawing { .. })) { return .Some(t) }
     if m.hover is .None { m.explain.focus } else { topic_of_grab(m.hover) }
 }
 
@@ -195,6 +251,10 @@ pub fn Model.explanation(m: Model, topic: Topic) -> Option<str> {
         .Field { field } => .Some(clip_field_text(field))
         .SendBy { to } => .Some("To ${track_name(m, to)}. ${control_text(.Send)}")
         .SendTo { to } => .Some("To ${track_name(m, to)}. ${control_text(.SendLevel)}")
+        // Their buttons at a clip have an icon and no word.
+        .Split => .Some("${m.with_key("Split", "Ctrl+E")}. ${control_text(topic)}")
+        .Duplicate => .Some("${m.with_key("Duplicate", "Ctrl+D")}. ${control_text(topic)}")
+        .Delete => .Some("${m.with_key("Delete", "Delete")}. ${control_text(topic)}")
         _ => .Some(control_text(topic))
     }
 }
@@ -284,8 +344,47 @@ priv fn control_text(topic: Topic) -> str {
         .Credit => "Opens a page about who made this instrument, or about what you may do with it."
         .PatchBox => "A part of the sound. Click it for its knobs. Drag from the socket on its right to the left side of another box to draw a cable."
         .PatchStart => "Puts a small patch here that shows one idea. Press it, hold a note, and try what stands below."
+        .NoisePicture => "Shows the sound that comes in, the noise, and what goes out, from low to high. The gap between in and out is what was taken away."
+        .Drawing { kind } => drawing_text(kind)
         .Setting { .. } | .Pair { .. } | .Title { .. } | .Bar { .. } | .Field { .. } | .SendBy { .. } | .SendTo { .. } => ""
     }
+}
+
+// What the picture of an effect shows, where its parts do not say it themselves.
+priv fn drawing_text(kind: u32) -> str {
+    match kind {
+        catalog.DELAY | catalog.ECHO => "Shows each repeat as a bar: when it comes, how loud it is and on which side. Press it and use the arrow keys to read the repeats one by one."
+        catalog.LIMITER => "Shows the last seconds: the peaks that came in, what went out, and in between what was held back. Press the words below to hear them read."
+        catalog.STEREO_TOOL => "Shows from which directions the sound comes after the effect. Turning one side over helps when a recording sounds hollow in mono."
+        catalog.DYNAMIC_EQ => "Shows six ranges from low to high. A range is turned down only while it is louder than its limit; drag a point to move it."
+        catalog.MULTIBAND => "Shows lows, mids and highs side by side: how loud each is, and how much it is turned down now."
+        catalog.RESONATORS => "Shows the six tones that ring with the sound, and how loud each rings now."
+        catalog.WORN => "Shows how the speed wandered in the last four seconds. A flat line is a steady tape, a wavy one sounds more worn."
+        catalog.STEP_FX => "Changes the sound in steps. Choose what moves, then draw how much in each step; the buttons make a new pattern from this one."
+        catalog.WARMTH => "Shows what Bass and air adds to the sound, from low to high. Taller bars are more new overtones."
+        catalog.DISTORTION => "Shows which overtones Distortion adds, from low to high. More Drive makes more and taller bars."
+        catalog.BUS_GLUE => "Shows how much Glue turned the sound down in the last four seconds. One to three decibels hold a group together."
+        catalog.SATURATOR => "Shows how loud parts are bent, and which part of the curve the sound uses now. Choose one of the four small curves; Tube is a gentle start."
+        catalog.DOUBLER => "Shows the copies beside the voice: how late, how far to the side and how much out of tune each is."
+        catalog.SHIFTER => "Shows tones of the sound and where Shifter moves them. A small shift beats slowly, a large one sounds like a bell."
+        catalog.NOTE_CANON => "Shows which voice plays your notes again, how much later and how much higher or lower."
+        catalog.NOTE_SMOOTH => "Shows how each voice walks from chord to chord. Short steps sound smooth."
+        _ => ""
+    }
+}
+
+/// Explains the picture of an effect that was just drawn, wherever no part of it explains itself.
+pub fn teach_drawing(mut v: ui.View<Msg>, m: Model, kind: u32) {
+    if !m.explain.on || drawing_text(kind).is_empty() { return }
+    let inside = m.explain.over is .Some(.Drawing { .. })
+    let waits = m.drag.is_none() && (m.explain.over.is_none() || m.explain.keyed)
+    v.on_input(|move e| {
+        match e.kind {
+            .Move => if waits { .Send(.Explain { msg: .Inside { kind: .Some(kind) } }) } else { .Pass }
+            .Leave => if inside { .Send(.Explain { msg: .Inside { kind: .None } }) } else { .Pass }
+            _ => .Pass
+        }
+    })
 }
 
 /// The explanation of a control for its description, or nothing while explanations are off.
@@ -313,19 +412,23 @@ pub fn heed(m: Model, e: ui.InputEvent, topic: Topic) -> ui.Reply<Msg> {
     if !m.explain.on && !(e.kind is .Down { .. }) { return .Pass }
     match e.kind {
         .Down { button: .Right, .. } => if topic is .Setting { id, index } { pointer(m, e, .Setting { id, index, strip: false }) } else { .Pass }
-        .Move => if m.drag.is_some() || m.explain.over == .Some(topic) && !m.explain.keyed { .Pass } else { .Send(.Explain { msg: .Over { topic: .Some(topic) } }) }
+        .Move => if m.drag.is_some() || m.explain.over == .Some(topic) && !m.explain.keyed { .Pass } else { .Send(.Explain { msg: .Over { topic: .Some(topic), at: e.rect } }) }
         .Leave => if m.explain.over == .Some(topic) { .Send(.Explain { msg: .Over { topic: .None } }) } else { .Pass }
-        .Focus => .Send(.Explain { msg: .Focus { topic: .Some(topic) } })
+        .Focus => .Send(.Explain { msg: .Focus { topic: .Some(topic), at: e.rect } })
         .Blur => .Send(.Explain { msg: .Focus { topic: .None } })
         _ => .Pass
     }
 }
 
 /// The same for the keyboard on a slider, whose pointer `Model.hover` follows.
-pub fn heed_focus(m: Model, area: Area, here: bool) -> ui.Reply<Msg> {
+pub fn heed_focus(m: Model, area: Area, here: bool) -> ui.Reply<Msg> { heed_focus_at(m, area, here, ui.Rect.zero()) }
+
+/// The same, with the place of the slider for the card beside it.
+pub fn heed_focus_at(m: Model, area: Area, here: bool, at: ui.Rect) -> ui.Reply<Msg> {
     let topic = topic_of_area(area)
     if !m.explain.on || topic.is_none() { return .Pass }
-    .Send(.Explain { msg: .Focus { topic: if here { topic } else { .None } } })
+    let slider: Option<Knob> = match area { .Knob { knob } | .Fader { knob } => .Some(knob), _ => .None }
+    .Send(.Explain { msg: .Focus { topic: if here { topic } else { .None }, at, knob: slider } })
 }
 
 /// Writes an explanation in two lines of the status bar, `w` wide.
@@ -380,8 +483,21 @@ pub fn app_explain(handle: u64, set: u32) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     if set <= 1 {
-        s.model.explain = Explain { on: set == 1 }
+        s.model.explain = Explain { on: set == 1, beside: s.model.explain.beside }
         s.model.stale = true
     }
     s.model.explain.on
+}
+
+/// Whether help appears beside a control. `set` is 1 for yes, 0 for no and anything else to only ask.
+@export("app_explain_beside")
+pub fn app_explain_beside(handle: u64, set: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if set <= 1 {
+        s.model.explain.beside = set == 1
+        s.model.explain.look_open = false
+        s.model.stale = true
+    }
+    s.model.explain.beside
 }

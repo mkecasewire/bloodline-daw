@@ -1,0 +1,99 @@
+/// Hears each hit before and after the Transient shaper, for the picture of the open effect.
+namespace fx
+
+/// How long one step of the outline is, in seconds.
+pub const HIT_STEP_S: f64 = 0.002
+/// Steps that are kept until someone reads them, which is an eighth of a second.
+pub const HIT_STEPS: u64 = 64
+/// Numbers for each step: the level before and after in dB, and the share of Attack in the change, from 0 to 1.
+pub const HIT_EACH: u64 = 3
+/// What `HitEar.read` writes: how many steps passed since the last read, then the newest `HIT_STEPS` of them, the oldest first.
+pub const HITS_HEARD: u64 = 1 + HIT_STEPS * HIT_EACH
+/// The quietest level it reports, in dB.
+pub const HIT_SILENT: f64 = -120.0
+/// Between the waves of a low note the outline falls by no more than about 6 dB.
+priv const HIT_FALL_MS: f64 = 15.0
+
+/// One side of the effect: the outline of the louder channel, and the step that it is in.
+@derive(Copy)
+priv struct HitSide { env: f64 = 0.0, most: f64 = 0.0, frames: u64 = 0, steps: u64 = 0 }
+
+/// Listens before and after the effect. Both sides must get the same number of frames between two reads.
+pub struct HitEar {
+    priv every: u64
+    priv fall: f64
+    priv sides: [HitSide; 2]
+    priv attack: f64 = 0.0
+    priv sustain: f64 = 0.0
+    /// Stays while neither asks for anything, because what one did dies away with the sound.
+    priv share: f64 = 0.5
+    priv ring: Vec<f32>
+}
+
+/// An ear for a rate from 8000 to 192000.
+pub fn HitEar.new(rate: f32) -> Option<HitEar> {
+    if !(rate >= 8000.0 && rate <= 192_000.0) { return .None }
+    let hz = rate.to_f64()
+    .Some(HitEar {
+        every: std.num.max(1, frames_in(HIT_STEP_S, hz)), fall: decay_of(HIT_FALL_MS, hz)
+        sides: [HitSide {}; 2], ring: Vec.filled(HIT_STEPS * HIT_EACH, 0.0)
+    })
+}
+
+/// Hears what goes into the effect.
+@budget(max_heap_allocs: 0)
+pub fn HitEar.before(mut e: HitEar, left: [f32], right: [f32]) { e.follow(0, left, right) }
+
+/// Hears what comes out, and by how many dB Attack and Sustain change it now; see `Device.shaped`.
+@budget(max_heap_allocs: 0)
+pub fn HitEar.after(mut e: HitEar, left: [f32], right: [f32], by: (f64, f64)) {
+    e.attack += std.f64.abs(by.0)
+    e.sustain += std.f64.abs(by.1)
+    e.follow(1, left, right)
+}
+
+@budget(max_heap_allocs: 0)
+priv fn HitEar.follow(mut e: HitEar, side: u64, left: [f32], right: [f32]) {
+    if left.len() != right.len() { return }
+    let s = e.sides[side]
+    for i in 0..left.len() {
+        let x = std.num.max(within(finite(left[i]), LOUDEST).abs(), within(finite(right[i]), LOUDEST).abs()).to_f64()
+        s.env = settle_f64(std.num.max(x, s.env * e.fall))
+        s.most = std.num.max(s.most, s.env)
+        s.frames += 1
+        if s.frames < e.every { continue }
+        let at = s.steps % HIT_STEPS * HIT_EACH
+        e.ring[at + side] = std.num.max(HIT_SILENT, 20.0 * std.f64.log10(std.num.max(1.0e-6, s.most))).to_f32()
+        if side == 1 {
+            let both = e.attack + e.sustain
+            if both > 0.0 { e.share = e.attack / both }
+            e.ring[at + 2] = e.share.to_f32()
+            e.attack = 0.0
+            e.sustain = 0.0
+        }
+        s.most = 0.0
+        s.frames = 0
+        s.steps += 1
+    }
+    e.sides[side] = s
+}
+
+/// Writes the steps since the last call, if `out` holds `HITS_HEARD` numbers, and begins anew.
+@budget(max_heap_allocs: 0)
+pub fn HitEar.read(mut e: HitEar, mut out: [f32]) {
+    if out.len() < HITS_HEARD { return }
+    let steps = e.sides[1].steps
+    let n = std.num.min(steps, HIT_STEPS)
+    out[0] = std.num.min(steps, 1_000_000).to_f32()
+    for i in 0..HIT_STEPS * HIT_EACH { out[1 + i] = if i < n * HIT_EACH { e.ring[((steps - n) * HIT_EACH + i) % (HIT_STEPS * HIT_EACH)] } else { 0.0 } }
+    for s in 0..2u64 { e.sides[s].steps = 0 }
+}
+
+/// Forgets everything.
+@budget(max_heap_allocs: 0)
+pub fn HitEar.reset(mut e: HitEar) {
+    e.sides = [HitSide {}; 2]
+    e.attack = 0.0
+    e.sustain = 0.0
+    e.share = 0.5
+}

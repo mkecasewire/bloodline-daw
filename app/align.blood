@@ -6,8 +6,8 @@ priv const ALIGN_START: u32 = 109
 priv const ALIGN_CANCEL: u32 = 110
 priv const ALIGN_DONE: u32 = 111
 
-priv const ALIGN_W: f64 = 420.0
-priv const ALIGN_H: f64 = 128.0
+priv const ALIGN_W: f64 = 476.0
+priv const ALIGN_H: f64 = 526.0
 /// So little before the song is no more than rounding, in seconds.
 priv const EARLY_S: f64 = 0.0005
 priv const MOST_ROOM: f64 = 1000.0
@@ -16,10 +16,20 @@ priv const NOTE_LETTERS: u64 = 66
 
 /// Commands of the Line up panel.
 @derive(Copy, Eq)
-pub enum AlignAction { Start, Cancel, MakeRoom }
+pub enum AlignAction { Start, Cancel, MakeRoom, Compare, Page { next: bool }
+    Pull { id: u32, pixel: i32 }, Slide { pixel: i32 }, Release, Drop, Nudge { id: u32, by: i32 } }
 
 /// What the Line up panel knows about aligning selected clips to the first one.
 pub struct AlignState {
+    before: Vec<f64> = []
+    after: bool = true
+    top: u64 = 0
+    mark: u64 = 0
+    revision: u64 = 0
+    pull: u32 = 0
+    pixel: i32 = 0
+    origin: f64 = 0.0
+    shift: f64 = 0.0
     pub running: bool = false
     pub progress: f64 = 0.0
     pub note: str = ""
@@ -38,6 +48,28 @@ priv fn picked_audio_clips(m: Model) -> Vec<u32> {
 priv fn on_align(mut m: Model, action: AlignAction) {
     match action {
         .Start => start_align(mut m)
+        .Compare => m.aligning.after = !m.aligning.after
+        .Page { next } => m.aligning.top = if next { std.num.min(m.aligning.target_ids.len(), m.aligning.top + ALIGN_PAGE) } else { std.u64.saturating_sub(m.aligning.top, ALIGN_PAGE) }
+        .Pull { id, pixel } => if m.song.clip(id) is .Some(c) {
+            m.aligning.origin = session.beats_to_seconds(c.start, m.bpm())
+            m.aligning.pull = id
+            m.aligning.pixel = pixel
+            m.aligning.shift = 0.0
+        }
+        .Slide { pixel } => if m.song.clip(m.aligning.ref_id) is .Some(first) {
+            let duration = m.bpm().between(first.start, first.end(m.bpm()))
+            m.aligning.shift = (pixel.to_f64() - m.aligning.pixel.to_f64()) * duration / ((ALIGN_W - 28.0) * 0.82)
+        }
+        .Drop => m.aligning.pull = 0
+        .Release => if m.aligning.pull != 0 {
+            let (id, at) = (m.aligning.pull, m.aligning.origin + m.aligning.shift)
+            m.aligning.pull = 0
+            align_change(mut m, id, at)
+        }
+        .Nudge { id, by } => if m.song.clip(id) is .Some(c) {
+            let at = session.beats_to_seconds(c.start, m.bpm())
+            align_change(mut m, id, at + by.to_f64() / 1000.0)
+        }
         .Cancel => cancel_align(mut m)
         .MakeRoom => make_room(mut m)
     }
@@ -54,7 +86,9 @@ priv fn start_align(mut m: Model) {
     }
     let ref_id = audio[0]
     let target_ids = [audio[i] for i in 1..audio.len()]
-    m.aligning = AlignState { running: true, progress: 0.0, note: "Lining up clips…", ref_id, target_ids }
+    let before: Vec<f64> = []
+    for id in target_ids { if m.song.clip(id) is .Some(c) { before.push(session.beats_to_seconds(c.start, m.bpm())) } }
+    m.aligning = AlignState { before: move before, mark: m.song.history_mark(), revision: m.song.revision(), running: true, progress: 0.0, note: "Lining up clips…", ref_id, target_ids }
     m.menu = .Align
     m.ask(ALIGN_START, ref_id.to_f64())
     m.stale = true
@@ -158,6 +192,7 @@ priv fn align_apply(mut m: Model, ids: [u32], ok: [u32], offsets_s: [f64], confi
         return false
     }
     let still = moves.view_of().all({ x => m.song.clip(x.0) is .Some(c) && (x.1 - c.start).abs() < 0.000001 })
+    m.aligning.mark = m.song.history_mark()
     if !m.song.set_clip_starts(moves) {
         m.aligning.running = false
         m.aligning.progress = 0.0
@@ -168,6 +203,7 @@ priv fn align_apply(mut m: Model, ids: [u32], ok: [u32], offsets_s: [f64], confi
         return false
     }
     m.aligning.running = false
+    m.aligning.revision = m.song.revision()
     m.aligning.progress = 1.0
     if any_flipped {
         m.aligning.note = "Clips lined up. One is upside down compared to the first, so turning it upside down (inverting polarity) may help."
@@ -176,7 +212,7 @@ priv fn align_apply(mut m: Model, ids: [u32], ok: [u32], offsets_s: [f64], confi
     } else {
         m.aligning.note = if still { "The clips were lined up already. Nothing was moved." } else { lined_up(ids.len()) }
         m.notice = m.aligning.note.clone()
-        m.menu = .None
+        m.menu = .Align
     }
     m.ask(ALIGN_DONE, 1.0)
     m.stale = true
@@ -224,7 +260,7 @@ priv fn align_panel(mut v: ui.View<Msg>, m: Model) {
     } else {
         "Lining up clips…"
     }
-    panel(mut v, m, (m.w - ALIGN_W) / 2.0, m.h / 3.0, ALIGN_W, ALIGN_H) { mut v =>
+    panel(mut v, m, (m.w - ALIGN_W) / 2.0, std.f64.max(0.0, (m.h - ALIGN_H) / 2.0), ALIGN_W, ALIGN_H) { mut v =>
         v.col("align", ui.Box { h: .Fill, pad: ui.Insets.all(14.0), gap: 10.0 }) { mut v =>
             line(mut v, "title", "Line up", 13.0, ui.FACE_SEMIBOLD, TEXT)
             let lines: Vec<str> = []
@@ -237,6 +273,7 @@ priv fn align_panel(mut v: ui.View<Msg>, m: Model) {
                     block(mut v, 0.0, 0.0, bar_w * std.f64.clamp(x.progress, 0.0, 1.0), 6.0, rgb(LINK))
                 }
             }
+            if x.before.len() == x.target_ids.len() { align_waves(mut v, m) }
             v.space()
             v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
                 v.space()

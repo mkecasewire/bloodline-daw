@@ -1,0 +1,60 @@
+namespace app;
+
+// Where the blocks of this colour begin.
+priv fn meter_blocks(r: Rig, colour: u32) -> Vec<(f64, f64)> {
+    let ink = rgb(colour)
+    let out: Vec<(f64, f64)> = []
+    for q in r.s.shell.core.fb.quads {
+        let (rect, c) = (std.simd.f32x4.to_array(q.rect), std.simd.f16x4.to_array(q.fill))
+        if c[0] == ink.r.to_f16() && c[1] == ink.g.to_f16() && c[2] == ink.b.to_f16() { out.push((rect[0].to_f64(), rect[1].to_f64())) }
+    }
+    out
+}
+
+// One picture of the playing mixer, with the same peak on the left of the first track alone.
+priv fn meter_picture(mut r: Rig, peak: f32) {
+    r.m.meters([(if i == 2 { peak } else { 0.0f32 }) for i in 0..6u64])
+    r.t += 20000000
+    r.m.tick(r.t)
+    r.redraw()
+}
+
+test "a peak of one sample lights the top with its number until it is clicked" {
+    let r = Rig.new()
+    r.m.mixer = true
+    r.m.transport(0.0, true)
+    meter_picture(mut r, 1.0)
+    assert r.controls("Clear the overload mark").is_empty() && !painted_text(r).contains("+2.0")
+    meter_picture(mut r, 1.26)
+    for _ in 0..300 { meter_picture(mut r, 0.0) }
+    let mark = r.controls("Clear the overload mark")
+    assert mark.len() == 1 && meter_blocks(r, SIGNAL).contains((mark[0].0, mark[0].1)) && painted_text(r).contains("+2.0")
+    r.press_button("Clear the overload mark")
+    assert !meter_blocks(r, SIGNAL).contains((mark[0].0, mark[0].1)) && !painted_text(r).contains("+2.0")
+}
+
+test "the line of a meter stays for two seconds and falls, and the filled part follows the average" {
+    let x = StripMark {}.moved(0.5, 0.02)
+    assert x.line == 0.5 && x.power.sqrt() < 0.2
+    for _ in 0..98 { x = x.moved(0.0, 0.02) }
+    assert x.line == 0.5 && x.power.sqrt() < 0.01
+    for _ in 0..27 { x = x.moved(0.0, 0.02) }
+    assert x.line < 0.3 && x.line > 0.1
+    // It never lies below the sound, and ends at nothing.
+    assert x.moved(0.4, 0.02).line == 0.4
+    for _ in 0..200 { x = x.moved(0.0, 0.02) }
+    assert x.line == 0.0 && x.power == 0.0
+    for _ in 0..200 { x = x.moved(0.5, 0.02) }
+    assert (x.power.sqrt() - 0.5).abs() < 0.001
+}
+
+test "a mixer that stands still draws no meters" {
+    let r = Rig.new()
+    r.m.mixer = true
+    r.m.transport(0.0, true)
+    for _ in 0..5 { meter_picture(mut r, 0.5) }
+    assert r.m.strip_mark(2).line == 0.5 && !meter_blocks(r, METER_LEVEL).is_empty()
+    r.m.transport(0.0, false)
+    meter_picture(mut r, 0.0)
+    assert r.m.meter_pace.marks.is_empty() && r.m.strip_mark(2).line == 0.0
+}

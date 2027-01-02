@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, test } from 'node:test'
 import { controlRole, forKeys, keyText, panelTitle, readShortcuts, shortcutCode, worksWhileTyping } from './blood-ui/host.js'
-import { ROLE } from './blood-ui/abi.js'
+import { A11Y_FLAG, ROLE } from './blood-ui/abi.js'
 import {
   createNoteInput,
   explainMidiError,
@@ -973,6 +973,26 @@ test('the value of a control can say that it is a slider, a clip or a picture to
 test('Tab does not stop at an area that only takes the pointer', () => {
   const controls = [{ role: ROLE.button, name: 'Mode' }, { role: ROLE.button, name: '' }, { role: ROLE.textField, name: '' }, { role: ROLE.switch, name: 'Loop' }]
   assert.deepEqual(forKeys(controls), [controls[0], controls[2], controls[3]])
+  // A tab of PoraUI has its text only as a value.
+  assert.deepEqual(forKeys([{ name: '', role: 7, flags: 16, value: 'Band 3\u00a0' }]), [{ name: 'Band 3', role: 7, flags: 16, value: '' }])
+})
+
+test('Tab stops at a list row whose words are in its value', () => {
+  const row = { role: ROLE.listItem, name: '', value: 'Bass and Kick, 50 to 90 Hz, at 0:09' }
+  assert.deepEqual(forKeys([row, { role: ROLE.button, name: '' }]).map((c) => c.name), [row.value])
+})
+
+test('a list row without a name is named by its value', () => {
+  const [row] = forKeys([{ role: ROLE.button, name: '', value: 'Voice', flags: 16 }, { role: ROLE.button, name: '', value: 'Edge', flags: 0 }])
+  assert.equal(row.name, 'Voice')
+  assert.equal(forKeys([{ role: ROLE.button, name: '', value: 'Edge', flags: 0 }]).length, 0)
+})
+
+test('a line of a list that has only a text is reached by the keyboard under that text', () => {
+  const line = { id: 1n, role: ROLE.listItem, name: '', value: '“Chords” at 1.1.1 · fits', flags: A11Y_FLAG.selectable }
+  const [heard, ...rest] = forKeys([line, { ...line, id: 2n, role: ROLE.button, flags: 0 }, { ...line, id: 3n, value: '' }])
+  assert.deepEqual(rest, [])
+  assert.deepEqual([heard.id, heard.name, heard.value], [1n, '“Chords” at 1.1.1 · fits', ''])
 })
 
 test('a panel over the page is named after its title, and a menu has none', () => {

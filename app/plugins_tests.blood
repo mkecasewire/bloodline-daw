@@ -15,6 +15,7 @@ test "a plugin is found by its name, added after the chosen effect and opened" {
     assert r.controls("Diva, u-he").is_empty() && r.controls("Compressor, Other").len() == 1
     assert [x.name.clone() for x in r.m.vst.known] == ["Compressor", "Diva", "Pro-Q 3"]
     r.m.vst.filter.set("fab q")
+    r.m.sync_plugin_look()
     r.redraw()
     assert r.controls("Compressor, Other").is_empty()
     r.click_on(0, "Pro-Q 3, FabFilter")
@@ -30,15 +31,16 @@ test "a plugin is found by its name, added after the chosen effect and opened" {
     assert kinds(r) == [catalog.EQUALISER]
 }
 
-test "a long list of plugins has pages, and the main track takes one too" {
+test "a long list of plugins can be searched, and the main track takes one too" {
     let r = effects_rig()
     let json = "[{\"id\":\"0\",\"name\":\"Plugin 10\",\"vendor\":\"\",\"instrument\":false}"
     for i in 11..36 { json = "${json},{\"id\":\"$i\",\"name\":\"Plugin $i\",\"vendor\":\"\",\"instrument\":false}" }
     assert r.m.set_plugins(std.bytes.of_str("$json]")) && !r.m.set_plugins([1u8, 2])
     r.click_on(0, "+ Add")
     r.click_on(0, "Plugin…")
-    r.click_on(0, "More")
-    r.click_on(0, "More")
+    r.m.vst.filter.set("Plugin 35")
+    r.m.sync_plugin_look()
+    r.redraw()
     assert r.controls("Plugin 29").is_empty() && r.controls("Plugin 35").len() == 1
     r.click_on(0, "Cancel")
     r.m.target_effects(0)

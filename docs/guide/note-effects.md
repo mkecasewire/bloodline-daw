@@ -120,6 +120,9 @@ are free to turn knobs or play a melody. It works for clips, the launcher and wh
 With **Only below**, one hand holds and the other plays freely. At **C3**, keys below C3 hold, and those from C3 up play as usual and
 leave the chord alone. At the top, every key holds.
 
+The picture shows every note that sounds: strong while you press it, pale when the effect holds it. Press a note to let go of this one, or
+**Let all go**. If not all of them fit, **+ 8 more** goes on to the others. On the small keyboard, drag the line of **Only below**. Notes of clips are shown too, but only **Stop** ends them.
+
 **Stop**, turning the effect off and choosing another track end all that is held. Changing **Kind of hold** does too. In the
 [arrangement](words.md#arrangement), held notes go on at most to the end of the track's last clip, and in the launcher to the end of their clip.
 
@@ -147,6 +150,9 @@ what you play, before any instrument. The clips keep all their notes.
 
 - **Lowest key** and **Highest key** let a part of the keyboard through. With two tracks, a bass can have the left hand and a
   piano the right. **Softest** and **Loudest** do the same for how hard notes are played.
+- **The field** beside the settings shows these four limits, with the keys from left to right and the strength from bottom to top. Drag
+  a side, a corner or the whole field. Each note lights up as a point, in colour if it plays and grey if not, and the
+  line below says why the last one was left out.
 - **Only** lets one note sound at a time: the highest, the lowest or the newest. The one before it ends and does not come back.
 - **Every** counts the notes that are left. **Every 2nd** plays the first, the third and so on, which thins out a hi-hat. In a chord
   it counts from the lowest note up.
@@ -154,6 +160,7 @@ what you play, before any instrument. The clips keep all their notes.
 - **Hold notes** keeps notes after you let go. **To next chord** ends them when you play the next chord. **To new keys** lets you add
   notes while a key is down, and ends them with the first key after you let go of all. **Stop** ends them too.
 - **Other notes** plays what does not pass softly, at a part of its strength. At 0% it is silent.
+  **Play the others softly** above the field switches it on and off.
 
 In the arrangement, held notes go on at most to the end of the track's last clip, and in the launcher to the end of their clip.
 Each round of a [loop](words.md#loop), or of a clip in the launcher, plays the same notes.
@@ -188,6 +195,10 @@ a bass line in its own range (**Low key** to **High key**).
 - **Busy** sets how many beats play, **Strict** keeps closer to chord roots and tones, and **Source** chooses between the
   **Chords of the song**, where it has some, and the **Held keys** alone.
 - The line counts the bars of the song, also in 3/4 or 6/8. **With the kick** needs a kick: where none plays, the panel says so.
+
+The picture beside the settings shows the next two bars of the line as it will play: each step, the chord above it and the notes of
+that chord as lighter lanes. What has played leaves on the left. Choose a style with the buttons above it, or drag **Busy** and watch
+the line change. Below it you read where the chords come from, or why the bass rests. Click **Window** for a larger picture.
 
 It plays the same notes live, in the arrangement, in the launcher, frozen and exported, and stops cleanly when you let go.
 

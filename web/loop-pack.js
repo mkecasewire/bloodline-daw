@@ -18,7 +18,7 @@ const NO_STEP = 1e-4
 const ABOUT = 'About this pack.txt'
 
 /** Has the end of a mix lead to its beginning. A seam that is no rougher than the sound around it stays as it is. */
-export function closeSeam(mix, rate) {
+export function closeSeam(mix, rate, onStep) {
   const { blocks, frames } = mix
   const length = Math.min(Math.round(SEAM_S * rate), frames >> 2)
   if (length < 2) return mix
@@ -31,6 +31,7 @@ export function closeSeam(mix, rate) {
     }
     const step = at(0) - at(frames - 1)
     if (Math.abs(step) <= 1.5 * rough + NO_STEP) continue
+    onStep?.()
     for (let i = 0; i < length; i++) {
       const place = frames - 1 - i
       const value = at(place) + step * (0.5 + 0.5 * Math.cos((Math.PI * i) / length))
@@ -79,7 +80,7 @@ export function loopSize(loop) {
  * Plays the plan of a loop at `projectRate` and returns its WAV file. `samples` are `[id, channels]`. With `fold` what rings on after
  * the end goes into the beginning, otherwise it is cut.
  */
-export async function makeLoop({ wasm, projectRate, plan, samples, fold, ...loop }) {
+export async function makeLoop({ wasm, projectRate, plan, samples, fold, ...loop }, onStep) {
   const { seconds, rate, bits, mono } = loop
   const engine = new Engine(await WebAssembly.compile(wasm), projectRate)
   for (const [id, channels] of samples) {
@@ -88,7 +89,7 @@ export async function makeLoop({ wasm, projectRate, plan, samples, fold, ...loop
   }
   const played = await renderMix(engine, plan, projectRate, { startSec: 0, endSec: toFrame(seconds, projectRate) / projectRate, foldTail: fold })
   const { frames, head, after } = frame(loop)
-  const mix = await mixAtRate(engine.x, closeSeam(played, projectRate), projectRate, rate, { loop: true, targetFrames: frames })
+  const mix = await mixAtRate(engine.x, closeSeam(played, projectRate, onStep), projectRate, rate, { loop: true, targetFrames: frames })
   const [, ...sound] = await encodeWav(mono ? toMono(mix) : mix, rate, { bits, wasm: engine.x })
   return join(head, ...(mono ? sound.map((part) => leftOnly(part, bits / 8)) : sound), after)
 }
@@ -98,7 +99,7 @@ export async function makeLoop({ wasm, projectRate, plan, samples, fold, ...loop
  * as the engine plays it at `rate`, or to nothing if it is missing, and `make(job, transfer)` runs `makeLoop` in a worker.
  * `onProgress(part, words)` hears how far it is. Resolves to the ZIP, its name and the number of loops.
  */
-export async function savePack({ app, rate, load, make }, onProgress = () => {}, signal) {
+export async function savePack({ app, rate, load, make, listen }, onProgress = () => {}, signal) {
   const pack = app.plan()
   if (!pack) throw Error('the song cannot be read')
   const { bits, mono, fold, loops } = pack
@@ -127,12 +128,18 @@ export async function savePack({ app, rate, load, make }, onProgress = () => {},
           samples.push([id, found.channels.map((data) => data.slice())])
         }
         signal?.throwIfAborted()
-        const { file, error } = await make({ projectRate: rate, plan, samples, fold, ...loop }, samples.flatMap(([, sides]) => sides.map((data) => data.buffer)))
+        const { file, error, step } = await make({ projectRate: rate, plan, samples, fold, ...loop }, samples.flatMap(([, sides]) => sides.map((data) => data.buffer)))
         if (error) throw Error(`${name}: ${error}`)
+        if (listen) await listen(file, step)
         yield file
       },
     })
     if (midi) files.push({ name: midi, blob: new Blob([app.midi(i)]) })
+  }
+  if (listen) {
+    if (loops.length !== 1) throw Error('Choose one loop to hear')
+    for await (const _ of files[1].chunks()) signal?.throwIfAborted()
+    return
   }
   // The writer goes back to complete the heads of the files.
   const file = await zipFiles(files, (part) => onProgress((far = Math.max(far, part)), words), signal)
@@ -142,8 +149,9 @@ export async function savePack({ app, rate, load, make }, onProgress = () => {},
 if (typeof WorkerGlobalScope !== 'undefined') {
   onmessage = async ({ data }) => {
     try {
-      const file = await makeLoop(data)
-      postMessage({ file }, [file.buffer])
+      let step = false
+      const file = await makeLoop(data, () => { step = true })
+      postMessage({ file, step }, [file.buffer])
     } catch (error) {
       postMessage({ error: error instanceof WebAssembly.RuntimeError || error instanceof RangeError ? 'there is not enough memory' : error.message })
     }

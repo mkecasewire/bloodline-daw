@@ -389,8 +389,11 @@ export function controlRole(value) {
   return { kind, now, value: text, ...(about && { about }) }
 }
 // Bloodline: areas that only take the pointer, such as the edge that is dragged to make a panel higher, have no name. The
-// keyboard and screen readers would stop at them for nothing.
-export const forKeys = controls => controls.filter(c => c.name || c.role === ROLE.textField)
+// keyboard and screen readers would stop at them for nothing. PoraUI gives the tabs and the choices of a list only a value, which is
+// then the name.
+export const forKeys = controls => controls
+  .map(c => c.name || !c.value || !(c.flags & A11Y_FLAG.selectable || c.role === ROLE.listItem) || c.value.startsWith('\u0001') ? c : { ...c, name: c.value.trim(), value: '' })
+  .filter(c => c.name || c.role === ROLE.textField)
 // Bloodline: the title of a panel that lies over the page: its first text of 13 pixels or more. Menus have none.
 export const panelTitle = runs => runs.find(r => r.overlay && r.size >= 13 && r.text.trim())?.text ?? ''
 const setAttr = (node, name, value) => {
@@ -1098,7 +1101,7 @@ export async function start(opts = {}) {
   }
   const [wasmRes, renRes] = await Promise.allSettled([
     opts.app ?? opts.wasmModule ?? load(opts.wasmUrl).then(r => r.arrayBuffer()), // Bloodline: compiled while the scripts load.
-    renderer(back, onDeviceLost, overlayBack, opts.problems), // Bloodline
+    renderer(back, onDeviceLost, overlayBack, opts.problems, opts.close), // Bloodline
   ])
   let destroyRenderer = renRes.status === 'fulfilled' ? renRes.value[2] : () => {}
   if (wasmRes.status === 'rejected') { destroyRenderer(); removeCreatedOverlays(); throw wasmRes.reason }

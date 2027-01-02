@@ -1,0 +1,135 @@
+/// Rings, the line of the last rounds, and the bar of the question, for "Train your ears…".
+namespace app;
+
+/// Last ten finished rounds of each of the six games. Each round is how many answers were right.
+@derive(std.Json)
+pub struct EarRounds {
+    pub games: Vec<Vec<u32>> = []
+}
+
+priv const EAR_ROUND_GAMES: u64 = 6
+priv const EAR_ROUND_KEEP: u64 = 10
+/// Keeps the last rounds, as `app_ear_rounds` writes them.
+priv const KEEP_EAR_ROUNDS: u32 = 386
+
+/// Six empty lists, one for each game.
+pub fn EarRounds.fresh() -> EarRounds {
+    let games: Vec<Vec<u32>> = []
+    for _ in 0..EAR_ROUND_GAMES { games.push([]) }
+    EarRounds { games }
+}
+
+/// True when every round is a count of right answers and there are at most ten of them.
+pub fn EarRounds.sound(r: EarRounds) -> bool {
+    if r.games.len() != EAR_ROUND_GAMES { return false }
+    for g in r.games {
+        if g.len() > EAR_ROUND_KEEP { return false }
+        for n in g { if n > EAR_QUESTIONS { return false } }
+    }
+    true
+}
+
+/// The last ten rounds of one game, or none.
+pub fn EarRounds.of(r: EarRounds, place: u64) -> Vec<u32> {
+    if place < r.games.len() { r.games[place].clone() } else { [] }
+}
+
+/// Adds a finished round and drops anything older than the last ten.
+pub fn EarRounds.add(mut r: EarRounds, place: u64, right: u32) {
+    if r.games.len() != EAR_ROUND_GAMES { r = EarRounds.fresh() }
+    if place >= r.games.len() || right > EAR_QUESTIONS { return }
+    r.games[place].push(right)
+    if r.games[place].len() > EAR_ROUND_KEEP { r.games[place].drop_front(r.games[place].len() - EAR_ROUND_KEEP) }
+}
+
+/// The mean of the last ten rounds, from 0 to 10. Zero when there is no round yet.
+pub fn ear_ring_mean(rounds: [u32]) -> f64 {
+    if rounds.is_empty() { return 0.0 }
+    let from = if rounds.len() > EAR_ROUND_KEEP { rounds.len() - EAR_ROUND_KEEP } else { 0 }
+    let (sum, n) = (0.0f64, 0.0f64)
+    for i in from..rounds.len() {
+        if rounds[i] > EAR_QUESTIONS { return 0.0 }
+        sum += rounds[i].to_f64()
+        n += 1.0
+    }
+    if n == 0.0 { 0.0 } else { sum / n }
+}
+
+/// Whether the later half of the last rounds is higher than the earlier half.
+pub fn ear_goes_up(rounds: [u32]) -> Option<bool> {
+    if rounds.len() < 2 { return .None }
+    let mid = rounds.len() / 2
+    let (early, late) = (0.0f64, 0.0f64)
+    for i in 0..mid { early += rounds[i].to_f64() }
+    for i in mid..rounds.len() { late += rounds[i].to_f64() }
+    let a = early / mid.to_f64()
+    let b = late / (rounds.len() - mid).to_f64()
+    if b > a + 0.05 { .Some(true) } else if b + 0.05 < a { .Some(false) } else { .None }
+}
+
+priv fn ear_trend_words(rounds: [u32]) -> str {
+    match ear_goes_up(rounds) {
+        .Some(true) => "Going up"
+        .Some(false) => "Going down"
+        .None => if rounds.is_empty() { "No rounds yet" } else { "Holding" }
+    }
+}
+
+/// Asks the browser to keep the last rounds.
+pub fn Model.keep_ear_rounds(mut m: Model) { m.ask(KEEP_EAR_ROUNDS, 0.0) }
+
+/// One ring for a game, the mean of its last ten rounds, and a small line of those rounds.
+pub fn draw_ear_ring(mut v: ui.View<Msg>, m: Model, place: u64, name: str) {
+    let rounds = m.ear_rounds.of(place)
+    let mean = ear_ring_mean(rounds)
+    let t = pora_theme(m)
+    let ring = poraui.ChartData.new(
+        [name.clone()],
+        [poraui.ChartSeries { label: name.clone(), values: [mean] }],
+        poraui.core.ChartFormat.Fixed { places: 1 }
+    ).with_range(.Some(0.0), .Some(EAR_QUESTIONS.to_f64()))
+    let trend_vals: Vec<f64> = if rounds.is_empty() { [0.0] } else { [x.to_f64() for x in rounds] }
+    let trend_names: Vec<str> = ["${i + 1}" for i in 0..trend_vals.len()]
+    let trend = poraui.ChartData.new(trend_names, [poraui.ChartSeries { label: name.clone(), values: trend_vals }], poraui.core.ChartFormat.Fixed { places: 0 })
+        .with_range(.Some(0.0), .Some(EAR_QUESTIONS.to_f64()))
+    poraui.radial_chart(
+        mut v, "ring", name.clone(), ring, poraui.ChartState.new(), t,
+        poraui.Radial { size: 48.0, thickness: 5.0, gap: 2.0, width: 48.0, legend: false, animate: false },
+        { _ => Msg.Ears { action: .Open } }
+    )
+    poraui.sparkline(mut v, "line", "${name}: last rounds", trend, t, poraui.Sparkline { width: if m.reduced() { 56.0 } else { 72.0 }, height: 22.0, fill: false, animate: false, endpoint: true })
+}
+
+/// The words under a game: whether the last rounds go up, and their mean.
+pub fn ear_ring_line(rounds: [u32]) -> str {
+    "${ear_trend_words(rounds)} · ${short_number(ear_ring_mean(rounds), 1)} of $EAR_QUESTIONS"
+}
+
+/// The bar of the question during a game.
+pub fn draw_ear_progress(mut v: ui.View<Msg>, m: Model, number: u32) {
+    let share = std.f64.clamp(number.to_f64() / EAR_QUESTIONS.to_f64(), 0.0, 1.0).to_f32()
+    let wide = if m.reduced() { 280.0f32 } else { EAR_INNER.to_f32() }
+    poraui.progress_bar(mut v, "question", "Question $number of $EAR_QUESTIONS", .Some(share), pora_theme(m), poraui.Progress { width: wide, height: 8.0, show_value: false })
+}
+
+/// Writes the last rounds as JSON if `out` is long enough; returns the bytes it needs.
+@export("app_ear_rounds")
+pub fn app_ear_rounds(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let kept = if s.model.ear_rounds.sound() { s.model.ear_rounds.clone() } else { EarRounds.fresh() }
+    let len = out.len()
+    copy_text(std.json.encode(kept), mut out[0..len])
+}
+
+/// Takes back what `app_ear_rounds` wrote. False, and no change, if it is damaged.
+@export("app_ear_rounds_load")
+pub fn app_ear_rounds_load(handle: u64, json: [u8]) -> bool {
+    let kept = std.json.decode_bytes<EarRounds>(json) catch { std.json.Bad { .. } => return false }
+    if !kept.sound() { return false }
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.ear_rounds = kept
+    s.model.stale = true
+    true
+}

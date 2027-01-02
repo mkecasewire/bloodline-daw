@@ -99,7 +99,7 @@ test "switching language in Preferences happens live without changing the song" 
     let (before, revision) = (r.m.song.save(), r.m.song.revision())
     r.click_on(0, "Open preferences")
     r.click_on(0, "Appearance")
-    r.click_on(0, language_label(.De))
+    r.choose(language_label(.En), language_label(.De))
     assert r.m.prefs.lang == .De
     assert r.m.menu == (Menu.Preferences { page: .Appearance })
     assert [e for e in r.m.effects if e.0 == 231] == [(231, 1.0)]

@@ -444,3 +444,31 @@ test "the new settings of the sampler give the same for every block size" {
         if once.is_empty() { once = all } else { assert once == all }
     }
 }
+
+test "eight notes have eight places with their loudness, which jump back at the end of the loop and fade after the key" {
+    let sample = hiss(4800)
+    let i = make(SAMPLER, RATE)
+    set_all(mut i, [(SAMPLER_VELOCITY, 0.0), (SAMPLER_LEVEL, 0.5), (SAMPLER_RELEASE, 0.1), (SAMPLER_LOOP, 1.0), (SAMPLER_LOOP_START, 0.5)])
+    // Each semitone is a little faster, and the one at 60 reads a frame for each frame.
+    for k in 0..8u32 { assert i.note_on(60 + k, 1.0) }
+    let out: [f32; 20] = [9.0; 20]
+    let _ = play(mut i, sample, 3600)
+    assert i.heads(4800, mut out) == 16 && out[16] == 9.0
+    for k in 0..8u64 { assert out[2 * k] > 0.5 && out[2 * k] <= 1.0 && (out[2 * k + 1] - 0.5).abs() < 0.01 }
+    for k in 1..8u32 { i.note_off(60 + k) }
+    let _ = play(mut i, sample, 9600)
+    assert i.heads(4800, mut out) == 2
+    // 13200 frames are four and a half rounds of 2400 behind the first half, 15000 are another three quarters.
+    assert (out[0] - 0.75).abs() < 0.001
+    let _ = play(mut i, sample, 1800)
+    assert i.heads(4800, mut out) == 2 && (out[0] - 0.625).abs() < 0.001
+    i.note_off(60)
+    let last = out[1]
+    for _ in 0..3 {
+        let _ = play(mut i, sample, 1200)
+        assert i.heads(4800, mut out) == 2 && out[1] < last * 0.7
+        last = out[1]
+    }
+    let _ = play(mut i, sample, 9600)
+    assert i.heads(4800, mut out) == 0
+}

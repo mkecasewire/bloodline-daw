@@ -1,0 +1,304 @@
+/// The field of the Vowels effect: each vowel at its first two resonances, and a handle that is the vowel now.
+namespace app;
+
+/// What the field asks of the song.
+@derive(Copy)
+pub enum VowelFieldMsg {
+    /// A named vowel was chosen.
+    Pick { vowel: u32 }
+    /// The field was pressed; the drag itself goes through the picture.
+    Hold
+}
+
+/// The track colours of U, O, A, E and I, in that order.
+priv const VOWEL_INK: [u32; 5] = [5, 1, 0, 3, 4]
+/// Hue of the colour area under the vowels.
+priv const VOWEL_HUE: f32 = 28.0
+priv const VOWEL_PAD: f64 = 22.0
+priv const VOWEL_MARK: f64 = 22.0
+priv const VOWEL_ROW: f64 = 26.0
+
+/// Draws the vowel field of `stored` in a box of `w` by `h`. The same function serves the panel and a larger window.
+pub fn draw_vowel_field(mut v: ui.View<Msg>, m: Model, stored: session.Device, w: f64, h: f64) {
+    let x = m.heard(m.moved(stored))
+    if x.kind != catalog.VOWEL || w < 48.0 || h < 48.0 { return }
+    let voice = std.num.min(x.params[catalog.VOW_VOICE.to_u64()].to_u64(), catalog.VOW_VOICES.len() - 1)
+    let size = std.f64.max(1.0, x.params[catalog.VOW_SIZE.to_u64()])
+    let (f1_lo, f1_hi, f2_lo, f2_hi) = vowel_field_range(voice, size)
+    let field_h = std.f64.max(48.0, h - VOWEL_ROW)
+    let area_w = std.f64.max(48.0, w - 2.0 * VOWEL_PAD)
+    let area_h = std.f64.max(48.0, field_h - 2.0 * VOWEL_PAD)
+    let sounding = vowel_field_sounding(m, x)
+    let (f1, f2) = vowel_field_formants(m, x, voice, size)
+    let colour = vowel_field_colour_hz(f1, f2, f1_lo, f1_hi, f2_lo, f2_hi)
+    let movement = x.params[catalog.VOW_MOVEMENT.to_u64()].to_u64()
+    v.stack("vowel-field", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        at_place(mut v, 39, VOWEL_PAD, VOWEL_PAD) { mut v =>
+            // Drawn only: PoraUI names this "Saturation and brightness". The hit area on top is the vowel.
+            v.decorative()
+            poraui.color_area(mut v, "area", colour, pora_theme(m), poraui.ColorArea { width: area_w.to_f32(), height: area_h.to_f32(), radius: .Some(0.0), disabled: true }) { _ =>
+                Msg.VowelField { msg: .Pick { vowel: 0 } }
+            }
+        }
+        at_place(mut v, 38, VOWEL_PAD, VOWEL_PAD) { mut v =>
+            let clear = invisible(mut v)
+            v.button_box("vowel-drag", "Vowel field", px(area_w), px(area_h), clear, Msg.VowelField { msg: .Hold })
+            describe_slider(mut v, sounding / 4.0, vowel_field_said(x, sounding))
+            v.on_input(|move e| { pointer(m, e, .Curve) })
+        }
+        let over = v.style(ui.Style { overlay: true, blocks_input: false })
+        v.stack("marks", ui.Box { w: px(w), h: px(field_h), style: over }) { mut v =>
+            v.decorative()
+            v.canvas_static("path", ui.Size { w: w.to_f32(), h: field_h.to_f32() }) { mut ctx =>
+                vowel_field_paint(mut ctx, x, voice, size, f1_lo, f1_hi, f2_lo, f2_hi, w, field_h, movement)
+            }
+        }
+        // Texts of their own box: a text written after the first child of a box is not painted.
+        v.stack("names", ui.Box { w: px(w), h: px(field_h), style: over }) { mut v =>
+            v.decorative()
+            write(mut v, "F2", 4.0, 2.0, 28.0, 12.0, DIM_TEXT, ui.Font.sized(10.0, 0))
+            write(mut v, "F1", w - 22.0, field_h - 16.0, 18.0, 12.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
+            for i in 0..5u64 {
+                // Above the handle, which would cover it.
+                let (cx, cy) = vowel_field_xy(i.to_f64(), voice, size, f1_lo, f1_hi, f2_lo, f2_hi, w, field_h)
+                vowel_field_name(mut v, catalog.VOWELS[i], cx, cy - 23.0, 13.0)
+            }
+            if movement != 0 {
+                let (fx, fy) = vowel_field_xy(x.params[catalog.VOW_FROM.to_u64()], voice, size, f1_lo, f1_hi, f2_lo, f2_hi, w, field_h)
+                let (tx, ty) = vowel_field_xy(x.params[catalog.VOW_TO.to_u64()], voice, size, f1_lo, f1_hi, f2_lo, f2_hi, w, field_h)
+                if fx == tx && fy == ty { vowel_field_name(mut v, "From, To", fx, fy + 10.0, 48.0) } else {
+                    vowel_field_name(mut v, "From", fx, fy + 10.0, 30.0)
+                    vowel_field_name(mut v, "To", tx, ty + 10.0, 18.0)
+                }
+            }
+        }
+        let gap = 2.0
+        let each = std.f64.max(18.0, (w - 4.0 * gap) / 5.0)
+        for i in 0..5u64 {
+            at_place(mut v, 40 + i, i.to_f64() * (each + gap), field_h + 2.0) { mut v =>
+                let name = "Vowel ${catalog.VOWELS[i]}"
+                value_button(mut v, "vowel-${i}", name, catalog.VOWELS[i].clone(), if std.f64.abs(sounding - i.to_f64()) < 0.5 { .On } else { .Plain }, each, VOWEL_MARK, ui.Font.aligned(11.0, ui.FACE_BOLD, .Center), Msg.VowelField { msg: .Pick { vowel: i.to_u32() } })
+            }
+        }
+    }
+}
+
+// A word around `x`, on a ground of its own so that it can be read on every colour of the field.
+priv fn vowel_field_name(mut v: ui.View<Msg>, text: str, x: f64, y: f64, w: f64) {
+    block(mut v, x - w / 2.0, y, w, 13.0, rgb(FIELD))
+    write(mut v, text, x - w / 2.0, y, w, 13.0, TEXT, ui.Font.aligned(10.0, ui.FACE_SEMIBOLD, .Center))
+}
+
+/// Where the handle sits now, as a place from 0 (U) to 4 (I) when the mouth moves by hand, or from From to To otherwise.
+pub fn vowel_field_sounding(m: Model, x: session.Device) -> f64 {
+    if x.kind != catalog.VOWEL { return 0.0 }
+    let movement = x.params[catalog.VOW_MOVEMENT.to_u64()].to_u64()
+    if movement == 0 { return std.f64.clamp(x.params[catalog.VOW_VOWEL.to_u64()], 0.0, 4.0) }
+    let from = std.f64.clamp(x.params[catalog.VOW_FROM.to_u64()], 0.0, 4.0)
+    let to = std.f64.clamp(x.params[catalog.VOW_TO.to_u64()], 0.0, 4.0)
+    from + vowel_field_way(m, x) * (to - from)
+}
+
+/// Takes a named vowel into the song.
+pub fn Model.on_vowel_field(mut m: Model, asked: VowelFieldMsg) {
+    let .Some(d) = m.dock else { return }
+    let .Some(found) = m.song.device(d.device) else { return }
+    let stored = found.to_owned()
+    if stored.kind != catalog.VOWEL { return }
+    let x = m.heard(stored)
+    match asked {
+        .Pick { vowel } => vowel_field_choose(mut m, x, vowel.to_f64())
+        .Hold => ()
+    }
+}
+
+/// Where the colour area of the open Vowels field lies, or `.None` if it is not on screen.
+pub fn Model.vowel_field_area(m: Model, stored: session.Device) -> Option<Frame> {
+    let .Some(c) = m.picture_plot(stored) else { return .None }
+    let w = c.w + PLOT_X + 8.0
+    let h = c.h + PLOT_Y + 20.0
+    let field_h = std.f64.max(48.0, h - VOWEL_ROW)
+    .Some(Frame { x: c.x - PLOT_X + VOWEL_PAD, y: c.y - PLOT_Y + VOWEL_PAD, w: std.f64.max(48.0, w - 2.0 * VOWEL_PAD), h: std.f64.max(48.0, field_h - 2.0 * VOWEL_PAD) })
+}
+
+/// Which setting a press on the field takes: Vowel, or the nearer of From and To.
+pub fn vowel_field_held(m: Model, x: session.Device, px: f64, py: f64) -> u32 {
+    if x.params[catalog.VOW_MOVEMENT.to_u64()].to_u64() == 0 { return catalog.VOW_VOWEL }
+    let place = vowel_field_place_at(m, x, px, py)
+    let step = std.f64.round(std.f64.clamp(place, 0.0, 4.0))
+    let from = x.params[catalog.VOW_FROM.to_u64()]
+    let to = x.params[catalog.VOW_TO.to_u64()]
+    if std.f64.abs(step - from) <= std.f64.abs(step - to) { catalog.VOW_FROM } else { catalog.VOW_TO }
+}
+
+/// Moves the held setting to the vowel under the pointer.
+pub fn Model.drag_vowel_field(mut m: Model, id: u32, index: u32, t: Touch) {
+    let .Some(found) = m.song.device(id) else { return }
+    let x = m.heard(found.to_owned())
+    if x.kind != catalog.VOWEL { return }
+    let place = vowel_field_place_in(x, t.x, t.y, t.left, t.top, t.width, t.height)
+    if index == catalog.VOW_VOWEL {
+        let _ = write_setting(mut m, id, index, std.f64.clamp(place, 0.0, 4.0))
+        return
+    }
+    let _ = write_setting(mut m, id, index, std.f64.round(std.f64.clamp(place, 0.0, 4.0)))
+}
+
+priv fn vowel_field_said(x: session.Device, sounding: f64) -> str {
+    if x.params[catalog.VOW_MOVEMENT.to_u64()].to_u64() == 0 { return catalog.vowel_text(sounding) }
+    let from = std.num.min(x.params[catalog.VOW_FROM.to_u64()].to_u64(), 4)
+    let to = std.num.min(x.params[catalog.VOW_TO.to_u64()].to_u64(), 4)
+    "between ${catalog.VOWELS[from]} and ${catalog.VOWELS[to]}"
+}
+
+priv fn vowel_field_place_at(m: Model, x: session.Device, px: f64, py: f64) -> f64 {
+    let .Some(area) = m.vowel_field_area(x) else { return 0.0 }
+    vowel_field_place_in(x, px, py, area.x, area.y, area.w, area.h)
+}
+
+priv fn vowel_field_place_in(x: session.Device, px: f64, py: f64, left: f64, top: f64, w: f64, h: f64) -> f64 {
+    let voice = std.num.min(x.params[catalog.VOW_VOICE.to_u64()].to_u64(), catalog.VOW_VOICES.len() - 1)
+    let size = std.f64.max(1.0, x.params[catalog.VOW_SIZE.to_u64()])
+    let (f1_lo, f1_hi, f2_lo, f2_hi) = vowel_field_range(voice, size)
+    let sat = std.f64.clamp((px - left) / std.f64.max(1.0, w), 0.0, 1.0)
+    let bri = 1.0 - std.f64.clamp((py - top) / std.f64.max(1.0, h), 0.0, 1.0)
+    let f2 = f2_hi - sat * (f2_hi - f2_lo)
+    let f1 = f1_lo + (1.0 - bri) * (f1_hi - f1_lo)
+    vowel_field_nearest(f1, f2, voice, size, x.params[catalog.VOW_MOVEMENT.to_u64()].to_u64() != 0)
+}
+
+priv fn vowel_field_choose(mut m: Model, x: session.Device, place: f64) {
+    let movement = x.params[catalog.VOW_MOVEMENT.to_u64()].to_u64()
+    if movement == 0 {
+        let _ = write_setting(mut m, x.id, catalog.VOW_VOWEL, std.f64.clamp(place, 0.0, 4.0))
+        return
+    }
+    let step = std.f64.round(std.f64.clamp(place, 0.0, 4.0))
+    let from = x.params[catalog.VOW_FROM.to_u64()]
+    let to = x.params[catalog.VOW_TO.to_u64()]
+    let index = if std.f64.abs(step - from) <= std.f64.abs(step - to) { catalog.VOW_FROM } else { catalog.VOW_TO }
+    let _ = write_setting(mut m, x.id, index, step)
+}
+
+/// How far the sound is from From to To, 0..1. In silence it stays at From.
+priv fn vowel_field_way(m: Model, x: session.Device) -> f64 {
+    let movement = x.params[catalog.VOW_MOVEMENT.to_u64()].to_u64()
+    if movement == 1 {
+        if !m.clock.playing { return 0.0 }
+        let time = std.num.min(x.params[catalog.VOW_TIME.to_u64()].to_u64(), catalog.TRM_BEATS.len() - 1)
+        let beats = catalog.TRM_BEATS[time]
+        if beats <= 0.0 { return 0.0 }
+        let rounds = m.playhead() / beats
+        let part = rounds - std.f64.floor(rounds)
+        let path = x.params[catalog.VOW_PATH.to_u64()].to_u64()
+        if path == 0 { return 0.5 - 0.5 * std.f64.cos(std.f64.TAU * part) }
+        if path == 1 { return part }
+        return if part < 0.5 { 0.0 } else { 1.0 }
+    }
+    if m.effect_meters.device != x.id { return 0.0 }
+    let level = m.effect_meters.at(FOLLOWED)
+    if level <= -70.0 { return 0.0 }
+    let loud = x.params[catalog.VOW_LOUD.to_u64()]
+    std.f64.clamp(1.0 + (level - loud) / catalog.VOW_RANGE_DB, 0.0, 1.0)
+}
+
+priv fn vowel_hz(voice: u64, vowel: u64, formant: u64, size: f64) -> f64 {
+    catalog.VOW_CENTRES[voice][vowel][formant] * 100.0 / size
+}
+
+priv fn vowel_pair(place: f64, voice: u64, size: f64) -> (f64, f64) {
+    let last = 4.0
+    let at = std.f64.clamp(place, 0.0, last)
+    let low = std.num.min(std.f64.floor(at).to_u64(), 3)
+    let way = at - low.to_f64()
+    let f1 = std.f64.exp(std.f64.ln(vowel_hz(voice, low, 0, size)) * (1.0 - way) + std.f64.ln(vowel_hz(voice, low + 1, 0, size)) * way)
+    let f2 = std.f64.exp(std.f64.ln(vowel_hz(voice, low, 1, size)) * (1.0 - way) + std.f64.ln(vowel_hz(voice, low + 1, 1, size)) * way)
+    (f1, f2)
+}
+
+priv fn vowel_field_range(voice: u64, size: f64) -> (f64, f64, f64, f64) {
+    let f1_lo = 1.0e9
+    let f1_hi = 0.0
+    let f2_lo = 1.0e9
+    let f2_hi = 0.0
+    for i in 0..5u64 {
+        let f1 = vowel_hz(voice, i, 0, size)
+        let f2 = vowel_hz(voice, i, 1, size)
+        f1_lo = std.f64.min(f1_lo, f1)
+        f1_hi = std.f64.max(f1_hi, f1)
+        f2_lo = std.f64.min(f2_lo, f2)
+        f2_hi = std.f64.max(f2_hi, f2)
+    }
+    let f1_pad = std.f64.max(20.0, 0.12 * (f1_hi - f1_lo))
+    let f2_pad = std.f64.max(40.0, 0.12 * (f2_hi - f2_lo))
+    (f1_lo - f1_pad, f1_hi + f1_pad, f2_lo - f2_pad, f2_hi + f2_pad)
+}
+
+priv fn vowel_field_xy(place: f64, voice: u64, size: f64, f1_lo: f64, f1_hi: f64, f2_lo: f64, f2_hi: f64, w: f64, h: f64) -> (f64, f64) {
+    let (f1, f2) = vowel_pair(place, voice, size)
+    let x = VOWEL_PAD + (w - 2.0 * VOWEL_PAD) * (f2_hi - f2) / (f2_hi - f2_lo)
+    let y = VOWEL_PAD + (h - 2.0 * VOWEL_PAD) * (f1 - f1_lo) / (f1_hi - f1_lo)
+    (x, y)
+}
+
+priv fn vowel_field_colour_hz(f1: f64, f2: f64, f1_lo: f64, f1_hi: f64, f2_lo: f64, f2_hi: f64) -> poraui.core.PickerColor {
+    let sat = ((f2_hi - f2) / (f2_hi - f2_lo)).to_f32()
+    let bri = (1.0 - (f1 - f1_lo) / (f1_hi - f1_lo)).to_f32()
+    poraui.core.PickerColor.hsb(VOWEL_HUE, sat, bri)
+}
+
+/// The first two resonances of the mouth as it sounds now.
+priv fn vowel_field_formants(m: Model, x: session.Device, voice: u64, size: f64) -> (f64, f64) {
+    let movement = x.params[catalog.VOW_MOVEMENT.to_u64()].to_u64()
+    if movement == 0 { return vowel_pair(x.params[catalog.VOW_VOWEL.to_u64()], voice, size) }
+    let from = std.num.min(x.params[catalog.VOW_FROM.to_u64()].to_u64(), 4)
+    let to = std.num.min(x.params[catalog.VOW_TO.to_u64()].to_u64(), 4)
+    let way = vowel_field_way(m, x)
+    let f1 = std.f64.exp(std.f64.ln(vowel_hz(voice, from, 0, size)) * (1.0 - way) + std.f64.ln(vowel_hz(voice, to, 0, size)) * way)
+    let f2 = std.f64.exp(std.f64.ln(vowel_hz(voice, from, 1, size)) * (1.0 - way) + std.f64.ln(vowel_hz(voice, to, 1, size)) * way)
+    (f1, f2)
+}
+
+priv fn vowel_field_nearest(f1: f64, f2: f64, voice: u64, size: f64, steps: bool) -> f64 {
+    if steps {
+        let best = 0.0
+        let dist = 1.0e18
+        for i in 0..5u64 {
+            let (a, b) = vowel_pair(i.to_f64(), voice, size)
+            let d = (f1 - a) * (f1 - a) + (f2 - b) * (f2 - b)
+            if d < dist { dist = d; best = i.to_f64() }
+        }
+        return best
+    }
+    let best = 0.0
+    let dist = 1.0e18
+    for s in 0..4u64 {
+        for k in 0..=20u64 {
+            let place = s.to_f64() + k.to_f64() / 20.0
+            let (a, b) = vowel_pair(place, voice, size)
+            let d = (f1 - a) * (f1 - a) + (f2 - b) * (f2 - b)
+            if d < dist { dist = d; best = place }
+        }
+    }
+    best
+}
+
+priv fn vowel_field_paint(mut ctx: ui.canvas.Ctx, x: session.Device, voice: u64, size: f64, f1_lo: f64, f1_hi: f64, f2_lo: f64, f2_hi: f64, w: f64, h: f64, movement: u64) {
+    for i in 0..5u64 {
+        let (px_, py) = vowel_field_xy(i.to_f64(), voice, size, f1_lo, f1_hi, f2_lo, f2_hi, w, h)
+        ctx.arc(ui.canvas.Pt.new(px_.to_f32(), py.to_f32()), 16.0, 0.0, std.f32.TAU, ui.canvas.StrokeStyle { width: 18.0, ink: track_colour(VOWEL_INK[i]).with_alpha(0.35) })
+    }
+    if movement == 0 {
+        for i in 0..4u64 {
+            let (x0, y0) = vowel_field_xy(i.to_f64(), voice, size, f1_lo, f1_hi, f2_lo, f2_hi, w, h)
+            let (x1, y1) = vowel_field_xy((i + 1).to_f64(), voice, size, f1_lo, f1_hi, f2_lo, f2_hi, w, h)
+            ctx.line(ui.canvas.Pt.new(x0.to_f32(), y0.to_f32()), ui.canvas.Pt.new(x1.to_f32(), y1.to_f32()), ui.canvas.StrokeStyle { width: 1.5, ink: rgb(TEXT).with_alpha(0.45) })
+        }
+        return
+    }
+    let from = x.params[catalog.VOW_FROM.to_u64()]
+    let to = x.params[catalog.VOW_TO.to_u64()]
+    let (x0, y0) = vowel_field_xy(from, voice, size, f1_lo, f1_hi, f2_lo, f2_hi, w, h)
+    let (x1, y1) = vowel_field_xy(to, voice, size, f1_lo, f1_hi, f2_lo, f2_hi, w, h)
+    ctx.line(ui.canvas.Pt.new(x0.to_f32(), y0.to_f32()), ui.canvas.Pt.new(x1.to_f32(), y1.to_f32()), ui.canvas.StrokeStyle { width: 2.0, ink: rgb(ON).with_alpha(0.8) })
+}

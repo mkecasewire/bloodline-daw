@@ -24,6 +24,8 @@ pub struct Options {
     pub first: i64 = 1
     /// Written to sounding intervals for the parts, in order. Omit to use General MIDI conventions.
     pub intervals: Vec<Transpose> = []
+    /// The clef somebody chose for each part, in order. Such a part has one staff. None, or no entry, goes by the instrument and the notes.
+    pub clefs: Vec<Option<Clef>> = []
 }
 
 /// A song that cannot be written as a score.

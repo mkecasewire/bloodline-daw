@@ -1,7 +1,8 @@
 /// Mallets and bells. One playable octave above the controls, with the other octaves lighting the same bars.
 namespace app;
 
-pub const BS_MALLETS_FACE: (f64, f64) = (1140.0, 508.0)
+pub const BS_MALLETS_FACE: (f64, f64) = (1140.0, 588.0)
+priv const MALLET_DOWN: f64 = 80.0
 priv const BAR_X: f64 = 36.0
 priv const BAR_STEP: f64 = 66.0
 priv const BAR_LIGHT: u32 = 0xffcd79
@@ -44,7 +45,7 @@ pub fn Model.shake_mallets(mut m: Model, seconds: f64) {
 
 // Zero means a miss. The window passes the pitch straight to the keyboard.
 fn mallet_bar(which: u64, x: f64, y: f64) -> u32 {
-    if which >= catalog.BS_MALLETS_LIST.len() || !(x >= BAR_X && x < BAR_X + BAR_STEP * 12.0 && y >= 114.0 && y < 364.0) { return 0 }
+    if which >= catalog.BS_MALLETS_LIST.len() || !(x >= BAR_X && x < BAR_X + BAR_STEP * 12.0 && y >= 114.0 + MALLET_DOWN && y < 364.0 + MALLET_DOWN) { return 0 }
     catalog.BS_MALLETS_LIST[which].home / 12 * 12 + ((x - BAR_X) / BAR_STEP).to_u32()
 }
 
@@ -74,36 +75,36 @@ priv fn mallet_metal(mut v: ui.View<Msg>, x: f64, y: f64, w: f64, h: f64, base: 
 priv fn mallet_body(mut v: ui.View<Msg>, which: u64) {
     if which == 5 {
         // Music box barrel and spindle.
-        mallet_metal(mut v, 30.0, 199.0, 804.0, 20.0, 0xb79660, 0xf5dc9e)
-        mallet_box(mut v, 44.0, 139.0, 776.0, 132.0, 16.0, 0x896239)
-        mallet_box(mut v, 46.0, 151.0, 772.0, 74.0, 12.0, 0xd7aa66)
-        mallet_box(mut v, 48.0, 170.0, 768.0, 16.0, 6.0, 0xf1d698)
+        mallet_metal(mut v, 30.0, 199.0 + MALLET_DOWN, 804.0, 20.0, 0xb79660, 0xf5dc9e)
+        mallet_box(mut v, 44.0, 139.0 + MALLET_DOWN, 776.0, 132.0, 16.0, 0x896239)
+        mallet_box(mut v, 46.0, 151.0 + MALLET_DOWN, 772.0, 74.0, 12.0, 0xd7aa66)
+        mallet_box(mut v, 48.0, 170.0 + MALLET_DOWN, 768.0, 16.0, 6.0, 0xf1d698)
     } else if which == 6 {
-        mallet_box(mut v, 36.0, 134.0, 792.0, 194.0, 32.0, 0x904826)
-        mallet_box(mut v, 381.0, 196.0, 102.0, 102.0, 51.0, 0x42271e)
-        mallet_box(mut v, 388.0, 203.0, 88.0, 88.0, 44.0, 0x1a1010)
-        mallet_box(mut v, 42.0, 159.0, 780.0, 14.0, 6.0, 0x39211d)
+        mallet_box(mut v, 36.0, 134.0 + MALLET_DOWN, 792.0, 194.0, 32.0, 0x904826)
+        mallet_box(mut v, 381.0, 196.0 + MALLET_DOWN, 102.0, 102.0, 51.0, 0x42271e)
+        mallet_box(mut v, 388.0, 203.0 + MALLET_DOWN, 88.0, 88.0, 44.0, 0x1a1010)
+        mallet_box(mut v, 42.0, 159.0 + MALLET_DOWN, 780.0, 14.0, 6.0, 0x39211d)
     } else if which == 9 || which == 11 || which == 12 {
         // Copper kettle, porcelain mug or bronze plate, seen from just above the rim.
         let mug = which == 11
-        if mug { mallet_box(mut v, 660.0, 163.0, 128.0, 121.0, 58.0, 0x72b4aa); mallet_box(mut v, 675.0, 183.0, 92.0, 81.0, 38.0, 0x101e25) }
+        if mug { mallet_box(mut v, 660.0, 163.0 + MALLET_DOWN, 128.0, 121.0, 58.0, 0x72b4aa); mallet_box(mut v, 675.0, 183.0 + MALLET_DOWN, 92.0, 81.0, 38.0, 0x101e25) }
         let left: f64 = if mug { 155.0 } else { 58.0 }
         let wide = 864.0 - 2.0 * left
         let colour: u32 = if mug { 0x599187 } else if which == 9 { 0xb06034 } else { 0x946532 }
-        mallet_box(mut v, left, 144.0, wide, 181.0, 84.0, colour)
-        mallet_box(mut v, left - 10.0, 123.0, wide + 20.0, 114.0, 57.0, if mug { 0xb4e0ce } else { 0xeac992 })
-        mallet_box(mut v, left, 130.0, wide, 96.0, 48.0, if mug { 0x213939 } else if which == 9 { 0xe6d8bb } else { 0xbf934d })
+        mallet_box(mut v, left, 144.0 + MALLET_DOWN, wide, 181.0, 84.0, colour)
+        mallet_box(mut v, left - 10.0, 123.0 + MALLET_DOWN, wide + 20.0, 114.0, 57.0, if mug { 0xb4e0ce } else { 0xeac992 })
+        mallet_box(mut v, left, 130.0 + MALLET_DOWN, wide, 96.0, 48.0, if mug { 0x213939 } else if which == 9 { 0xe6d8bb } else { 0xbf934d })
         if which == 12 {
             for n in 0..5u64 {
                 let gap = n.to_f64() * 8.0
-                mallet_box(mut v, 147.0 + gap, 139.0 + gap, 570.0 - gap * 2.0, 82.0 - gap * 2.0, 42.0 - gap, if n % 2 == 0 { 0xd3a254 } else { 0x986f36 })
+                mallet_box(mut v, 147.0 + gap, 139.0 + gap + MALLET_DOWN, 570.0 - gap * 2.0, 82.0 - gap * 2.0, 42.0 - gap, if n % 2 == 0 { 0xd3a254 } else { 0x986f36 })
             }
         }
     } else if which == 10 {
-        mallet_box(mut v, 29.0, 291.0, 806.0, 32.0, 6.0, 0x79492e)
-        block(mut v, 30.0, 293.0, 804.0, 4.0, rgb(0xc48046))
+        mallet_box(mut v, 29.0, 291.0 + MALLET_DOWN, 806.0, 32.0, 6.0, 0x79492e)
+        block(mut v, 30.0, 293.0 + MALLET_DOWN, 804.0, 4.0, rgb(0xc48046))
     } else {
-        for y in [129.0f64, 307.0] {
+        for y in [129.0f64 + MALLET_DOWN, 307.0 + MALLET_DOWN] {
             mallet_box(mut v, 25.0, y, 814.0, 15.0, 6.0, 0x493227)
             block(mut v, 26.0, y, 812.0, 3.0, rgb(0xca915c))
         }
@@ -116,11 +117,11 @@ priv fn mallet_piece(mut v: ui.View<Msg>, which: u64, i: u64, x: f64, y: f64, ho
     let accent: u32 = if hot { BAR_LIGHT } else { 0xcbdfdf }
     if which < 5 {
         let black = i is 1 | 3 | 6 | 8 | 10
-        let top = y + (if black { 127.0 } else { 167.0 })
+        let top = y + MALLET_DOWN + (if black { 127.0 } else { 167.0 })
         let h = 158.0 - n * 4.0
         let paint: [u32; 5] = [0xb69252, 0x9b492a, 0xc07a3e, 0x8ba9b7, 0xd6ccad]
         let shine: [u32; 5] = [0xf9e0a3, 0xe5925d, 0xf6b875, 0xe3f3fa, 0xfff1d8]
-        if which < 3 { mallet_metal(mut v, x - 13.0, y + 185.0, 26.0, 143.0 - 3.0 * n, 0x526472, 0x8294a0) }
+        if which < 3 { mallet_metal(mut v, x - 13.0, y + 185.0 + MALLET_DOWN, 26.0, 143.0 - 3.0 * n, 0x526472, 0x8294a0) }
         let w: f64 = if which == 3 { 34.0 } else if which == 2 { 44.0 } else { 56.0 }
         mallet_metal(mut v, x - w / 2.0, top, w, h, if hot { BAR_LIGHT } else { paint[which] }, shine[which])
         for pin in [top + 14.0, top + h - 16.0] {
@@ -130,51 +131,51 @@ priv fn mallet_piece(mut v: ui.View<Msg>, which: u64, i: u64, x: f64, y: f64, ho
     } else if which == 5 || which == 6 {
         if which == 5 {
             for k in 0..3u64 {
-                let pin = 148.0 + ((i * 29 + k * 37) % 89).to_f64()
+                let pin = 148.0 + MALLET_DOWN + ((i * 29 + k * 37) % 89).to_f64()
                 mallet_box(mut v, x - 4.0, pin, 8.0, 9.0, 3.0, 0x553720)
                 mallet_box(mut v, x - 4.0, pin, 7.0, 4.0, 2.0, 0xffe9b2)
             }
-            mallet_metal(mut v, x - 17.0, y + 236.0 + n * 3.0, 34.0, 84.0 - n * 3.0, accent, 0xffffff)
+            mallet_metal(mut v, x - 17.0, y + 236.0 + MALLET_DOWN + n * 3.0, 34.0, 84.0 - n * 3.0, accent, 0xffffff)
         } else {
-            mallet_metal(mut v, x - 13.0, y + 142.0, 26.0, 179.0 - std.f64.abs(n - 5.5) * 18.0, accent, 0xffffff)
+            mallet_metal(mut v, x - 13.0, y + 142.0 + MALLET_DOWN, 26.0, 179.0 - std.f64.abs(n - 5.5) * 18.0, accent, 0xffffff)
         }
     } else if which == 7 || which == 8 {
         let tube = which == 7
-        let top: f64 = if tube { 155.0 } else { 200.0 }
+        let top: f64 = MALLET_DOWN + if tube { 155.0 } else { 200.0 }
         let h = (if tube { 169.0 } else { 116.0 }) - n * 5.0
-        if tube { block(mut v, x - 1.0, 134.0, 2.0, 27.0, rgb(0xe7b974)) }
-        else { mallet_metal(mut v, x - 9.0, y + 134.0, 18.0, 75.0, 0x554034, 0x98664d) }
+        if tube { block(mut v, x - 1.0, 134.0 + MALLET_DOWN, 2.0, 27.0, rgb(0xe7b974)) }
+        else { mallet_metal(mut v, x - 9.0, y + 134.0 + MALLET_DOWN, 18.0, 75.0, 0x554034, 0x98664d) }
         mallet_metal(mut v, x - 17.0, y + top, 34.0, h, if tube && !hot { 0xb58740 } else { accent }, if tube { 0xffe097 } else { 0xf1faff })
         mallet_box(mut v, x - 14.0, y + top + h - 6.0, 28.0, 6.0, 3.0, 0x272426)
     } else if which == 10 {
         let h = 130.0 - n * 6.0
         let mugs: [u32; 4] = [0x68afac, 0xd57a55, 0xd3ae68, 0x8e91b3]
         let ink = if hot { BAR_LIGHT } else { mugs[i % 4] }
-        mallet_box(mut v, x + 6.0, y + 306.0 - h, 24.0, 42.0, 12.0, ink)
-        mallet_box(mut v, x + 10.0, y + 311.0 - h, 15.0, 32.0, 8.0, 0x101e25)
-        mallet_box(mut v, x - 27.0, y + 291.0 - h, 44.0, h, 9.0, ink)
-        mallet_box(mut v, x - 25.0, y + 292.0 - h, 40.0, 12.0, 6.0, 0x243439)
-        mallet_box(mut v, x - 22.0, y + 309.0 - h, 5.0, h - 27.0, 2.0, 0xf1dbc0)
+        mallet_box(mut v, x + 6.0, y + 306.0 + MALLET_DOWN - h, 24.0, 42.0, 12.0, ink)
+        mallet_box(mut v, x + 10.0, y + 311.0 + MALLET_DOWN - h, 15.0, 32.0, 8.0, 0x101e25)
+        mallet_box(mut v, x - 27.0, y + 291.0 + MALLET_DOWN - h, 44.0, h, 9.0, ink)
+        mallet_box(mut v, x - 25.0, y + 292.0 + MALLET_DOWN - h, 40.0, 12.0, 6.0, 0x243439)
+        mallet_box(mut v, x - 22.0, y + 309.0 + MALLET_DOWN - h, 5.0, h - 27.0, 2.0, 0xf1dbc0)
     } else if which == 13 {
         for wire in [x - 9.0, x, x + 9.0] {
-            block(mut v, wire + y, 125.0, 3.0, 196.0, rgb(if hot { BAR_LIGHT } else { 0xbf8856 }))
-            mallet_box(mut v, wire - 2.0, 126.0, 7.0, 7.0, 3.0, 0xd0d7d4)
+            block(mut v, wire + y, 125.0 + MALLET_DOWN, 3.0, 196.0, rgb(if hot { BAR_LIGHT } else { 0xbf8856 }))
+            mallet_box(mut v, wire - 2.0, 126.0 + MALLET_DOWN, 7.0, 7.0, 3.0, 0xd0d7d4)
         }
     } else if which == 9 {
-        mallet_metal(mut v, x - 6.0, y + 215.0 - std.f64.abs(n - 5.5) * 2.0, 12.0, 57.0, accent, 0xffffff)
+        mallet_metal(mut v, x - 6.0, y + 215.0 + MALLET_DOWN - std.f64.abs(n - 5.5) * 2.0, 12.0, 57.0, accent, 0xffffff)
     }
-    if hot { mallet_box(mut v, x - 22.0, y + 182.0, 44.0, 8.0, 4.0, BAR_LIGHT) }
+    if hot { mallet_box(mut v, x - 22.0, y + 182.0 + MALLET_DOWN, 44.0, 8.0, 4.0, BAR_LIGHT) }
 }
 
 pub fn draw_bs_mallets_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let which = std.num.min(m.value_now(x, catalog.BS_INSTRUMENT).to_u64(), catalog.BS_MALLETS_LIST.len() - 1)
     let (w, h) = BS_MALLETS_FACE
     block(mut v, 0.0, 0.0, w, h, rgb(0x16272e))
-    mallet_box(mut v, 18.0, 82.0, 828.0, 291.0, 12.0, 0x496069)
-    mallet_box(mut v, 20.0, 84.0, 824.0, 287.0, 10.0, 0x101e25)
-    mallet_box(mut v, 856.0, 82.0, 266.0, 291.0, 12.0, 0x293e44)
-    write(mut v, catalog.BS_MALLETS_LIST[which].name, 36.0, 91.0, 380.0, 21.0, BAR_INK, ui.Font.sized(16.0, ui.FACE_SEMIBOLD))
-    write(mut v, "Play a note below", 573.0, 94.0, 255.0, 16.0, 0xcad9d6, ui.Font.aligned(12.0, 0, .Right))
+    mallet_box(mut v, 18.0, 82.0 + MALLET_DOWN, 828.0, 291.0, 12.0, 0x496069)
+    mallet_box(mut v, 20.0, 84.0 + MALLET_DOWN, 824.0, 287.0, 10.0, 0x101e25)
+    mallet_box(mut v, 856.0, 82.0 + MALLET_DOWN, 266.0, 291.0, 12.0, 0x293e44)
+    write(mut v, catalog.BS_MALLETS_LIST[which].name, 36.0, 91.0 + MALLET_DOWN, 380.0, 21.0, BAR_INK, ui.Font.sized(16.0, ui.FACE_SEMIBOLD))
+    write(mut v, "Play a note below", 573.0, 94.0 + MALLET_DOWN, 255.0, 16.0, 0xcad9d6, ui.Font.aligned(12.0, 0, .Right))
     mallet_body(mut v, which)
     let struck = 0u64
     let power = 0.0f64
@@ -185,25 +186,25 @@ pub fn draw_bs_mallets_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         if ring > power { struck = i; power = ring }
         let shake = if ring > 0.0 { 4.0 * ring * std.f64.sin(52.0 * m.wood_time()) } else { 0.0 }
         mallet_piece(mut v, which, i, mid, shake, ring > 0.0)
-        mallet_box(mut v, mid - 25.0, 337.0, 50.0, 24.0, 6.0, if ring > 0.0 { 0x724522 } else { 0x273d43 })
-        write(mut v, notes[i], mid - 25.0, 341.0, 50.0, 16.0, BAR_INK, ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center))
+        mallet_box(mut v, mid - 25.0, 337.0 + MALLET_DOWN, 50.0, 24.0, 6.0, if ring > 0.0 { 0x724522 } else { 0x273d43 })
+        write(mut v, notes[i], mid - 25.0, 341.0 + MALLET_DOWN, 50.0, 16.0, BAR_INK, ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center))
     }
     let mid = BAR_X + BAR_STEP * (struck.to_f64() + 0.5)
-    let height = 147.0 + power * 43.0
+    let height = 147.0 + MALLET_DOWN + power * 43.0
     mallet_box(mut v, mid - 4.0, height, 8.0, 120.0, 4.0, 0x60391f)
     mallet_box(mut v, mid - 3.0, height, 5.0, 118.0, 2.0, 0xf1be7e)
     picture(mut v, "mallet-8", std.f64.round(m.travel_now(x, BAR_TONE) * 7.0).to_u32(), mid - 27.0, height - 27.0, 54.0, 54.0)
     for (left, title) in [(24.0f64, "STROKE"), (444.0, "MUG"), (528.0, "MUSIC BOX"), (780.0, "BRUSH")] {
-        write(mut v, title, left, 386.0, 82.0, 16.0, BAR_LIGHT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+        write(mut v, title, left, 386.0 + MALLET_DOWN, 82.0, 16.0, BAR_LIGHT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
     }
     bs_names(mut v, m, x, 18.0, 14.0, 1104.0, 7)
     let placed = [BAR_TONE, BAR_RING, BAR_RELEASE, catalog.BS_LEVEL]
     for i in 0..placed.len() {
         let index = placed[i]
         let .Some(p) = catalog.param(x.kind, index) else { continue }
-        at_place(mut v, 100 + i, 861.0 + (i % 2).to_f64() * 128.0, 94.0 + (i / 2).to_f64() * 139.0) { mut v =>
+        at_place(mut v, 100 + i, 861.0 + (i % 2).to_f64() * 128.0, 94.0 + MALLET_DOWN + (i / 2).to_f64() * 139.0) { mut v =>
             picture_knob(mut v, m, x, index, p.name, "knob-brass-64", 89.0, 128.0, BAR_INK)
         }
     }
-    bs_knobs(mut v, m, x, 24.0, 412.0, 1092.0, placed)
+    bs_knobs(mut v, m, x, 24.0, 412.0 + MALLET_DOWN, 1092.0, placed)
 }

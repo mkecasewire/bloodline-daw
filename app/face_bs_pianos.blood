@@ -1,7 +1,7 @@
 /// The shared grand and keyboard strips with an exposed action above the keys.
 namespace app;
 
-pub const BS_PIANOS_FACE: (f64, f64) = (980.0, 568.0)
+pub const BS_PIANOS_FACE: (f64, f64) = (980.0, 648.0)
 
 // Order in catalog/bloodsound_pianos.blood, after the instrument and level.
 priv const BP_HAMMER: u32 = catalog.BS_CONTROLS
@@ -22,12 +22,12 @@ pub fn draw_bs_pianos_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let hard = m.travel_now(x, BP_HAMMER)
     let step = std.f64.round(4.0 * lid)
     let case_colour = rgb(if electric { 0x101d23 } else { 0x201a18 })
-    block(mut v, 0.0, 0.0, 980.0, 373.0, case_colour)
-    block(mut v, 0.0, 373.0, 369.0, 195.0, case_colour)
-    block(mut v, 58.0, 45.0, 864.0, 324.0, rgb(trim))
-    block(mut v, 60.0, 47.0, 860.0, 320.0, rgb(if electric { 0x101517 } else { 0x160f0c }))
+    block(mut v, 0.0, 0.0, 980.0, 453.0, case_colour)
+    block(mut v, 0.0, 453.0, 369.0, 195.0, case_colour)
+    block(mut v, 58.0, 125.0, 864.0, 324.0, rgb(trim))
+    block(mut v, 60.0, 127.0, 860.0, 320.0, rgb(if electric { 0x101517 } else { 0x160f0c }))
     bs_names(mut v, m, x, 16.0, 10.0, 948.0, 7)
-    at_place(mut v, 1, 60.0, 47.0) { mut v =>
+    at_place(mut v, 1, 60.0, 127.0) { mut v =>
         v.stack("cabinet", ui.Box { w: px(860.0), h: px(320.0) }) { mut v =>
             let keys = mix(1, 5 * model + step.to_u64())
             let sounding = false
@@ -74,7 +74,7 @@ pub fn draw_bs_pianos_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         }
     }
     let main = if electric { [BP_HAMMER, BP_DRIVE, BP_TREM, catalog.BS_LEVEL] } else { [BP_HAMMER, BP_FELT, BP_LID, catalog.BS_LEVEL] }
-    at_place(mut v, 2, 22.0, 391.0) { mut v =>
+    at_place(mut v, 2, 22.0, 471.0) { mut v =>
         v.stack("plate", ui.Box { w: px(340.0), h: px(22.0) }) { mut v =>
             write(mut v, catalog.BS_PIANOS_LIST[model].name, 0.0, 0.0, 340.0, 20.0, trim, ui.Font.aligned(15.0, ui.FACE_SEMIBOLD, .Center))
         }
@@ -82,11 +82,11 @@ pub fn draw_bs_pianos_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     for i in 0..4 {
         let index = main[i]
         let .Some(p) = catalog.param(x.kind, index) else { continue }
-        at_place(mut v, 10 + i, 22.0 + 85.0 * i.to_f64(), 425.0) { mut v =>
+        at_place(mut v, 10 + i, 22.0 + 85.0 * i.to_f64(), 505.0) { mut v =>
             picture_knob(mut v, m, x, index, p.name, if electric { "knob-metal-64" } else { "knob-brass-64" }, 72.0, 85.0, ink)
         }
     }
-    bs_knobs(mut v, m, x, 376.0, 378.0, 588.0, main)
+    bs_knobs(mut v, m, x, 376.0, 458.0, 588.0, main)
 }
 
 priv fn bp_bar(mut c: ui.canvas.Ctx, x: f64, y: f64, end: f64, bottom: f64, width: f64, colour: u32) {

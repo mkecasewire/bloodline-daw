@@ -142,6 +142,8 @@ pub fn explain_pair(kind: u32, across: u32, up: u32) -> Option<str> {
     if across >= param_count(kind) || up >= param_count(kind) { return .None }
     let own = match kind {
         EQUALISER | LARGE_EQ => if (kind == EQUALISER || across < LARGE_SLOPE) && across.to_u64() % BAND_PARAMS == BAND_FREQ && up == across + 1 { BAND_PAIR } else { "" }
+        // The point of a band names it with the step of the other equalisers.
+        DYNAMIC_EQ => if across.to_u64() % BAND_PARAMS == BAND_FREQ && up == across + 1 { DYNAMIC_PAIR } else { "" }
         ADDITIVE => if (across, up) == (ADDITIVE_EVEN_A, ADDITIVE_BRIGHT_A) || (across, up) == (ADDITIVE_EVEN_B, ADDITIVE_BRIGHT_B) { OVERTONES_PAIR } else { "" }
         REEDBOX => if (across, up) == (REEDBOX_BEATING, REEDBOX_BELLOWS) { REEDS_PAIR } else { "" }
         VECTOR if (across, up) == (VECTOR_ACROSS, VECTOR_UP) => CORNERS_PAIR
@@ -176,6 +178,7 @@ priv const TONE_PAIR: str = "Sideways, how long the filter takes to close after 
 priv const PITCH_PAIR: str = "Sideways, how long a note takes to bend back to its pitch; up, how much of the bend stays. Start at the bottom, so that the note ends in tune."
 priv const MOVE_PAIR: str = "Sideways, how long this movement takes to fall from its top; up, where it stays while you hold the key. Start near 0.5 s, halfway up."
 priv const OPERATOR_PAIR: str = "Sideways, how long this tone takes to fall from its start, short for a pluck; up, how strong it stays while you hold the key. Start halfway up."
+priv const DYNAMIC_PAIR: str = "Moves a range: sideways to a lower or higher place, up or down for the most it may add or take away. It acts only while the range is louder than its limit."
 priv const BAND_PAIR: str = "Sideways, the spot that this band works on, from bass to treble; up makes it louder, down quieter. Start with 2 or 3 dB. A cut only goes sideways."
 priv const OVERTONES_PAIR: str = "Sideways, from hollow like a clarinet to full, and on to octaves; up, from soft and round to glassy. Start near the left, halfway up."
 priv const REEDS_PAIR: str = "Sideways, how far apart the two middle reeds are tuned, for a livelier shimmer; up, how hard the air presses, for a louder sound. Start near 12 cents and 0.75."
@@ -2202,4 +2205,84 @@ pub fn explain_box(kind: u32, knob: u32) -> Option<str> {
 priv fn explain_patchwork(index: u32) -> Option<str> {
     let .Some((_, part)) = box_of(index) else { return pick(PATCHWORK_TEXTS, index.to_u64()) }
     pick(PATCHWORK_BOX_TEXTS, if part == 0 { 0 } else if part < PATCH_FROM { 1 } else if part < PATCH_AMOUNT { 2 } else { 3 })
+}
+
+/// Groups of a blood-sound family, by kind. Empty for other kinds.
+pub fn bloodsound_groups(kind: u32) -> Vec<str> {
+    match kind {
+        BS_PIANOS => ["Grand", "Upright", "Electric"].to_vec()
+        BS_PLUCKED => ["Bass", "Guitar", "Harp", "Other"].to_vec()
+        BS_BOWED => ["Strings", "Other"].to_vec()
+        BS_HORNS => ["Brass", "Sax"].to_vec()
+        BS_WOODWINDS => ["Flute", "Reed"].to_vec()
+        BS_MALLETS => ["Bars", "Bells", "Other"].to_vec()
+        BS_ORGANS => ["Organ", "Accordion"].to_vec()
+        _ => []
+    }
+}
+
+/// Which group an instrument belongs to, counted from 0. `.None` if it is not in a family.
+pub fn bloodsound_group(kind: u32, index: u64) -> Option<u64> {
+    if index >= bloodsound_count(kind) { return .None }
+    .Some(match kind {
+        BS_PIANOS => if index <= 2 || index == 4 { 0 } else if index == 3 { 1 } else { 2 }
+        BS_PLUCKED => if index <= 2 { 0 } else if index <= 7 { 1 } else if index <= 9 { 2 } else { 3 }
+        BS_BOWED => if index <= 3 { 0 } else { 1 }
+        BS_HORNS => if index <= 4 || index == 9 { 0 } else { 1 }
+        BS_WOODWINDS => if index is 0 | 1 | 5 | 6 { 0 } else { 1 }
+        BS_MALLETS => if index <= 4 { 0 } else if index <= 8 { 1 } else { 2 }
+        BS_ORGANS => if index == 3 { 1 } else { 0 }
+        _ => return .None
+    })
+}
+
+/// Three or four words on what the instrument is good for.
+pub fn bloodsound_about(kind: u32, index: u64) -> str {
+    let texts: [str] = match kind {
+        BS_PIANOS => [
+            "Warm jazz chords", "Bright concert hall", "Clear singing tone", "Soft quiet songs",
+            "Muted felt colour", "Funky tine keys", "Gritty reed keys",
+        ]
+        BS_PLUCKED => [
+            "Walking jazz bass", "Punchy electric bass", "Dirty rock bass", "Bright folk strums",
+            "Soft classical guitar", "Warm jazz chords", "Muted soul guitar", "Fast folk tremolo",
+            "Wide flowing arpeggios", "Small gentle harps", "Baroque bright keys", "Short string stabs",
+            "Ancient plucked colour",
+        ]
+        BS_BOWED => [
+            "Lyrical solo lines", "Warm middle voice", "Deep singing bass", "Wide string chords",
+            "Eerie bowed metal", "Ghostly piano tones", "High glassy drones", "Comic household colour",
+        ]
+        BS_HORNS => [
+            "Bright fanfare leads", "Muted jazz colour", "Bold low brass", "Warm hunting calls",
+            "Deep bass brass", "Pop sax lines", "Soulful tenor lines", "Low sax riffs",
+            "Harsh rock screams", "Wide brass chords",
+        ]
+        BS_WOODWINDS => [
+            "Clear airy melodies", "Bright high lines", "Nasal folk colour", "Warm woody lines",
+            "Deep reed bass", "Simple folk tunes", "Hollow whistling tone", "Blues pocket chords",
+        ]
+        BS_MALLETS => [
+            "Warm jazz vibes", "Soft wooden rolls", "Bright sharp runs", "High sparkling bells",
+            "Delicate bell keys", "Tiny music-box notes", "Plucked thumb piano", "Church tower bells",
+            "Soft hand chimes", "Dramatic low rolls", "Homemade mug notes", "Single mug hits",
+            "Bowed bronze wash", "Scraped piano strings",
+        ]
+        BS_ORGANS => [
+            "Gospel and rock", "Church hymn colour", "Fairground waltz tunes", "Musette dance chords",
+        ]
+        _ => []
+    }
+    if index < texts.len() { texts[index].clone() } else { "" }
+}
+
+/// Whether the search words and the chosen group keep this instrument. Group 0 is all of them.
+pub fn bloodsound_matches(kind: u32, index: u64, query: str, group: u64) -> bool {
+    let .Some(entry) = bloodsound_at(kind, index) else { return false }
+    if group > 0 && bloodsound_group(kind, index) != .Some(group - 1) { return false }
+    let words = [w.clone() for w in std.text.lower(query).split(" ") if !w.is_empty()]
+    if words.is_empty() { return true }
+    let hay = std.text.lower("${entry.name} ${bloodsound_about(kind, index)} ${bloodsound_groups(kind)[bloodsound_group(kind, index) ?? 0]}")
+    for word in words { if !hay.contains(word) { return false } }
+    true
 }

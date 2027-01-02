@@ -5,7 +5,7 @@ import { createAppearance } from './appearance.js'
 import { createControls } from './controls.js'
 import { openLanguage } from './i18n.js'
 import { setNoteNames, shownNote } from './note-names.js'
-import { createWayBack } from './settings-before.js'
+import { createWayBack, dayOf } from './settings-before.js'
 import { openSettings } from './settings.js'
 import { collectSettings } from './settings-file.js'
 import { instantiate, lend } from './wasm.js'
@@ -184,4 +184,11 @@ test('going back brings the first chains of commands back, whose keys must not r
   await at.back()
   assert.equal(chains(), before)
   assert.equal(at.settings.get('shortcuts'), 'Chain: Keep a silent copy of the track\tCtrl+Shift+U')
+})
+
+test('only the day of today is called so', () => {
+  const at = (day, hour) => new Date(2027, 0, day, hour).getTime(), now = at(2, 9)
+  const day = new Date(now).toLocaleDateString()
+  assert.deepEqual([dayOf(at(2, 1), now), dayOf(at(2, 23), now)], [`Today, ${day}`, `Today, ${day}`])
+  assert.equal(dayOf(at(1, 23), now), new Date(at(1, 23)).toLocaleDateString())
 })

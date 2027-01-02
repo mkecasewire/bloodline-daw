@@ -340,7 +340,11 @@ export function createUploads({
       if (!current(entry)) return
       entry.failed = true
       if (waiting.has(entry)) settle(entry, error)
-      else entry.report(error, entry.id)
+      else {
+        entry.lost = true
+        changed()
+        entry.report(error, entry.id)
+      }
     } finally {
       entry.pumping = false
     }
@@ -376,6 +380,7 @@ export function createUploads({
     if (entry.sample) held -= bytes(entry.sample)
     entry.sample = null
     waiting.delete(entry)
+    entry.lost = !!error
     if (error) entry.reject(error)
     else entry.resolve()
     changed()
@@ -532,6 +537,8 @@ export function createUploads({
     ids: () => [...entries.keys()],
     /** Those that the audio thread does not have in full yet. */
     arriving: () => [...waiting].map(({ id }) => id),
+    /** Those of the last plan that cannot be had. */
+    lost: () => [...entries.values()].filter(({ lost, wanted, idle }) => lost && wanted && idle === undefined).map(({ id }) => id),
 
     /**
      * The samples of the plan of which something is missing that is heard in the `seconds` after `at`, also past the end of the loop, as `{ id, there }`, where

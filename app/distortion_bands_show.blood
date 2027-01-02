@@ -1,0 +1,288 @@
+/// What Distortion does, in one picture: its ranges beside each other with borders to drag, what each makes of the sound that
+/// comes in, how loud each is now, and above the spectrum from before in colour what was added. Tabs on top choose whose settings are
+/// shown. The levels come from `Engine.read_watch`; see app/effect_meters.blood.
+namespace app;
+
+/// How many columns the settings keep beside the picture.
+pub const DISTORTION_COLUMNS: u64 = 3
+priv const DISTORTION_TWO: [str; 3] = ["General", "1 Low", "2 High"]
+priv const DISTORTION_THREE: [str; 4] = ["General", "1 Low", "2 Middle", "3 High"]
+/// The lowest level of the spectrum and of the bars, in dB.
+priv const DISTORTION_LOW: f64 = -78.0
+priv const DISTORTION_BAR_LOW: f64 = -60.0
+/// Anything nearer than this to the sound from before is the same, in dB.
+priv const DISTORTION_SAME: f64 = 0.5
+
+// From the top: the tabs, the signs, a curve for each range, the spectrum and its frequencies. PoraUI leaves something free around its plot.
+priv const DISTORTION_TABS_H: f64 = 36.0
+priv const DISTORTION_SIGNS_H: f64 = 20.0
+priv const DISTORTION_FOOT_H: f64 = 14.0
+priv const DISTORTION_CURVES: f64 = 0.36
+priv const DISTORTION_SIDE: f64 = 6.0
+/// Points of one curve.
+priv const DISTORTION_POINTS: u64 = 81
+
+/// How many ranges there are.
+pub fn distortion_count(p: [f64]) -> u64 { p[catalog.DIST_BANDS].to_u64() + 1 }
+
+/// Where the plot is divided, from 0 at 20 Hz to 1 at 20 kHz, and the setting that does it. The upper border is never below the lower.
+pub fn distortion_borders(p: [f64]) -> Vec<(f64, u32)> {
+    let out: Vec<(f64, u32)> = []
+    let low = p[catalog.DIST_LOW_BORDER]
+    if distortion_count(p) > 1 { out.push((distortion_part(low), catalog.DIST_LOW_BORDER)) }
+    if distortion_count(p) > 2 { out.push((distortion_part(std.f64.max(low, p[catalog.DIST_HIGH_BORDER])), catalog.DIST_HIGH_BORDER)) }
+    out
+}
+
+priv fn distortion_part(hz: f64) -> f64 { std.f64.clamp(std.f64.log10(hz / 20.0) / 3.0, 0.0, 1.0) }
+
+/// Whether the window has room for the picture. The moving meter gets what is left beside it, so this does not ask for its width.
+pub fn Model.distortion_pictured(m: Model) -> bool {
+    m.w - FILES_W - 24.0 - DISTORTION_COLUMNS.to_f64() * (PICTURE_CELL + CELL_GAP) >= PICTURE_LEAST
+}
+
+/// Whether the tabs are there, so that only the settings of one range are shown.
+pub fn Model.distortion_tabbed(m: Model, x: session.Device) -> bool {
+    x.kind == catalog.DISTORTION && distortion_count(x.params) > 1 && m.distortion_pictured()
+}
+
+/// The open tab: 0 for what all ranges share, or the number of a range.
+pub fn distortion_tab(d: Dock, x: session.Device) -> u64 { if d.band <= distortion_count(x.params) { d.band } else { 0 } }
+
+/// The settings of the open tab. The borders are in each.
+pub fn Model.distortion_settings(m: Model, d: Dock, x: session.Device) -> Vec<u32> {
+    let count = distortion_count(x.params)
+    if !m.distortion_tabbed(x) { return [i for i in 0..catalog.DIST_ONE_BAND + 5 * (count - 1).to_u32()] }
+    let tab = distortion_tab(d, x)
+    let out: Vec<u32> = if tab > 0 { catalog.DIST_BAND[tab - 1].to_vec() } else { [i for i in 0..catalog.DIST_ONE_BAND if !catalog.DIST_BAND[0].any({ b => b == i })] }
+    for (_, index) in distortion_borders(x.params) { out.push(index) }
+    out
+}
+
+/// The sound before in dB over the lowest level of the plot, and how much came on top of it, for each band of the meter.
+pub fn distortion_added(before: [f32], after: [f32]) -> Vec<(f64, f64)> {
+    [{
+        let was = std.f64.max(0.0, before[i].to_f64() - DISTORTION_LOW)
+        let more = std.f64.max(0.0, after[i].to_f64() - DISTORTION_LOW) - was
+        (was, if more > DISTORTION_SAME { more } else { 0.0 })
+    } for i in 0..before.len()]
+}
+
+/// How loud each range makes the sound now, in dB; silent at rest.
+pub fn Model.distortion_levels(m: Model, x: session.Device) -> [f64; 3] {
+    let e = m.effect_meters
+    if e.device != x.id || e.ranges.len() != 3 { return [SILENT; 3] }
+    [e.ranges[0].to_f64(), e.ranges[1].to_f64(), e.ranges[2].to_f64()]
+}
+
+/// The border of the open effect under a point of the surface.
+pub fn Model.grab_border(m: Model, x: session.Device, at: f64, y: f64) -> Grab {
+    let .Some(c) = m.picture_plot(x) else { return .None }
+    let top = c.y - PLOT_Y + DISTORTION_TABS_H + DISTORTION_SIGNS_H
+    if y < top || y > c.y + c.h + 20.0 - DISTORTION_FOOT_H { return .None }
+    let left = c.x - PLOT_X + DISTORTION_SIDE
+    let wide = c.w + PLOT_X + 8.0 - 2.0 * DISTORTION_SIDE
+    let best: Grab = .None
+    let near = HANDLE_NEAR
+    for (part, index) in distortion_borders(x.params) {
+        let off = std.f64.abs(at - left - wide * part)
+        // Where the two meet, the upper one comes away to the right and the lower one to the left.
+        if off < near || (off == near && at >= left + wide * part) { near = off; best = .PictureHandle { id: x.id, index } }
+    }
+    best
+}
+
+/// Moves a border as far as the pointer went. The borders can meet but not pass each other.
+pub fn Model.drag_border(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) {
+    let .Some(found) = m.song.device(id) else { return }
+    let x = found.to_owned()
+    let .Some(c) = m.picture_plot(x) else { return }
+    let .Some((p, stored)) = m.setting(id, index) else { return }
+    if t.x == d.x { return }
+    let old = m.held_from(m.setting_control(id, index)) ?? stored
+    let way = (t.x - d.x) / (c.w + PLOT_X + 8.0 - 2.0 * DISTORTION_SIDE) * if d.shift { 0.1 } else { 1.0 }
+    let want = std.f64.clamp(three_digits(old * std.f64.pow(1000.0, way)), p.min, p.max)
+    if distortion_count(x.params) > 2 {
+        let v = m.heard(x).params
+        want = if index == catalog.DIST_LOW_BORDER { std.f64.min(want, std.f64.max(p.min, v[catalog.DIST_HIGH_BORDER])) } else { std.f64.max(want, std.f64.min(p.max, v[catalog.DIST_LOW_BORDER])) }
+    }
+    let _ = write_setting(mut m, id, index, want)
+}
+
+// A press on a range opens its settings, and one on a border holds that. Without a press, the plot tells what is under the pointer.
+priv fn distortion_pointer(m: Model, e: ui.InputEvent, x: session.Device, p: [f64]) -> ui.Reply<Msg> {
+    let across = std.f64.clamp(e.x.to_f64() / std.f64.max(1.0, e.rect.w.to_f64()), 0.0, 1.0)
+    if m.drag.is_some() { return pointer(m, e, .Curve) }
+    let border = m.grab_border(x, (e.rect.x + e.x).to_f64(), (e.rect.y + e.y).to_f64())
+    match e.kind {
+        .Down { button: .Left, .. } => {
+            if border is .PictureHandle { .. } { return pointer(m, e, .Curve) }
+            let borders = distortion_borders(p)
+            if borders.is_empty() { return .Pass }
+            let band: u64 = 1
+            for (part, _) in borders { if across > part { band += 1 } }
+            .Send(Msg.Device { msg: .Band { band } })
+        }
+        .Move => {
+            if border != m.hover { return .Send(.Hover { grab: border }) }
+            let index = std.f64.round(across * (BANDS - 1).to_f64()).to_u64()
+            if m.effect_meters.chart.active == .Some(index) { .Pass } else { .Send(Msg.EffectBars { event: .Inspect { index } }) }
+        }
+        .Leave => if m.effect_meters.chart.active.is_some() { .Send(Msg.EffectBars { event: .Leave }) } else { pointer(m, e, .Curve) }
+        _ => pointer(m, e, .Curve)
+    }
+}
+
+// What a range is and does, in words.
+priv fn distortion_words(p: [f64], k: u64, level: f64) -> str {
+    let at = catalog.DIST_BAND[k]
+    let out = if p[at[3].to_u64()] == 0.0 { "clean" } else { catalog.DIST_KINDS[p[at[0].to_u64()].to_u64()].clone() }
+    if level > DISTORTION_BAR_LOW { out.push(", ${level_name(std.f64.round(level))} dB") }
+    out
+}
+
+/// Draws the picture in a box of this size.
+pub fn draw_distortion_bands(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let p = x.params
+    let count = distortion_count(p)
+    let borders = distortion_borders(p)
+    let levels = m.distortion_levels(x)
+    let tab = if m.dock is .Some(d) { distortion_tab(d, x) } else { 0 }
+    let top = (if count > 1 { DISTORTION_TABS_H } else { 0.0 }) + DISTORTION_SIGNS_H
+    let high = h - top - DISTORTION_FOOT_H
+    let wide = w - 2.0 * DISTORTION_SIDE
+    v.col("distortion", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        if count > 1 {
+            let names: Vec<str> = if count == 2 { [n.clone() for n in DISTORTION_TWO] } else { [n.clone() for n in DISTORTION_THREE] }
+            let items = [poraui.Item { key: n.clone(), label: n.clone() } for n in names]
+            let each = std.f64.floor((w - 8.0) / items.len().to_f64())
+            poraui.tabs(mut v, "tabs", items, tab, pora_theme(m), poraui.Tabs { size: .Sm, item_width: each.to_f32() }, { to => Msg.EffectTab { to } })
+        }
+        v.stack("signs", ui.Box { w: px(w), h: px(DISTORTION_SIGNS_H) }) { mut v => distortion_signs(mut v, m, x, w) }
+        v.stack("plot", ui.Box { w: px(w), h: px(high + DISTORTION_FOOT_H) }) { mut v =>
+            for (hz, name) in [(50.0f64, "50"), (200.0, "200"), (1000.0, "1k"), (5000.0, "5k"), (20_000.0, "20 kHz")] {
+                let at = DISTORTION_SIDE + wide * distortion_part(hz)
+                write(mut v, name, std.f64.min(at - 20.0, w - 44.0), high, 40.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, if hz == 20_000.0 { .Right } else { .Center }))
+            }
+            if tab > 0 {
+                let from = if tab == 1 { 0.0 } else { borders[tab - 2].0 }
+                let to = if tab == count { 1.0 } else { borders[tab - 1].0 }
+                block(mut v, DISTORTION_SIDE + wide * from, 0.0, wide * (to - from), high, rgb(WHITE))
+            }
+            distortion_chart(mut v, m, x, levels, w, high, distortion_size(high) + 8.0)
+            v.stack("ranges", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.decorative()
+                for k in 0..count {
+                    let from = DISTORTION_SIDE + wide * (if k == 0 { 0.0 } else { borders[k - 1].0 })
+                    let to = DISTORTION_SIDE + wide * (if k + 1 == count { 1.0 } else { borders[k].0 })
+                    distortion_range(mut v, x, k, from, to - from, high, levels[k])
+                }
+            }
+            v.stack("borders", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.decorative()
+                for (part, _) in borders {
+                    let at = std.f64.round(DISTORTION_SIDE + wide * part)
+                    block(mut v, at, 0.0, 1.0, high, rgb(TEXT))
+                    block(mut v, at - 4.0, high - 12.0, 9.0, 12.0, rgb(TEXT))
+                }
+            }
+            v.row("over", ui.Box { w: px(w), h: px(high), pad: ui.Insets { left: DISTORTION_SIDE.to_f32(), top: 0.0, right: DISTORTION_SIDE.to_f32(), bottom: 0.0 } }) { mut v =>
+                v.stack("hand", ui.Box { w: px(wide), h: px(high) }) { mut v => v.decorative() }
+                v.on_input(|move e| { distortion_pointer(m, e, x, p) })
+            }
+        }
+    }
+}
+
+// The way of the sound from left to right: what goes round, the tone before, the ranges, and the tone after.
+priv fn distortion_signs(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64) {
+    let p = x.params
+    let small = ui.Font.sized(10.0, 0)
+    if m.effect_meters.chart.active is .Some(i) && i < BANDS && m.effect_meters.values.len() == WATCHED {
+        let (before, after) = (m.effect_meters.at(BANDS_IN + i), m.effect_meters.at(BANDS_OUT + i))
+        let hz = hz_text(meter.spectrum_band_hz(i).to_f64())
+        write(mut v, "$hz: ${short_level(before)} dB before, ${short_level(after)} dB after", 8.0, 3.0, w - 16.0, 13.0, TEXT, small)
+        return
+    }
+    let middle = 9.0
+    let feedback = p[catalog.DIST_FEEDBACK]
+    let signs: [(str, bool); 3] = [
+        (if feedback > 0.0 { "Feedback ${short_number(feedback, 0)}%" } else { "Feedback" }, feedback > 0.0)
+        ("Tone ${level_name(p[catalog.DIST_BEFORE])}", p[catalog.DIST_BEFORE] != 0.0)
+        ("Tone ${level_name(p[catalog.DIST_AFTER])}", p[catalog.DIST_AFTER] != 0.0)
+    ]
+    let after_w: f64 = 52.0
+    block(mut v, 4.0, middle, w - 8.0, 1.0, rgb(SOFT_RULE))
+    if feedback > 0.0 {
+        // Back from the end to the beginning.
+        let ink = rgb(if x.on { ON } else { BUTTON_EDGE })
+        block(mut v, 40.0, 0.0, w - 46.0, 1.0, ink)
+        block(mut v, 40.0, 0.0, 1.0, 4.0, ink)
+        block(mut v, w - 6.0, 0.0, 1.0, middle, ink)
+    }
+    let at: [f64; 3] = [8.0, 86.0, w - after_w - 14.0]
+    let size: [f64; 3] = [70.0, after_w, after_w]
+    for i in 0..3u64 {
+        block(mut v, at[i], 3.0, size[i], 14.0, rgb(if signs[i].1 { WHITE } else { FIELD }))
+        write(mut v, signs[i].0, at[i], 3.0, size[i], 13.0, if signs[i].1 { TEXT } else { OFF_TEXT }, ui.Font.aligned(10.0, if signs[i].1 { ui.FACE_SEMIBOLD } else { 0 }, .Center))
+    }
+}
+
+// The side of a curve in a plot of this height.
+priv fn distortion_size(high: f64) -> f64 { std.f64.floor(std.f64.min(DISTORTION_CURVES * high, 90.0)) }
+
+// The sound before as an area, and on top of it what is more now.
+priv fn distortion_chart(mut v: ui.View<Msg>, m: Model, x: session.Device, levels: [f64; 3], w: f64, high: f64, top: f64) {
+    let e = m.effect_meters
+    let heard = e.device == x.id && e.values.len() == WATCHED
+    let parts = if heard { distortion_added(e.values[BANDS_IN..BANDS_OUT], e.values[BANDS_OUT..PEAK_IN]) } else { [(0.0f64, 0.0f64) for _ in 0..BANDS] }
+    let series: Vec<poraui.ChartSeries> = [
+        poraui.ChartSeries { label: "Before", values: [a for (a, _) in parts], color: .Some(pora(SOFT_RULE)) }
+        poraui.ChartSeries { label: "Added", values: [b for (_, b) in parts], color: .Some(pora(if x.on { ON } else { BUTTON_EDGE })) }
+        // Lies on the coloured edge wherever nothing was added, so that the colour shows only what was.
+        poraui.ChartSeries { label: "Level before", values: [a for (a, _) in parts], color: .Some(pora(SOFT_RULE)), line: true }
+    ]
+    let ranges: str = ""
+    for k in 0..distortion_count(x.params) { ranges.push("Range ${k + 1}: ${distortion_words(x.params, k, levels[k])}. ") }
+    let data = poraui.ChartData.new([hz_text(meter.spectrum_band_hz(i).to_f64()) for i in 0..BANDS], move series, .Fixed { places: 0 })
+        .with_titles("dB over ${level_name(DISTORTION_LOW)}", "").with_range(.Some(0.0), .Some(-DISTORTION_LOW)).with_notes([ranges.clone() for _ in 0..BANDS])
+    v.col("chart", ui.Box { w: px(w), h: px(high), pad: ui.Insets { left: DISTORTION_SIDE.to_f32(), top: top.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+        let look = poraui.Chart {
+            width: (w - DISTORTION_SIDE).to_f32(), height: (high - top).to_f32(), stack: .Sum, axes: false, legend: false, tooltip: false, animate: false
+            grid: false, curve: .Linear, ground: .Some(pora(FIELD))
+        }
+        poraui.area_chart(mut v, "spectrum", "What Distortion adds", data, e.chart, pora_theme(m), look, { event => Msg.EffectBars { event } })
+    }
+}
+
+// What a range makes of a level from left to right, and a bar for how loud it is. They give way where there is no room.
+priv fn distortion_range(mut v: ui.View<Msg>, x: session.Device, k: u64, left: f64, wide: f64, high: f64, level: f64) {
+    let size = distortion_size(high)
+    if wide < size + 20.0 { return }
+    let at = std.f64.round(left + 6.0)
+    let top: f64 = 4.0
+    let on = x.on && x.params[catalog.DIST_BAND[k][3].to_u64()] != 0.0
+    let ink = if on { LINK } else { BUTTON_EDGE }
+    v.stack_ix(k, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        block(mut v, at - 1.0, top - 1.0, size + 2.0, size + 2.0, rgb(RULE))
+        block(mut v, at, top, size, size, rgb(FIELD))
+        block(mut v, at, top + std.f64.round(size / 2.0), size, 1.0, rgb(MAP_VIEW))
+        block(mut v, at + std.f64.round(size / 2.0), top, 1.0, size, rgb(MAP_VIEW))
+        let bar = at + size + 4.0
+        block(mut v, bar, top - 1.0, 7.0, size + 2.0, rgb(RULE))
+        block(mut v, bar + 1.0, top, 5.0, size, rgb(TROUGH))
+        let filled = std.f64.round(size * std.f64.clamp(1.0 - level / DISTORTION_BAR_LOW, 0.0, 1.0))
+        block(mut v, bar + 1.0, top + size - filled, 5.0, filled, rgb(ink))
+        // The words stand beside them where they fit.
+        let room = left + wide - bar - 14.0
+        if room >= 46.0 {
+            let small = ui.Font.sized(10.0, 0)
+            write(mut v, distortion_words(x.params, k, SILENT), bar + 11.0, top + 1.0, room, 13.0, TEXT, small)
+            if level > DISTORTION_BAR_LOW { write(mut v, "${level_name(std.f64.round(level))} dB", bar + 11.0, top + 15.0, room, 13.0, DIM_TEXT, small) }
+        }
+        let curve = fx.picture_distorted(x.params, k, DISTORTION_POINTS)
+        let half = size / 2.0
+        let line = [((at + size * i.to_f64() / (DISTORTION_POINTS - 1).to_f64()).to_f32(), (top + half - half * 0.96 * std.f64.clamp(curve[i], -1.0, 1.0)).to_f32()) for i in 0..DISTORTION_POINTS]
+        v.canvas_static("curve", ui.Size { w: (left + wide).to_f32(), h: high.to_f32() }, |mut ctx| { trace(mut ctx, line, 1.5, rgb(ink)) })
+    }
+}

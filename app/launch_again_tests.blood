@@ -41,6 +41,8 @@ test "Space stops three cells, shows them waiting, and starts them together" {
     assert !r.m.clock.playing && r.m.cells_wait()
     for col in 0..3u64 { assert r.m.launch.grid.cells[col].state is .Next && r.m.launch.grid.cells[col].target == "Space" }
     assert r.m.launch.grid.cells[3].state is .Song && status_text(r.m).starts_with("3 cells wait")
+    // Nobody knows when Play is pressed, so there is no ring that counts to it.
+    assert r.m.look_rings().is_empty()
     r.key(0, SPACE_KEY)
     // At once, whatever the button for the start says, and not twice.
     r.key(0, SPACE_KEY)

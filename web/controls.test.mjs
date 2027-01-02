@@ -280,6 +280,33 @@ test('a knob turns a macro, which has its own name, until it is deleted', async 
   controls.close()
 })
 
+test('a pad goes to a position of macros, which has its own name, until it is deleted', async () => {
+  const midi = fakeMidi()
+  const box = midi.addInput('p1', 'Pads')
+  const pressed = []
+  const reports = []
+  let names = '\nP\t2\t3\tDark\nP\t0\t1\tWide'
+  const app = fakeApp()
+  const controls = createControls({
+    settings: openSettings(() => memoryStorage()), readSnapshot: () => app.snapshot() + names,
+    gesture: (...args) => { pressed.push(args); return true }, navigator: midi.navigator, clock: fakeClock(),
+    report: (state, text) => reports.push(text),
+  })
+  await controls.learn('pad.position.2.3')
+  box.send([0x90, 36, 100])
+  box.send([0x80, 36, 0])
+  pressed.length = 0
+  box.send([0x90, 36, 100])
+  box.send([0x80, 36, 0])
+  assert.deepEqual(pressed, [[4, 18, 2, 3]])
+  assert.match(reports.at(-1), /Bass Dark/)
+  names = ''
+  controls.sync()
+  controls.refresh()
+  assert.match(reports.at(-1), /Bass deleted position/)
+  controls.close()
+})
+
 test('a knob moves the crossfader in one step, only while a track is on a side', async () => {
   const midi = fakeMidi()
   const knob = midi.addInput('k1', 'Knobs')
@@ -577,4 +604,30 @@ test('saved pads wait for permission and hot-plug, restore playing and recording
   controls.close()
   clock.advance(20)
   assert.equal(second.sent.at(-1)[2], 0)
+})
+
+test('controller activity follows the latest value on the right port and undo restores the binding', async () => {
+  const midi = fakeMidi()
+  midi.addInput('first', 'Same name')
+  const knob = midi.addInput('second', 'Same name')
+  const app = fakeApp()
+  const clock = fakeClock()
+  const events = []
+  const controls = createControls({
+    navigator: midi.navigator, readSnapshot: app.snapshot, gesture: app.gesture, clock,
+    activity: (row, text) => events.push([row, text]),
+  })
+  await controls.learn('track.id.1.gain')
+  knob.send([0xb0, 3, 62])
+  knob.send([0xb0, 3, 64])
+  clock.advance(45)
+  assert.deepEqual(events, [[1, 'Knob 3: 64']])
+  clock.advance(500)
+  assert.deepEqual(events.at(-1), [1, ''])
+  const before = controls.assignments()
+  await controls.remove(0)
+  assert.equal(controls.assignments().length, 0)
+  await controls.undoRemove()
+  assert.deepEqual(controls.assignments(), before)
+  controls.close()
 })

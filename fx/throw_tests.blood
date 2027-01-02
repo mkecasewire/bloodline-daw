@@ -220,3 +220,35 @@ test "throw room decay above 6 seconds sounds like 6 seconds" {
     assert power(o6[96_000..144_000]) > 0.0
     assert o8 == o6
 }
+
+// A steady level for so many frames.
+priv fn throw_level(mut d: Device, level: f32, n: u64) {
+    let l = Vec.filled(n, level)
+    let r = l.clone()
+    d.process(mut l, mut r)
+}
+
+test "throw says when it was open, how loud its echo is, and which word it threw by itself" {
+    let d = make_throw(8_000.0, [
+        (catalog.THROW_ECHO_TIME, 8.0), (catalog.THROW_FREE_MS, 200.0), (catalog.THROW_ROOM, 0.0), (catalog.THROW_DUCK, 0.0)
+        (catalog.THROW_PAUSE, 0.2), (catalog.THROW_THRESHOLD, -30.0),
+    ])
+    throw_level(mut d, 0.5, 2400)
+    assert d.throw_marks() == [0.0f32; 4]
+    assert d.set(catalog.THROW_THROW, 1.0)
+    throw_level(mut d, 0.5, 800)
+    let held = d.throw_marks()
+    assert held[0] == 1.0 && held[1] == 0.0 && held[3] == 0.0
+    assert d.set(catalog.THROW_THROW, 0.0)
+    throw_level(mut d, 0.0, 1600)
+    let after = d.throw_marks()
+    assert after[1] > 0.3 && d.throw_marks()[0] == 0.0
+    // By itself: 0.3 s of sound, then the pause of 0.2 s and 0.1 s more.
+    d.reset()
+    assert d.set(catalog.THROW_AUTO, 1.0)
+    throw_level(mut d, 0.5, 2400)
+    throw_level(mut d, 0.0, 2400)
+    let word = d.throw_marks()
+    assert word[0] == 0.0 && (word[2] - 0.3).abs() < 0.001 && (word[3] - 0.3).abs() < 0.001
+    assert d.throw_marks()[3] == 0.0
+}

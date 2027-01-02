@@ -3,6 +3,7 @@ import { createEars } from './ears.js'
 import { createEvener } from './room.js'
 import { createGuard } from './guard.js'
 import { Engine } from './engine.js'
+import { createHeldNotes } from './held-notes.js'
 import { HeardInputs } from './heard-inputs.js'
 import { createLayerChains } from './layer-chains.js'
 import { createLayerKeys } from './layers.js'
@@ -95,6 +96,7 @@ class Player extends AudioWorkletProcessor {
       this.heard = new HeardInputs(this.engine)
       this.engine.x.bl_let_loops(this.engine.handle)
       this.layersOfLoops = createLoopLayers(this.engine)
+      this.held = createHeldNotes({ rate: sampleRate, read: (place) => this.engine.held(place), tell: (message) => this.port.postMessage(message) })
       this.chains = createLayerChains(this.engine, (track, pitch, velocity, on, frame, made) => {
         // The page plays the synths outside the computer, but it does not know what effects make here.
         if (!this.sound(track, pitch, velocity, on, frame) && made) this.port.postMessage({ type: 'layerKey', track, pitch, velocity, on })
@@ -258,7 +260,7 @@ class Player extends AudioWorkletProcessor {
         return
       case 'live':
         // Heard in the block that comes next.
-        if (this.turned === message.track) {
+        if (this.turned === message.track && !message.past) {
           this.midi = message.midi ?? 0
           x.bl_note_key(handle, message.pitch, message.velocity, message.on)
         } else if (!message.midi) this.key(message.track, message.pitch, message.velocity, message.on)
@@ -287,6 +289,12 @@ class Player extends AudioWorkletProcessor {
         this.changeEffects(message.words)
         if (this.turned !== message.track || !message.words.length) this.midi = 0
         this.turned = message.words.length ? message.track : 0
+        return
+      case 'watchHeld':
+        this.held.watch(message.place)
+        return
+      case 'letGo':
+        x.bl_let_held_go(handle, message.place, message.key)
         return
       case 'layers':
         this.turn(1)
@@ -554,6 +562,7 @@ class Player extends AudioWorkletProcessor {
       if (this.measuring) state.measured = values
       if (this.reference && Number.isFinite(values[4]) && values[4] > -70) this.reference.mix = values[4]
     }
+    if (playing && this.reference) state.comparison = this.reference.comparison()
     if (this.showLoad) state.load = this.load.last
     if (this.watching) state.effect = { device: this.watching, values: pull(x, Float32Array, (ptr, length) => x.bl_watched(handle, ptr, length)) }
     if (this.views) state.views = Array.from({ length: this.views }, (_, i) => pull(x, Float32Array, (ptr, length) => x.bl_viewed(handle, i, ptr, length)))
@@ -591,6 +600,7 @@ class Player extends AudioWorkletProcessor {
       this.heard.give(input)
       if (this.repeats) this.hit(this.repeating, this.engine.hits(left.length))
       this.turn(left.length)
+      this.held.look(left.length)
       if (this.played.size) {
         const at = this.engine.x.bl_playing(this.engine.handle) ? Math.round(this.made() * sampleRate) : undefined
         const here = this.engine.x.bl_position(this.engine.handle) * sampleRate

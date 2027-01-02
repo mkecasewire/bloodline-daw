@@ -1,9 +1,9 @@
-/// The face of the struck bars and bells in its window: the chosen body in its material, and the mallet on the place that it hits. Its
-/// parts that begin with `wood_` are in `face_strings.blood`. See `face.blood`.
+/// The face of the struck bars and bells in its window: the chosen body in its material, the mallet on the place that it hits, and
+/// a line for each of the eight strongest tones. Its parts that begin with `wood_` are in `face_strings.blood`. See `face.blood`.
 namespace app;
 
 /// The width and height that it is drawn for.
-pub const STRUCK_FACE: (f64, f64) = (980.0, 512.0)
+pub const STRUCK_FACE: (f64, f64) = (980.0, 668.0)
 
 priv const STRUCK_LOOK: WoodLook = WoodLook { ground: 0x121718, panel: 0x1d2526, edge: 0x3a494a, ink: 0xe6efee, dim: 0xa8b9b8, glow: 0x7fe0d0 }
 
@@ -27,13 +27,49 @@ pub fn draw_struck_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     wood_sheet(mut v, 604.0, 136.0, 200.0, 15.0) { mut v => write(mut v, "Second body", 0.0, 0.0, 200.0, 15.0, look.dim, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) }
     struck_shapes(mut v, m, x, look, catalog.STRK_SHAPE_B, material, 154.0)
     wood_knobs(mut v, m, x, look, [(catalog.STRK_MORPH, "Morph"), (catalog.STRK_SIZE, "Size"), (catalog.STRK_RESONATOR, "Resonator")], 598.0, 236.0, 119.0, 62.0)
-    wood_panel(mut v, look, 20.0, 356.0, STRUCK_W, 144.0, "Mallet and material")
-    wood_knobs(mut v, m, x, look, [(catalog.STRK_HARDNESS, "Hardness"), (catalog.STRK_POSITION, "Position"), (catalog.STRK_MATERIAL, "Material"), (catalog.STRK_RING, "Ring"), (catalog.STRK_LEVEL, "Level")], 30.0, 386.0, 108.0, 70.0)
-    wood_panel(mut v, look, 592.0, 356.0, 368.0, 144.0, "When the key is let go")
-    wood_choice(mut v, m, x, look, catalog.STRK_DAMP, catalog.STRUCK_DAMPS, 772.0, 362.0, 180.0)
-    wood_knobs(mut v, m, x, look, [(catalog.STRK_RELEASE, "Release"), (catalog.STRK_HIGH_DAMP, "High damp"), (catalog.STRK_BOW, "Bow"), (catalog.STRK_TREMOLO, "Tremolo"), (catalog.STRK_TREM_RATE, "Trem. rate")], 596.0, 404.0, 72.0, 44.0)
+    struck_tones(mut v, m, x, look)
+    wood_panel(mut v, look, 20.0, 508.0, STRUCK_W, 144.0, "Mallet and material")
+    wood_knobs(mut v, m, x, look, [(catalog.STRK_HARDNESS, "Hardness"), (catalog.STRK_POSITION, "Position"), (catalog.STRK_MATERIAL, "Material"), (catalog.STRK_RING, "Ring"), (catalog.STRK_LEVEL, "Level")], 30.0, 538.0, 108.0, 70.0)
+    wood_panel(mut v, look, 592.0, 508.0, 368.0, 144.0, "When the key is let go")
+    wood_choice(mut v, m, x, look, catalog.STRK_DAMP, catalog.STRUCK_DAMPS, 772.0, 514.0, 180.0)
+    wood_knobs(mut v, m, x, look, [(catalog.STRK_RELEASE, "Release"), (catalog.STRK_HIGH_DAMP, "High damp"), (catalog.STRK_BOW, "Bow"), (catalog.STRK_TREMOLO, "Tremolo"), (catalog.STRK_TREM_RATE, "Trem. rate")], 596.0, 556.0, 72.0, 44.0)
     // Above the picture.
     at_place(mut v, 2, 20.0, 44.0) { mut v => struck_play(mut v, m, x, look, shape) }
+}
+
+// Eight lines, low to high: how loud each partial starts and how long it rings.
+priv fn struck_tones(mut v: ui.View<Msg>, m: Model, x: session.Device, look: WoodLook) {
+    wood_panel(mut v, look, 20.0, 348.0, 940.0, 152.0, "Tones that ring")
+    let body = m.struck_show_body(x)
+    let eight = struck_show_strongest(body)
+    let peak = 0.0
+    let span = 0.2
+    for p in eight {
+        if p.start > peak { peak = p.start }
+        if p.t60 > span { span = p.t60 }
+    }
+    let tones = m.struck_tones.get()
+    let ringing = tones.device == x.id && tones.ringing
+    wood_sheet(mut v, 28.0, 368.0, 920.0, 124.0) { mut v =>
+        write(mut v, "Low", 0.0, 104.0, 36.0, 14.0, look.dim, ui.Font.sized(10.0, 0))
+        write(mut v, "High", 0.0, 0.0, 36.0, 14.0, look.dim, ui.Font.sized(10.0, 0))
+        for i in 0..STRUCK_SHOW_LINES {
+            // Lowest at the bottom.
+            let row = STRUCK_SHOW_LINES - 1 - i
+            let p = eight[i]
+            let now = if ringing { tones.live[p.mode] } else { p.start }
+            let curve = struck_show_curve(p, now, peak, span)
+            let y = 2.0 + 15.0 * row.to_f64()
+            at_place(mut v, 40 + i, 40.0, y) { mut v =>
+                v.stack("tone", ui.Box { w: px(872.0), h: px(14.0) }) { mut v =>
+                    write(mut v, "${p.mode + 1}", 0.0, 0.0, 22.0, 14.0, look.ink, ui.Font.sized(10.0, 0))
+                    at_place(mut v, 50 + i, 24.0, 0.0) { mut v =>
+                        struck_sparkline(mut v, "struck-tone-$i", curve, 848.0, 14.0, rgb(look.dim), rgb(if ringing { look.glow } else { look.ink }))
+                    }
+                }
+            }
+        }
+    }
 }
 
 // The seven bodies as small pictures with their names.

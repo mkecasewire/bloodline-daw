@@ -1,0 +1,60 @@
+/// The new list of templates: every one of today, and the same song as before.
+namespace app;
+
+test "every template of today is on the list, with its tracks and instruments" {
+    let r = laptop()
+    r.m.menu = .Templates
+    r.redraw()
+    assert !r.controls("Empty song").is_empty()
+    let seen: Vec<str> = []
+    for t in TEMPLATES {
+        r.m.template_kind = template_kind_of(t)
+        r.redraw()
+        let name = template_name(t)
+        assert !r.controls("$name template").is_empty()
+        seen.push(name)
+        let made = laptop()
+        made.m.make_template(t)
+        let colours = [x.colour for x in made.m.song.project().tracks if x.kind == session.TRACK]
+        let kinds = [if x.instrument is .Some(d) { d.kind } else { 0u32 } for x in made.m.song.project().tracks if x.kind == session.TRACK]
+        let got_c = [c for (c, _) in look_tracks(t)]
+        let got_k = [k for (_, k) in look_tracks(t)]
+        assert got_c == colours && got_k == kinds
+    }
+    assert seen.len() == TEMPLATES.len()
+}
+
+
+test "choosing a template from its card gives the same song as before" {
+    for t in TEMPLATES {
+        let from_card = laptop()
+        from_card.m.menu = .Templates
+        from_card.m.template_kind = template_kind_of(t)
+        from_card.redraw()
+        from_card.click_on(0, "${template_name(t)} template")
+        answer(mut from_card)
+        let straight = laptop()
+        straight.m.make_template(t)
+        assert from_card.m.song.save() == straight.m.song.save()
+    }
+}
+
+test "the tabs, an empty song and a person's own templates stay on the list" {
+    let r = laptop()
+    r.click_on(0, "More styles…")
+    assert !r.controls("Start").is_empty() && !r.controls("Dance").is_empty() && !r.controls("Yours").is_empty()
+    r.click_on(0, "Dance")
+    assert r.m.template_kind == 1 && !r.controls("House template").is_empty()
+    r.click_on(0, "Empty song")
+    let empty = own_asked_start(mut r)
+    assert empty.act == "start" && empty.id == 0
+    let own = with_own(["Night"])
+    own.click_on(0, "Your templates…")
+    assert own.m.template_kind == YOURS && !own.controls("Your template Night").is_empty()
+}
+
+priv fn own_asked_start(mut r: Rig) -> OwnRequest {
+    assert r.m.effects == [(OWN_TEMPLATE, 0.0)]
+    r.m.effects.clear()
+    std.json.decode<OwnRequest>(r.m.templates.request) catch { std.json.Bad { .. } => OwnRequest { act: "bad" } }
+}

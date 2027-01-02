@@ -1,0 +1,111 @@
+/// Tests for the picture of a groove: who comes early, who comes late, and what Timing does to the bars.
+namespace app;
+
+test "swing of 60 percent moves every second sixteenth by the right time" {
+    let r = Rig.new()
+    let id = put_notes(mut r, 8.0, 4.0, [0.0, 0.25, 0.5, 0.75, 1.0, 1.25])
+    r.m.groove.ready = 1
+    r.m.groove.steps = 4
+    r.m.groove.amounts = [60.0, 50.0, 0.0]
+    open_on(mut r, [id])
+    // Swing puts every second sixteenth a third of a step late. At 60% that is a fifth of a step, 0.05 beats.
+    assert starts_of(r.m, id) == "0 0.3 0.5 0.8 1 1.3"
+    let steps = groove_steps(r.m.groove, 4.0)
+    assert steps.len() == 16
+    for i in 0..16 {
+        let (shift, _) = steps[i]
+        if i % 2 == 0 { assert shift == 0.0 } else { assert std.f64.abs(shift - 0.2) < 0.000001 }
+    }
+}
+
+test "at 0 all bars are in the middle" {
+    let r = Rig.new()
+    let id = put_notes(mut r, 8.0, 4.0, [0.0, 0.25, 0.5, 0.75])
+    r.m.groove.ready = 1
+    r.m.groove.steps = 4
+    r.m.groove.amounts = [0.0, 50.0, 0.0]
+    open_on(mut r, [id])
+    assert starts_of(r.m, id) == "0 0.25 0.5 0.75"
+    let steps = groove_steps(r.m.groove, 4.0)
+    assert steps.len() == 16
+    for (shift, _) in steps { assert shift == 0.0 }
+}
+
+test "the notes of the clip lie before and after the groove" {
+    let r = Rig.new()
+    let id = put_notes(mut r, 8.0, 4.0, [0.0, 0.25, 0.5, 0.75])
+    r.m.groove.ready = 1
+    r.m.groove.steps = 4
+    r.m.groove.amounts = [100.0, 50.0, 0.0]
+    open_on(mut r, [id])
+    let (before, after) = groove_marks(r.m.groove, 4.0)
+    assert before.len() == 4 && after.len() == 4
+    assert std.f64.abs(before[1] - 0.0625) < 0.000001
+    assert after[1] > before[1]
+}
+
+test "each step shows how strong it is" {
+    let r = Rig.new()
+    let id = put_notes(mut r, 8.0, 4.0, [0.0, 0.25, 0.5, 0.75])
+    r.m.groove.ready = 1
+    r.m.groove.steps = 4
+    r.m.groove.amounts = [60.0, 50.0, 0.0]
+    open_on(mut r, [id])
+    r.redraw()
+    let tall = groove_strengths(groove_steps(r.m.groove, 4.0))
+    assert tall.len() == 16
+    assert tall.any({ x => x > 0.0 })
+    assert r.controls("How strong each step is").len() == 1
+}
+
+test "the wheel over Groove moves the other feels, and the tracks stay" {
+    let r = Rig.new()
+    let id = put_notes(mut r, 8.0, 4.0, [0.0, 0.25, 0.5, 0.75])
+    open_on(mut r, [id])
+    let (left, top, w, h) = r.m.groove_box()
+    let tracks = r.m.top
+    assert r.m.wheel(left + w / 2.0, top + h / 2.0, 0.0, 80.0, 0)
+    assert r.m.groove.feels_top == 4 && r.m.top == tracks
+    r.redraw()
+    assert r.controls("Straight").len() == 1
+}
+
+test "passing over a Groove slider cannot edit it or undo its reset" {
+    let r = Rig.new()
+    let id = put_notes(mut r, 8.0, 4.0, [0.0, 0.25, 0.5, 0.75])
+    open_on(mut r, [id])
+    let (x, y, w, h) = r.control("Strength")
+    r.move_to(0, x + w * 0.9, y + h / 2.0)
+    assert r.m.groove.amounts[1] == 50.0
+    r.twice((x + w * 0.9, y + h / 2.0))
+    r.move_to(0, x + w * 0.9 + 1.0, y + h / 2.0)
+    assert r.m.groove.amounts[1] == 50.0
+}
+
+test "the timeline scrolls beside Groove but cannot zoom under it" {
+    let r = Rig.new()
+    let id = put_notes(mut r, 8.0, 4.0, [0.0, 0.25, 0.5, 0.75])
+    open_on(mut r, [id])
+    let (left, top, w, h) = r.m.groove_box()
+    let before = r.m.left
+    assert r.m.wheel(left - 100.0, top + 100.0, 80.0, 0.0, 0)
+    assert r.m.left > before
+    let zoom = r.m.zoom
+    assert r.m.wheel(left + w / 2.0, top + h / 2.0, 0.0, 80.0, CTRL)
+    assert r.m.zoom == zoom && r.m.groove.feels_top == 0
+}
+
+test "each slider of Groove says its value beside it, and the buttons stay inside the panel" {
+    let r = Rig.new()
+    let id = put_notes(mut r, 8.0, 4.0, [0.0, 0.25, 0.5, 0.75])
+    r.m.groove.amounts = [60.0, 55.0, 5.0]
+    open_on(mut r, [id])
+    r.redraw()
+    let (_, top, _, h) = r.m.groove_box()
+    for name in ["Use groove", "Cancel"] {
+        let (_, y, _, high) = r.control(name)
+        assert y + high <= top + h
+    }
+    let text = painted_text(r)
+    for value in ["60%", "55%", "5%"] { assert text.contains(value) }
+}

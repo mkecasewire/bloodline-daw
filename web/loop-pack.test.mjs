@@ -161,3 +161,16 @@ test('a loop at another rate keeps its treble', async () => {
   for (let i = from; i < to; i++) all = Math.max(all, Math.abs(side[i] - a * Math.sin(at(i)) - b * Math.cos(at(i))))
   assert.ok(20 * Math.log10(all / Math.hypot(a, b)) < -110, `${20 * Math.log10(all / Math.hypot(a, b))} dB`)
 })
+
+test('hearing one loop uses the worker WAV and seam report without writing a ZIP', async () => {
+  const file = Uint8Array.of(1, 2, 3)
+  const played = []
+  const result = await savePack({
+    app: appOf(packOf(1)), rate: RATE,
+    load: async () => ({ channels: [tone(3)] }),
+    make: async () => ({ file, step: true }),
+    listen: (bytes, step) => played.push([bytes, step]),
+  })
+  assert.equal(result, undefined)
+  assert.deepEqual(played, [[file, true]])
+})

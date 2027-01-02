@@ -66,8 +66,10 @@ Three envelopes and three LFOs can move almost every control of the Wavetable. T
 
 1. Open the panel of the Wavetable and drop an audio file on an [oscillator](words.md#oscillator), or press **Own table…** beside its picture. A sung or
    played note that changes slowly works best.
-2. The picture shows the waves that were cut, the first in front. Drag **First place** and **Last place** to use only a part.
-3. Press **Use**. The table takes the place of the old one, and **Position** moves through it. Undo brings the old one back.
+2. On top is the recording, with a small line at each place where a wave was cut. Drag **First place** and **Last place** to use only a part.
+3. Below, the picture shows the waves that were cut, the first in front. Drag the slider under it, or use its arrow keys, to go through them: each
+   one plays as you come to it, and **Hear** plays it again. Red marks show where a wave differs much from the one before. There it can click.
+4. Press **Use**. The table takes the place of the old one, and **Position** moves through it. Undo brings the old one back.
 
 A recording is cut at its pitch into up to 64 waves, spread over its length, so notes are in tune whatever was sung. Without a clear
 pitch it is cut into equal pieces, which sound rough. Of a long file only the first minute is used.
@@ -604,7 +606,7 @@ a long list. Choose a recording to assign it.
   With a handle selected, use the left and right arrows to move one frame, or **Shift** and an arrow for ten. **Enter** lets you
   type, and a double-click resets.
 - Turn the wheel over the picture to look closer, and hold **Shift** to move along. **All** shows the whole recording.
-  A line shows where each note plays.
+  A line for each note shows where it plays, as high as the note is loud.
 - **Find loop** over the picture listens for a part between **Start** and **End** that can repeat unheard, so that a key can be held.
   It turns **Loop** on and sets its start, its end and the **Crossfade**. Press it again for up to five different ones. Drums have none.
 - The curve on the right is how loud each note is as it begins and ends: see [Choose an instrument](instruments.md).

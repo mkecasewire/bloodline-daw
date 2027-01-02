@@ -6,6 +6,8 @@ pub const SECTION_FACE: (f64, f64) = (960.0, 538.0)
 
 priv const HALL_INK: u32 = 0xf9eddb
 priv const HALL_GOLD: u32 = 0xffc785
+priv const HALL_CHOSEN: u32 = 0xce905f
+priv const HALL_REST: u32 = 0x655056
 priv const HALL_WALL: u32 = 0x211c20
 
 // Follow StringSection.divide for the pitches available to the keyboard display.
@@ -56,44 +58,19 @@ priv fn hall_stage(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         hall_stroke(mut c, 332.0, 235.0, 320.0, 238.0, 4.0, HALL_INK)
     })
     let only = m.value_now(x, catalog.SECTION_GROUP).to_u64()
-    let lit = hall_lights(m.grand_keys_down(x), only, m.value_now(x, catalog.SECTION_DIVIDE) > 0.5)
-    let players = m.value_now(x, catalog.SECTION_PLAYERS).to_u64()
-    let way = m.value_now(x, catalog.SECTION_PLAY).to_u64()
-    let t = m.wood_time()
-    let rate = if way == 3 { m.value_now(x, catalog.SECTION_TREMBLE) } else if way == 1 { 3.0 } else { 0.55 }
+    let lit = section_show_heard(m, x)
     let desks = [(76.0f64, 180.0f64), (190.0, 101.0), (320.0, 71.0), (450.0, 101.0), (564.0, 180.0)]
     let names = ["Violins I", "Violins II", "Violas", "Cellos", "Basses"]
+    v.stack("players", ui.Box { w: px(640.0), h: px(290.0) }) { mut v =>
+        v.decorative()
+        draw_section_show(mut v, m, x, size)
+    }
     for i in 0..5u64 {
         let (a, b) = desks[i]
         let group = std.num.max(1u64, i)
         let active = lit[group - 1]
-        let ink = if active { HALL_GOLD } else if only == 0 || only == group { 0xce905f } else { 0x655056 }
-        let angle = (2.0 - i.to_f64()) * 0.48
-        let u = std.f64.cos(angle)
-        let w = std.f64.sin(angle)
         v.stack_at("desks", i, ui.Box { w: px(640.0), h: px(290.0) }) { mut v =>
             write(mut v, names[i], a - 54.0, b + 54.0, 108.0, 20.0, if active || only == group { HALL_GOLD } else { HALL_INK }, ui.Font.aligned(13.0, ui.FACE_SEMIBOLD, .Center))
-            v.canvas_static("players", size, |mut c| {
-                for j in 0..players {
-                    let (across, depth) = hall_seat(j, players)
-                    let l = a + across * u + depth * w
-                    let h = b - across * w + depth * u
-                    hall_stroke(mut c, l - 5.0 * u, h + 5.0 * w, l + 5.0 * u, h - 5.0 * w, 10.0, if active { 0x975631 } else { 0x483841 })
-                    hall_stroke(mut c, l, h - 2.0, l, h - 1.0, 7.0, ink)
-                    hall_stroke(mut c, l + w * 6.0, h + u * 6.0, l - 7.0 * u + w * 8.0, h + 7.0 * w + u * 8.0, 3.5, ink)
-                }
-            })
-            v.canvas_static("bows", size, |mut c| {
-                for j in 0..players {
-                    let (across, depth) = hall_seat(j, players)
-                    let swing = if active && !m.rotor.still { std.f64.sin(t * std.f64.TAU * rate + j.to_f64() * 0.13) } else { 0.0 }
-                    let reach = 6.0 + swing * (if way == 0 { 6.0 } else { 2.0 })
-                    let l = a + (across - 3.0) * u + (depth + reach) * w
-                    let h = b - (across - 3.0) * w + (depth + reach) * u
-                    let span = if way == 2 { 1.0 } else { 7.0 }
-                    hall_stroke(mut c, l - span * w, h - span * u, l + span * w, h + span * u, 1.5, if active { 0xfff7dd } else { 0x9d8578 })
-                }
-            })
         }
         at_place(mut v, 60 + i, a - 54.0, b - 52.0) { mut v =>
             let clear = invisible(mut v)

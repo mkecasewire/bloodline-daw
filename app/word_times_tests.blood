@@ -130,3 +130,53 @@ test "the large view shows both of two singers who overlap" {
     r.redraw()
     assert painted_text(r).contains("Paper boats") && painted_text(r).contains("Copper sea by night")
 }
+
+test "pulling a border of two words keeps the order, and each pull is one undo step" {
+    let r = word_rig([4.0, 12.0])
+    let words: Vec<session.WordTime> = [session.WordTime { at: [0u32, 6, 12, 17][k], after: k.to_f64() * 2.0 } for k in 0..4u64]
+    assert r.m.song.time_words(0, 4.0, words, 0)
+    r.redraw()
+    let (x, y, w, h) = r.control("Words over the voice")
+    let (from, to) = r.m.words_span()
+    let spots = [(x + (beat - from) / (to - from) * w, y + h / 2.0) for beat in [6.0f64, 7.0, 8.0, 11.9]]
+    // Just before the line between two words, the one after it is still held.
+    r.drag(0, (spots[0].0 - 3.0, spots[0].1), (spots[1].0 - 3.0, spots[1].1))
+    let first = sung_at(r.m, 0)
+    assert std.f64.abs(first[1] - 7.0) < 0.06 && [first[0], first[2], first[3]] == [4.0, 8.0, 10.0]
+    // Far past the next word it stops there.
+    r.drag(0, (spots[2].0 + 1.0, spots[2].1), spots[3])
+    assert sung_at(r.m, 0) == [4.0, first[1], 10.0, 10.0]
+    assert r.m.song.undo() && sung_at(r.m, 0) == first && r.m.song.undo() && sung_at(r.m, 0) == [4.0, 6.0, 8.0, 10.0]
+}
+
+test "the chips go through all guessed words to the last, and a moved one is no guess" {
+    let r = word_rig([4.0, 8.0])
+    r.press_button("Guess all lines")
+    // The first word of a line has the time that somebody gave the line.
+    assert r.m.guesses() == [(0, 1), (0, 2), (0, 3), (1, 1), (1, 2), (1, 3)]
+    for want in r.m.guesses() {
+        r.press_button("Next guessed word")
+        assert r.m.lyrics.chosen == .Some(want.0) && r.m.lyrics.words.picked == .Some(want.1)
+    }
+    r.press_button("Next guessed word")
+    assert r.m.notice == "No guess comes after this word." && r.m.lyrics.words.picked == .Some(3)
+    r.word_ask(.Step { later: true })
+    assert !r.m.word_is_guess(1, 3) && r.m.song.undo() && r.m.word_is_guess(1, 3)
+    r.redraw()
+    for _ in 0..5u64 { r.press_button("Previous guessed word") }
+    assert r.m.lyrics.chosen == .Some(0) && r.m.lyrics.words.picked == .Some(1)
+    let before = r.m.song.save()
+    for _ in 0..6u64 { r.press_button("The guessed time of this word is right") }
+    assert r.m.guesses().is_empty() && r.m.notice == "That was the last guess." && r.m.song.save() == before
+}
+
+test "the list of the words chooses one, also with the arrow keys" {
+    let r = word_rig([4.0, 12.0])
+    r.press_button("Guess this line")
+    // The rows have no names here: web/blood-ui/host.js takes those from their values.
+    let (x, y, _, h) = r.control("Words over the voice")
+    r.click(0, x + 20.0, y + h + 36.0 + WORD_ROW_H * 1.5)
+    assert r.m.lyrics.words.picked == .Some(1)
+    r.key(0, DOWN)
+    assert r.m.lyrics.words.picked == .Some(2)
+}

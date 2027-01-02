@@ -21,7 +21,7 @@ lines go below it. A song holds 2,000 lines.
 3. When nobody sings for a while, click **Pause**. Nothing shows from there until the next line.
 
 To correct one line, choose it in the list and press **T** at the right moment, or drag it in the lane. **No time** takes the
-time of a line away. While you type in the field, **T** is a letter, so use the button or click outside first.
+time of a line away. The page **Times** shows the time of each line, and which lines still have none. While you type in the field, **T** is a letter, so use the button or click outside first.
 
 ## The lane under the ruler
 
@@ -35,7 +35,7 @@ Lines move along when you insert, remove or repeat time. They stay on their [bea
 
 ## Sing from the screen
 
-Click **Large view**. It shows the present line in large letters and the next one below it, big enough to read from where the
+The page **Sing** of the panel shows the line that is sung now and the next one. For a whole screen, click **Large view**. It shows the present line in large letters and the next one below it, big enough to read from where the
 microphone stands. Open the [recording panel](recording.md) first if you want its buttons to stay in view. The large view goes on
 during a take, but words and times cannot be changed until you stop. Press **Esc** or **Close the large view** to go back.
 [Lyrics: Large view for singing](app)
@@ -62,8 +62,8 @@ The chords stand on the sheet at once. They don't go to the chord track.
 
 ## Open and save files
 
-**Import…** opens an `.lrc`, `.srt`, `.vtt` or ChordPro file, and you can drop one on the window too. It takes the place of the lyrics in
-the song, and **Undo** brings the old ones back. Karaoke files come in with their notes, as told below. The buttons beside **Save** make a file. They are also in the **Export…** window.
+Click **Files…** in the lyrics panel. **Import…** opens an `.lrc`, `.srt`, `.vtt` or ChordPro file, and you can drop one on the window too. It takes the place of the lyrics in
+the song, and **Undo** brings the old ones back. Karaoke files come in with their notes, as told below. The buttons below **Save the lyrics as** make a file. They are also in the **Export…** window.
 
 | File | What it is for |
 | --- | --- |
@@ -80,9 +80,10 @@ the song, and **Undo** brings the old ones back. Karaoke files come in with thei
    to the moment you hear. [To do: add a note here](app)
 2. Type the note and press **Enter**. It is now chosen in the list, and **Enter** once more plays from two [bars](words.md#bar) before it.
 
-A small flag above the ruler marks each open note. Click it to open the list. Notes that are still open come first. Tick the
-box of one when it is done, and its flag goes away. Click a note to change its words in
-the field above, or press **Delete** to remove it. [To do: notes to yourself](app)
+A small flag above the ruler marks each note. Click it to open the list. Notes stand by part of the song, in its order, and
+what is done goes down. Tick the box of one when it is done, and its flag turns pale. Click the words to go to that place;
+the words are then in the field above, or press **Delete** to remove it. The number on the list is how many are still open.
+[To do: notes to yourself](app)
 
 Notes are saved with the song and stay at their place when you insert or remove time before them. When you repeat a part, a note
 stays in the first one. What your listeners write on [a page to listen](sharing.md) appears in the same list.
@@ -123,10 +124,13 @@ Click **Word times…** in the lyrics panel. It shows one line, and the voice be
 
 One undo step takes back everything you tapped since you pressed Play.
 
-- **Drag** a word over the waveform to correct it. It never passes the words beside it. You can also click a word and press **←** or
-  **→** to move it by 10 ms. The first word takes the beginning of its line along, and the other words stay.
+- Each word is a block over the waveform that lasts until the next one begins. **Drag** the line where two words meet to correct it:
+  one gets longer, the other shorter. It never passes the words beside it. You can also click a word, or choose it in the list, then
+  click the waveform and press **←** or **→** to move it by 10 ms. The first word takes the beginning of its line along, and the other words stay.
 - **Guess this line** and **Guess all lines** give you a start: they look where notes begin on the track beside **Voice**. This works
   best if the voice is alone on that track, and the lines need their times first. It is only a guess, so listen and correct it.
+- A guessed word is pale until you move it or tap it. **Next guess →** and **← Guess** go from one to the next through the whole song.
+  Click **It is right** to keep the time as it is and go on. Bloodline forgets which ones were guesses when you close the song.
 - In Japanese and Chinese, each character counts as a word.
 - When two singers overlap, the large view shows both lines. It can tell only from the times of the words, or if both lines begin together.
 

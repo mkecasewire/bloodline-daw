@@ -300,10 +300,10 @@ priv fn said_places(r: Rig) -> Vec<(str, f64, f64)> {
     out
 }
 
-priv const TITLE_BUTTONS: [TitleButton; 37] = [
+priv const TITLE_BUTTONS: [TitleButton; 38] = [
     .Kind, .Switch, .Sound, .EarlierSound, .NextSound, .BetweenSounds, .Original, .RemoveInstrument, .SoundFile, .Zones, .SaveSfz, .Style
     .BassSettings, .BassSteps, .MidiOutput, .Program, .Controllers, .EndNotes, .Chains, .EffectSound, .Sidechain, .BeforeOrAfter
-    .NotesFrom, .HoldNotes, .SongKey, .EightBands, .ResetBand, .KeepLevel, .Recording, .Capture, .LearnNoise, .KeepLoop, .RedoLayer, .KeepLayers, .TuneBoom, .SpreadNotes, .HoldThrow
+    .NotesFrom, .HoldNotes, .SongKey, .EightBands, .ResetBand, .KeepLevel, .Recording, .Capture, .LearnNoise, .LearnedLevels, .KeepLoop, .RedoLayer, .KeepLayers, .TuneBoom, .SpreadNotes, .HoldThrow
 ]
 
 // The controls of the panels that say nothing yet. A new control needs a sentence and no line here: these lists may only get shorter.

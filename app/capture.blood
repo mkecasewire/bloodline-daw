@@ -38,6 +38,8 @@ pub struct Capture {
     /// What a hand did to the crossfader, and where that was before.
     fades: Vec<Vec<session.Point>> = []
     fade_from: f64 = 0.5
+    /// What is being kept, as the launcher shows it while it runs.
+    look: CapturedSong = CapturedSong {}
 }
 
 /// No performance has more changes than this.
@@ -55,7 +57,10 @@ pub fn Model.on_capture(mut m: Model, act: CaptureAct) {
         .Toggle => {
             if m.capture.on {
                 if m.clock.playing { stop(mut m, m.position()) } else { m.end_capture() }
-            } else if m.capture.waits() { m.menu = .Capture } else { m.begin_capture() }
+            } else if m.capture.waits() {
+                // A pad for Capture answers the card too, unless something would be lost.
+                if m.menu is .Capture && m.covered().is_empty() { m.menu = .None; m.add_performance() } else { m.menu = .Capture }
+            } else { m.begin_capture() }
         }
         .Add => m.add_performance()
         .Discard => m.capture = Capture {}
@@ -238,7 +243,7 @@ pub fn Model.check_capture(mut m: Model) {
     if m.notice.is_empty() { m.notice = "The capture ended, because the tempo, the loop or a cell that played changed." }
 }
 
-/// Ends the performance where the playhead is. Asks before it replaces something in the song.
+/// Ends the performance where the playhead is, and asks what to do with it.
 pub fn Model.end_capture(mut m: Model) {
     if !m.capture.on { return }
     m.end_fade(true)
@@ -251,29 +256,37 @@ pub fn Model.end_capture(mut m: Model) {
     m.capture = Capture { played: move played, paces: move paces, keys: move keys, fades: move old.fades, fade_from: old.fade_from }
     m.stale = true
     if !m.capture.waits() { m.notice = "Nothing was launched or played, so there is nothing to add to the song."; return }
-    if m.covered().is_empty() { m.add_performance() } else { m.menu = .Capture }
+    m.menu = .Capture
 }
 
-// What each track played instead of the song. What was to come after the end was not heard.
-priv fn spans(turns: [Turn], end: f64) -> Vec<session.Played> {
-    let out: Vec<session.Played> = []
+/// Puts a performance that replaces nothing into the song before another song takes its place, so that it is not lost.
+pub fn Model.save_capture(mut m: Model) { if m.capture.waits() && m.covered().is_empty() { m.menu = .None; m.add_performance() } }
+
+// Where each turn that was heard ends: its place in the list, and a beat. What was to come after the end was not heard.
+priv fn stretches(turns: [Turn], end: f64) -> Vec<(u64, f64)> {
+    let out: Vec<(u64, f64)> = []
     let open: Map<u32, u64> = Map.new()
-    for t in turns {
+    for i in 0..turns.len() {
+        let t: view Turn = turns[i]
         if t.beat >= end { continue }
-        if open.get_cloned(t.track) is .Some(i) {
-            out[i].to = t.beat
+        if open.get_cloned(t.track) is .Some(k) {
+            out[k].1 = t.beat
             let _ = open.remove(t.track)
         }
-        let clip: Option<session.CellClip> = match t.to {
-            .Song | .Pace { .. } => continue
-            .Nothing => .None
-            .Cell { clip } => .Some(clip.clone())
-        }
+        if t.to is .Song | .Pace { .. } { continue }
         let _ = open.insert(t.track, out.len())
-        out.push(session.Played { track: t.track, from: t.beat, to: end, clip, into: t.into })
+        out.push((i, end))
     }
-    out.retain { x => x.to > x.from }
+    out.retain { x => x.1 > turns[x.0].beat }
     out
+}
+
+// What each track played instead of the song.
+priv fn spans(turns: [Turn], end: f64) -> Vec<session.Played> {
+    [session.Played {
+        track: turns[i].track, from: turns[i].beat, to, into: turns[i].into
+        clip: if turns[i].to is .Cell { clip } { .Some(clip.clone()) } else { .None }
+    } for (i, to) in stretches(turns, end)]
 }
 
 // Where rows brought their tempos.
@@ -295,7 +308,7 @@ priv fn paces_of(turns: [Turn], end: f64) -> Vec<session.PlayedTempo> {
 }
 
 // The names of the tracks on which the performance replaces something.
-priv fn Model.covered(m: Model) -> Vec<str> {
+fn Model.covered(m: Model) -> Vec<str> {
     let bpm = m.bpm()
     [t.name.clone() for t in m.song.project().tracks if m.capture.played.view_of().any({ x => x.track == t.id
         && m.song.project().clips.view_of().any({ c => c.track == t.id && c.start < x.to && c.end(bpm) > x.from }) })]
@@ -373,28 +386,6 @@ pub fn Model.capture_hint(m: Model) -> Option<str> {
         return .Some(if m.clock.playing { "Capturing what you launch. Press Capture or Stop to end." } else { "Ready to capture. Press Go or Play to start." })
     }
     if !m.capture.waits() { .None } else { .Some("A performance is waiting. Press Capture to add it to the song or discard it.") }
-}
-
-/// Asks before a performance replaces something in the song.
-pub fn ask_capture(mut v: ui.View<Msg>, m: Model) {
-    let names = m.covered()
-    let some = std.text.join(names[0..std.num.min(3, names.len())].to_vec(), ", ")
-    let rest = if names.len() > 3 { " and ${names.len() - 3} more" } else { "" }
-    let w: f64 = 380.0
-    panel(mut v, m, (m.w - w) / 2.0, m.h / 3.0, w, 124.0) { mut v =>
-        v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
-            line(mut v, "text", "Put this performance into the song?", 12.0, ui.FACE_SEMIBOLD, TEXT)
-            line(mut v, "more", "It replaces what is there while the cells played. You can undo it.", 11.0, 0, DIM_TEXT)
-            line(mut v, "tracks", if names.is_empty() { "" } else { "Tracks: $some$rest" }, 11.0, 0, DIM_TEXT)
-            v.space()
-            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
-                button(mut v, "discard", "Discard", .Plain, 80.0, 26.0, false, Msg.Capture { act: .Discard })
-                v.space()
-                button(mut v, "no", "Not now", .Plain, 80.0, 26.0, false, Msg.Escape)
-                button(mut v, "yes", "Add to song", .On, 110.0, 26.0, false, Msg.Capture { act: .Add })
-            }
-        }
-    }
 }
 
 /// Reports a key that a hand played and was heard; see `Model.capture_key`. The pitch is 128 more for a hit of a held key.

@@ -1,0 +1,100 @@
+/// What is drawn while a song loads: one bar with a sentence, and the clips whose recordings are on their way.
+namespace app;
+
+priv const LOADING_W: f64 = 330.0
+priv const LOADING_H: f64 = 46.0
+// The rest of a very full view stays as it is. Each bar costs a picture of its own.
+priv const LOADING_BARS: u64 = 60
+
+/// Says what loads and how much is left, below the bar at the top, and with Play pressed also that it waits.
+pub fn draw_waiting(mut v: ui.View<Msg>, m: Model) {
+    if !m.shows_loading() { return }
+    let waits = m.loading.waits.is_some()
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    let w = std.f64.min(LOADING_W, m.w)
+    let text_w = w - if waits { 112.0 } else { 24.0 }
+    let pad = ui.Insets { left: ((m.w - w) / 2.0).to_f32(), top: (BAR_H + 4.0).to_f32(), right: 0.0, bottom: 0.0 }
+    v.stack("waiting", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
+        // Without a button in it, what lies under it can still be clicked.
+        let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DETAIL_RULE)), corners: .Sharp, overlay: true, blocks_input: waits })
+        v.stack("box", ui.Box { w: px(w), h: px(LOADING_H), style: frame }) { mut v =>
+            write(mut v, "Loading ${m.loading_what()}", 12.0, 5.0, text_w, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+            write(mut v, "${m.loading_left()}${if waits { ". Then it plays." } else { "" }}", 12.0, 21.0, text_w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            let done = (m.loading.total - m.loading.left).to_f32() / m.loading.total.to_f32()
+            let under = ui.Insets { left: 12.0, top: (LOADING_H - 9.0).to_f32(), right: 0.0, bottom: 0.0 }
+            v.col("amount", ui.Box { w: .Fill, h: .Fill, pad: under }) { mut v =>
+                poraui.progress_bar(mut v, "bar", "", .Some(done), pora_theme(m), poraui.Progress { width: text_w.to_f32(), height: 4.0 })
+            }
+            if !waits { return }
+            let place = ui.Insets { left: (w - 94.0).to_f32(), top: 9.0, right: 0.0, bottom: 0.0 }
+            v.row("buttons", ui.Box { w: .Fill, h: .Fill, pad: place }) { mut v => button(mut v, "now", "Play now", .On, 82.0, 26.0, false, Msg.PlayStop) }
+        }
+    }
+}
+
+// The plugin that loads, recordings, or both.
+priv fn Model.loading_what(m: Model) -> str {
+    if m.loading.name.is_empty() { "recordings" } else if m.loading.coming.is_empty() { m.loading.name.clone() } else { "${m.loading.name} and recordings" }
+}
+
+priv fn Model.loading_left(m: Model) -> str { "${m.loading.total - m.loading.left} of ${m.loading.total} ready, ${m.loading.left} left" }
+
+/// A quiet bar over the wave of each clip whose recording is still on its way, and a word in those whose recording is missing. Both keep
+/// to the place of the wave, so nothing moves once the recording is there.
+pub fn draw_coming(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
+    if !m.loading.gone.is_empty() {
+        // A recording can be missing for as long as the song is open, so this is painted again only if something changed.
+        let stamp = mix(lanes_stamp(m, rows), 1)
+        for id in m.loading.gone { stamp = mix(stamp, id.to_u64()) }
+        if v.begin_memo("gone", stamp) is .Some(memo) {
+            let clip = v.style(ui.Style { clip_children: true })
+            v.stack("gone", ui.Box { h: .Fill, style: clip }) { mut v =>
+                v.decorative()
+                for (_, from, wide, top, tall) in m.waves_of(rows, m.loading.gone) {
+                    if wide < 46.0 || tall < 10.0 { continue }
+                    block(mut v, from, top, wide, std.f64.min(tall, 14.0), rgb(FIELD))
+                    write(mut v, if wide < 120.0 { "Missing" } else { "Recording is missing" }, from + 4.0, top, wide - 6.0, 13.0, TEXT, ui.Font.sized(10.5, ui.FACE_SEMIBOLD))
+                }
+            }
+            v.end_memo(move memo)
+        }
+    }
+    if m.loading.coming.is_empty() { return }
+    let t = pora_theme(m)
+    let clip = v.style(ui.Style { clip_children: true })
+    v.stack("coming", ui.Box { h: .Fill, style: clip }) { mut v =>
+        v.decorative()
+        let quiet = v.style(ui.Style { opacity: 0.65 })
+        let bars: u64 = 0
+        for (id, from, wide, top, tall) in m.waves_of(rows, m.loading.coming) {
+            // A row can begin above the lanes, where no padding reaches.
+            let hidden = std.f64.max(0.0, -top)
+            if tall <= hidden { continue }
+            if bars >= LOADING_BARS { break }
+            bars += 1
+            let pad = ui.Insets { left: from.to_f32(), top: (top + hidden).to_f32(), right: 0.0, bottom: 0.0 }
+            v.col_at("clip", id.to_u64(), ui.Box { w: .Fill, h: .Fill, pad, style: quiet }) { mut v =>
+                poraui.skeleton(mut v, "bar", t, wide.to_f32(), (tall - hidden).to_f32())
+            }
+        }
+    }
+}
+
+// Where the waves of the clips in view lie that play one of these recordings: the clip, left, width, top and height.
+priv fn Model.waves_of(m: Model, rows: [Row], samples: [u32]) -> Vec<(u32, f64, f64, f64, f64)> {
+    let (w, h) = (m.timeline_w(), m.lanes_h())
+    let p = m.song.project()
+    let out: Vec<(u32, f64, f64, f64, f64)> = []
+    for row in rows {
+        if !row_visible(row, h) || p.tracks[row.ix].kind != session.TRACK { continue }
+        for (i, until) in p.heard_on(p.tracks[row.ix].id, m.left + w / m.zoom) {
+            let c: view session.Clip = p.clips[i]
+            if until <= m.left || m.has_notes(c) || !samples.any({ x => x == c.sample }) { continue }
+            let from = std.f64.max(0.0, std.f64.floor(m.x_of(c.start)) + 1.0)
+            let wide = std.f64.min(w, std.f64.floor(m.x_of(until)) - 1.0) - from
+            let (top, tall) = (row.y + CLIP_HEAD_H, row.h - 2.0 - CLIP_HEAD_H)
+            if wide >= 2.0 && tall >= 2.0 { out.push((c.id, from, wide, top, tall)) }
+        }
+    }
+    out
+}

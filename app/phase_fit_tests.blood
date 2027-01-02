@@ -13,7 +13,7 @@ priv fn fit_reports(rate: f64, own_later: bool, settings: [(u64, f64)], seconds:
         let (l, r) = (own.clone(), own.clone())
         d.process(mut l, mut r)
         if own_later { ear.feed(l, r, own, own) } else { ear.feed(own, own, l, r) }
-        let report: Vec<f32> = Vec.filled(WATCHED + fx.PHASE_HEARD, -30.0)
+        let report: Vec<f32> = Vec.filled(WATCHED + fx.PHASE_HEARD + fx.PHASE_SEEN, -30.0)
         report[0] = 0.0
         ear.read(mut report[WATCHED..])
         out.push(move report)
@@ -80,7 +80,7 @@ test "fitting changes nothing when it is stopped, the effect sits on the later t
 
 test "without an open phase fit or another track the command says what is missing, and hostile reports are refused" {
     let (r, id) = metered("Phase fit")
-    let bad: Vec<f32> = Vec.filled(WATCHED + fx.PHASE_HEARD, 1.0)
+    let bad: Vec<f32> = Vec.filled(WATCHED + fx.PHASE_HEARD + fx.PHASE_SEEN, 1.0)
     bad[WATCHED + 9] = std.f32.NAN
     assert !r.m.measured_effect(id, bad) && !r.m.measured_effect(id, bad[..WATCHED + 3])
     bad[WATCHED + 9] = -1.0e30

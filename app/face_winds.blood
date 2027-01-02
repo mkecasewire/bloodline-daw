@@ -33,45 +33,5 @@ pub fn draw_winds_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     air_knobs(mut v, m, x, look, [(catalog.WINDS_BORE, "Bore"), (catalog.WINDS_BRIGHTNESS, "Brightness"), (catalog.WINDS_ATTACK, "Attack"), (catalog.WINDS_RELEASE, "Release"), (catalog.WINDS_SLUR, "Slur")], 580.0, 300.0, 74.0, 42.0)
     air_knobs(mut v, m, x, look, [(catalog.WINDS_VIBRATO_SPEED, "Vib. speed"), (catalog.WINDS_VIBRATO_DELAY, "Vib. delay"), (catalog.WINDS_VELOCITY, "Velocity"), (catalog.WINDS_VOICES, "Voices"), (catalog.WINDS_WIDTH, "Width")], 580.0, 384.0, 74.0, 42.0)
     // Above the picture of the pipe.
-    at_place(mut v, 2, 20.0, 44.0) { mut v => winds_air(mut v, m, x, look, model, bore) }
-}
-
-// The air: a wave that stands in the pipe while it sounds, and what leaves its end. At rest a few faint lines show the breath.
-priv fn winds_air(mut v: ui.View<Msg>, m: Model, x: session.Device, look: AirLook, model: u32, bore: u32) {
-    let over = v.style(ui.Style { overlay: true, blocks_input: false })
-    let level = if x.on { m.air_level() } else { 0.0 }
-    let breath = m.travel_now(x, catalog.WINDS_BREATH)
-    let rough = m.travel_now(x, catalog.WINDS_NOISE)
-    let time = if level < 0.01 { 0.0 } else { m.air_time() }
-    v.stack("air", ui.Box { w: px(PIPE_W), h: px(PIPE_H), style: over }) { mut v =>
-        v.decorative()
-        v.canvas_static("air", ui.Size { w: PIPE_W.to_f32(), h: PIPE_H.to_f32() }, |mut c| {
-            let middle = PIPE_H / 2.0
-            if level >= 0.01 {
-                let from = if model == 0 { FLUTE_HOLE } else { PIPE_FROM }
-                let steps: u64 = 110
-                let height = [middle + 5.0 * level * std.f64.sin(std.f64.PI * 7.0 * k.to_f64() / steps.to_f64()) * std.f64.cos(16.0 * time) for k in 0..steps + 1]
-                let wave = ui.canvas.StrokeStyle { width: 2.5, ink: rgb(look.glow).with_alpha((0.35 + 0.55 * level).to_f32()) }
-                let each = (PIPE_TO - from) / steps.to_f64()
-                for k in 0..steps { c.line(ui.canvas.Pt.new((from + each * k.to_f64()).to_f32(), height[k].to_f32()), ui.canvas.Pt.new((from + each * (k + 1).to_f64()).to_f32(), height[k + 1].to_f32()), wave) }
-            }
-            // A stopped flute lets nothing out at its end: the air goes over the hole.
-            let stopped = model == 0 && bore > 0
-            for k in 0..18u64 {
-                let fan = (k.to_f64() - 8.5) / 8.5
-                let part = std.f64.fract(time * (0.8 + 0.8 * breath) + (k * 7 % 18).to_f64() / 18.0)
-                let ink = rgb(look.glow).with_alpha(((0.12 + 0.75 * level) * breath * (1.0 - part)).to_f32())
-                let line = ui.canvas.StrokeStyle { width: (1.0 + 2.0 * rough).to_f32(), ink }
-                let long = 12.0 + 34.0 * breath
-                if stopped {
-                    let (ax, ay) = (FLUTE_HOLE + 14.0 * fan + 70.0 * part * (0.4 + 0.6 * std.f64.abs(fan)), middle - 20.0 - 70.0 * part)
-                    c.line(ui.canvas.Pt.new(ax.to_f32(), ay.to_f32()), ui.canvas.Pt.new((ax + 0.5 * long).to_f32(), (ay - 0.5 * long).to_f32()), line)
-                } else {
-                    let spread = if model == 0 { 10.0 } else { 34.0 }
-                    let (ax, ay) = (PIPE_TO + 10.0 + (PIPE_W - PIPE_TO - 20.0 - long) * part, middle + fan * (spread + 40.0 * part))
-                    c.line(ui.canvas.Pt.new(ax.to_f32(), ay.to_f32()), ui.canvas.Pt.new((ax + long).to_f32(), (ay + fan * 0.35 * long).to_f32()), line)
-                }
-            }
-        })
-    }
+    at_place(mut v, 2, 20.0, 44.0) { mut v => winds_show(mut v, m, x, look, model) }
 }

@@ -225,7 +225,7 @@ pub fn draw_fade_field(mut v: ui.View<Msg>, m: Model, c: session.Clip, right: bo
     let what = Editing.Clip { id: c.id, field }
     if fade_seconds(m, c, right) == 0.0 || m.edit is .Some(e) && e.what == what { draw_field(mut v, m, c.id, m.clip_text(c, field), i, name, field); return }
     v.col_at("field", i, ui.Box { w: px(98.0), h: .Fill, justify: .End }) { mut v =>
-        write(mut v, name, 0.0, 0.0, 98.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        field_title(mut v, name, field)
         group(mut v, "box") { mut v =>
             value_button(mut v, "value", name, m.clip_text(c, field), .Field, 95.0 - CURVE_W, 20.0, ui.Font.sized(12.0, ui.FACE_MONO), Msg.Edit { what })
             v.stack("curve", ui.Box { w: px(CURVE_W), h: px(20.0) }) { mut v =>

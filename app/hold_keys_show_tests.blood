@@ -1,0 +1,106 @@
+/// The picture of Hold: its chips, its border, and what it asks of the engine.
+namespace app;
+
+// A played track with Hold open.
+priv fn hold_rig() -> (Rig, u32) {
+    let (r, track) = keyed(120.0)
+    r.m.use_keys(false)
+    let id = r.m.song.add_effect(track, catalog.NOTE_HOLD, 0) ?? 0
+    r.m.show_effects(track)
+    r.redraw()
+    assert edited(r) == id
+    // Each message ends with this.
+    r.m.check_hold()
+    (r, track)
+}
+
+// What the engine says while it plays these keys, each with 1 under a finger or 2 held.
+priv fn hold_says(mut r: Rig, keys: [(u64, f64)], bass: f64) {
+    let values = Vec.filled(129, 0.0f64)
+    for (k, state) in keys { values[k] = state }
+    values[128] = bass
+    assert r.m.take_held(0, values)
+    r.redraw()
+}
+
+test "each held note has a chip that lets go of this one, and all go at once" {
+    let (r, _) = hold_rig()
+    assert r.m.effects.view_of().any({ e => e == (WATCH_HELD, 0.0) })
+    hold_says(mut r, [(67, 2.0), (60, 2.0), (64, 1.0)], 36.0)
+    assert r.m.hold_notes_now() == [(36u32, HoldBy.Bass), (60, HoldBy.Effect), (64, HoldBy.Finger), (67, HoldBy.Effect)]
+    r.m.effects.clear()
+    r.click_on(0, "Let go of E4")
+    assert r.m.effects == [(LET_HELD_GO, 64.0)]
+    r.m.effects.clear()
+    r.click_on(0, "Let go of C2")
+    r.click_on(0, "Let all go")
+    assert r.m.effects == [(LET_HELD_GO, 128.0), (LET_HELD_GO, 129.0)]
+    hold_says(mut r, [], -1.0)
+    assert r.m.hold_notes_now().is_empty() && r.controls("Let go of E4").is_empty()
+    // Another place, and numbers that the engine never says.
+    let bad = Vec.filled(129, 3.0f64)
+    assert !r.m.take_held(1, Vec.filled(129, 0.0f64)) && !r.m.take_held(0, bad) && !r.m.take_held(0, [1.0])
+}
+
+test "a held note that does not fit is reached and let go alone" {
+    let (r, _) = hold_rig()
+    hold_says(mut r, [(k, 2.0) for k in 30..90u64], -1.0)
+    assert r.controls("Let go of F6").is_empty()
+    let pages = 0u64
+    while r.controls("Let go of F6").is_empty() && pages < 60 {
+        let more = [n for n in 1..61u64 if !r.controls("+ $n more").is_empty()]
+        assert more.len() == 1
+        r.click_on(0, "+ ${more[0]} more")
+        pages += 1
+    }
+    r.m.effects.clear()
+    r.click_on(0, "Let go of F6")
+    assert r.m.effects == [(LET_HELD_GO, 89.0)]
+    // From the end it goes back to the lowest, and with fewer notes there is always a page with some.
+    r.click_on(0, "First")
+    assert !r.controls("Let go of F#1").is_empty()
+    r.m.hold_shown.page = pages
+    hold_says(mut r, [(60, 2.0)], -1.0)
+    assert !r.controls("Let go of C4").is_empty() && r.controls("First").is_empty()
+}
+
+test "a page of Hold is never empty" {
+    assert hold_page(5, 6, 3) == (0, 5) && hold_page(6, 6, 0) == (0, 6) && hold_page(7, 6, 0) == (0, 5) && hold_page(7, 6, 1) == (5, 7)
+    assert hold_page(7, 6, 9) == (5, 7) && hold_page(3, 2, 2) == (2, 3)
+}
+
+test "the border of Hold is dragged on its keyboard, and one undo takes it back" {
+    let (r, _) = hold_rig()
+    let before = r.m.song.save()
+    let .Some(x) = r.m.song.device(edited(r)) else { assert false; return }
+    let .Some(c) = r.m.hold_piano_frame(x.to_owned()) else { assert false; return }
+    let y = c.y + c.h / 2.0
+    r.drag(0, (c.x + c.w - 2.0, y), (c.x + hold_key_x(60.5, c.w), y))
+    assert std.f64.abs(shown_value(r, 1) - 60.0) <= 1.0
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    r.click_on(0, "Only below\u{a0}")
+    assert shown_value(r, 1) == HOLD_HALF
+    r.click_on(0, "Only below\u{a0}")
+    assert shown_value(r, 1) == 127.0
+}
+
+test "notes of a clip are held or pressed at the playhead, and leave when it has passed" {
+    // C is pressed for a second and goes on for two more.
+    let (before, after) = ([(0.0f64, 1.0f64, 60u32)], [(0.0f64, 3.0f64, 60u32), (0.0, 1.0, 72)])
+    assert hold_clip_notes(before, after, 0.5) == [(60u32, HoldBy.Clip), (72, HoldBy.ClipHeld)]
+    assert hold_clip_notes(before, after, 2.0) == [(60u32, HoldBy.ClipHeld)]
+    assert hold_clip_notes(before, after, 3.0).is_empty()
+}
+
+test "Hold on a track that is not played asks for nothing" {
+    let (r, track) = hold_rig()
+    let other = r.m.song.add_track("Other") ?? 0
+    r.m.effects.clear()
+    choose_track(mut r.m, other)
+    r.m.show_effects(track)
+    r.m.track = .Some(other)
+    r.redraw()
+    r.m.check_hold()
+    assert r.m.live_track() != track && r.m.hold_shown.device == 0
+}

@@ -9,11 +9,12 @@ The panel stays open in the [arrangement](words.md#arrangement), the [mixer](wor
 
 - **Main** shows the whole mix. **Chosen track** shows the [track](words.md#track) you select, after its volume, and follows when you
   select another one.
+- **Spectrum**, **Stereo picture** and **Loudness** choose what is large. The other two stay small beside it.
 - The dark square is the [stereo](words.md#stereo) picture. An upright line is [mono](words.md#mono). The wider the cloud, the wider the sound. Below it,
   **Correlation** near +1 is almost mono. Below 0, some sounds get lost in mono.
-- The large graph shows bass on the left and treble on the right. The areas are the sound now, the thick line is the slow
-  average and the thin line the highest so far. Under it you read the **strongest tone** with its key.
-- The lower graph shows the loudness of the last minutes. Click **Goal** to move its line to −14, −10, −20 or −23 [LUFS](words.md#lufs).
+- The spectrum shows bass on the left and treble on the right. The areas are the sound now, the line is the slow
+  average and the dashed line the highest so far. The **strongest tone** sits on the large spectrum, and the line under it names the key.
+- Loudness is one large number with its goal. The graph shows the last minutes. Click **Goal** to move its line to −14, −10, −20 or −23 [LUFS](words.md#lufs).
 - **Start again** clears the lines and measures from nothing. Playing from the beginning measures the loudness anew.
 
 To find out where two sounds fight, pick a track with the arrows beside **Compare with**. A second line shows it, a
@@ -55,10 +56,13 @@ Use **Close** to stop measuring. Then [export](export.md) or [finish the mix](fi
 
 Choose **Finish and share › Check the mix** in the project menu. Bloodline listens to the whole song and to each
 track, then lists what could be a problem, such as [clipping](words.md#clipping), clicks at a [clip](words.md#clip) edge, hum, or bass
-that gets lost in mono. Each line says what you can try.
+that gets lost in mono. Each card says what you can try.
 
-Click a finding to go to its place in the song. **Ignore** hides it until the next check. After you
-change the song, click **Check again**. These are hints. Your ears decide.
+Each finding is a card: what it is, where in the song, **Listen** and **Change it**. **Listen** goes to that
+place and plays. **Change it** applies one suggested change as one undo step, then the card becomes a quiet line
+with **Undo**. **Undo** takes back that change only while it is still the last thing done in the song. **Set aside**
+hides a finding while this song stays the same. After you change the song, click **Check again**. If nothing is
+wrong, the panel says so and what it looked at. These are hints. Your ears decide.
 
 ## Find clashes
 
@@ -92,8 +96,9 @@ filtering change only what you hear. Recordings and exports never contain the re
 Open the project menu and choose **Finish and share › Match a song…** to bring your mix closer to a built-in
 goal (**Streaming**, **Balanced**, **Warm** or **Bright**) or a finished song from your
 computer. A file opened directly in **Match a song…** is only measured on your computer.
-It is never stored or added to the project. Choose an **Amount** and press **Start** to see what differs in plain words
-and the suggested settings for an equaliser, a [compressor](words.md#compressor) and a [limiter](words.md#limiter).
+It is never stored or added to the project. Choose **How much** and press **Start** to see both tone curves, the
+difference between them, loudness, width and how much the sound moves, and the suggested settings for an equaliser, a
+[compressor](words.md#compressor) and a [limiter](words.md#limiter). The difference gets flatter as **How much** rises.
 
 Use **Hear before** and **Hear after** to compare both versions at the same loudness.
 Click **Add to Main** to place the three [effects](words.md#effect) at the end of **Main** as one undo step. They also set the level, so the

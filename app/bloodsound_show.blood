@@ -1,0 +1,79 @@
+/// The chosen blood-sound instrument, large, with its range on the keyboard.
+namespace app;
+
+/// Extra height that search, groups and this picture need above the old row of names.
+pub const BS_PICK_EXTRA: f64 = 80.0
+/// Height of the search and group row.
+pub const BS_FIND_H: f64 = 32.0
+/// Height of the chosen instrument and its keyboard.
+pub const BS_SHOW_H: f64 = 48.0
+
+/// Draws the chosen instrument of `x` at `left`, `top`, `w` wide. Keys that sound light up; in silence the picture rests.
+pub fn draw_bloodsound_show(mut v: ui.View<Msg>, m: Model, x: session.Device, left: f64, top: f64, w: f64) {
+    let count = catalog.bloodsound_count(x.kind)
+    if count == 0 { return }
+    let now = std.f64.clamp(m.value_now(x, catalog.BS_INSTRUMENT), 0.0, count.to_f64() - 1.0).to_u64()
+    let .Some(entry) = catalog.bloodsound_at(x.kind, now) else { return }
+    let about = catalog.bloodsound_about(x.kind, now)
+    let (low, high) = catalog.playable_range(x.kind, now.to_u32())
+    let lit = if m.dock is .Some(d) { m.lit_keys(d.track) } else { [false; 128] }
+    let sounding = lit.any({ on => on })
+    let keys_left = left + w * 0.44
+    let keys_w = w * 0.56
+    let stamp = bloodsound_show_stamp(now, low, high, lit, sounding)
+    at_place(mut v, 8900, left, top) { mut v =>
+        v.stack("show", ui.Box { w: px(w), h: px(BS_SHOW_H) }) { mut v =>
+            v.describe(ui.READ_ONLY, "${entry.name}, $about, keys $low to $high")
+            block(mut v, 0.0, 0.0, w, BS_SHOW_H, rgb(FIELD))
+            write(mut v, entry.name, 0.0, 0.0, w * 0.42, 22.0, TEXT, ui.Font.sized(16.0, ui.FACE_SEMIBOLD))
+            write(mut v, about, 0.0, 22.0, w * 0.42, 16.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            write(mut v, "Keys $low–$high", w * 0.44, 30.0, keys_w, 16.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
+        }
+    }
+    let quarter = keys_w / 4.0
+    for part in 0..4u64 {
+        let from = part * 32
+        at_place(mut v, 8901 + part, keys_left + quarter * part.to_f64(), top) { mut v =>
+            if v.begin_memo("range$part", mix(stamp, part + 1)) is .Some(memo) {
+                v.decorative()
+                v.canvas_static("keys$part", ui.Size { w: quarter.to_f32(), h: 28.0 }, |mut c| {
+                    bloodsound_keys(mut c, quarter, 28.0, from, from + 32, low, high, lit)
+                })
+                v.end_memo(move memo)
+            }
+        }
+    }
+}
+
+priv fn bloodsound_show_stamp(now: u64, low: u32, high: u32, lit: [bool; 128], sounding: bool) -> u64 {
+    let bits = 0u64
+    if sounding {
+        for k in 0..128u64 { if lit[k] { bits = mix(bits, k + 1) } }
+    }
+    mix(mix(mix(now, low.to_u64()), high.to_u64()), bits)
+}
+
+// Each key is two triangles that share a diagonal. Neighbours share an edge, so Canvas 2D draws no seam.
+priv fn bloodsound_keys(mut c: ui.canvas.Ctx, w: f64, h: f64, from: u64, to: u64, low: u32, high: u32, lit: [bool; 128]) {
+    let n = (to - from).to_f64()
+    for k in from..to {
+        let i = (k - from).to_f64()
+        let x0 = w * i / n
+        let x1 = w * (i + 1.0) / n
+        let black = k % 12 is 1 | 3 | 6 | 8 | 10
+        let in_range = k.to_u32() >= low && k.to_u32() <= high
+        let colour: u32 = if lit[k] { ON } else if in_range { if black { EBONY } else { IVORY } } else if black { FILL } else { SOFT_RULE }
+        let high_key = if black { h * 0.62 } else { h }
+        bloodsound_quad(mut c, x0, 0.0, x1, high_key, colour)
+    }
+}
+
+priv fn bloodsound_quad(mut c: ui.canvas.Ctx, x0: f64, y0: f64, x1: f64, y1: f64, colour: u32) {
+    let a = ui.canvas.Pt.new(x0.to_f32(), y0.to_f32())
+    let b = ui.canvas.Pt.new(x1.to_f32(), y0.to_f32())
+    let p = ui.canvas.Pt.new(x1.to_f32(), y1.to_f32())
+    let d = ui.canvas.Pt.new(x0.to_f32(), y1.to_f32())
+    let ink = rgb(colour)
+    c.tri_solid(a, b, p, ink, 0)
+    c.tri_solid(a, p, d, ink, 0)
+}

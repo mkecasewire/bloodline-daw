@@ -25,7 +25,7 @@ priv fn power(xs: [f32]) -> f64 {
 
 // The power below about 10 kHz: at 96 kHz noise also has a part that nobody hears.
 priv fn audible(xs: [f32], rate: f64) -> f64 {
-    let filter = audio.CytomicSvf.new_at_sr(10_000.0, 0.7, rate.to_f32())
+    let filter = audio.CytomicSvf.new(10_000.0, 0.7, rate.to_f32())
     power([filter.step(.LowPass, x) for x in xs])
 }
 

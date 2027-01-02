@@ -248,10 +248,10 @@ priv fn Echo.tune(mut e: Echo) {
     let rate = e.rate.to_f32()
     let low = e.low_cut.now.to_f32()
     let high = e.high_cut.now.to_f32()
-    e.low_l.set_params_at_sr(low, ECHO_FLAT_Q, rate)
-    e.low_r.set_params_at_sr(low, ECHO_FLAT_Q, rate)
-    e.high_l.set_params_at_sr(high, ECHO_FLAT_Q, rate)
-    e.high_r.set_params_at_sr(high, ECHO_FLAT_Q, rate)
+    e.low_l.set_params(low, ECHO_FLAT_Q, rate)
+    e.low_r.set_params(low, ECHO_FLAT_Q, rate)
+    e.high_l.set_params(high, ECHO_FLAT_Q, rate)
+    e.high_r.set_params(high, ECHO_FLAT_Q, rate)
 }
 
 priv fn echo_set(mut e: Echo, index: u64, value: f64, snap: bool) {

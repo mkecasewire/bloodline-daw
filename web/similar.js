@@ -155,10 +155,11 @@ export function createSimilar({ ui, folders, read, decode, report, storage = ope
     const { exports: x, handle, wake } = ui()
     const { of, sounds, first } = JSON.parse(new TextDecoder().decode(pull(x, Uint8Array, (ptr, n) => x.app_similar_ask(handle, ptr, n))) || '{}')
     if (!of) return
-    // `words` are how many sounds are known, how many there are, whether that is all, and the nearest by their numbers.
-    const tell = (...words) => {
+    // `words` are how many sounds are known, how many there are, whether that is all, and the nearest by their numbers. `spots` has how
+    // far each of those is, and how many octaves it is longer and brighter.
+    const tell = (words = [], spots = []) => {
       if (current !== mine) return
-      if (!lend(x, [Float64Array.from(words)], (...parts) => x.app_similar_found(handle, turn, ...parts))) current = undefined
+      if (!lend(x, [Float64Array.from(words), Float64Array.from(spots)], (...parts) => x.app_similar_found(handle, turn, ...parts))) current = undefined
       wake()
     }
     try {
@@ -176,7 +177,7 @@ export function createSimilar({ ui, folders, read, decode, report, storage = ope
       let heard = rows.length
       const send = async (ended) => {
         const found = await rank({ rows: rows.splice(0), want, most: 30 })
-        tell(heard, others.length, ended ? 1 : 0, ...found.map((at) => others[at].index))
+        tell([heard, others.length, ended ? 1 : 0, ...found.map(([at]) => others[at].index)], found.flatMap(([, ...spot]) => spot))
       }
       await rank({ count: others.length, rows: [] })
       await send(false)

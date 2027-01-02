@@ -1,0 +1,41 @@
+namespace app;
+
+priv fn reads(r: Rig, text: str) -> bool {
+    let bytes = Vec.filled<u8>(40000, 0)
+    let n = r.s.copy_text(mut bytes).to_u64()
+    (std.text.from_utf8_slice(bytes[0..std.num.min(n, 40000)]) ?? "").contains(text)
+}
+
+test "nothing moves when a recording arrives" {
+    let r = Rig.new()
+    // Where everything lies that can be clicked or is read aloud.
+    let before = r.controls("")
+    let id = r.m.song.project().clips[0].sample
+    r.m.set_coming([id], [])
+    r.redraw()
+    assert r.controls("") == before
+    r.m.set_coming([], [])
+    r.redraw()
+    assert r.controls("") == before
+}
+
+test "a song that loads quickly shows no bar, and a slow one says what is left" {
+    let r = Rig.new()
+    r.m.set_loading(2, 3, false, "")
+    r.redraw()
+    assert !reads(r, "Loading recordings")
+    r.m.set_loading(2, 3, true, "")
+    r.redraw()
+    assert reads(r, "Loading recordings") && reads(r, "1 of 3 ready, 2 left")
+    r.m.set_loading(0, 0, false, "")
+    r.redraw()
+    assert !reads(r, "Loading recordings")
+}
+
+test "a clip says that its recording is missing" {
+    let r = Rig.new()
+    assert !reads(r, "Missing")
+    r.m.set_coming([], [r.m.song.project().clips[0].sample])
+    r.redraw()
+    assert reads(r, "Missing")
+}

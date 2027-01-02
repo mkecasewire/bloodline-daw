@@ -1068,12 +1068,21 @@ priv fn Instrument.tick(mut i: Instrument) {
     }
 }
 
-/// Where each voice of a sampler, or each grain, reads its recording of `frames`, from 0 to 1. Writes the first `out.len()` of
-/// them and returns how many there are. 0 for other instruments.
+/// Where each voice of a sampler, or each grain, reads its recording of `frames`, from 0 to 1. Behind each of a sampler stands how
+/// loud its note is. Writes the first `out.len()` of them and returns how many there are. 0 for other instruments.
 pub fn Instrument.heads(i: Instrument, frames: u64, mut out: [f32]) -> u64 {
     if frames == 0 { return 0 }
     for s in i.samplers { return s.heads(i.notes, frames, mut out) }
     for g in i.grains_inst { return g.heads(frames, mut out) }
+    0
+}
+
+/// The zones that an instrument from an SF2, SFZ or other file plays now, as three numbers each: the place of the zone, its key, 128 for
+/// one that a controller started, and a number that the zones of one press share. Writes them if `out` holds them all and returns how
+/// many numbers there are. 0 for other instruments.
+@budget(max_heap_allocs: 0)
+pub fn Instrument.zones_now(i: Instrument, mut out: [f32]) -> u64 {
+    for s in i.sampled { return s.zones_now(mut out) }
     0
 }
 

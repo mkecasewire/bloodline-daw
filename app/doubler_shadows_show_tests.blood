@@ -1,0 +1,70 @@
+/// Locations and levels of the cards beside Doubler.
+namespace app;
+
+priv fn doubler_defaults() -> Vec<f64> { [a.default for a in catalog.params(catalog.DOUBLER)] }
+
+// The card of a voice in a box as large as in the panel.
+priv fn doubler_card(p: [f64], voice: u64, seconds: Option<f64>) -> DoublerCard {
+    let cards = doubler_cards(p, 300.0, 172.0, seconds)
+    cards[cards.find_index({ c => c.voice == voice }) ?? 0]
+}
+
+test "Doubler shows one card for each voice, all in one line and none covering another when Width is zero" {
+    let p = doubler_defaults()
+    p[catalog.DBL_WIDTH] = 0.0
+    for cents in [0.0f64, 9.0] {
+        p[catalog.DBL_DETUNE] = cents
+        for n in 2..9u64 {
+            p[catalog.DBL_COPIES] = n.to_f64()
+            let cards = doubler_cards(p, 300.0, 172.0, .None)
+            assert cards.len() == n
+            for i in 0..n {
+                let c = cards[i]
+                assert c.x == 150.0 && c.y >= c.height / 2.0 && c.y <= 172.0 - c.height / 2.0
+                assert std.f64.abs(c.y - 86.0) >= (c.height + 14.0) / 2.0
+                for j in 0..i { assert std.f64.abs(c.y - cards[j].y) >= (c.height + cards[j].height) / 2.0 }
+            }
+        }
+    }
+}
+
+test "every cent of Detune moves a Doubler card, and delay, width and level are those of the effect" {
+    let p = doubler_defaults()
+    p[catalog.DBL_WANDER] = 0.0
+    assert fx.picture_double(p, 0, 0.0) == (-0.8, 15.0, 9.0, 0.0)
+    // The first copy stands at the side with nothing in its way, so nothing holds it back or makes it jump.
+    let before = 86.0
+    for cents in 0..51u64 {
+        p[catalog.DBL_DETUNE] = cents.to_f64()
+        let y = doubler_card(p, 0, .None).y
+        assert cents == 0 && y == 86.0 || before - y > 0.9 && before - y < 1.2
+        before = y
+    }
+    assert doubler_card(p, 1, .None).y > 86.0 && doubler_card(p, 1, .None).x > 250.0 && doubler_card(p, 0, .None).x < 50.0
+    // At the defaults the latest copy is clearly smaller than the earliest, lies behind it and is fainter.
+    let (first, last) = (doubler_card(p, 0, .None), doubler_card(p, 1, .None))
+    assert first.width - last.width > 4.0 && first.opacity > last.opacity && doubler_cards(p, 300.0, 172.0, .None)[0].voice == 1
+}
+
+test "a Doubler card drifts by several pixels while it wanders, without jumps, and stands still without" {
+    let p = doubler_defaults()
+    p[catalog.DBL_COPIES] = 8.0
+    p[catalog.DBL_WANDER] = 100.0
+    for voice in 0..8u64 {
+        let (low, high, small, large) = (172.0f64, 0.0f64, 99.0f64, 0.0f64)
+        let before = doubler_card(p, voice, .Some(0.0))
+        for i in 1..600u64 {
+            // Sixty pictures a second.
+            let c = doubler_card(p, voice, .Some(i.to_f64() / 60.0))
+            assert std.f64.abs(c.y - before.y) < 2.0 && std.f64.abs(c.width - before.width) < 0.5
+            low = std.f64.min(low, c.y)
+            high = std.f64.max(high, c.y)
+            small = std.f64.min(small, c.width)
+            large = std.f64.max(large, c.width)
+            before = c
+        }
+        assert high - low > 15.0 && large - small > 1.0
+    }
+    p[catalog.DBL_WANDER] = 0.0
+    assert doubler_card(p, 3, .Some(7.0)).y == doubler_card(p, 3, .None).y
+}

@@ -45,7 +45,8 @@ staff. After saving, the status bar tells you which key signature was chosen and
 voices were simplified. If there are no notes to export, the status bar says so and no file is saved.
 
 Open the track menu and choose **Export › Sheet music settings…** to choose **Notes**, **Tablature**,
-**Both** or **Drums**. Close the panel and choose another track to set up a whole band. These choices
+**Both**, **Drums**, **Violin** or **Bass**. The small pictures show two bars of each, and the first bars of your
+track change at once. Close the panel and choose another track to set up a whole band. These choices
 are kept with the song. They also apply when you export selected clips.
 
 - For ordinary notes, choose how the instrument sounds. Bloodline suggests a setting from the
@@ -56,6 +57,8 @@ are kept with the song. They also apply when you export selected clips.
   **Octave higher** suits piccolo.
 - Turn on **Concert pitch for all tracks** for the conductor. Turn it off to return to the players’
   settings. These choices affect the pages and MusicXML, leaving playback unchanged.
+- **Notes** picks the clef by the instrument and its notes, and gives a piano two staves. **Violin** and **Bass** write
+  everything on one staff with that clef, also for a piano.
 - For tablature choose a six- or seven-string guitar, drop D, or a four- or five-string bass. The
   strings run from low to high. Use **+** and **−** to tune each one by [semitones](words.md#semitone). Bloodline tries
   open strings and nearby frets, up to fret 24. The status bar names pitches it could not fit.

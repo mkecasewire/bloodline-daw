@@ -4,6 +4,7 @@ namespace app;
 
 priv const SPACE: u32 = 254
 priv const SPACE_ROWS: u64 = 4
+priv const SPACE_W: f64 = 600.0
 priv const SPACE_H: f64 = 467.0
 priv const JOIN_HINT: str = "Join stores identical audio once. Clips and names stay."
 
@@ -19,6 +20,10 @@ pub enum SpaceMsg {
     Song { id: u64 }
     Back, Older, Newer
     Clear { what: Spare }
+    /// The pointer is on the line of a part, or on none.
+    Point { part: Option<SpacePart> }
+    /// The ring was pointed at.
+    Ring { event: poraui.ChartEvent }
     /// The answer to the question that `Clear` put.
     Yes, No
 }
@@ -36,9 +41,30 @@ pub struct SpaceView {
     first: u64 = 0
     asking: Option<Spare> = .None
     busy: bool = false
+    /// The ring of this list, or nothing. In a list, because the model is nearly as large as the compiler allows.
+    pub ring: Vec<SpaceRing> = []
 }
 
 priv fn SpaceSong.own(x: SpaceSong) -> f64 { x.project + x.steps + x.recordings + x.frozen + x.unused + x.stretched + x.versions }
+
+/// The size of each part. Together they are all that was counted. -1 is unknown.
+priv fn SpaceList.parts(x: SpaceList) -> [(SpacePart, f64); 7] {
+    let songs: f64 = 0.0
+    for song in x.songs { songs += song.own() }
+    [(.Songs, songs), (.Shared, x.shared), (.Plugins, x.plugins), (.Videos, x.videos), (.Temporary, x.temporary), (.Library, x.library), (.Others, x.other)]
+}
+
+/// What can go first when little is free, and how: first what comes back by itself, then what can be had again. The open song keeps
+/// the stretched sound that it plays, so it is not named: the advice would stay there however often it is followed.
+priv fn SpaceList.first_to_go(x: SpaceList) -> Option<(str, SpaceMsg)> {
+    let (most, id): (f64, u64) = (0.0, 0)
+    for song in x.songs { if song.id != x.open && song.stretched > most { most = song.stretched; id = song.id } }
+    if most > 0.0 { .Some(("Stretched sound of a song, ${size_text(most)}", .Song { id })) }
+    else if x.temporary > 0.0 { .Some(("Files of large exports, ${size_text(x.temporary)}", .Clear { what: .Exports })) }
+    else if x.videos > 0.0 { .Some(("Videos, ${size_text(x.videos)}", .Clear { what: .Videos })) }
+    else if x.plugins > 0.0 { .Some(("Sound from plugins, ${size_text(x.plugins)}", .Clear { what: .Plugins })) }
+    else { .None }
+}
 
 /// Handles a message of the panel. One request at a time.
 pub fn Model.on_space(mut m: Model, msg: SpaceMsg) {
@@ -59,6 +85,8 @@ pub fn Model.on_space(mut m: Model, msg: SpaceMsg) {
         .Newer => if m.space.first >= SPACE_ROWS { m.space.first -= SPACE_ROWS; m.space.asking = .None }
         // This comes back by itself, or nothing is lost. All else may be gone for good.
         .Clear { what } => if what is .Stretched | .Doubles { m.make_room(what) } else { m.space.asking = .Some(what) }
+        .Point { part } => for ring in mut m.space.ring { ring.point(part) }
+        .Ring { event } => for ring in mut m.space.ring { ring.apply(event) }
         .Yes => if m.space.asking is .Some(what) { m.make_room(what) }
         .No => m.space.asking = .None
         .Open => ()
@@ -83,13 +111,14 @@ pub fn Model.show_space(mut m: Model, json: [u8]) -> bool {
     m.space.asking = .None
     if json.len() > 8388608 { return false }
     let list = std.json.decode_bytes<SpaceList>(json) catch { std.json.Bad { .. } => return false }
-    if !is_size(list.plugins) || !is_size(list.videos) || !is_size(list.library) || !is_size(list.temporary) || !is_size(list.shared) || !is_size(list.other) || list.note.len() > 512 { return false }
+    if !is_size(list.plugins) || !is_size(list.videos) || !(is_size(list.library) || list.library == -1.0) || !is_size(list.temporary) || !is_size(list.shared) || !is_size(list.other) || list.note.len() > 512 { return false }
     for x in list.songs {
         if x.id == 0 || x.id > 1125899906842623 { return false }
         for bytes in [x.project, x.steps, x.recordings, x.frozen, x.unused, x.stretched, x.versions, x.shared] { if !is_size(bytes) { return false } }
     }
     if m.space.first >= list.songs.len() { m.space.first = 0 }
     if m.space.song is .Some(id) && !list.songs.view_of().any({ x => x.id == id }) { m.space.song = .None }
+    m.space.ring = [SpaceRing.of(list.parts())]
     m.space.list = .Some(move list)
     true
 }
@@ -120,14 +149,18 @@ pub fn app_space_unused(handle: u64) -> bool {
 
 // Drawing
 
+priv fn space_size(mut v: ui.View<Msg>, bytes: Option<f64>) {
+    let style = v.style(ui.Style { font: ui.Font.aligned(12.0, 0, .Right), color: .Some(rgb(TEXT)) })
+    v.text_box("size", if bytes is .Some(x) { if x < 0.0 { "Unknown" } else { size_text(x) } } else { "" }, px(64.0), px(16.0), style)
+}
+
 priv fn space_row(mut v: ui.View<Msg>, name: str, more: str, bytes: Option<f64>, extra: |mut ui.View<Msg>| -> ()) {
     v.row("row", ui.Box { w: .Fill, h: px(36.0), gap: 10.0, align: .Center }) { mut v =>
         v.col("text", ui.Box { w: .Fill, h: px(34.0) }) { mut v =>
             label(mut v, "name", name, true)
             label(mut v, "more", more, false)
         }
-        let style = v.style(ui.Style { font: ui.Font.aligned(12.0, 0, .Right), color: .Some(rgb(TEXT)) })
-        v.text_box("size", if bytes is .Some(x) { size_text(x) } else { "" }, px(64.0), px(16.0), style)
+        space_size(mut v, bytes)
         v.row("does", ui.Box { w: px(86.0), h: px(24.0) }, extra)
     }
 }
@@ -143,10 +176,13 @@ priv fn space_question(what: Spare, unnamed: u64) -> (str, str) {
     }
 }
 
-/// Draws the panel.
+/// Draws the panel. The ring needs a window that is wide enough for both.
 pub fn draw_space(mut v: ui.View<Msg>, m: Model) {
     let state = m.space
-    panel(mut v, m, (m.w - 600.0) / 2.0, (m.h - SPACE_H) / 2.0, 600.0, SPACE_H) { mut v =>
+    let ringed = m.w >= SPACE_W + SPACE_RING_W + 40.0
+    let w = SPACE_W + if ringed { SPACE_RING_W + 20.0 } else { 0.0 }
+    let h = SPACE_H + if state.list is .Some(list) && list.other > 0.0 { 36.0 } else { 0.0 }
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
         v.col("space", ui.Box { w: .Fill, h: .Fill, gap: 5.0, pad: ui.Insets.all(14.0) }) { mut v =>
             let .Some(list) = state.list else {
                 label(mut v, "title", "Space", true)
@@ -160,15 +196,13 @@ pub fn draw_space(mut v: ui.View<Msg>, m: Model) {
                 else { "${size_text(m.prefs.used)} used of about ${size_text(m.prefs.room)} available." }
             let question = if state.asking is .Some(what) { space_question(what, if shown is .Some(x) { x.unnamed } else { 0 }) } else { ("", "") }
             label(mut v, "hint", if state.busy { "Making room…" } else if state.asking.is_some() { question.0 } else if list.note.is_empty() { used } else { list.note.clone() }, false)
-            if shown is .Some(x) { space_details(mut v, x, x.id == list.open, list.writable, state.busy) } else { space_songs(mut v, state, list) }
-            v.space()
-            v.row("buttons", ui.Box { w: .Fill, h: px(26.0), gap: 8.0 }) { mut v =>
-                if state.asking.is_some() {
-                    v.space()
-                    button(mut v, "no", "Cancel", .Plain, 80.0, 26.0, false, Msg.Space { msg: .No })
-                    button(mut v, "yes", question.1, .On, 110.0, 26.0, false, Msg.Space { msg: .Yes })
-                    return
+            v.row("body", ui.Box { w: .Fill, h: .Fill, gap: 20.0 }) { mut v =>
+                if ringed && !state.ring.is_empty() { draw_space_ring(mut v, m, state.ring[0], list.first_to_go()) }
+                v.col("list", ui.Box { w: .Fill, h: .Fill, gap: 5.0 }) { mut v =>
+                    if shown is .Some(x) { space_details(mut v, x, x.id == list.open, list.writable, state.busy) } else { space_songs(mut v, m, list) }
                 }
+            }
+            v.row("buttons", ui.Box { w: .Fill, h: px(26.0), gap: 8.0 }) { mut v =>
                 if shown.is_some() { button(mut v, "back", "All songs", .Plain, 80.0, 26.0, false, Msg.Space { msg: .Back }) }
                 else {
                     if state.first > 0 { button(mut v, "newer", "Larger", .Plain, 76.0, 26.0, false, Msg.Space { msg: .Newer }) }
@@ -180,6 +214,13 @@ pub fn draw_space(mut v: ui.View<Msg>, m: Model) {
             }
         }
     }
+    if state.asking is .Some(what) {
+        let unnamed = if state.list_song() is .Some(x) { x.unnamed } else { 0 }
+        let question = space_question(what, unnamed)
+        let lost = what is .Unused | .Versions | .Videos | .Exports
+        let detail = if question.0.contains("You cannot undo") { "" } else if lost { "You cannot undo this." } else { "" }
+        draw_question_as(mut v, m, question.0, detail, "Cancel", question.1, Msg.Space { msg: .No }, Msg.Space { msg: .Yes }, lost)
+    }
 }
 
 priv fn SpaceView.list_song(s: SpaceView) -> Option<SpaceSong> {
@@ -189,36 +230,55 @@ priv fn SpaceView.list_song(s: SpaceView) -> Option<SpaceSong> {
     .None
 }
 
-priv fn space_songs(mut v: ui.View<Msg>, state: SpaceView, list: SpaceList) {
+priv fn space_songs(mut v: ui.View<Msg>, m: Model, list: SpaceList) {
+    let state = m.space
+    if state.ring.is_empty() { return }
+    let ring = state.ring[0]
     if list.songs.is_empty() { label(mut v, "empty", "No saved songs yet.", false) }
-    for i in state.first..std.num.min(list.songs.len(), state.first + SPACE_ROWS) { v.col_ix(i, ui.Box { w: .Fill, h: px(36.0) }) { mut v =>
+    let largest: f64 = 0.0
+    for x in list.songs { largest = std.f64.max(largest, x.own()) }
+    for i in state.first..std.num.min(list.songs.len(), state.first + SPACE_ROWS) { v.col_ix(i, ui.Box { w: .Fill, h: px(36.0) }) { mut v => part_line(mut v, "line", ring, .Songs) { mut v =>
         let x = list.songs[i]
         let id = x.id
         let more = if x.shared > 0.0 { "and ${size_text(x.shared)} that other songs use too" } else if id == list.open { "Open now" } else { "" }
-        space_row(mut v, x.name, more, .Some(x.own())) { mut v => button(mut v, "show", "Details…", .Plain, 86.0, 24.0, false, Msg.Space { msg: .Song { id } }) }
-    } }
+        v.row("row", ui.Box { w: .Fill, h: px(36.0), gap: 10.0, align: .Center }) { mut v =>
+            v.col("text", ui.Box { w: .Fill, h: px(34.0) }) { mut v =>
+                label(mut v, "name", x.name, true)
+                label(mut v, "more", more, false)
+            }
+            song_meter(mut v, m, x.own(), largest)
+            space_size(mut v, .Some(x.own()))
+            v.row("does", ui.Box { w: px(86.0), h: px(24.0) }) { mut v =>
+                button(mut v, "show", "Details…", .Plain, 86.0, 24.0, false, Msg.Space { msg: .Song { id } })
+                v.describe(0, "${x.name}: ${size_text(x.own())}")
+            }
+        }
+    } } }
     v.col("rest", ui.Box { w: .Fill, h: .Hug }) { mut v =>
-        v.col("shared", ui.Box { w: .Fill, h: px(36.0) }) { mut v =>
+        part_line(mut v, "shared", ring, .Shared) { mut v =>
             space_row(mut v, "Shared recordings", "Counted once. They stay as long as one song needs them.", .Some(list.shared)) { mut _v => () }
         }
-        v.col("plugins", ui.Box { w: .Fill, h: px(36.0) }) { mut v =>
+        part_line(mut v, "plugins", ring, .Plugins) { mut v =>
             space_row(mut v, "Sound from plugins, of all songs", "Lets tracks play without the companion app.", .Some(list.plugins)) { mut v =>
                 if list.plugins > 0.0 && !state.busy { button(mut v, "clear", "Clear…", .Plain, 86.0, 24.0, false, Msg.Space { msg: .Clear { what: .Plugins } }) }
             }
         }
-        v.col("videos", ui.Box { w: .Fill, h: px(36.0) }) { mut v =>
+        part_line(mut v, "videos", ring, .Videos) { mut v =>
             space_row(mut v, "Videos beside your songs", "They go by themselves when space runs out.", .Some(list.videos)) { mut v =>
                 if list.videos > 0.0 && !state.busy { button(mut v, "clear", "Delete…", .Plain, 86.0, 24.0, false, Msg.Space { msg: .Clear { what: .Videos } }) }
             }
         }
-        v.col("exports", ui.Box { w: .Fill, h: px(36.0) }) { mut v =>
+        part_line(mut v, "exports", ring, .Temporary) { mut v =>
             space_row(mut v, "Temporary files of large exports", "They go with a later export, an hour or more after they were made.", .Some(list.temporary)) { mut v =>
                 if list.temporary > 0.0 && !state.busy { button(mut v, "clear", "Remove…", .Plain, 86.0, 24.0, false, Msg.Space { msg: .Clear { what: .Exports } }) }
             }
         }
-        v.col("library", ui.Box { w: .Fill, h: px(36.0) }) { mut v =>
+        part_line(mut v, "library", ring, .Library) { mut v =>
             space_row(mut v, "Kept for all songs", "Own sounds and templates, reference songs, up to 200 MB of exports.", .Some(list.library)) { mut _v => () }
         }
+        if list.other > 0.0 { part_line(mut v, "other", ring, .Others) { mut v =>
+            space_row(mut v, "Others", "In no song, such as a recording that was cut off.", .Some(list.other)) { mut _v => () }
+        } }
     }
 }
 

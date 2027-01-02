@@ -1,0 +1,25 @@
+namespace app;
+
+test "each acoustic kit strike lights just its own instrument" {
+    for i in 0..KIT_PIECES.len() {
+        for (key, _, _) in KIT_PIECES[i].strikes {
+            if key == 0 { continue }
+            let lit: [bool; 128] = [false; 128]
+            lit[key.to_u64()] = true
+            for j in 0..KIT_PIECES.len() { assert kit_strike(j, lit).is_some() == (i == j) }
+        }
+    }
+}
+
+test "the room light goes out at zero and both room settings expand the picture" {
+    let m = Model.new(KIT_FACE.0, KIT_FACE.1)
+    let track = m.song.add_track("Kit") ?? 0
+    let id = m.song.set_instrument(track, catalog.ACOUSTIC_KIT) ?? 0
+    let .Some(x) = m.song.device(id) else { assert false; return }
+    assert kit_beam(m.travel_now(x, catalog.AK_ROOM)) > 0.0
+    assert m.song.set_device_param(id, catalog.AK_ROOM, 0.0)
+    let .Some(x) = m.song.device(id) else { assert false; return }
+    assert kit_beam(m.travel_now(x, catalog.AK_ROOM)) == 0.0
+    assert kit_room_scale(0.0, 0.0) < kit_room_scale(0.0, 1.0)
+    assert kit_room_scale(0.0, 0.0) < kit_room_scale(1.0, 0.0)
+}

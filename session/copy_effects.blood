@@ -236,6 +236,7 @@ priv fn place_effects(mut s: Session, all: [EffectCopy], track: u32, at: u64, la
             while has(used, slot) { slot += 1 }
             if slot >= MAX_MACROS { left_out += 1; continue }
             places.push((x.from, m.slot, slot))
+            forget_position_slot(mut s.p, track, slot)
             edit_macros(mut s.p, track) { mut list =>
                 list.push(Macro { slot, moves: moves.clone(), ..m.clone() })
                 list.sort_by { a, b => a.slot.cmp(b.slot) }

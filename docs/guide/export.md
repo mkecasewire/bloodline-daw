@@ -8,8 +8,8 @@
    out of the export.
 2. Click **Export…** at the top right. In a narrow window, click the project name at the
    top left and choose **Export…**.
-3. Choose the range, format and quality, then click **Export**. The first time, that is the whole song as
-   a 24-bit [WAV](words.md#wav). Bloodline remembers what you chose.
+3. Choose what the file is for, then click **Export**. The first time, that is **For a release**: the whole song as
+   a 24-bit [WAV](words.md#wav). **More** opens the range, format and quality. Bloodline remembers what you chose.
 4. Check your downloads for a file with the name of your song, or **Bloodline mix.wav** if it has none.
    Play it back before closing the song.
 
@@ -323,24 +323,26 @@ names it: bounce the clip first to take it along.
 Turn a pile of sound files into another format without opening them in a song.
 
 1. Open the project menu and choose **Import › Convert files…**.
-2. Click **Choose files…** or drop files or a folder on the window. The list shows length, rate, bits, channels and loudness.
-3. Choose the format and what else should change. **Keep** and **As it is** leave the rate and the channels alone.
+2. Click **Choose files…** or drop files or a folder on the window. The list shows the new name, length, rate, bits, channels and loudness of
+   each file. **Page Up** and **Page Down** scroll it.
+3. Choose the format and what else should change from the lists above the table. Below it stands about how large the new files are together. **Keep** and **As it is** leave the rate and the channels alone.
    MP3 and AAC files have 44.1 or 48 kHz: with **Keep** every other rate becomes 48 kHz. Opus files always have 48 kHz. The other formats
    keep rates from 8 to 192 kHz. A file below or above that gets the nearest of the two.
-4. Choose where the new files go, then click **Convert**. **Stop** ends the work.
+4. Choose where the new files go, then click **Convert**. **Stop** ends the work and keeps the files that are finished, also
+   in a ZIP.
 
 - **Loudness** makes all files equally loud, measured in [LUFS](words.md#lufs) as streaming services do. **Peaks to** is a limit that no file passes. A file is
   only turned up or down, so one with high [peaks](words.md#peak) can stay quieter. The list then says **held by its peaks**.
 - **Hold the peaks** brings such files to their loudness with the limiter of [Finish for release](finish.md): only the loudest moments are
   turned down. The list says by how much. Files with enough room stay untouched by it. Very high peaks can still keep a file from a loud goal.
 - **Cut silence** removes what is quieter than you choose at both ends. **Fades** softens both ends.
-- `{number}` and `{name}` in the file names are filled in for each file. Equal names get a number.
+- `{number}` and `{name}` in the file names are filled in for each file. Files that ask for the same name are marked in the list and get a number.
 - **Into a folder…** is there if the browser can write into folders, as Chrome and Edge can. A file that is already in the folder is never replaced.
 - Title, artist, album, year, track number, tempo, key and most cover pictures stay. A loop, its root note and markers stay in WAV and AIFF.
   Further loops stay only from one WAV file to another.
 - The list names what a new file has lost: markers, loops, chapters, a cue sheet, pictures, or channels. Sound with more than two channels becomes stereo.
 
-Your own files are only read, and the open song stays as it is. A file that cannot be read is marked, and the others go on.
+Your own files are only read, and the open song stays as it is. A file that cannot be read says why in its row, and the others go on.
 
 ## Take notes to another program
 

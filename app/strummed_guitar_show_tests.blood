@@ -1,0 +1,25 @@
+namespace app;
+
+test "the C major grip contains only chord tones across the capo and on ukulele" {
+    for small in [false, true] {
+        for capo in [0u32, 2, 5] {
+            let grip = synth.strum_pitches(small, capo, 145, .Some(60), 0, 0)
+            let heard = false
+            for pitch in grip {
+                if pitch < 0 { continue }
+                assert pitch % 12 == 0 || pitch % 12 == 4 || pitch % 12 == 7
+                heard = true
+            }
+            assert heard
+        }
+    }
+    assert strum_name([-1, 48, 52, 55, 60, 64], .None) == "C"
+}
+
+test "the thin string sounds first on an up stroke and swing moves the odd arrows later" {
+    assert guitar_rank(catalog.STRUM_UP, 5, 6, 5) == .Some(0)
+    assert guitar_rank(catalog.STRUM_UP, 0, 6, 0) == .Some(5)
+    assert strum_left(3, 1, 1.0) > strum_left(3, 1, 0.0)
+    assert strum_left(3, 2, 1.0) == strum_left(3, 2, 0.0)
+    assert strum_left(3, 8, 1.0) == 984.0
+}

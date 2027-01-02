@@ -90,7 +90,7 @@ pub fn narrow_send(name: str, level: str, w: f64) -> str { if without_number(nam
 priv fn send_pointer(m: Model, e: ui.InputEvent, knob: Knob) -> ui.Reply<Msg> {
     let here = Grab.Knob { knob }
     match e.kind {
-        .Move => if m.drag.is_some() || m.hover == here { .Pass } else { .Send(.Hover { grab: here }) }
+        .Move => if m.drag.is_some() || m.hover == here { .Pass } else { .Send(.Hover { grab: here, at: e.rect }) }
         .Leave => if m.hover == here && m.drag.is_none() { .Send(.Hover { grab: .None }) } else { .Pass }
         _ => .Pass
     }
@@ -325,12 +325,7 @@ pub fn draw_mixer(mut v: ui.View<Msg>, m: Model) {
         let clip = v.style(ui.Style { clip_children: true })
         v.row("desk", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
             for s in spots { draw_strip(mut v, m, s.ix, s.w) }
-            if p.tracks.is_empty() {
-                v.stack("empty", ui.Box { w: px(400.0), h: px(40.0) }) { mut v =>
-                    write(mut v, "Tracks appear here once the song has some.", 12.0, 12.0, 380.0, 16.0, DIM_TEXT, ui.Font.sized(11.0, 0))
-                }
-            }
-            v.space()
+            if p.tracks.is_empty() { empty_mixer(mut v, m) } else { v.space() }
             draw_link_strips(mut v, m)
             draw_main_strip(mut v, m)
         }
@@ -388,7 +383,7 @@ priv fn draw_strip(mut v: ui.View<Msg>, m: Model, ix: u64, w: f64) {
         block(mut v, 0.0, 0.0, w, STRIP_TITLE_H, if p.audible(t) { hue } else { ClipInks.of(hue, true).head })
         block(mut v, w - 1.0, 0.0, 1.0, m.desk_end() - RULER_Y - TOOLS_H, rgb(RULE))
         if chosen { block(mut v, 0.0, STRIP_TITLE_H, w - 1.0, 2.0, rgb(LINK)) }
-        draw_meters(mut v, m, id, 2 + 2 * ix, w, narrow)
+        draw_meters(mut v, m, 2 + 2 * ix, w, narrow)
         // What is kept needs elements of its own: a block that lies in the strip itself would be lost.
         if m.edit.is_some() { draw_strip_still(mut v, m, ix, w); return }
         if v.begin_memo("still", m.strip_stamp(id, t.effects, w)) is .Some(memo) {
@@ -640,10 +635,12 @@ priv fn draw_fader(mut v: ui.View<Msg>, m: Model, label: str, knob: Knob, id: u3
             knob_input(mut v, m, knob, label, "${gain_text(m.knob(knob))}${m.link_text(id)}", .Fader { knob })
         }
         v.stack("meters", ui.Box { w: px(meters - if narrow { 0.0 } else { 14.0 }), h: .Fill }) { mut v =>
+            draw_strip_scale(mut v, 14.0, FADER_PAD, long, narrow)
             if m.overs.contains(id) {
                 overload_mark(mut v)
+                if !narrow { write(mut v, over_text(m.looks.held.get_cloned(id) ?? 0.0), 14.0, -3.0, 19.0, 13.0, RED, ui.Font.aligned(9.0, ui.FACE_BOLD, .Right)) }
                 let clear = invisible(mut v)
-                v.button_box("over", "Clear the overload mark", px(16.0), px(22.0), clear, Msg.ClearOver { id })
+                v.button_box("over", "Clear the overload mark", px(18.0), px(22.0), clear, Msg.ClearOver { id })
             }
         }
     }
@@ -661,7 +658,7 @@ priv fn draw_readout(mut v: ui.View<Msg>, m: Model, label: str, knob: Knob, id: 
             let what = Editing.Level { knob }
             if m.edit is .Some(e) && e.what == what { edit_field(mut v, e, label, w - 5.0, 22.0); return }
             value_button(mut v, "value", "Type the $label", bare_level(gain_text(m.knob(knob))), .Bare, w - 5.0, 18.0, ui.Font.aligned(10.0, ui.FACE_SEMIBOLD, .Center), Msg.Edit { what })
-            peak_button(mut v, name, peak, held > 1.0, w - 5.0, 18.0, .Center)
+            peak_button(mut v, m, name, peak, held, w - 5.0, 18.0, .Center)
         }
         return
     }
@@ -673,12 +670,14 @@ priv fn draw_readout(mut v: ui.View<Msg>, m: Model, label: str, knob: Knob, id: 
         } else {
             value_button(mut v, "value", "Type the $label", gain_text(m.knob(knob)), .Bare, w - 13.0 - peak_w, 22.0, ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center), Msg.Edit { what })
         }
-        peak_button(mut v, name, peak, held > 1.0, peak_w, 22.0, .Right)
+        peak_button(mut v, m, name, peak, held, peak_w, 22.0, .Right)
     }
 }
 
-priv fn peak_button(mut v: ui.View<Msg>, name: str, text: str, over: bool, w: f64, h: f64, align: ui.TextAlign) {
+priv fn peak_button(mut v: ui.View<Msg>, m: Model, name: str, text: str, held: f64, w: f64, h: f64, align: ui.TextAlign) {
     v.stack("peak", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        let over = held > 1.0
+        draw_strip_room(mut v, m, held, w, h)
         let clear = button_style(mut v, .Bare, true, ui.Font.sized(0.0, 0))
         v.button_box("press", name, .Fill, .Fill, clear, Msg.Strips { msg: .ResetPeaks })
         v.describe(0, if over { "Too loud. $text dB. Resets all peaks." } else { "$text dB. Resets all peaks." })
@@ -693,7 +692,7 @@ priv fn draw_main_strip(mut v: ui.View<Msg>, m: Model) {
     v.stack("main", ui.Box { w: px(MAIN_W), h: .Fill, style: bg }) { mut v =>
         block(mut v, 0.0, 0.0, MAIN_W, STRIP_TITLE_H, rgb(BASE))
         block(mut v, 0.0, 0.0, 1.0, m.desk_end() - RULER_Y - TOOLS_H, rgb(RULE))
-        draw_meters(mut v, m, 0, 0, MAIN_W, false)
+        draw_meters(mut v, m, 0, MAIN_W, false)
         if m.edit.is_some() { draw_main_still(mut v, m); return }
         if v.begin_memo("still", m.strip_stamp(0, m.song.project().main_effects, MAIN_W)) is .Some(memo) {
             draw_main_still(mut v, m)
@@ -788,17 +787,5 @@ pub fn send_menu(mut v: ui.View<Msg>, m: Model, track: u32, to: u32) {
 pub fn ask_delete_group(mut v: ui.View<Msg>, m: Model, id: u32) {
     let .Some(t) = m.song.track(id) else { return }
     let inside = [x.id for x in m.song.project().tracks if x.id != id && is_inside(m, x.id, id)].len()
-    panel(mut v, m, (m.w - 340.0) / 2.0, m.h / 3.0, 340.0, 104.0) { mut v =>
-        v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
-            line(mut v, "text", "Delete ${t.name} and what is in it?", 12.0, ui.FACE_SEMIBOLD, TEXT)
-            line(mut v, "more", "$inside ${if inside == 1 { "track goes" } else { "tracks go" }} with it${if m.hidden_in([id]) > 0 { ", ${m.hidden_in([id])} of them hidden" } else { "" }}. Ungroup keeps them.", 11.0, 0, DIM_TEXT)
-            v.space()
-            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
-                v.space()
-                button(mut v, "no", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
-                button(mut v, "keep", "Ungroup", .Plain, 80.0, 26.0, false, Msg.Ungroup { id })
-                button(mut v, "yes", "Delete all", .On, 90.0, 26.0, false, Msg.DeleteGroup { id })
-            }
-        }
-    }
+    draw_question_also(mut v, m, "Delete ${t.name} and what is in it?", "$inside ${if inside == 1 { "track goes" } else { "tracks go" }} with it${if m.hidden_in([id]) > 0 { ", ${m.hidden_in([id])} of them hidden" } else { "" }}. Ungroup keeps them. Undo brings a deleted group back.", "Cancel", Msg.Escape, "Ungroup", Msg.Ungroup { id }, "Delete all", Msg.DeleteGroup { id }, false)
 }

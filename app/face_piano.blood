@@ -35,14 +35,15 @@ pub fn draw_piano_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     block(mut v, 0.0, 0.0, w, h, rgb(GRAND_CASE))
     block(mut v, GRAND_X, GRAND_KEYS_Y + GRAND_KEYS_H + 3.0, GRAND_WIDE, 1.0, rgb(GRAND_EDGE))
     let lit = m.grand_keys_down(x)
+    let depth = grand_depth_look(m.travel_now(x, catalog.PF_SIZE))
     let lid = std.f64.round(GRAND_LID_STEPS * m.travel_now(x, catalog.PF_LID))
     at_place(mut v, 1, GRAND_X, GRAND_Y) { mut v => v.stack("grand", ui.Box { w: px(GRAND_WIDE), h: px(GRAND_DEEP + GRAND_KEYS_H) }) { mut v =>
-        picture(mut v, "piano-grand-5", lid.to_u32(), 0.0, 0.0, GRAND_WIDE, GRAND_DEEP)
+        picture(mut v, "piano-grand-5", lid.to_u32(), 0.0, GRAND_DEEP - depth, GRAND_WIDE, depth)
         draw_grand_keys(mut v, lit)
     } }
     // On the overlay, because pictures lie above the shapes of their layer.
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
-    v.stack("strings", ui.Box { style: over, w: .Fill, h: .Fill }) { mut v => draw_grand_strings(mut v, m, x, lit, lid) }
+    v.stack("strings", ui.Box { style: over, w: .Fill, h: .Fill }) { mut v => piano_show(mut v, m, x, lit, lid, depth) }
     draw_grand_lid(mut v, m, x)
     for (i, index, name) in [(0u64, catalog.PF_SIZE, "Size"), (1, catalog.PF_HAMMER, "Hammer"), (2, catalog.PF_LID, "Lid"), (3, catalog.PF_PEDAL, "Pedal"), (4, catalog.PF_LEVEL, "Level")] {
         at_place(mut v, 10 + i, 20.0 + 84.0 * i.to_f64(), 374.0) { mut v => picture_knob(mut v, m, x, index, name, "knob-brass-64", 76.0, 84.0, GRAND_INK) }
@@ -135,23 +136,4 @@ priv fn grand_lid_edge(step: f64) -> f64 {
     let across = 1.0 - step / GRAND_LID_STEPS
     let high = 0.42 + 8.5 * std.f64.sqrt(1.0 - across * across)
     430.0 + 100.0 * (0.05 + 8.5 * across - 4.3) * 60.0 / (60.0 - high)
-}
-
-// The strings that sound, with their hammers. They light up, and swing with the song unless the person wants less movement.
-priv fn draw_grand_strings(mut v: ui.View<Msg>, m: Model, x: session.Device, lit: [bool; 128], lid: f64) {
-    v.decorative()
-    let covered = grand_lid_edge(lid)
-    let swing = if m.rotor.still || !m.clock.playing { 0.0 } else { std.f64.sin(std.f64.TAU * GRAND_SWINGS * m.position()) }
-    v.canvas_static("strings", ui.Size { w: PIANO_FACE.0.to_f32(), h: GRAND_KEYS_Y.to_f32() }, |mut c| {
-        for k in 0..GRAND_KEYS {
-            let (at, end) = grand_string(k)
-            if !lit[GRAND_LOWEST + k] || at < covered { continue }
-            let left = GRAND_X + at
-            c.line(ui.canvas.Pt.new(left.to_f32(), (GRAND_Y + 176.0).to_f32()), ui.canvas.Pt.new(left.to_f32(), (GRAND_Y + 191.0).to_f32()), ui.canvas.StrokeStyle { width: 6.0, ink: rgb(GRAND_GLOW) })
-            // Low strings are long, and swing further.
-            let bend = 2.0 * swing * (3.0 + (150.0 - end) / 24.0)
-            c.quad_bezier(ui.canvas.Pt.new(left.to_f32(), (GRAND_Y + end).to_f32()), ui.canvas.Pt.new((left + bend).to_f32(), (GRAND_Y + (end + 194.0) / 2.0).to_f32()),
-                ui.canvas.Pt.new(left.to_f32(), (GRAND_Y + 194.0).to_f32()), ui.canvas.StrokeStyle { width: if k < 30 { 3.0 } else { 2.0 }, ink: rgb(GRAND_GLOW) })
-        }
-    })
 }

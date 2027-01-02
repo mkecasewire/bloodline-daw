@@ -56,3 +56,17 @@ test "behind effects on notes and for plugins the notes are thrown once" {
     // Of each clip the plain one, one of the group, and perhaps the one with a chance.
     assert keys.len() >= 4 && keys.len() <= 6 && keys.all({ k => k < 128 })
 }
+
+test "the notes that a clip gives to the effects on its track are those of the plan" {
+    let (s, _) = by_chance()
+    s.add_effect(1, catalog.NOTE_HUMAN, 0)
+    for _ in 0..8 {
+        let keys = keys_of(s)
+        let given: Vec<u64> = []
+        for c in s.project().clips { for n in s.thrown_notes(c) { given.push(n.pitch.to_u64()) } }
+        keys.sort()
+        given.sort()
+        assert keys == given && given.len() < 8
+        assert s.new_throw()
+    }
+}

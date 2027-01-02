@@ -1,0 +1,147 @@
+/// The last three seconds of each Patchwork box, drawn as a small line.
+namespace app;
+
+/// Reports kept for three seconds. The host sends about 29 a second.
+pub const PATCH_SHOW_KEPT: u64 = 90
+priv const PATCH_SHOW_QUIET: f32 = 0.001
+
+/// Adds the newest lamp of each box and drops what is older than three seconds.
+pub fn Model.keep_patch_show(mut m: Model, values: [f32]) {
+    if values.len() != catalog.PATCH_COUNT.to_u64() { return }
+    if m.effect_meters.patch_rows.len() != catalog.PATCH_COUNT.to_u64() {
+        m.effect_meters.patch_rows = Vec.filled(catalog.PATCH_COUNT.to_u64(), [])
+    }
+    for b in 0..catalog.PATCH_COUNT.to_u64() {
+        let row = m.effect_meters.patch_rows[b].clone()
+        let kept = if row.len() >= PATCH_SHOW_KEPT { row[row.len() - (PATCH_SHOW_KEPT - 1)..].to_vec() } else { row }
+        kept.push(values[b])
+        m.effect_meters.patch_rows[b] = move kept
+    }
+}
+
+/// Adds silence to every box while no note sounds. False, changing nothing, once all lines are flat.
+pub fn Model.rest_patch_show(mut m: Model) -> bool {
+    let .Some(x) = m.song.device(m.effect_meters.device) else { return false }
+    if x.kind != catalog.PATCHWORK { return false }
+    if !m.effect_meters.patch_rows.is_empty() && m.effect_meters.patch_rows.all({ row => patch_show_flat(row) }) { return false }
+    m.keep_patch_show([0.0f32; 16])
+    true
+}
+
+/// The row of one box, oldest first. Empty until the engine has reported.
+pub fn patch_show_row(e: EffectMeters, b: u32) -> Vec<f32> {
+    if b >= catalog.PATCH_COUNT || e.patch_rows.len() != catalog.PATCH_COUNT.to_u64() { return [] }
+    e.patch_rows[b.to_u64()].clone()
+}
+
+fn patch_show_flat(row: Vec<f32>) -> bool {
+    if row.len() < PATCH_SHOW_KEPT { return false }
+    let first = row[0]
+    row.all({ y => (y - first).abs() <= PATCH_SHOW_QUIET && y <= PATCH_SHOW_QUIET })
+}
+
+fn patch_needs_cable(kind: u32) -> bool {
+    kind == catalog.BOX_FILTER || kind == catalog.BOX_MIXER || kind == catalog.BOX_AMPLIFIER || kind == catalog.BOX_DELAY || kind == catalog.BOX_BEND || kind == catalog.BOX_OUTPUT
+}
+
+fn patch_has_cable(x: session.Device, b: u32) -> bool {
+    let kind = box_kind(x, b)
+    // Modulation alone cannot supply sound at the audio input.
+    let inputs = if patch_needs_cable(kind) && kind != catalog.BOX_MIXER { 1u32 } else { box_takes(kind) }
+    for k in 0..inputs {
+        let from = x.params[catalog.box_setting(b, catalog.PATCH_FROM + k).to_u64()].to_u32()
+        if from != 0 { return true }
+    }
+    false
+}
+
+fn patch_turned_down(x: session.Device, b: u32) -> bool {
+    let kind = box_kind(x, b)
+    if kind == catalog.BOX_OUTPUT && x.params[catalog.box_setting(b, 1).to_u64()] <= 0.0 { return true }
+    if kind == catalog.BOX_MIXER && x.params[catalog.box_setting(b, 1).to_u64()] <= 0.0 { return true }
+    if kind == catalog.BOX_AMPLIFIER && x.params[catalog.box_setting(b, 1).to_u64()] <= 0.0
+        && x.params[catalog.box_setting(b, catalog.PATCH_FROM + 1).to_u64()] == 0.0 { return true }
+    let takes = if patch_needs_cable(kind) && kind != catalog.BOX_MIXER { 1u32 } else { box_takes(kind) }
+    if takes == 0 { return false }
+    let any = false
+    let open = false
+    for k in 0..takes {
+        let from = x.params[catalog.box_setting(b, catalog.PATCH_FROM + k).to_u64()]
+        if from == 0.0 { continue }
+        any = true
+        if x.params[catalog.box_setting(b, catalog.PATCH_AMOUNT + k).to_u64()] != 0.0 { open = true }
+    }
+    any && !open
+}
+
+/// Why a box has given nothing for three seconds. Empty while it still gives something, or before three seconds have come.
+pub fn patch_show_reason(m: Model, x: session.Device, b: u32) -> str {
+    if !x.on || box_kind(x, b) == catalog.BOX_EMPTY { return "" }
+    if m.effect_meters.device != x.id { return "" }
+    if !patch_show_flat(patch_show_row(m.effect_meters, b)) { return "" }
+    let kind = box_kind(x, b)
+    if patch_needs_cable(kind) && !patch_has_cable(x, b) { return "no cable" }
+    if patch_turned_down(x, b) { return "turned down" }
+    "not triggered"
+}
+
+/// Hint for a box under the pointer.
+pub fn Model.patch_show_hint(m: Model, id: u32, pad: u32) -> str {
+    let .Some(x) = m.song.device(id) else { return "Select a box to edit it." }
+    let why = patch_show_reason(m, x.to_owned(), pad)
+    if why.is_empty() { "Select a box to edit it." } else { "This box has given nothing for three seconds: $why." }
+}
+
+fn patch_show_data(row: Vec<f32>, b: u32) -> poraui.ChartData {
+    let n = std.num.max(2u64, row.len())
+    // Sparkline scales its first series. Two isolated dots mark zero and full
+    // scale at the left edge. Gaps keep them out of the history line.
+    let labels: Vec<str> = ["Zero", "", "Full", ""]
+    let values: Vec<f64> = [0.0, std.f64.NAN, 1.0, std.f64.NAN]
+    for i in 0..n {
+        labels.push("$i")
+        values.push(if row.is_empty() { 0.0 } else { std.f64.clamp(row[std.num.min(i, row.len() - 1)].to_f64(), 0.0, 1.0) })
+    }
+    poraui.ChartData.new(move labels, [poraui.ChartSeries { label: "Box ${b + 1}", values: move values }], .Decimal)
+}
+
+/// Draws the last three seconds of one box. Slow movers keep their value, sounds their level.
+pub fn draw_patch_show(mut v: ui.View<Msg>, m: Model, x: session.Device, b: u32, w: f64, h: f64) {
+    let row = patch_show_row(m.effect_meters, b)
+    let data = patch_show_data(row, b)
+    let why = patch_show_reason(m, x, b)
+    let over = m.hover is .PatchShow { id, pad } && id == x.id && pad == b
+    let label = if why.is_empty() { "Box ${b + 1} last three seconds" } else { "Box ${b + 1} last three seconds, $why" }
+    let t = pora_theme(m)
+    v.stack_at("show", b.to_u64(), ui.Box { w: .Fixed(w.to_f32()), h: .Fixed(h.to_f32()) }) { mut v =>
+        v.describe(ui.READ_ONLY, label)
+        poraui.sparkline(mut v, "line", label, data, t, poraui.Sparkline {
+            width: w.to_f32(), height: h.to_f32(), stretch: true, curve: .Linear, fill: false, endpoint: false
+            animate: false, color: .Some(.Accent), ground: .Some(pora(RACK_CASE))
+        })
+    }
+    if over && !why.is_empty() {
+        v.stack("reason", ui.Box { w: px(w), h: px(h) }) { mut v =>
+            v.decorative()
+            write(mut v, why, 4.0, (h - 12.0) / 2.0, w - 8.0, 12.0, RACK_INK, ui.Font.sized(10.0, 0))
+        }
+    }
+    let clear = invisible(mut v)
+    v.button_box("shown", label, px(w), px(h), clear, Msg.Instrument { msg: .Pad { pad: b } })
+    let id = x.id
+    v.on_input(|move e| { patch_show_hover(m, e, id, b) })
+}
+
+/// How brightly a cable should be drawn, from what ran through its source.
+pub fn patch_cable_lit(e: EffectMeters, x: session.Device, source: u32) -> f64 {
+    if source == 0 || source > catalog.PATCH_COUNT { return 1.0 }
+    patch_light(e, x, source - 1)
+}
+
+fn patch_show_hover(m: Model, e: ui.InputEvent, id: u32, b: u32) -> ui.Reply<Msg> {
+    match e.kind {
+        .Move => if m.hover is .PatchShow { id: over, pad } && over == id && pad == b { .Pass } else { .Send(.Hover { grab: .PatchShow { id, pad: b } }) }
+        .Leave => if m.hover is .PatchShow { id: over, pad } && over == id && pad == b { .Send(.Hover { grab: .None }) } else { .Pass }
+        _ => .Pass
+    }
+}

@@ -90,9 +90,10 @@ knobs in the window of a CLAP plugin move a little ahead of what you hear.
 
 ## Open a song with plugins
 
-When you open a song, its plugins have to load first. A line on the Play button and the time display show how much is ready.
+When you open a song, its plugins have to load first. If that takes longer than half a second, a box below the bar names what is loading
+and shows how much is ready and left. The time display counts too.
 
-- Press Play meanwhile, and the song starts by itself as soon as all is there. The box below the bar names the plugin that is loading.
+- Press Play meanwhile, and the song starts by itself as soon as all is there. The box below the bar says so.
 - A long song starts once the next part of every track is ready. The rest is made while you listen, first what you hear next. If you
   jump far ahead during this time, some tracks may be silent there for a moment.
 - **Play now**, or Play once more, starts at once. Tracks whose plugins are not ready play without them until they are.
@@ -118,9 +119,10 @@ Without the companion nothing is waited for.
 Open **FX** from a track or its [mixer](words.md#mixer) strip, or use **Ctrl+K** and search for **VST**, **CLAP** or **Add effect: Plugin…**.
 For a missing plugin, select **Choose…**, then **Browse plugins…**. For an instrument, open the list from its instrument panel.
 
-- Type one or more words, such as a maker and [**delay**](words.md#delay). Use the up and down arrows in the search field and press **Enter** to choose.
-- Click **By maker** or **By kind** to bring related plugins together. **By name** puts newer versions first.
+- Type one or more words, such as a maker and [**delay**](words.md#delay). The list answers as you type. Use the up and down arrows in the search field and press **Enter** to choose.
+- Favourites and the plugins you used last stand at the top. Click **By maker** to bring related plugins together, then click a maker to fold that group. **By kind** groups by kind, and **By name** puts newer versions first.
   To see the kinds that plugins report, update the companion.
+- A badge says **VST3** or **CLAP**, **Instrument** or **Effect**, and **Failed** if that plugin failed to load. Point at **Failed** to read why.
 - Use **Star** to add a plugin to **Favourites**. Click **Starred** to take it off the list. **Last ten** shows recent choices.
 - Click **Tags…**, type your own words and press **Enter**. Clear the field and save to remove them.
 - Use **Hide** to shorten the list. To bring a plugin back, click **Hidden**, then **Show**.

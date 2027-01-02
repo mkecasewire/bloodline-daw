@@ -1,0 +1,55 @@
+/// Hears from which direction a sound comes, before and after the stereo tool. Every frame has a place between the two speakers, by the
+/// shares of its left and right side; its energy counts there. What is louder in the difference than in the sum lies beyond the speakers.
+namespace fx
+
+/// Directions around the half circle. 0 is the middle, 8 only the right side, 16 the two sides against each other, 24 only the left side.
+pub const STEREO_PLACES: u64 = 32
+/// Numbers for one sound: the energy from each direction, then that of the left side, of the right side, and of the two together.
+pub const STEREO_EACH: u64 = STEREO_PLACES + 3
+/// What `StereoEar.read` writes: the sound before the stereo tool, then after it.
+pub const STEREO_HEARD: u64 = 2 * STEREO_EACH
+/// No number is larger, so any count of them can be added.
+priv const STEREO_LARGEST: f64 = 1.0e12
+
+/// Adds up the energy from each direction.
+pub struct StereoEar {
+    priv sums: [f64; 70] = [0.0; 70]
+}
+
+/// An ear that has heard nothing yet.
+pub fn StereoEar.new() -> StereoEar { StereoEar {} }
+
+/// The direction of a frame, below `STEREO_PLACES`.
+@inline
+pub fn stereo_place(left: f64, right: f64) -> u64 {
+    let turn = std.f64.round(std.f64.atan2(right - left, left + right) * STEREO_PLACES.to_f64() / std.f64.PI).to_i64()
+    ((turn + 2 * STEREO_PLACES.to_i64()) % STEREO_PLACES.to_i64()).to_u64()
+}
+
+/// Hears the sound before the stereo tool or after it. Does nothing unless both lengths are the same.
+@budget(max_heap_allocs: 0)
+pub fn StereoEar.feed(mut e: StereoEar, after: bool, left: [f32], right: [f32]) {
+    if left.len() != right.len() { return }
+    let at = if after { STEREO_EACH } else { 0u64 }
+    for i in 0..left.len() {
+        let l = within(finite(left[i]), LOUDEST).to_f64()
+        let r = within(finite(right[i]), LOUDEST).to_f64()
+        if l == 0.0 && r == 0.0 { continue }
+        e.sums[at + stereo_place(l, r)] += l * l + r * r
+        e.sums[at + STEREO_PLACES] += l * l
+        e.sums[at + STEREO_PLACES + 1] += r * r
+        e.sums[at + STEREO_PLACES + 2] += l * r
+    }
+}
+
+/// Writes what was heard since the last call, if `out` holds `STEREO_HEARD` numbers, and begins anew.
+@budget(max_heap_allocs: 0)
+pub fn StereoEar.read(mut e: StereoEar, mut out: [f32]) {
+    if out.len() < STEREO_HEARD { return }
+    for i in 0..STEREO_HEARD { out[i] = std.num.clamp(e.sums[i], -STEREO_LARGEST, STEREO_LARGEST).to_f32() }
+    e.reset()
+}
+
+/// Forgets everything.
+@budget(max_heap_allocs: 0)
+pub fn StereoEar.reset(mut e: StereoEar) { e.sums = [0.0; 70] }

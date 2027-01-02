@@ -25,6 +25,12 @@ https://github.com/Abaans/hemoglyph
   The icons of the app come from its library, or from recipes of our own in `art/icons/own.gly` that it draws. `web/blood-ui/icon-shapes.js`
   has their shapes, with the licence at its head. Its program is not here: only `tools/icons.mjs` uses it.
 
+PoraUI 0.4.0
+Copyright 2026 Porabuild / PoraUI contributors, Apache License 2.0
+https://github.com/Porabuild/PoraUI
+  `app/` is built with its packages `poraui`, `poraui.core` and `poraui.theme`, unchanged. `poraui/` has its licence and its NOTICE, which go
+  into the site as `dist/poraui/`.
+
 SerumUI (commits 784d1c2b933269817c002be8c4ddd15ef72f3361 and 4f99e51, December 2026 and January 2027)
 Copyright (c) 2026 Rishabh Tripathi, MIT licence
 https://github.com/rishabhx29/serumui
@@ -50,7 +56,31 @@ https://github.com/rishabhx29/serumui
   - `app/bad_line_words_show.blood`: the character scramble of `ascii_glitch_ripple`.
   - `app/wooden_body_shape_show.blood`: the ribs of `src/components/fluted_glass.blood`.
   - `app/moving_copies_show.blood`: the petals of `src/components/hypnotic_pattern.blood`.
+  - `app/glitch_blocks_show.blood`: the cell with a falling flap of `split_flap_board`.
+  - `app/face_organ_show.blood`: the dot with three rings of `pulse_rings`.
   - `app/endless_ring_show.blood`: the particles of `particle_glyph` and `src/particles.blood`, with the size, settings and colours of Endless.
+  - `app/crowd_people_show.blood`: the grains of `particle_field`.
+  - `app/struck_show.blood`: `sparkline`, drawn as a line, so that the decay of each tone stays visible.
+  - `app/string_section_show.blood`: the dots, their staggered walk and the triangle of each point from `agent_state_orb`.
+  - `app/doubler_shadows_show.blood`: the rows of `animated_list`, placed by the effect.
+  - `app/drum_bus_hit_show.blood`: the rings of `pulse_rings`, one on each attack.
+  - `app/strings_show.blood`: the end caps, the track and the dot of `animated_beam`.
+  - `app/strummed_guitar_show.blood`: `highlight_grid`, with one plate for each string.
+  - `app/tremolo_light_show.blood`: the wash of light of `magic_card`, with the place and brightness of the tremolo.
+  - `app/shifter_beam_show.blood`: `animated_beam`, turned down the page.
+  - `app/random_dice_show.blood`: `random_number_ticker` is `number_ticker`, with a size, a name and the colours of the theme.
+  - `app/reed_show.blood`: the overlapping cards of `folder_stack` as the pleats of a bellows.
+  - `app/minnow_show.blood`: the sheets of `glass_folder_cards`, one behind the other, with a size and the colours of Minnow.
+  - `app/synth_eighty_show.blood`: the frame and the light of `glow_border`.
+  - `app/bass_guitar_show.blood`: the chosen cells of `highlight_grid`, one in each row, placed on the frets.
+  - `app/bass_show.blood`: the drops of `liquid_button`, drawn as triangles.
+  - `app/electric_show.blood`: the halo of `backlight`, along a tine.
+  - `app/kit_show.blood`: `spotlight_card`, lit by the mix.
+  - `app/piano_show.blood`: the bars of `sparkline` as the strings.
+  - `app/pipe_organ_show.blood`: the bars of `equaliser`, one row for each stop.
+  - `app/sibyl_show.blood`: the travelling dot of `animated_beam`.
+  - `app/winds_show.blood`: the bars of `equaliser` along the bore.
+  - `app/canon_voices_show.blood`: the rows of `animated_list`, one for each voice.
   - Also: `app/choir_show.blood`, `app/face_drone_show.blood`, `app/face_drum_synth_show.blood`, `app/rotary_show.blood`, `app/sing_back_loop_show.blood`.
   Its licence:
 

@@ -10,9 +10,8 @@ priv const MOST_SIMILAR: u64 = 30
 /// How many sounds must be compared before "Try the next one" takes the first by itself.
 priv const ENOUGH: f64 = 40.0
 
-priv const SIMILAR_W: f64 = 520.0
-priv const SIMILAR_NARROW_W: f64 = 330.0
-priv const SIMILAR_AROUND_H: f64 = 126.0
+// How long the pointer stays on a sound of the map before it is heard.
+priv const SIMILAR_REST_MS: i64 = 250
 priv const LISTED_MENU_W: f64 = 170.0
 
 /// What the others are compared with.
@@ -38,6 +37,12 @@ pub struct Similar {
     pad: Option<Dock> = .None
     /// The nearest sounds by their numbers.
     found: Vec<u64> = []
+    /// Where each of them is beside the sound in the middle.
+    spots: Vec<SimilarSpot> = []
+    /// How many of them are shown.
+    most: u64 = MOST_SIMILAR
+    /// The sound under the pointer on the map.
+    pointed: Option<u64> = .None
     at: Option<u64> = .None
     top: u64 = 0
     searching: bool = false
@@ -68,11 +73,23 @@ pub enum SimilarMsg {
     Clip
     Pick { at: u64 }
     Step { by: i64 }
+    /// How many are shown.
+    Most { count: f32 }
+    /// The pointer is over a sound of the map, by its number, or over none.
+    Point { index: Option<u64> }
+    /// It has stayed there for a moment.
+    Rest { index: u64 }
+    /// A click on the map.
+    Take { index: u64 }
     /// Goes on from the chosen sound.
     More
     /// Keeps the chosen sound on the pad, or adds it to the song.
     Use
 }
+
+/// How far a sound is, negative if that is not known, and how many octaves it is longer and brighter.
+@derive(Copy, Eq)
+struct SimilarSpot { far: f64 = -1.0, longer: f64 = 0.0, brighter: f64 = 0.0 }
 
 @derive(std.Json)
 priv struct SimilarOf { sound: Option<u64> = .None, sample: Option<u32> = .None, offset: f64 = 0.0, dur: f64 = 0.0, plan: Vec<f64> = [], bpm: f64 = 0.0, beats: f64 = 0.0 }
@@ -169,8 +186,21 @@ pub fn Model.on_similar(mut m: Model, msg: SimilarMsg, mut cmds: ui.Cmds<Msg>) {
         _ if !m.similar.open => ()
         .Pick { at } => m.try_similar(at, mut cmds)
         .Step { by } => if !m.similar.found.is_empty() {
-            let last = m.similar.found.len().to_i64() - 1
+            let last = m.similar_shown().to_i64() - 1
             m.try_similar(if m.similar.at is .Some(i) { std.num.clamp(i.to_i64() + by, 0, last).to_u64() } else { 0 }, mut cmds)
+        }
+        .Most { count } => if count.is_finite() {
+            m.similar.most = std.f32.clamp(std.f32.round(count), 5.0, MOST_SIMILAR.to_f32()).to_u64()
+            m.scroll_similar(m.similar.top)
+        }
+        .Point { index } => {
+            m.similar.pointed = index
+            if index is .Some(index) { cmds.after(std.time.millis(SIMILAR_REST_MS), ask_similar(.Rest { index })) }
+        }
+        .Rest { index } => if m.similar.pointed == .Some(index) && m.place_of_similar(index) is .Some(at) && m.similar.at != .Some(at) { m.choose_similar(at) }
+        .Take { index } => if m.place_of_similar(index) is .Some(at) {
+            if m.similar.pad.is_none() { m.similar.at = .Some(at) } else if m.similar.at != .Some(at) { m.choose_similar(at) }
+            m.use_similar()
         }
         .More => if m.chosen_similar() is .Some(index) {
             m.similar.of = .Listed { index }
@@ -183,6 +213,14 @@ pub fn Model.on_similar(mut m: Model, msg: SimilarMsg, mut cmds: ui.Cmds<Msg>) {
 }
 
 fn Model.chosen_similar(m: Model) -> Option<u64> { if m.similar.at is .Some(i) && i < m.similar.found.len() { .Some(m.similar.found[i]) } else { .None } }
+
+/// How many of the found sounds are shown. The chosen one always is.
+fn Model.similar_shown(m: Model) -> u64 {
+    let most = if m.similar.at is .Some(at) { std.num.max(m.similar.most, at + 1) } else { m.similar.most }
+    std.num.min(most, m.similar.found.len())
+}
+
+priv fn Model.place_of_similar(m: Model, index: u64) -> Option<u64> { m.similar.found.find_index({ x => x == index }) }
 
 // Opening
 
@@ -200,6 +238,8 @@ priv fn Model.open_similar(mut m: Model, move of: SimilarTo, name: str, pad: Opt
 priv fn Model.search_similar(mut m: Model) {
     m.similar.turn = if m.similar.turn >= 1000000000 { 1 } else { m.similar.turn + 1 }
     m.similar.found = []
+    m.similar.spots = []
+    m.similar.pointed = .None
     m.similar.at = .None
     m.similar.top = 0
     m.similar.heard = 0.0
@@ -276,9 +316,10 @@ pub fn Model.similar_ask(m: Model) -> str {
 }
 
 /// Takes the news of a search; see `app_similar_found`.
-pub fn Model.similar_found(mut m: Model, turn: u32, words: [f64]) -> bool {
+pub fn Model.similar_found(mut m: Model, turn: u32, words: [f64], spots: [f64]) -> bool {
     if !m.similar.open || !m.similar.searching || turn != m.similar.turn { return false }
     if words.len() > 3 + MOST_SIMILAR || words.any({ w => !(w >= 0.0 && w <= 1000000000.0) }) { return false }
+    if !spots.is_empty() && (words.len() < 3 || spots.len() != 3 * (words.len() - 3) || spots.any({ x => !(std.f64.abs(x) <= 1000.0) })) { return false }
     m.stale = true
     // It could not be done, and the host has said why.
     if words.len() < 3 { m.similar.searching = false; m.similar.next = false; return true }
@@ -291,7 +332,15 @@ pub fn Model.similar_found(mut m: Model, turn: u32, words: [f64]) -> bool {
         let index = w.to_u64()
         if found.len() < MOST_SIMILAR && m.is_sound(index) && !found.contains(index) { found.push(index) }
     }
+    let places: Vec<SimilarSpot> = []
+    for index in found {
+        let spot = SimilarSpot {}
+        for i in 0..m.similar.spots.len() { if m.similar.found[i] == index { spot = m.similar.spots[i] } }
+        for i in 0..spots.len() / 3 { if words[3 + i].to_u64() == index { spot = SimilarSpot { far: std.f64.max(0.0, spots[3 * i]), longer: spots[3 * i + 1], brighter: spots[3 * i + 2] } } }
+        places.push(spot)
+    }
     m.similar.found = found
+    m.similar.spots = places
     m.scroll_similar(m.similar.top)
     true
 }
@@ -303,7 +352,7 @@ pub fn Model.next_waits(m: Model) -> bool { m.similar.next && !m.similar.found.i
 
 fn Model.try_similar(mut m: Model, at: u64, mut cmds: ui.Cmds<Msg>) {
     m.choose_similar(at)
-    if m.similar.at is .Some(i) { cmds.focus(box_id().child("similar").child("list").child("sound").index(i).child("row").child("press")) }
+    if m.similar.at is .Some(i) { cmds.focus(similar_row_id(i)) }
 }
 
 /// Chooses a sound. On a pad it plays in the song as soon as the host has it, and by itself while the song rests.
@@ -314,7 +363,7 @@ pub fn Model.choose_similar(mut m: Model, at: u64) {
     m.similar.at = .Some(at)
     m.similar.next = false
     m.similar.keep = false
-    let (page, _) = similar_room(m)
+    let page = similar_room(m).rows
     if at < m.similar.top || at >= m.similar.top + page { m.scroll_similar(if at < m.similar.top { at } else { at + 1 - page }) }
     if m.preview.playing { m.preview_play(false) }
     if m.similar.pad.is_none() || !m.clock.playing {
@@ -379,17 +428,8 @@ priv fn Model.use_similar(mut m: Model) {
     m.sound_used(index)
 }
 
-// Drawing
-
-// How many sounds have room, and in how many columns.
-priv fn similar_room(m: Model) -> (u64, u64) {
-    let columns: u64 = if m.w < SIMILAR_W + 20.0 { 1 } else { 2 }
-    let high = std.f64.floor((m.h - 20.0 - SIMILAR_AROUND_H) / ITEM_H)
-    (columns * std.f64.clamp(high, 3.0, (MOST_SIMILAR / 2).to_f64()).to_u64(), columns)
-}
-
 priv fn Model.scroll_similar(mut m: Model, top: u64) {
-    m.similar.top = std.num.min(top, std.u64.saturating_sub(m.similar.found.len(), similar_room(m).0))
+    m.similar.top = std.num.min(top, std.u64.saturating_sub(m.similar_shown(), similar_room(m).rows))
 }
 
 /// The wheel over the panel scrolls its list.
@@ -400,7 +440,7 @@ pub fn Model.wheel_similar(mut m: Model, dy: f64) -> bool {
 }
 
 // Where a sound comes from: its group, or the folder of a file.
-priv fn Model.similar_side(m: Model, index: u64) -> str {
+fn Model.similar_side(m: Model, index: u64) -> str {
     if m.sample_file(index) is .Some(f) { return m.builtin.own.folders[f.folder].name.clone() }
     if index >= sounds.SOUNDS.len() { return "" }
     for (category, name) in GROUPS { if category == sounds.SOUNDS[index].category { return name.clone() } }
@@ -408,46 +448,6 @@ priv fn Model.similar_side(m: Model, index: u64) -> str {
 }
 
 priv fn ask_similar(msg: SimilarMsg) -> Msg { Msg.Similar { msg } }
-
-priv fn similar_panel(mut v: ui.View<Msg>, m: Model) {
-    let x: view Similar = m.similar
-    let (page, columns) = similar_room(m)
-    let rows = page / columns
-    let w = if columns == 1 { SIMILAR_NARROW_W } else { SIMILAR_W }
-    let h = rows.to_f64() * ITEM_H + SIMILAR_AROUND_H
-    panel(mut v, m, (m.w - w) / 2.0, std.f64.max(4.0, (m.h - h) / 3.0), w, h) { mut v =>
-        for (key, by) in [(ui.KeyIn.Down, 1i64), (.Up, -1), (.Right, rows.to_i64()), (.Left, -rows.to_i64())] { v.key(key, ui.Mods {}, ask_similar(.Step { by })) }
-        if x.trying { v.key(.Char { ch: 'z' }, ui.Mods { cmd: true }, Msg.Undo) }
-        v.col("similar", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(10.0), gap: 6.0 }) { mut v =>
-            whole_line(mut v, "title", "Similar to ${x.name}", 13.0, ui.FACE_SEMIBOLD, TEXT)
-            whole_line(mut v, "state", m.similar_state(), 11.0, 0, DIM_TEXT)
-            let inner = w - 20.0
-            let wide = inner / columns.to_f64()
-            v.stack("list", ui.Box { w: .Fill, h: px(rows.to_f64() * ITEM_H) }) { mut v =>
-                for i in x.top..std.num.min(x.found.len(), x.top + page) {
-                    let place = i - x.top
-                    similar_row(mut v, m, i, (place / rows).to_f64() * wide, (place % rows).to_f64() * ITEM_H, wide - 4.0)
-                }
-            }
-            v.space()
-            let chosen = x.at.is_some()
-            v.row("go", ui.Box { h: px(24.0), gap: 8.0 }) { mut v =>
-                if x.pad.is_some() {
-                    button(mut v, "next", "Try the next one", if x.found.is_empty() { .Off } else { .Plain }, 118.0, 24.0, false, ask_similar(.Step { by: 1 }))
-                }
-                button(mut v, "more", "More like this", if chosen { .Plain } else { .Off }, 100.0, 24.0, false, ask_similar(.More))
-                v.describe(if chosen { 0 } else { ui.DISABLED }, "Looks for sounds like the chosen one")
-            }
-            v.row("foot", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
-                if x.pad.is_some() { button(mut v, "play", if m.clock.playing { "Stop song" } else { "Play song" }, .Plain, 76.0, 26.0, false, Msg.PlayStop) }
-                v.space()
-                button(mut v, "no", if x.pad.is_some() { "Cancel" } else { "Close" }, .Plain, 70.0, 26.0, false, Msg.Escape)
-                button(mut v, "yes", if x.pad.is_some() { "Keep it" } else { "Add to song" }, if chosen { .On } else { .Off }, 90.0, 26.0, false, ask_similar(.Use))
-                v.describe(if chosen { 0 } else { ui.DISABLED }, if x.pad.is_some() { "Keeps the chosen sound on the pad" } else { "Places the chosen sound at the start marker" })
-            }
-        }
-    }
-}
 
 /// The line under the title: what goes wrong, what is waited for, or how to go on.
 pub fn Model.similar_state(m: Model) -> str {
@@ -460,30 +460,7 @@ pub fn Model.similar_state(m: Model) -> str {
         return if x.found.is_empty() { far } else { "${far} The nearest so far:" }
     }
     if x.found.is_empty() { return "Nothing similar was found." }
-    if x.pad.is_some() { "Each sound you choose plays on the pad. Keep it, or cancel to go back." } else { "Hear them with the arrow keys." }
-}
-
-priv fn similar_row(mut v: ui.View<Msg>, m: Model, at: u64, x: f64, y: f64, w: f64) {
-    let index = m.similar.found[at]
-    let on = m.similar.at == .Some(at)
-    let (name, side) = (m.sound_title(index), m.similar_side(index))
-    v.col_at("sound", at, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x.to_f32(), top: y.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
-        let style = v.style(ui.Style {
-            bg: .Some(rgb(if on { ON } else { FIELD })), hover_bg: .Some(rgb(if on { ON } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { PANEL }))
-            border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE))
-            corners: .Sharp, font: ui.Font.sized(0.0, 0)
-        })
-        v.stack("row", ui.Box { w: px(w), h: px(ITEM_H) }) { mut v =>
-            v.button_box("press", name, .Fill, .Fill, style, ask_similar(.Pick { at }))
-            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, side)
-            v.on_key(.Enter, ui.Mods {}, ask_similar(.Use))
-            v.stack("face", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                v.decorative()
-                write(mut v, name, 8.0, 5.0, w - 112.0, 14.0, if on { WHITE } else { TEXT }, ui.Font.sized(11.0, 0))
-                write(mut v, side, w - 100.0, 5.0, 94.0, 14.0, if on { WHITE } else { DIM_TEXT }, ui.Font.aligned(10.5, 0, .Right))
-            }
-        }
-    }
+    if x.pad.is_some() { "Each sound you choose plays on the pad. Keep it, or cancel to go back." } else { "Point at one, or use the arrow keys, to hear it." }
 }
 
 // The menu of a sound in the list, and the commands
@@ -528,12 +505,12 @@ pub fn app_similar_ask(handle: u64, mut out: [u8]) -> u32 {
 }
 
 /// Takes news of the search `turn`: how many sounds are known, how many there are, 1 if that is all, and the nearest ones by their
-/// numbers. Nothing at all ends a search that failed. False if it is no longer wanted.
+/// numbers, with three numbers in `spots` for each: how far it is, and how many octaves it is longer and brighter. Nothing at all ends a search that failed. False if it is no longer wanted.
 @export("app_similar_found")
-pub fn app_similar_found(handle: u64, turn: u32, words: [f64]) -> bool {
+pub fn app_similar_found(handle: u64, turn: u32, words: [f64], spots: [f64]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    if !s.model.similar_found(turn, words) { return false }
+    if !s.model.similar_found(turn, words, spots) { return false }
     if s.model.next_waits() { s.model.choose_similar(0) }
     true
 }

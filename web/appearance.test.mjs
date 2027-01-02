@@ -275,6 +275,6 @@ test('the second track colours are kept, and other choices leave them', () => {
 })
 
 test('the sizes are those the preferences offer', () => {
-  const [, sizes] = read('../app/preferences.blood').match(/SIZES: [^=]+= \[([^\]]+)\]/)
+  const [, sizes] = read('../app/preference_parts.blood').match(/SIZES: [^=]+= \[([^\]]+)\]/)
   assert.deepEqual(sizes.split(',').map(Number), SIZES)
 })

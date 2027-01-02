@@ -1,0 +1,96 @@
+namespace app;
+
+priv fn first_found(r: Rig) -> str { if r.m.find.found.is_empty() { "" } else { r.m.find.found[0].name.clone() } }
+
+test "the first hit of twenty searches is the one that the search had before it had groups" {
+    let r = Rig.new()
+    for (typed, name) in [
+        ("undo", "Undo"),
+        ("export", "Export for Ableton Live…"),
+        ("split", "Split notes…"),
+        ("export clip", "Export MIDI of the selected clips"),
+        ("add eq", "Add effect: Equaliser"),
+        ("clip reverse", "Reverse all chosen clips"),
+        ("play", "Play or stop"),
+        ("louder", "A track gets louder or quieter by itself"),
+        ("echo", "Add effect: Echo"),
+        ("robot", "Add effect: Vocoder"),
+        ("bounce place", "Bounce in place"),
+        ("trac", "Track colours: Usual"),
+        ("mute track", "Mute track on or off"),
+        ("save", "Save the instrument as SFZ…"),
+        ("metronome", "Metronome on or off"),
+        ("too quiet", "Ready chain: Snare is too soft"),
+        ("record mic", "I hear an echo or a howl when I record"),
+        ("reverb add", "Add effect: Reverb"),
+        ("fade out", "Longer fade out"),
+        ("zoom", "Zoom to the selection")
+    ] {
+        r.find(typed)
+        assert first_found(r) == name
+    }
+}
+
+test "each group of the search stands together under its title, and arrows pass from one to the next" {
+    let r = Rig.new()
+    r.find("reverb")
+    let titles = r.m.find.titles.clone()
+    assert titles.len() >= 2 && titles[0].first == 0
+    for i in 0..titles.len() {
+        let end = if i + 1 < titles.len() { titles[i + 1].first } else { r.m.find.found.len() }
+        assert end > titles[i].first
+        for k in titles[i].first..end { assert r.m.find.found[k].group() == titles[i].group }
+    }
+    for _ in 0..titles[1].first { r.key(0, 63233.0) }
+    assert r.m.find.at == titles[1].first
+    r.key(0, 63232.0)
+    assert r.m.find.at == titles[1].first - 1
+}
+
+test "an empty search shows the last five used and then what fits the selected clip" {
+    let r = Rig.new()
+    for name in ["Add return", "Undo", "Redo", "Select all", "Show the whole song", "Play or stop"] { r.run(name) }
+    r.m.picked = [r.m.song.project().clips[0].id]
+    r.find("")
+    let titles = r.m.find.titles.clone()
+    assert titles[0] == (SearchTitle { group: .Used, first: 0 }) && titles[1] == (SearchTitle { group: .Fits, first: 5 })
+    assert first_found(r) == "Play or stop" && r.m.find.found[5..titles[2].first].all({ f => f.fits && f.why.is_empty() })
+}
+
+test "the letters that were found are marked in a name" {
+    assert found_letters("Export MIDI of the clip", ["ex", "clip"]) == [("Ex", true), ("port MIDI of the ", false), ("clip", true)]
+    assert found_letters("Über", ["er"]) == [("Üb", false), ("er", true)] && found_letters("Undo", []) == [("Undo", false)]
+}
+
+test "the chosen line always shows, and the first of a group with its title" {
+    let r = Rig.new()
+    r.find("a")
+    let firsts = [t.first for t in r.m.find.titles]
+    for _ in 0..r.m.find.found.len() { r.key(0, 63233.0) }
+    assert r.m.find.at == r.m.find.found.len() - 1 && r.controls(r.m.find.found[r.m.find.at].name).len() >= 1
+    for _ in 0..r.m.find.found.len() {
+        r.key(0, 63232.0)
+        let row = r.m.find.row_of(r.m.find.at)
+        assert row < r.m.find.top + r.m.search_rows_shown() && r.m.find.top <= if firsts.contains(r.m.find.at) { row - 1 } else { row }
+    }
+    assert r.m.find.at == 0 && r.m.find.top == 0
+}
+
+test "in a low window the search shows fewer rows, and the chosen line is whole" {
+    let r = Rig.new()
+    r.m.h = 430.0
+    r.s = ui.web.Surface.open<Msg>(1440.0, 430.0, false)
+    r.redraw()
+    r.find("re")
+    for _ in 0..20 { r.key(0, 63233.0) }
+    let lines = r.controls(r.m.find.found[r.m.find.at].name)
+    assert r.m.find.at == 20 && lines.len() == 1
+    let (_, y, _, h) = lines[0]
+    assert h >= 27.0 && y + h <= 430.0 - 16.0
+}
+
+test "a drum kit stands with the instruments" {
+    let r = Rig.new()
+    r.find("drum kit: techno")
+    assert first_found(r) == "Use drum kit: Techno" && r.m.find.titles[0].group == .Instrument
+}

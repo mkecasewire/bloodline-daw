@@ -3,12 +3,15 @@
 namespace app;
 
 /// The width and height that it is drawn for.
-pub const SAMPLER_FACE: (f64, f64) = (1000.0, 690.0)
+pub const SAMPLER_FACE: (f64, f64) = (1000.0, 794.0)
 
 // Where the recording lies in the window, with the rows above and below the picture.
 priv const SAMPLE_FACE_X: f64 = 16.0
 priv const SAMPLE_FACE_Y: f64 = 80.0
 priv const SAMPLE_FACE_H: f64 = 300.0
+
+// The picture of the Sampler is lower, but has two sliders below it.
+priv const SAMPLER_MORE_H: f64 = 18.0
 
 priv const STUDIO: u32 = 0xD2CFC8
 
@@ -18,10 +21,12 @@ pub fn draw_sampler_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     studio_case(mut v, SAMPLER_FACE, "Sampler")
     at_place(mut v, 1, SAMPLE_FACE_X, 50.0) { mut v => studio_file(mut v, m, now) }
     at_place(mut v, 2, SAMPLE_FACE_X, SAMPLE_FACE_Y) { mut v => draw_sample_block(mut v, m, now) }
-    at_place(mut v, 3, 16.0, 392.0) { mut v => studio_knobs(mut v, m, x, [(catalog.SAMPLER_CUTOFF, "Cutoff"), (catalog.SAMPLER_RESONANCE, "Resonance"), (catalog.SAMPLER_VELOCITY, "Velocity"), (catalog.SAMPLER_LEVEL, "Level")]) }
-    at_place(mut v, 4, 404.0, 390.0) { mut v => envelope_box(mut v, m, now, sample_stages(catalog.SAMPLER_ATTACK), 580.0, 116.0) }
-    at_place(mut v, 5, 16.0, 518.0) { mut v => studio_pages(mut v, ["Filter", "Pitch and voices"], page) }
-    at_place(mut v, 6 + page.to_u64(), 16.0, 554.0) { mut v => v.row("page", ui.Box { h: px(124.0), gap: 20.0 }) { mut v =>
+    at_place(mut v, 8, SAMPLE_FACE_X - RANGE_EDGE, SAMPLE_FACE_Y + m.sample_block_h() - SAMPLE_PLACES_H - m.sample_ranges_h()) { mut v => draw_sample_ranges(mut v, m, now, m.sample_block_w()) }
+    at_place(mut v, 9, SAMPLE_FACE_X, 404.0) { mut v => draw_cutoff_course(mut v, m, now, m.sample_block_w(), 86.0) }
+    at_place(mut v, 3, 16.0, 496.0) { mut v => studio_knobs(mut v, m, x, [(catalog.SAMPLER_CUTOFF, "Cutoff"), (catalog.SAMPLER_RESONANCE, "Resonance"), (catalog.SAMPLER_VELOCITY, "Velocity"), (catalog.SAMPLER_LEVEL, "Level")]) }
+    at_place(mut v, 4, 404.0, 494.0) { mut v => envelope_box(mut v, m, now, sample_stages(catalog.SAMPLER_ATTACK), 580.0, 116.0) }
+    at_place(mut v, 5, 16.0, 622.0) { mut v => studio_pages(mut v, ["Filter", "Pitch and voices"], page) }
+    at_place(mut v, 6 + page.to_u64(), 16.0, 658.0) { mut v => v.row("page", ui.Box { h: px(124.0), gap: 20.0 }) { mut v =>
         if page == 0 {
             v.col("shape", ui.Box { w: px(230.0), gap: 6.0 }) { mut v =>
                 choice_row(mut v, m, now, catalog.SAMPLER_FILTER, sample_filter_shapes(), 230.0)

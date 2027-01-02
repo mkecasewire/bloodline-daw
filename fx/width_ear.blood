@@ -1,0 +1,79 @@
+/// How wide each part of a sound is: the power of its middle and of its sides in six ranges. Only for the effect that is open.
+namespace fx
+
+/// How many ranges there are, from low to high.
+pub const WIDTH_RANGES: u64 = 6
+/// Where one range ends and the next begins, in Hz.
+pub const WIDTH_EDGES: [f64; 5] = [120.0, 400.0, 1200.0, 3500.0, 8000.0]
+/// What `WidthEar.read` writes: the power of the middle and of the sides, for each range in turn.
+pub const WIDTH_HEARD: u64 = 2 * WIDTH_RANGES
+
+/// Hears one sound. Each edge has a low pass and a high pass of the fourth order, which share their first filter.
+pub struct WidthEar {
+    priv split: [[Svf64; 5]; 2] = [[Svf64 {}; 5]; 2]
+    priv low: [[Svf64; 5]; 2] = [[Svf64 {}; 5]; 2]
+    priv high: [[Svf64; 5]; 2] = [[Svf64 {}; 5]; 2]
+    priv sums: [f64; 12] = [0.0; 12]
+    priv frames: u64 = 0
+}
+
+/// An ear for sound at this rate.
+pub fn WidthEar.new(rate: f64) -> WidthEar {
+    let e = WidthEar {}
+    for side in 0..2u64 { for i in 0..WIDTH_EDGES.len() {
+        svf64_tune(mut e.split[side][i], rate, WIDTH_EDGES[i], WIDE_Q)
+        svf64_tune(mut e.low[side][i], rate, WIDTH_EDGES[i], WIDE_Q)
+        svf64_tune(mut e.high[side][i], rate, WIDTH_EDGES[i], WIDE_Q)
+    } }
+    e
+}
+
+/// Takes the next frames of both sides.
+@budget(max_heap_allocs: 0)
+pub fn WidthEar.feed(mut e: WidthEar, left: [f32], right: [f32]) {
+    if left.len() != right.len() { return }
+    for i in 0..left.len() {
+        let (l, r) = (within(finite(left[i]), LOUDEST).to_f64(), within(finite(right[i]), LOUDEST).to_f64())
+        for side in 0..2u64 {
+            let rest = if side == 0 { 0.5 * (l + r) } else { 0.5 * (l - r) }
+            for k in 0..WIDTH_EDGES.len() {
+                let (below, _, above) = svf64_step(mut e.split[side][k], rest)
+                let (range, _, _) = svf64_step(mut e.low[side][k], below)
+                let (_, _, more) = svf64_step(mut e.high[side][k], above)
+                e.sums[2 * k + side] += range * range
+                rest = more
+            }
+            e.sums[2 * WIDTH_EDGES.len() + side] += rest * rest
+        }
+        e.frames += 1
+        if e.frames % 64 == 0 {
+            for side in 0..2u64 { for k in 0..WIDTH_EDGES.len() {
+                svf64_flush(mut e.split[side][k])
+                svf64_flush(mut e.low[side][k])
+                svf64_flush(mut e.high[side][k])
+            } }
+        }
+    }
+}
+
+/// Writes the mean powers since the last call, if `out` holds `WIDTH_HEARD` numbers, and begins anew. All are 0 if nothing came.
+@budget(max_heap_allocs: 0)
+pub fn WidthEar.read(mut e: WidthEar, mut out: [f32]) {
+    if out.len() < WIDTH_HEARD { return }
+    let n = std.num.max(1, e.frames).to_f64()
+    for i in 0..WIDTH_HEARD { out[i] = (e.sums[i] / n).to_f32() }
+    e.sums = [0.0; 12]
+    e.frames = 0
+}
+
+/// Forgets everything that was heard.
+@budget(max_heap_allocs: 0)
+pub fn WidthEar.reset(mut e: WidthEar) {
+    for side in 0..2u64 { for k in 0..WIDTH_EDGES.len() {
+        svf64_reset(mut e.split[side][k])
+        svf64_reset(mut e.low[side][k])
+        svf64_reset(mut e.high[side][k])
+    } }
+    e.sums = [0.0; 12]
+    e.frames = 0
+}

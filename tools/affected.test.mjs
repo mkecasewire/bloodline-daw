@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { toCompare, toTest } from './affected.mjs'
 
-const workspace = (members, toolchain = '0.0.28') =>
+const workspace = (members, toolchain = '0.0.30') =>
   `Workspace { members: [${members.map((name) => `"${name}"`).join(', ')}], toolchain: "${toolchain}" }\n`
 const pkg = (name, deps = '') => `/// About it.\nPackage {\n    name: "${name}"\n    caps: []\n${deps}}\n`
 const dep = (name) => `Dep { name: "${name}", caps: [.Fs] }`
@@ -29,9 +29,9 @@ const MAIN = {
   'fx/package.blood': pkg('fx', `    deps: [\n        ${dep('catalog')},\n        Dep { name: "audio", source: .Blood, caps: [.Fs] },\n    ]\n`),
   'multiband/package.blood': pkg('multiband', `    test_deps: [${dep('fx')}]\n`),
   'engine/package.blood': pkg('engine', `    deps: [${dep('fx')}]\n`),
-  'app/package.blood': pkg('app'),
+  'app/package.blood': pkg('app', '    deps: [Dep { name: "poraui", source: .Git { url: "https://example.com/it.git", tag: "v1" } }]\n'),
   // Its name is not that of its folder, and Blood has a package with the folder's name.
-  'flac/package.blood': pkg('flac_stream', '    deps: [Dep { name: "flac", source: .Blood, caps: [] }]\n'),
+  'flac/package.blood': pkg('flac_stream', '    deps: [Dep { name: "flac", source: .Blood, caps: [] }, Dep { name: "parts", source: .Git { url: "https://example.org/parts.git", tag: "v1" } }]\n'),
   'lab/package.blood': pkg('lab', `    deps: [${dep('catalog')}]\n`),
   'lab/lab.blood': '// no tests\n',
 }
@@ -88,6 +88,9 @@ const cases = [
     ['app', 'engine', 'fx', 'multiband'], true],
   ['a package.blood without a name', { 'multiband/package.blood': 'Package {}\n' }, ALL, true],
   ['deps written another way', { 'multiband/package.blood': pkg('multiband', '    deps: [fx]\n') }, ALL, true],
+  ['a dependency from another repository', {
+    'multiband/package.blood': pkg('multiband', '    deps: [Dep { name: "far", source: .Git { url: "https://example.com/far.git", tag: "v1", path: "far" } }]\n'),
+  }, ['multiband'], false],
   ['a dependency that is not here', { 'multiband/package.blood': pkg('multiband', `    deps: [${dep('gone')}]\n`) }, ALL, true],
 ]
 

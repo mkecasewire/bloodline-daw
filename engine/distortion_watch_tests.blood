@@ -1,0 +1,17 @@
+/// Distortion while its panel is open.
+namespace engine
+
+test "an open distortion reports the level of each of its bands, and sounds the same as a closed one" {
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 90_000.0)]), [(13.0, 0.0, catalog.DISTORTION)])
+    let closed = fit_engine(words)
+    let e = fit_engine(words)
+    e.set_watch(13)
+    assert closed.play(0.0) && e.play(0.0)
+    assert render(mut e, 20_000, 128) == render(mut closed, 20_000, 128)
+    let out: Vec<f32> = Vec.filled(WATCHED + 3, 9.0)
+    assert e.read_watch(mut out) == out.len()
+    // It starts with one band, so the other two are not there.
+    assert out[WATCHED] > -60.0 && out[WATCHED] < 6.0
+    assert out[WATCHED + 1..] == [meter.FLOOR_DB, meter.FLOOR_DB]
+    assert render_without_heap(mut e, 10) == 1280
+}

@@ -1,0 +1,266 @@
+/// The plugin list: search, makers that fold, and badges for format, kind and a failed load.
+namespace app;
+
+priv const LOOK_ROWS: u64 = 8
+priv const LOOK_ROW_H: f32 = 32.0
+// What the buttons above the list need to stand in one row.
+priv const FILTERS_W: f64 = 498.0
+
+/// The field that finds a plugin, for the keys that open the list.
+pub fn plugins_filter_id() -> ui.Id { filter_id().child("edit") }
+
+// The selection is an index into exactly what the list shows, including its heading rows.
+priv fn plugin_pickable(item: poraui.Item) -> bool {
+    !item.heading && !item.key.starts_with("fold:") && !item.key.starts_with("fail:")
+}
+
+fn Model.choose_plugin_row(mut m: Model, index: u64, count: u64) {
+    m.vst.browser.at = index
+    let first = (m.vst.look_scroll / LOOK_ROW_H).to_u64()
+    let top = if index < first { index } else if index >= first + LOOK_ROWS { index + 1 - LOOK_ROWS } else { first }
+    m.vst.look_scroll = std.num.min(top, std.u64.saturating_sub(count, LOOK_ROWS)).to_f32() * LOOK_ROW_H
+    m.stale = true
+}
+
+/// Reconcile the selected row with the current query and open makers.
+pub fn Model.sync_plugin_look(mut m: Model) {
+    let items = plugin_look_items(m)
+    let at = m.vst.browser.at
+    let next = if at < items.len() && plugin_pickable(items[at]) { at } else { items.find_index({ item => plugin_pickable(item) }) ?? 0 }
+    m.choose_plugin_row(next, items.len())
+}
+
+fn Model.wheel_plugins(mut m: Model, dy: f64) -> bool {
+    let steps = m.wheel_rows(dy, LOOK_ROW_H.to_f64())
+    let most = std.u64.saturating_sub(plugin_look_items(m).len(), LOOK_ROWS)
+    let first = (m.vst.look_scroll / LOOK_ROW_H).to_u64()
+    m.vst.look_scroll = std.num.min(most, scrolled(first, steps)).to_f32() * LOOK_ROW_H
+    m.stale = true
+    true
+}
+
+priv fn plugin_look_collection(m: Model) -> poraui.Collection {
+    let look = poraui.Collection.new(plugin_look_items(m), .Single)
+    let cmds = ui.Cmds.new<Msg>()
+    if look.item(m.vst.browser.at) is .Some(x) && plugin_pickable(x) {
+        let key = x.key.clone()
+        let _ = look.selected.activate(key, .Single, .Replace, true)
+    }
+    let _ = look.apply(.Scroll { offset: m.vst.look_scroll, smooth: false }, mut cmds)
+    look
+}
+
+/// Handles a pointer, wheel or key in the plugin list.
+pub fn Model.look_plugins(mut m: Model, event: poraui.ListEvent, mut cmds: ui.Cmds<Msg>) {
+    let items = plugin_look_items(m)
+    if event is .Pick { index } {
+        if index < items.len() {
+            let key = items[index].key.clone()
+            if key.starts_with("fold:") {
+                m.on_plugin(.Fold { maker: key[5..key.len()].clone() }, mut cmds)
+                return
+            }
+            if key.starts_with("fail:") {
+                m.say(items[index].detail)
+                return
+            }
+            if key.starts_with("head:") { return }
+            m.on_plugin(.Add { id: key }, mut cmds)
+            return
+        }
+    }
+    if event is .Navigate { index, .. } {
+        if index < items.len() {
+            let key = items[index].key.clone()
+            if !key.starts_with("fold:") && !key.starts_with("fail:") && !key.starts_with("head:") {
+                m.choose_plugin_row(index, items.len())
+                m.say(items[index].label)
+            }
+        }
+    }
+    if event is .Focus { index, .. } {
+        if index < items.len() && items[index].key.starts_with("fail:") { m.say(items[index].detail) }
+    }
+    if event is .Scroll { offset, .. } { m.vst.look_scroll = offset }
+    let _ = cmds
+}
+
+/// Draws the list to choose a plugin from, with PoraUI search, list and badges.
+pub fn draw_plugins_look(mut v: ui.View<Msg>, m: Model) {
+    let width = std.f64.min(PICK_W, std.f64.max(280.0, m.w - 16.0))
+    let narrow = width - 24.0 < FILTERS_W
+    let height = 446.0 + if m.vst.browser.editing.is_empty() { 0.0 } else { 32.0 } + if narrow { 28.0 } else { 0.0 }
+    let t = pora_theme(m)
+    panel(mut v, m, (m.w - width) / 2.0, std.f64.max(40.0, (m.h - height) / 2.0), width, height) { mut v =>
+        let name = if m.dock is .Some(d) { dock_name(m, d) } else { "" }
+        let look = plugin_look_collection(m)
+        v.col("list", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(12.0) }) { mut v =>
+            v.stack("title", ui.Box { h: px(16.0) }) { mut v =>
+                write(mut v, if m.vst.browser.replacing != 0 { "Choose a plugin as stand-in" } else if m.wants_instrument() { "Choose an instrument plugin for $name" } else { "Add a plugin to $name" }, 0.0, 0.0, width - 24.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+            }
+            poraui.search_field(mut v, "filter", "Find by name, maker, kind or tag", m.vst.filter.value, t, poraui.Input { size: .Sm }) { move text => Msg.Plugin { msg: .Find { text } } }
+            v.on_key(.Escape, ui.Mods {}, Msg.Escape)
+            v.on_key(.Down, ui.Mods {}, browse_action(.Step { down: true }))
+            v.on_key(.Up, ui.Mods {}, browse_action(.Step { down: false }))
+            v.on_key(.Enter, ui.Mods {}, browse_action(.Enter))
+            v.key(.Down, ui.Mods {}, browse_action(.Step { down: true }))
+            v.key(.Up, ui.Mods {}, browse_action(.Step { down: false }))
+            v.key(.Enter, ui.Mods {}, browse_action(.Enter))
+            plugin_filters(mut v, m.vst.browser, narrow)
+            if look.len() == 0 {
+                whole_line(mut v, "empty", picker_note(m), 11.0, 0, DIM_TEXT)
+            }
+            plugin_look_list(mut v, m, t, look, width - 24.0)
+            plugin_look_marks(mut v, m, look)
+            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+            let spec = ui.FieldSpec { h: px(24.0), style, font: .Some(ui.Font.sized(11.0, 0)) }
+            if !m.vst.browser.editing.is_empty() { plugin_tag_field(mut v, m, spec) }
+            v.row("foot", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
+                v.space()
+                if !m.prefs.installed_plugins && !(m.prefs.companion is .Ready | .Scanning) { button(mut v, "connect", "Connect", .On, 74.0, 24.0, false, Msg.Preferences { page: .Plugins }) }
+                button(mut v, "close", "Cancel", .Plain, 64.0, 24.0, false, Msg.Escape)
+            }
+        }
+    }
+}
+
+/// PoraUI's list, with a named button on each visible row so a screen reader and the tests still find the old names.
+priv fn plugin_look_list(mut v: ui.View<Msg>, m: Model, t: poraui.theme.Theme, look: poraui.Collection, width: f64) {
+    let n = look.len()
+    let count = std.num.max(1u64, std.num.min(LOOK_ROWS, n))
+    let height = count.to_f64() * LOOK_ROW_H.to_f64()
+    // PoraUI mixes the chosen row from the accent, and blue on blue is hard to read in the dark themes.
+    let calm = poraui.theme.Theme { accent: t.foreground, ..t }
+    v.stack("plugins", ui.Box { w: .Fill, h: px(height) }) { mut v =>
+        poraui.list_box(mut v, "rows", look, calm, poraui.ListBox { width: px(width - 190.0), rows: count, row_height: LOOK_ROW_H, checkmarks: false, highlight_active: false, surface: false }) { event => Msg.Plugin { msg: .Look { event } } }
+        v.decorative()
+        plugin_look_hits(mut v, m, count, look, t)
+    }
+}
+
+priv fn plugin_badge(mut v: ui.View<Msg>, key: str, text: str, t: poraui.theme.Theme, ink: poraui.core.Color, width: f64) {
+    // PoraUI measures these capitals too short and cuts the last one off. The space at the end is what gets cut instead.
+    poraui.badge(mut v, key, "$text\u{a0}", t, ink) { mut v =>
+        v.row("room", ui.Box { w: px(width), h: px(16.0) }) { mut v => v.space() }
+    }
+}
+
+priv fn plugin_look_hits(mut v: ui.View<Msg>, m: Model, count: u64, look: poraui.Collection, t: poraui.theme.Theme) {
+    let first = (m.vst.look_scroll / LOOK_ROW_H).to_u64()
+    let end = std.num.min(look.len(), first + count)
+    let clear = invisible(mut v)
+    v.col("hits", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        for index in first..end {
+            let .Some(item) = look.item(index) else { continue }
+            let on = index == m.vst.browser.at && plugin_pickable(item)
+            v.row_ix(index, ui.Box { h: px(LOOK_ROW_H.to_f64()), gap: 4.0, align: .Center }) { mut v =>
+                if item.heading { return }
+                v.button_box("open", item.label, .Fill, px(LOOK_ROW_H.to_f64()), clear, Msg.Plugin { msg: .Look { event: .Pick { index } } })
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { 0 }, if plugin_pickable(item) { plugin_format(item.key) } else { item.detail })
+                if item.key.starts_with("fail:") {
+                    plugin_badge(mut v, "failed", "Failed", t, .Danger, 54.0)
+                    v.describe(0, item.detail)
+                } else if plugin_pickable(item) {
+                    plugin_badge(mut v, "format", plugin_format(item.key), t, .Accent, 42.0)
+                    plugin_badge(mut v, "kind", if m.wants_instrument() { "Instrument" } else { "Effect" }, t, .Default, 74.0)
+                    let name = if m.vst.is_twice(item.key) { "${item.label}, ${plugin_format(item.key)}" } else { item.label.clone() }
+                    value_button(mut v, "choose", "Select $name", "•••", if on { .On } else { .Plain }, 42.0, 24.0, ui.Font.sized(11.0, 0), Msg.Plugin { msg: .SelectRow { index } })
+                }
+            }
+        }
+    }
+}
+
+priv fn plugin_look_label(x: Known, order: PluginOrder) -> str {
+    let name = if x.version.is_empty() { x.name.clone() } else { "${x.name} v${x.version}" }
+    let named = if x.vendor.is_empty() { name.clone() } else if order is .Maker { "${x.vendor}, $name" } else { "$name, ${x.vendor}" }
+    if x.kind.is_empty() { named } else if order is .Kind { "${x.kind}, $named" } else { "$named, ${x.kind}" }
+}
+
+priv fn plugin_starred(m: Model, id: str) -> bool {
+    m.vst.browser.marked.lookup_str(id) is .Some(i) && m.vst.browser.marks.entries[i].star
+}
+
+priv fn plugin_look_item(m: Model, i: u64) -> poraui.Item {
+    let x: view Known = m.vst.known[i]
+    poraui.Item { key: x.id.clone(), label: plugin_look_label(x, m.vst.browser.order) }
+}
+
+priv fn plugin_look_items(m: Model) -> Vec<poraui.Item> {
+    let items: Vec<poraui.Item> = []
+    let found = m.matching()
+    let shown: Map<str, bool> = Map.new()
+    if m.vst.browser.show is .All {
+        let stars = [i for i in found if plugin_starred(m, m.vst.known[i].id)]
+        if !stars.is_empty() {
+            items.push(poraui.Item { key: "head:stars", label: "Favourites", heading: true })
+            for i in stars { items.push(plugin_look_item(m, i)); shown.put(m.vst.known[i].id.clone(), true) }
+        }
+        let recent: Vec<u64> = []
+        for id in m.vst.browser.marks.recent {
+            if shown.lookup_str(id).is_some() { continue }
+            if found.view_of().any({ i => m.vst.known[i].id == id }) {
+                if m.vst.known.find_index({ x => x.id == id }) is .Some(i) { recent.push(i); shown.put(id.clone(), true) }
+            }
+        }
+        if !recent.is_empty() {
+            items.push(poraui.Item { key: "head:recent", label: "Last used", heading: true })
+            for i in recent { items.push(plugin_look_item(m, i)) }
+        }
+    }
+    if m.vst.browser.order is .Maker && !(m.vst.browser.show is .Recent) {
+        let maker = ""
+        for i in found {
+            if shown.lookup_str(m.vst.known[i].id).is_some() { continue }
+            let vendor = if m.vst.known[i].vendor.is_empty() { "Unknown maker" } else { m.vst.known[i].vendor.clone() }
+            if vendor != maker {
+                maker = vendor.clone()
+                let folded = m.vst.folded.lookup_str(maker).is_some()
+                let mark = if folded { "▸" } else { "▾" }
+                items.push(poraui.Item { key: "fold:$maker", label: "$mark $maker" })
+            }
+            if m.vst.folded.lookup_str(maker).is_none() { items.push(plugin_look_item(m, i)) }
+        }
+    } else {
+        for i in found {
+            if shown.lookup_str(m.vst.known[i].id).is_some() { continue }
+            items.push(plugin_look_item(m, i))
+        }
+    }
+    for row in plugin_failed_rows(m) { items.push(row.clone()) }
+    items
+}
+
+priv fn plugin_failed_rows(m: Model) -> Vec<poraui.Item> {
+    let rows: Vec<poraui.Item> = []
+    if !(m.vst.browser.show is .All) { return rows }
+    let words = [w.clone() for w in std.text.lower(m.vst.filter.value).split(" ") if !w.is_empty()]
+    for line in m.prefs.failed {
+        let text = std.text.lower(line)
+        if !words.view_of().all({ w => text.contains(w) }) { continue }
+        let parts = [p.clone() for p in line.split(": ")]
+        let file = parts[0].trim().clone()
+        let why = if parts.len() > 1 { line[parts[0].len() + 2..line.len()].trim().clone() } else { "This plugin failed to load." }
+        rows.push(poraui.Item { key: "fail:$file", label: file, detail: why })
+    }
+    rows
+}
+
+// Failures have their own rows, identified by the complete file name from the scan.
+// A successfully loaded plugin with a similar name must never acquire a failure badge.
+priv fn plugin_look_marks(mut v: ui.View<Msg>, m: Model, look: poraui.Collection) {
+    let .Some(item) = look.item(m.vst.browser.at) else { return }
+    if !plugin_pickable(item) { return }
+    let .Some(which) = m.vst.known.find_index({ x => x.id == item.key }) else { return }
+    let x: view Known = m.vst.known[which]
+    let entry = if m.vst.browser.marked.lookup_str(x.id) is .Some(i) { m.vst.browser.marks.entries[i].clone() } else { PluginMark { id: x.id.clone() } }
+    v.row("marks", ui.Box { h: px(28.0), gap: 6.0, align: .Center }) { mut v =>
+        whole_line(mut v, "selected", item.label, 11.0, ui.FACE_SEMIBOLD, TEXT)
+        button(mut v, "star", if entry.star { "Starred" } else { "Star" }, if entry.star { .On } else { .Plain }, 62.0, 24.0, false, browse_action(.Star { id: x.id.clone() }))
+        v.describe(if entry.star { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Favourite, ${x.name}")
+        button(mut v, "tags", "Tags…", if entry.tags.is_empty() { .Plain } else { .On }, 54.0, 24.0, false, browse_action(.Edit { id: x.id.clone() }))
+        v.describe(0, "${x.name} ${entry.tags}")
+        button(mut v, "hide", if entry.hidden { "Show" } else { "Hide" }, .Plain, 50.0, 24.0, false, browse_action(.Hide { id: x.id.clone() }))
+        v.describe(0, x.name)
+    }
+}

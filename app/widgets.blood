@@ -416,11 +416,16 @@ pub fn pointer(m: Model, e: ui.InputEvent, area: Area) -> ui.Reply<Msg> {
                 .Device { id } => .Device { id }
                 .Setting { id, index, strip } => .Setting { id, index, strip }
                 .Curve => m.grab_band(t.x, t.y)
+                .PhaseWave { id } => .PictureHandle { id, index: catalog.FIT_DELAY.to_u32() }
+                .History { id, index } => .HistoryLine { id, index }
                 .Pattern { id, ways } => .Pattern { id, ways }
                 .Taps { id, lane } => .Taps { id, lane }
                 .Steps => .Steps
+                .MotionTurn => .MotionTurn
+                .MotionAmount => .MotionAmount
                 .NotePattern => .NotePattern
                 .Columns { id, first, count } => .Columns { id, first, count }
+                .Star { id } => m.grab_star(id, t) ?? .None
                 .NotesEdge => .NotesEdge
                 .InstrumentEdge => .InstrumentEdge
                 .Handle { id, across, up } => .Handle { id, across, up }
@@ -433,11 +438,11 @@ pub fn pointer(m: Model, e: ui.InputEvent, area: Area) -> ui.Reply<Msg> {
                 .Chords => m.grab_chords(t.x)
                 .Lyrics => m.grab_lyrics(t.x)
             }
-            if over == m.hover { .Pass } else { .Send(.Hover { grab: over }) }
+            if over == m.hover { .Pass } else { .Send(.Hover { grab: over, at: e.rect }) }
         }
         .Up { .. } => .Send(.Touch { area, t: Touch { phase: .Up, ..t } })
-        .Focus => heed_focus(m, area, true)
-        .Blur => heed_focus(m, area, false)
+        .Focus => heed_focus_at(m, area, true, e.rect)
+        .Blur => heed_focus_at(m, area, false, e.rect)
         .Cancel => .Send(.Touch { area, t: Touch { phase: .Cancel, ..t } })
         .Leave => if m.hover is .None || m.drag.is_some() { .Pass } else { .Send(.Hover { grab: .None }) }
         _ => .Pass

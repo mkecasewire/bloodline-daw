@@ -79,15 +79,25 @@ export async function sessionServer(dist) {
   // Word 4 is loop_on in both plan versions. Recording runs with the loop off.
   await instrument('worklet.js', 'const code = this.engine.plan(message.words, true)', `
         if (!code) this.loopOn = message.words[4] === 1`)
+  // What the engine holds, for who wants to look into it.
+  await instrument('worklet.js', 'receive(message) {', "    if (message.type === 'copy') return this.port.postMessage({ copy: this.engine.x.memory.buffer.slice() })")
   await instrument('worklet.js', 'right.set(this.engine.right)', '      countLoop(this, left, right)')
   await instrument('worklet.js', "const state = { type: 'state',", `
       session: {
         gaps: this.gaps ?? 0, seconds: (this.playFrames ?? 0) / sampleRate,
         silent: (this.silentFrames ?? 0) / sampleRate, engine: x.memory.buffer.byteLength,
-        load: this.load.last,
+        load: this.load.last, families: globalThis.familyBytes?.(x) ?? 0,
       },`)
+  // The instruments of blood-sound have a memory of their own beside the engine's.
+  await instrument('families.js', 'other.__wasm_call_ctors()', `
+  const own = (globalThis.familyMemories ??= new WeakMap())
+  own.set(x, other.memory)
+  globalThis.familyBytes = (x) => own.get(x)?.buffer.byteLength ?? 0
+  globalThis.rememberModule?.(other)`)
   files.set('/worklet.js', countLoop + '\n' + files.get('/worklet.js'))
-  await instrument('audio.js', 'node.port.onmessage = ({ data }) => {', '      countReport(window, node, port, data.session)')
+  await instrument('audio.js', 'node.port.onmessage = ({ data }) => {', `      if (data.copy) return window.sessionCopy?.(data.copy)
+      countReport(window, node, port, data.session)
+      window.sessionPort = node.port`)
   files.set('/audio.js', countReport + '\n' + files.get('/audio.js'))
 
   const app = serve(dist)

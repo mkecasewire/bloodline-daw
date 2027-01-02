@@ -1,0 +1,255 @@
+/// The numbers of the chosen equaliser point, in a small panel beside it. Both equalisers use this file.
+/// The curve and the spectra stay in `draw_curve`. This draws the range names and the panel.
+namespace app;
+
+/// What the panel of the chosen point holds while it is open. It is part of the view: neither saved nor undone.
+pub struct EqPoints {
+    /// The equaliser whose panel is open, or 0. The panel shows only while that effect is the chosen one.
+    pub device: u32 = 0
+    /// Frequency of the chosen band, in Hz.
+    pub freq: poraui.NumberFieldState = poraui.NumberFieldState { min: 20.0, max: 20000.0, step: 1.0 }
+    /// Gain of the chosen band, in dB.
+    pub gain: poraui.NumberFieldState = poraui.NumberFieldState { min: -24.0, max: 24.0, step: 0.1 }
+    /// Width of the chosen band, as Q.
+    pub width: poraui.NumberFieldState = poraui.NumberFieldState { min: 0.1, max: 18.0, step: 0.01 }
+}
+
+/// What a control of that panel asks for.
+pub enum EqPointsMsg {
+    /// Opens the panel for the chosen band.
+    Open
+    /// Closes only this panel.
+    Close
+    /// A typed or stepped frequency.
+    Freq { event: poraui.NumberEvent }
+    /// A typed or stepped gain.
+    Gain { event: poraui.NumberEvent }
+    /// A typed or stepped width.
+    Width { event: poraui.NumberEvent }
+    /// The next shape of the chosen band.
+    NextShape
+    /// Turns the chosen band on or off.
+    Toggle
+    /// Hears this range only, or the whole sound again. Only Equaliser 8 can do this.
+    Listen
+    /// Turns the chosen band off and closes the panel.
+    Remove
+}
+
+/// Names of the ranges along the lower edge, with the frequencies they cover.
+priv const EQ_RANGES: [(f64, f64, str); 6] = [
+    (20.0, 60.0, "rumble"), (60.0, 250.0, "bass"), (250.0, 500.0, "body"),
+    (500.0, 2000.0, "voice"), (2000.0, 6000.0, "sharpness"), (6000.0, 20000.0, "air"),
+]
+priv const EQ_PANEL_W: f32 = 248.0
+priv const EQ_PANEL_H: f32 = 332.0
+
+/// The equaliser's drawing, with the range names and, when a point is chosen, its numbers beside it.
+/// `w` and `h` are the size of the picture, so a later window of the effect can use the same function.
+pub fn draw_equaliser_points_show(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, w: f64, h: f64) {
+    // The curve still takes its size from the panel; `w` and `h` are the picture a later window will give.
+    if w > 0.0 && h > 0.0 { draw_curve(mut v, m, d, x) }
+}
+
+/// The floating panel of the chosen point. Drawn on the window, so it stays inside it.
+pub fn draw_eq_points_panel(mut v: ui.View<Msg>, m: Model) {
+    if !m.eq_points_open() { return }
+    let .Some(dock) = m.dock else { return }
+    let .Some(stored) = m.song.device(dock.device) else { return }
+    let x = m.heard(stored)
+    let band = dock.band
+    if band >= eq_bands(x) { return }
+    let (hx, hy) = m.handle(x, band)
+    let theme = pora_theme(m)
+    let first = band * catalog.BAND_PARAMS
+    let freq = eq_field(m.eq_points.freq, x.params[first + catalog.BAND_FREQ], 20.0, 20000.0, 1.0)
+    let gain = eq_field(m.eq_points.gain, x.params[first + catalog.BAND_GAIN], -24.0, 24.0, 0.1)
+    let width = eq_field(m.eq_points.width, x.params[first + catalog.BAND_Q], 0.1, 18.0, 0.01)
+    let on = x.params[first + catalog.BAND_ON] != 0.0
+    let shape = choice_text(m.prefs.notes, x.kind, (first + catalog.BAND_SHAPE).to_u32(), x.params[first + catalog.BAND_SHAPE])
+    let gain_idle = eq_gain_idle(x, band)
+    let listening = eq_listening(x, band)
+    let heard_db = eq_heard_db(m, x)
+    poraui.popover(mut v, "eq-point", theme, eq_points_spec(m, hx, hy), Msg.EqPoints { msg: .Close }) { mut v =>
+        poraui.text(mut v, "title", "Band ${band + 1}", theme, poraui.Text { size: 12.0, face: ui.FACE_SEMIBOLD, width: .Fill })
+        poraui.text(mut v, "freq-name", "Frequency", theme, poraui.Text { size: 11.0, muted: true, width: .Fill })
+        poraui.number_field(mut v, "freq", "Frequency", freq, theme, poraui.Input { size: .Sm }, { move event => Msg.EqPoints { msg: .Freq { event } } })
+        if !gain_idle {
+            poraui.text(mut v, "gain-name", "Gain", theme, poraui.Text { size: 11.0, muted: true, width: .Fill })
+            poraui.number_field(mut v, "gain", "Gain", gain, theme, poraui.Input { size: .Sm }, { move event => Msg.EqPoints { msg: .Gain { event } } })
+        }
+        poraui.text(mut v, "width-name", "Width", theme, poraui.Text { size: 11.0, muted: true, width: .Fill })
+        poraui.number_field(mut v, "width", "Width", width, theme, poraui.Input { size: .Sm }, { move event => Msg.EqPoints { msg: .Width { event } } })
+        v.row("shape-on", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            button(mut v, "eq-shape", shape, .Plain, 88.0, 23.0, false, Msg.EqPoints { msg: .NextShape })
+            button(mut v, "eq-on", if on { "Band on" } else { "Band off" }, if on { .On } else { .Plain }, 62.0, 23.0, false, Msg.EqPoints { msg: .Toggle })
+        }
+        if heard_db is .Some(db) {
+            poraui.text(mut v, "heard", "Heard ${short_number(db, 1)} dB", theme, poraui.Text { size: 11.0, muted: true, width: .Fill })
+        }
+        v.row("behind", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            if x.kind == catalog.LARGE_EQ {
+                button(mut v, "eq-listen", "Listen", if listening { .On } else { .Plain }, 56.0, 23.0, false, Msg.EqPoints { msg: .Listen })
+            }
+            button(mut v, "eq-remove", "Remove", .Plain, 64.0, 23.0, false, Msg.EqPoints { msg: .Remove })
+        }
+    }
+}
+
+/// Handles a message of the panel of the chosen point.
+pub fn Model.on_eq_points(mut m: Model, msg: EqPointsMsg) {
+    // A late message, such as the end of typing, must not reach an effect chosen since.
+    if !(msg is .Open | .Close) && !m.eq_points_open() { return }
+    match msg {
+        .Open => m.open_eq_points()
+        .Close => m.close_eq_points()
+        .Freq { event } => m.eq_points_number(catalog.BAND_FREQ, event)
+        .Gain { event } => m.eq_points_number(catalog.BAND_GAIN, event)
+        .Width { event } => m.eq_points_number(catalog.BAND_Q, event)
+        .NextShape => m.eq_points_next_shape()
+        .Toggle => m.eq_points_toggle()
+        .Listen => m.eq_points_listen()
+        .Remove => m.eq_points_remove()
+    }
+}
+
+/// Opens the panel for the chosen band of the open equaliser.
+pub fn Model.open_eq_points(mut m: Model) {
+    let .Some(d) = m.dock else { return }
+    let .Some(x) = m.song.device(d.device) else { return }
+    if x.kind != catalog.EQUALISER && x.kind != catalog.LARGE_EQ { return }
+    // What was being typed belongs to the point before.
+    m.eq_points = EqPoints { device: d.device }
+}
+
+/// Closes only the panel of the point.
+pub fn Model.close_eq_points(mut m: Model) { m.eq_points = EqPoints {} }
+
+/// Whether the panel of the point shows: it is open for the effect that is chosen now.
+pub fn Model.eq_points_open(m: Model) -> bool {
+    let .Some(d) = m.dock else { return false }
+    m.eq_points.device != 0 && d.device == m.eq_points.device && m.song.device(d.device).is_some()
+}
+
+/// Where the panel of the point lies after PoraUI has kept it inside the window.
+pub fn Model.eq_points_place(m: Model) -> Option<ui.Rect> {
+    if !m.eq_points_open() { return .None }
+    let .Some(dock) = m.dock else { return .None }
+    let .Some(x) = m.song.device(dock.device) else { return .None }
+    let (hx, hy) = m.handle(m.heard(x), dock.band)
+    .Some(eq_points_spec(m, hx, hy).resolve(ui.Size { w: m.w.to_f32(), h: m.h.to_f32() }, false))
+}
+
+// Right of the point when there is room, else left, so the panel leaves the curve and the pointer.
+priv fn eq_points_spec(m: Model, hx: f64, hy: f64) -> poraui.Popover {
+    let place: poraui.core.Placement = if hx < m.w * 0.55 { .Right } else { .Left }
+    poraui.Popover {
+        anchor: ui.Rect.new((hx - 8.0).to_f32(), (hy - 8.0).to_f32(), 17.0, 17.0)
+        placement: place, width: EQ_PANEL_W, height: EQ_PANEL_H, padding: 10.0, offset: 14.0, viewport_inset: 8.0
+        dismiss_outside: false
+    }
+}
+
+priv fn eq_field(held: poraui.NumberFieldState, value: f64, min: f32, max: f32, step: f32) -> poraui.NumberFieldState {
+    if held.draft.is_some() { return held.clone() }
+    poraui.NumberFieldState { value: value.to_f32(), min, max, step }
+}
+
+priv fn eq_gain_idle(x: session.Device, band: u64) -> bool {
+    let shape = x.params[band * catalog.BAND_PARAMS + catalog.BAND_SHAPE].to_u32()
+    shape == catalog.LOW_CUT || shape == catalog.HIGH_CUT || x.kind == catalog.LARGE_EQ && shape == catalog.LARGE_NOTCH
+}
+
+priv fn eq_listening(x: session.Device, band: u64) -> bool {
+    x.kind == catalog.LARGE_EQ && x.params[catalog.LARGE_LISTEN.to_u64()].to_u64() == band + 1
+}
+
+// Steps of the third digit, because the frequency is kept with three.
+priv fn eq_freq_step(hz: f64, amount: i64) -> f64 {
+    let size = if hz >= 10000.0 { 100.0f64 } else if hz >= 1000.0 { 10.0 } else { 1.0 }
+    std.f64.clamp(three_digits(hz) + size * amount.to_f64(), 20.0, 20000.0)
+}
+
+// The spectrum after the equaliser at the chosen frequency, when the engine has reported it.
+priv fn eq_heard_db(m: Model, x: session.Device) -> Option<f64> {
+    let e = m.effect_meters
+    if e.device != x.id || e.values.len() < 70 { return .None }
+    let .Some(d) = m.dock else { return .None }
+    let hz = x.params[d.band * catalog.BAND_PARAMS + catalog.BAND_FREQ]
+    let t = std.f64.clamp(std.f64.log10(hz / 20.0) / 3.0, 0.0, 1.0)
+    let i = std.f64.round(t * 30.0).to_u64()
+    .Some(e.values[37 + i].to_f64())
+}
+
+/// Names of the ranges, in the coordinates of the curve box. Hidden when the picture is small.
+pub fn draw_eq_range_names(mut v: ui.View<Msg>, out: Frame, c: Frame, left: f64) {
+    if out.w < 360.0 || out.h < 140.0 { return }
+    for (from, to, name) in EQ_RANGES {
+        let mid = std.f64.sqrt(from * to)
+        let x = left + c.w * std.f64.log10(mid / 20.0) / 3.0
+        write(mut v, name, x - 28.0, out.h - 30.0, 56.0, 12.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Center))
+    }
+}
+
+priv fn Model.eq_points_number(mut m: Model, which: u64, event: poraui.NumberEvent) {
+    let field = if which == catalog.BAND_FREQ { m.eq_points.freq.clone() }
+        else if which == catalog.BAND_GAIN { m.eq_points.gain.clone() }
+        else { m.eq_points.width.clone() }
+    let .Some(d) = m.dock else { return }
+    let .Some(stored) = m.song.device(d.device) else { return }
+    let index = (d.band * catalog.BAND_PARAMS + which).to_u32()
+    // The point may have moved since the last number, so start from where it is now.
+    field.value = m.heard(stored).params[index.to_u64()].to_f32()
+    if event is .Step(amount) && which == catalog.BAND_FREQ {
+        field.apply(.Commit)
+        field.value = eq_freq_step(field.value.to_f64(), amount).to_f32()
+    } else { field.apply(event) }
+    let value = field.value
+    if which == catalog.BAND_FREQ { m.eq_points.freq = field }
+    else if which == catalog.BAND_GAIN { m.eq_points.gain = field }
+    else { m.eq_points.width = field }
+    if event is .Edit(_) || event is .Cancel { return }
+    let heard = if which == catalog.BAND_FREQ { three_digits(value.to_f64()) }
+        else if which == catalog.BAND_GAIN { std.f64.round(value.to_f64() * 10.0) / 10.0 }
+        else { value.to_f64() }
+    let _ = write_setting(mut m, d.device, index, heard)
+}
+
+priv fn Model.eq_points_next_shape(mut m: Model) {
+    let .Some(d) = m.dock else { return }
+    let .Some(x) = m.song.device(d.device) else { return }
+    let index = (d.band * catalog.BAND_PARAMS + catalog.BAND_SHAPE).to_u32()
+    let .Some(p) = catalog.param(x.kind, index) else { return }
+    let now = x.params[index.to_u64()]
+    let next = if now >= p.max { p.min } else { now + 1.0 }
+    let _ = write_setting(mut m, d.device, index, next)
+}
+
+priv fn Model.eq_points_toggle(mut m: Model) {
+    let .Some(d) = m.dock else { return }
+    let .Some(x) = m.song.device(d.device) else { return }
+    let index = (d.band * catalog.BAND_PARAMS + catalog.BAND_ON).to_u32()
+    let on = x.params[index.to_u64()] != 0.0
+    let _ = write_setting(mut m, d.device, index, if on { 0.0 } else { 1.0 })
+}
+
+priv fn Model.eq_points_listen(mut m: Model) {
+    let .Some(d) = m.dock else { return }
+    let .Some(x) = m.song.device(d.device) else { return }
+    if x.kind != catalog.LARGE_EQ { return }
+    let want = if eq_listening(x, d.band) { 0.0 } else { (d.band + 1).to_f64() }
+    let _ = write_setting(mut m, d.device, catalog.LARGE_LISTEN, want)
+}
+
+priv fn Model.eq_points_remove(mut m: Model) {
+    let .Some(d) = m.dock else { return }
+    let .Some(x) = m.song.device(d.device) else { return }
+    let listening = eq_listening(x, d.band)
+    let index = (d.band * catalog.BAND_PARAMS + catalog.BAND_ON).to_u32()
+    m.song.begin()
+    // Listening to a range that is gone would leave silence.
+    if listening { let _ = write_setting(mut m, d.device, catalog.LARGE_LISTEN, 0.0) }
+    let _ = write_setting(mut m, d.device, index, 0.0)
+    m.song.commit()
+    m.close_eq_points()
+}

@@ -1,0 +1,163 @@
+/// What the window of the Sampler shows besides its picture: two sliders for the part that plays and its loop, and how the cutoff
+/// goes during a note. The lines that run over the recording are in `draw_sample_heads`.
+namespace app;
+
+/// How far a handle of PoraUI's slider reaches over the place that it stands for. The slider is that much wider on both sides.
+priv const RANGE_EDGE: f64 = 12.0
+priv const RANGE_H: f64 = 24.0
+// A slider with its name above it.
+priv const RANGE_ROW_H: f64 = 36.0
+
+// The range of the filter: ten octaves from 20 Hz.
+priv const COURSE_LOW_HZ: f64 = 20.0
+priv const COURSE_OCTAVES: f64 = 9.965784
+priv const COURSE_POINTS: u64 = 96
+// What the chart of PoraUI leaves free above, below and right of its plot without labels.
+priv const COURSE_ABOVE: f64 = 8.0
+priv const COURSE_BELOW: f64 = 6.0
+
+/// How much room the sliders have below the picture: only in the window of a Sampler with a recording.
+fn Model.sample_ranges_h(m: Model) -> f64 { if m.sampler_in_front() && m.song.device(m.face.device) is .Some(x) && m.song.sample(x.samples[0]) is .Some(_) { 2.0 * RANGE_ROW_H } else { 0.0 } }
+
+/// Whether this page is the window of a Sampler.
+fn Model.sampler_in_front(m: Model) -> bool { m.face.front && m.song.device(m.face.device) is .Some(x) && x.kind == catalog.SAMPLER }
+
+/// The setting that a handle on the picture stands for, and its value for a place counted from where playing begins.
+priv fn range_setting(x: session.Device, places: SamplePlaces, looped: bool, lower: bool, place: f64) -> (u32, f64) {
+    if looped && lower {
+        // Backwards, a loop goes round at its other end.
+        return (catalog.SAMPLER_LOOP_START, if places.back { x.params[catalog.SAMPLER_START.to_u64()] + x.params[catalog.SAMPLER_END.to_u64()] - 1.0 + place } else { place })
+    }
+    (if lower != places.back { catalog.SAMPLER_START } else { catalog.SAMPLER_END }, if places.back { 1.0 - place } else { place })
+}
+
+/// Both sliders, over a recording that is `w` wide. They always stand for the whole of it.
+pub fn draw_sample_ranges(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64) {
+    let .Some(s) = m.song.sample(x.samples[0]) else { return }
+    let places = sample_places(x.kind, x.params, s.seconds())
+    v.stack("ranges", ui.Box { w: px(w + 2.0 * RANGE_EDGE), h: px(2.0 * RANGE_ROW_H) }) { mut v =>
+        sample_range(mut v, m, x, places, false, w)
+        sample_range(mut v, m, x, places, true, w)
+    }
+}
+
+priv fn sample_range(mut v: ui.View<Msg>, m: Model, x: session.Device, places: SamplePlaces, looped: bool, w: f64) {
+    let top = if looped { RANGE_ROW_H } else { 0.0 }
+    let (from, to) = (if looped { places.again } else { places.from }, places.to)
+    let off = looped && !places.looping
+    let id = x.id
+    let wide = w + 2.0 * RANGE_EDGE
+    let name = if !looped { "Start and end" } else if off { "Loop, which is off" } else { "Loop start and end" }
+    at_place(mut v, if looped { 1 } else { 0 }, 0.0, top) { mut v => v.stack("range", ui.Box { w: px(wide), h: px(RANGE_ROW_H) }) { mut v =>
+        write(mut v, name, RANGE_EDGE, 0.0, 300.0, 13.0, if off { OFF_TEXT } else { TEXT }, ui.Font.sized(11.0, 0))
+        at_place(mut v, 0, 0.0, 12.0) { mut v =>
+            let now = poraui.RangeValue { start: from.to_f32(), end: to.to_f32() }
+            let spec = poraui.RangeSlider { min: 0.0, max: 1.0, step: 0.0, width: wide.to_f32(), show_label: false, disabled: off }
+            let shown = x.clone()
+            poraui.range_slider(mut v, "slider", name, now, pora_theme(m), spec) { to =>
+                let lower = to.start != now.start
+                let (index, value) = range_setting(shown, places, looped, lower, (if lower { to.start } else { to.end }).to_f64())
+                Msg.Device { msg: .Set { index, value } }
+            }
+        }
+        if off { return }
+        // The pointer goes the way of the handles on the picture: one undo step for each drag, at zero crossings, finer with Shift.
+        let split = std.f64.round(RANGE_EDGE + (from + to) / 2.0 * w)
+        for lower in [true, false] {
+            let (index, _) = range_setting(x, places, looped, lower, 0.0)
+            at_place(mut v, if lower { 1 } else { 2 }, if lower { 0.0 } else { split }, 12.0) { mut v =>
+                v.rect("hold", ui.Box { w: px(if lower { split } else { wide - split }), h: px(RANGE_H) })
+                v.decorative()
+                v.on_input(|move e| {
+                    // The way counts on the whole recording, however much of it the picture shows.
+                    e.rect.w = (w * m.sample_view.span).to_f32()
+                    pointer(m, e, .Setting { id, index, strip: false })
+                })
+            }
+        }
+    } }
+}
+
+/// How the filter goes during one note.
+@derive(Copy)
+struct CutoffCourse {
+    /// The cutoff in octaves over 1 Hz, and how far the envelope moves it.
+    cutoff: f64
+    amount: f64
+    attack: f64
+    decay: f64
+    sustain: f64
+    release: f64
+    /// When the key is let go, and when the note is over, in seconds.
+    off: f64
+    end: f64
+}
+
+/// The note of the chart is middle C. Nobody knows how long a key is held, so it is held until the envelope has nearly settled.
+fn cutoff_course(p: [f64]) -> CutoffCourse {
+    let (attack, decay) = (p[catalog.SAMPLER_FILTER_ATTACK.to_u64()], p[catalog.SAMPLER_FILTER_ATTACK.to_u64() + 1])
+    let off = std.f64.max(attack + 0.6 * decay, p[catalog.SAMPLER_ATTACK.to_u64()]) + 0.1
+    // A one-shot plays on when the key is let go.
+    let end = if p[catalog.SAMPLER_ONE_SHOT.to_u64()] != 0.0 { off } else { off + p[catalog.SAMPLER_ATTACK.to_u64() + 3] }
+    CutoffCourse {
+        cutoff: std.f64.log2(p[catalog.SAMPLER_CUTOFF.to_u64()]), amount: p[catalog.SAMPLER_FILTER_AMOUNT.to_u64()], attack, decay
+        sustain: p[catalog.SAMPLER_FILTER_ATTACK.to_u64() + 2], release: p[catalog.SAMPLER_FILTER_ATTACK.to_u64() + 3], off, end
+    }
+}
+
+/// The cutoff in Hz at a time of the note, as `Envelope.step` and `Reader.aim` in synth/ have it.
+fn CutoffCourse.hz(c: CutoffCourse, t: f64) -> f64 {
+    let held = std.f64.min(t, c.off)
+    let level = if held < c.attack { held / c.attack } else { c.sustain + (1.0 - c.sustain) * std.f64.pow(0.001, (held - c.attack) / std.f64.max(1.0e-6, c.decay)) }
+    if t > c.off { level *= std.f64.pow(0.001, (t - c.off) / std.f64.max(1.0e-6, c.release)) }
+    std.f64.clamp(std.f64.exp2(c.cutoff + level * c.amount), COURSE_LOW_HZ, 20000.0)
+}
+
+priv fn course_time(t: f64) -> str { if t < 1.0 { "${short_number(t * 1000.0, 0)} ms" } else { "${short_number(t, 2)} s" } }
+
+/// The cutoff over the length of a note as an area, in a box of `w` by `h`.
+pub fn draw_cutoff_course(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let c = cutoff_course(x.params)
+    let on = x.params[catalog.SAMPLER_FILTER.to_u64()] != 0.0
+    let left: f64 = 48.0
+    let high = h - 14.0
+    let (top, tall) = (COURSE_ABOVE, high - COURSE_ABOVE - COURSE_BELOW)
+    v.stack("course", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        let small = ui.Font.sized(10.0, 0)
+        let right = ui.Font.aligned(10.0, 0, .Right)
+        block(mut v, left, top - 1.0, w - left, tall + 2.0, rgb(RULE))
+        block(mut v, left + 1.0, top, w - left - 2.0, tall, rgb(FIELD))
+        write(mut v, "20 kHz", 0.0, top - 4.0, left - 5.0, 13.0, DIM_TEXT, right)
+        write(mut v, "Cutoff", 0.0, top + tall / 2.0 - 7.0, left - 5.0, 13.0, TEXT, right)
+        write(mut v, "20 Hz", 0.0, top + tall - 9.0, left - 5.0, 13.0, DIM_TEXT, right)
+        if !on {
+            write(mut v, "The filter is off. Choose a kind below.", left, top + tall / 2.0 - 7.0, w - left, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Center))
+            return
+        }
+        let plot = w - left - COURSE_BELOW
+        let let_go = left + plot * c.off / c.end
+        write(mut v, "Key down", left, h - 14.0, 70.0, 13.0, DIM_TEXT, small)
+        if c.end > c.off {
+            block(mut v, std.f64.round(let_go), top, 1.0, tall, rgb(BUTTON_EDGE))
+            if let_go < w - 150.0 { write(mut v, "Let go", let_go + 3.0, h - 14.0, 60.0, 13.0, DIM_TEXT, small) }
+        }
+        write(mut v, course_time(c.end), w - 70.0, h - 14.0, 70.0 - COURSE_BELOW, 13.0, DIM_TEXT, right)
+        let times: Vec<str> = []
+        let words: Vec<str> = []
+        let values: Vec<f64> = []
+        for i in 0..COURSE_POINTS + 1 {
+            let t = c.end * i.to_f64() / COURSE_POINTS.to_f64()
+            let hz = c.hz(t)
+            times.push(course_time(t))
+            words.push("${short_number(hz, 0)} Hz")
+            values.push(std.f64.log2(hz / COURSE_LOW_HZ) / COURSE_OCTAVES)
+        }
+        let data = poraui.ChartData.new(move times, [poraui.ChartSeries { label: "Cutoff", values: move values, color: .Some(pora(LINK)) }], .Percent).with_range(.Some(0.0), .Some(1.0)).with_notes(move words)
+        let spec = poraui.Chart {
+            width: (w - left).to_f32(), height: high.to_f32(), curve: .Linear, stack: .Sum, grid: false, axes: false, legend: false, line_width: 1.5, animate: false
+        }
+        at_place(mut v, 0, left, 0.0) { mut v =>
+            poraui.area_chart(mut v, "area", "Cutoff during a note", data, m.sample_view.chart, pora_theme(m), spec) { event => Msg.Instrument { msg: .Course { event } } }
+        }
+    }
+}

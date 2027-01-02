@@ -7,7 +7,41 @@ priv fn choose_click(mut r: Rig, name: str) {
     r.press_button(name)
 }
 
-priv fn heard_choice(r: Rig) -> bool { r.m.effects == [(CLICKS, 0.0f64)] }
+// The select keeps each choice in the value of its row, so a test finds it there.
+priv fn spoken_place(r: Rig, text: str) -> (f64, f64, f64, f64) {
+    let nodes = Vec.filled<ui.engine.A11yNode>(500, ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 })
+    let names = Vec.filled<u8>(20000, 0)
+    let count = r.s.copy_controls(mut nodes).to_u64()
+    let _ = r.s.copy_names(mut names)
+    for n in nodes[0..count] {
+        let label = std.text.from_utf8_slice(names[n.label_at.to_u64()..n.label_at.to_u64() + n.label_len.to_u64()]) ?? ""
+        let value = std.text.from_utf8_slice(names[n.value_at.to_u64()..n.value_at.to_u64() + n.value_len.to_u64()]) ?? ""
+        if label == text || value == text {
+            return (n.x.to_f64(), n.y.to_f64(), n.w.to_f64(), n.h.to_f64())
+        }
+    }
+    (-1.0, -1.0, 0.0, 0.0)
+}
+
+priv fn press_spoken(mut r: Rig, text: str) {
+    let (x, y, w, h) = spoken_place(r, text)
+    assert w > 0.0
+    r.click(0, x + w / 2.0, y + h / 2.0)
+}
+
+priv fn choose_when(mut r: Rig, name: str) {
+    r.m.effects.clear()
+    let current = match r.m.clicks.time { .Always => "Always", .Recording => "Recording", .CountIn => "Count-in only" }
+    r.press_button(current)
+    press_spoken(mut r, name)
+}
+
+priv fn heard_choice(r: Rig) -> bool { r.m.effects.contains((CLICKS, 0.0)) }
+
+priv fn playing_at(mut r: Rig, beat: f64) {
+    r.m.place(session.beats_to_seconds(beat, r.m.bpm()), true)
+    r.redraw()
+}
 
 test "a right click on the metronome opens its window, whose choices reach the host at once" {
     let r = Rig.new()
@@ -20,10 +54,10 @@ test "a right click on the metronome opens its window, whose choices reach the h
     choose_click(mut r, "Triplets")
     assert heard_choice(r) && r.m.clicks.parts == 3
     hit(mut r, "Metronome level", 0.0, 0.5)
-    assert r.m.clicks.level == LOW_DB && r.m.clicks.sound == 1 && !r.m.clicks.held
+    assert r.m.clicks.level == LOW_DB && r.m.clicks.sound == 1
     r.press_button("Metronome level")
     assert r.m.clicks.level == -6.0
-    choose_click(mut r, "Count-in only")
+    choose_when(mut r, "Count-in only")
     assert heard_choice(r) && !r.m.clicks.in_song && r.m.menu is .Clicks
     // None of it is part of the song.
     let fresh = Rig.new()
@@ -44,8 +78,9 @@ test "while recording is chosen, the song has clicks from the start of a take to
     r.m.rec.stage = .CountIn
     r.m.tell_clicks()
     assert heard_choice(r) && r.m.clicks.in_song
+    r.m.effects.clear()
     r.m.tell_clicks()
-    assert heard_choice(r)
+    assert r.m.effects.is_empty()
     r.m.effects.clear()
     assert !r.m.take([], 0.0, 0.0, 1, 0) && r.m.effects.contains((CLICKS, 0.0)) && !r.m.clicks.in_song
 }
@@ -60,4 +95,77 @@ test "the choices are read and restored, and damaged ones refused" {
     }
     assert app_clicks(h, mut out) == 5 && out[0] == -6.0
     assert app_clicks(0, mut out) == 0 && !app_use_clicks(0, 0.0, 0, 1, 0)
+}
+
+test "the lit dot is the beat that clicks, in 4/4, 7/8 and 12/8" {
+    let r = Rig.new()
+    assert r.m.click_note() is .None
+    playing_at(mut r, 0.0)
+    assert r.m.click_note() is .Some(0)
+    playing_at(mut r, 2.0)
+    assert r.m.click_note() is .Some(2)
+    playing_at(mut r, 3.9)
+    assert r.m.click_note() is .Some(3)
+    playing_at(mut r, 4.0)
+    assert r.m.click_note() is .Some(0)
+    assert r.m.song.put_signature(session.Signature { bar: 0, beats: 7, value: 8 })
+    playing_at(mut r, 0.0)
+    assert r.m.click_note() is .Some(0)
+    playing_at(mut r, 0.5)
+    assert r.m.click_note() is .Some(1)
+    playing_at(mut r, 3.0)
+    assert r.m.click_note() is .Some(6)
+    playing_at(mut r, 3.5)
+    assert r.m.click_note() is .Some(0)
+    assert r.m.song.put_signature(session.Signature { bar: 0, beats: 12, value: 8 })
+    playing_at(mut r, 0.0)
+    assert r.m.click_note() is .Some(0)
+    playing_at(mut r, 2.5)
+    assert r.m.click_note() is .Some(5)
+    playing_at(mut r, 5.5)
+    assert r.m.click_note() is .Some(11)
+    playing_at(mut r, 6.0)
+    assert r.m.click_note() is .Some(0)
+}
+
+test "the settings stay those of today, and a change while the song plays does not stop it" {
+    let r = Rig.new()
+    r.m.on_click(.Open)
+    r.redraw()
+    playing_at(mut r, 1.0)
+    r.m.on_click(.Level { db: -6.0 })
+    r.m.on_click(.Sound { sound: 2 })
+    r.m.on_click(.Parts { parts: 4 })
+    r.m.on_click(.Time { time: .Recording })
+    r.m.tell_clicks()
+    assert r.m.clock.playing && r.m.clicks.level == -6.0 && r.m.clicks.sound == 2 && r.m.clicks.parts == 4 && r.m.clicks.time is .Recording
+    // The host still reads the same five numbers.
+    assert r.m.clicks.level == -6.0
+    r.m.on_click(.Plain)
+    assert r.m.clicks.level == 0.0 && r.m.clock.playing
+}
+
+test "a double click on the level sets the usual one, and single presses, drags and keys still change it" {
+    let r = Rig.new()
+    r.m.on_click(.Open)
+    r.redraw()
+    let (x, y, w, h) = r.control("Metronome level")
+    r.click(0, x + w * 0.1, y + h / 2.0)
+    let low = r.m.clicks.level
+    assert low < -15.0
+    r.drag(0, (x + w * 0.1, y + h / 2.0), (x + w * 0.9, y + h / 2.0))
+    assert r.m.clicks.level > 6.0
+    r.redraw()
+    r.m.effects.clear()
+    r.press(0, x + w * 0.1, y + h / 2.0)
+    assert r.m.clicks.level == low
+    r.send(5, 0, x + w * 0.1, y + h / 2.0)
+    r.click(0, x + w * 0.1, y + h / 2.0)
+    assert r.m.clicks.level == 0.0 && heard_choice(r)
+    // The arrow keys go on from there.
+    r.key(0, 63235.0)
+    assert r.m.clicks.level == 1.0
+    // A screen reader hears a slider and its dB.
+    let place: f64 = (12.0 + 25.0 / 36.0 * 296.0) / 320.0
+    assert spoken_place(r, "\u{1}slider\u{1}${std.f64.round(place * 100.0).to_u32()}\u{1}+1 dB\u{1}\u{1}$place").2 > 0.0
 }

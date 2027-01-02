@@ -1,0 +1,80 @@
+/// What becomes of each note of a track at its effect Which notes, for the picture in its panel.
+namespace session
+
+/// A note that reaches Which notes. It starts and ends at beats of the song, or of its cell.
+@derive(Copy, Eq, Show)
+pub struct WhichNote {
+    pub start: f64
+    pub end: f64
+    pub pitch: u32
+    pub velocity: f64
+    /// It comes out. One that is only played softly because it does not pass does not count.
+    pub plays: bool
+    /// It lies within the limits and its turn has come, so that only other notes could keep it from playing.
+    pub counted: bool
+}
+
+/// The notes that come to an effect Which notes from the clips of its track, or from the cell with the clip `cell`, in order of start and
+/// then of pitch. They go the same way through `notefx` as into the plan. Empty for another effect.
+pub fn Session.which_notes(s: Session, device: u32, cell: Option<u32>) -> Vec<WhichNote> {
+    let .Some(t) = s.p.tracks.find_index({ t => t.effects.view_of().any({ d => d.id == device && d.kind == catalog.NOTE_PASS }) }) else { return [] }
+    let k = s.p.tracks[t].effects.find_index({ d => d.id == device }) ?? return []
+    let p = s.p.clone()
+    // Without layers and a bass player that listens to the kicks, the other tracks change nothing.
+    if links_of(p).is_none() && !counts_bars(p.tracks[t]) {
+        let id = p.tracks[t].id
+        p.clips.retain({ c => c.track == id })
+        p.cells.retain({ c => c.clip is .Some(x) && cell == .Some(x.id) })
+    }
+    for i in k + 1..p.tracks[t].effects.len() { p.tracks[t].effects[i].on = false }
+    let on = p.tracks[t].effects[k].on
+    set_which(mut p, t, k, catalog.PASS_OTHERS, 0.0)
+    let plays = which_rows(s.lists, p, t, cell)
+    set_which(mut p, t, k, catalog.PASS_ONLY, 0.0)
+    set_which(mut p, t, k, catalog.PASS_MOST, 0.0)
+    let counted = which_rows(s.lists, p, t, cell)
+    // With nothing set it lets every note through.
+    for i in 0..p.tracks[t].effects[k].params.len() {
+        if catalog.param(catalog.NOTE_PASS, i.to_u32()) is .Some(x) { set_which(mut p, t, k, i.to_u32(), x.default) }
+    }
+    p.tracks[t].effects[k].on = true
+    let all = which_rows(s.lists, p, t, cell)
+    let (a, b) = (0u64, 0u64)
+    let out: Vec<WhichNote> = []
+    for r in all {
+        out.push(WhichNote { start: r[0], end: r[1], pitch: r[2].to_u32(), velocity: r[3], plays: !on || comes_out(plays, mut a, r), counted: !on || comes_out(counted, mut b, r) })
+    }
+    out
+}
+
+// Gives the effect a value that no lane moves.
+priv fn set_which(mut p: Project, t: u64, k: u64, index: u32, value: f64) {
+    let id = p.tracks[t].effects[k].id
+    p.tracks[t].effects[k].params[index.to_u64()] = value
+    p.tracks[t].lanes.retain({ l => l.target != id || l.param != index })
+}
+
+// The start and the end in beats, the pitch and the strength of what comes out of the effects, in order.
+priv fn which_rows(lists: Vec<NoteList>, p: Project, t: u64, cell: Option<u32>) -> Vec<[f64; 4]> {
+    let out: Vec<[f64; 4]> = []
+    if cell is .Some(id) {
+        let i = cell_of(p, id) ?? return []
+        out = [[r[0], r[1], r[2], r[3]] for r in cell_rows(lists, p, Take {})[i]]
+    } else {
+        // Effects on notes leave the beat of the start in the sixth place.
+        out = [[r[5], seconds_to_beats(r[1], p.bpm), r[2], r[3]] for r in note_rows(lists, p, Take {}, p.heard_ends())[t]]
+    }
+    out.sort_by { a, b => if a[0] != b[0] { a[0].cmp(b[0]) } else { a[2].cmp(b[2]) } }
+    out
+}
+
+// Whether `rows` have this note. `from` moves on with the notes that are asked for, in order.
+priv fn comes_out(rows: [[f64; 4]], mut from: u64, r: [f64; 4]) -> bool {
+    while from < rows.len && rows[from][0] < r[0] - TOUCH { from += 1 }
+    let i = from
+    while i < rows.len && rows[i][0] <= r[0] + TOUCH {
+        if rows[i][2] == r[2] { return true }
+        i += 1
+    }
+    false
+}

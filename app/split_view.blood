@@ -223,6 +223,6 @@ priv fn branch_choices(m: Model) -> Vec<(str, u32, u32)> {
 
 priv fn draw_branch_choices(mut v: ui.View<Msg>, choices: [(str, u32, u32)], w: f64) {
     for (name, split, branch) in choices { v.col_ix(branch.to_u64(), ui.Box {}) { mut v =>
-        item(mut v, "branch", name, w, false, Msg.Chain { msg: .ToBranch { split, branch } })
+        device_item(mut v, "branch", name, w, Msg.Chain { msg: .ToBranch { split, branch } })
     } }
 }

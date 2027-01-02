@@ -1,0 +1,224 @@
+/// The panel of "Add backing voices…": you in the middle of a half circle, and a card for each voice that is dragged to its place.
+/// `app/harmonies.blood` does the work.
+namespace app
+
+priv const HARMONY_W: f64 = 800.0
+priv const HARMONY_H: f64 = 480.0
+/// The list with the choices of each voice, right of the half circle.
+priv const SINGERS_W: f64 = 228.0
+priv const SINGER_H: f64 = 58.0
+priv const SINGER_STAGE_H: f64 = 232.0
+priv const SINGER_CARD_W: f64 = 88.0
+priv const SINGER_CARD_H: f64 = 44.0
+/// How far the nearest and the furthest card straight ahead are from you, and how much the half circle bends.
+priv const SINGER_STAGE_NEAR: f64 = 62.0
+priv const SINGER_STAGE_FAR: f64 = 190.0
+priv const SINGER_STAGE_BEND: f64 = 0.8
+
+/// What a voice sings, in the order of `VOICE_PARTS`.
+priv const VOICE_SINGS: [str; 9] = [
+    "an octave above", "a sixth above", "a fifth above", "a third above", "the melody itself"
+    "a third below", "a fifth below", "a sixth below", "an octave below"
+]
+
+priv fn harmony_w(m: Model) -> f64 { std.f64.min(HARMONY_W, m.w - 16.0) }
+fn harmony_stage_w(m: Model) -> f64 { harmony_w(m) - 32.0 - SINGERS_W - 12.0 }
+
+// Where you are, and how far a card goes to each side.
+priv fn singer_floor() -> f64 { SINGER_STAGE_H - 16.0 }
+priv fn singer_side(w: f64) -> f64 { (w - SINGER_CARD_W) / 2.0 - 2.0 }
+priv fn singer_arch(pan: f64) -> f64 { std.f64.sqrt(1.0 - (SINGER_STAGE_BEND * pan) * (SINGER_STAGE_BEND * pan)) }
+
+/// The middle of the card of a voice on a half circle of this width. Nearer to you is louder.
+fn seat_spot(w: f64, pan: f64, db: f64) -> (f64, f64) {
+    let far = SINGER_STAGE_NEAR + (SINGER_STAGE_FAR - SINGER_STAGE_NEAR) * (SEAT_DB - db) / (2.0 * SEAT_DB)
+    (w / 2.0 + pan * singer_side(w), singer_floor() - far * singer_arch(pan))
+}
+
+/// The place and the level that belong to a middle of a card.
+fn spot_seat(w: f64, x: f64, y: f64) -> (f64, f64) {
+    let pan = std.f64.clamp((x - w / 2.0) / singer_side(w), -1.0, 1.0)
+    let far = (singer_floor() - y) / singer_arch(pan)
+    (pan, std.f64.clamp(SEAT_DB - 2.0 * SEAT_DB * (far - SINGER_STAGE_NEAR) / (SINGER_STAGE_FAR - SINGER_STAGE_NEAR), -SEAT_DB, SEAT_DB))
+}
+
+/// How much of a voice is made, from 0 to 1. All wait until the clip has been listened to, and then they are sung one after another.
+fn Harmonies.sung_part(x: Harmonies, ix: u64) -> f64 {
+    if x.state is .Ready { return 1.0 }
+    if !(x.state is .Working) { return 0.0 }
+    // `web/harmonies.js` tells 0.95 of what its worker has done.
+    let done = std.f64.min(1.0, x.progress / 0.95)
+    std.f64.min(0.6, done) + 0.4 * std.f64.clamp((done - 0.6) / 0.4 * x.parts.len().to_f64() - ix.to_f64(), 0.0, 1.0)
+}
+
+// In the words of the mixer, where the kept voices show the same.
+priv fn seat_words(pan: f64, db: f64) -> str {
+    let level = if db > 0.0 { "+${short_number(db, 1)}" } else if db < 0.0 { "\u{2212}${short_number(-db, 1)}" } else { "0" }
+    "${pan_text(pan)}, $level dB"
+}
+
+priv fn harmony_button(mut v: ui.View<Msg>, key: str, label: str, w: f64, usable: bool, msg: HarmonyMsg) {
+    button(mut v, key, label, if usable { .Plain } else { .Off }, w, 24.0, false, Msg.Harmony { msg })
+    if !usable { v.describe(ui.DISABLED, "") }
+}
+
+priv fn harmony_step(mut v: ui.View<Msg>, name: str, value: str, w: f64, down: HarmonyMsg, up: HarmonyMsg) {
+    v.row(name, ui.Box { w: px(110.0 + w), h: px(26.0), gap: 4.0, align: .Center }) { mut v =>
+        let label = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(DIM_TEXT)) })
+        v.text_box("name", name, px(54.0), px(16.0), label)
+        value_button_with(mut v, "down", "$name down", "−", .Plain, 22.0, 22.0, ui.Font.aligned(12.0, 0, .Center), Msg.Harmony { msg: down }) { mut v => v.describe(0, value) }
+        let shown = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center), color: .Some(rgb(TEXT)) })
+        v.text_box("value", value, px(w), px(16.0), shown)
+        value_button_with(mut v, "up", "$name up", "+", .Plain, 22.0, 22.0, ui.Font.aligned(12.0, 0, .Center), Msg.Harmony { msg: up }) { mut v => v.describe(0, value) }
+    }
+}
+
+// The card of a voice: what it sings, and how much of it is made.
+priv fn singer_card(mut v: ui.View<Msg>, m: Model, ix: u64, w: f64, t: poraui.theme.Theme) {
+    let x = m.harmony
+    let (pan, db) = x.seat(ix)
+    let (cx, cy) = seat_spot(w, pan, db)
+    let held = x.held is .Some(h) && h.ix == ix
+    let under = if x.chords { "with the chords" } else { "in the key" }
+    placed(mut v, "singer-$ix", cx - SINGER_CARD_W / 2.0, cy - SINGER_CARD_H / 2.0) { mut v =>
+        v.stack("card", ui.Box { w: px(SINGER_CARD_W), h: px(SINGER_CARD_H) }) { mut v =>
+            poraui.card(mut v, "look", t, poraui.Card { width: px(SINGER_CARD_W), padding: 5.0, gap: 1.0 }) { mut v =>
+                v.decorative()
+                let name = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center), color: .Some(rgb(TEXT)) })
+                let small = v.style(ui.Style { font: ui.Font.aligned(10.0, 0, .Center), color: .Some(rgb(DIM_TEXT)) })
+                v.text_box("name", VOICE_PARTS[x.parts[ix]].0, .Fill, px(14.0), name)
+                v.text_box("under", if held { seat_words(pan, db) } else { under }, .Fill, px(13.0), small)
+                v.stack("made", ui.Box { w: .Fill, h: px(5.0) }) { mut v =>
+                    let wide = SINGER_CARD_W - 12.0
+                    block(mut v, 0.0, 1.0, wide, 4.0, rgb(BUTTON))
+                    block(mut v, 0.0, 1.0, std.f64.round(wide * x.sung_part(ix)), 4.0, rgb(LINK))
+                }
+            }
+            let clear = invisible(mut v)
+            v.button_box("press", "Place of voice ${ix + 1}", .Fill, .Fill, clear, Msg.Harmony { msg: .Ignore })
+            describe_drawn(mut v, 0, "Sings ${VOICE_SINGS[x.parts[ix]]}, $under. ${seat_words(pan, db)}. Left and Right move it, Down brings it nearer and makes it louder.")
+            for (key, right, louder) in [(ui.KeyIn.Left, -0.1f64, 0.0f64), (.Right, 0.1, 0.0), (.Down, 0.0, 1.0), (.Up, 0.0, -1.0)] {
+                v.on_key(key, ui.Mods {}, Msg.Harmony { msg: .Nudge { ix, right, db: louder } })
+            }
+            v.on_input(|move e| {
+                let (ex, ey) = ((e.rect.x + e.x).to_f64(), (e.rect.y + e.y).to_f64())
+                match e.kind {
+                    .Down { button: .Left, .. } => .Send(Msg.Harmony { msg: .Take { ix, x: ex, y: ey } })
+                    .Move if held => .Send(Msg.Harmony { msg: .Slide { x: ex, y: ey } })
+                    .Up { .. } | .Cancel if held => .Send(Msg.Harmony { msg: .LetGo })
+                    _ => .Pass
+                }
+            })
+        }
+    }
+}
+
+// The half circle with you in the middle. Each line is one level.
+priv fn singers_stage(mut v: ui.View<Msg>, m: Model, w: f64, t: poraui.theme.Theme) {
+    let ground = v.style(ui.Style { bg: .Some(rgb(BASE)), border_w: 1.0, border: .Some(rgb(RULE)), corners: .Sharp })
+    v.stack("stage", ui.Box { w: px(w), h: px(SINGER_STAGE_H), style: ground }) { mut v =>
+        let small = ui.Font.sized(10.0, 0)
+        write(mut v, "Further away is softer", 8.0, 5.0, 130.0, 13.0, DIM_TEXT, small)
+        write(mut v, "Left", 8.0, SINGER_STAGE_H - 18.0, 40.0, 13.0, DIM_TEXT, small)
+        write(mut v, "Right", w - 48.0, SINGER_STAGE_H - 18.0, 40.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
+        write(mut v, "You", w / 2.0 - 30.0, SINGER_STAGE_H - 19.0, 60.0, 14.0, TEXT, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
+        v.canvas_static("levels", ui.Size { w: w.to_f32(), h: SINGER_STAGE_H.to_f32() }, |mut c| {
+            for db in [-SEAT_DB, 0.0, SEAT_DB] {
+                let points: Vec<(f32, f32)> = []
+                for i in 0..41u64 {
+                    let (x, y) = seat_spot(w, i.to_f64() / 20.0 - 1.0, db)
+                    points.push((x.to_f32(), y.to_f32()))
+                }
+                trace(mut c, points, 1.0, rgb(SOFT_RULE))
+            }
+        })
+        v.decorative()
+        let count = m.harmony.parts.len()
+        let top = std.num.min(m.harmony.top, count - 1)
+        for i in 0..count { if i != top { singer_card(mut v, m, i, w, t) } }
+        singer_card(mut v, m, top, w, t)
+    }
+}
+
+// The choices of each voice, one below the other.
+priv fn singers_list(mut v: ui.View<Msg>, x: Harmonies) {
+    v.col("singers", ui.Box { w: px(SINGERS_W), h: px(SINGER_STAGE_H) }) { mut v =>
+        for i in 0..std.num.min(MAX_VOICES, x.parts.len() + 1) {
+            v.col("voice-$i", ui.Box { w: .Fill, h: px(SINGER_H), gap: 3.0 }) { mut v =>
+                if i == x.parts.len() { harmony_button(mut v, "add", "Add a voice", 90.0, true, .Add); return }
+                harmony_step(mut v, "Voice ${i + 1}", VOICE_PARTS[x.parts[i]].0, 110.0, .Part { ix: i, up: false }, .Part { ix: i, up: true })
+                v.row("does", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
+                    let on = x.trial && x.alone == .Some(i)
+                    let ready = x.state is .Ready
+                    button(mut v, "alone", "Hear voice ${i + 1} alone", if on { .On } else if ready { .Plain } else { .Off }, 114.0, 24.0, false, Msg.Harmony { msg: .Alone { ix: i } })
+                    v.describe(if !ready { ui.DISABLED } else if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                    harmony_button(mut v, "remove", "Remove voice ${i + 1}", 104.0, x.parts.len() > 1, .Remove { ix: i })
+                }
+            }
+        }
+    }
+}
+
+priv fn harmony_panel(mut v: ui.View<Msg>, m: Model) {
+    let .Some(c) = m.harmony.source else { return }
+    let x = m.harmony
+    let ready = x.state is .Ready
+    let (w, h) = (harmony_w(m), std.f64.min(HARMONY_H, m.h - 16.0))
+    let t = pora_theme(m)
+    // Neutral parts of a switch and a slider need an edge that stands out from the page.
+    let strong = poraui.theme.Theme { default: pora(BUTTON_EDGE), default_hover: .Some(pora(BUTTON_EDGE)), ..t.clone() }
+    let slide = poraui.Slider { step: 10.0, width: 130.0, show_label: false }
+    panel(mut v, m, std.f64.floor((m.w - w) / 2.0), std.f64.floor((m.h - h) / 2.0), w, h) { mut v =>
+        v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+            v.on_click(Msg.Harmony { msg: .Ignore })
+            v.decorative()
+            v.col("harmonies", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 6.0 }) { mut v =>
+                line(mut v, "title", "Add backing voices", 14.0, ui.FACE_SEMIBOLD, TEXT)
+                whole_line(mut v, "clip", c.name, 11.0, 0, DIM_TEXT)
+                // In a low window this part scrolls, and the buttons below stay in view.
+                v.scroll("choices", ui.Box { w: .Fill, h: .Fill }) { mut v => v.col("all", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                    v.row("voices", ui.Box { h: px(SINGER_STAGE_H), gap: 12.0 }) { mut v =>
+                        singers_stage(mut v, m, harmony_stage_w(m), t)
+                        singers_list(mut v, x)
+                    }
+                    v.row("key", ui.Box { h: px(26.0), gap: 14.0, align: .Center }) { mut v =>
+                        harmony_step(mut v, "Key", m.tone(x.root.to_i32()), 40.0, .Root { up: false }, .Root { up: true })
+                        harmony_step(mut v, "Scale", ROLL_SCALES[x.scale].0, 112.0, .Scale { up: false }, .Scale { up: true })
+                        line(mut v, "from", x.from, 11.0, 0, DIM_TEXT)
+                    }
+                    v.row("sound", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+                        harmony_step(mut v, "Level", "${x.level}%", 40.0, .Level { up: false }, .Level { up: true })
+                        poraui.slider(mut v, "level", "Level", x.level.to_f32(), strong, slide) { percent => Msg.Harmony { msg: .Loud { percent } } }
+                        v.spacer("apart", px(20.0), .Fill)
+                        harmony_step(mut v, "Spread", "${x.spread}%", 40.0, .Spread { up: false }, .Spread { up: true })
+                        poraui.slider(mut v, "spread", "Spread", x.spread.to_f32(), strong, slide) { percent => Msg.Harmony { msg: .Wide { percent } } }
+                    }
+                    v.row("follow", ui.Box { h: px(24.0), gap: 12.0, align: .Center }) { mut v =>
+                        poraui.switch(mut v, "chords", "Follow the chords", x.chords, strong, poraui.Choice {}, Msg.Harmony { msg: .Chords })
+                        line(mut v, "chords-text", if x.chords { "Notes come from the chords heard in the song." } else { "Notes come from the key." }, 11.0, 0, DIM_TEXT)
+                    }
+                    line(mut v, "limits", "For one voice that sings. Speech, two voices or much echo go wrong.", 11.0, 0, DIM_TEXT)
+                } }
+                let status = match x.state {
+                    .Working => if x.progress > 0.0 { "Working… ${(x.progress * 100.0).to_u32()}%" } else { "Listening to the clip…" }
+                    .Ready => "Ready. The recording itself stays as it is."
+                    .Failed => "The voices could not be made."
+                    .NoVoice => "No clear single voice was found in this clip."
+                }
+                whole_line(mut v, "status", status, 11.0, ui.FACE_SEMIBOLD, TEXT)
+                v.row("bottom", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+                    if x.state is .Failed | .NoVoice { harmony_button(mut v, "retry", "Retry", 64.0, true, .Retry) }
+                    else {
+                        button(mut v, "hear", if x.trial { "Stop listening" } else { "Listen in the song" }, if x.trial { .On } else if ready { .Plain } else { .Off }, 124.0, 26.0, false, Msg.Harmony { msg: .Hear })
+                        if !ready && !x.trial { v.describe(ui.DISABLED, "") }
+                    }
+                    v.space()
+                    button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                    button(mut v, "keep", "Keep the voices", if ready { .On } else { .Off }, 110.0, 26.0, false, Msg.Harmony { msg: .Keep })
+                    if !ready { v.describe(ui.DISABLED, "") }
+                }
+            }
+        }
+    }
+}

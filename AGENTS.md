@@ -7,24 +7,29 @@ the interaction rules are in [docs/research.md](docs/research.md); the chosen lo
 
 ## Set up
 
-Bloodline is on Blood **0.0.28** since 31 December 2026. Where a brief, a comment or an older branch names another version, 0.0.28 counts.
+Bloodline is on Blood **0.0.30** since 2 January 2027. Where a brief, a comment or an older branch names another version, 0.0.30 counts.
 
-You need Blood 0.0.28, Clang 16+ with `wasm-ld` (LLVM's `lld`), and Node 20+. Use exactly this Blood version: its API
-changes between releases, and its `main` branch is ahead of 0.0.28. `blood --version` says which one you have.
+You need Blood 0.0.30, Clang 16+ with `wasm-ld` (LLVM's `lld`), and Node 20+. Use exactly this Blood version: its API
+changes between releases, and its `main` branch is ahead of 0.0.30. `blood --version` says which one you have.
 
 1. Download the archive for your system and `SHA256SUMS.txt` from the
-   [v0.0.28 release](https://github.com/anomalyco/blood/releases/tag/v0.0.28) and check the sum. Keep `blood` and its
+   [v0.0.30 release](https://github.com/anomalyco/blood/releases/tag/v0.0.30) and check the sum. Keep `blood` and its
    `std-store` folder together, and put that folder on `PATH`. Linux x86-64 needs an x86-64-v3 processor.
 2. Install `clang` and `lld`. `tools/build.mjs` looks for `clang` and `wasm-ld` on `PATH`, or in `BLOOD_CC` and
    `BLOOD_WASM_LD` (full paths).
-   On Ubuntu 24.04, install `clang-18 lld-18` and prepend `/usr/lib/llvm-18/bin` to `PATH`.
+   ARM computers other than Windows need Clang 18+, or Apple's Clang 17+. On Ubuntu 24.04, install `clang-18 lld-18` and prepend `/usr/lib/llvm-18/bin` to `PATH`.
 3. Run `blood pkg fetch`.
 
-A branch begun with Blood 0.0.24 needs `main` merged into it. Then run `blood check`; most code needs no change. What can:
+A branch begun with an older Blood needs `main` merged into it. Then run `blood check`; most code needs no change. What can:
 
-- A conflict in `workspace.blood`: keep all members of both sides and `toolchain: "0.0.28"`.
+- A conflict in `workspace.blood`: keep all members of both sides and `toolchain: "0.0.30"`.
 - A package whose code names another package must list it in its own `package.blood`, also one it got through a third.
 - `ui.FieldSelection` is `ui.doc.Selection`.
+- Filters of `audio` no longer have functions ending in `_at_sr`: `audio.CytomicSvf.new_at_sr(hz, q, rate)` is `audio.CytomicSvf.new(hz, q, rate)`, and `set_params_at_sr` is `set_params`.
+- A conflict in `package.lock`: take the one of `main`. If your branch adds PoraUI, write `allow_ffi: true` on `Dep { name: "poraui", … }` in
+  `app/package.blood` (0.4.0 and 0.5.0 both work). Then run `blood pkg update`.
+- `swap temporary exceeds the fixed 1 MiB` comes only from `node tools/build.mjs app`: an export that holds `State` swaps too much. Move that
+  work into an `@inline(never)` function of `Model`, as `Model.keep_texts` in `app/plugin_lanes.blood`, and put large new parts of `Model` in `std.Box`.
 - For `call_aliases` where a text is a borrowed value in one branch and made in another, `.clone()` the borrowed one.
 
 ## Pick up work

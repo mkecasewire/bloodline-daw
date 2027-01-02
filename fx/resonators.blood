@@ -455,3 +455,20 @@ priv fn resonators_process(mut u: Resonators, mut left: [f32], mut right: [f32])
         at += n
     }
 }
+
+/// How loud each of the six is ringing now, from the energy still in its tones.
+fn resonators_heard(u: Resonators) -> [f32; 6] {
+    let out = [0.0f32; 6]
+    for v in 0..catalog.RESON_COUNT {
+        let e: f32 = 0.0
+        let groups = std.num.min(u.all[v].groups, RESON_GROUPS)
+        for g in 0..groups {
+            let re = std.simd.f32x4.to_array(u.all[v].re[g])
+            let im = std.simd.f32x4.to_array(u.all[v].im[g])
+            for j in 0..4u64 { e += re[j] * re[j] + im[j] * im[j] }
+        }
+        let gain = std.f32.max(u.all[v].now.left.abs(), u.all[v].now.right.abs())
+        out[v] = std.f32.sqrt(e) * gain
+    }
+    out
+}

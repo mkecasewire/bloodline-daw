@@ -3,7 +3,7 @@ import { toEars } from './to-ears.js'
 import { lend, mixPlan, pull } from './wasm.js'
 import { workerFault } from './late.js'
 
-// How much of a template is heard, and how long its end fades, in seconds.
+// How much of a template is heard: four bars, and never more than this, with a fade at the end, in seconds.
 const LENGTH = 18
 const FADE = 1.5
 // The first piece is short, so that it is ready at once. The others keep ahead of it.
@@ -18,8 +18,12 @@ export function readTemplate(x, app, place) {
   if (!x.app_template(app, place)) throw Error('there is no such template')
   const { project } = JSON.parse(new TextDecoder().decode(pull(x, Uint8Array, (ptr, n) => x.app_save(app, ptr, n))))
   const plan = mixPlan(pull(x, Float64Array, (ptr, n) => x.app_plan(app, 0, ptr, n)))
-  const beat = 60 / project.bpm
-  return { plan, from: beat * project.loop_start, seconds: Math.min(LENGTH, beat * (project.loop_end - project.loop_start)) }
+  const bpm = Array.isArray(project.bpm) ? project.bpm[0].bpm : project.bpm
+  const beat = 60 / bpm
+  const meter = project.beats_per_bar
+  const beats = Array.isArray(meter) ? (meter[0]?.beats ?? 4) : (typeof meter === 'number' ? meter : 4)
+  const loop = beat * (project.loop_end - project.loop_start)
+  return { plan, from: beat * project.loop_start, seconds: Math.min(LENGTH, beat * 4 * beats, loop) }
 }
 
 /** Renders `seconds` of a plan from `from`, piece after piece as `[left, right]`, with a fade at the end. */

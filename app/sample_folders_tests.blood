@@ -135,8 +135,8 @@ test "stars are kept by name, for built-in sounds and for files that come later"
     r.m.star(3)
     search(mut r, "")
     assert r.m.builtin.rows[0..3] == [.Part { part: STARS }, .Again { part: STARS, index: own_file(1) }, .Again { part: STARS, index: 3 }]
-    // The arrow keys go on under the same heading.
-    r.click(0, 60.0, RULER_Y + RULER_H + 34.0 + 24.0 + 12.0)
+    // The arrow keys go on under the same heading, which has the path of the folder above it.
+    r.click(0, 60.0, RULER_Y + RULER_H + 34.0 + 2.0 * 24.0 + 12.0)
     r.key(0, 63233.0)
     assert r.m.builtin.at == .Some(.Again { part: STARS, index: 3 }) && r.m.preview.sound == .Some(3)
 

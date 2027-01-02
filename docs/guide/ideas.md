@@ -13,7 +13,7 @@ is open without putting anything in your song.
 2. Pick **1**, **2**, **4**, **8** or **16** bars. Drag the slider from **Calm** towards **Busy** for more notes. Click **Normal** to return to the middle.
 3. Switch parts on or off. **Second voice** sings along with the melody. **Broken chord** plays the [chord](words.md#chord) one note at a time. **Held layer** sustains it for the bar. Keep at least one part on.
 4. Click **Listen**. Song playback stops and the idea repeats at the project [tempo](words.md#tempo). Click **Stop** to end the preview.
-5. Click **More like this** beside a part for a few different accents. **Surprise me** tries a new version of that part over the same chords. **Another idea** changes the whole pattern.
+5. Click **More like this** beside a part for a few different accents. **Surprise me** tries a new version of that part over the same chords. Four suggestions sit side by side. Click a card to choose it, or **Listen** on the card to hear it. A pin keeps that card when **Another idea** makes new ones. Playing one card stops the other at the next bar.
 
 If your song has [chords](chords.md) at the start marker, all parts except the drums follow them. Choose **New ones** beside
 **Chords** for an idea with chords of its own.
@@ -61,7 +61,8 @@ chorus is longer. A song without named parts is played as one.
 1. Choose a **Style**, and next to **Playing** how exact or loose the drummer is.
 2. To play together with a bass, choose its track beside **Kick follows**. The kick then sits on its notes. **Dance floor** and **Disco**
    keep their kick on every beat.
-3. Each part has a row. Click the squares for **How busy** and **How loud**, and switch the **Drums** that play in it. The names
+3. Each part is a dot on one field: quiet to loud across, simple to busy upwards. Drag the large handle of the chosen part, switch
+   the **Drums** that play in it, and set **Fills**. A change is heard at the next bar. The names
    Intro, Verse, Build, Chorus, Drop, Break and End give a part a fitting start.
 4. Click **Write drums**. Every part becomes a note clip on one drum track, and the panel stays open while you play the song.
 5. **Another try** plays everything differently, and **Another** at the end of a row only that part. Each try is one **Undo** step, so
@@ -81,12 +82,16 @@ Say "boom ts ka ts" into the microphone, or tap on a table, and get a drum clip.
 
 1. [Record](recording.md) a few bars. Use the same three or four sounds throughout and leave a short gap between them.
 2. Right-click the clip and choose **Edit audio › Turn into drums…**.
-3. Hits that sound alike are in one row. Click **Listen** to hear a few of them, and choose what they become: **Kick**, **Snare**,
-   **Clap**, **Closed hat** or **Open hat**. **Leave out** is for breaths. Two rows can become the same drum.
-4. Choose a **Tempo**. **Of the song** is for a take along with the [metronome](words.md#metronome). **As spoken** finds the tempo you kept, and makes
+3. Hits that sound alike are on one card, which has the number and the colour they have in the wave above. Click **Listen** to hear a
+   few of them, or **1**, **2** and **3** for one at a time. Choose what they become: **Kick**, **Snare**, **Clap**, **Closed hat** or
+   **Open hat**. **Leave out** is for breaths. Two cards can become the same drum.
+4. Is a hit on the wrong card? Click it in the wave to hear it, and drag it to the right card. With the keyboard, Left and Right
+   choose a hit in the wave, Up and Down move it to another card, and Enter plays it.
+5. Choose a **Tempo**. **Of the song** is for a take along with the [metronome](words.md#metronome). **As spoken** finds the tempo you kept, and makes
    the beat fit the tempo of the song.
-5. Lower **On the grid** to keep more of your own timing. At 100% every hit is on a sixteenth.
-6. Click **Add drums**. A drum track with a note clip appears below the recording, which stays as it was. One **Undo** takes it away.
+6. Lower **On the grid** to keep more of your own timing. At 100% every hit is on a sixteenth. The dark lines in the wave show where
+   each hit goes.
+7. Click **Add drums**. A drum track with a note clip appears below the recording, which stays as it was. One **Undo** takes it away.
 
 Each hit is as loud as you made it. You can change the [notes](notes.md) and the [sounds](instruments.md) afterwards.
 

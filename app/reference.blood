@@ -1,4 +1,4 @@
-/// Reference songs belong to the browser. Only their names and the listening controls reach this panel.
+/// Reference songs belong to the browser. Only names, listening controls and small measurement reports reach this panel.
 namespace app;
 
 priv const REFERENCE_CONTROL: u32 = 259
@@ -15,6 +15,12 @@ pub struct References {
     pub bar: bool = false
     pub band: u32 = 0
     pub looped: bool = false
+    pub seconds: f64 = 0.0
+    pub start: f64 = 0.0
+    pub end: f64 = 0.0
+    pub mine: Vec<f64> = []
+    pub other: Vec<f64> = []
+    pub offset: f64 = 0.0
     pub marks: str = ""
     pub note: str = ""
     pub exports: u64 = 0
@@ -28,12 +34,14 @@ priv fn References.on_export(x: References) -> bool { x.chosen + x.exports >= x.
 
 /// Controls in the reference panel and the shortcut that works with the panel closed.
 @derive(Copy)
-pub enum ReferenceAction { Open, Add, Switch, Bar, Start, End, Loop, Match, Remove, Reset, Band { band: u32 }, Pick { index: u64 }, Blind, Hear { side: u32 }, Choose { side: u32 }, EndBlind }
+pub enum ReferenceAction { Open, Add, Switch, Bar, Start, End, Loop, Match, Remove, Reset, Handle { end: bool, fraction: f64 }, Band { band: u32 }, Pick { index: u64 }, Blind, Hear { side: u32 }, Choose { side: u32 }, EndBlind }
 
 /// Takes a complete report or leaves the previous one alone.
 pub fn Model.show_references(mut m: Model, json: [u8]) -> bool {
     if json.len() > 32768 { return false }
     let x = std.json.decode_bytes<References>(json) catch { std.json.Bad { .. } => return false }
+    if x.mine.len() != x.other.len() || (!x.mine.is_empty() && x.mine.len() != 35) { return false }
+    if x.start < 0.0 || x.end < x.start || x.end > x.seconds { return false }
     if x.exports > 3 || x.exports > x.names.len() || x.names.len() - x.exports > 8 || x.rounds.len() > 5 { return false }
     if x.blind != "" && (x.exports == 0 || x.hearing || x.blind != "A" && x.blind != "B" && x.blind != "end") { return false }
     if x.band > 3 || x.marks.len() > 256 || x.note.len() > 2048 { return false }
@@ -99,6 +107,7 @@ pub fn Model.on_reference(mut m: Model, action: ReferenceAction) {
         .Match => 7.0
         .Remove => 8.0
         .Reset => 9.0
+        .Handle { end, fraction } => (if end { 52.0 } else { 50.0 }) + std.f64.clamp(fraction, 0.0, 1.0)
         .Band { band } => 10.0 + band.to_f64()
         .Pick { index } => 20.0 + index.to_f64()
         .Blind => 40.0
@@ -152,8 +161,9 @@ pub fn draw_references(mut v: ui.View<Msg>, m: Model) {
     let w = 500.0f64
     let own = x.names.len() - x.exports
     let on_export = x.on_export()
+    let rows = if x.names.len() > 5 { (own + 1) / 2 + (x.exports + 1) / 2 } else { x.names.len() }
     let h = if x.blind == "end" { 246.0f64 } else if x.blind != "" { 176.0 } else if x.names.is_empty() { 166.0 }
-        else { 212.0 + 28.0 * x.names.len().to_f64() + (if x.exports > 0 { 20.0 } else { 0.0 }) - (if on_export { 28.0 } else { 0.0 }) }
+        else { 336.0 + 28.0 * rows.to_f64() + (if x.seconds > 0.02 && !on_export { 28.0 } else { 0.0 }) + (if x.exports > 0 { 20.0 } else { 0.0 }) - (if on_export { 28.0 } else { 0.0 }) }
     panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
         v.col("references", ui.Box { w: .Fill, h: .Fill, gap: 4.0, pad: ui.Insets.all(14.0) }) { mut v =>
             for at in 0..m.shortcuts.bound.len() {
@@ -170,12 +180,8 @@ pub fn draw_references(mut v: ui.View<Msg>, m: Model) {
                 whole_line(mut v, "empty", "Add up to eight songs to compare with your mix at the same loudness.", 11.0, 0, TEXT)
                 whole_line(mut v, "later", "The last three exports of the whole song are kept here by themselves.", 11.0, 0, TEXT)
             } else {
-                for i in 0..x.names.len() {
-                    if i == own { whole_line(mut v, "exports", "Earlier exports of this song", 11.0, 0, DIM_TEXT) }
-                    v.col_ix(i, ui.Box { w: .Fill, h: px(24.0) }) { mut v =>
-                        item(mut v, "song", "${i + 1}. ${x.names[i]}", w - 28.0, i == x.chosen, Msg.References { action: .Pick { index: i } })
-                    }
-                }
+                reference_list(mut v, x, own)
+                reference_comparison(mut v, m, on_export)
                 v.row("source", ui.Box { w: .Fill, h: px(24.0), gap: 6.0 }) { mut v =>
                     button(mut v, "play", if m.clock.playing { "Stop" } else { "Play" }, .Plain, 84.0, 24.0, false, Msg.PlayStop)
                     reference_button(mut v, "switch", m.with_key(if x.hearing { "Hear mix" } else if on_export { "Hear export" } else { "Hear reference" }, "Q"), 154.0, x.hearing, .Switch)
@@ -194,6 +200,7 @@ pub fn draw_references(mut v: ui.View<Msg>, m: Model) {
                     reference_button(mut v, "loop", "Loop marks", 90.0, x.looped, .Loop)
                     whole_line(mut v, "times", x.marks, 11.0, 0, TEXT)
                 } }
+                if !on_export && x.seconds > 0.02 { reference_handles(mut v, m) }
             }
             whole_line(mut v, "status", x.note, 11.0, 0, TEXT)
             v.space()

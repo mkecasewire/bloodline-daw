@@ -1,0 +1,22 @@
+namespace app;
+
+test "one coupled key speaks at three drawn stops and four mixture mouths" {
+    let keys = [false; 128]
+    keys[60] = true
+    let notes = po_notes(keys, true, 48, 64)
+    let count = 0u64
+    for stop in 0..12u32 {
+        let amount = if stop < 3 { 1.0f64 } else { 0.0 }
+        for power in pipe_mouths(stop, notes[po_division(stop)], amount) { if power > 0.0 { count += 1 } }
+    }
+    assert count == 3
+    let lit = pipe_mouths(catalog.PIPES_MIXTURE, notes[1], 1.0)
+    assert lit[0] > lit[19] && lit[19] > lit[24] && lit[24] > lit[43] && lit[43] > 0.0
+}
+
+test "organ wind sag is fifteen percent toward a twelve cent drop at sixteen notes per tick" {
+    assert std.f64.abs(pipe_sag_after(0.0, 1.0, 16, 1.0) - 1.8) < 0.00001
+    assert std.f64.abs(pipe_sag_after(0.0, 0.5, 8, 1000.0) - 3.0) < 0.00001
+    assert pipe_sag_after(0.0, 1.0, 24, 1000.0) == 12.0
+    assert pipe_sag_after(12.0, 1.0, 0, 1000.0) < 0.00001
+}

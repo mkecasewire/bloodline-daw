@@ -3,7 +3,7 @@ namespace session
 
 /// What a track is written on.
 @derive(Copy, Eq, std.Json)
-pub enum SheetStaff { Notes, Tab, Both, Drums }
+pub enum SheetStaff { Notes, Tab, Both, Drums, Treble, Bass }
 
 /// How a player's written notes sound. Lower and Higher are octaves.
 @derive(Copy, Eq, std.Json)

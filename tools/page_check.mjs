@@ -201,11 +201,21 @@ async function roundTrip(page) {
   assert(wav.subarray(start, start + data).some(sample => sample !== 0), 'Expected a non-silent export')
 }
 
+// Messages come and go by themselves. app/toasts_tests.blood looks at their buttons.
+async function messagesGone(page) {
+  const end = Date.now() + 30_000
+  while ((await page.tree()).some(node => isControl(node) && node.name?.value === 'Dismiss notification')) {
+    assert(Date.now() < end, 'A message stays on the page')
+    await new Promise(next => setTimeout(next, 250))
+  }
+}
+
 async function accessibility(page) {
   const known = JSON.parse(await readFile(new URL('./page_check/known.json', import.meta.url)))
   for (const state of ['empty', 'demo', 'menu']) {
     if (state === 'demo') await loadDemo(page)
     if (state === 'menu') await click(page, 'Project menu')
+    await messagesGone(page)
     await painted(page)
     const nodes = await page.tree()
     const controls = nodes.filter(isControl)

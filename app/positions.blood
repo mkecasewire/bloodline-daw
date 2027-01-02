@@ -1,0 +1,296 @@
+/// "Positions": keeps where the macros of a track stand under a name and goes back to one, at once or within some beats.
+///
+/// The song has the new values from the click on. While the macros are on their way, `session.hold` has the engine and the knobs
+/// hear and show where they are, so a stop, a jump or a saved copy never catches them half way. With **Write** on, and with "In the
+/// song", a position becomes points in the lanes of the macros instead.
+namespace app;
+
+priv const POSITIONS_W: f64 = 428.0
+priv const POSITION_ROW_H: f64 = 24.0
+/// In how many beats a position is reached.
+priv const GLIDES: [(f64, str, str); 5] = [(0.0, "At once", "Get there at once"), (1.0, "1 beat", "Get there within 1 beat"), (2.0, "2", "Get there within 2 beats"), (4.0, "4", "Get there within 4 beats"), (8.0, "8", "Get there within 8 beats")]
+// The number of a position's pad in `web/controls.js`.
+priv const POSITION_PAD: u32 = 18
+
+/// What the panel, the commands and the pads ask for.
+@derive(Copy, Eq)
+pub enum PositionMsg {
+    Toggle
+    /// Keeps where the macros of the open effects, or of the selected track, stand.
+    Keep
+    /// Turns them to other places.
+    Chance
+    Use { track: u32, number: u32 }
+    /// Puts it at the playhead into the lanes of the macros.
+    Lay { track: u32, number: u32 }
+    Rename { track: u32, number: u32 }
+    Delete { track: u32, number: u32 }
+    Glide { beats: f64 }
+    Lock { of: session.Control, on: bool }
+    /// A click inside the panel.
+    Ignore
+}
+
+/// The panel, and the macros that are on their way.
+pub struct Positions {
+    pub open: bool = false
+    glide: f64 = 0.0
+    seed: u32 = 0
+    ways: Vec<MacroWay> = []
+}
+
+// A macro on its way. Time and not the playhead moves it, so it also arrives while the song stands still or jumps.
+@derive(Copy)
+priv struct MacroWay {
+    of: session.Control
+    from: f64
+    to: f64
+    beats: f64
+    done: f64 = 0.0
+    // When it was last moved on; none until the next frame.
+    seen: Option<u64> = .None
+}
+
+priv fn MacroWay.now(w: MacroWay) -> f64 { if w.done >= w.beats { w.to } else { w.from + (w.to - w.from) * w.done / w.beats } }
+
+/// Where a macro is on its way to a position.
+pub fn Model.on_its_way(m: Model, of: session.Control) -> Option<f64> {
+    for w in m.positions.ways { if w.of == of { return .Some(w.now()) } }
+    .None
+}
+
+/// Moves the macros on. Runs before each frame. One that a hand, an undo or a lane takes over is let go.
+pub fn Model.tick_positions(mut m: Model) {
+    if m.positions.ways.is_empty() { return }
+    m.stale = true
+    let pace = m.bpm().at(m.playhead()) / 60.0
+    let ways = std.mem.replace(mut m.positions.ways, [])
+    for w in mut ways {
+        // `write_moves` holds it now.
+        if m.held_value(w.of).is_some() { continue }
+        if w.seen is .Some(t) { w.done += (m.clock.now - std.num.min(t, m.clock.now)).to_f64() / 1000000000.0 * pace }
+        w.seen = .Some(m.clock.now)
+        if w.done >= w.beats || m.song.control_value(w.of) != .Some(w.to) || m.song.lane(w.of).is_some() { m.song.let_go(w.of); continue }
+        let _ = m.song.hold(w.of, w.now())
+        m.positions.ways.push(w)
+    }
+}
+
+/// Has all macros arrive, before the song is written to a file.
+pub fn Model.end_ways(mut m: Model) {
+    for w in std.mem.replace(mut m.positions.ways, []) { if m.held_value(w.of).is_none() { m.song.let_go(w.of) } }
+}
+
+// The values of a position, or none.
+priv fn Model.position_at(m: Model, track: u32, number: u32) -> Option<session.MacroPosition> {
+    for x in m.song.positions(track) { if x.number == number { return .Some(x.clone()) } }
+    .None
+}
+
+priv fn Model.macro_owner(m: Model, track: u32) -> str { if track == 0 { "Main" } else if m.song.track(track) is .Some(t) { t.name.clone() } else { "This track" } }
+
+// Turns the macros of a track, or writes that while **Write** is on and the song plays. False if nothing could be turned.
+priv fn Model.turn_to_position(mut m: Model, track: u32, values: [session.PositionValue]) -> bool {
+    // A drag goes back to where it began with every move and would take this along.
+    if m.drag.is_some() && m.song.in_gesture() { return false }
+    let glide = m.positions.glide
+    if m.writes() {
+        m.settle_moves()
+        return m.lay_macros(track, values, glide)
+    }
+    let ways: Vec<MacroWay> = []
+    for v in values {
+        let of = macro_control(track, v.slot)
+        if m.song.macro_at(of).is_none() || m.song.lane(of).is_some() { continue }
+        ways.push(MacroWay { of, from: m.led(of) ?? m.song.control_value(of) ?? v.value, to: v.value, beats: glide })
+    }
+    if !m.lasting({ mut m => m.song.turn_macros(track, values) }) { return false }
+    m.stale = true
+    for w in ways {
+        if m.held_value(w.of).is_some() { continue }
+        m.positions.ways.retain { x => x.of != w.of }
+        if w.beats <= 0.0 || w.from == w.to { m.song.let_go(w.of); continue }
+        let _ = m.song.hold(w.of, w.from)
+        m.positions.ways.push(w)
+    }
+    true
+}
+
+priv fn Model.lay_macros(mut m: Model, track: u32, values: [session.PositionValue], glide: f64) -> bool {
+    let beat = m.playhead()
+    if !m.lasting({ mut m => m.song.lay_macros(track, values, beat, glide) }) { return false }
+    m.stale = true
+    for v in values {
+        let of = macro_control(track, v.slot)
+        if m.song.lane(of).is_some() { m.add_lane(of) }
+    }
+    true
+}
+
+/// Goes to a position, for a click, a key and a pad. False, with the reason in the line at the bottom, if it cannot.
+pub fn Model.use_position(mut m: Model, track: u32, number: u32) -> bool {
+    let .Some(x) = m.position_at(track, number) else { m.notice = "“${m.macro_owner(track)}” has no position $number of its macros."; return false }
+    if m.turn_to_position(track, x.values) { return true }
+    m.notice = "“${x.name}” turned nothing. Its macros are gone, follow lanes of their own, or move a frozen track."
+    false
+}
+
+/// Handles a message of the panel.
+pub fn Model.on_positions(mut m: Model, msg: PositionMsg) {
+    match msg {
+        .Ignore => ()
+        .Toggle => {
+            m.positions.open = !m.positions.open
+            if !m.positions.open { return }
+            let track = m.positions_track()
+            if m.song.macros(track).is_empty() { m.positions.open = false; m.notice = "Right-click a slider and choose Move with a macro… first."; return }
+            if m.dock.is_none() { m.target_effects(track) }
+        }
+        .Glide { beats } => m.positions.glide = beats
+        .Keep => {
+            let track = m.positions_track()
+            let all = m.song.macros(track)
+            if all.is_empty() { m.notice = "Right-click a slider and choose Move with a macro… first."; return }
+            if m.song.positions(track).len() >= session.MAX_POSITIONS.to_u64() { m.notice = "A track keeps up to ${session.MAX_POSITIONS} positions. Delete one first."; return }
+            // What a person sees and hears now, also of a macro with a lane or on its way.
+            let heard = [session.PositionValue { slot: x.slot, value: m.led(macro_control(track, x.slot)) ?? x.value } for x in all]
+            let .Some(number) = m.song.keep_position(track, "Position", heard) else { return }
+            if !(m.dock is .Some(d) && d.track == track) { m.target_effects(track) }
+            m.positions.open = true
+            m.start_edit(.MacroPlace { track, number })
+        }
+        .Chance => {
+            let track = m.positions_track()
+            if m.positions.seed == 0 { m.positions.seed = (m.clock.now / 1000000 % 1000000000).to_u32() }
+            m.positions.seed = m.positions.seed.wrapping_add(1)
+            let values = m.song.chance_position(track, m.positions.seed)
+            if !m.turn_to_position(track, values) { m.notice = "There is no macro to turn: they are locked, follow lanes of their own, or move a frozen track." }
+        }
+        .Use { track, number } => { let _ = m.use_position(track, number) }
+        .Lay { track, number } => {
+            let .Some(x) = m.position_at(track, number) else { return }
+            let beat = m.playhead()
+            if !m.lay_macros(track, x.values, m.positions.glide) { m.notice = "“${x.name}” was not put into the song. Its macros are gone or move a frozen track, or the automation is full."; return }
+            m.autos.on = true
+            m.notice = "“${x.name}” is in the automation from ${session.position_text(beat, m.bars())}. Undo takes it out."
+        }
+        .Rename { track, number } => m.start_edit(.MacroPlace { track, number })
+        .Delete { track, number } => if m.song.delete_position(track, number) { m.notice = "Deleted a position. Undo brings it back." }
+        .Lock { of, on } => { let _ = m.song.lock_macro(of, on) }
+    }
+}
+
+// The track whose positions the keys and the panel mean: that of the open effects, or the selected one.
+priv fn Model.positions_track(m: Model) -> u32 { if m.dock is .Some(d) { d.track } else { chosen_track(m) ?? 0 } }
+
+/// The name of a position, for typing another one.
+pub fn Model.position_name(m: Model, track: u32, number: u32) -> Option<str> { if m.position_at(track, number) is .Some(x) { .Some(x.name.clone()) } else { .None } }
+
+/// What a pad for a position is called by `web/controls.js`, and its label.
+pub fn Model.position_pad(m: Model, track: u32, number: u32) -> Option<(str, str)> {
+    let name = m.position_name(track, number) ?? return .None
+    .Some(("pad.position.$track.$number", "${m.macro_owner(track)} $name"))
+}
+
+/// The lines of the snapshot with the names of all positions.
+pub fn Model.position_lines(m: Model) -> str {
+    let out = ""
+    let owners: Vec<u32> = [t.id for t in m.song.project().tracks if !t.positions.is_empty()]
+    if !m.song.project().main_positions.is_empty() { owners.push(0) }
+    for id in owners { for x in m.song.positions(id) { out.push("\nP\t$id\t${x.number}\t${clean_name(x.name)}") } }
+    out
+}
+
+/// A command for each number. They are always there, so that a key stays with them in every song.
+pub fn position_commands(m: Model) -> Vec<Command> {
+    let track = m.positions_track()
+    let out: Vec<Command> = []
+    for i in 0..session.MAX_POSITIONS { out.push(Command { name: "Macros: Go to position ${i + 1}", msg: ask_position(.Use { track, number: i + 1 }), words: m.position_name(track, i + 1) ?? "" }) }
+    out
+}
+
+// Drawing
+
+priv fn ask_position(msg: PositionMsg) -> Msg { Msg.Macro { msg: .Position { msg } } }
+
+/// The button that opens the panel, below the title of the macros.
+pub fn positions_button(mut v: ui.View<Msg>, m: Model) {
+    placed(mut v, "positions", 10.0, 25.0) { mut v =>
+        button(mut v, "press", "Positions", if m.positions.open { .On } else { .Plain }, 74.0, 20.0, false, ask_position(.Toggle))
+        v.describe(if m.positions.open { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Keeps where all macros stand, and goes back to it.")
+    }
+}
+
+/// Draws the panel above the effects of its track. Everything around it stays in use, so that the knobs are seen to move.
+pub fn draw_positions(mut v: ui.View<Msg>, m: Model) {
+    let .Some(d) = m.dock else { return }
+    let macros = m.song.macros(d.track)
+    if !m.positions.open || macros.is_empty() { return }
+    let all = m.song.positions(d.track)
+    let led = [x.name.clone() for x in macros if m.song.lane(macro_control(d.track, x.slot)).is_some()]
+    let rows = std.num.max(1, all.len()).to_f64() * POSITION_ROW_H
+    let lock_rows = ((macros.len() + 3) / 4).to_f64() * 23.0
+    let h = 24.0 + 22.0 + rows + 15.0 + lock_rows + (if led.is_empty() { 0.0 } else { 22.0 }) + 24.0 + 28.0 + 2.0
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    let top = std.f64.clamp(m.h - m.status_h() - MACROS_H - h - 6.0, 0.0, std.f64.max(0.0, m.h - h))
+    let pad = ui.Insets { left: std.f64.clamp(m.w - POSITIONS_W - 10.0, 0.0, FILES_W + 8.0).to_f32(), top: top.to_f32(), right: 0.0, bottom: 0.0 }
+    v.stack("positions", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
+        let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DETAIL_RULE)), corners: .Sharp, pad: ui.Insets.all(1.0), overlay: true, blocks_input: true })
+        v.stack("box", ui.Box { w: px(POSITIONS_W), h: px(h), style: frame }) { mut v =>
+            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+            v.on_click(ask_position(.Ignore))
+            v.decorative()
+            v.col("content", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(12.0), gap: 7.0 }) { mut v =>
+                v.row("top", ui.Box { h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
+                    whole_line(mut v, "title", "Positions of ${m.macro_owner(d.track)}", 13.0, ui.FACE_SEMIBOLD, TEXT)
+                    button(mut v, "keep", "Keep this position", .On, 114.0, 24.0, false, ask_position(.Keep))
+                    button(mut v, "chance", "New by chance", .Plain, 94.0, 24.0, false, ask_position(.Chance))
+                    v.describe(0, "Turns the macros to other places, except those that are locked below.")
+                    close_button(mut v, "the positions", "Close", 50.0, 24.0, ask_position(.Toggle))
+                }
+                v.row("glide", ui.Box { h: px(22.0), gap: 8.0, align: .Center }) { mut v =>
+                    v.col("word", ui.Box { w: px(68.0), h: px(16.0) }) { mut v => whole_line(mut v, "text", "Get there", 11.0, 0, TEXT) }
+                    group(mut v, "ways") { mut v =>
+                        for i in 0..GLIDES.len() { v.col_ix(i, ui.Box { w: .Hug }) { mut v =>
+                            let on = m.positions.glide == GLIDES[i].0
+                            value_button(mut v, "way", GLIDES[i].2, GLIDES[i].1, if on { .On } else { .Plain }, if i < 2 { 58.0 } else { 34.0 }, 20.0, ui.Font.aligned(11.0, 0, .Center), ask_position(.Glide { beats: GLIDES[i].0 }))
+                            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                        } }
+                    }
+                }
+                v.col("list", ui.Box { h: px(rows) }) { mut v =>
+                    if all.is_empty() { whole_line(mut v, "none", "Turn the macros, keep the position, and click its name to have it back.", 11.0, 0, TEXT) }
+                    for x in all { position_row(mut v, m, d.track, x) }
+                }
+                whole_line(mut v, "about", "Locked for New by chance:", 11.0, 0, DIM_TEXT)
+                v.stack("locks", ui.Box { h: px(lock_rows) }) { mut v =>
+                    for i in 0..macros.len() { v.stack_at("lock", i, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                        let x: view session.Macro = macros[i]
+                        placed(mut v, "at", (i % 4).to_f64() * 101.0, (i / 4).to_f64() * 23.0) { mut v =>
+                            let on = x.is_locked()
+                            value_button(mut v, "press", "${if on { "Unlock" } else { "Lock" }} ${x.name}", x.name, if on { .On } else { .Plain }, 98.0, 20.0, ui.Font.sized(11.0, 0), ask_position(.Lock { of: macro_control(d.track, x.slot), on: !on }))
+                            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                        }
+                    } }
+                }
+                if !led.is_empty() { whole_line(mut v, "led", if led.len() == macros.len() { "All macros follow lanes of their own instead." } else { "Follow lanes of their own instead: ${std.text.join(led, ", ")}" }, 11.0, 0, TEXT) }
+            }
+        }
+    }
+}
+
+priv fn position_row(mut v: ui.View<Msg>, m: Model, track: u32, x: session.MacroPosition) {
+    let (number, name) = (x.number, x.name.clone())
+    v.row_ix(number.to_u64(), ui.Box { h: px(POSITION_ROW_H), gap: 4.0, align: .Center }) { mut v =>
+        v.col("number", ui.Box { w: px(16.0), h: px(16.0) }) { mut v => whole_line(mut v, "text", "$number", 11.0, 0, DIM_TEXT) }
+        if m.edit is .Some(e) && e.what == (Editing.MacroPlace { track, number }) { edit_field(mut v, e, "Name of the position", 136.0, 22.0) } else {
+            value_button(mut v, "use", "Go to the position $name", name, .Field, 136.0, 22.0, ui.Font.sized(11.0, ui.FACE_SEMIBOLD), ask_position(.Use { track, number }))
+        }
+        value_button(mut v, "lay", "In the song: $name", "In the song", .Plain, 72.0, 22.0, ui.Font.aligned(11.0, 0, .Center), ask_position(.Lay { track, number }))
+        v.describe(0, "Writes it into the automation of the macros, from the playhead on.")
+        value_button(mut v, "pad", "Pad for $name…", "Pad…", .Plain, 40.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.Controllers { msg: .LearnPosition { track, number } })
+        v.describe(0, "Has a pad or a key of your controller go there.")
+        value_button(mut v, "rename", "Rename $name", "Rename", .Plain, 52.0, 22.0, ui.Font.aligned(11.0, 0, .Center), ask_position(.Rename { track, number }))
+        value_button(mut v, "delete", "Delete $name", "Delete", .Plain, 46.0, 22.0, ui.Font.aligned(11.0, 0, .Center), ask_position(.Delete { track, number }))
+    }
+}

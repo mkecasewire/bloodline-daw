@@ -16,6 +16,17 @@ pub enum HarmonyMsg {
     Chords
     Level { up: bool }
     Spread { up: bool }
+    /// The same from their sliders, in percent.
+    Loud { percent: f32 }
+    Wide { percent: f32 }
+    /// A press on the card of a voice, its way over the page, and its end.
+    Take { ix: u64, x: f64, y: f64 }
+    Slide { x: f64, y: f64 }
+    LetGo
+    /// A key on the card: by how much it goes to the right and gets louder, in dB.
+    Nudge { ix: u64, right: f64, db: f64 }
+    /// Plays one voice by itself, or stops it.
+    Alone { ix: u64 }
     /// Plays the song around the clip with the voices, or stops it.
     Hear
     Retry
@@ -26,12 +37,30 @@ pub enum HarmonyMsg {
 @derive(Copy, Eq)
 priv enum Singing { Working, Ready, Failed, NoVoice }
 
+/// Where a voice stands.
+@derive(Copy, Eq)
+priv struct Seat {
+    /// Left or right as a part of the spread, which is -1 to 1. `.None` shares the width evenly with the others.
+    side: Option<f64> = .None
+    /// How much louder it is than the others, in dB.
+    db: f64 = 0.0
+}
+
+/// A card that is being dragged: where the press and the middle of the card were.
+@derive(Copy)
+priv struct HeldVoice { ix: u64, x: f64, y: f64, card_x: f64, card_y: f64 }
+
 /// The panel and its choices, which stay for the next clip.
 pub struct Harmonies {
     /// The clip as it was when the panel opened. An edit of it closes the panel.
     source: Option<session.Clip> = .None
     /// A place in `VOICE_PARTS` for each voice. A third above and a sixth below sing the same notes an octave apart.
     parts: Vec<u64> = [3, 7]
+    /// One for each of `parts`.
+    seats: Vec<Seat> = [Seat {}, Seat {}]
+    held: Option<HeldVoice> = .None
+    /// The card that was moved last lies on top.
+    top: u64 = 0
     root: u64 = 0
     /// A place in `ROLL_SCALES`.
     scale: u64 = 0
@@ -47,6 +76,9 @@ pub struct Harmonies {
     made: Vec<u32> = []
     /// The song holds the voices in a gesture that is always taken back.
     trial: bool = false
+    /// The clips of the voices while they are tried, and the only one of them that is heard.
+    sung: Vec<u32> = []
+    alone: Option<u64> = .None
 }
 
 /// The parts of a voice, and how many steps of a scale of seven notes each is from the melody.
@@ -59,8 +91,8 @@ priv const MAKE_VOICES: u32 = 241
 priv const STOP_VOICES: u32 = 242
 /// Most places where the time of the song and that of the clip are compared.
 priv const MOST_TIMES: f64 = 2000.0
-priv const HARMONY_W: f64 = 440.0
-priv const HARMONY_H: f64 = 404.0
+/// The furthest a card gets a voice from the level of the others, in dB.
+priv const SEAT_DB: f64 = 12.0
 
 priv fn harmony_valid(m: Model) -> bool {
     m.menu is .Harmonies && m.harmony.source is .Some(c) && m.song.clip(c.id) is .Some(now) && now == c
@@ -79,6 +111,8 @@ pub fn Model.end_voices(mut m: Model, msg: Msg) -> bool {
 priv fn quiet_voices(mut m: Model) {
     if !m.harmony.trial { return }
     m.harmony.trial = false
+    m.harmony.sung = []
+    m.harmony.alone = .None
     if m.song.in_trial() { m.song.cancel() }
     if m.clock.playing { stop(mut m, session.beats_to_seconds(m.marker, m.bpm())) }
     m.stale = true
@@ -100,6 +134,7 @@ pub fn Model.forget_harmony(mut m: Model) {
     m.harmony.source = .None
     m.harmony.made = []
     m.harmony.trial = false
+    m.harmony.held = .None
     m.ask(STOP_VOICES, 0.0)
     m.stale = true
 }
@@ -122,10 +157,14 @@ pub fn Model.on_harmony(mut m: Model, msg: HarmonyMsg) {
             if m.harmony.parts.len() >= MAX_VOICES { return }
             let free = [i for i in [3u64, 7, 2, 0, 4] if !m.harmony.parts.contains(i)]
             m.harmony.parts.push(if free.is_empty() { 4 } else { free[0] })
+            m.harmony.seats.push(Seat {})
         }
         .Remove { ix } => {
             if m.harmony.parts.len() < 2 || ix >= m.harmony.parts.len() { return }
             m.harmony.parts = [m.harmony.parts[i] for i in 0..m.harmony.parts.len() if i != ix]
+            m.harmony.seats = [m.harmony.seats[i] for i in 0..m.harmony.seats.len() if i != ix]
+            m.harmony.held = .None
+            if m.harmony.alone is .Some(one) { m.harmony.alone = if one == ix { .None } else if one > ix { .Some(one - 1) } else { .Some(one) } }
         }
         .Part { ix, up } => {
             if ix >= m.harmony.parts.len() { return }
@@ -136,6 +175,31 @@ pub fn Model.on_harmony(mut m: Model, msg: HarmonyMsg) {
         .Chords => m.harmony.chords = !m.harmony.chords
         .Level { up } => { m.harmony.level = tenth(m.harmony.level, up); try_voices(mut m); return }
         .Spread { up } => { m.harmony.spread = tenth(m.harmony.spread, up); try_voices(mut m); return }
+        .Loud { percent } => { m.harmony.level = whole_percent(percent); try_voices(mut m); return }
+        .Wide { percent } => { m.harmony.spread = whole_percent(percent); try_voices(mut m); return }
+        .Take { ix, x, y } => {
+            if ix >= m.harmony.parts.len() { return }
+            let (pan, db) = m.harmony.seat(ix)
+            let (card_x, card_y) = seat_spot(harmony_stage_w(m), pan, db)
+            m.harmony.held = .Some(HeldVoice { ix, x, y, card_x, card_y })
+            m.harmony.top = ix
+            return
+        }
+        .Slide { x, y } => {
+            let .Some(h) = m.harmony.held else { return }
+            let (pan, db) = spot_seat(harmony_stage_w(m), h.card_x + x - h.x, h.card_y + y - h.y)
+            seat_voice(mut m, h.ix, pan, db)
+            return
+        }
+        .LetGo => { m.harmony.held = .None; return }
+        .Nudge { ix, right, db } => {
+            if ix >= m.harmony.parts.len() { return }
+            let (pan, was) = m.harmony.seat(ix)
+            m.harmony.top = ix
+            seat_voice(mut m, ix, pan + right, was + db)
+            return
+        }
+        .Alone { ix } => { hear_alone(mut m, ix); return }
         .Hear => { hear_voices(mut m); return }
         .Retry => if m.harmony.state is .Working | .Ready { return }
         .Keep => { keep_voices(mut m); return }
@@ -145,6 +209,45 @@ pub fn Model.on_harmony(mut m: Model, msg: HarmonyMsg) {
 }
 
 priv fn tenth(now: u32, up: bool) -> u32 { if up { std.num.min(100, now + 10) } else { std.num.max(10, now) - 10 } }
+
+priv fn whole_percent(x: f32) -> u32 { if x.is_finite() { std.f32.round(std.f32.clamp(x, 0.0, 100.0)).to_u32() } else { 0 } }
+
+/// Where a voice is heard, from -1 for left to 1 for right, and how much louder than the others it is, in dB.
+fn Harmonies.seat(x: Harmonies, ix: u64) -> (f64, f64) {
+    let count = x.parts.len()
+    // From left to right, with a single voice in the middle.
+    let even = if count == 1 { 0.0 } else { 2.0 * ix.to_f64() / (count - 1).to_f64() - 1.0 }
+    (std.f64.clamp((x.seats[ix].side ?? even) * (x.spread.to_f64() / 100.0), -1.0, 1.0), x.seats[ix].db)
+}
+
+// Puts a voice at a place, to whole percent and tenths of a dB. In a song that plays it is heard there at once.
+priv fn seat_voice(mut m: Model, ix: u64, pan: f64, db: f64) {
+    let to = std.f64.round(std.f64.clamp(pan, -1.0, 1.0) * 100.0) / 100.0
+    if m.harmony.spread == 0 {
+        // All stand in the middle, and the others stay there.
+        for i in 0..m.harmony.seats.len() { m.harmony.seats[i].side = .Some(0.0) }
+        if to != 0.0 { m.harmony.spread = 100 }
+    }
+    let wide = std.num.max(1, m.harmony.spread).to_f64() / 100.0
+    m.harmony.seats[ix] = Seat { side: .Some(to / wide), db: std.f64.round(std.f64.clamp(db, -SEAT_DB, SEAT_DB) * 10.0) / 10.0 }
+    if !m.trying_voices() || ix >= m.harmony.sung.len() { return }
+    let .Some(c) = m.song.clip(m.harmony.sung[ix]) else { return }
+    let track = c.track
+    let (now, level) = m.harmony.seat(ix)
+    let _ = m.song.set_track_pan(track, now)
+    let _ = m.song.set_track_gain(track, seat_gain(level))
+}
+
+priv fn seat_gain(db: f64) -> f64 { if db == 0.0 { 1.0 } else { std.f64.pow(10.0, db / 20.0) } }
+
+priv fn hear_alone(mut m: Model, ix: u64) {
+    if ix >= m.harmony.parts.len() || !(m.harmony.state is .Ready) { return }
+    if m.harmony.trial && m.harmony.alone == .Some(ix) { quiet_voices(mut m); return }
+    let plays = m.harmony.trial
+    m.harmony.alone = .Some(ix)
+    if plays { try_voices(mut m) } else { hear_voices(mut m) }
+    if !m.harmony.trial { m.harmony.alone = .None }
+}
 
 priv fn open_harmony(mut m: Model) {
     if !one_recording(m) { m.notice = "Select one audio clip first."; return }
@@ -182,7 +285,11 @@ priv fn try_voices(mut m: Model) {
     let _ = m.song.restart()
     let _ = m.song.set_loop(c.start, c.end(m.bpm()))
     let _ = m.song.set_loop_on(true)
-    if m.harmony.state is .Ready { let _ = put_voices(mut m, c) }
+    m.harmony.sung = if m.harmony.state is .Ready { put_voices(mut m, c) } else { [] }
+    if m.harmony.alone is .Some(ix) && ix < m.harmony.sung.len() && m.song.clip(m.harmony.sung[ix]) is .Some(one) {
+        let track = one.track
+        let _ = m.song.set_track_solo(track, true)
+    }
 }
 
 priv fn hear_voices(mut m: Model) {
@@ -218,7 +325,7 @@ priv fn keep_voices(mut m: Model) {
 // A group below the track of the clip, with a track for each voice. The clips are copies of the clip with another recording, so
 // they keep its fades and follow the tempo as it does. Returns their ids, none if they do not fit.
 priv fn put_voices(mut m: Model, c: session.Clip) -> Vec<u32> {
-    let x = (m.harmony.parts.clone(), m.harmony.made.clone(), m.harmony.level.to_f64() / 100.0, m.harmony.spread.to_f64() / 100.0)
+    let x = (m.harmony.parts.clone(), m.harmony.made.clone(), m.harmony.level.to_f64() / 100.0, [m.harmony.seat(i) for i in 0..m.harmony.parts.len()])
     let row = m.song.project().tracks.find_index({ t => t.id == c.track }) ?? return []
     let around = m.song.project().tracks[row].group
     let group = m.song.add_group("Backing voices") ?? return []
@@ -231,9 +338,8 @@ priv fn put_voices(mut m: Model, c: session.Clip) -> Vec<u32> {
         let track = m.song.add_track(name) ?? return []
         m.row_added(track)
         if !m.song.set_track_group(track, group) { return [] }
-        // From left to right, with a single voice in the middle.
-        let place = if x.0.len() == 1 { 0.0 } else { 2.0 * i.to_f64() / (x.0.len() - 1).to_f64() - 1.0 }
-        if !m.song.set_track_pan(track, place * x.3) { return [] }
+        let (pan, db) = x.3[i]
+        if !m.song.set_track_pan(track, pan) || !m.song.set_track_gain(track, seat_gain(db)) { return [] }
         let copies = m.song.copy_clips([c.id], 0.0, i.to_i64() + 2)
         if copies.len() != 1 || i >= x.1.len() { return [] }
         let long = if m.song.sample(x.1[i]) is .Some(s) { std.f64.min(c.dur, s.seconds()) } else { return [] }
@@ -301,79 +407,4 @@ priv fn take_voices(mut m: Model, clip: u32, progress: f64, samples: [u32]) -> b
     else { m.harmony.progress = progress }
     m.stale = true
     true
-}
-
-priv fn harmony_button(mut v: ui.View<Msg>, key: str, label: str, w: f64, usable: bool, msg: HarmonyMsg) {
-    button(mut v, key, label, if usable { .Plain } else { .Off }, w, 24.0, false, Msg.Harmony { msg })
-    if !usable { v.describe(ui.DISABLED, "") }
-}
-
-priv fn harmony_step(mut v: ui.View<Msg>, name: str, value: str, w: f64, down: HarmonyMsg, up: HarmonyMsg) {
-    v.row(name, ui.Box { w: px(110.0 + w), h: px(26.0), gap: 4.0, align: .Center }) { mut v =>
-        let label = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(DIM_TEXT)) })
-        v.text_box("name", name, px(54.0), px(16.0), label)
-        value_button_with(mut v, "down", "$name down", "−", .Plain, 22.0, 22.0, ui.Font.aligned(12.0, 0, .Center), Msg.Harmony { msg: down }) { mut v => v.describe(0, value) }
-        let shown = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center), color: .Some(rgb(TEXT)) })
-        v.text_box("value", value, px(w), px(16.0), shown)
-        value_button_with(mut v, "up", "$name up", "+", .Plain, 22.0, 22.0, ui.Font.aligned(12.0, 0, .Center), Msg.Harmony { msg: up }) { mut v => v.describe(0, value) }
-    }
-}
-
-priv fn harmony_panel(mut v: ui.View<Msg>, m: Model) {
-    let .Some(c) = m.harmony.source else { return }
-    let x = m.harmony
-    let ready = x.state is .Ready
-    panel(mut v, m, std.f64.floor((m.w - HARMONY_W) / 2.0), std.f64.floor((m.h - HARMONY_H) / 2.0), HARMONY_W, HARMONY_H) { mut v =>
-        v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
-            v.on_click(Msg.Harmony { msg: .Ignore })
-            v.decorative()
-            v.col("harmonies", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 6.0 }) { mut v =>
-                line(mut v, "title", "Add backing voices", 14.0, ui.FACE_SEMIBOLD, TEXT)
-                whole_line(mut v, "clip", c.name, 11.0, 0, DIM_TEXT)
-                for i in 0..MAX_VOICES {
-                    v.row("voice-$i", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
-                        if i < x.parts.len() {
-                            harmony_step(mut v, "Voice ${i + 1}", VOICE_PARTS[x.parts[i]].0, 110.0, .Part { ix: i, up: false }, .Part { ix: i, up: true })
-                            harmony_button(mut v, "remove", "Remove voice ${i + 1}", 112.0, x.parts.len() > 1, .Remove { ix: i })
-                        } else if i == x.parts.len() { harmony_button(mut v, "add", "Add a voice", 90.0, true, .Add) }
-                    }
-                }
-                v.row("key", ui.Box { h: px(26.0), gap: 14.0 }) { mut v =>
-                    harmony_step(mut v, "Key", m.tone(x.root.to_i32()), 40.0, .Root { up: false }, .Root { up: true })
-                    harmony_step(mut v, "Scale", ROLL_SCALES[x.scale].0, 112.0, .Scale { up: false }, .Scale { up: true })
-                }
-                line(mut v, "from", x.from, 11.0, 0, DIM_TEXT)
-                v.row("sound", ui.Box { h: px(26.0), gap: 14.0 }) { mut v =>
-                    harmony_step(mut v, "Level", "${x.level}%", 40.0, .Level { up: false }, .Level { up: true })
-                    harmony_step(mut v, "Spread", "${x.spread}%", 40.0, .Spread { up: false }, .Spread { up: true })
-                }
-                v.row("follow", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
-                    button(mut v, "chords", "Follow the chords", if x.chords { .On } else { .Plain }, 124.0, 24.0, false, Msg.Harmony { msg: .Chords })
-                    v.describe(if x.chords { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-                    line(mut v, "chords-text", if x.chords { "Notes come from the chords heard in the song." } else { "Notes come from the key." }, 11.0, 0, DIM_TEXT)
-                }
-                line(mut v, "limits", "For one voice that sings. Speech, two voices or much echo go wrong.", 11.0, 0, DIM_TEXT)
-                let status = match x.state {
-                    .Working => if x.progress > 0.0 { "Working… ${(x.progress * 100.0).to_u32()}%" } else { "Listening to the clip…" }
-                    .Ready => "Ready. The recording itself stays as it is."
-                    .Failed => "The voices could not be made."
-                    .NoVoice => "No clear single voice was found in this clip."
-                }
-                line(mut v, "status", status, 11.0, ui.FACE_SEMIBOLD, TEXT)
-                v.space()
-                v.row("bottom", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
-                    if x.state is .Failed | .NoVoice { harmony_button(mut v, "retry", "Retry", 64.0, true, .Retry) }
-                    else {
-                        button(mut v, "hear", if x.trial { "Stop listening" } else { "Listen in the song" }, if x.trial { .On } else if ready { .Plain } else { .Off }, 124.0, 26.0, false, Msg.Harmony { msg: .Hear })
-                        if !ready && !x.trial { v.describe(ui.DISABLED, "") }
-                    }
-                    v.space()
-                    button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
-                    button(mut v, "keep", "Keep the voices", if ready { .On } else { .Off }, 110.0, 26.0, false, Msg.Harmony { msg: .Keep })
-                    if !ready { v.describe(ui.DISABLED, "") }
-                }
-            }
-        }
-    }
 }

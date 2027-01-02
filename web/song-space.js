@@ -129,7 +129,7 @@ export const total = ({ songs, shared, other }) =>
 // names in own sample folders and in a folder with copies.
 const LIBRARY = ['bloodline-sounds', 'bloodline-templates', 'bloodline-references', 'bloodline-exports', 'bloodline-album', 'bloodline-samples', 'bloodline-folder-copies']
 
-/** How many bytes a database takes, reading one value at a time. 0 if it is not there or cannot be read. */
+/** How many bytes a database takes, reading one value at a time. 0 if it is not there, and -1 if a part of it cannot be read. */
 async function weighDatabase(name) {
   const db = await new Promise((resolve) => {
     const request = indexedDB.open(name)
@@ -153,14 +153,18 @@ async function weighDatabase(name) {
     await written(tx)
   } catch (error) {
     console.warn('A part of the storage could not be counted', error)
+    return -1
   } finally {
     db.close()
   }
   return sum
 }
 
-/** How many bytes the things take that are kept for all songs. */
-export const weighLibrary = async () => (await Promise.all(LIBRARY.map(weighDatabase))).reduce((a, b) => a + b, 0)
+/** How many bytes the things take that are kept for all songs, or -1 if that could not be counted. */
+export async function weighLibrary() {
+  const sizes = await Promise.all(LIBRARY.map(weighDatabase))
+  return sizes.includes(-1) ? -1 : sizes.reduce((a, b) => a + b, 0)
+}
 
 /** The stretched audio among these links that can be made again, because the recording it was made from is there, `whole`. */
 export function remakeable(links, audio, whole) {

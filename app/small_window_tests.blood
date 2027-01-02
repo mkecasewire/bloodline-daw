@@ -100,7 +100,7 @@ test "the note editor tool row fits without overlap at 1024 and narrower widths"
         for i in 1..row.len() {
             assert row[i - 1].0 + row[i - 1].2 <= row[i].0 + 0.5
         }
-        if w < 1024.0 {
+        if w < 960.0 {
             assert !r.controls("More").is_empty()
         } else {
             assert !r.controls("Other parts").is_empty()
@@ -111,9 +111,9 @@ test "the note editor tool row fits without overlap at 1024 and narrower widths"
 
 test "the More button in a narrow note editor exposes Other parts and Change notes" {
     let r = Rig.new()
-    r.m.w = 960.0
+    r.m.w = 819.0
     r.m.h = 720.0
-    r.s = ui.web.Surface.open<Msg>(960.0, 720.0, false)
+    r.s = ui.web.Surface.open<Msg>(819.0, 720.0, false)
     r.m.new_notes(0)
     r.redraw()
     assert !r.controls("More").is_empty()
@@ -124,7 +124,7 @@ test "the More button in a narrow note editor exposes Other parts and Change not
     assert !r.controls("Choose other parts\u{2026}").is_empty()
     assert !r.controls("Change notes\u{2026}").is_empty()
     let (mx, _, mw, _) = r.control("Change notes\u{2026}")
-    assert mx >= FILES_W && mx + mw <= 960.0
+    assert mx >= FILES_W && mx + mw <= 819.0
     r.key(0, 27.0)
     assert r.controls("Change notes\u{2026}").is_empty()
 }

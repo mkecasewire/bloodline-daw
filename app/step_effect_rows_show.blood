@@ -1,0 +1,276 @@
+/// The steps of the step effect as one picture: a row of large bars for the levels, a small sign below each for what it moves, the
+/// switches that tie steps, and a light that runs along with the song.
+namespace app;
+
+/// The row of buttons above the bars, as high as a small control of PoraUI.
+priv const STEP_BUTTONS_H: f64 = 32.0
+priv const STEP_SIGNS_H: f64 = 32.0
+/// What a bar chart of PoraUI without axes keeps free above, below and right of its bars.
+priv const CHART_ABOVE: f64 = 8.0
+priv const CHART_BELOW: f64 = 6.0
+priv const CHART_RIGHT: f64 = 6.0
+/// The part of its place that a bar fills, as in PoraUI.
+priv const BAR_PART: f64 = 0.76
+/// The height without the bars, and with the lowest ones that a bar chart draws.
+priv const STEP_ROWS_REST_H: f64 = STEP_BUTTONS_H + STEP_SIGNS_H + TIE_H + NUMBERS_H + 4.0 * LANE_GAP
+pub const STEP_ROWS_LEAST_H: f64 = STEP_ROWS_REST_H + 50.0
+/// The height where there is room.
+pub const STEP_ROWS_H: f64 = STEP_ROWS_REST_H + 72.0
+/// The reports of the last second. Without a sound in them the light rests.
+priv const HEARD_REPORTS: u64 = 30
+
+/// What a button changes in all steps at once.
+@derive(Copy, Eq)
+pub enum StepFxChange { CopyHalf, TurnAround, MoveOn, ByChance }
+
+// Steps
+
+/// Changes the steps in use, as one undo step. Those after the end of the pattern stay.
+pub fn Model.change_steps(mut m: Model, id: u32, change: StepFxChange) {
+    let .Some(x) = m.song.device(id) else { return }
+    if x.kind != catalog.STEP_FX { return }
+    let old = x.params.clone()
+    let seed = m.clock.now / 1000 + m.song.revision() * 7919
+    let new = changed_steps(old, change, seed)
+    m.song.begin()
+    for i in 0..new.len() { if new[i] != old[i] { let _ = m.song.set_device_param(id, i.to_u32(), new[i]) } }
+    m.song.commit()
+}
+
+/// The settings of the effect after such a change.
+pub fn changed_steps(values: [f64], change: StepFxChange, seed: u64) -> Vec<f64> {
+    let out = values.to_vec()
+    let n = values[catalog.STEP_COUNT.to_u64()].to_u64()
+    let (levels, ways, ties) = (catalog.STEP_LEVELS.to_u64(), catalog.STEP_WAYS.to_u64(), catalog.STEP_TIES.to_u64())
+    if change == .ByChance {
+        let r = std.rand.seeded(seed)
+        let moves = values[catalog.STEP_MOVES.to_u64()] != catalog.STEP_NOTHING.to_f64()
+        for i in 0..n {
+            // A third of the steps is silent, but never the first, or the pattern could be empty.
+            let sounds = i == 0 || r.unit() >= 0.33
+            out[levels + i] = if sounds { 40.0 + 10.0 * r.below(7).to_f64() } else { 0.0 }
+            out[ties + i] = if sounds && i > 0 && out[levels + i - 1] > 0.0 && r.unit() < 0.25 { 1.0 } else { 0.0 }
+            if moves { out[ways + i] = settled_way(values, 10.0 * r.below(21).to_f64() - 100.0) }
+        }
+        return out
+    }
+    for i in 0..n {
+        // Where the step comes from, and where its tie does, which lies between two steps.
+        let (from, tie) = match change {
+            .CopyHalf => if i >= n / 2 && i < n / 2 * 2 { (i - n / 2, i - n / 2) } else { (i, i) }
+            .TurnAround => (n - 1 - i, (n - i) % n)
+            _ => ((i + n - 1) % n, (i + n - 1) % n)
+        }
+        out[levels + i] = values[levels + from]
+        out[ways + i] = values[ways + from]
+        out[ties + i] = values[ties + tie]
+    }
+    out
+}
+
+priv fn move_items() -> Vec<poraui.Item> { [poraui.Item { key: name.clone(), label: name.clone() } for name in catalog.STEP_MOVE_NAMES] }
+
+/// Takes a press or a key on the buttons for what the steps move.
+pub fn Model.on_step_moves(mut m: Model, id: u32, event: poraui.ToggleGroupEvent, mut cmds: ui.Cmds<Msg>) {
+    match event {
+        .Focus { nav } => { let _ = nav.focus(mut cmds) }
+        .Toggle { index } => if index < catalog.STEP_MOVE_NAMES.len() {
+            let _ = write_setting(mut m, id, catalog.STEP_MOVES, index.to_f64())
+        }
+    }
+}
+
+// The light
+
+/// The step that sounds and how far it is, from 0 to 1. None while the song stands still or the effect gets no sound.
+pub fn Model.step_light(m: Model, x: session.Device) -> Option<(u64, f64)> {
+    let e = m.effect_meters
+    if !m.clock.playing || !x.on || e.device != x.id { return .None }
+    let last = e.passed[std.u64.saturating_sub(e.passed.len(), HEARD_REPORTS)..]
+    if !last.any({ p => p.before > SILENT }) { return .None }
+    let length = catalog.STEP_BEATS[x.params[catalog.STEP_LENGTH.to_u64()].to_u64()]
+    let swing = x.params[catalog.STEP_SWING.to_u64()]
+    let beat = m.playhead()
+    let step = catalog.step_at(beat, length, swing)
+    let from = catalog.step_start(step, length, swing)
+    let to = catalog.step_start(step + 1.0, length, swing)
+    .Some((std.f64.rem_euclid(step, x.params[catalog.STEP_COUNT.to_u64()]).to_u64(), std.f64.clamp((beat - from) / (to - from), 0.0, 1.0)))
+}
+
+// Drawing
+
+// Where the rows lie in a picture of this height.
+@derive(Copy)
+priv struct StepFxRows { w: f64, n: u64, wide: f64, bars: f64, high: f64, signs: f64, ties: f64 }
+
+priv fn step_fx_rows(x: session.Device, w: f64, h: f64) -> StepFxRows {
+    let n = x.params[catalog.STEP_COUNT.to_u64()].to_u64()
+    let bars = STEP_BUTTONS_H + LANE_GAP
+    let high = std.f64.max(50.0, h - STEP_ROWS_REST_H)
+    let signs = bars + high + LANE_GAP
+    StepFxRows { w: w - LANE_NAMES_W, n, wide: (w - LANE_NAMES_W) / n.to_f64(), bars, high, signs, ties: signs + STEP_SIGNS_H + LANE_GAP }
+}
+
+/// Draws the steps of the effect `x`, whose settings are those that sound now, in a box of `w` by `h`.
+pub fn draw_step_rows(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let g = step_fx_rows(x, w, h)
+    let moves = x.params[catalog.STEP_MOVES.to_u64()]
+    let light = m.step_light(x)
+    v.stack("steps", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        // The container takes all rectangles before the text, and both before its children.
+        block(mut v, LANE_NAMES_W, g.bars, g.w, g.high, rgb(TROUGH))
+        // Groups of four are easier to count.
+        paint_fours(mut v, g, g.bars, g.high)
+        paint_signs(mut v, m, x, g)
+        paint_ties(mut v, x, g.n, g.w, g.ties)
+        lane_name(mut v, "Level", g.bars + g.high / 2.0 - 7.0, lane_ink(m, x, false))
+        lane_name(mut v, if moves == catalog.STEP_NOTHING.to_f64() { "Move" } else { catalog.STEP_MOVE_NAMES[moves.to_u64()] }, g.signs + STEP_SIGNS_H / 2.0 - 7.0, lane_ink(m, x, true))
+        lane_name(mut v, "Tied", g.ties + 2.0, TEXT)
+        // Every fourth number, and all of them where there is room.
+        for i in 0..g.n { if g.wide >= 22.0 || i % 4 == 0 {
+            write(mut v, "${i + 1}", LANE_NAMES_W + std.f64.round(g.wide * i.to_f64()), g.ties + TIE_H + 2.0, std.f64.max(20.0, g.wide - 1.0), NUMBERS_H, DIM_TEXT, ui.Font.aligned(10.0, 0, if g.wide >= 22.0 { .Center } else { .Left }))
+        } }
+        draw_bars(mut v, m, x, g)
+        v.stack("over", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            paint_over_bars(mut v, m, x, g)
+            if light is .Some((step, part)) { paint_light(mut v, g, step, part, m.prefs.calm || m.rotor.still) }
+        }
+        press_pattern(mut v, m, x, false, g.n, g.w, g.bars, g.high)
+        press_pattern(mut v, m, x, true, g.n, g.w, g.signs, STEP_SIGNS_H)
+        press_ties(mut v, m, x, g.n, g.w, g.ties)
+        draw_step_buttons(mut v, m, x, w)
+        if m.edit is .Some(e) && e.what is .Setting { id, index } && id == x.id && index >= catalog.STEP_LEVELS && index < catalog.STEP_TIES {
+            let at = (index - catalog.STEP_LEVELS) % catalog.STEP_MOST
+            let left = std.f64.min(LANE_NAMES_W + g.wide * at.to_f64(), w - 72.0)
+            let name = if catalog.param(x.kind, index) is .Some(p) { p.name } else { "" }
+            placed(mut v, "typing", left, if index < catalog.STEP_WAYS { g.bars } else { g.signs }) { mut v => edit_field(mut v, e, name, 72.0, 20.0) }
+        }
+    }
+    teach_drawing(mut v, m, x.kind)
+}
+
+priv fn draw_step_buttons(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64) {
+    v.row("changes", ui.Box { w: px(w), h: px(STEP_BUTTONS_H), gap: 6.0, align: .Center }) { mut v =>
+        let chosen = poraui.core.SelectedKeys.from_keys([catalog.STEP_MOVE_NAMES[x.params[catalog.STEP_MOVES.to_u64()].to_u64()]], .Single)
+        poraui.toggle_button_group(mut v, "moves", move_items(), chosen, pora_theme(m),
+            poraui.ToggleButtonGroup { selection_mode: .Single, required: true, size: .Sm, radius: .Sm },
+            { event => Msg.Device { msg: .StepMoves { event } } })
+        v.space()
+        let all: [(str, str, f64, str, StepFxChange); 4] = [
+            ("copy", "Copy first half", 92.0, "Repeats the first half of the steps in the second half", .CopyHalf)
+            ("turn", "Turn around", 76.0, "The last step comes first", .TurnAround)
+            ("on", "Move by one", 78.0, "Every step moves one place later, and the last one goes to the start", .MoveOn)
+            ("chance", "By chance", 68.0, "Makes a new pattern", .ByChance)
+        ]
+        for (key, label, wide, about, change) in all {
+            button(mut v, key, label, .Plain, wide, 23.0, false, Msg.Device { msg: .ChangeSteps { change } })
+            v.describe(0, about)
+        }
+    }
+}
+
+priv fn step_fx_ink(m: Model, x: session.Device, ways: bool, i: u64) -> u32 {
+    let first = lane_first(ways)
+    let plain = if x.on && m.waiting(x, first).is_none() { LINK } else { BUTTON_EDGE }
+    if m.control_ink(.Some(m.setting_control(x.id, first + i.to_u32())), plain) == SIGNAL { SIGNAL } else { plain }
+}
+
+// The bars for the levels. Every step is a control of its own on top of them, so the chart itself has no name.
+priv fn draw_bars(mut v: ui.View<Msg>, m: Model, x: session.Device, g: StepFxRows) {
+    let first = catalog.STEP_LEVELS.to_u64()
+    let plain = if x.on && m.waiting(x, catalog.STEP_LEVELS).is_none() { LINK } else { BUTTON_EDGE }
+    let data = poraui.ChartData.new(["" for _ in 0..g.n], [
+        poraui.ChartSeries { label: "Level", values: [x.params[first + i] / 100.0 for i in 0..g.n], color: .Some(pora(plain)) }
+    ], .Percent).with_range(.Some(0.0), .Some(1.0))
+    // The chart gets no wider than its container, so that is as wide as the bars and what is right of them.
+    let pad = ui.Insets { left: LANE_NAMES_W.to_f32(), top: (g.bars - CHART_ABOVE).to_f32(), right: 0.0, bottom: 0.0 }
+    v.col("bars", ui.Box { w: px(LANE_NAMES_W + g.w + CHART_RIGHT), h: .Fill, pad }) { mut v =>
+        v.decorative()
+        poraui.bar_chart(mut v, "chart", "", data, poraui.ChartState.new(), pora_theme(m), poraui.Chart {
+            width: (g.w + CHART_RIGHT).to_f32(), height: (g.high + CHART_ABOVE + CHART_BELOW).to_f32(), bar_width: g.wide.to_f32(), bar_radius: 0.0
+            grid: false, axes: false, legend: false, tooltip: false, animate: false
+        }, { _ => Msg.Hover { grab: .None } })
+    }
+}
+
+// What the chart cannot draw: the line of a silent step, the joints that make one wide bar of tied steps, and a step that is being
+// written, in red.
+priv fn paint_over_bars(mut v: ui.View<Msg>, m: Model, x: session.Device, g: StepFxRows) {
+    let floor = g.bars + g.high
+    let side = g.wide * (1.0 - BAR_PART) / 2.0
+    let ties = catalog.STEP_TIES.to_u64()
+    for i in 0..g.n {
+        let ink = step_fx_ink(m, x, false, i)
+        let high = std.f64.max(2.0, g.high * x.params[catalog.STEP_LEVELS.to_u64() + i] / 100.0)
+        let left = LANE_NAMES_W + g.wide * i.to_f64()
+        if ink == SIGNAL || high == 2.0 { block(mut v, left + side, floor - high, g.wide - 2.0 * side, high, rgb(ink)) }
+        // Three pixels into the bar: PoraUI puts its bars on whole pixels, which makes them up to two narrower. The lower of two
+        // steps also reaches a pixel under the other, or a seam shows where they meet.
+        let first = catalog.STEP_LEVELS.to_u64()
+        let (before, after) = ((i + g.n - 1) % g.n, (i + 1) % g.n)
+        if x.params[ties + i] != 0.0 {
+            let from = std.f64.round(left) - if i > 0 && x.params[first + i] <= x.params[first + before] { 1.0 } else { 0.0 }
+            block(mut v, from, floor - high, left + side + 3.0 - from, high, rgb(ink))
+        }
+        if x.params[ties + after] != 0.0 {
+            let to = std.f64.round(left + g.wide) + if after > 0 && x.params[first + i] <= x.params[first + after] { 1.0 } else { 0.0 }
+            let from = left + g.wide - side - 3.0
+            block(mut v, from, floor - high, to - from, high, rgb(ink))
+        }
+    }
+}
+
+priv fn paint_light(mut v: ui.View<Msg>, g: StepFxRows, step: u64, part: f64, calm: bool) {
+    let left = LANE_NAMES_W + g.wide * step.to_f64()
+    block(mut v, left, g.bars + g.high, g.wide - 1.0, 3.0, rgb(SIGNAL))
+    if !calm { block(mut v, left + (g.wide - 2.0) * part, g.bars, 2.0, g.high, rgb(SIGNAL)) }
+}
+
+// A darker ground under every second group of four, in one piece, or seams show between the steps.
+priv fn paint_fours(mut v: ui.View<Msg>, g: StepFxRows, top: f64, h: f64) {
+    for k in 0..g.n / 8 + 1 {
+        let from = std.f64.round(g.wide * (8 * k + 4).to_f64())
+        let to = std.f64.min(g.w, std.f64.round(g.wide * (8 * k + 8).to_f64()))
+        block(mut v, LANE_NAMES_W + from, top, to - from, h, rgb(MAP_VIEW))
+    }
+}
+
+priv fn paint_signs(mut v: ui.View<Msg>, m: Model, x: session.Device, g: StepFxRows) {
+    let moves = x.params[catalog.STEP_MOVES.to_u64()].to_u32()
+    block(mut v, LANE_NAMES_W, g.signs, g.w, STEP_SIGNS_H, rgb(TROUGH))
+    paint_fours(mut v, g, g.signs, STEP_SIGNS_H)
+    for i in 0..g.n {
+        let way = x.params[catalog.STEP_WAYS.to_u64() + i]
+        let left = LANE_NAMES_W + std.f64.round(g.wide * i.to_f64())
+        // The words for it stand below where they fit.
+        let worded = g.wide >= 44.0 && moves != catalog.STEP_NOTHING
+        let middle = g.signs + if worded { 10.0 } else { STEP_SIGNS_H / 2.0 }
+        move_sign(mut v, std.f64.round(left + g.wide / 2.0), middle, moves, way, rgb(step_fx_ink(m, x, true, i)))
+        if worded { write(mut v, way_text(m.prefs.notes, x.params, way), left, g.signs + 19.0, g.wide, 12.0, TEXT, ui.Font.aligned(10.0, 0, .Center)) }
+    }
+}
+
+// An arrow in the direction of the move, longer for a longer one; growing bars for the echo, and a short line for none.
+priv fn move_sign(mut v: ui.View<Msg>, x: f64, y: f64, moves: u32, way: f64, ink: ui.Color) {
+    let far = std.f64.abs(way) / 100.0
+    if way == 0.0 || moves == catalog.STEP_ECHO && way < 0.0 { block(mut v, x - 4.0, y - 1.0, 8.0, 2.0, ink); return }
+    if moves == catalog.STEP_ECHO {
+        for k in 0..1 + std.f64.round(3.0 * far).to_u64() {
+            let high = 14.0 - 3.0 * k.to_f64()
+            block(mut v, x - 8.0 + 5.0 * k.to_f64(), y + 7.0 - high, 2.0, high, ink)
+        }
+        return
+    }
+    let long = std.f64.round(7.0 + 9.0 * far)
+    let up = way > 0.0
+    for k in 0..4 {
+        let (at, wide) = (k.to_f64(), 2.0 + 2.0 * k.to_f64())
+        if moves == catalog.STEP_PAN {
+            block(mut v, if up { x + long / 2.0 - 1.0 - at } else { x - long / 2.0 + at }, y - wide / 2.0, 1.0, wide, ink)
+        } else {
+            block(mut v, x - wide / 2.0, if up { y - long / 2.0 + at } else { y + long / 2.0 - 1.0 - at }, wide, 1.0, ink)
+        }
+    }
+    if moves == catalog.STEP_PAN { block(mut v, x - long / 2.0, y - 1.0, long, 2.0, ink) } else { block(mut v, x - 1.0, y - long / 2.0, 2.0, long, ink) }
+}

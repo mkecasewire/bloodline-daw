@@ -1,0 +1,20 @@
+namespace app;
+
+test "harmony staff names the measured notes and forgets them after four seconds" {
+    let (r, id) = metered("Pitch and harmony")
+    let report = report_of(0.0, -8.0, -6.0, -6.0)
+    report.append_move([1.0f32, 60.0, 64.0, -1.0])
+    assert r.m.measured_effect(id, report)
+    r.redraw()
+    let text = painted_text(r)
+    assert text.contains("In ${r.m.pitch_text(60)}") && text.contains("1 ${r.m.pitch_text(64)}") && text.contains("2 –")
+    report[WATCHED] = 5.0
+    report[WATCHED + 1] = 62.0
+    assert r.m.measured_effect(id, report)
+    assert r.m.effect_meters.harmony.notes[0][0] == 60.0
+    report[WATCHED] = 5.1
+    assert r.m.measured_effect(id, report)
+    assert r.m.effect_meters.harmony.notes[0] == STAFF_GAP
+    report[WATCHED + 1] = 900.0
+    assert !r.m.measured_effect(id, report)
+}

@@ -80,8 +80,8 @@ pub fn Listener.new(rate: f64) -> Option<Listener> {
         rate
         every
         frames: 0
-        low: audio.CytomicSvf.new_at_sr(3000.0, 0.5412, rate.to_f32())
-        lower: audio.CytomicSvf.new_at_sr(3000.0, 1.3066, rate.to_f32())
+        low: audio.CytomicSvf.new(3000.0, 0.5412, rate.to_f32())
+        lower: audio.CytomicSvf.new(3000.0, 1.3066, rate.to_f32())
         heard: Vec.filled(detector_at(rate / every.to_f64()).span() / 2, 0.0)
     })
 }

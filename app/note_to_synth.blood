@@ -5,10 +5,9 @@ namespace app;
 /// Asks the host to take the note of this clip apart.
 priv const TAKE_APART: u32 = 337
 priv const TONES_W: f64 = 470.0
-priv const TONES_H: f64 = 372.0
+priv const TONES_H: f64 = 462.0
 priv const TONES_PICTURE_H: f64 = 130.0
-/// The picture shows this many multiples at the most, and goes down this far in dB.
-priv const TONES_SHOWN: u64 = 64
+/// Dynamic range of the picture in dB.
 priv const TONES_DEEP: f64 = 60.0
 /// From where on the panel names what does not fit: noise beside the multiples, tones between them, cents and dB.
 priv const TONES_NOISY: f64 = 0.1
@@ -19,6 +18,8 @@ priv const TONES_VIBRATO: f64 = 10.0
 @derive(Copy)
 pub enum NoteTonesMsg {
     Open
+    Keep { count: u64 }
+    Compare
     /// Makes the instrument of a new track, the Wavetable or Harmonics.
     Use { kind: u32 }
     /// Plays the recording itself.
@@ -37,8 +38,9 @@ pub struct NoteTones {
     heard: Option<Vec<f64>> = .None
     tones: Option<resynth.Tones> = .None
     harmonics: resynth.ToneSettings = resynth.ToneSettings { values: [] }
-    /// The strength of each multiple in the recording and as Harmonics plays it, from 0 to 1 over the height of the picture.
-    bars: Vec<(f64, f64)> = []
+    keep: u64 = 0
+    original: bool = false
+    previewed: bool = false
     /// How many multiples are strong enough for the picture, also those that it has no room for.
     strong: u64 = 0
 }
@@ -72,6 +74,23 @@ pub fn Model.on_note_tones(mut m: Model, msg: NoteTonesMsg) {
             m.notice = "Taking the note of “${c.name}” apart…"
             m.ask(TAKE_APART, clip.to_f64())
         }
+        .Keep { count } => {
+            let .Some(t) = m.tones.tones else { return }
+            let n = std.num.clamp(count, 1, t.count)
+            if n == m.tones.keep { return }
+            let filtered = kept_tones(t, n)
+            m.tones.harmonics = filtered.harmonics()
+            m.tones.keep = n
+            m.tones.original = true
+            m.tones.previewed = true
+            m.ask(TAKE_APART, -n.to_f64())
+        }
+        .Compare => {
+            if m.tones.keep == 0 { return }
+            m.ask(TAKE_APART, if m.tones.original { -129.0 } else { -m.tones.keep.to_f64() })
+            m.tones.original = !m.tones.original
+            m.tones.previewed = true
+        }
         .Use { kind } => use_tones(mut m, kind)
         .Sampler => {
             let (clip, part) = (m.tones.clip, (m.tones.offset, m.tones.dur))
@@ -83,6 +102,7 @@ pub fn Model.on_note_tones(mut m: Model, msg: NoteTonesMsg) {
 }
 
 priv fn close_tones(mut m: Model) {
+    if m.tones.previewed { m.ask(TAKE_APART, 0.0) }
     m.tones = NoteTones {}
     if m.menu is .NoteTones { m.menu = .None }
     m.stale = true
@@ -109,10 +129,10 @@ priv fn check_note_tones(mut m: Model) {
         return
     }
     let harmonics = t.harmonics()
-    let (heard, plays) = (t.mean(0.0, 0.1), t.harmonics_plays(harmonics))
+    let heard = t.mean(0.0, 1.0)
     let most = 1.0e-9f64
     for x in heard { most = std.f64.max(most, x) }
-    m.tones.bars = [(tone_height(heard[k] / most), tone_height(plays[k] / most)) for k in 0..std.num.min(heard.len(), TONES_SHOWN)]
+    m.tones.keep = t.count
     m.tones.strong = [x for x in heard if tone_height(x / most) > 0.0].len()
     m.tones.harmonics = harmonics
     m.tones.tones = .Some(move t)
@@ -137,7 +157,7 @@ priv fn use_tones(mut m: Model, kind: u32) {
     let .Some(found) = m.song.clip(m.tones.clip) else { return }
     let c = found.to_owned()
     let (waves, settings): (Vec<f32>, Vec<(u32, f64)>) = if m.tones.tones is .Some(t) {
-        if kind == catalog.ADDITIVE { ([], m.tones.harmonics.values.clone()) } else { let waves = t.waves(); let s = t.wavetable(waves); (waves, s.values.clone()) }
+        if kind == catalog.ADDITIVE { ([], m.tones.harmonics.values.clone()) } else { let kept = kept_tones(t, m.tones.keep); let waves = kept.waves(); let s = kept.wavetable(waves); (waves, s.values.clone()) }
     } else { return }
     let name = new_track_name(m, "${c.name} tones")
     let table = 0u32
@@ -155,7 +175,7 @@ priv fn use_tones(mut m: Model, kind: u32) {
     }
     m.song.commit()
     if table != 0 {
-        m.table.pictures.push(TablePicture { id: table, points: table_points(waves) })
+        m.table.pictures.push(TablePicture { id: table, points: table_points(waves, PICTURE_WAVES) })
         m.table.made.push((table, move waves))
         m.ask(OWN_TABLE, table.to_f64())
     }
@@ -207,20 +227,7 @@ priv fn draw_note_tones(mut v: ui.View<Msg>, m: Model) {
         v.col("tones", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 6.0 }) { mut v =>
             whole_line(mut v, "title", "The tones of “${x.name}”", 13.0, ui.FACE_SEMIBOLD, TEXT)
             whole_line(mut v, "pitch", "${own_pitch(m.prefs.notes, t.hz)}. ${counted(x.strong, "multiple")} over ${short_number(t.seconds, 1)} s.", 11.0, 0, DIM_TEXT)
-            let (w, h) = (TONES_W - 30.0, TONES_PICTURE_H)
-            v.stack("picture", ui.Box { w: px(w), h: px(h) }) { mut v =>
-                v.decorative()
-                paper(mut v, w, h)
-                let step = (w - 8.0) / x.bars.len().to_f64()
-                for k in 0..x.bars.len() {
-                    let (heard, plays) = x.bars[k]
-                    let left = 4.0 + k.to_f64() * step
-                    let wide = std.f64.min(24.0, std.f64.max(1.0, step - 1.0))
-                    block(mut v, left, h - 2.0 - (h - 8.0) * heard, wide, (h - 8.0) * heard, rgb(FILL))
-                    if plays > 0.0 { block(mut v, left, h - 3.0 - (h - 8.0) * plays, wide, 2.0, rgb(LINK)) }
-                }
-            }
-            whole_line(mut v, "key", "Bars: the recording as it begins. Lines: Harmonics.", 10.0, 0, DIM_TEXT)
+            tones_history(mut v, m, t, TONES_W - 30.0, TONES_PICTURE_H)
             let words = tones_words(m.prefs.notes, t, x.harmonics.off)
             for i in 0..words.len() { v.col_ix(i, ui.Box { h: px(16.0) }) { mut v => whole_line(mut v, "words", words[i], 11.0, 0, TEXT) } }
             v.space()

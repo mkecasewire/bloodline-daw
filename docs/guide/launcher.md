@@ -158,6 +158,7 @@ times slower or faster than a loop that follows it.
 2. Click **Go** on a cell, or on a row to start all of its cells together. If the song is
    stopped, this starts it.
 3. The cell shows **Next** until it starts and **Live** while it plays. Click **Next** to cancel.
+   A ring in a playing cell goes round with its loop. A waiting cell shows the beats until it starts.
 4. **Stop** silences a track. **Back** returns it to the song at the current place. **All back**
    does that for every track.
 
@@ -343,9 +344,12 @@ An export contains the crossfader. A frozen track is still faded by it.
 3. Click **Capture** or **Stop** to end. The capture also ends if you move the playhead, change
    the tempo, turn on the loop or remove a cell that is playing.
 
-If something in the song would be replaced, Bloodline asks first. Choose **Add to song**,
-**Discard**, or **Not now** to decide later with the **Capture** button. A performance that waits
-is not saved with the project.
+While it runs, a picture below the grid shows the song that you are making: a line for each track, a block for each time it
+played a cell, a thin line where you stopped it, and dots for the notes you played.
+
+At the end a card says how long the performance is, which tracks are in it, where in the song it goes and what it would replace.
+Choose **Add to song**, **Discard**, or **Not now** to decide later with the **Capture** button. If it replaces nothing, pressing
+a pad for **Capture** once more adds it too. A performance that waits is not saved with the project.
 
 Moves of the crossfader go into its automation lane, without turning on **Write**.
 

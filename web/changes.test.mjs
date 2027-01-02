@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { QUAD, QUAD_OVERLAY, STRIDE, STROKE, STROKE_KIND, TRI } from './blood-ui/abi.js'
+import { QUAD, QUAD_OVERLAY, STRIDE, STROKE, STROKE_KIND, TRI, NO_CLIP } from './blood-ui/abi.js'
 import { createChanges } from './blood-ui/changes.js'
 
-/** A frame of rectangles `[x, y, w, h, ink, shadow]`, texts `[x, y, w, h, text]` and strokes `[kind, numbers from the first point to half the width]`. */
-function frame(quads, texts = [], strokes = []) {
+/** A frame of rectangles `[x, y, w, h, ink, shadow]`, texts `[x, y, w, h, text]`, strokes `[kind, numbers from the first point to half the width]` and triangles `[ax, ay, bx, by, cx, cy]`. */
+function frame(quads, texts = [], strokes = [], tris = []) {
   const data = new DataView(new ArrayBuffer(quads.length * STRIDE.quad))
   quads.forEach(([x, y, w, h, ink = 1, shadow = 0], i) => {
     const at = i * STRIDE.quad
@@ -17,9 +17,15 @@ function frame(quads, texts = [], strokes = []) {
     numbers.forEach((v, k) => lines.setFloat32(i * STRIDE.stroke + STROKE.ctrl + 4 * k, v, true))
     lines.setUint32(i * STRIDE.stroke + STROKE.meta + 12, kind, true)
   })
+  const faces = new DataView(new ArrayBuffer(tris.length * STRIDE.tri))
+  tris.forEach(([ax, ay, bx, by, cx, cy], i) => {
+    const at = i * STRIDE.tri
+    ;[ax, ay, bx, by, cx, cy].forEach((v, k) => faces.setFloat32(at + TRI.a + 4 * k, v, true))
+  })
   const bounds = new Float32Array(4)
   return {
     quads: new Uint8Array(data.buffer), count: quads.length, clips: new Uint8Array(0), strokes: new Uint8Array(lines.buffer), strokeCount: strokes.length,
+    tris: new Uint8Array(faces.buffer), triCount: tris.length,
     runs: texts.map(([x, y, w, h, text]) => ({ x, y, w, h, text, bounds, radii: null, ink: 'black' })),
   }
 }
@@ -41,7 +47,7 @@ test('an unchanged frame paints nothing', () => {
   assert.deepEqual(after(frame(wave), frame(wave)), [])
 })
 
-test('a moved triangle is painted where it was and where it is', () => {
+test('a moved triangle is painted where it was and where it is (one box)', () => {
   const tri = (x) => {
     const data = new DataView(new ArrayBuffer(STRIDE.tri))
     ;[x, 10, x + 20, 10, x, 30].forEach((v, k) => data.setFloat32(4 * k, v, true))
@@ -50,6 +56,20 @@ test('a moved triangle is painted where it was and where it is', () => {
   const page = (x) => ({ ...frame(wave), tris: tri(x), triCount: 1 })
   const rects = after(page(40), page(50))
   assert.deepEqual(rects, [[39, 9, 71, 31]])
+})
+
+test('a moved triangle is painted where it was and where it is (any boxes)', () => {
+  const tri = (x) => {
+    const data = new DataView(new ArrayBuffer(STRIDE.tri))
+    data.setFloat32(TRI.a, x, true); data.setFloat32(TRI.a + 4, 10, true)
+    data.setFloat32(TRI.b, x + 20, true); data.setFloat32(TRI.b + 4, 10, true)
+    data.setFloat32(TRI.c, x + 10, true); data.setFloat32(TRI.c + 4, 30, true)
+    data.setUint32(TRI.clip, NO_CLIP, true)
+    return { ...frame(wave), tris: new Uint8Array(data.buffer), triCount: 1 }
+  }
+  const rects = after(tri(40), tri(50))
+  assert(rects.some((r) => r[0] <= 40 && r[2] >= 60), JSON.stringify(rects))
+  assert(rects.some((r) => r[0] <= 50 && r[2] >= 70), JSON.stringify(rects))
 })
 
 test('what comes or goes in the middle leaves the rest alone', () => {
@@ -81,6 +101,13 @@ test('a playhead stays thin where it crosses a clip that changed', () => {
   assert.deepEqual(rects, [[300, 0, 301, 500], [0, 200, 901, 250], [302, 0, 303, 500]])
 })
 
+test('places close together are one rectangle if asked, and far ones are not', () => {
+  const changes = createChanges(undefined, 2000)
+  changes.next(frame([[300, 0, 1, 100], [700, 0, 5, 5]]), ['a', 'a'], 1000, 500, 1)
+  const [rects] = changes.next(frame([[310, 0, 1, 100], [700, 0, 5, 6]]), ['a', 'a'], 1000, 500, 1)
+  assert.deepEqual(rects, [[300, 0, 311, 100], [700, 0, 705, 6]])
+})
+
 test('a long waveform that moved is painted in its own place', () => {
   const page = (x) => frame([...wave, ...Array.from({ length: 700 }, (_, i) => [x + i / 2, 200, 0.5, 20 + i % 30]), ...wave])
   const rects = after(page(100), page(110))
@@ -98,6 +125,11 @@ test('a changed triangle is painted in the box around it', () => {
     return whole
   }
   assert.deepEqual(after(page(10), page(14)), [[9, 19, 25, 31]])
+})
+
+test('a moved triangle is painted where it was and where it is (two boxes)', () => {
+  const rects = after(frame(wave, [], [], [[10, 20, 18, 20, 14, 28]]), frame(wave, [], [], [[30, 20, 38, 20, 34, 28]]))
+  assert.deepEqual(rects, [[9, 19, 19, 29], [29, 19, 39, 29]])
 })
 
 test('a changed line, curve or arc is painted in the box around it', () => {
@@ -174,6 +206,26 @@ test('the page and what floats above it are compared apart', () => {
   const whole = page(20, 12)
   assert.deepEqual(changes.inside(whole, 1, [0, 0, 500, 9], 1).runs.map((r) => r.text), ['menu'])
   assert.equal(changes.inside(whole, 0, [0, 0, 500, 9], 1).count, 1)
+})
+
+test('a changed triangle is painted in the box around it, also far away', () => {
+  const face = (x, y) => {
+    const data = new DataView(new ArrayBuffer(STRIDE.tri))
+    ;[x, y, x + 20, y, x + 10, y + 16].forEach((v, k) => data.setFloat32(4 * k, v, true))
+    return new Uint8Array(data.buffer)
+  }
+  const page = (x, y) => {
+    const f = frame(wave)
+    f.tris = face(x, y)
+    f.triCount = 1
+    return f
+  }
+  assert.deepEqual(after(page(10, 20), page(40, 20)), [[9, 19, 31, 37], [39, 19, 61, 37]])
+  const changes = createChanges()
+  changes.next(page(10, 20), ['a', 'a'], 1000, 500, 1)
+  changes.next(page(40, 20), ['a', 'a'], 1000, 500, 1)
+  assert.equal(changes.inside(page(40, 20), 0, [9, 19, 31, 37], 1).triCount, 0)
+  assert.equal(changes.inside(page(40, 20), 0, [39, 19, 61, 37], 1).triCount, 1)
 })
 
 test('a shape that moves after a picture has loaded is painted where it was and where it is', () => {

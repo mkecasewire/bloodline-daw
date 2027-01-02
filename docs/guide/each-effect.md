@@ -67,6 +67,11 @@ goes. Raise **Less bass** if the kick pulls everything else down: it then hears 
 itself stays. **Mid/side** treats the middle and the sides apart. **Colour** adds overtones while it turns down. It can follow
 another track, like the **Compressor**.
 
+The needle beside the settings shows how much it turns down now. In the green field, from 1 to 4 dB, it holds a group together; in the
+red one, from 8 dB, it is mostly too much. The pale line behind it is the last four seconds: it should go up and down with the beat. The
+thick mark is **At most**, which the needle never passes. With **Mid/side** there are two needles, black for the middle and blue for the
+sides. The bar at the bottom is pale for the bass that **Less bass** leaves out.
+
 ## Harshness: take the whistle out of a sound
 
 **Harshness** finds narrow tones that stick out of what is around them and turns them down for as long as they do. You need not know their frequency.
@@ -105,8 +110,11 @@ microphone later, and the amp turns low notes differently from high ones, so som
 2. Press **Fit to…** and choose the other track. The song plays, and Bloodline listens to eight seconds in which both can be heard.
 3. It sets the effect so that both together have the most bass. **Undo** takes that back.
 
-**Both agree** shows how well it fits while the song plays: 0 means that the two cancel, 50 that they have nothing to do with each
-other and 100 that every wave adds up. You can also set it by hand:
+The picture beside the settings lays both sounds over each other, as they were at the last strong hit: this track in blue and the other one
+in grey. Drag the blue wave until its hills lie on the grey ones. That sets **Delay**, also while the song is stopped.
+
+**Together now** says how well they go together: 0% means that the two cancel, 50% that they have nothing to do with each
+other and 100% that every wave adds up. **Before** is the same without the effect. You can also set it with the controls:
 
 - **Upside down** flips the wave. Try it first.
 - [**Delay**](words.md#delay) makes this track later, by up to 10 milliseconds. Sound takes about 2.9 milliseconds for a metre.
@@ -151,6 +159,7 @@ level. **Boom** adds to it. Lower **Mix** to put the result under the original d
 Put a **Noise remover** first on the track. With **Follow** on it finds the noise by itself in the pauses between words,
 which takes a moment after you press Play. That suits a voice. For music with long notes, teach it instead: press
 **Learn noise** and let one second of the noise alone be heard. It saves the noise with the song and turns **Follow** off.
+In a small window, **Learned levels** shows the fifteen levels of that noise in place of the picture, to change them by hand.
 
 - **Amount** is how far down the noise goes. **Care** keeps quiet parts of the voice, and with less of it more noise goes.
 - **Floor** is the level below which nothing is taken away, so that the pauses do not sound dead.
@@ -288,6 +297,8 @@ sum is never more than 3 dB louder than what you played.
    With several bands, the level of each says how strong it is beside the others. With one band, **1 Level** is a plain level.
 3. Set **Bands** to **Two** or **Three** to bend only some of the sound. Each band has a kind, a drive, a level and an **On** switch.
    A band that is off stays clean. Keep the lowest one off for a bass with a clean bottom.
+   In a wide window, click a band in the picture or its tab to see only its settings, and drag a border to move it.
+   Blue above the grey spectrum is what the effect added. **General** brings back the settings that all bands share.
 4. **Tone before** and **Low cut** change what gets distorted. **Tone after** and **High cut** tame what comes out.
 5. If the noise between notes gets loud, raise **Gate** from its lowest value, where it is off.
 6. [**Feedback**](words.md#feedback) sends the sound round again, at the note of **Feedback pitch**. It can scream. It stops when nothing comes in.
@@ -314,6 +325,10 @@ It follows the phase of the sound to reinforce the lows. They can dip briefly as
    **Bass, same** follows them at their own pitch, and **Kicks** follows each hit.
 2. Turn up **Deep tone** and compare with the effect off. **Fall** is how long the tone rings on when the sound has died away.
 3. For a kick, choose the note under **Kick ends on**, or press the button with the key of the song in the title bar of the effect.
+
+The picture beside the settings shows the lows of the sound in grey and the added tone in colour, from 20 to 200 Hz, with the note and the frequency of
+the tone. While a tone falls, a line shows its way. Large speakers play from about 50 Hz and small ones from about 90 Hz. A sentence says when small
+speakers leave out the whole tone.
 
 - **From** and **To** are the lowest and highest tone it may add. A note outside of them gets none. In **Bass, octave** a low E on a bass (41 Hz) would
   need 21 Hz, so nothing is added there; use **Bass, same** for such notes.
@@ -376,7 +391,8 @@ keeps the ringing below the maximum level when a sound hits the notes exactly.
   Moving playback, looping back or stopping clears the captured sound.
 - **Tape** slows to a halt with **Stop** on. Turn it off to start up again.
   **Tape time** sets the length in beats.
-- **Gate** plays a rhythm with the volume. The default **Gate pattern**,
+- **Gate** plays a rhythm with the volume. Click the flaps right of the settings to open or silence its 16 steps, or type the
+  pattern as a number. The default **Gate pattern**,
   `21845`, opens every other sixteenth. For a pulse on each quarter note,
   try `4369`. To make your own pattern, give the first step 1, the second 2,
   the third 4 and so on, doubling each time for 16 steps. Add up the steps
@@ -389,14 +405,17 @@ keeps the ringing below the maximum level when a sound hits the notes exactly.
 
 Put **Step effect** on a pad, a chord or a drum loop and choose a pattern under **Choose sound**. Then make it your own.
 
-- Drag across the upper lane to draw the level of the steps. **Steps** and **Length** set how many there are and how long each is.
-  The pattern keeps to the [bars](words.md#bar) of the song, wherever you start.
+- Drag across the large bars to draw the level of the steps. **Steps** and **Length** set how many there are and how long each is.
+  Steps that you cut off come back when you make the pattern longer again. The pattern keeps to the [bars](words.md#bar) of the song,
+  wherever you start, and a red light shows the step that sounds.
+- **Copy first half** repeats the first half in the second. **Turn around** plays the steps backwards, **Move by one** starts them one
+  step later, and **By chance** makes a new pattern. Each is one step to undo.
 - **Attack**, **Hold** and **Release** follow each other within a step, in percent of its length. With all of it in **Hold** the steps
   are hard, with a long **Attack** and **Release** they flow. **Depth** lets some of the sound through between them.
-- **Tied** joins a step to the one before, so that both are one long step. **Swing** delays every second one.
-- **Moves** chooses what the lower lane does: **Cutoff**, **Pan**, **Pitch** or **Echo**. Drag up or down from its middle.
+- **Tied** joins a step to the one before, so that both are one wide bar. **Swing** delays every second one.
+- The buttons above the bars choose what the signs below them do: **Cutoff**, **Pan**, **Pitch** or **Echo**. Drag a sign up or down.
   **Range** says how far a full move goes. That is five octaves of cutoff, an octave of pitch, or all the way to one side.
-  Only steps above the middle go to the echo, which goes on after them. **Echo gap** is the time between two echoes in steps.
+  Only steps that are dragged up go to the echo, which goes on after them. **Echo gap** is the time between two echoes in steps.
 - With the keyboard, **Left** and **Right** go from step to step and **Up** and **Down** change one, with **Shift** a little at a time.
   Double-click a step to type its value, or right-click it to automate it.
 
@@ -572,6 +591,10 @@ After you stop, the last of a long tail fades out within 30 seconds.
 4. **Turn** moves the whole picture to the left or right.
 5. Look at **Mono loses** at the top of the panel. It says how much quieter the sound is on one speaker than on two. Around 3 dB is common for a wide
    sound. If it is much more, turn up **Narrow if too wide**, which turns the sides down whenever they are louder than the middle.
+
+The picture beside the settings has a spoke for each range, from **Bass** at the top to **Air**. In the middle a range is mono, and
+the further out it reaches, the wider it is: grey before the effect, blue after it. A red spoke means that left and right work
+against each other, and the sentence below says how much of it mono loses.
 
 **Pitch difference** and **Time difference** set how far apart the two sides are. **Widen up to** leaves the highest sounds as they were.
 

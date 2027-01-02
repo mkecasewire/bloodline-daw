@@ -1,0 +1,206 @@
+/// The look of "Finish for release": three named steps, a fair comparison, and the same save choices as before.
+namespace app;
+
+priv const FINISH_W: f64 = 520.0
+
+/// Draws the panel.
+pub fn draw_finish(mut v: ui.View<Msg>, m: Model) {
+    let omissions = if m.finish.stage is .Settings { m.export_omissions() } else { ExportOmissions {} }
+    let w = std.f64.min(FINISH_W, std.f64.max(280.0, m.w - 16.0))
+    let want = match m.finish.stage {
+        .Settings => 340.0 + omissions.height()
+        .Mixing | .Working => 280.0
+        .Ready => 640.0
+    }
+    let h = std.f64.min(want, std.f64.max(220.0, m.h - 16.0))
+    let t = pora_theme(m)
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
+        v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+            v.on_click(Msg.Finish { action: .Ignore })
+            v.decorative()
+            v.col("page", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 8.0 }) { mut v =>
+                finish_title(mut v, "Finish for release", 14.0, ui.FACE_SEMIBOLD, TEXT)
+                finish_title(mut v, "Makes the whole mix even and loud enough to publish. Your song does not change.", 11.0, 0, DIM_TEXT)
+                finish_steps(mut v, m, t)
+                v.scroll("body", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.col("content", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                        match m.finish.stage {
+                            .Settings => finish_settings(mut v, m, t)
+                            .Mixing | .Working => finish_progress(mut v, m, t)
+                            .Ready => finish_result(mut v, m, t)
+                        }
+                    }
+                }
+                draw_omissions(mut v, omissions, m.finish.include_marked, false, true)
+                v.row("buttons", ui.Box { w: .Fill, h: px(26.0), gap: 8.0 }) { mut v => finish_buttons(mut v, m) }
+            }
+        }
+    }
+}
+
+priv fn finish_title(mut v: ui.View<Msg>, text: str, size: f32, face: u8, colour: u32) {
+    let style = v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(rgb(colour)) })
+    v.text_box("t-$text", text, .Fill, px(size.to_f64() + 5.0), style)
+}
+
+priv fn finish_now(m: Model) -> str {
+    match m.finish.stage {
+        .Settings => "Choose the goal"
+        .Mixing => "Mixing the song"
+        .Working => "Working on the sound"
+        .Ready => if m.finish.heard != 0 { "Listen" } else { "Save" }
+    }
+}
+
+priv fn finish_steps(mut v: ui.View<Msg>, m: Model, t: poraui.theme.Theme) {
+    let now = finish_now(m)
+    v.row("steps", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+        let names = ["Choose the goal", "Listen", "Save"]
+        for i in 0..names.len() {
+            let name = names[i]
+            v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+                let on = now == name || (m.finish.stage is .Mixing | .Working && name == "Choose the goal")
+                // The space keeps the last letter whole, as Blood guesses the width of a word.
+                poraui.chip(mut v, "step-$i", "$name\u{a0}", t, poraui.Chip { variant: if on { .Primary } else { .Soft }, size: .Sm })
+            }
+        }
+        finish_title(mut v, now, 11.0, ui.FACE_SEMIBOLD, TEXT)
+    }
+}
+
+priv fn does(mut v: ui.View<Msg>, label: str, look: Look, w: f64, action: FinishAction) {
+    button(mut v, label, label, look, w, 26.0, false, Msg.Finish { action })
+    if look is .On { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
+}
+
+priv fn finish_buttons(mut v: ui.View<Msg>, m: Model) {
+    let stage = m.finish.stage
+    if stage is .Ready { does(mut v, "Change settings", .Plain, 110.0, .Again) }
+    v.space()
+    button(mut v, "close", "Close", .Plain, 74.0, 26.0, false, Msg.Escape)
+    let (label, action): (str, FinishAction) = match stage {
+        .Settings => ("Start", .Start)
+        .Mixing | .Working => ("Stop", .Stop)
+        .Ready => ("Save ${format_label(m.finish_format())}", .Save)
+    }
+    button(mut v, "main", label, if stage is .Settings | .Ready { .On } else { .Plain }, 84.0, 26.0, false, Msg.Finish { action })
+}
+
+priv fn finish_settings(mut v: ui.View<Msg>, m: Model, t: poraui.theme.Theme) {
+    let f = m.finish
+    finish_title(mut v, "Goal", 11.0, 0, TEXT)
+    v.row("goals", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+        for i in 0..TARGETS.len() { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+            does(mut v, TARGETS[i].0, if f.target.to_u64() == i { .On } else { .Plain }, 92.0, .Target { index: i.to_u32() })
+        } }
+    }
+    finish_title(mut v, TARGETS[f.target.to_u64()].1, 11.0, 0, DIM_TEXT)
+    finish_title(mut v, "Amount", 11.0, 0, TEXT)
+    v.row("amounts", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+        for i in 1..5 { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
+            let percent = i.to_u32() * 25
+            does(mut v, "$percent%", if f.percent == percent { .On } else { .Plain }, 92.0, .Amount { percent })
+        } }
+    }
+    let how = if f.percent == 100 { "Goes all the way to the goal." } else { "Goes ${f.percent}% of the way to the goal, and changes the sound less." }
+    finish_title(mut v, how, 11.0, 0, DIM_TEXT)
+    let words = f.problem.split("\n")
+    for i in 0..std.num.min(2, words.len()) { finish_title(mut v, words[i], 11.0, 0, RED) }
+    let _ = t
+}
+
+priv fn finish_progress(mut v: ui.View<Msg>, m: Model, t: poraui.theme.Theme) {
+    let f = m.finish
+    let mixing = f.stage is .Mixing
+    let part = if mixing { f.progress * 0.5 } else { 0.5 + f.progress * 0.5 }
+    let name = if mixing { "Mixing the song" } else { "Working on the sound" }
+    finish_title(mut v, name, 12.0, ui.FACE_SEMIBOLD, TEXT)
+    let width = std.f64.max(160.0, std.f64.min(FINISH_W, m.w - 48.0) - 32.0).to_f32()
+    poraui.progress_bar(mut v, "work", name, if mixing { .Some(part.to_f32()) } else { .None }, t, poraui.Progress { width, height: 8.0, show_value: mixing })
+    if mixing { finish_title(mut v, "Mixing the song, ${(f.progress * 100.0).to_u32()}%", 11.0, 0, TEXT) }
+    else { finish_title(mut v, "This step takes the longest. A long song can need a minute or more.", 11.0, 0, DIM_TEXT) }
+    finish_title(mut v, "You can close this and keep working. The result will be waiting here.", 11.0, 0, DIM_TEXT)
+}
+
+priv fn loud_share(lufs: f64, goal: f64) -> f32 {
+    if lufs <= SILENT { return 0.0 }
+    let low = std.f64.min(goal - 12.0, -36.0)
+    let high = std.f64.max(goal + 6.0, -4.0)
+    std.f64.clamp((lufs - low) / (high - low), 0.0, 1.0).to_f32()
+}
+
+priv fn finish_meter(mut v: ui.View<Msg>, key: str, name: str, lufs: f64, goal: f64, t: poraui.theme.Theme, width: f32) {
+    v.col(key, ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+        finish_title(mut v, "$name ${level_text(lufs, "LUFS")}, goal ${signed(goal)} LUFS", 11.0, 0, TEXT)
+        poraui.meter(mut v, "bar", "$name loudness against the goal", loud_share(lufs, goal), t, poraui.Progress { width, height: 8.0, show_value: false, color: .Accent })
+    }
+}
+
+priv fn finish_result(mut v: ui.View<Msg>, m: Model, t: poraui.theme.Theme) {
+    let f = m.finish
+    if f.report.len() < REPORT { return }
+    let goal = f.report[GOAL]
+    let width = std.f64.max(160.0, std.f64.min(FINISH_W, m.w - 48.0) - 32.0).to_f32()
+    finish_title(mut v, "Listen", 12.0, ui.FACE_SEMIBOLD, TEXT)
+    finish_meter(mut v, "before", "Before", f.report[LUFS], goal, t, width)
+    finish_meter(mut v, "after", "After", f.report[AFTER + LUFS], goal, t, width)
+    finish_title(mut v, "True peak before ${level_text(f.report[DBTP], "dBTP")}, after ${level_text(f.report[AFTER + DBTP], "dBTP")}.", 11.0, 0, DIM_TEXT)
+    let changed = finish_changed(f.report)
+    if !changed.is_empty() { finish_title(mut v, changed, 11.0, 0, TEXT) }
+    let (first, second) = finish_words(f.report)
+    finish_title(mut v, first, 11.0, 0, TEXT)
+    if !second.is_empty() { finish_title(mut v, second, 11.0, 0, DIM_TEXT) }
+    let items = [
+        poraui.Item { key: "before", label: "Hear before" }
+        poraui.Item { key: "after", label: "Hear after" }
+    ]
+    let keys: [str] = if f.heard == 1 { ["before"] } else if f.heard == 2 { ["after"] } else { [] }
+    let selected = poraui.core.SelectedKeys.from_keys(keys, .Single)
+    v.row("listen", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+        poraui.toggle_button_group(mut v, "hear", items, selected, t, poraui.ToggleButtonGroup {
+            selection_mode: .Single, radius: .Sm, size: .Sm, detached: true
+        }, { ev => match ev {
+            .Toggle { index } => Msg.Finish { action: .HearPick { index } }
+            .Focus { nav } => Msg.Finish { action: .HearFocus { nav } }
+        } })
+        does(mut v, "Stop listening", if f.heard == 0 { .Off } else { .Plain }, 100.0, .Quiet)
+        if f.heard == 0 { v.describe(ui.DISABLED, "") }
+    }
+    v.row("loudness", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+        named_switch(mut v, "real", "Real loudness", "Real loudness", !f.fair, 110.0, 26.0, Msg.Finish { action: if f.fair { .Real } else { .Fair } })
+        finish_title(mut v, if f.fair { "Both play equally loud, so you hear the change in sound." } else { "Both play at the loudness of the files." }, 11.0, 0, DIM_TEXT)
+    }
+    if f.revision != m.song.revision() { finish_title(mut v, "The song has changed since this was made.", 11.0, 0, RED) }
+    finish_title(mut v, "Save", 12.0, ui.FACE_SEMIBOLD, TEXT)
+    let format = m.finish_format()
+    finish_title(mut v, "Format", 11.0, 0, TEXT)
+    group(mut v, "formats") { mut v =>
+        for x in EXPORT_FORMATS { if format_supported(x, m.export_ui.formats_mask) {
+            export_choice(mut v, format_name(x), format_label(x), x == format, false, 54.0, Msg.Finish { action: .Format { format: x } })
+        } }
+    }
+    finish_title(mut v, if is_lossy(format) { "Bit rate" } else { "Bit depth" }, 11.0, 0, TEXT)
+    if is_lossy(format) {
+        group(mut v, "bitrates") { mut v =>
+            for k in [128u32, 192, 256, 320] { if k < 320 || format is .Mp3 {
+                export_choice(mut v, "$k", "$k kbps", m.finish_bitrate() == k * 1000, false, 72.0, Msg.Finish { action: .Bitrate { bitrate: k * 1000 } })
+            } }
+        }
+    } else {
+        v.row("bits-row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            group(mut v, "bits") { mut v =>
+                for bits in [16u32, 24] { export_choice(mut v, "$bits", "$bits-bit", f.bits == bits, false, 60.0, Msg.Finish { action: .Bits { bits } }) }
+            }
+            finish_title(mut v, if f.bits == 16 { "With triangular dither" } else { "Without loss" }, 11.0, 0, DIM_TEXT)
+        }
+    }
+    v.row("details", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+        finish_title(mut v, "Details", 11.0, 0, TEXT)
+        button(mut v, "open", "Title, artist, picture\u{2026}", if m.export_ui.is_running() { .Off } else { .Plain }, 142.0, 24.0, false, Msg.Finish { action: .Details })
+        if m.export_ui.is_running() { v.describe(ui.DISABLED, "") }
+        finish_title(mut v, m.export_ui.said(), 11.0, 0, DIM_TEXT)
+    }
+    let lines = f.saved.split("\n")
+    for i in 0..std.num.min(2, lines.len()) { finish_title(mut v, lines[i], 11.0, 0, if f.over { RED } else { TEXT }) }
+}

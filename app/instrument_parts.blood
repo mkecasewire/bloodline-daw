@@ -52,6 +52,7 @@ priv fn drag_span(x: f64) -> f64 { if x < 0.0 { std.f64.min(-1.0, x) } else { st
 
 /// Moves what a handle holds by the way the pointer has gone since the press.
 pub fn Model.drag_handle(mut m: Model, id: u32, across: Option<u32>, up: Option<u32>, d: Drag, t: Touch) {
+    if m.song.device(id) is .Some(x) && x.kind == catalog.NOTE_PASS { m.drag_which(x.to_owned(), across, up, d, t); return }
     let slow = if d.shift { 0.1 } else { 1.0 }
     for (index, way) in [(across, (t.x - d.x) / drag_span(t.width)), (up, (d.y - t.y) / drag_span(t.height))] {
         let .Some(i) = index else { continue }
@@ -89,7 +90,9 @@ priv fn turning(mut v: ui.View<Msg>, m: Model, x: session.Device, p: catalog.Par
     let what = Editing.Turned { id, index, home: v.scope_id().child("typing") }
     let clear = invisible(mut v)
     v.button_box("press", p.name, .Fill, .Fill, clear, Msg.Edit { what })
-    describe_slider_about(mut v, travel_of(p, value), said_value(m.prefs.notes, x, index, p, value), m.about(.Some(.Setting { id, index })))
+    let about = m.about(.Some(.Setting { id, index }))
+    let help = if x.kind == catalog.PIPES && index < 12 { "${PIPE_WORDS[index.to_u64()]} $about" } else { about }
+    describe_slider_about(mut v, travel_of(p, value), said_value(m.prefs.notes, x, index, p, value), help)
     for fine in [false, true] {
         for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
             v.on_key(key, ui.Mods { shift: fine }, Msg.Device { msg: .Nudge { index, up, fine } })

@@ -175,8 +175,14 @@ Click **Save a copy** in that line.
 ## See what takes space, and make some
 
 1. Open **Preferences** and click **Files**, then **Space…**. Or press **Ctrl+K** and type **space**.
-   The largest song is at the top. Recordings that several songs share are counted once, in a line of their own.
-2. Click **Details…** beside a song to see what it uses. The buttons make room:
+   The largest song is at the top, and a bar beside each song compares it with that one. Recordings that several songs share are
+   counted once, in a line of their own.
+2. Look at the ring. Its middle says how much is still free. Point at a part, or go through them with the arrow keys, to see its
+   size and light up its line. Pointing at a line lights up its part. Parts too small to see are joined as **Others**. In a narrow
+   window there is only the list.
+3. Click **Details…** beside a song to see what it uses. The buttons make room:
+
+![The ring shows what takes space, with what is free in its middle. The list beside it has the same colours.](space.png)
 
 - **Unused files**: recordings that no clip, instrument or [frozen](words.md#freeze) track uses. What undo needs stays. Open the song first.
 - **Earlier versions**: the versions without a name, and recordings that only they use. Those you named stay, and so do
@@ -205,7 +211,8 @@ The sound from plugins stays for every song that is open. If it was removed from
 again when you open that song without the companion app. Click **Make it again** there. Bloodline makes the sound once there is room
 and the companion runs with those plugins.
 
-When little space is left, Bloodline warns you with a button that leads here. Some browsers do not tell how full the disk
+When little space is left, Bloodline warns you with a button that leads here. Below a tenth, the ring also names what to remove first.
+Stretched sound of songs that are not open comes before all else, because Bloodline makes it again by itself. Some browsers do not tell how full the disk
 is, so keep an eye on it yourself too, and make backups.
 
 ## Keep an editable copy of one song
@@ -246,7 +253,9 @@ Bloodline keeps older versions of your work in this browser, about every ten min
 while you make changes. Each song has its own.
 
 1. Open the project menu and choose **Project › Earlier versions…**.
-2. Pick one by its time and size. **Restore** opens it. The song you have open is kept in the
+2. The list is grouped by day, with the newest open. A named version has a badge and stays at the top of
+   its day. Each row says in a few words what changed since the one before. **Look** shows the tracks
+   of that version beside those of now. **Restore** opens it. The song you have open is kept in the
    list too, so you can go back.
 3. Click **What changed** to read what is different in the song now, track by track: clips, volume, [effects](words.md#effect) and more.
    Click a line to see its place in the arrangement. Nothing in the song changes until you click **Restore this version**.

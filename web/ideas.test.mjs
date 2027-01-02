@@ -117,6 +117,61 @@ test('an idea that does not fit, or is stopped, leaves no audio behind', async (
   assert.equal(log.jobs.length, 2)
 })
 
+test('another idea starts at the next bar of the loop that plays', async () => {
+  let t = 0
+  const memory = new WebAssembly.Memory({ initial: 1 })
+  const app = { request: { style: 0, seed: 1, bpm: 240, bars: 1, beats: 4, gain: 0.5, parts: [{ part: 'drums', variation: 1 }] } }
+  const log = { progress: [], preview: [], jobs: [] }
+  const x = {
+    memory,
+    blood_alloc: () => 1024,
+    blood_free() {},
+    app_idea_request(handle, ptr, length) {
+      const bytes = new TextEncoder().encode(JSON.stringify(app.request))
+      if (length >= bytes.length) new Uint8Array(memory.buffer).set(bytes, ptr)
+      return bytes.length
+    },
+    app_idea: (handle, value) => log.progress.push(value),
+  }
+  const ideas = createIdeas({
+    ui: () => ({ exports: x, handle: 1n, wake() {} }),
+    rate: () => 48000,
+    now: () => t,
+    preview: () => ({ select: (id) => log.preview.push(id), play: () => log.preview.push('play'), stop: () => log.preview.push('stop') }),
+    select() {},
+    importSample: async () => 1,
+    cancel() {},
+    keep() {},
+    report() {},
+    make: (settings, { signal }) => new Promise((resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason))
+      const audio = { channels: [new Float32Array([0.25]), new Float32Array([0.5])], rate: 48000, name: settings.part }
+      log.jobs.push({ settings, signal, done: () => resolve(audio) })
+    }),
+  })
+  ideas.hear()
+  log.jobs[0].done()
+  await wait()
+  const first = ideas.playing()
+  t = 0.25
+  app.request = { ...app.request, seed: 2, atBar: true }
+  ideas.hear()
+  log.jobs[1].done()
+  await wait()
+  // A quarter of a second into a one-second bar: the first loop is still the one that plays.
+  assert.equal(ideas.playing(), first)
+  t = 1
+  await new Promise((resolve) => setTimeout(resolve, 850))
+  assert.notEqual(ideas.playing(), first)
+  assert.equal(log.progress.at(-1), 1)
+  // Waiting for the bar is no setting: the same idea without it uses the parts that are made already.
+  app.request = { ...app.request, atBar: false }
+  ideas.hear()
+  await wait()
+  assert.equal(log.jobs.length, 2)
+  ideas.stop()
+})
+
 test('mixing leaves the parts as they are', () => {
   const part = { channels: [new Float32Array([1, 2]), new Float32Array([3, 4])] }
   assert.deepEqual(mix([part, part], 0.5), [new Float32Array([1, 2]), new Float32Array([3, 4])])

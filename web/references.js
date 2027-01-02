@@ -54,13 +54,18 @@ export function createReferences({ pickFile, decode, measure, monitor, position,
 
   const all = () => [...(songs ?? []), ...earlier]
 
-  function display(note = '') {
+  let message = ''
+  let pendingMark
+  function display(note = '', detail = {}) {
+    message = note
     const song = all()[chosen]
     const marks = song && !song.id ? stamp(song.start) + ' – ' + stamp(song.end) : ''
     const names = all().map(s => s.id ? s.name + ', ' + when(s.date) + (moved.has(s) ? ', at another tempo' : '') : s.file.name)
     // In a blind test nothing here may differ between the two.
     const secret = blind && { blind: blind.over ? 'end' : NAMES[blind.side], round: Math.min(ROUNDS, blind.picked.length + 1), rounds: blind.over ?? [] }
-    show({ names, exports: earlier.length, chosen, hearing: hearing && !blind, bar, band, looped, marks, note, ...secret })
+    show({ names, exports: earlier.length, chosen, hearing: hearing && !blind, bar, band, looped, marks, note, ...secret,
+      ...(!blind && song && !song.id ? { seconds: song.seconds, start: song.start ?? 0, end: song.end ?? song.seconds } : {}),
+      ...detail })
   }
 
   /** The exports of the song that is open now. Those that are known stay the same objects. */
@@ -123,6 +128,8 @@ export function createReferences({ pickFile, decode, measure, monitor, position,
 
   async function perform(arg, dropped) {
     if (arg === 9) return reset()
+    const handle = arg >= 50 && arg <= 51 || arg >= 52 && arg <= 53
+    if (busy && handle) { pendingMark = arg; return }
     if (busy) return display('Wait for the song to load.')
     if (blind) {
       if (arg === 45) {
@@ -138,7 +145,7 @@ export function createReferences({ pickFile, decode, measure, monitor, position,
       else if (arg === 43 || arg === 44) return judge(arg - 43)
       if (blind) return display()
     }
-    if (arg > 40 && arg < 1000) return display()
+    if (!handle && arg > 40 && arg < 1000) return display()
     let request = generation
     busy = true
     let note = ''
@@ -194,7 +201,7 @@ export function createReferences({ pickFile, decode, measure, monitor, position,
       const song = all()[index]
       if (!song) return display('Add a reference song first.')
       // An export is measured while it plays, and loops with the song. The blind test needs one, and nothing else.
-      if (song.id ? arg >= 4 && arg <= 7 : arg === 40) return display()
+      if (song.id ? handle || arg >= 4 && arg <= 7 : arg === 40) return display()
       if (arg === 7) {
         reset()
         return match(song.file.name, song.profile)
@@ -228,6 +235,13 @@ export function createReferences({ pickFile, decode, measure, monitor, position,
         dirty = !note
         if (dirty) looped = false
       }
+      if (handle && song.seconds > 0.02) {
+        song.start ??= 0
+        song.end ??= song.seconds
+        if (arg <= 51) song.start = Math.max(0, Math.min(song.end - 0.02, (arg - 50) * song.seconds))
+        else song.end = Math.min(song.seconds, Math.max(song.start + 0.02, (arg - 52) * song.seconds))
+        dirty = true
+      }
       if (arg === 6) {
         if (song.end > song.start) looped = !looped
         else note = 'Mark the start and end first.'
@@ -245,8 +259,51 @@ export function createReferences({ pickFile, decode, measure, monitor, position,
       display('Could not use the reference song. ' + error.message)
     } finally {
       busy = false
+      if (pendingMark != null) {
+        const mark = pendingMark
+        pendingMark = undefined
+        if (request === generation) await perform(mark)
+      }
     }
   }
 
-  return { perform, reset: leave }
+  function compare(frame) {
+    if (!blind && !busy && active && active === all()[chosen] && Number.isFinite(frame.offset)) {
+      display(message, { mine: referenceStats(frame, 0), other: referenceStats(frame, 2), offset: frame.offset })
+    }
+  }
+
+  return { perform, reset: leave, compare }
+}
+
+// Short-time crest factor, side energy share and a log-frequency spectrum.
+// Keep the frequency analysis on the page, away from the audio callback.
+export function referenceStats({ samples, rate, mix, offset }, channel) {
+  const n = samples.length / 4
+  let energy = 0, sides = 0, peak = 0
+  const window = new Float64Array(n)
+  for (let i = 0; i < n; i++) {
+    const l = samples[i * 4 + channel], r = samples[i * 4 + channel + 1]
+    peak = Math.max(peak, Math.abs(l), Math.abs(r))
+    energy += l * l + r * r
+    sides += (l - r) ** 2
+    window[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / n)
+  }
+  const bins = Array.from({ length: 32 }, (_, i) => {
+    const hz = 50 * (Math.min(rate * 0.45, 16000) / 50) ** (i / 31)
+    const c = 2 * Math.cos(2 * Math.PI * hz / rate)
+    let power = 0
+    for (const side of [channel, channel + 1]) {
+      let a = 0, b = 0
+      for (let j = 0; j < n; j++) {
+        const value = window[j] * samples[4 * j + side] + c * a - b
+        b = a
+        a = value
+      }
+      power += a * a + b * b - c * a * b
+    }
+    return Math.max(0, Math.min(1, 1 + 10 * Math.log10(Math.max(1e-10, 8 * power / (n * n))) / 80))
+  })
+  return [channel ? mix - offset : mix, energy ? 10 * Math.log10(peak ** 2 * 2 * n / energy) : 0,
+    energy ? 50 * sides / energy : 0, ...bins]
 }

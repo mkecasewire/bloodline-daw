@@ -16,6 +16,14 @@ priv fn convert_named(mut r: Rig, text: str) {
     r.m.convert.names = move t
 }
 
+// Opens a list by what it shows now, then presses another choice.
+priv fn convert_choose(mut r: Rig, now: str, next: str) {
+    r.click_on(0, now)
+    assert r.m.convert.open.is_some()
+    r.click_on(0, next)
+    assert r.m.convert.open.is_none()
+}
+
 test "files to convert get names of their own, by number and by name" {
     let r = convert_rig(["Kick.wav", "kick.flac", "a/b.mp3", ".wav"])
     assert r.m.convert.paths() == ["Kick", "kick 2", "a_b", "wav"]
@@ -32,18 +40,18 @@ test "the page gets the choices for converting files, and the song stays as it i
     let r = convert_rig(["One.wav", "Two.wav", "Three.wav"])
     let before = r.m.song.save()
     assert r.m.convert_plan() == ""
-    r.click_on(0, "FLAC")
-    r.click_on(0, "48 kHz")
-    r.click_on(0, "Mono")
+    convert_choose(mut r, "WAV", "FLAC")
+    convert_choose(mut r, "Keep", "48 kHz")
+    convert_choose(mut r, "As it is", "Mono")
     // There is nothing to hold without a goal.
     r.click_on(0, "Hold the peaks")
     assert !r.m.convert.hold
-    r.click_on(0, "\u{2212}16 LUFS")
+    convert_choose(mut r, "Leave it", "\u{2212}16 LUFS")
     r.click_on(0, "Hold the peaks")
-    r.click_on(0, "\u{2212}2 dB")
-    r.click_on(0, "Below \u{2212}60 dB")
-    r.click_on(0, "5 ms")
-    r.click_on(0, "Into a folder…")
+    convert_choose(mut r, "\u{2212}1 dB", "\u{2212}2 dB")
+    convert_choose(mut r, "One ZIP", "Into a folder…")
+    r.m.on_convert(.Cut { db: -60 })
+    r.m.on_convert(.Fade { ms: 5 })
     r.m.on_convert(.Bits { bits: 32 })
     r.m.on_convert(.Remove { id: 2 })
     r.redraw()
@@ -62,18 +70,21 @@ test "the page gets the choices for converting files, and the song stays as it i
 test "only the rates that a format can have are offered for files to convert, and the page gets the one that is shown" {
     let r = convert_rig(["One.wav"])
     r.m.set_export_formats(FORMAT_OPUS | FORMAT_AAC)
-    r.click_on(0, "96 kHz")
-    r.click_on(0, "MP3")
-    assert r.controls("96 kHz").is_empty() && r.controls("88.2 kHz").is_empty() && r.m.convert.new_rate() == 48000
+    convert_choose(mut r, "Keep", "96 kHz")
+    convert_choose(mut r, "WAV", "MP3")
+    assert r.m.convert.new_rate() == 48000
+    r.click_on(0, "48 kHz")
+    assert r.controls("96 kHz").is_empty() && r.controls("88.2 kHz").is_empty()
     r.click_on(0, "44.1 kHz")
     assert r.m.convert.new_rate() == 44100
     // A rate that the format cannot have is not taken, wherever it comes from.
     r.m.on_convert(.Rate { rate: 88200 })
     assert r.m.convert.new_rate() == 44100
-    r.click_on(0, "Keep")
+    convert_choose(mut r, "44.1 kHz", "Keep")
     assert r.m.convert.new_rate() == 0
-    r.click_on(0, "Opus")
-    assert r.controls("Keep").is_empty() && r.controls("44.1 kHz").is_empty()
+    convert_choose(mut r, "MP3", "Opus")
+    r.click_on(0, "48 kHz")
+    assert r.m.convert.open.is_none() && r.controls("Keep").is_empty() && r.controls("44.1 kHz").is_empty()
     r.click_on(0, "Convert")
     assert r.m.convert_plan().contains("\"format\":\"opus\",\"bits\":24,\"bitrate\":192000,\"rate\":48000,")
 }
@@ -92,12 +103,65 @@ test "news about files to convert reach the list, and a file taken out stays out
 test "every format of the export that the browser can write is offered for files to convert, and the panel fits" {
     let r = convert_rig(["One.wav"])
     r.m.set_export_formats(FORMAT_OPUS | FORMAT_AAC)
+    let before = "WAV"
     for f in EXPORT_FORMATS {
-        r.m.on_convert(.Format { format: f })
-        r.redraw()
-        assert r.controls(format_label(f)).len() == 1 && r.m.convert.format == f
-        assert r.controls("192 kbps").len() == if convert_exact(f) { 0 } else { 1 }
+        if format_label(f) != before { convert_choose(mut r, before, format_label(f)) }
+        before = format_label(f).clone()
+        assert r.m.convert.format == f && r.controls("192 kbps").len() == if convert_exact(f) { 0 } else { 1 }
     }
-    let (_, y, _, h) = r.control("Convert")
-    assert y + h < r.m.h
+    let sizes: Vec<(f64, f64)> = [(1440.0, 900.0), (1280.0, 600.0), (853.0, 480.0), (520.0, 700.0)]
+    for (w, h) in sizes {
+        r.m.w = w
+        r.m.h = h
+        r.redraw()
+        for name in ["Convert", "Remove", "Hold the peaks", "Number"] {
+            let (x, y, wide, high) = r.control(name)
+            assert x >= 0.0 && y >= 0.0 && x + wide <= w && y + high <= h
+        }
+    }
+}
+
+test "two hundred files to convert scroll by wheel and by key, also during the work" {
+    let r = convert_rig(["Take $i.wav" for i in 0..200])
+    assert r.m.convert_rows() == CONVERT_MOST_ROWS && r.controls("Remove").len() == CONVERT_MOST_ROWS
+    for _ in 0..400 { assert r.m.wheel_convert(50.0); r.redraw() }
+    assert r.m.convert.top == 200 - CONVERT_MOST_ROWS && r.controls("Remove").len() == CONVERT_MOST_ROWS
+    r.click_on(0, "Convert")
+    r.m.on_convert(.Turn { down: false })
+    assert r.m.convert.top == 200 - 2 * CONVERT_MOST_ROWS && r.m.convert.run is .Running
+}
+
+test "two files that would get the same name are marked before one is converted" {
+    let r = convert_rig(["Kick.wav", "Snare.wav", "kick.flac"])
+    assert [x.wanted for x in r.m.convert.named] == [true, false, true] && r.m.convert.same_names() == 2
+    assert r.m.convert.new_name(2) == "kick 2.wav"
+    // A number in the names tells them apart.
+    r.click_on(0, "Number")
+    assert r.m.convert.same_names() == 0
+}
+
+test "a file that fails says why in its row, and the finished ones stay when the work is stopped" {
+    let r = convert_rig(["One.wav", "Two.wav", "Three.wav"])
+    assert r.m.convert_news(std.bytes.of_str("{\"state\":4,\"files\":[{\"id\":1,\"stage\":\"read\",\"about\":\"0:10\",\"seconds\":10,\"rate\":44100,\"sides\":2},{\"id\":2,\"stage\":\"read\",\"about\":\"0:10\",\"seconds\":10,\"rate\":1e300,\"sides\":-4},{\"id\":3,\"stage\":\"failed\",\"about\":\"Not read: it is damaged\"}]}"))
+    assert r.m.convert.size() == (10.0 * 44100.0 * 2.0 * 3.0 + 10.0 * 192000.0 * 3.0, 1)
+    r.m.on_convert(.Bitrate { bitrate: 128000 })
+    r.m.on_convert(.Format { format: .Mp3 })
+    assert r.m.convert.size() == (320000.0, 1)
+    r.redraw()
+    r.click_on(0, "Convert")
+    assert r.m.convert_news(std.bytes.of_str("{\"state\":1,\"files\":[{\"id\":1,\"stage\":\"done\",\"about\":\"0:10\",\"bytes\":1000},{\"id\":2,\"stage\":\"working\"}]}"))
+    assert r.m.convert.files[1].about == "0:10" && convert_state(r.m.convert.files[1]) == "Converting\u{2026}"
+    r.redraw()
+    r.click_on(0, "Stop")
+    assert r.m.convert_news(std.bytes.of_str("{\"state\":0,\"files\":[{\"id\":2,\"stage\":\"read\",\"about\":\"0:10\"}]}"))
+    r.redraw()
+    assert [convert_state(f) for f in r.m.convert.files] == ["Done", "Ready", "Not read: it is damaged"]
+}
+
+test "Escape closes an open list of \"Convert files\" before the panel" {
+    let r = convert_rig(["One.wav"])
+    r.click_on(0, "WAV")
+    assert r.m.convert.open.is_some()
+    r.key(0, 27.0)
+    assert r.m.convert.open.is_none() && r.m.menu is .ConvertFiles
 }

@@ -1,0 +1,124 @@
+/// The picture of the noise that the remover learned, driven with real events. The test plays the host's part.
+namespace app;
+
+// A report whose bands before the effect are `before` and after it `after`, both the same in every band.
+priv fn print_report(before: f64, after: f64) -> Vec<f32> {
+    let level = std.f64.max(before, after)
+    let out: Vec<f32> = [0.0, level.to_f32(), level.to_f32(), after.to_f32(), level.to_f32(), after.to_f32()]
+    for _ in 0..31u64 { out.push(before.to_f32()) }
+    for _ in 0..31u64 { out.push(after.to_f32()) }
+    out.push(level.to_f32() + 3.0)
+    out.push(after.to_f32() + 3.0)
+    out
+}
+
+// Teaches the open noise remover these fifteen levels, as Learn noise does.
+priv fn teach_print(mut r: Rig, id: u32, levels: [f64]) {
+    press_on(mut r, "Learn noise", 0)
+    let report = print_report(-30.0, -30.0)
+    hear_reports(mut r, id, report, LEARN_SKIPPED)
+    for _ in 0..LEARN_REPORTS {
+        let one = print_report(-30.0, -30.0)
+        for b in 0..catalog.CLEAN_BANDS.to_u64() { one[BANDS_IN + 2 * b + 1] = levels[b].to_f32() }
+        assert r.m.measured_effect(id, one)
+    }
+    r.redraw()
+}
+
+test "with Amount at 0 in and out are the same" {
+    let (r, id) = metered("Noise remover")
+    let _ = r.m.song.set_device_param(id, catalog.CLEAN_AMOUNT, 0.0)
+    hear_reports(mut r, id, print_report(-20.0, -50.0), 20)
+    let n = catalog.CLEAN_BANDS.to_u64()
+    for b in 0..n {
+        let (inn, _, out) = noise_print_of(r.m.noise_print.view().heard, b)
+        assert (inn - out).abs() < 0.2
+        assert (r.m.noise_print.view().chart.value(0, b) - r.m.noise_print.view().chart.value(2, b)).abs() < 0.2
+    }
+}
+
+test "learning again replaces the old one" {
+    let (r, id) = metered("Noise remover")
+    let first = [-40.0f64 for _ in 0..catalog.CLEAN_BANDS.to_u64()]
+    teach_print(mut r, id, first)
+    let .Some(x) = r.m.song.device(id) else { assert false; return }
+    for b in 0..catalog.CLEAN_BANDS.to_u64() { assert x.params[catalog.CLEAN_NOISE.to_u64() + b] == -40.0 }
+    hear_reports(mut r, id, print_report(-20.0, -28.0), 8)
+    assert (noise_print_of(r.m.noise_print.view().heard, 0).1 + 40.0).abs() < 0.2
+    let second = [-55.0f64 for _ in 0..catalog.CLEAN_BANDS.to_u64()]
+    teach_print(mut r, id, second)
+    let .Some(y) = r.m.song.device(id) else { assert false; return }
+    for b in 0..catalog.CLEAN_BANDS.to_u64() { assert y.params[catalog.CLEAN_NOISE.to_u64() + b] == -55.0 }
+    hear_reports(mut r, id, print_report(-20.0, -28.0), 8)
+    assert (noise_print_of(r.m.noise_print.view().heard, 0).1 + 55.0).abs() < 0.2
+    assert (noise_print_of(r.m.noise_print.view().heard, 0).1 + 40.0).abs() > 1.0
+}
+
+test "much taken from a voice asks to turn Amount back" {
+    let (r, id) = metered("Noise remover")
+    let _ = r.m.song.set_device_param(id, catalog.CLEAN_AMOUNT, 24.0)
+    hear_reports(mut r, id, print_report(-18.0, -36.0), 20)
+    let .Some(x) = r.m.song.device(id) else { assert false; return }
+    assert noise_print_warning(r.m.noise_print.view().heard, r.m.heard(x.to_owned())).contains("Turn Amount back")
+    assert painted_text(r).contains("Turn Amount back")
+}
+
+test "the bands can be read with the keyboard, and silence rests" {
+    let (r, id) = metered("Noise remover")
+    hear_reports(mut r, id, print_report(-20.0, -28.0), 10)
+    press_on(mut r, "What comes in, the noise, and what goes out", 0)
+    r.key(0, 63273.0) // Home
+    assert r.m.noise_print.view().state.active == .Some(0)
+    for _ in 0..8u64 { r.key(0, 63235.0) } // Right
+    assert r.m.noise_print.view().state.active == .Some(8)
+    assert painted_text(r).contains("1 kHz:")
+    hear_reports(mut r, id, print_report(-120.0, -120.0), 4)
+    let (inn, noise, out) = noise_print_of(r.m.noise_print.view().heard, 8)
+    assert inn <= SILENT && noise <= SILENT && out <= SILENT
+}
+
+test "the picture stays in a laptop window when the noise is learned, and a button shows the levels" {
+    let (r, id) = metered("Noise remover")
+    teach_print(mut r, id, [-40.0f64 for _ in 0..catalog.CLEAN_BANDS.to_u64()])
+    let .Some(x) = r.m.song.device(id) else { assert false; return }
+    let taught = x.to_owned()
+    assert r.m.w == 1440.0 && taught.params[catalog.CLEAN_FOLLOW.to_u64()] == 0.0
+    assert r.m.picture_plot(taught).is_some() && !r.m.shows_noise_levels(taught)
+    press_on(mut r, "Learned levels", 0)
+    assert r.m.shows_noise_levels(taught) && painted_text(r).contains("1.6 kHz")
+    // The sound stops: what is chosen stays.
+    assert r.m.measured_effect(0, [])
+    assert r.m.shows_noise_levels(taught)
+    press_on(mut r, "Learned levels", 0)
+    assert r.m.picture_plot(taught).is_some()
+}
+
+test "with Follow on the picture shows the noise that the effect reports, not the learned one" {
+    let (r, id) = metered("Noise remover")
+    teach_print(mut r, id, [-40.0f64 for _ in 0..catalog.CLEAN_BANDS.to_u64()])
+    let _ = r.m.song.set_device_param(id, catalog.CLEAN_FOLLOW, 1.0)
+    for level in [-70.0f32, -50.0] {
+        let report = print_report(-20.0, -28.0)
+        for _ in 0..catalog.CLEAN_BANDS { report.push(level) }
+        hear_reports(mut r, id, report, 2)
+        assert (noise_print_of(r.m.noise_print.view().heard, 3).1 - level.to_f64()).abs() < 0.01
+    }
+}
+
+test "inspecting a noise band keeps the learning instructions and the name being typed" {
+    let (r, id) = metered("Noise remover")
+    press_on(mut r, "Learn noise", 0)
+    let name = "What comes in, the noise, and what goes out"
+    let (x, y, w, h) = r.controls(name)[0]
+    r.move_to(0, x + w * 0.25, y + h * 0.5)
+    let first = r.m.noise_print.view().state.active
+    assert first.is_some() && r.m.learning.device == id
+    assert r.m.notice.contains("Let a second of the noise alone")
+    let _ = run_command(mut r.m, "Rename track", ui.Cmds.new())
+    r.redraw()
+    assert r.m.edit is .Some(e) && e.what is .Track { .. }
+    let (left, top, wide, high) = r.controls(name)[0]
+    r.move_to(0, left + wide * 0.75, top + high * 0.5)
+    assert r.m.noise_print.view().state.active.is_some() && r.m.noise_print.view().state.active != first
+    assert r.m.edit is .Some(field) && field.what is .Track { .. }
+}

@@ -1,0 +1,90 @@
+namespace app;
+
+priv fn tail_settings(changes: [(u64, f64)]) -> Vec<f64> {
+    let v = [p.default for p in catalog.params(catalog.REVERB)]
+    for (index, value) in changes { v[index] = value }
+    v
+}
+
+priv fn tail_rig() -> (Rig, session.Device, Frame) {
+    let r = effects_rig()
+    add_named(mut r, "Reverb")
+    let x = {
+        let assert .Some(found) = r.m.song.device(edited(r))
+        found.to_owned()
+    }
+    let c = plot_of(r)
+    (r, x, c)
+}
+
+// The last point of an area that stands above the floor.
+priv fn tail_reach(t: ReverbTail, top: f64, decay: f64) -> f64 {
+    let area = t.area(top, decay, 8.0, 200.0, 801)
+    let last: f64 = 0.0
+    for i in 0..area.len() { if area[i] > 0.0 { last = i.to_f64() * 0.01 } }
+    last
+}
+
+test "twice the decay ends twice as far right in the picture of a reverb, and damping shortens only the highs" {
+    let calm = reverb_tail(tail_settings([(catalog.REVERB_DECAY, 1.5)]), 48000.0)
+    let long = reverb_tail(tail_settings([(catalog.REVERB_DECAY, 3.0)]), 48000.0)
+    let (a, b) = (tail_reach(calm, calm.top, calm.decay) - calm.start, tail_reach(long, long.top, long.decay) - long.start)
+    assert std.f64.abs(b / a - 2.0) < 0.02
+    let damped = reverb_tail(tail_settings([(catalog.REVERB_DECAY, 1.5), (catalog.REVERB_DAMPING, 90.0)]), 48000.0)
+    assert tail_reach(damped, damped.top, damped.highs) < 0.5 * tail_reach(calm, calm.top, calm.highs)
+    assert tail_reach(damped, damped.top, damped.decay) == tail_reach(calm, calm.top, calm.decay)
+    assert tail_reach(damped, damped.lows, damped.decay) == tail_reach(calm, calm.lows, calm.decay)
+    // The low cut takes only from the lows.
+    let thin = reverb_tail(tail_settings([(catalog.REVERB_DECAY, 1.5), (catalog.REVERB_LOW_CUT, 400.0)]), 48000.0)
+    assert thin.top == calm.top && thin.highs == calm.highs && thin.lows < calm.lows - 15.0
+}
+
+test "the ends of a reverb's tail set the decay and the pre-delay, each in one undo step" {
+    for (index, by, want) in [(catalog.REVERB_DECAY, 0.25f64, 1.8f64 + 1.0 / 0.7993), (catalog.REVERB_PRE_DELAY, 0.05, 210.0)] {
+        let (r, x, c) = tail_rig()
+        let t = reverb_tail(x.params, 48000.0)
+        let total = t.across()
+        assert total == 4.0
+        let from = if index == catalog.REVERB_DECAY { (c.x + c.w * t.end(t.top, t.decay) / total, c.y + c.h - 5.0) } else { (c.x + c.w * t.start / total, c.y + c.h * t.top / TAIL_LOW) }
+        assert r.m.grab_handle(from.0, from.1) == .PictureHandle { id: x.id, index: index.to_u32() }
+        let old = shown_value(r, index)
+        r.press(0, from.0, from.1)
+        assert shown_value(r, index) == old
+        r.move_to(0, from.0 + c.w * by / 2.0, from.1)
+        r.move_to(0, from.0 + c.w * by, from.1)
+        // The scale waits until the hand lets go.
+        let assert .Some(held) = r.m.song.device(x.id)
+        assert r.m.tail_across(held.to_owned()) == 4.0
+        r.lift(0, from.0 + c.w * by, from.1)
+        assert std.f64.abs(shown_value(r, index) / want - 1.0) < 0.02
+        r.key(CTRL, 122.0)
+        assert shown_value(r, index) == old && r.m.song.device(x.id).is_some()
+    }
+}
+
+// The reports after which the picture knows a new level. After a stop the levels over 300 ms go down slowly, on both sides alike,
+// so only the peaks say what really rings.
+priv fn tail_hears(mut r: Rig, id: u32, level: f64, before: f64, after: f64) {
+    let report = report_of(0.0, level, level, level - 2.5)
+    report[WATCHED - 2] = before.to_f32()
+    report[WATCHED - 1] = after.to_f32()
+    hear_reports(mut r, id, report, TAIL_REPORTS)
+}
+
+test "the point in the picture of a reverb is what rings beside the sound that goes past it" {
+    let (r, x, _) = tail_rig()
+    assert r.m.tail_now(x).is_none()
+    // While a sound goes in, 75% of it comes out as it was.
+    tail_hears(mut r, x.id, -12.0, -9.0, -11.5)
+    assert r.m.tail_now(x).is_none()
+    for peak in [-30.0f64, -40.0, -50.0] {
+        tail_hears(mut r, x.id, -16.0, -120.0, peak)
+        assert r.m.tail_now(x) is .Some(db) && std.f64.abs(db - peak) < 0.01
+        r.redraw()
+    }
+    tail_hears(mut r, x.id, -30.0, -120.0, -70.0)
+    assert r.m.tail_now(x).is_none()
+    // A second press on Stop ends the tail at once, and the engine reports nothing more.
+    tail_hears(mut r, x.id, -16.0, -120.0, -40.0)
+    assert r.m.measured_effect(x.id, report_of(0.0, -120.0, -120.0, -120.0)) && r.m.tail_now(x).is_none()
+}

@@ -116,8 +116,8 @@ fn ElectricOsc.shape(mut o: ElectricOsc, kind: ElectricSource, m: ElectricMotion
         .Sea => (730.0 + 345.0 * m.slow, 3500.0 + 900.0 * m.wave)
         _ => return
     }
-    o.first.set_params_at_sr(a, 4.3, rate)
-    o.second.set_params_at_sr(b, 6.1, rate)
+    o.first.set_params(a, 4.3, rate)
+    o.second.set_params(b, 6.1, rate)
 }
 
 priv fn ElectricOsc.formants(mut o: ElectricOsc, x: f32) -> f32 {

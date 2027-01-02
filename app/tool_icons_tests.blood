@@ -1,0 +1,43 @@
+/// The note toolbar and the keys of the grid pick the same tools.
+namespace app;
+
+priv fn tool_paint(r: RollRig) -> str {
+    let bytes = Vec.filled(65536, 0u8)
+    let n = r.s.copy_text(mut bytes).to_u64()
+    assert n <= bytes.len()
+    std.text.from_utf8_slice(bytes[..n]) ?? ""
+}
+
+test "note tool icons fill on selection by name or key" {
+    let r = RollRig.new()
+    assert tool_paint(r).contains("\u{4}cursor on") && !tool_paint(r).contains("\u{4}pencil on")
+    r.push("Draw")
+    assert tool_paint(r).contains("\u{4}pencil on") && !tool_paint(r).contains("\u{4}cursor on")
+    r.click(0, r.at(6.3, 62))
+    r.key(0, 118.0)
+    assert tool_paint(r).contains("\u{4}cursor on") && !r.d.roll.drawing
+    r.key(0, 100.0)
+    assert tool_paint(r).contains("\u{4}pencil on") && r.d.roll.drawing
+    r.push("Select")
+    assert !r.d.roll.drawing
+    r.push("Fold the keys")
+    assert tool_paint(r).contains("\u{4}layers on")
+}
+
+test "the menus of the note tools open below their buttons" {
+    let r = Rig.new()
+    let _ = on(mut r.m, Msg.NewNotes { track: 0 }, ui.Cmds.new())
+    r.redraw()
+    let .Some(n) = r.m.notes else { assert false; return }
+    assert std.f64.abs(FILES_W + roll_tool_x(n.roll, 6) - r.control("Other parts").0) < 2.0
+    let (left, y, w, h) = r.control("Change notes…")
+    r.click(0, left + w / 2.0, y + h / 2.0)
+    assert std.f64.abs(r.control("Octave up").0 - left) < 8.0
+}
+
+test "the buttons of a clip without a word say their name and key" {
+    let r = Rig.new()
+    for (topic, start) in [(Topic.Split, "Split (Ctrl+E). "), (.Duplicate, "Duplicate (Ctrl+D). "), (.Delete, "Delete (Delete). ")] {
+        assert (r.m.explanation(topic) ?? "").starts_with(start)
+    }
+}

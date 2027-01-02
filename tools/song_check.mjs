@@ -309,7 +309,15 @@ async function saveAndOpen() {
 }
 
 async function exported(name, choices = []) {
-  const path = await download(async () => { for (const choice of ['Export…', ...choices, 'Export']) await click(choice) }, name)
+  // The switch More shows the choices. It stays on for the next export.
+  const path = await download(async () => {
+    await click('Export…')
+    if (choices.length) {
+      await box('More')
+      if (!(await page.run(`[...document.querySelectorAll('button, input')].some(e => (e.ariaLabel || e.textContent.trim()) === ${JSON.stringify(choices[0])})`))) await click('More')
+    }
+    for (const choice of [...choices, 'Export']) await click(choice)
+  }, name)
   await click('Close')
   await dismiss()
   return readFile(path)
@@ -480,6 +488,7 @@ async function captureCells() {
   await press(330, 136)
   await delay(4500)
   await click('Capture')
+  await click('Add to song')
   await stored('the bass of the launcher in the song', p => count(p, 'Bass') === 4)
   await click('Stop and return to the start marker')
   await key('g')

@@ -6,6 +6,10 @@ pub fn Model.host_notice(mut m: Model, text: str) {
     if text.starts_with("\u{1f}") {
         m.import_progress = text[1..].clone()
     } else {
+        // One that no frame has shown yet is kept. Otherwise the step before this one is what the new message tells of.
+        if m.notice != m.toasts.seen { m.gather_toasts() }
+        // The host may repeat what it is doing. That counts as said again only once the message has gone.
+        if m.notice != text || !m.shows_toasts() { m.toasts.seen = "" }
         m.notice = text.clone()
     }
 }

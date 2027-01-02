@@ -20,7 +20,7 @@ priv struct Sweep {
 }
 
 priv fn filter_sample(mut filter: audio.CytomicSvf, input: f32, tuned: rates.LowPass, rate: f32, mix: f32) -> f32 {
-    filter.set_params_at_sr(tuned.hz.to_f32(), tuned.q.to_f32(), rate)
+    filter.set_params(tuned.hz.to_f32(), tuned.q.to_f32(), rate)
     let (low, high) = filter.step_lp_hp(input)
     filter.flush_denorm()
     if tuned.band != 0.0 || tuned.high != 0.0 { low += tuned.band.to_f32() * (input - low - high) + tuned.high.to_f32() * high }
