@@ -454,6 +454,7 @@ export const PANELS = [
   { name: 'effect Step pattern, patterns to start from', open: [notes, 'Add effect on notes: Step pattern', { click: 'Effect sound' }, { click: 'Chord rhythms' }], after: [undo] },
   morePages('Synth'),
   { name: 'between two sounds', open: [notes, 'Use instrument: Synth', 'Between two sounds…', { click: 'Next sound on the right' }, { click: 'Very different' }], after: [] },
+  { name: 'between two sounds, pinned', open: [notes, 'Use instrument: Synth', 'Between two sounds…', { click: 'Next sound on the right' }, { click: 'Pin this sound' }, { click: 'Next sound on the left' }, { click: 'Pin this sound' }], after: [] },
   { name: 'between two sounds, the list', open: [notes, 'Use instrument: Synth', 'Between two sounds…', { click: 'Sound on the left' }], after: [] },
   { name: 'instrument Synth, last', open: [...instrument('Synth').open, { maybe: 'Earlier' }] },
   ...[1, 2, 3, 4].map((n) => ({ name: `instrument Wavetable, page ${n + 1}`, open: [...instrument('Wavetable').open, ...Array(n).fill({ maybe: 'More' })] })),

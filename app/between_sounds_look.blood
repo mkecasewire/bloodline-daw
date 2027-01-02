@@ -1,0 +1,279 @@
+/// The field of "Between two sounds…". The two sounds are its left and right edge. Of the relatives of what lies in the middle, the
+/// brightest is above and the darkest below. Its colours come from what was heard: up is bright and down is dark, blue is soft and red
+/// is sharp. Beside it lie the sounds that a person pinned.
+namespace app;
+
+/// How far the ring around the handle reaches past the edge of the field.
+pub const BLEND_MARK: f64 = 10.0
+priv const BLEND_PINS: u64 = 5
+// A phrase of this length has ended, so that the next one may begin.
+priv const BLEND_PHRASE_NS: u64 = 2600000000
+priv const BLEND_PAD: f64 = 14.0
+priv const BLEND_GAP: f64 = 8.0
+priv const BLEND_TITLE_H: f64 = 18.0
+/// Beside the field, as beside the slider below it.
+priv const BLEND_SIDE: f64 = 48.0
+priv const BLEND_PIN_H: f64 = 30.0
+priv const BLEND_PIN_BUTTON: f64 = 92.0
+priv const BLEND_PIN_GAP: f64 = 6.0
+/// What the panel needs besides the field.
+priv const BLEND_REST: f64 = 292.0
+/// The softest and the sharpest sound that still change the colour, in Hz.
+priv const BLEND_SOFT_HZ: f64 = 150.0
+priv const BLEND_SHARP_HZ: f64 = 5000.0
+
+/// A sound that was pinned, and where in the field it was found.
+pub struct BlendPin {
+    pub sound: BlendSound
+    /// How far to the right in percent and how high, and the turn of the field it belongs to. None for a relative.
+    priv place: Option<(f64, f64, u32)> = .None
+    priv colour: u32 = 0
+}
+
+/// What the field knows.
+pub struct BlendField {
+    /// How high the handle is: 1 at the brighter relative, -1 at the darker one.
+    pub up: f64 = 0.0
+    pub above: Option<(BlendSound, f64)> = .None
+    pub below: Option<(BlendSound, f64)> = .None
+    /// The relatives found by the search that runs, each with the frequency around which it lies.
+    pub kin: Vec<(BlendSound, f64)> = []
+    pub pins: Vec<BlendPin> = []
+    pub pin: Option<u64> = .None
+    /// Around which frequency the left sound, the middle and the right sound lie, as far as they were heard.
+    priv hz: Vec<f64> = []
+    /// Counts the pairs of sounds, because each has its own relatives.
+    priv turn: u32 = 0
+    /// When the phrase began that one hears while walking.
+    priv since: u64 = 0
+}
+
+// How much of a relative is heard: all of it in the middle, and nothing at the edges, which are the two sounds.
+priv fn BlendField.share(f: BlendField, across: f64) -> f64 { std.f64.clamp(4.0 * across * (1.0 - across) * f.up.abs(), 0.0, 1.0) }
+
+priv fn BlendField.near(f: BlendField) -> Option<(BlendSound, f64)> { if f.up > 0.0 { f.above.clone() } else if f.up < 0.0 { f.below.clone() } else { .None } }
+
+/// A sound of the way between the two, moved towards the relative above or below it.
+pub fn BlendField.lifted(f: BlendField, kind: u32, way: BlendSound, across: f64) -> BlendSound {
+    let share = f.share(across)
+    let .Some((to, _)) = f.near() else { return way.clone() }
+    if share <= 0.0 { return way.clone() }
+    let mixed = blend_mix(kind, way, to, share)
+    BlendSound { name: "${way.name}, ${rise_words(f.up)}", ..mixed }
+}
+
+priv fn rise_words(up: f64) -> str {
+    let n = std.f64.round(up.abs() * 100.0).to_u32()
+    if n == 0 { "in the middle" } else if up > 0.0 { "$n% brighter" } else { "$n% darker" }
+}
+
+/// Around which frequency the sound under the handle should lie, in Hz.
+priv fn BlendField.bright(f: BlendField, across: f64) -> f64 {
+    let way = if f.hz.len() < 3 { if f.hz.is_empty() { 700.0 } else { f.hz[0] } }
+        else if across < 0.5 { between_hz(f.hz[0], f.hz[1], 2.0 * across) } else { between_hz(f.hz[1], f.hz[2], 2.0 * across - 1.0) }
+    if f.near() is .Some((_, hz)) { between_hz(way, hz, f.share(across)) } else { way }
+}
+
+priv fn between_hz(a: f64, b: f64, share: f64) -> f64 { std.f64.max(1.0, a) * std.f64.pow(std.f64.max(1.0, b) / std.f64.max(1.0, a), share) }
+
+/// From blue for a soft sound to red for a sharp one, in degrees.
+pub fn sharp_hue(hz: f64) -> f64 {
+    let at = std.f64.ln(std.f64.max(1.0, hz) / BLEND_SOFT_HZ) / std.f64.ln(BLEND_SHARP_HZ / BLEND_SOFT_HZ)
+    230.0 - 225.0 * std.f64.clamp(at, 0.0, 1.0)
+}
+
+priv fn Blend.colour(b: Blend) -> poraui.core.PickerColor {
+    let across = b.percent / 100.0
+    poraui.core.PickerColor.hsb(sharp_hue(b.field[0].bright(across)).to_f32(), across.to_f32(), ((b.field[0].up + 1.0) / 2.0).to_f32())
+}
+
+/// What the field is about to do, or how it works.
+pub fn Blend.field_words(b: Blend) -> str {
+    if b.running && b.mapping { return "Listening for a brighter and a darker relative to put above and below…" }
+    if b.field[0].above.is_none() { return "Frequencies and times move in even steps. Choices switch in the middle." }
+    "Up is brighter, down is darker. Blue is soft, red is sharp. The edges are your two sounds."
+}
+
+// Walking
+
+/// Looks for what lies above and below the two sounds that were chosen last. A surprise that is being looked for goes first, and
+/// then the field takes its relatives.
+pub fn Model.map_blend(mut m: Model) {
+    m.blend.field[0].turn = m.blend.field[0].turn.wrapping_add(1)
+    m.blend.field[0].up = 0.0
+    m.blend.field[0].above = .None
+    m.blend.field[0].below = .None
+    m.blend.field[0].hz = []
+    if m.blend.running && !m.blend.mapping { return }
+    m.blend.source = m.song.source_of(m.blend.track, false)
+    m.blend.running = m.blend.source.is_some()
+    if !m.blend.running { return }
+    m.blend.mapping = true
+    m.blend.very = true
+    m.blend.field[0].kin = []
+    m.blend.loud = .None
+    m.blend.tries = 0
+    m.blend.next = m.blend.sounds[m.blend.a].params.clone()
+    m.ask(BLEND_LISTEN, BLEND_SECONDS)
+}
+
+/// Takes the two sounds and the middle between them. False once all three were heard.
+fn Model.map_heard(mut m: Model, heard: Option<BlendHeard>) -> bool {
+    let n = m.blend.field[0].hz.len()
+    if n >= 3 { return false }
+    m.blend.field[0].hz.push(if heard is .Some(h) { h.bright } else if n > 0 { m.blend.field[0].hz[n - 1] } else { 700.0 })
+    // The left one, the middle, the right one, and then the middle again, which the relatives come from.
+    let (a, b) = (m.blend.sounds[m.blend.a].clone(), m.blend.sounds[m.blend.b].clone())
+    let middle = blend_mix(m.blend.kind, a, b, 0.5)
+    m.blend.next = if n == 1 { b.params.clone() } else { middle.params.clone() }
+    if n == 2 { m.blend.from = middle }
+    true
+}
+
+/// Puts the brightest of the relatives above and the darkest below, if there is nothing yet.
+fn Model.place_kin(mut m: Model) {
+    let f = m.blend.field[0].kin.clone()
+    if f.len() < 2 || m.blend.field[0].above.is_some() { return }
+    let (low, high) = (0u64, 0u64)
+    for i in 1..f.len() {
+        if f[i].1 > f[high].1 { high = i }
+        if f[i].1 < f[low].1 { low = i }
+    }
+    if low == high { return }
+    m.blend.field[0].above = .Some(f[high].clone())
+    m.blend.field[0].below = .Some(f[low].clone())
+}
+
+// Until there is something above and below, the handle stays on the way between the two.
+fn Model.rise_blend(mut m: Model, up: f64) {
+    m.blend.field[0].up = if m.blend.field[0].above.is_none() { 0.0 } else { std.f64.round(50.0 * std.f64.clamp(up, -1.0, 1.0)) / 50.0 }
+}
+
+/// Puts what is under the handle into the song. The phrase goes on meanwhile, and begins again when it has ended.
+fn Model.walk_blend(mut m: Model) {
+    m.blend.relative = .None
+    m.blend.field[0].pin = .None
+    m.try_blend()
+    if m.blend.field[0].since != 0 && m.clock.now - m.blend.field[0].since < BLEND_PHRASE_NS { return }
+    m.blend.field[0].since = m.clock.now
+    m.hear_phrase()
+}
+
+// Pins
+
+fn Model.pin_blend(mut m: Model) {
+    let b = m.blend
+    let now = m.blend_now()
+    if b.field[0].pins.view_of().find_index({ p => p.sound.params == now.params && p.sound.clear == now.clear }) is .Some(i) { m.choose_pin(i); return }
+    if b.field[0].pins.len() >= BLEND_PINS { m.notice = "Up to $BLEND_PINS sounds can be pinned. Take one away first."; return }
+    let place: Option<(f64, f64, u32)> = if b.relative.is_none() { .Some((b.percent, b.field[0].up, b.field[0].turn)) } else { .None }
+    let c = b.colour().linear()
+    let n = b.field[0].pins.len()
+    m.blend.field[0].pins.push(BlendPin { sound: now, place, colour: hex(ui.Color { r: c.r, g: c.g, b: c.b, a: 1.0 }) })
+    m.choose_pin(n)
+}
+
+fn Model.choose_pin(mut m: Model, at: u64) {
+    m.blend.field[0].pin = .Some(at)
+    m.blend.relative = .None
+    if m.blend.field[0].pins[at].place is .Some((percent, up, turn)) && turn == m.blend.field[0].turn {
+        m.blend.percent = percent
+        m.blend.field[0].up = up
+    }
+}
+
+// If it was heard, what lies under the handle is heard again.
+fn Model.unpin_blend(mut m: Model, at: u64) {
+    if at >= m.blend.field[0].pins.len() { return }
+    let heard = m.blend.field[0].pin
+    m.blend.field[0].pins.remove(at) catch { std.NotFound { .. } => return }
+    m.blend.field[0].pin = if heard is .Some(i) { if i == at { .None } else if i > at { .Some(i - 1) } else { .Some(i) } } else { .None }
+    if heard == .Some(at) { m.try_blend() }
+}
+
+// Drawing
+
+// In a low window the field gets lower.
+priv fn blend_field_h(m: Model) -> f64 { std.f64.clamp(std.f64.floor(m.h) - 8.0 - BLEND_REST, 60.0, 150.0) }
+
+pub fn blend_height(m: Model) -> f64 { BLEND_REST + blend_field_h(m) }
+
+pub fn blend_top(m: Model) -> f64 { std.f64.round(std.f64.max(4.0, (m.h - blend_height(m)) / 3.0)) }
+
+/// Where the field and the colours of the pins are in the window. They keep their colours in every theme. `more` is added around the field.
+pub fn Model.blend_frames(m: Model, more: f64) -> Vec<Frame> {
+    if !(m.menu is .Blend) || m.blend.list.is_some() { return [] }
+    let w = std.f64.min(BLEND_W, m.w - 12.0)
+    let (x, y) = ((m.w - w) / 2.0 + BLEND_PAD, blend_top(m) + BLEND_PAD + BLEND_TITLE_H + 24.0 + 2.0 * BLEND_GAP)
+    let (room, high) = (w - 2.0 * BLEND_PAD, blend_field_h(m))
+    let out: Vec<Frame> = [Frame { x: x - more, y: y - more, w: room - BLEND_SIDE + 2.0 * more, h: high + 2.0 * more }]
+    // Below the field are the slider, a line, the surprises, the relatives and then the pins.
+    let pins = y + high + 5.0 * BLEND_GAP + 24.0 + 15.0 + 24.0 + 24.0
+    for i in 0..m.blend.field[0].pins.len() {
+        out.push(Frame { x: x + BLEND_PIN_BUTTON + BLEND_PIN_GAP + i.to_f64() * (blend_pin_w(room) + BLEND_PIN_GAP) + 3.0, y: pins + 5.0, w: 6.0, h: BLEND_PIN_H - 10.0 })
+    }
+    out
+}
+
+/// Draws the field and the slider for how high the handle is.
+pub fn draw_blend_field(mut v: ui.View<Msg>, m: Model, room: f64) {
+    let b = m.blend
+    let (w, h) = (room - BLEND_SIDE, blend_field_h(m))
+    let small = ui.Font.aligned(10.0, 0, .Center)
+    v.row("field", ui.Box { h: px(h) }) { mut v =>
+        // The names of the part speak of a colour, so the two sliders stand for it on the keyboard and for screen readers.
+        v.stack("area", ui.Box { w: px(w), h: px(h) }) { mut v =>
+            let bare = poraui.theme.Theme { border_width: 0.0, ..pora_theme(m) }
+            poraui.color_area(mut v, "walk", b.colour(), bare, poraui.ColorArea { width: w.to_f32(), height: h.to_f32(), radius: .Some(0.0) }) { c =>
+                let to = c.coordinates()
+                Msg.Blend { msg: .Walk { across: to.saturation.to_f64(), up: 2.0 * to.brightness.to_f64() - 1.0 } }
+            }
+        }
+        v.decorative()
+        v.stack("side", ui.Box { w: px(BLEND_SIDE), h: px(h) }) { mut v =>
+            let found = b.field[0].above.is_some()
+            let ink = if found { TEXT } else { OFF_TEXT }
+            write(mut v, "Brighter", 4.0, 0.0, BLEND_SIDE - 4.0, 13.0, ink, small)
+            write(mut v, "Darker", 4.0, h - 13.0, BLEND_SIDE - 4.0, 13.0, ink, small)
+            let (top, long): (f64, f64) = (16.0, h - 32.0)
+            at_place(mut v, 0, BLEND_SIDE / 2.0 - 8.0, top) { mut v => v.stack("rise", ui.Box { w: px(20.0), h: px(long) }) { mut v =>
+                block(mut v, 7.0, 0.0, 6.0, long, rgb(TROUGH))
+                if found && b.relative.is_none() { block(mut v, 4.0, (long - 3.0) * (1.0 - b.field[0].up) / 2.0, 12.0, 3.0, rgb(TEXT)) }
+                let clear = invisible(mut v)
+                v.button_box("press", "From the darker relative to the brighter one", .Fill, .Fill, clear, Msg.Blend { msg: .Ignore })
+                describe_slider_about(mut v, (b.field[0].up + 1.0) / 2.0, rise_words(b.field[0].up), if found { "" } else { "No relatives yet" })
+                for (key, by) in [(ui.KeyIn.Up, 0.1f64), (.Right, 0.1), (.Down, -0.1), (.Left, -0.1)] { v.on_key(key, ui.Mods {}, Msg.Blend { msg: .Rise { up: b.field[0].up + by } }) }
+                v.on_drag { e =>
+                    if e.kind == .Cancel { return .None }
+                    .Some(Msg.Blend { msg: .Rise { up: 1.0 - 2.0 * ((e.y - e.rect.y) / std.f32.max(1.0, e.rect.h)).to_f64() } })
+                }
+            } }
+        }
+    }
+}
+
+priv fn blend_pin_w(room: f64) -> f64 { std.f64.floor((room - BLEND_PIN_BUTTON) / BLEND_PINS.to_f64() - BLEND_PIN_GAP) }
+
+/// Draws the button that pins, and a small card for each pin.
+pub fn draw_blend_pins(mut v: ui.View<Msg>, m: Model, room: f64) {
+    let f: view BlendField = m.blend.field[0]
+    let w = blend_pin_w(room)
+    v.row("pins", ui.Box { h: px(BLEND_PIN_H), gap: BLEND_PIN_GAP.to_f32(), align: .Center }) { mut v =>
+        button(mut v, "pin", "Pin this sound", .Plain, BLEND_PIN_BUTTON, 24.0, false, Msg.Blend { msg: .Pin })
+        if f.pins.is_empty() { whole_line(mut v, "none", "Keeps up to five sounds at hand here, to compare them.", 11.0, 0, DIM_TEXT) }
+        for i in 0..f.pins.len() {
+            let on = f.pin == .Some(i)
+            v.stack_ix(i, ui.Box { w: px(w), h: px(BLEND_PIN_H) }) { mut v =>
+                poraui.card(mut v, "card", pora_theme(m), poraui.Card { level: .Secondary, padding: 3.0, gap: 0.0 }) { mut v =>
+                    v.row("row", ui.Box { h: px(BLEND_PIN_H - 6.0), gap: 3.0, align: .Center }) { mut v =>
+                        v.rect("colour", ui.Box { w: px(6.0), h: px(BLEND_PIN_H - 10.0), style: v.style(ui.Style { bg: .Some(rgb(f.pins[i].colour)) }) })
+                        v.decorative()
+                        button(mut v, "hear", "Pin ${i + 1}", if on { .On } else { .Plain }, w - 36.0, 22.0, false, Msg.Blend { msg: .Pinned { at: i } })
+                        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, f.pins[i].sound.name)
+                        value_button(mut v, "away", "Take pin ${i + 1} away", "×", .Plain, 18.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.Blend { msg: .Unpin { at: i } })
+                    }
+                }
+            }
+        }
+    }
+}

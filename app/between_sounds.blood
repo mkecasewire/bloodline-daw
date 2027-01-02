@@ -21,19 +21,27 @@ pub enum BlendMsg {
     /// Looks for relatives of the sound that is heard now.
     Surprise { very: bool }
     Relative { at: u64 }
+    /// The handle of the field: how far to the right, and how high from -1 to 1.
+    Walk { across: f64, up: f64 }
+    /// Higher or lower in the field, towards the relative there.
+    Rise { up: f64 }
+    /// Keeps the sound that is heard at hand while the panel is open.
+    Pin
+    Pinned { at: u64 }
+    Unpin { at: u64 }
     /// Keeps the sound that is heard in My sounds.
     Save
     Apply
 }
 
 /// A sound as far as it can be between two others.
-priv struct BlendSound {
-    name: str
-    params: Vec<f64>
+pub struct BlendSound {
+    pub name: str
+    pub params: Vec<f64>
     /// Whether it plays the built-in tables, and not those that were loaded.
-    clear: bool = false
+    pub clear: bool = false
     /// How its settings move by themselves; none for those that the instrument had.
-    motions: Option<Vec<session.Motion>> = .None
+    pub motions: Option<Vec<session.Motion>> = .None
 }
 
 /// The panel. It belongs to the window: neither saved nor undone.
@@ -56,9 +64,14 @@ pub struct Blend {
     /// The relatives, and which is heard instead of what lies between the two.
     relatives: Vec<BlendSound> = []
     relative: Option<u64> = .None
+    /// What lies above and below the way between the two, and the sounds that were pinned; see app/between_sounds_look.blood. In a list of one: the
+    /// compiler for the browser refuses a `State` that is much larger.
+    field: Vec<BlendField> = [BlendField {}]
     /// The search for them: the track alone, the sound they come from, how loud that is, and the one that is played now.
     source: Option<session.Session> = .None
     running: bool = false
+    /// Whether it is for the field, and not for a surprise.
+    mapping: bool = false
     very: bool = false
     from: BlendSound = BlendSound { name: "", params: [] }
     loud: Option<BlendHeard> = .None
@@ -71,7 +84,7 @@ pub struct Blend {
 // Plays the notes of the relatives, for as many seconds as the argument says. 0 stops.
 priv const BLEND_LISTEN: u32 = 410
 priv const BLEND_SECONDS: f64 = 2.0
-priv const BLEND_RELATIVES: u64 = 6
+pub const BLEND_RELATIVES: u64 = 6
 priv const BLEND_TRIES: u32 = 40
 /// Quieter than this counts as silent, in LUFS.
 priv const BLEND_SILENT: f64 = -55.0
@@ -79,8 +92,7 @@ priv const BLEND_SILENT: f64 = -55.0
 priv const BLEND_LEVEL_OFF: f64 = 1.0
 /// Above this middle frequency a sound hurts, unless it comes from one like that.
 priv const BLEND_SHRILL_HZ: f64 = 4500.0
-priv const BLEND_W: f64 = 580.0
-priv const BLEND_H: f64 = 292.0
+pub const BLEND_W: f64 = 580.0
 priv const BLEND_ROWS: u64 = 8
 priv const BLEND_COLS: u64 = 3
 
@@ -99,14 +111,15 @@ pub fn blend_value(p: catalog.Param, a: f64, b: f64, share: f64) -> f64 {
     s.at((1.0 - share) * s.travel(a) + share * s.travel(b))
 }
 
-priv fn blend_sounds(kind: u32, a: BlendSound, b: BlendSound, share: f64) -> BlendSound {
+/// What lies between two sounds, with the name of the nearer one.
+pub fn blend_mix(kind: u32, a: BlendSound, b: BlendSound, share: f64) -> BlendSound {
     let near = if share < 0.5 { a.clone() } else { b.clone() }
     let all = catalog.params(kind)
-    BlendSound {
-        name: "${a.name} – ${b.name} ${short_number(share * 100.0, 0)}%"
-        params: [blend_value(all[i], a.params[i], b.params[i], share) for i in 0..all.len()]
-        ..near
-    }
+    BlendSound { params: [blend_value(all[i], a.params[i], b.params[i], share) for i in 0..all.len()], ..near }
+}
+
+priv fn blend_sounds(kind: u32, a: BlendSound, b: BlendSound, share: f64) -> BlendSound {
+    BlendSound { name: "${a.name} – ${b.name} ${short_number(share * 100.0, 0)}%", ..blend_mix(kind, a, b, share) }
 }
 
 // Relatives
@@ -247,20 +260,34 @@ pub fn Model.on_blend(mut m: Model, msg: BlendMsg) {
             m.blend.sliding = phase is .Down | .Move
             if m.blend.sliding && at.is_finite() {
                 m.blend.percent = std.f64.round(100.0 * std.f64.clamp(at, 0.0, 1.0))
-                m.blend.relative = .None
-                m.try_blend()
+                m.walk_blend()
             } else { m.hear_phrase() }
         }
         .Step { up } => {
             m.blend.percent = std.f64.clamp(m.blend.percent + if up { 5.0 } else { -5.0 }, 0.0, 100.0)
-            m.blend.relative = .None
+            m.walk_blend()
+        }
+        .Walk { across, up } => if across.is_finite() && up.is_finite() {
+            m.blend.percent = std.f64.round(100.0 * std.f64.clamp(across, 0.0, 1.0))
+            m.rise_blend(up)
+            m.walk_blend()
+        }
+        .Rise { up } => if up.is_finite() {
+            m.rise_blend(up)
+            m.walk_blend()
+        }
+        .Pin => m.pin_blend()
+        .Pinned { at } => if at < m.blend.field[0].pins.len() {
+            m.choose_pin(at)
             m.try_blend()
             m.hear_phrase()
         }
+        .Unpin { at } => m.unpin_blend(at)
         .Hear => m.hear_phrase()
         .Surprise { very } => m.find_relatives(very)
         .Relative { at } => if at < m.blend.relatives.len() {
             m.blend.relative = .Some(at)
+            m.blend.field[0].pin = .None
             m.try_blend()
             m.hear_phrase()
         }
@@ -301,6 +328,7 @@ priv fn Model.open_blend(mut m: Model, track: u32) {
     m.blend = Blend { trial: true, track, device: x.id, kind: x.kind, group, sounds, b, seed: m.blend.seed }
     m.menu = .Blend
     m.song.begin_trial()
+    m.map_blend()
     m.stale = true
 }
 
@@ -309,18 +337,21 @@ priv fn Model.choose_blend(mut m: Model, second: bool, at: u64) {
     // One hears what was chosen.
     m.blend.percent = if second { 100.0 } else { 0.0 }
     m.blend.relative = .None
+    m.blend.field[0].pin = .None
     m.try_blend()
+    m.map_blend()
     m.hear_phrase()
 }
 
-priv fn Model.blend_now(m: Model) -> BlendSound {
+fn Model.blend_now(m: Model) -> BlendSound {
     let b = m.blend
+    if b.field[0].pin is .Some(i) && i < b.field[0].pins.len() { return b.field[0].pins[i].sound.clone() }
     if b.relative is .Some(i) && i < b.relatives.len() { return b.relatives[i].clone() }
-    blend_sounds(b.kind, b.sounds[b.a], b.sounds[b.b], b.percent / 100.0)
+    b.field[0].lifted(b.kind, blend_sounds(b.kind, b.sounds[b.a], b.sounds[b.b], b.percent / 100.0), b.percent / 100.0)
 }
 
 // Puts what is heard into the song, always from how it was.
-priv fn Model.try_blend(mut m: Model) {
+fn Model.try_blend(mut m: Model) {
     let _ = m.song.restart()
     let to = m.blend_now()
     let (track, id) = (m.blend.track, m.blend.device)
@@ -347,7 +378,10 @@ priv fn Model.save_blend(mut m: Model) {
 // Looking for relatives
 
 priv fn Model.find_relatives(mut m: Model, very: bool) {
-    m.stop_relatives()
+    // The host ends a search that runs when the next one begins.
+    m.blend.running = false
+    m.blend.mapping = false
+    m.blend.field[0].kin = []
     m.blend.from = m.blend_now()
     m.blend.very = very
     m.blend.relatives = []
@@ -368,7 +402,8 @@ priv fn Model.find_relatives(mut m: Model, very: bool) {
 
 /// The plan of the note that the host should play next. The length it needs, 0 when there are enough relatives.
 pub fn Model.blend_input(mut m: Model, mut out: [f64]) -> u64 {
-    if !m.blend.running || m.blend.relatives.len() >= BLEND_RELATIVES || m.blend.tries > BLEND_TRIES { return 0 }
+    let found = if m.blend.mapping { m.blend.field[0].kin.len() } else { m.blend.relatives.len() }
+    if !m.blend.running || found >= BLEND_RELATIVES || m.blend.tries > BLEND_TRIES { return 0 }
     let held = std.mem.replace(mut m.blend.source, .None)
     let .Some(source) = move held else { return 0 }
     for i in 0..m.blend.next.len() { let _ = source.set_device_param(m.blend.device, i.to_u32(), m.blend.next[i]) }
@@ -385,12 +420,15 @@ pub fn Model.blend_heard(mut m: Model, rate: f64, left: [f32], right: [f32]) -> 
     if !m.blend.running || m.blend.tries > BLEND_TRIES { return false }
     m.stale = true
     let heard = blend_measure(rate, left, if right.is_empty() { left } else { right })
+    if m.blend.mapping && m.map_heard(heard) { return true }
     if m.blend.loud is .Some(from) {
         if heard is .Some(h) && blend_levelled(m.blend.kind, m.blend.next, h, from) is .Some(params) {
             let n = m.blend.relatives.len() + 1
-            if n <= BLEND_RELATIVES { m.blend.relatives.push(BlendSound { name: "Relative $n", params, clear: m.blend.from.clear, motions: m.blend.from.motions.clone() }) }
+            m.blend.field[0].kin.push((BlendSound { params: params.clone(), ..m.blend.from.clone() }, h.bright))
+            if !m.blend.mapping && n <= BLEND_RELATIVES { m.blend.relatives.push(BlendSound { name: "Relative $n", params, clear: m.blend.from.clear, motions: m.blend.from.motions.clone() }) }
         }
     } else {
+        if heard.is_none() && m.blend.mapping { m.stop_relatives(); return false }
         if heard.is_none() { m.blend.says = "This sound is silent, so it has no relatives."; m.stop_relatives(); return false }
         m.blend.loud = heard
     }
@@ -406,6 +444,8 @@ pub fn Model.blend_done(mut m: Model, problem: str) -> bool {
     m.blend.running = false
     m.blend.source = .None
     m.stale = true
+    m.place_kin()
+    if m.blend.mapping { return true }
     if !problem.is_empty() { m.blend.says = "The sounds could not be played: $problem." }
     else if m.blend.relatives.is_empty() { m.blend.says = "No relative could be heard well. Try again, or start from another sound." }
     true
@@ -430,7 +470,7 @@ pub fn draw_blend(mut v: ui.View<Msg>, m: Model) {
     let b = m.blend
     if b.sounds.is_empty() { return }
     let w = std.f64.min(BLEND_W, m.w - 12.0)
-    panel(mut v, m, (m.w - w) / 2.0, std.f64.max(4.0, (m.h - BLEND_H) / 3.0), w, BLEND_H) { mut v =>
+    panel(mut v, m, (m.w - w) / 2.0, blend_top(m), w, blend_height(m)) { mut v =>
         v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.rect("inside", ui.Box { w: .Fill, h: .Fill })
             v.on_click(blend_ask(.Ignore))
@@ -479,13 +519,14 @@ priv fn blend_page(mut v: ui.View<Msg>, m: Model, w: f64) {
             }
         }
     }
+    draw_blend_field(mut v, m, w)
     blend_slider(mut v, b, w)
-    whole_line(mut v, "how", "Frequencies and times move in even steps. Choices switch in the middle.", 11.0, 0, DIM_TEXT)
+    whole_line(mut v, "how", b.field_words(), 11.0, 0, DIM_TEXT)
     v.row("surprise", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
         v.text_box("label", "Surprise me", px(84.0), px(16.0), v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) }))
         button(mut v, "little", "A little different", .Plain, 120.0, 24.0, false, blend_ask(.Surprise { very: false }))
         button(mut v, "very", "Very different", .Plain, 110.0, 24.0, false, blend_ask(.Surprise { very: true }))
-        if b.running { whole_line(mut v, "state", "Listening to relatives…", 11.0, 0, DIM_TEXT) }
+        if b.running && !b.mapping { whole_line(mut v, "state", "Listening to relatives…", 11.0, 0, DIM_TEXT) }
     }
     v.row("found", ui.Box { h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
         if b.relatives.is_empty() {
@@ -499,6 +540,7 @@ priv fn blend_page(mut v: ui.View<Msg>, m: Model, w: f64) {
             }
         }
     }
+    draw_blend_pins(mut v, m, w)
     v.space()
     v.row("bottom", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
         button(mut v, "hear", "Listen", .Plain, 70.0, 26.0, false, blend_ask(.Hear))

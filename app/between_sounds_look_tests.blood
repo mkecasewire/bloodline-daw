@@ -1,0 +1,132 @@
+/// Tests for the field of "Between two sounds…" and its pins, with the test in the place of the host that plays the relatives.
+namespace app;
+
+// Hears the left sound, the middle, the right one, the middle again, and then six relatives from dark to bright.
+priv fn map_field(mut r: Rig) {
+    for hz in [300.0f64, 500.0, 900.0, 500.0, 400.0, 250.0, 600.0, 1200.0, 700.0, 450.0] {
+        assert blend_plan(mut r) > 0 && r.m.blend_heard(BLEND_RATE, blend_tone(hz, 0.1), [])
+    }
+    assert blend_plan(mut r) == 0 && r.m.blend_done("")
+    r.redraw()
+}
+
+priv fn field_rig() -> Rig {
+    let r = synth_rig()
+    r.press_button("Between two sounds…")
+    r.press_button("Next sound on the right")
+    map_field(mut r)
+    r
+}
+
+priv fn walk(mut r: Rig, across: f64, up: f64) { send(mut r, .Blend { msg: .Walk { across, up } }) }
+
+test "the whole left and right edge of the field are the two sounds, and the brightest relative is above" {
+    let r = field_rig()
+    let (kind, b) = (catalog.SYNTH, r.m.blend.b)
+    assert !r.m.blend.running && r.m.blend.relatives.is_empty()
+    let (left, right) = (r.m.blend.sounds[0].params.clone(), r.m.blend.sounds[b].params.clone())
+    for up in [-1.0f64, -0.3, 0.0, 0.7, 1.0] {
+        walk(mut r, 0.0, up)
+        assert synth(r).params == left
+        walk(mut r, 1.0, up)
+        assert synth(r).params == right
+    }
+    // The fourth relative was the brightest and the second the darkest.
+    let (.Some((above, high)), .Some((below, low))) = (r.m.blend.field[0].above.clone(), r.m.blend.field[0].below.clone()) else { assert false; return }
+    assert high > 1000.0 && low < 350.0 && sharp_hue(high) < sharp_hue(low)
+    walk(mut r, 0.5, 1.0)
+    assert synth(r).params == above.params
+    walk(mut r, 0.5, -1.0)
+    assert synth(r).params == below.params
+    walk(mut r, 0.5, 0.0)
+    let all = catalog.params(kind)
+    for i in 0..all.len() { assert synth(r).params[i] == blend_value(all[i], left[i], right[i], 0.5) }
+    walk(mut r, 0.3, 0.4)
+    for i in 0..all.len() { assert all[i].accepts(synth(r).params[i]) }
+}
+
+test "the pointer walks in the field, both sliders do the same with the keys, and the phrase goes on" {
+    let r = field_rig()
+    assert r.controls("Saturation and brightness").is_empty()
+    let f = r.m.blend_frames(0.0)[0]
+    r.t += 5000000000
+    r.m.effects.clear()
+    r.press(0, f.x + f.w * 0.25, f.y + f.h * 0.5)
+    r.move_to(0, f.x + f.w * 0.5, f.y + f.h * 0.25)
+    assert r.m.blend.percent == 50.0 && (r.m.blend.field[0].up - 0.5).abs() < 0.03
+    // Not from its beginning at each step.
+    assert host_asked(mut r, HEAR_PHRASE) == [1.0]
+    r.t += 3000000000
+    r.move_to(0, f.x + f.w * 0.6, f.y + f.h * 0.25)
+    assert host_asked(mut r, HEAR_PHRASE) == [1.0]
+    r.lift(0, f.x + f.w * 0.6, f.y + f.h * 0.25)
+    let up = r.m.blend.field[0].up
+    r.press_button("From the darker relative to the brighter one")
+    assert r.m.blend.field[0].up.abs() < 0.05 && r.m.blend.percent == 60.0 && up > 0.4
+    r.key(0, 63232.0)
+    assert (r.m.blend.field[0].up - 0.1).abs() < 0.05
+}
+
+test "a pin brings back the same sound and its place, up to five of them, and the tour is one undo step or none" {
+    let r = synth_rig()
+    let before = r.m.song.save()
+    r.press_button("Between two sounds…")
+    r.press_button("Next sound on the right")
+    map_field(mut r)
+    walk(mut r, 0.4, 0.6)
+    let liked = synth(r).params
+    r.press_button("Pin this sound")
+    r.press_button("Pin this sound")
+    assert r.m.blend.field[0].pins.len() == 1
+    walk(mut r, 0.8, -0.5)
+    assert synth(r).params != liked
+    r.press_button("Pin this sound")
+    r.press_button("Pin 1")
+    assert synth(r).params == liked && r.m.blend.percent == 40.0 && r.m.blend.field[0].up == 0.6
+    // Also once the field lies between other sounds.
+    r.press_button("Next sound on the left")
+    assert synth(r).params != liked
+    r.press_button("Pin 1")
+    assert synth(r).params == liked
+    for i in 0..4u64 { send(mut r, .Blend { msg: .Slide { at: 0.1 * (i + 1).to_f64(), phase: .Down } }); send(mut r, .Blend { msg: .Pin }) }
+    assert r.m.blend.field[0].pins.len() == 5 && r.m.notice.contains("5")
+    r.press_button("Take pin 2 away")
+    assert r.m.blend.field[0].pins.len() == 4
+    r.press_button("Pin 1")
+    r.press_button("Apply")
+    assert synth(r).params == liked
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    r.press_button("Between two sounds…")
+    assert r.m.blend.field[0].pins.is_empty()
+    r.press_button("Pin this sound")
+    r.key(0, 27.0)
+    assert r.m.song.save() == before
+}
+
+test "until the relatives are found, or if there are none, the handle stays on the way between the two sounds" {
+    let r = synth_rig()
+    r.press_button("Between two sounds…")
+    walk(mut r, 0.5, 1.0)
+    let middle = synth(r).params
+    assert r.m.blend.field[0].up == 0.0
+    assert blend_plan(mut r) > 0 && r.m.blend_done("no memory") && r.m.blend.says.is_empty()
+    walk(mut r, 0.5, -1.0)
+    assert synth(r).params == middle
+}
+
+test "the field keeps its colours in the dark theme, and fits into a low and narrow window" {
+    let r = field_rig()
+    let f = r.m.blend_frames(0.0)[0]
+    let .Some(p) = Repaint.of(.Dark, false) else { assert false; return }
+    // One in the field, and one of the same colour outside.
+    let pale = rgb(0xF0F0F0)
+    let q = [ui.engine.quad(ui.Rect.new(x, f.y.to_f32() + 2.0, 9.0, 9.0), ui.Rect.zero(), 0, 0, 0.0, 1.0, pale, pale, 0.0, 0.0, 0.0, 1.0) for x in [f.x.to_f32() + 2.0, 0.0f32]]
+    p.quads_but(mut q, r.m.blend_frames(0.0))
+    assert std.simd.f16x4.to_array(q[0].fill)[0].to_f32() > 0.8 && std.simd.f16x4.to_array(q[1].fill)[0].to_f32() < 0.1
+    for (w, h) in [(1440.0f64, 900.0f64), (1024.0, 560.0), (560.0, 400.0)] {
+        r.m.w = w
+        r.m.h = h
+        assert blend_top(r.m) + blend_height(r.m) <= h && r.m.blend_frames(0.0)[0].h >= 60.0
+    }
+}
