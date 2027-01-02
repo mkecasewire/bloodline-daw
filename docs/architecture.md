@@ -2456,6 +2456,8 @@ own, which repeats the formula of `fx/equaliser.blood`.
 The pictures of the other effects are in `app/effect_pictures.blood`. What they show comes from `fx/pictures.blood`, which runs an effect on
 a short sound or uses its formulas, so `app` depends on `fx` for these functions only. Its tests hold them to what the effects do.
 Handles go through `write_setting`, like the sliders.
+`app/space_show.blood` draws the sphere of Space in any size. `EffectMeters.space` keeps its light: reports of the effect feed it, `fade_space`
+lets it fade before every frame by the time of the decay, and `space_shines` asks for frames only while there is light.
 
 `app/moving_meter.blood` draws the meter at the right of every built-in effect from the last 90 reports; whatever else lies beside
 the settings must leave it `moving_meter_w()`. A picture comes first, and the meter stands beside it where there is room.

@@ -37,6 +37,8 @@ takes the marks away.
 - **Let a sweep arrive exactly where the next part begins.** The window of **Transitions** now has a ruler with the bars and
   the named parts of your song. If the note ends less than a bar before or after a part, the ruler says by how much. Click
   the mark at its end to make the note fit. See [Each instrument in detail](each-instrument.md).
+- **See how large a space is and how long it rings.** The effect **Space** now shows a sphere that grows with **Size**.
+  Each loud moment lights it from within, and the light fades with the tail. See [Each effect in detail](each-effect.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on
