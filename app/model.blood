@@ -1175,6 +1175,8 @@ pub struct Model {
     pub chip_show: ChipShow = ChipShow {}
     // In a box, as the window of an instrument is in `State`, which has no room left.
     pub synth_show: std.Box<SynthShow> = std.Box.new(SynthShow {})
+    // In a box: State is already at the 1 MiB swap limit of the browser compiler.
+    pub struck_tones: std.Box<StruckTones> = std.Box.new(StruckTones {})
     pub chord_pads: ChordPads = ChordPads {}
     pub gamepad: Gamepad = Gamepad {}
     /// The keyboards and controllers that are connected.

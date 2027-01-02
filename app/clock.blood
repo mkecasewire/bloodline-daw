@@ -111,6 +111,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.follow_harmonics(passed)
     m.run_drum_light()
     m.follow_synth()
+    m.shake_struck(passed)
     m.advance_juniper(passed)
     m.advance_drone(passed)
     m.advance_choir(passed)

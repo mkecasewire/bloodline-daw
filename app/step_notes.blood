@@ -151,8 +151,10 @@ priv fn Model.any_step_held(m: Model) -> bool {
 
 /// Receives a note-on or note-off from MIDI or computer keys during step-by-step entry.
 pub fn Model.step_note(mut m: Model, pitch: u32, velocity: f64, on: bool) -> bool {
-    if !m.step_notes.on || m.notes.is_none() || m.clock.playing { return false }
     if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return false }
+    // The host sends the velocity of each live note here, also outside step entry.
+    if on && m.face.device != 0 { m.note_struck_velocity(pitch, velocity) }
+    if !m.step_notes.on || m.notes.is_none() || m.clock.playing { return false }
     let ix = pitch.to_u64()
     if on {
         m.step_notes.held[ix] = true
