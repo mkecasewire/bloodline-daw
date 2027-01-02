@@ -252,13 +252,7 @@ priv fn rack_box(mut v: ui.View<Msg>, m: Model, x: session.Device, b: u32, s: Ra
         teach(mut v, m, .PatchBox, if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, catalog.BOX_KINDS[kind.to_u64()])
         for key in [ui.KeyIn.Delete, .Backspace] { v.on_key(key, ui.Mods {}, Msg.Device { msg: .Set { index: first, value: 0.0 } }) }
         let id = x.id
-        v.on_input(|move e| {
-            match e.kind {
-                .Move => if m.hover is .PatchShow { id: over, pad } && over == id && pad == b { .Pass } else { .Send(.Hover { grab: .PatchShow { id, pad: b } }) }
-                .Leave => if m.hover is .PatchShow { id: over, pad } && over == id && pad == b { .Send(.Hover { grab: .None }) } else { .Pass }
-                _ => .Pass
-            }
-        })
+        v.on_input(|move e| { patch_show_hover(m, e, id, b) })
     }
     let count = [k for k in 0..catalog.PATCH_KNOBS if catalog.box_knob(kind, k).is_some()].len()
     let cols = std.num.min(count, 3)

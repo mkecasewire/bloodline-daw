@@ -37,7 +37,9 @@ fn patch_needs_cable(kind: u32) -> bool {
 
 fn patch_has_cable(x: session.Device, b: u32) -> bool {
     let kind = box_kind(x, b)
-    for k in 0..box_takes(kind) {
+    // Modulation alone cannot supply sound at the audio input.
+    let inputs = if patch_needs_cable(kind) && kind != catalog.BOX_MIXER { 1u32 } else { box_takes(kind) }
+    for k in 0..inputs {
         let from = x.params[catalog.box_setting(b, catalog.PATCH_FROM + k).to_u64()].to_u32()
         if from != 0 { return true }
     }
@@ -48,10 +50,9 @@ fn patch_turned_down(x: session.Device, b: u32) -> bool {
     let kind = box_kind(x, b)
     if kind == catalog.BOX_OUTPUT && x.params[catalog.box_setting(b, 1).to_u64()] <= 0.0 { return true }
     if kind == catalog.BOX_MIXER && x.params[catalog.box_setting(b, 1).to_u64()] <= 0.0 { return true }
-    if kind == catalog.BOX_AMPLIFIER && x.params[catalog.box_setting(b, 1).to_u64()] <= 0.0 { return true }
-    if kind == catalog.BOX_DELAY && x.params[catalog.box_setting(b, 4).to_u64()] <= 0.0 { return true }
-    if kind == catalog.BOX_BEND && x.params[catalog.box_setting(b, 4).to_u64()] <= 0.0 { return true }
-    let takes = box_takes(kind)
+    if kind == catalog.BOX_AMPLIFIER && x.params[catalog.box_setting(b, 1).to_u64()] <= 0.0
+        && x.params[catalog.box_setting(b, catalog.PATCH_FROM + 1).to_u64()] == 0.0 { return true }
+    let takes = if patch_needs_cable(kind) && kind != catalog.BOX_MIXER { 1u32 } else { box_takes(kind) }
     if takes == 0 { return false }
     let any = false
     let open = false
@@ -59,7 +60,7 @@ fn patch_turned_down(x: session.Device, b: u32) -> bool {
         let from = x.params[catalog.box_setting(b, catalog.PATCH_FROM + k).to_u64()]
         if from == 0.0 { continue }
         any = true
-        if x.params[catalog.box_setting(b, catalog.PATCH_AMOUNT + k).to_u64()] > 0.0 { open = true }
+        if x.params[catalog.box_setting(b, catalog.PATCH_AMOUNT + k).to_u64()] != 0.0 { open = true }
     }
     any && !open
 }
@@ -84,8 +85,14 @@ pub fn Model.patch_show_hint(m: Model, id: u32, pad: u32) -> str {
 
 fn patch_show_data(row: Vec<f32>, b: u32) -> poraui.ChartData {
     let n = std.num.max(2u64, row.len())
-    let labels = ["${i}" for i in 0..n]
-    let values = [if row.is_empty() { 0.0 } else if i < row.len() { row[i].to_f64() } else { row[row.len() - 1].to_f64() } for i in 0..n]
+    // Sparkline scales its first series. Two isolated dots mark zero and full
+    // scale at the left edge. Gaps keep them out of the history line.
+    let labels: Vec<str> = ["Zero", "", "Full", ""]
+    let values: Vec<f64> = [0.0, std.f64.NAN, 1.0, std.f64.NAN]
+    for i in 0..n {
+        labels.push("$i")
+        values.push(if row.is_empty() { 0.0 } else { std.f64.clamp(row[std.num.min(i, row.len() - 1)].to_f64(), 0.0, 1.0) })
+    }
     poraui.ChartData.new(move labels, [poraui.ChartSeries { label: "Box ${b + 1}", values: move values }], .Decimal)
 }
 
@@ -101,12 +108,14 @@ pub fn draw_patch_show(mut v: ui.View<Msg>, m: Model, x: session.Device, b: u32,
     v.stack_at("show", b.to_u64(), ui.Box { w: .Fixed(w.to_f32()), h: .Fixed(h.to_f32()) }) { mut v =>
         v.describe(ui.READ_ONLY, label)
         poraui.sparkline(mut v, "line", label, data, t, poraui.Sparkline {
-            width: w.to_f32(), height: h.to_f32(), stretch: true, curve: .Linear, fill: true, endpoint: false
+            width: w.to_f32(), height: h.to_f32(), stretch: true, curve: .Linear, fill: false, endpoint: false
             animate: false, color: .Some(.Accent), ground: .Some(pora(0x10191d))
         })
     }
     let clear = invisible(mut v)
     v.button_box("shown", label, px(w), px(h), clear, Msg.Instrument { msg: .Pad { pad: b } })
+    let id = x.id
+    v.on_input(|move e| { patch_show_hover(m, e, id, b) })
     if (over || chosen) && !why.is_empty() {
         write(mut v, why, 4.0, h + 1.0, w - 8.0, 12.0, 0xf1f0e7, ui.Font.sized(10.0, 0))
     }
@@ -116,4 +125,12 @@ pub fn draw_patch_show(mut v: ui.View<Msg>, m: Model, x: session.Device, b: u32,
 pub fn patch_cable_lit(e: EffectMeters, x: session.Device, source: u32) -> f64 {
     if source == 0 || source > catalog.PATCH_COUNT { return 1.0 }
     patch_light(e, x, source - 1)
+}
+
+fn patch_show_hover(m: Model, e: ui.InputEvent, id: u32, b: u32) -> ui.Reply<Msg> {
+    match e.kind {
+        .Move => if m.hover is .PatchShow { id: over, pad } && over == id && pad == b { .Pass } else { .Send(.Hover { grab: .PatchShow { id, pad: b } }) }
+        .Leave => if m.hover is .PatchShow { id: over, pad } && over == id && pad == b { .Send(.Hover { grab: .None }) } else { .Pass }
+        _ => .Pass
+    }
 }

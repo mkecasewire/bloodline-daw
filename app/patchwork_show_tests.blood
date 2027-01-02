@@ -43,7 +43,10 @@ test "a box without a cable stays flat and names the reason" {
     assert row.len() == PATCH_SHOW_KEPT && row.all({ y => y == 0.0 })
     let .Some(dev) = r.m.song.device(id) else { assert false; return }
     assert patch_show_reason(r.m, dev.to_owned(), 0) == "no cable"
-    r.m.hover = .PatchShow { id, pad: 0 }
+    r.redraw()
+    let (x, y, w, h) = r.control("Box 1 last three seconds, no cable")
+    r.move_to(0, x + w / 2.0, y + h / 2.0)
+    assert r.m.hover is .PatchShow { id: over, pad } && over == id && pad == 0
     r.redraw()
     assert !r.controls("Box 1 last three seconds, no cable").is_empty()
 }
@@ -54,4 +57,13 @@ test "Patchwork memory of the last three seconds has an end" {
     feed_patch(mut r, id, [0.2f32; 16], PATCH_SHOW_KEPT + 40)
     for b in 0..catalog.PATCH_COUNT { assert patch_show_row(r.m.effect_meters, b).len() == PATCH_SHOW_KEPT }
     assert r.m.effect_meters.patch_rows.len() == catalog.PATCH_COUNT.to_u64()
+}
+
+test "quiet and loud Patchwork lines share the same bounds even at a constant level" {
+    for y in [0.0f32, 0.2, 0.8, 4.0] {
+        let data = patch_show_data(Vec.filled(PATCH_SHOW_KEPT, y), 0)
+        assert data.value(0, 0) == 0.0 && data.value(0, 2) == 1.0
+        assert !data.value(0, 3).is_finite()
+        assert data.value(0, 4) == std.f64.min(1.0, y.to_f64())
+    }
 }
