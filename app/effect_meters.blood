@@ -38,6 +38,7 @@ pub struct EffectMeters {
     pub passed: Vec<Passed> = []
     /// Its settings, and the reports since they changed.
     pub settings: Vec<f64> = []
+    pub last_echo_input: Option<u64> = .None
     pub steady: u64 = 0
 }
 
@@ -91,6 +92,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     for y in values[WATCHED..] { if !y.is_finite() { return false } }
     let settings = x.params.clone()
     let quiet = values[LEVEL_IN] <= SILENT.to_f32()
+    if x.kind == catalog.TAPS && !quiet { m.effect_meters.last_echo_input = .Some(m.clock.now) }
     m.effect_meters.steady = if quiet || settings != m.effect_meters.settings { 0 } else { std.num.min(1000, m.effect_meters.steady + 1) }
     m.effect_meters.settings = move settings
     // At rest, what was before is over too.

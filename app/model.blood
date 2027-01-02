@@ -1030,6 +1030,7 @@ pub struct Model {
     pub recorded: Recorded = Recorded {}
     pub locked: LockOffer = LockOffer {}
     pub loudness: Option<Loudness> = .None
+    pub echo_pen: u64 = 0
     pub effect_meters: EffectMeters = EffectMeters {}
     pub learning: NoiseLearning = NoiseLearning {}
     /// The loopers that have memory in the engine.

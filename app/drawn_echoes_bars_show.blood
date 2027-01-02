@@ -1,0 +1,80 @@
+/// A second view in time order. The lanes alongside keep the exact timing and keyboard controls.
+namespace app;
+
+priv fn echo_room(m: Model) -> f64 {
+    let free = m.w - FILES_W - 24.0 - m.moving_meter_w() - 800.0
+    if free >= 220.0 { std.f64.min(free, 360.0) } else { 0.0 }
+}
+
+// The gesture system restores the song at the press before each move.
+priv fn draw_echo_line(mut m: Model, id: u32, values: [f64], pen: u64, d: Drag, t: Touch) {
+    let echoes = taps_there(values)
+    if echoes.is_empty() { return }
+    let lane = if d.alone { 1u64 } else if d.shift { 2u64 } else { pen }
+    let slot = (t.width - 12.0) / echoes.len().to_f64()
+    let dx = t.x - d.x
+    for i in 0..echoes.len() {
+        let at = t.left + 6.0 + slot * (i.to_f64() + 0.5)
+        if at < std.f64.min(d.x, t.x) - slot * 0.5 || at > std.f64.max(d.x, t.x) + slot * 0.5 { continue }
+        let f = if std.f64.abs(dx) < 1.0 { 1.0 } else { std.f64.clamp((at - d.x) / dx, 0.0, 1.0) }
+        let y = d.y + (t.y - d.y) * f
+        let up = std.f64.clamp(1.0 - (y - t.top - 8.0) / (t.height - 14.0), 0.0, 1.0)
+        write_echo(mut m, id, TAPS_FIELDS[lane], echoes[i], std.f64.round(if lane == 1 { 200.0 * up - 100.0 } else { 100.0 * up }))
+    }
+}
+
+priv fn echo_arrival(values: [f64], k: u64, bpm: f64) -> f64 {
+    taps_part(values, k) * taps_span(values) * 60.0 / bpm
+}
+
+priv fn drawn_echoes_bars_show(mut v: ui.View<Msg>, m: Model, x: session.Device, width: f64, height: f64) {
+    let w = width - 12.0
+    let h = height - 36.0
+    let id = x.id
+    let echoes = taps_there(x.params)
+    let pen = m.echo_pen
+    v.col("echo-lines", ui.Box { w: px(width), h: px(height), gap: 4.0 }) { mut v =>
+        v.row("pens", ui.Box { w: px(w), h: px(22.0), gap: 3.0 }) { mut v =>
+            for i in 0..3u64 {
+                v.col_ix(i, ui.Box { w: .Hug }) { mut v =>
+                    button(mut v, "pen", ["Level", "Side", "Brightness"][i], if pen == i { .On } else { .Plain },
+                        if i == 2 { 80.0 } else { 56.0 }, 22.0, false, ask_taps(.Pen { lane: i }))
+                }
+            }
+        }
+        if echoes.is_empty() { line(mut v, "empty", "Add an echo in the level lane.", 11.0, 0, DIM_TEXT); return }
+        let levels = [x.params[catalog.TAPS_LEVELS.to_u64() + k] for k in echoes]
+        let data = poraui.ChartData.new(["" for _ in echoes], [poraui.ChartSeries {
+            label: "Level", values: move levels, color: .Some(pora(if x.on { LINK } else { BUTTON_EDGE }))
+        }], .Percent).with_range(.Some(0.0), .Some(100.0))
+        v.stack("bars", ui.Box { w: px(w), h: px(h), style: fill(mut v, FIELD) }) { mut v =>
+            v.decorative()
+            poraui.bar_chart(mut v, "levels", "Echoes in time order", data, poraui.ChartState.new(), pora_theme(m), poraui.Chart {
+                width: w.to_f32(), height: h.to_f32(), axes: false, legend: false, animate: false, disabled: true, bar_width: 10.0
+            }) { _ => .Hover { grab: .None } }
+            let slot = (w - 12.0) / echoes.len().to_f64()
+            let bpm = m.bpm().at(m.playhead())
+            v.canvas_static("sides", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut ctx| {
+                for i in 0..echoes.len() {
+                    let k = echoes[i]
+                    let left = 6.0 + (i.to_f64() + 0.5) * slot
+                    let tall = (h - 14.0) * x.params[catalog.TAPS_LEVELS.to_u64() + k] / 100.0
+                    let lean = std.f64.min(12.0, slot * 0.4) * x.params[catalog.TAPS_PLACES.to_u64() + k] / 100.0
+                    let bright = x.params[catalog.TAPS_BRIGHTS.to_u64() + k]
+                    let ink = if !x.on { BUTTON_EDGE } else if bright < 33.0 { DIM_TEXT } else if bright < 67.0 { LINK } else { SIGNAL }
+                    trace(mut ctx, [(left.to_f32(), (h - 6.0).to_f32()), ((left + lean).to_f32(), (h - 6.0 - tall).to_f32())], 4.0, rgb(ink))
+                }
+            })
+            if x.on && m.effect_meters.device == id && m.effect_meters.last_echo_input is .Some(start) && m.clock.now >= start {
+                let elapsed = (m.clock.now - start).to_f64() / 1.0e9
+                v.stack("arrival", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    for i in 0..echoes.len() {
+                        let age = elapsed - echo_arrival(x.params, echoes[i], bpm)
+                        if age >= 0.0 && age < 0.09 { block(mut v, 6.0 + slot * (i.to_f64() + 0.5) - 4.0, 0.0, 8.0, 6.0, rgb(SIGNAL)) }
+                    }
+                }
+            }
+            v.on_input(|move e| { pointer(m, e, .Taps { id, lane: pen + 3 }) })
+        }
+    }
+}

@@ -1,0 +1,35 @@
+namespace app;
+
+test "drawn echoes: one stroke across eight bars is one undo" {
+    let (r, id) = taps_rig()
+    r.m.w = 1800.0
+    r.redraw()
+    press_on(mut r, "Growing", 0)
+    let old = taps_params(r, id)
+    let echoes = taps_there(old)
+    assert echoes.len() == 8
+    let (left, top, _, _) = r.control("Side")
+    let w = echo_room(r.m) - 24.0
+    let h = taps_height(r.m) + CELL_H - 50.0
+    let x = left - 59.0 + 6.0
+    let y = top + 34.0
+    r.drag(0, (x + 1.0, y + h * 0.2), (x + w - 1.0, y + h * 0.8))
+    let after = taps_params(r, id)
+    for i in 0..8u64 {
+        let k = echoes[i]
+        assert std.f64.abs(after[catalog.TAPS_LEVELS.to_u64() + k] - (80.0 - 7.5 * (i.to_f64() + 0.5))) < 2.0
+    }
+    r.key(CTRL, 122.0)
+    assert taps_params(r, id) == old
+}
+
+test "drawn echoes: silence hides a bar and the light follows the snapped delay" {
+    let (r, id) = taps_rig()
+    let p = taps_params(r, id)
+    assert echo_arrival(p, 0, 120.0) == 0.375
+    assert echo_arrival(p, 0, 60.0) == 0.75
+    p[catalog.TAPS_LEVELS.to_u64()] = 0.0
+    assert taps_there(p).len() == 4 && taps_free(p) == .Some(0)
+    p[catalog.TAPS_LEVELS.to_u64()] = 50.0
+    assert taps_there(p).len() == 5
+}
