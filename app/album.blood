@@ -15,8 +15,13 @@ pub const ALBUM_JOIN_S: f64 = 10.0
 
 priv const ALBUM_MOST: u64 = 99
 priv const ALBUM_GAP_MOST: f64 = 30.0
-/// Height of one song and the gap after it, in the scrolling list.
+/// Height of one song and the gap after it, in the scrolling list, without a note.
 pub const ALBUM_SLOT: f64 = 62.0
+/// Between two lines of a song.
+pub const ALBUM_LINE_GAP: f64 = 2.0
+// What a note and "Include them" add to the height of a song.
+priv const ALBUM_NOTE_H: f64 = 15.0
+priv const ALBUM_INCLUDE_H: f64 = 22.0
 
 /// What the panel asks for.
 pub enum AlbumMsg {
@@ -283,17 +288,60 @@ pub fn Album.fill_saved(mut s: Album) {
     s.saved.data.replace(move items)
 }
 
-/// How many song slots the panel can show above the buttons.
-pub fn album_list_rows(m: Model) -> u64 {
+/// Height of the list of songs above the buttons. It always holds one song with all its lines.
+pub fn album_list_room(m: Model) -> f64 {
     let h = std.f64.min(640.0, std.f64.max(360.0, m.h - 16.0))
     // Head, details, saved songs, headings, buttons, length, note and padding.
     let used = 12.0 + 26.0 + 24.0 + 24.0 + 20.0 + 26.0 + 22.0 + 18.0 + 12.0 + 6.0 * 8.0
-    std.num.max(1, ((h - used) / ALBUM_SLOT).to_u64())
+    std.f64.floor((h - used) / ALBUM_SLOT) * ALBUM_SLOT
 }
 
-priv fn Album.clamp_top(mut s: Album, rows: u64) {
-    let most = std.u64.saturating_sub(s.tracks.len(), rows)
-    if s.top > most { s.top = most }
+/// Height of this song in the list, with its note, "Include them" and the gap after it.
+pub fn AlbumTrack.height(t: AlbumTrack) -> f64 {
+    let note = if t.missing || !t.note.is_empty() { ALBUM_NOTE_H + ALBUM_LINE_GAP } else { 0.0 }
+    let include = if t.can_include { ALBUM_INCLUDE_H + ALBUM_LINE_GAP } else { 0.0 }
+    ALBUM_SLOT + note + include
+}
+
+/// The song after the last one that fits whole if `first` is at the top.
+pub fn Album.shown_to(s: Album, first: u64, room: f64) -> u64 {
+    let used = 0.0
+    for i in first..s.tracks.len() {
+        used += s.tracks[i].height()
+        if used > room { return i }
+    }
+    s.tracks.len()
+}
+
+/// The last song that can be at the top: from there on all of them fit.
+pub fn Album.most_top(s: Album, room: f64) -> u64 {
+    let top = s.tracks.len()
+    let used = 0.0
+    while top > 0 {
+        used += s.tracks[top - 1].height()
+        if used > room { break }
+        top -= 1
+    }
+    top
+}
+
+/// Where a song lands that is dragged this far: past each song of which it has crossed more than half.
+pub fn Album.dropped_at(s: Album, from: u64, dy: f64) -> u64 {
+    let to = from
+    let left = std.f64.abs(dy)
+    loop {
+        if if dy < 0.0 { to == 0 } else { to + 1 >= s.tracks.len() } { break }
+        let next = if dy < 0.0 { to - 1 } else { to + 1 }
+        let high = s.tracks[next].height()
+        if left < high / 2.0 { break }
+        left -= high
+        to = next
+    }
+    to
+}
+
+priv fn Album.clamp_top(mut s: Album, room: f64) {
+    s.top = std.num.min(s.top, s.most_top(room))
 }
 
 /// Rebuilds the table so that its order is that of the files.
@@ -320,10 +368,10 @@ pub fn Album.fill_table(mut s: Album) {
 pub fn Model.album_now(m: Model) -> view Album { m.album.view() }
 
 priv fn Model.album_keep(mut m: Model) {
-    let rows = album_list_rows(m)
+    let room = album_list_room(m)
     let held: [Album] = m.album.view_of_mut()
     held[0].fill_table()
-    held[0].clamp_top(rows)
+    held[0].clamp_top(room)
     m.stale = true
     m.ask(OPEN_ALBUM, 7.0)
 }
@@ -474,7 +522,7 @@ pub fn Model.type_album(mut m: Model, field: AlbumField, change: ui.FieldChange)
 pub fn Model.album_news(mut m: Model, json: [u8]) -> bool {
     let news = std.json.decode_bytes<AlbumNews>(json) catch { std.json.Bad { .. } => return false }
     m.stale = true
-    let rows = album_list_rows(m)
+    let room = album_list_room(m)
     let held: [Album] = m.album.view_of_mut()
     if !news.songs.is_empty() || news.replace {
         held[0].songs = news.songs.clone()
@@ -526,7 +574,7 @@ pub fn Model.album_news(mut m: Model, json: [u8]) -> bool {
     if !news.note.is_empty() || news.replace { held[0].note = news.note.clone() }
     held[0].running = news.running
     held[0].fill_table()
-    held[0].clamp_top(rows)
+    held[0].clamp_top(room)
     true
 }
 
@@ -548,10 +596,11 @@ pub fn Model.album_plan(m: Model) -> str {
 
 /// The wheel over the panel scrolls the songs.
 pub fn Model.wheel_album(mut m: Model, dy: f64) -> bool {
-    let shown = album_list_rows(m)
+    let room = album_list_room(m)
     let by = m.wheel_rows(dy, ALBUM_SLOT)
     let held: [Album] = m.album.view_of_mut()
-    held[0].top = std.num.min(scrolled(held[0].top, by), std.u64.saturating_sub(held[0].tracks.len(), shown))
+    held[0].top = scrolled(held[0].top, by)
+    held[0].clamp_top(room)
     m.stale = true
     true
 }

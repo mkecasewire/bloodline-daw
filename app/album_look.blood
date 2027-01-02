@@ -2,6 +2,18 @@
 namespace app
 
 priv const ALBUM_W: f64 = 920.0
+// The columns of the songs. The headings stand over them, so both take their widths from here.
+priv const ALBUM_COL_GAP: f64 = 6.0
+priv const ALBUM_COL_HOLD: f64 = 28.0
+priv const ALBUM_COL_TITLE: f64 = 140.0
+priv const ALBUM_COL_LOUD: f64 = 100.0
+priv const ALBUM_COL_PEAK: f64 = 44.0
+priv const ALBUM_COL_TRIM: f64 = 52.0
+priv const ALBUM_COL_CURVE: f64 = 80.0
+priv const ALBUM_COL_METER: f64 = 64.0
+priv const ALBUM_COL_MARK: f64 = 56.0
+/// A narrower panel leaves out the pictures of the loudness, so that Remove stays inside it.
+priv const ALBUM_WIDE: f64 = 812.0
 
 priv fn album_field(mut v: ui.View<Msg>, key: str, label: str, field: ui.TextField, what: AlbumField, w: f64) {
     let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), color: .Some(rgb(TEXT)), corners: .Sharp, border: .Some(rgb(BUTTON_EDGE)), border_w: 1.0, pad: ui.Insets.xy(6.0, 0.0) })
@@ -21,13 +33,17 @@ priv fn album_spark(curve: Vec<f64>) -> poraui.ChartData {
     poraui.ChartData.new(move cats, [poraui.ChartSeries { label: "", values: move values, color: .Some(pora(WAVE)) }], .Decimal)
 }
 
-priv fn album_headings(mut v: ui.View<Msg>) {
-    v.row("headings", ui.Box { h: px(20.0), align: .Center, gap: 6.0 }) { mut v =>
-        album_label(mut v, "order", "Order", 36.0)
-        album_label(mut v, "title", "Title", 140.0)
-        album_label(mut v, "loud", "Before → after", 100.0)
-        album_label(mut v, "peak", "Peak", 44.0)
-        album_label(mut v, "mark", "Mark", 40.0)
+priv fn album_headings(mut v: ui.View<Msg>, wide: bool) {
+    v.row("headings", ui.Box { h: px(20.0), align: .Center, gap: ALBUM_COL_GAP.to_f32() }) { mut v =>
+        v.rect("hold", ui.Box { w: px(ALBUM_COL_HOLD), h: px(16.0) })
+        // The number and the two arrows.
+        album_label(mut v, "order", "Order", ALBUM_COL_HOLD * 3.0 + ALBUM_COL_GAP * 2.0)
+        album_label(mut v, "title", "Title", ALBUM_COL_TITLE)
+        album_label(mut v, "loud", "Before → after", ALBUM_COL_LOUD)
+        album_label(mut v, "peak", "Peak", ALBUM_COL_PEAK)
+        album_label(mut v, "trim", "Trim", ALBUM_COL_TRIM)
+        if wide { album_label(mut v, "curve", "Loudness", ALBUM_COL_CURVE + ALBUM_COL_GAP + ALBUM_COL_METER) }
+        album_label(mut v, "mark", "Mark", ALBUM_COL_MARK)
     }
 }
 
@@ -37,9 +53,10 @@ pub fn draw_album(mut v: ui.View<Msg>, m: Model) {
     let w = std.f64.min(ALBUM_W, std.f64.max(320.0, m.w - 16.0))
     let h = std.f64.min(640.0, std.f64.max(360.0, m.h - 16.0))
     let running = s.running
-    let shown = album_list_rows(m)
-    let first = std.num.min(s.top, std.u64.saturating_sub(s.tracks.len(), shown))
-    let last = std.num.min(s.tracks.len(), first + shown)
+    let wide = w >= ALBUM_WIDE
+    let room = album_list_room(m)
+    let first = std.num.min(s.top, s.most_top(room))
+    let last = s.shown_to(first, room)
     panel(mut v, m, (m.w - w) / 2.0, std.f64.max(8.0, (m.h - h) / 2.0), w, h) { mut v => v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.rect("inside", ui.Box { w: .Fill, h: .Fill })
         v.on_click(album_msg(.Stay))
@@ -70,10 +87,10 @@ pub fn draw_album(mut v: ui.View<Msg>, m: Model) {
                 button(mut v, "add", "Add song", if running || s.chosen == 0 { .Off } else { .Plain }, 80.0, 22.0, false, album_msg(.AddSong))
                 button(mut v, "wavs", "Add WAVs", if running { .Off } else { .Plain }, 84.0, 22.0, false, album_msg(.AddWavs))
             }
-            album_headings(mut v)
-            v.col("rows", ui.Box { w: .Fill, h: px(ALBUM_SLOT * shown.to_f64()), gap: 0.0 }) { mut v =>
+            album_headings(mut v, wide)
+            v.col("rows", ui.Box { w: .Fill, h: px(room), gap: 0.0 }) { mut v =>
                 if s.tracks.is_empty() { whole_line(mut v, "empty", "Add a saved song or a finished WAV.", 11.0, 0, DIM_TEXT) }
-                for i in first..last { album_song_row(mut v, m, i, running) }
+                for i in first..last { album_song_row(mut v, m, i, running, wide) }
             }
             v.row("work", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
                 button(mut v, "even", "Even out", if running { .Off } else if s.even { .On } else { .Plain }, 80.0, 24.0, false, album_msg(.Even { on: !s.even }))
@@ -112,7 +129,7 @@ priv fn album_length(mut v: ui.View<Msg>, m: Model) {
     }
 }
 
-priv fn album_song_row(mut v: ui.View<Msg>, m: Model, i: u64, running: bool) {
+priv fn album_song_row(mut v: ui.View<Msg>, m: Model, i: u64, running: bool, wide: bool) {
     let t: view AlbumTrack = m.album_now().tracks[i]
     let n = i + 1
     let last = i + 1 == m.album_now().tracks.len()
@@ -121,39 +138,41 @@ priv fn album_song_row(mut v: ui.View<Msg>, m: Model, i: u64, running: bool) {
     let after = if t.after is .Some(x) && x.is_finite() { short_db(x) } else { "" }
     let loud = if !after.is_empty() && before != "—" { "$before → $after" } else { before }
     let peak = if t.peak is .Some(x) && x.is_finite() { short_db(x) } else { "—" }
-    v.col_ix(i, ui.Box { w: .Fill, h: px(ALBUM_SLOT), gap: 2.0 }) { mut v =>
-        v.row("song", ui.Box { h: px(28.0), align: .Center, gap: 6.0 }) { mut v =>
-            v.stack("drag", ui.Box { w: px(28.0), h: px(24.0) }) { mut v =>
+    v.col_ix(i, ui.Box { w: .Fill, h: px(t.height()), gap: ALBUM_LINE_GAP.to_f32() }) { mut v =>
+        v.row("song", ui.Box { h: px(28.0), align: .Center, gap: ALBUM_COL_GAP.to_f32() }) { mut v =>
+            v.stack("drag", ui.Box { w: px(ALBUM_COL_HOLD), h: px(24.0) }) { mut v =>
                 value_button(mut v, "hold", "Move · $n", "↕", if running { .Off } else { .Plain }, 28.0, 22.0, ui.Font.aligned(12.0, 0, .Center), album_msg(.Stay))
                 v.on_drag { e =>
                     if e.kind is .End {
-                        let to = std.f64.clamp(i.to_f64() + std.f64.round(e.dy.to_f64() / ALBUM_SLOT), 0.0, (m.album_now().tracks.len() - 1).to_f64()).to_u64()
-                        .Some(album_msg(.DragSong { from: i, to }))
+                        .Some(album_msg(.DragSong { from: i, to: m.album_now().dropped_at(i, e.dy.to_f64()) }))
                     } else { .None }
                 }
             }
-            album_label(mut v, "order", order, 28.0)
+            album_label(mut v, "order", order, ALBUM_COL_HOLD)
             value_button(mut v, "up", "Move up · $n", "↑", if i == 0 || running { .Off } else { .Plain }, 28.0, 22.0, ui.Font.aligned(12.0, 0, .Center), album_msg(.Move { index: i, by: -1 }))
             value_button(mut v, "down", "Move down · $n", "↓", if last || running { .Off } else { .Plain }, 28.0, 22.0, ui.Font.aligned(12.0, 0, .Center), album_msg(.Move { index: i, by: 1 }))
-            album_field(mut v, "title", "Title · $n", t.title, .Title { index: i }, 140.0)
-            album_label(mut v, "loud", loud, 100.0)
-            album_label(mut v, "peak", peak, 44.0)
-            album_field(mut v, "trim", "Trim in dB · $n", t.trim, .Trim { index: i }, 52.0)
-            if t.curve.len() >= 2 {
-                poraui.sparkline(mut v, "spark", "Loudness over time · $n", album_spark(t.curve), pora_theme(m), poraui.Sparkline { width: 80.0, height: 24.0, endpoint: false, animate: false, fill: true })
+            album_field(mut v, "title", "Title · $n", t.title, .Title { index: i }, ALBUM_COL_TITLE)
+            album_label(mut v, "loud", loud, ALBUM_COL_LOUD)
+            album_label(mut v, "peak", peak, ALBUM_COL_PEAK)
+            album_field(mut v, "trim", "Trim in dB · $n", t.trim, .Trim { index: i }, ALBUM_COL_TRIM)
+            if wide {
+                v.row("curve", ui.Box { w: px(ALBUM_COL_CURVE), h: px(24.0) }) { mut v =>
+                    if t.curve.len() >= 2 {
+                        poraui.sparkline(mut v, "spark", "Loudness over time · $n", album_spark(t.curve), pora_theme(m), poraui.Sparkline { width: ALBUM_COL_CURVE.to_f32(), height: 24.0, endpoint: false, animate: false, fill: true })
+                    }
+                }
+                v.row("level", ui.Box { w: px(ALBUM_COL_METER), h: px(24.0), align: .Center }) { mut v =>
+                    if t.loud is .Some(loudness) && loudness.is_finite() {
+                        poraui.meter(mut v, "meter", "", m.album_now().meter_of(loudness), pora_theme(m), poraui.Progress { width: ALBUM_COL_METER.to_f32(), height: 8.0, show_value: false, color: if m.album_now().far(i) { .Warning } else { .Accent } })
+                    }
+                }
             }
-            if t.loud is .Some(loudness) && loudness.is_finite() {
-                poraui.meter(mut v, "meter", "", m.album_now().meter_of(loudness), pora_theme(m), poraui.Progress { width: 64.0, height: 8.0, show_value: false, color: if m.album_now().far(i) { .Warning } else { .Accent } })
-            }
-            if m.album_now().far(i) {
-                let far = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(rgb(MUTE)) })
-                v.text_box("far", "Far", px(32.0), px(16.0), far)
-            } else if t.missing {
-                let miss = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(rgb(RED)) })
-                v.text_box("mark", "Missing", px(56.0), px(16.0), miss)
-            }
+            let (mark, ink) = if t.missing { ("Missing", RED) } else if m.album_now().far(i) { ("Far", MUTE) } else { ("", MUTE) }
+            let bold = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(rgb(ink)) })
+            v.text_box("mark", mark, px(ALBUM_COL_MARK), px(16.0), bold)
             value_button(mut v, "remove", "Remove · $n", "Remove", if running { .Off } else { .Plain }, 72.0, 22.0, ui.Font.aligned(11.0, 0, .Center), album_msg(.Remove { index: i }))
         }
+        // `AlbumTrack.height` makes room for these lines.
         let missing = m.album_now().missing_line(i)
         if !missing.is_empty() { whole_line(mut v, "missing", missing, 11.0, 0, RED) }
         if !t.note.is_empty() && !t.missing { whole_line(mut v, "about", t.note, 11.0, 0, DIM_TEXT) }
