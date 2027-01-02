@@ -1,0 +1,31 @@
+/// The ring of Endless against the time of one turn, the dark ends and the direction.
+namespace app;
+
+test "one turn of Endless takes the time of the setting" {
+    let period = endless_ring_period(0.0, 8.0, 120.0)
+    assert period == 8.0
+    let start = endless_ring_turned(0.0, period, 0.0, 0.0)
+    let after = endless_ring_turned(8.0, period, 0.0, 0.0)
+    assert after - start == 1.0
+    let beats = endless_ring_period(4.0, 8.0, 120.0)
+    assert beats == 2.0
+    assert endless_ring_turned(2.0, beats, 0.0, 0.0) == 1.0
+}
+
+test "a cluster of Endless at the edge is dark" {
+    assert endless_ring_bright(0.0) == 0.0
+    assert endless_ring_bright(1.0) == 0.0
+    assert endless_ring_bright(0.5) == 0.0
+    assert endless_ring_bright(0.25) == 1.0
+    assert endless_ring_place(0, 4, 0.0) == 0.0
+    assert endless_ring_bright(endless_ring_place(0, 4, 0.0)) == 0.0
+}
+
+test "down turns the ring of Endless the other way" {
+    let up = endless_ring_turned(2.0, 8.0, 0.0, 0.0)
+    let down = endless_ring_turned(2.0, 8.0, 1.0, 0.0)
+    assert up == 0.25
+    assert down == -0.25
+    assert endless_ring_place(0, 4, up) > endless_ring_place(0, 4, 0.0)
+    assert endless_ring_place(1, 4, down) < endless_ring_place(1, 4, 0.0)
+}

@@ -18,3 +18,9 @@ https://github.com/facebookresearch/stem-fission
   `unmix/` was written for Bloodline from its code around the model (`encoder.py`, `separator.py`, `pipeline.py`): how a song is cut,
   mirrored, turned into spectra and joined again. `unmix/reference_tests.blood` has numbers that this code calculated. No code or weights of
   it are here.
+
+SerumUI (commit 784d1c2b933269817c002be8c4ddd15ef72f3361)
+Copyright (c) 2026 Rishabh Tripathi, MIT licence
+https://github.com/rishabhx29/serumui
+  Particle drawing of `particle_glyph` and `src/particles.blood` was copied into `app/endless_ring_show.blood` and fitted to the
+  size, settings and colours of Endless. The rest of SerumUI is not here.

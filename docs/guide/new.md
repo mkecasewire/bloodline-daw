@@ -11,6 +11,8 @@ takes the marks away.
 
 ## January 2027
 
+- **See Endless climb.** The picture beside **Endless** is a ring of sparks. Each copy fades in at the bottom and out at
+  the top, and the ring turns with **One turn** or **Turn time**. See [Each effect in detail](each-effect.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
