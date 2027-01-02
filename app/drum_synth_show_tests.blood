@@ -84,3 +84,24 @@ test "pads and keys played by hand light up by how hard they were struck" {
     assert plates.len() == 2 && plates[0].pad == 3 && plates[1].pad == 5 && plates[0].strength > plates[1].strength
     assert r.m.rotor.turns
 }
+
+test "a loop does not light a note from before its start" {
+    let r = drum_light_rig([(3.8, 6, 1.0), (4.0, 0, 1.0)])
+    assert r.m.song.set_loop(36.0, 40.0) && r.m.song.set_loop_on(true)
+    r.m.tick(r.m.clock.now)
+    r.m.place(session.beats_to_seconds(36.0, r.m.bpm()), true)
+    for _ in 0..200u64 { r.m.tick(r.m.clock.now + 10000000) }
+    let Option.Some(l) = r.m.drum_light else { assert false; return }
+    assert l.view().count(0) == 2 && l.view().count(6) == 0
+}
+
+test "a jump while playing lights only the notes from there on" {
+    let r = drum_light_rig([(3.9, 6, 1.0), (4.0, 0, 1.0), (7.9, 6, 1.0), (8.0, 0, 1.0)])
+    drum_light_play(mut r, 1.0)
+    for to in [40.0f64, 36.0] {
+        r.m.place(session.beats_to_seconds(to, r.m.bpm()), true)
+        for _ in 0..20u64 { r.m.tick(r.m.clock.now + 10000000) }
+    }
+    let Option.Some(l) = r.m.drum_light else { assert false; return }
+    assert l.view().count(0) == 2 && l.view().count(6) == 0
+}

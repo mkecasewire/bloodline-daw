@@ -38,6 +38,11 @@ pub struct DrumLight {
     shown: u64 = 0
     /// When playback began. Notes from before did not sound.
     from: u64 = 0
+    /// The position in the song at the last frame, in seconds, and its moment. Below 0 while the song stands still.
+    head: f64 = -1.0
+    seen: u64 = 0
+    /// Where playback last went on: at its start, after a jump or at the start of the loop. Notes before it did not sound.
+    begins: f64 = 0.0
     /// Length of two bars in seconds and in beats.
     span: f64 = 4.0
     beats: f64 = 8.0
@@ -141,7 +146,7 @@ priv fn Model.add_drum_note(m: Model, mut out: Vec<DrumHit>, by: session.Layer, 
 }
 
 // The notes of a track that began a moment ago, as the hits they make.
-priv fn Model.drum_notes(m: Model, by: session.Layer) -> Vec<DrumHit> {
+priv fn Model.drum_notes(m: Model, by: session.Layer, begins: f64) -> Vec<DrumHit> {
     let out: Vec<DrumHit> = []
     let state = m.playing(by.of)
     if state.now < 0.0 { return out }
@@ -156,9 +161,29 @@ priv fn Model.drum_notes(m: Model, by: session.Layer) -> Vec<DrumHit> {
     }
     for c in m.song.project().clips {
         if c.track != by.of || c.mute.is_some() || beat < c.start || beat >= c.start + c.dur { continue }
-        for n in m.song.clip_notes(c.id) ?? [] { if n.start >= c.offset { m.add_drum_note(mut out, by, n, beat - (c.start - c.offset) - n.start, c.id) } }
+        for n in m.song.clip_notes(c.id) ?? [] {
+            let start = c.start - c.offset + n.start
+            if n.start >= c.offset && start <= beat && session.beats_to_seconds(start, m.bpm()) >= begins - 0.0001 { m.add_drum_note(mut out, by, n, beat - start, c.id) }
+        }
     }
     out
+}
+
+// Keeps where playback went on, in seconds.
+priv fn Model.follow_drum_head(m: Model, mut l: DrumLight) {
+    if !m.clock.playing { l.head = -1.0; return }
+    let at = m.position()
+    let off = at - l.head - std.u64.saturating_sub(m.clock.now, l.seen).to_f64() / 1.0e9
+    let (a, _) = m.song.goes_round()
+    let first = session.beats_to_seconds(a, m.bpm())
+    if l.head < 0.0 { l.begins = m.clock.at }
+    // A late report moves the clock a little too, and the notes in between did sound.
+    else if off < -0.05 || off > 0.25 {
+        // The engine may say so a moment after the turn or the jump.
+        l.begins = if m.song.loops() && at >= first && at < first + LIT_S { first } else { m.clock.at - 0.02 }
+    }
+    l.head = at
+    l.seen = m.clock.now
 }
 
 /// Takes up the notes that began since the last frame, and asks for another one only while there is something to move.
@@ -169,9 +194,10 @@ pub fn Model.run_drum_light(mut m: Model) {
     if !(m.song.device(id) is .Some(x) && x.kind == catalog.DRUM_SYNTH) { return }
     let l = match move kept { .Some(box) => std.Box.into_inner(move box), .None => DrumLight { shown: now, from: now } }
     if l.device != id { l = DrumLight { device: id, shown: now, from: now } }
+    m.follow_drum_head(mut l)
     if !m.clock.playing { l.from = now } else if m.song.track(m.track_of(id)) is .Some(t) && m.song.project().audible(t) {
         let found: Vec<DrumHit> = []
-        for by in m.drum_sources(id) { found.append_move(m.drum_notes(by)) }
+        for by in m.drum_sources(id) { found.append_move(m.drum_notes(by, l.begins)) }
         found.sort_by { a, b => if a.at < b.at { .Less } else if a.at > b.at { .Greater } else { .Equal } }
         for h in found {
             // The clock is corrected a little all the time, so a note is known by its place and not by its moment.
