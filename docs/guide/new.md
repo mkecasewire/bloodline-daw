@@ -11,6 +11,10 @@ takes the marks away.
 
 ## January 2027
 
+- **See the copies in Doubler.** Wider voices stand farther apart, later ones look smaller, and higher notes sit higher.
+  While the song plays they drift as far as **Wander** bends their pitch. **Uneven** makes the quieter copies fainter. Turn
+  **Width** down to line them up in the middle.
+
 - **Try real instruments while the song plays.** Choosing another bass, piano or brass section in the panel of a
   [blood-sound instrument](each-instrument.md) no longer interrupts the music.
 - **Play a piano with strings, or a bass on the left and a piano on the right.** Thirty ready sounds put two to four instruments on your

@@ -170,3 +170,20 @@ pub fn picture_first_echo(v: [f64]) -> f64 { v[REVERB_PRE_DELAY] / 1000.0 + LINE
 
 /// When the sixteen ways through the room of a reverb come back for the first time, in seconds and in order.
 pub fn picture_reflections(v: [f64]) -> Vec<f64> { [v[REVERB_PRE_DELAY] / 1000.0 + ms / 1000.0 * v[REVERB_SIZE] / 100.0 for ms in LINE_MS] }
+
+/// The side, delay in ms, pitch in cents and loss in dB of one Doubler voice at a position in the song.
+/// As on a fresh start there. The display leaves out the short read window that wraps to hold a steady pitch.
+/// The pitch is that of the detuning together with the bend of a delay that wanders: up while it gets shorter.
+pub fn picture_double(v: [f64], k: u64, seconds: f64) -> (f64, f64, f64, f64) {
+    if k >= DBL_COPIES_MOST || v.len() < catalog.DBL_PARAMS { return (0.0, 0.0, 0.0, 0.0) }
+    let speed = v[catalog.DBL_SPEED]
+    let turn = seconds * speed * DBL_PACE[k] + DBL_SEED[k] * 7.0
+    let wander = v[catalog.DBL_WANDER] / 100.0
+    let far = std.num.min(DBL_WANDER_S, DBL_WANDER_BEND / (TAU_F64 * 1.53 * speed)) * wander
+    let delay = v[catalog.DBL_DELAY] + v[catalog.DBL_SPREAD] * DBL_LATE[k] + 1000.0 * far * (1.0 + doubler_wave(turn))
+    let soft = 0.6 * DBL_SOFT[k] + 0.2 * wander * (1.0 + doubler_wave(turn * 1.27 + 0.25))
+    // How fast `doubler_wave` goes up there.
+    let rise = TAU_F64 * (0.6 * std.f64.cos(TAU_F64 * turn) + 0.4 * 1.6180339887498949 * std.f64.cos(TAU_F64 * (turn * 1.6180339887498949 + 0.3)))
+    let bend = 1200.0 * std.f64.ln(1.0 - far * rise * speed * DBL_PACE[k]) / std.f64.ln(2.0)
+    (v[catalog.DBL_WIDTH] / 100.0 * DBL_SIDE[k], delay, v[catalog.DBL_DETUNE] * DBL_TUNE[k] + bend, v[catalog.DBL_UNEVEN] * soft)
+}
