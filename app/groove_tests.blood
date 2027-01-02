@@ -67,14 +67,18 @@ test "the same groove twice changes nothing more, and another takes its place" {
     r.press_button("Swing")
     r.press_button("Use groove")
     assert r.m.song.save() == once
-    // The sliders: a click on the bar, an arrow key and a double click.
+    // The sliders: a drag of the bar, an arrow key and a double click, with the pointer and the keyboard.
     open_on(mut r, [id])
     let (x, y, w, h) = r.control("Timing")
-    r.click(0, x + w - 0.5, y + h / 2.0)
+    r.drag(0, (x + 4.0, y + h / 2.0), (x + w, y + h / 2.0))
     assert r.m.groove.amounts[0] == 100.0 && starts_of(r.m, id) == "0.333 0.51 0.833 4.333 4.49 4.833"
-    let _ = on(mut r.m, .Groove { msg: .Step { index: 1, up: true } }, ui.Cmds.new())
+    r.m.groove.amounts[1] = 0.0
+    r.redraw()
+    r.tab_to("Strength")
+    r.key(0, 63235.0)
     assert r.m.groove.amounts[1] == 5.0
-    let _ = on(mut r.m, .Groove { msg: .Reset { index: 1 } }, ui.Cmds.new())
+    let (sx, sy, sw, sh) = r.control("Strength")
+    r.twice((sx + sw / 2.0, sy + sh / 2.0))
     assert r.m.groove.amounts[1] == 50.0
 }
 

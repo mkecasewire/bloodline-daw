@@ -1,0 +1,234 @@
+/// The picture of a groove: sixteen steps, early to the left and late to the right, with the notes of the clip beside them.
+namespace app;
+
+/// Height of the picture and of the small pictures of the other feels.
+pub const GROOVE_LOOK_H: f64 = 146.0
+priv const LOOK_STEPS: u64 = 16
+priv const LOOK_CHART_H: f64 = 64.0
+priv const LOOK_DOTS_W: f64 = 52.0
+priv const LOOK_FEEL_W: f64 = 96.0
+priv const LOOK_FEEL_COLS: u64 = 4
+priv const LOOK_NAME_H: f64 = 14.0
+priv const LOOK_STRENGTH_W: f64 = 96.0
+
+/// Sixteen steps of one bar. The first number is early (negative) or late (positive), as a fraction of one step after Timing.
+/// The second is the strength of that step, from 0 to 1.
+pub fn groove_steps(g: Grooving, beats: f64) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = []
+    let time = g.amounts[0] / 100.0
+    let .Some(shape) = g.shape(beats) else {
+        for _ in 0..LOOK_STEPS { out.push((0.0, 0.0)) }
+        return out
+    }
+    let count = shape.steps.len()
+    let step = if count == 0 { 0.0 } else { shape.beats / count.to_f64() }
+    for i in 0..LOOK_STEPS {
+        if count == 0 || step <= 0.0 { out.push((0.0, 0.0)); continue }
+        let at = i * count / LOOK_STEPS
+        if shape.steps[at] is .Some(feel) {
+            out.push((feel.shift / step * time, feel.strength))
+        } else { out.push((0.0, 0.0)) }
+    }
+    out
+}
+
+/// Places of the notes of the chosen clip in one bar, from 0 to 1, before the groove and after it.
+pub fn groove_marks(g: Grooving, beats: f64) -> (Vec<f64>, Vec<f64>) {
+    let before: Vec<f64> = []
+    let after: Vec<f64> = []
+    if beats <= 0.0 || g.base.lists.is_empty() { return (before, after) }
+    let xs = g.base.lists[0].1
+    let made = if g.made.is_empty() { [] } else { g.made[0] }
+    for i in 0..xs.len() {
+        if !(xs[i].on && !xs[i].fixed && (g.pad is .None || g.pad == .Some(xs[i].was.pitch))) { continue }
+        before.push(wrap_bar(xs[i].was.start, beats))
+        let start = if i < made.len() && made[i] is .Some(n) { n.start } else { xs[i].was.start }
+        after.push(wrap_bar(start, beats))
+    }
+    (before, after)
+}
+
+priv fn dot(mut c: ui.canvas.Ctx, x: f64, y: f64, colour: u32) {
+    let a = ui.canvas.Pt.new(x.to_f32(), y.to_f32())
+    c.line(a, a, ui.canvas.StrokeStyle { width: 5.0, ink: rgb(colour), caps: ui.CAP_ROUND })
+}
+
+priv fn wrap_bar(start: f64, beats: f64) -> f64 {
+    let at = start - std.f64.floor(start / beats) * beats
+    std.f64.clamp(at / beats, 0.0, 0.999)
+}
+
+/// The sixteen steps, the notes beside them, and small pictures of the other feels on this page.
+pub fn groove_look(mut v: ui.View<Msg>, m: Model) {
+    let g = m.groove
+    let beats = m.bars().at(m.marker)
+    let steps = groove_steps(g, beats)
+    let (before, after) = groove_marks(g, beats)
+    let inner = GROOVE_W - 24.0
+    let t = pora_theme(m)
+    v.col("look", ui.Box { h: px(GROOVE_LOOK_H), gap: 4.0 }) { mut v =>
+        let chart_w = inner - LOOK_DOTS_W - LOOK_STRENGTH_W - 8.0
+        v.row("now", ui.Box { h: px(LOOK_CHART_H), w: px(inner), gap: 4.0 }) { mut v =>
+            v.stack("steps-box", ui.Box { w: px(chart_w), h: px(LOOK_CHART_H) }) { mut v =>
+                poraui.bar_chart(mut v, "steps", "Sixteen steps", steps_chart(steps), poraui.ChartState.new(), t, look_chart(chart_w, false)) { _ => ask_groove(.Ignore) }
+            }
+            v.stack("strength-box", ui.Box { w: px(LOOK_STRENGTH_W), h: px(LOOK_CHART_H) }) { mut v =>
+                poraui.bar_chart(mut v, "strength", "How strong each step is", strength_chart(steps), poraui.ChartState.new(), t, strength_look(LOOK_STRENGTH_W)) { _ => ask_groove(.Ignore) }
+            }
+            v.stack("notes", ui.Box { w: px(LOOK_DOTS_W), h: px(LOOK_CHART_H) }) { mut v =>
+                write(mut v, "Before", 2.0, 4.0, 48.0, 12.0, DIM_TEXT, ui.Font.sized(9.0, 0))
+                write(mut v, "After", 2.0, 36.0, 48.0, 12.0, DIM_TEXT, ui.Font.sized(9.0, 0))
+                v.canvas_static("dots", ui.Size { w: LOOK_DOTS_W.to_f32(), h: LOOK_CHART_H.to_f32() }, |mut c| {
+                    for x in before { dot(mut c, 8.0 + x * 36.0, 22.0, DIM_TEXT) }
+                    for x in after { dot(mut c, 8.0 + x * 36.0, 54.0, LINK) }
+                })
+                v.decorative()
+            }
+        }
+        groove_feel_charts(mut v, m, beats)
+    }
+}
+
+priv fn look_chart(width: f64, small: bool) -> poraui.Chart {
+    poraui.Chart {
+        width: width.to_f32(), height: LOOK_CHART_H.to_f32(), horizontal: true, axes: false, legend: false, tooltip: false, grid: false
+        animate: false, bar_width: if small { 2.0 } else { 3.0 }, bar_radius: 0.0, from_zero: true
+    }
+}
+
+priv fn steps_chart(steps: Vec<(f64, f64)>) -> poraui.ChartData {
+    let labels: Vec<str> = ["${i + 1}" for i in 0..LOOK_STEPS]
+    let late: Vec<f64> = [shift for (shift, _) in steps]
+    poraui.ChartData.new(move labels, [poraui.ChartSeries { label: "Early or late", values: move late }], .Compact).with_range(.Some(-0.5), .Some(0.5))
+}
+
+priv fn strength_look(width: f64) -> poraui.Chart {
+    poraui.Chart {
+        width: width.to_f32(), height: LOOK_CHART_H.to_f32(), horizontal: false, axes: false, legend: false, tooltip: false, grid: false
+        animate: false, bar_width: 3.0, bar_radius: 0.0, from_zero: true
+    }
+}
+
+/// The strength of each of the sixteen steps, from 0 to 1, as the height of a bar.
+pub fn groove_strengths(steps: Vec<(f64, f64)>) -> Vec<f64> { [strength for (_, strength) in steps] }
+
+priv fn strength_chart(steps: Vec<(f64, f64)>) -> poraui.ChartData {
+    let labels: Vec<str> = ["${i + 1}" for i in 0..LOOK_STEPS]
+    let tall: Vec<f64> = groove_strengths(steps)
+    poraui.ChartData.new(move labels, [poraui.ChartSeries { label: "Strength", values: move tall }], .Compact).with_range(.Some(0.0), .Some(1.0))
+}
+
+// Small pictures of the other ready grooves on this page, so that swing is seen at a glance.
+priv fn groove_feel_charts(mut v: ui.View<Msg>, m: Model, beats: f64) {
+    let g = m.groove
+    let rows: u64 = if g.page == 0 { 7 } else { 5 }
+    let first = if g.page == 0 { 0 } else { 14 + (g.page - 1) * 10 }
+    let last = first + rows * 2
+    let others: Vec<u64> = []
+    for i in first..last {
+        if g.source.is_none() && g.ready.to_u64() == i { continue }
+        others.push(i)
+    }
+    let inner = GROOVE_W - 24.0
+    let t = pora_theme(m)
+    let shown = LOOK_FEEL_COLS
+    let top = std.num.min(g.feels_top, std.u64.saturating_sub(others.len(), shown))
+    v.row("feels", ui.Box { h: px(LOOK_CHART_H + LOOK_NAME_H), w: px(inner), gap: 4.0 }) { mut v =>
+        for slot in 0..shown {
+            let at = top + slot
+            if at >= others.len() { continue }
+            let i = others[at]
+            let data = feel_chart(i.to_u32(), beats, g.steps, g.amounts[0])
+            v.col_ix(i, ui.Box { w: px(LOOK_FEEL_W), h: px(LOOK_CHART_H + LOOK_NAME_H) }) { mut v =>
+                v.stack_ix(i, ui.Box { w: px(LOOK_FEEL_W), h: px(LOOK_CHART_H) }) { mut v =>
+                    poraui.bar_chart(mut v, "feel$i", "Feel of ${notes.GROOVE_NAMES[i]}", data, poraui.ChartState.new(), t, look_chart(LOOK_FEEL_W, true)) { _ => ask_groove(.Ignore) }
+                }
+                v.text_box("feel-name$i", notes.GROOVE_NAMES[i], px(LOOK_FEEL_W), px(LOOK_NAME_H), v.style(ui.Style { font: ui.Font.sized(9.0, 0), color: .Some(rgb(DIM_TEXT)), text_align: .Some(.Center) }))
+            }
+        }
+    }
+}
+
+/// Where the Groove panel lies: left, top, width and height.
+pub fn Model.groove_box(m: Model) -> (f64, f64, f64, f64) {
+    let h = GROOVE_H + if m.groove.pads.is_empty() { 0.0 } else { PADS_H }
+    let left = std.f64.max(0.0, m.w - GROOVE_W - 14.0)
+    let top = std.f64.clamp(m.h - m.status_h() - h - 14.0, 0.0, m.lanes_y() + 6.0)
+    (left, top, GROOVE_W, h)
+}
+
+/// How many other feels this page has, beside the one that is chosen.
+pub fn groove_other_feels(g: Grooving) -> u64 {
+    let rows: u64 = if g.page == 0 { 7 } else { 5 }
+    let first = if g.page == 0 { 0 } else { 14 + (g.page - 1) * 10 }
+    let last = first + rows * 2
+    let n: u64 = 0
+    for i in first..last { if g.source.is_some() || g.ready.to_u64() != i { n += 1 } }
+    n
+}
+
+/// The wheel over the Groove panel moves the small pictures of the other feels. True over the panel.
+pub fn Model.wheel_groove(mut m: Model, x: f64, y: f64, dy: f64, mods: u32) -> bool {
+    if !m.trying_groove() { return false }
+    let (left, top, w, h) = m.groove_box()
+    if x < left || x >= left + w || y < top || y >= top + h { return false }
+    if mods & 9 != 0 { return true }
+    let most = std.u64.saturating_sub(groove_other_feels(m.groove), LOOK_FEEL_COLS)
+    let rows = m.wheel_rows(dy, LOOK_CHART_H + LOOK_NAME_H)
+    m.groove.feels_top = std.num.min(scrolled(m.groove.feels_top, rows * LOOK_FEEL_COLS.to_i64()), most)
+    m.stale = true
+    true
+}
+
+priv fn feel_chart(index: u32, beats: f64, steps: u32, timing: f64) -> poraui.ChartData {
+    let count = (beats * steps.to_f64()).to_u64()
+    let n = if count == 0 { 1 } else { std.num.min(count, LOOK_STEPS) }
+    let labels: Vec<str> = ["${i + 1}" for i in 0..n]
+    let values: Vec<f64> = []
+    let shape = notes.groove_preset(index, beats, if count == 0 { 1 } else { count }) catch {
+        notes.Invalid.BadNote | notes.Invalid.BadSetting | notes.Invalid.TooLarge => {
+            for _ in 0..n { values.push(0.0) }
+            return poraui.ChartData.new(labels, [poraui.ChartSeries { label: "Early or late", values: move values }], .Compact)
+        }
+    }
+    let step = shape.beats / shape.steps.len().to_f64()
+    for i in 0..n {
+        let at = i * shape.steps.len() / n
+        if shape.steps[at] is .Some(feel) && step > 0.0 { values.push(feel.shift / step * timing / 100.0) } else { values.push(0.0) }
+    }
+    poraui.ChartData.new(move labels, [poraui.ChartSeries { label: "Early or late", values: move values }], .Compact).with_range(.Some(-0.5), .Some(0.5))
+}
+
+/// Timing, Strength and Chance as PoraUI sliders. A double click puts the usual value back.
+pub fn groove_pora_slider(mut v: ui.View<Msg>, m: Model, i: u64) {
+    let g = m.groove
+    let value = g.amounts[i]
+    let sliding = g.sliding is .Some(active) && active == i
+    let text = "${value.to_u32()}%"
+    let t = pora_theme(m)
+    v.row_ix(i, ui.Box { h: px(24.0), align: .Center, gap: 6.0 }) { mut v =>
+        write(mut v, GROOVE_SLIDERS[i].0, 0.0, 4.0, 70.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+        v.space()
+        // The press lands on the button inside the PoraUI slider, and the keys land there too. The cover
+        // takes the second press of a double click, and the slider steps by 5 so the arrows match.
+        v.stack_ix(i, ui.Box { w: px(168.0), h: px(24.0) }) { mut v =>
+            poraui.slider(mut v, GROOVE_SLIDERS[i].0, GROOVE_SLIDERS[i].0, value.to_f32(), t, poraui.Slider {
+                min: 0.0, max: 100.0, step: 5.0, width: 168.0, show_label: false
+            }) { x => ask_groove(.Amount { index: i, value: x.to_f64() }) }
+            v.rect("hit", ui.Box { w: .Fill, h: .Fill, style: invisible(mut v) })
+            v.on_input(|move e| {
+                let at = (e.x / std.f32.max(1.0, e.rect.w)).to_f64()
+                match e.kind {
+                    .Down { button: .Left, clicks } => if clicks == 2 { .Send(ask_groove(.Reset { index: i })) } else { .Send(ask_groove(.Slide { index: i, at, phase: .Down })) }
+                    .Move => if sliding { .Send(ask_groove(.Slide { index: i, at, phase: .Move })) } else { .Pass }
+                    .Up { button: .Left } => .Send(ask_groove(.Slide { index: i, at, phase: .Up }))
+                    .Cancel => .Send(ask_groove(.Slide { index: i, at, phase: .Cancel }))
+                    _ => .Pass
+                }
+            })
+            for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] { v.on_key(key, ui.Mods {}, ask_groove(.Step { index: i, up })) }
+        }
+        // Text of its own: what is written on the row after the slider is not drawn.
+        v.text_box("value", text, px(36.0), px(14.0), v.style(ui.Style { font: ui.Font.aligned(10.5, 0, .Right), color: .Some(rgb(TEXT)) }))
+    }
+}
