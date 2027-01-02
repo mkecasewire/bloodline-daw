@@ -478,6 +478,7 @@ export const PANELS = [
   { name: 'paste a tune', open: ['Paste a tune in ABC notation…'], after: [] },
   { name: 'tracker module', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.xm', import.meta.url)) }], after: [] },
   { name: 'effect Note echo', open: [notes, 'Add effect on notes: Note echo'], after: [undo] },
+  { name: 'effect Chord', open: [notes, 'Add effect on notes: Chord'], after: [undo] },
   { name: 'effect Human touch', open: [notes, 'Add effect on notes: Human touch'], after: [undo] },
   { name: 'effect Step pattern', open: [notes, 'Add effect on notes: Step pattern'], after: [undo] },
   { name: 'effect Step pattern, patterns to start from', open: [notes, 'Add effect on notes: Step pattern', { click: 'Effect sound' }, { click: 'Chord rhythms' }], after: [undo] },

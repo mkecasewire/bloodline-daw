@@ -28,6 +28,8 @@ takes the marks away.
   Choose Level, Side (Alt) or Brightness (Shift). Each stroke takes one Undo. Use the lanes to add or move an echo.
 - **Follow a Split through its branches.** Click an effect in a lane to open it. Scroll down a long lane to reach the rest.
   **On** unmutes a branch and **Alone** solos it. The number is the branch gain. Drag a square between two lanes sideways to move a crossover.
+- **Play a key to see the chord it makes.** In Chord, a small keyboard marks the key you hold and every note it adds,
+  as high as the note is strong, with the chord's name. Press a key there, or a button below, to add a note or take it out.
 
 - **Try real instruments while the song plays.** Choosing another bass, piano or brass section in the panel of a
   [blood-sound instrument](each-instrument.md) no longer interrupts the music.

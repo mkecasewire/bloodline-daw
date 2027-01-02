@@ -1,0 +1,94 @@
+namespace app;
+
+// Chord open beside its settings, with these six notes.
+priv fn chord_show_rig(six: [f64; 6]) -> (Rig, u32) {
+    let r = effects_rig()
+    add_named(mut r, "Chord")
+    let id = edited(r)
+    for i in 0..6u32 { let _ = write_setting(mut r.m, id, i, six[i.to_u64()]) }
+    r.redraw()
+    (r, id)
+}
+
+priv fn chord_six(r: Rig) -> Vec<f64> { [shown_value(r, i) for i in 0..6u64] }
+
+priv fn chord_now(r: Rig) -> ([bool; 128], ChordKeys) {
+    let p = [shown_value(r, i) for i in 0..15u64]
+    let down = [false; 128]
+    down[60] = true
+    let played = chord_preview(p, down)
+    let sounds = [false; 128]
+    for n in played { sounds[n.pitch.to_u64()] = true }
+    (sounds, chord_keyboard(p, down, played))
+}
+
+// Presses a key in the picture near its lower end.
+priv fn press_chord_key(mut r: Rig, pitch: i32) {
+    let (_, keys) = chord_now(r)
+    let c = plot_of(r)
+    let rows = if far_steps(chord_six(r)).is_empty() { 2u64 } else { 3u64 }
+    let high = chord_keys_high(c.h + PLOT_Y + 20.0, rows)
+    let (left, wide, tall) = keys.place(pitch, c.w + PLOT_X + 8.0 - 2.0 * CHORD_EDGE_X, high)
+    r.click(0, c.x - PLOT_X + 1.0 + CHORD_EDGE_X + left + wide / 2.0, c.y - PLOT_Y + 1.0 + CHORD_EDGE_Y + CHORD_NAME_H + CHORD_GAP + tall - 3.0)
+}
+
+test "a press on the third of Chord's keyboard adds its distance, and the name fits" {
+    let (r, _) = chord_show_rig([0.0, 7.0, 0.0, 0.0, 0.0, 0.0])
+    press_chord_key(mut r, 63)
+    assert chord_six(r) == [3.0, 7.0, 0.0, 0.0, 0.0, 0.0]
+    let (sounds, _) = chord_now(r)
+    assert sounds[60] && sounds[63] && sounds[67]
+    assert name_held(sounds, .None) is .Some(c) && c.name == "Cm"
+    press_chord_key(mut r, 63)
+    assert chord_six(r) == [0.0, 7.0, 0.0, 0.0, 0.0, 0.0]
+}
+
+test "notes far from the key stand on Chord's keyboard with a button each, and both take them out" {
+    let (r, _) = chord_show_rig([-12.0, 14.0, 36.0, 0.0, 0.0, 0.0])
+    let (sounds, keys) = chord_now(r)
+    for pitch in [48i32, 60, 74, 96] { assert sounds[pitch.to_u64()] && pitch >= keys.low && pitch <= keys.high }
+    for name in ["C3", "D5", "C7"] { assert r.controls(name).len() == 1 }
+    press_chord_key(mut r, 48)
+    assert chord_six(r) == [0.0, 14.0, 36.0, 0.0, 0.0, 0.0] && r.controls("C3").is_empty()
+    r.click_on(0, "D5")
+    assert chord_six(r) == [0.0, 0.0, 36.0, 0.0, 0.0, 0.0] && r.controls("D5").is_empty()
+    // One undo step brings a note back.
+    r.key(CTRL, 122.0)
+    assert chord_six(r) == [0.0, 14.0, 36.0, 0.0, 0.0, 0.0]
+    r.click_on(0, "E")
+    assert chord_six(r) == [4.0, 14.0, 36.0, 0.0, 0.0, 0.0]
+}
+
+test "a full row of Chord says that no more notes fit" {
+    let (r, _) = chord_show_rig([1.0, 2.0, 3.0, 4.0, 5.0, 0.0])
+    press_chord_key(mut r, 66)
+    assert chord_six(r) == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0] && r.m.notice.is_empty()
+    press_chord_key(mut r, 67)
+    assert chord_six(r) == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    assert r.m.notice == "All six notes are in use. Remove one first."
+}
+
+test "with Follow scale Chord's keyboard has the notes bent into the scale, and a key adds steps of it" {
+    let (r, id) = chord_show_rig([2.0, 4.0, 0.0, 0.0, 0.0, 0.0])
+    // A minor: the third and the fifth above C are E and G.
+    for (index, value) in [(6u32, 1.0f64), (7, 9.0), (8, 1.0)] { assert write_setting(mut r.m, id, index, value) }
+    r.redraw()
+    let (sounds, keys) = chord_now(r)
+    assert sounds[60] && sounds[64] && sounds[67]
+    assert keys.away(71) == .Some(6) && keys.away(57) == .Some(-2) && keys.away(66).is_none()
+    // Twelve steps of a scale reach two octaves, so the D above the next C says which one it is.
+    assert r.controls("D").len() == 1 && r.controls("D5").len() == 1
+    press_chord_key(mut r, 71)
+    assert chord_six(r) == [2.0, 4.0, 6.0, 0.0, 0.0, 0.0]
+}
+
+test "a note of twice the strength stands higher on Chord's keyboard than one of the same" {
+    let (r, id) = chord_show_rig([4.0, 7.0, 0.0, 0.0, 0.0, 0.0])
+    assert write_setting(mut r.m, id, notefx.CHORD_STRENGTH, 200.0)
+    let p = [shown_value(r, i) for i in 0..15u64]
+    let down = [false; 128]
+    down[60] = true
+    let level = [0.0f64; 128]
+    for n in chord_preview(p, down) { level[n.pitch.to_u64()] = n.velocity }
+    assert level[64] == 1.0 && level[67] == level[60] && level[60] == 0.5
+}

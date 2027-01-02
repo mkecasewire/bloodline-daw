@@ -271,6 +271,9 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.on_device(asked, mut cmds)
             m.prune()
         }
+        .ChordKeys { event } => if m.drag.is_none() {
+            if event is .Focus { nav } { let _ = nav.focus(mut cmds) } else { m.on_chord_keys(event) }
+        }
         .Bloodsound { msg: asked } => if m.drag.is_none() {
             m.finish_edit()
             m.notice = ""
