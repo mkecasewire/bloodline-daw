@@ -1,0 +1,297 @@
+/// How a control will move: one turn as a line, with the place it has now.
+namespace app;
+
+/// Least width of the motion panel, so the turn and the selects fit.
+pub const MOTION_LOOK_W: f64 = 320.0
+priv const PICS_H: f64 = 28.0
+priv const TURN_H: f64 = 88.0
+priv const SLIDER_H: f64 = 48.0
+priv const SELECT_H: f64 = 40.0
+priv const SOURCE_H: f64 = 20.0
+priv const TURN_N: u64 = 33
+
+/// Height of the look above the lists of the panel.
+pub fn look_h(m: Model, of: session.Control, now: session.Motion) -> f64 {
+    8.0 + PICS_H + TURN_H + SLIDER_H + SELECT_H + if source_of(m, of, now).is_some() { SOURCE_H } else { 0.0 }
+}
+
+/// Where the running point is in the round, from 0 to 1, and the value the control has.
+pub fn Model.motion_here(m: Model, of: session.Control) -> Option<(f64, f64)> {
+    let .Some(x) = m.song.motion(of) else { return .None }
+    let base = m.led(of) ?? m.song.control_value(of) ?? return .None
+    let place = turn_place(m, x.beats)
+    let value = if m.swing(of, base) is .Some(s) { s.now ?? base } else { base }
+    .Some((place, value))
+}
+
+/// Fills the selects of the open panel from the motion that is there.
+pub fn Model.sync_motion_look(mut m: Model) {
+    let .Motion { of, .. } = m.menu else { return }
+    let .Some(now) = m.song.motion(of) else { return }
+    let shapes: Vec<poraui.Item> = []
+    let count = SHAPES.len() - if m.song.follow_choices(of).is_empty() { 1 } else { 0 }
+    for i in 0..count { shapes.push(poraui.Item { key: "shape-$i", label: SHAPES[i].clone() }) }
+    if catalog.is_played(now.shape) || m.song.can_be_played(of) {
+        for i in 0..HANDS.len() { shapes.push(poraui.Item { key: "hand-$i", label: HANDS[i].clone() }) }
+    }
+    let look = m.motion_look.take()
+    look.shape.data.replace(move shapes)
+    look.shape.data.selected.clear()
+    let _ = look.shape.data.selected.activate(shape_key(now.shape), .Single, .Replace, true)
+    let lengths: Vec<poraui.Item> = []
+    let all = rounds(m)
+    for i in 0..all.len() { lengths.push(poraui.Item { key: "len-$i", label: all[i].0.clone() }) }
+    look.length.data.replace(move lengths)
+    if all.find_index({ x => x.1 == now.beats }) is .Some(i) {
+        look.length.data.selected.clear()
+        let _ = look.length.data.selected.activate("len-$i", .Single, .Replace, true)
+    }
+    m.motion_look.set(move look)
+}
+
+/// A choice in a select of the panel.
+pub fn Model.on_motion_pick(mut m: Model, which: u32, move event: poraui.PickerEvent, mut cmds: ui.Cmds<Msg>) {
+    let .Motion { of, .. } = m.menu else { return }
+    let .Some(now) = m.song.motion(of) else { return }
+    let look = m.motion_look.take()
+    if which == 0 {
+        if look.shape.apply(event, mut cmds) is .Some(i) {
+            m.motion_look.set(move look)
+            let count = SHAPES.len() - if m.song.follow_choices(of).is_empty() { 1 } else { 0 }
+            let shape = if i < count { SHAPE_CODES[i] } else if i - count < HAND_CODES.len() { HAND_CODES[i - count] } else { return }
+            let _ = m.set_motion(of, m.with_shape(of, now.to_owned(), shape))
+            return
+        }
+    } else if look.length.apply(event, mut cmds) is .Some(i) {
+        m.motion_look.set(move look)
+        let all = rounds(m)
+        if i < all.len() { let _ = m.set_motion(of, session.Motion { beats: all[i].1, ..now.to_owned() }) }
+        return
+    }
+    m.motion_look.set(move look)
+}
+
+/// Dragging the height of the turn sets the amount. One press is one undo step.
+pub fn Model.drag_motion_turn(mut m: Model, t: Touch) {
+    let .Motion { of, .. } = m.menu else { return }
+    let .Some(now) = m.song.motion(of) else { return }
+    if t.height <= 0.0 { return }
+    let share = std.f64.clamp(1.0 - (t.y - t.top) / t.height, 0.0, 1.0)
+    let depth = if catalog.has_direction(now.shape) { std.f64.round((2.0 * share - 1.0) * 100.0) / 100.0 }
+        else { std.f64.round(share * 100.0) / 100.0 }
+    let _ = m.set_motion(of, session.Motion { depth, ..now.to_owned() })
+}
+
+/// Dragging the amount slider sets the amount. One press is one undo step.
+pub fn Model.drag_motion_amount(mut m: Model, t: Touch) {
+    let .Motion { of, .. } = m.menu else { return }
+    let .Some(now) = m.song.motion(of) else { return }
+    if t.width <= 0.0 { return }
+    let share = std.f64.clamp((t.x - t.left) / t.width, 0.0, 1.0)
+    let depth = if catalog.has_direction(now.shape) { std.f64.round((2.0 * share - 1.0) * 100.0) / 100.0 }
+        else { std.f64.round(share * 100.0) / 100.0 }
+    let _ = m.set_motion(of, session.Motion { depth, ..now.to_owned() })
+}
+
+/// The look of the open motion: pictures of the shapes, one turn, the amount, and the source.
+pub fn motion_look(mut v: ui.View<Msg>, m: Model, of: session.Control, now: session.Motion, w: f64) {
+    let theme = pora_theme(m)
+    v.col("look", ui.Box { w: px(w), pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
+        draw_shape_pics(mut v, m, of, now, w - 16.0)
+        draw_turn(mut v, m, of, now, w - 16.0, theme)
+        draw_amount(mut v, m, of, now, w - 16.0, theme)
+        draw_selects(mut v, m, of, now, w - 16.0, theme)
+        if source_of(m, of, now) is .Some((name, level)) {
+            v.stack("source", ui.Box { w: px(w - 16.0), h: px(SOURCE_H) }) { mut v =>
+                write(mut v, "$name  ${short_number(level * 100.0, 0)}%", 0.0, 3.0, w - 16.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+            }
+        }
+    }
+}
+
+priv fn draw_shape_pics(mut v: ui.View<Msg>, m: Model, of: session.Control, now: session.Motion, w: f64) {
+    let count = SHAPES.len() - if m.song.follow_choices(of).is_empty() { 1 } else { 0 }
+    let hands = catalog.is_played(now.shape) || m.song.can_be_played(of)
+    let n = count + if hands { HANDS.len() } else { 0 }
+    if n == 0 { return }
+    let each = w / n.to_f64()
+    v.row("pics", ui.Box { w: px(w), h: px(PICS_H) }) { mut v =>
+        for i in 0..n { v.col_ix(i, ui.Box { w: px(each), h: .Fill }) { mut v =>
+            let shape = if i < count { SHAPE_CODES[i] } else { HAND_CODES[i - count] }
+            let name = if i < count { SHAPES[i].clone() } else { HANDS[i - count].clone() }
+            let on = now.shape == shape
+            v.stack("pic", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                block(mut v, 1.0, 2.0, each - 2.0, PICS_H - 4.0, rgb(if on { ON } else { TROUGH }))
+                let sample = m.with_shape(of, now, shape)
+                for k in 0..8 {
+                    let t = k.to_f64() / 7.0
+                    let y = pic_y(motion_wave_at(sample, t))
+                    block(mut v, 2.0 + (each - 6.0) * t, y, 2.0, 2.0, rgb(if on { WHITE } else { LINK }))
+                }
+                let clear = invisible(mut v)
+                v.button_box("shape", "$name picture", .Fill, .Fill, clear, Msg.SetMotion { of, to: sample })
+            }
+        } }
+    }
+}
+
+priv fn pic_y(wave: f64) -> f64 { PICS_H / 2.0 - wave * (PICS_H / 2.0 - 4.0) }
+
+priv fn draw_turn(mut v: ui.View<Msg>, m: Model, of: session.Control, now: session.Motion, w: f64, theme: poraui.theme.Theme) {
+    let data = turn_data(m, of, now)
+    v.stack("turn", ui.Box { w: px(w), h: px(TURN_H) }) { mut v =>
+        poraui.line_chart(mut v, "turn", "Turn", data, m.motion_look.view().chart, theme, poraui.Chart {
+            width: w.to_f32(), height: 68.0, stretch: true, curve: .Linear, grid: true, axes: false, legend: false
+            tooltip: false, from_zero: false, animate: false, points: false, disabled: true
+        }) { event => Msg.MotionChart { event } }
+        if m.motion_here(of) is .Some((place, _)) {
+            let x = std.f64.round(place * (w - 6.0))
+            block(mut v, x, 8.0, 3.0, TURN_H - 16.0, rgb(SIGNAL))
+        }
+        v.describe(0, "Drag up or down to change how far it moves")
+        let step = 0.05
+        v.on_key(.Up, ui.Mods {}, Msg.SetMotion { of, to: session.Motion { depth: now.depth + step, ..now.clone() } })
+        v.on_key(.Down, ui.Mods {}, Msg.SetMotion { of, to: session.Motion { depth: now.depth - step, ..now.clone() } })
+        v.on_input(|move e| { pointer(m, e, .MotionTurn) })
+    }
+}
+
+priv fn draw_amount(mut v: ui.View<Msg>, m: Model, of: session.Control, now: session.Motion, w: f64, theme: poraui.theme.Theme) {
+    let signed = catalog.has_direction(now.shape)
+    let value = (now.depth * 100.0).to_f32()
+    v.col("amount-look", ui.Box { w: px(w) }) { mut v =>
+        v.stack("amount-name", ui.Box { w: px(w), h: px(16.0) }) { mut v =>
+            write(mut v, "Amount  ${short_number(now.depth * 100.0, 0)}%", 0.0, 0.0, w, 14.0, TEXT, ui.Font.sized(11.0, 0))
+        }
+        v.stack("amount", ui.Box { w: px(w), h: px(28.0) }) { mut v =>
+            poraui.slider(mut v, "amount", "Amount", value, theme, poraui.Slider {
+                min: if signed { -100.0 } else { 0.0 }, max: 100.0, step: 1.0, width: w.to_f32(), show_label: false, disabled: true
+            }) { _ => Msg.SetMotion { of, to: now.clone() } }
+            v.on_input(|move e| { pointer(m, e, .MotionAmount) })
+        }
+    }
+}
+
+priv fn draw_selects(mut v: ui.View<Msg>, m: Model, of: session.Control, now: session.Motion, w: f64, theme: poraui.theme.Theme) {
+    let half = (w - 8.0) / 2.0
+    v.row("selects", ui.Box { w: px(w), h: px(SELECT_H), gap: 8.0 }) { mut v =>
+        let look = m.motion_look.view()
+        poraui.select(mut v, "shape", "Shape", look.shape, theme, poraui.Picker { width: half.to_f32(), rows: 8, row_height: 22.0 }) { move event =>
+            Msg.MotionPick { which: 0, event }
+        }
+        if now.shape != catalog.FOLLOW && !catalog.is_played(now.shape) {
+            poraui.select(mut v, "length", "Length", look.length, theme, poraui.Picker { width: half.to_f32(), rows: 8, row_height: 22.0 }) { move event =>
+                Msg.MotionPick { which: 1, event }
+            }
+        }
+    }
+}
+
+/// The line of the open turn, as places on the slider from 0 to 1.
+pub fn Model.motion_drawn(m: Model, of: session.Control) -> Vec<f64> {
+    let .Some(now) = m.song.motion(of) else { return [] }
+    let lines = turn_lines(m, of, now.to_owned())
+    if lines.is_empty() { [] } else { motion_travel(m, of, lines[lines.len() - 1].1.clone()) }
+}
+
+priv fn turn_data(m: Model, of: session.Control, now: session.Motion) -> poraui.ChartData {
+    let labels: Vec<str> = ["$i" for i in 0..TURN_N]
+    let series: Vec<poraui.ChartSeries> = []
+    for (label, values) in turn_lines(m, of, now) {
+        series.push(poraui.ChartSeries { label: label.clone(), values: motion_travel(m, of, values) })
+    }
+    poraui.ChartData.new(move labels, move series, poraui.core.ChartFormat.Fixed { places: 2 }).with_range(.Some(0.0), .Some(1.0))
+}
+
+priv fn turn_lines(m: Model, of: session.Control, now: session.Motion) -> Vec<(str, Vec<f64>)> {
+    let stored = m.song.control_value(of) ?? 0.0
+    let start = turn_start(m, now.beats)
+    let beats = [start + now.beats * i.to_f64() / (TURN_N - 1).to_f64() for i in 0..TURN_N]
+    let motion: Vec<f64> = [motion_heard_at(m, of, now, stored, beat) for beat in beats]
+    let lines: Vec<(str, Vec<f64>)> = [("Motion", motion.clone())]
+    if m.song.lane(of) is .Some(lane) {
+        let other: Vec<f64> = [lane.value_at(beats[i]) for i in 0..TURN_N]
+        let sum: Vec<f64> = [motion_heard_at(m, of, now, other[i], beats[i]) for i in 0..TURN_N]
+        lines.push(("Lane", other))
+        lines.push(("Sum", sum))
+    } else if m.song.mover(of) is .Some(by) && m.song.motion(by) is .Some(view_motion) {
+        let macro_motion = view_motion.to_owned()
+        let base = m.song.control_value(by) ?? 0.0
+        let other: Vec<f64> = []
+        let sum: Vec<f64> = []
+        for i in 0..TURN_N {
+            let place = motion_heard_at(m, by, macro_motion, base, beats[i])
+            let at = m.song.moved_to(of, place) ?? stored
+            other.push(at)
+            sum.push(motion_heard_at(m, of, now, at, beats[i]))
+        }
+        lines.push(("Macro", other))
+        lines.push(("Sum", sum))
+    }
+    lines
+}
+
+priv fn motion_travel(m: Model, of: session.Control, values: Vec<f64>) -> Vec<f64> {
+    let base = if values.is_empty() { 0.0 } else { values[0] }
+    if slider_of(m, of, base) is .Some(s) { [s.travel(v) for v in values] } else { values }
+}
+
+priv fn motion_heard_at(m: Model, of: session.Control, now: session.Motion, base: f64, beat: f64) -> f64 {
+    if now.shape == catalog.FOLLOW || catalog.is_played(now.shape) { return base }
+    let wave = motion_sample(m, of, now, beat)
+    if slider_of(m, of, base) is .Some(s) { s.moved(base, now.depth * wave) } else { base }
+}
+
+priv fn slider_of(m: Model, of: session.Control, value: f64) -> Option<catalog.Slider> {
+    if of.is_macro() { return .Some(catalog.Slider { min: 0.0, max: 1.0, whole: false, log: false }) }
+    if of.target == 0 && of.param == session.PAN { return .Some(catalog.PAN_SLIDER) }
+    if m.song.device(of.target) is .Some(d) {
+        if catalog.param(d.kind, of.param) is .Some(p) { return .Some(p.slider().part(value)) }
+        return .None
+    }
+    .Some(catalog.LEVEL_SLIDER)
+}
+
+priv fn motion_wave_at(x: session.Motion, t: f64) -> f64 {
+    if x.shape == catalog.FOLLOW || catalog.is_played(x.shape) { return 0.0 }
+    catalog.swing(x.shape, 1.0, x.seed, x.values(), std.f64.clamp(t, 0.0, 0.999), 0.0)
+}
+
+priv fn turn_place(m: Model, beats: f64) -> f64 {
+    if beats <= 0.0 { return 0.0 }
+    let place = std.f64.max(0.0, m.playhead() / beats)
+    place - std.f64.floor(place)
+}
+
+priv fn turn_start(m: Model, beats: f64) -> f64 {
+    if beats <= 0.0 { return 0.0 }
+    std.f64.floor(std.f64.max(0.0, m.playhead()) / beats) * beats
+}
+
+priv fn source_of(m: Model, of: session.Control, now: session.Motion) -> Option<(str, f64)> {
+    if now.shape == catalog.FOLLOW {
+        let name = if m.song.track(now.track) is .Some(t) { t.name.clone() } else { "Track" }
+        return .Some(("Follows: $name", track_level(m, now.track)))
+    }
+    if of.is_macro() {
+        let name = if m.song.macro_at(of) is .Some(x) { x.name.clone() } else { "Macro" }
+        return .Some(("Macro: $name", m.song.control_value(of) ?? 0.0))
+    }
+    if m.song.mover(of) is .Some(by) {
+        let name = if m.song.macro_at(by) is .Some(x) { x.name.clone() } else { "Macro" }
+        return .Some(("Macro: $name", m.song.control_value(by) ?? 0.0))
+    }
+    .None
+}
+
+priv fn track_level(m: Model, id: u32) -> f64 {
+    let i = m.song.project().tracks.find_index({ t => t.id == id }) ?? return 0.0
+    let first = 2 + 2 * i
+    if first < m.levels.len() { m.levels[first].now } else { 0.0 }
+}
+
+priv fn shape_key(shape: u32) -> str {
+    if SHAPE_CODES.find_index({ s => s == shape }) is .Some(i) { return "shape-$i" }
+    if HAND_CODES.find_index({ s => s == shape }) is .Some(i) { return "hand-$i" }
+    "shape-0"
+}

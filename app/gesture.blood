@@ -214,6 +214,8 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Pattern { id, ways } => .Pattern { id, ways }
         .Taps { id, lane } => .Taps { id, lane }
         .Steps => .Steps
+        .MotionTurn => .MotionTurn
+        .MotionAmount => .MotionAmount
         .NotePattern => .NotePattern
         .Columns { id, first, count } => .Columns { id, first, count }
         .Star { id } => if m.grab_star(id, t) is .Some(grab) { grab } else { return }
@@ -310,7 +312,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .ChordPad { index } => m.press_chord_pad(index)
         .Head { id } | .Strip { id } => if !m.chosen_tracks().contains(id) { choose_track(mut m, id) }
         .Chord { beat } | .ChordEdge { beat, .. } => m.press_chord(beat, t.shift || t.cmd)
-        .Knob { .. } | .Fader { .. } | .Setting { .. } | .Handle { .. } | .PictureHandle { .. } | .HistoryLine { .. } | .Pattern { .. } | .Taps { .. } | .Columns { .. } | .Star { .. } | .PadBorder { .. } | .NotePattern | .Steps => drag_to(mut m, t)
+        .Knob { .. } | .Fader { .. } | .Setting { .. } | .Handle { .. } | .PictureHandle { .. } | .HistoryLine { .. } | .Pattern { .. } | .Taps { .. } | .Columns { .. } | .Star { .. } | .PadBorder { .. } | .NotePattern | .Steps | .MotionTurn | .MotionAmount => drag_to(mut m, t)
         .Band { id: _, band } => if m.dock is .Some(d) { m.dock = .Some(Dock { band, page: band.to_u32(), ..d }); m.open_eq_points() }
         _ => ()
     }
@@ -370,7 +372,7 @@ priv fn drag_to(mut m: Model, t: Touch) {
     if d.grab is .Key { m.drag = .Some(move d); return }
     d.entered = d.entered || m.on_lanes(t.x, t.y)
     let far = std.f64.abs(t.x - d.x) >= CLICK_PX || std.f64.abs(t.y - d.y) >= CLICK_PX
-    if !d.moved && !far && !(d.grab is .Knob { .. } | .Fader { .. } | .Setting { .. } | .Handle { .. } | .PictureHandle { .. } | .HistoryLine { .. } | .Pattern { .. } | .Taps { .. } | .Columns { .. } | .Star { .. } | .PadBorder { .. } | .NotePattern | .Steps) {
+    if !d.moved && !far && !(d.grab is .Knob { .. } | .Fader { .. } | .Setting { .. } | .Handle { .. } | .PictureHandle { .. } | .HistoryLine { .. } | .Pattern { .. } | .Taps { .. } | .Columns { .. } | .Star { .. } | .PadBorder { .. } | .NotePattern | .Steps | .MotionTurn | .MotionAmount) {
         m.drag = .Some(move d)
         return
     }
@@ -537,6 +539,8 @@ priv fn apply(mut m: Model, d: Drag, t: Touch) {
         .Pattern { id, ways } => m.draw_pattern(id, ways, d.steps)
         .Taps { id, lane } => m.drag_echo(id, lane, d, t)
         .Steps => m.drag_steps(if m.draws_points() { bend(d.steps, d.x, d.y, t) } else { d.steps.clone() })
+        .MotionTurn => m.drag_motion_turn(t)
+        .MotionAmount => m.drag_motion_amount(t)
         .NotePattern => m.put_pattern(d.steps, t)
         .Columns { id, first, .. } => m.draw_columns(id, first, d.steps)
         .Star { id, one, two } => m.drag_star(id, one, two, t)

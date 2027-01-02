@@ -95,6 +95,9 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             arm_look(mut m, mut cmds, topic_of_grab(grab).is_some(), false)
         }
         .Typed { change } => if m.edit is .Some(e) { m.edit = .Some(typed(e, change)) }
+        .MotionPick { which, event } => {
+            if m.drag.is_none() { m.on_motion_pick(which, move event, mut cmds) }
+        }
         .Version { action } => m.version(move action, mut cmds)
         .Song { action } => m.on_songs(move action, mut cmds)
         .Catch { act } => m.on_catch(act)
@@ -388,7 +391,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 || m.menu is .Following && other is .Launcher { .. } | .Edit { what: .RowTempo { .. } }
                 || m.menu is .Signature | .Time { .. } && other is .Edit { what: .Signature { .. } }
                 || m.menu is .Ruler { .. } && other is .Edit { what: .FilmClock }
-                || m.menu is .Motion { .. } && other is .SetMotion { .. }
+                || m.menu is .Motion { .. } && other is .SetMotion { .. } | .MotionPick { .. } | .MotionChart { .. }
                 || m.menu is .References && other is .References { .. } | .PlayStop
                  || other is .ScrollReport { .. }
                 || m.menu is .Macro { .. } && other is .Nudge { .. } | .ResetKnob { .. }
@@ -625,7 +628,12 @@ priv fn command(mut m: Model, move msg: Msg) {
         .ToggleCarry => { let on = !m.song.carries(); m.song.set_carries(on) }
         .ToggleTrackAutos { id } => m.toggle_track_autos(id)
         .OpenMotion { of, x, y } => m.open_motion(of, x, y)
-        .SetMotion { of, to } => { let _ = m.set_motion(of, to) }
+        .SetMotion { of, to } => { let _ = m.set_motion(of, to); m.sync_motion_look() }
+        .MotionChart { event } => {
+            let look = m.motion_look.take()
+            look.chart.apply(event)
+            m.motion_look.set(move look)
+        }
         .Macro { msg: asked } => m.on_macro(asked)
         .StopMotion { of } => { let _ = m.song.clear_motion(of) }
         .CopyMotion { of } => m.copied_motion = m.song.motion(of).map({ move x => x.to_owned() })
@@ -634,6 +642,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .FollowTrack { of, track, x, y } => {
             if m.song.motion(of) is .Some(now) { let _ = m.set_motion(of, session.Motion { track, ..now.to_owned() }) }
             m.menu = .Motion { of, x, y }
+            m.sync_motion_look()
         }
         .ClearLane { of } => { let _ = m.song.set_lane_points(of, []) }
         .UseTempo { bpm } => if m.fitted_to_video() { m.menu = .UseTempo { bpm } } else { m.use_tempo(bpm) }

@@ -202,6 +202,7 @@ takes the marks away.
 - **See the curve of Volume shape with the beat that runs through it.** The picture shows the gain over **Every**, the lines of the beats, and a
   point that follows the song. **Amount** and **Smooth** change the line as they change the sound. If hits start the curve, each hit is
   a mark above it, as loud as it was. Click a small picture to choose another curve. See [Effects](effects.md).
+- **See how a control will move.** The panel of **Move by itself** draws one turn of the motion, with a point where the control is now. Drag the height of that line to set the amount. Each shape is a small picture. If the control follows a sound or a macro, the source and its level stand beside the line. See [Make a setting move by itself](automation.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on
