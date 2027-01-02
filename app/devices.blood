@@ -970,8 +970,10 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         if x.kind == catalog.NOTE_PATTERN { draw_pattern_title(mut v, m, d, m.heard(x)) }
         let wide = catalog.preset_count(x.kind) > catalog.effect_preset_count(x.kind)
         if wide {
-            let name = if current_sound(x) is .Some(i) && catalog.preset(x.kind, i) is .Some(p) { p.name } else { "Choose sound" }
-            title_button(mut v, m, .EffectSound, "sound", "Effect sound", name, .Field, if m.w < 1100.0 && (x.kind == catalog.LARGE_EQ || x.kind == catalog.VOCODER || x.kind == catalog.MAKE_ROOM || x.kind == catalog.LOOPER) { 108.0 } else if x.kind == catalog.LARGE_EQ { 150.0 } else { 210.0 }, 23.0, ui.Font.aligned(11.0, 0, .Center),
+            // These have the most beside it, so in a narrow window the name of the sound makes way.
+            let crowded = m.w < 1100.0 && (x.kind == catalog.LARGE_EQ || x.kind == catalog.VOCODER || x.kind == catalog.MAKE_ROOM || x.kind == catalog.LOOPER)
+            let name = if current_sound(x) is .Some(i) && catalog.preset(x.kind, i) is .Some(p) { if crowded && p.name.len() > 17 { "${p.name[..16]}\u{2026}" } else { p.name.clone() } } else { "Choose sound" }
+            title_button(mut v, m, .EffectSound, "sound", "Effect sound", name, .Field, if crowded { 108.0 } else if x.kind == catalog.LARGE_EQ { 150.0 } else { 210.0 }, 23.0, ui.Font.aligned(11.0, 0, .Center),
                 if x.kind == catalog.NOTE_PATTERN { ask_starts(.Open) } else { Msg.Open { menu: .Instrument { menu: .Sounds { first: 0 } } } })
         }
         if x.kind == catalog.VOCODER && x.key == 0 && x.on {
