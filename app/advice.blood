@@ -96,7 +96,7 @@ priv fn keep_aside(check: MixCheck, move rows: Vec<CheckRow>) -> Vec<CheckRow> {
 priv fn clamp_page(mut check: MixCheck) {
     if check.first >= check.rows.len() { check.first = std.u64.saturating_sub(check.rows.len(), PAGE_SIZE) }
     if check.rows.is_empty() && check.fixes.is_empty() && check.status.is_empty() {
-        check.status = "All findings are hidden until the next check."
+        check.status = "All findings are hidden. They come back when the song changes."
     }
 }
 
@@ -353,15 +353,16 @@ pub fn MixCheck.receive(mut check: MixCheck, progress: f64, data: [u8]) -> bool 
             if !(row.at >= 0.0 && row.at <= 2_000_000.0) || row.title.len() > 128 ||
                 row.detail.len() > 256 || row.action.len() > 512 { return false }
         }
+        let well = rows.is_empty()
         let kept = if check.aside_rev == check.revision { keep_aside(check, move rows) } else { rows }
         check.rows = sort_findings(kept)
         check.fixes = []
         check.first = 0
         check.running = false
         if check.rows.is_empty() {
-            check.status = if check.aside.is_empty() {
-                "All is well. Looked at the main mix and each track that sounds."
-            } else { "All findings are hidden until the song changes." }
+            check.status = if well {
+                "All is well. Looked at the main mix and every track."
+            } else { "All findings are hidden. They come back when the song changes." }
         } else { check.status = "" }
     }
     check.progress = progress

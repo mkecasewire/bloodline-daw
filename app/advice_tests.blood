@@ -185,3 +185,38 @@ test "mix check a stale clipping report at zero gain cannot undo the mute" {
     check_mix(mut r.m, .UndoFix { index: 0 })
     assert r.m.song.save() == before
 }
+
+// How much room is left between the button Close and the lower edge of the panel.
+priv fn below_close(mut r: Rig) -> f64 {
+    r.redraw()
+    let (_, y, _, h) = r.control("Close")
+    let w = std.f64.clamp(r.m.w - 24.0, 280.0, 620.0)
+    (r.m.h + check_height(r.m, w, check_alerts(r.m))) / 2.0 - y - h
+}
+
+test "mix check keeps its buttons inside the panel with every alert" {
+    let r = Rig.new()
+    open_report(mut r)
+    assert below_close(mut r) >= 8.0
+    assert r.m.check.receive(1.0, std.bytes.of_str("[]")) && r.m.check.status.starts_with("All is well")
+    assert below_close(mut r) >= 8.0
+    assert r.m.song.set_name("My edit")
+    assert check_alerts(r.m).len() == 2 && below_close(mut r) >= 8.0
+    r.click_on(0, "Check again")
+    assert r.m.check.receive(1.0, std.bytes.of_str(TWO_CLIP))
+    check_mix(mut r.m, .Change { index: 0 })
+    assert below_close(mut r) >= 8.0
+    let (_, _, undo, _) = r.control("Undo")
+    assert undo >= 60.0
+}
+
+test "mix check says All is well after Set aside if nothing is found any more" {
+    let r = Rig.new()
+    open_report(mut r)
+    assert r.m.check.receive(1.0, std.bytes.of_str(CLIPPED))
+    check_mix(mut r.m, .Ignore { index: 0 })
+    check_mix(mut r.m, .Again)
+    assert r.m.check.receive(1.0, std.bytes.of_str(CLIPPED)) && r.m.check.rows.is_empty() && !r.m.check.status.starts_with("All is well")
+    check_mix(mut r.m, .Again)
+    assert r.m.check.receive(1.0, std.bytes.of_str("[]")) && r.m.check.status.starts_with("All is well")
+}

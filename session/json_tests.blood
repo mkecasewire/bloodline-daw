@@ -261,3 +261,25 @@ test "an older synth gets the setting for pressure, where it is" {
         assert load_reason(mut opened, saved.replace(row, short)) != ""
     }
 }
+
+test "a song from before Bad line had an output level opens with 0 dB on every chain" {
+    let s = Session.new()
+    let track = s.add_track("Voice") ?? 0
+    let ids = [s.add_effect(track, catalog.BADLINE, 0) ?? 0, s.add_effect(0, catalog.BADLINE, 0) ?? 0]
+    let all = [x.default for x in catalog.params(catalog.BADLINE)]
+    // A mix keeps its own copy of an effect that is changed after it.
+    assert s.keep_mix("First").is_some() && s.set_device_param(ids[0], 1, 77.0)
+    let now = s.save()
+    let old = now.clone()
+    for damage in [all[1], 77.0] {
+        let row = all.clone()
+        row[1] = damage
+        let words = ["${std.json.encode(x)}" for x in row]
+        assert old.contains("[${std.text.join(words, ",")}]")
+        old = old.replace("[${std.text.join(words, ",")}]", "[${std.text.join(words[..7].to_vec(), ",")}]")
+    }
+    assert old != now
+    let opened = Session.new()
+    assert load_reason(mut opened, old) == "" && opened.save() == now
+    for id in ids { assert opened.device(id) is .Some(d) && d.params.len() == 8 && d.params[7] == 0.0 }
+}

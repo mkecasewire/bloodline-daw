@@ -1,0 +1,183 @@
+/// Ready sounds of two to four instruments that play the same notes, or each a part of the keyboard.
+namespace catalog
+
+/// How many there are.
+pub const LAYERED_COUNT: u32 = 30
+/// How many of them, the last ones, divide the keyboard.
+pub const DIVIDED_COUNT: u32 = 10
+
+/// One instrument of a layered sound: a factory sound by the name it has in its list, at `level` dB beside the others.
+@derive(std.Json)
+pub struct LayeredPart {
+    /// What its track is called.
+    pub name: str
+    pub kind: u32
+    pub sound: str
+    pub level: f64 = 0.0
+    pub pan: f64 = 0.0
+    /// The keys and strengths that it plays, and how many semitones higher.
+    pub low: u32 = 0
+    pub high: u32 = 127
+    pub soft: u32 = 1
+    pub loud: u32 = 127
+    pub transpose: i32 = 0
+}
+
+/// A layered sound. Unless it is `divided`, its first part plays all notes on the track that has them.
+@derive(std.Json)
+pub struct LayeredSound {
+    pub name: str
+    /// Which phrase suits it: one of `SOUND_GROUPS`, or `BOTH_HANDS`.
+    pub group: str
+    /// The level of them all together, in dB. It brings the sound to the level of the factory sounds.
+    pub level: f64
+    pub divided: bool
+    pub parts: Vec<LayeredPart>
+}
+
+/// The group of those that divide the keyboard.
+pub const BOTH_HANDS: str = "Both hands"
+
+priv fn together(name: str, group: str, level: f64, move parts: Vec<LayeredPart>) -> LayeredSound {
+    LayeredSound { name: name.clone(), group: group.clone(), level, divided: false, parts }
+}
+
+// The parts of the left hand end below the key `at`, and those of the right hand begin there.
+priv fn divided(name: str, level: f64, at: u32, move left: Vec<LayeredPart>, move right: Vec<LayeredPart>) -> LayeredSound {
+    for p in mut left { p.high = at - 1 }
+    for p in mut right { p.low = at }
+    left.append_move(move right)
+    LayeredSound { name: name.clone(), group: BOTH_HANDS, level, divided: true, parts: left }
+}
+
+/// A layered sound by its place, which never changes. `.None` from `LAYERED_COUNT` on.
+pub fn layered_sound(index: u32) -> Option<LayeredSound> {
+    .Some(match index {
+        0 => together("Piano with strings", "Keys", -1.0, [
+            LayeredPart { name: "Piano", kind: PIANOFORTE, sound: "Concert grand" }
+            LayeredPart { name: "Slow strings", kind: STRINGS_SECTION, sound: "Slow curtain", level: -2.0 }
+        ])
+        1 => together("Piano in a warm cloud", "Keys", -0.6, [
+            LayeredPart { name: "Piano", kind: PIANOFORTE, sound: "Living room grand" }
+            LayeredPart { name: "Warm pad", kind: SYNTH, sound: "Warm evening pad", level: -3.0 }
+        ])
+        2 => together("Felt piano and cellos", "Keys", -0.4, [
+            LayeredPart { name: "Felt piano", kind: PIANOFORTE, sound: "Felt upright" }
+            LayeredPart { name: "Cellos", kind: STRINGS_SECTION, sound: "Cello song", level: -4.0, pan: 0.2 }
+        ])
+        3 => together("Piano with glass above", "Keys", -1.0, [
+            LayeredPart { name: "Piano", kind: PIANOFORTE, sound: "Ballad" }
+            LayeredPart { name: "High glass", kind: STRINGS, sound: "Glass bell", level: -10.0, pan: 0.25, transpose: 12 }
+        ])
+        4 => together("Tines and a quiet choir", "Keys", -1.4, [
+            LayeredPart { name: "Tines", kind: EKEYS, sound: "Velvet tines" }
+            LayeredPart { name: "Quiet choir", kind: CHOIR, sound: "Quiet hum", level: -8.0 }
+        ])
+        5 => together("Tines in frosty air", "Keys", -0.9, [
+            LayeredPart { name: "Tines", kind: EKEYS, sound: "Stage tremolo" }
+            LayeredPart { name: "Frosty pad", kind: FM, sound: "Glass pad", level: -3.5 }
+        ])
+        6 => together("Two electric pianos", "Keys", -4.3, [
+            LayeredPart { name: "Reeds", kind: EKEYS, sound: "Club reeds" }
+            LayeredPart { name: "Glassy tines", kind: FM, sound: "Soft tine keys", level: -2.0, pan: 0.4 }
+        ])
+        7 => together("Bells over a pad", "Pad", -0.2, [
+            LayeredPart { name: "Golden pad", kind: SYNTH, sound: "Golden pad" }
+            LayeredPart { name: "High bells", kind: STRINGS, sound: "Music box", level: -5.0, pan: 0.2, transpose: 12 }
+        ])
+        8 => together("Strings and choir", "Strings", -1.7, [
+            LayeredPart { name: "Strings", kind: STRINGS_SECTION, sound: "Whole section" }
+            LayeredPart { name: "Choir", kind: CHOIR, sound: "Choir ah", level: -8.5 }
+        ])
+        9 => together("Small orchestra", "Strings", -3.7, [
+            LayeredPart { name: "Strings", kind: STRINGS_SECTION, sound: "Whole section" }
+            LayeredPart { name: "Horns", kind: WINDS, sound: "Slow horns", level: -8.0, pan: -0.3 }
+            LayeredPart { name: "Woodwinds", kind: WINDS, sound: "Woodwind section", level: -12.5, pan: 0.3 }
+            LayeredPart { name: "Low strings", kind: STRINGS_SECTION, sound: "Deep floor", level: -5.0, transpose: -12 }
+        ])
+        10 => together("Horn over low strings", "Strings", -1.7, [
+            LayeredPart { name: "Horn", kind: WINDS, sound: "French horn" }
+            LayeredPart { name: "Low strings", kind: STRINGS_SECTION, sound: "Deep floor", level: -4.0, transpose: -12 }
+        ])
+        11 => together("Harp and flutes", "Pluck", -3.0, [
+            LayeredPart { name: "Harp", kind: STRINGS, sound: "Harp" }
+            LayeredPart { name: "Flutes", kind: WINDS, sound: "Flute choir", level: -5.0, pan: 0.15 }
+        ])
+        12 => together("Chapel organ and choir", "Keys", -1.7, [
+            LayeredPart { name: "Organ", kind: ORGAN, sound: "Chapel flutes" }
+            LayeredPart { name: "Choir", kind: CHOIR, sound: "Stone cloister", level: -8.0 }
+        ])
+        13 => together("Wall of saws", "Lead", -1.1, [
+            LayeredPart { name: "Wide saws", kind: SYNTH, sound: "Wide saw lead" }
+            LayeredPart { name: "High saws", kind: WAVETABLE, sound: "Wide anthem lead", level: -2.0, transpose: 12 }
+            LayeredPart { name: "Pad", kind: SYNTH, sound: "Pad" }
+        ])
+        14 => together("Bass guitar with a soft sine", "Bass", 0.3, [
+            LayeredPart { name: "Bass guitar", kind: BASSGUITAR, sound: "Classic finger" }
+            LayeredPart { name: "Soft sine", kind: SYNTH, sound: "Sub bass", level: -5.0 }
+        ])
+        15 => together("Rough bass on a firm floor", "Bass", -1.1, [
+            LayeredPart { name: "Rough bass", kind: FM, sound: "Wide buzzing bass" }
+            LayeredPart { name: "Floor", kind: SYNTH, sound: "Sub bass", level: -3.0 }
+        ])
+        16 => together("Upright bass with a click", "Bass", -0.1, [
+            LayeredPart { name: "Upright bass", kind: STRINGS, sound: "Upright bass" }
+            LayeredPart { name: "Click", kind: FM, sound: "Wooden mallets", level: -4.0, transpose: 12 }
+        ])
+        17 => together("Electric guitar in a cloud", "Pluck", 0.5, [
+            LayeredPart { name: "Electric guitar", kind: STRINGS, sound: "Clean electric guitar" }
+            LayeredPart { name: "Cloud", kind: WAVETABLE, sound: "Cloud bank", level: -2.0 }
+        ])
+        18 => together("Marimba and plucked strings", "Pluck", -2.3, [
+            LayeredPart { name: "Marimba", kind: STRUCK, sound: "Warm marimba" }
+            LayeredPart { name: "Plucked strings", kind: STRINGS_SECTION, sound: "Plucked together", level: -3.0, pan: 0.2 }
+        ])
+        19 => together("Piano, and brass when played hard", "Keys", -0.4, [
+            LayeredPart { name: "Piano", kind: PIANOFORTE, sound: "Bright pop piano" }
+            LayeredPart { name: "Hard brass", kind: SYNTH, sound: "Brass", level: -3.0, soft: 96 }
+        ])
+        20 => divided("Upright bass and piano", -1.9, 54,
+            [LayeredPart { name: "Upright bass", kind: STRINGS, sound: "Upright bass" }],
+            [LayeredPart { name: "Piano", kind: PIANOFORTE, sound: "Jazz club", pan: 0.15 }])
+        21 => divided("Bass guitar and tines", -2.1, 54,
+            [LayeredPart { name: "Bass guitar", kind: BASSGUITAR, sound: "Warm neck fingers" }],
+            [LayeredPart { name: "Tines", kind: EKEYS, sound: "Slow sway", pan: 0.15 }])
+        22 => divided("Synth bass and sweeping pad", -0.9, 54,
+            [LayeredPart { name: "Synth bass", kind: SYNTH, sound: "Round house bass" }],
+            [LayeredPart { name: "Sweeping pad", kind: SYNTH, sound: "Sweeping pad" }])
+        23 => divided("Cellos and piano", -2.0, 60,
+            [LayeredPart { name: "Cellos", kind: STRINGS_SECTION, sound: "Cello song", level: -2.0, pan: -0.2 }],
+            [LayeredPart { name: "Piano", kind: PIANOFORTE, sound: "Concert grand" }])
+        24 => divided("Organ with a pedal bass", -2.6, 48,
+            [LayeredPart { name: "Pedal bass", kind: ORGAN, sound: "Organ pedal bass" }],
+            [LayeredPart { name: "Organ", kind: ORGAN, sound: "Jazz trio organ" }])
+        25 => divided("Piano and flute", 0.4, 60,
+            [LayeredPart { name: "Piano", kind: PIANOFORTE, sound: "Living room grand", pan: -0.15 }],
+            [LayeredPart { name: "Flute", kind: WINDS, sound: "Concert flute", level: -3.0, pan: 0.15 }])
+        26 => divided("Electric piano and saxophone", 4.5, 60,
+            [LayeredPart { name: "Electric piano", kind: EKEYS, sound: "Rounded reeds", pan: -0.15 }],
+            [LayeredPart { name: "Saxophone", kind: WINDS, sound: "Breathy sax", level: -6.0, pan: 0.1 }])
+        27 => divided("Upright bass and vibraphone", -1.3, 54,
+            [LayeredPart { name: "Upright bass", kind: STRINGS, sound: "Upright bass" }],
+            [LayeredPart { name: "Vibraphone", kind: STRUCK, sound: "Vibraphone", level: -2.0, pan: 0.2 }])
+        28 => divided("Bass, piano and strings", -2.1, 54,
+            [LayeredPart { name: "Upright bass", kind: STRINGS, sound: "Upright bass" }],
+            [
+                LayeredPart { name: "Piano", kind: PIANOFORTE, sound: "Concert grand" }
+                LayeredPart { name: "Slow strings", kind: STRINGS_SECTION, sound: "Slow curtain", level: -3.0 }
+            ])
+        29 => divided("Deep bass and bright tines", -2.9, 54,
+            [
+                LayeredPart { name: "Deep bass", kind: FM, sound: "Solid bass" }
+                LayeredPart { name: "Soft sine", kind: SYNTH, sound: "Sub bass", level: -4.0 }
+            ],
+            [LayeredPart { name: "Bright tines", kind: FM, sound: "Bright tine keys", pan: 0.15 }])
+        _ => return .None
+    })
+}
+
+/// The place of a part's sound in the list of its instrument. `.None` if there is no such sound.
+pub fn LayeredPart.index(p: LayeredPart) -> Option<u32> {
+    for i in 0..preset_count(p.kind) { if first_preset(p.kind, i) is .Some(x) && x.name == p.sound { return .Some(i) } }
+    .None
+}
