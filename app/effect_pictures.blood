@@ -57,6 +57,10 @@ pub fn Model.beside_picture(m: Model, kind: u32, columns: u64) -> Option<f64> {
 /// Where the open effect's picture lies on the surface, without its border of numbers.
 pub fn Model.picture_plot(m: Model, x: session.Device) -> Option<Frame> {
     if !has_drawing(x.kind) || x.kind == catalog.DUCKER { return .None }
+    if m.effect_front() {
+        let c = m.show_frame()
+        return .Some(Frame { x: c.x + PLOT_X, y: c.y + PLOT_Y, w: c.w - PLOT_X - 8.0, h: c.h - PLOT_Y - 20.0 })
+    }
     let (columns, _) = m.columns(x)
     let .Some(each) = m.beside_picture(x.kind, columns) else { return .None }
     let used = columns.to_f64() * (each + CELL_GAP)

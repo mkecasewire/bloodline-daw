@@ -255,7 +255,7 @@ priv fn put_sound(mut m: Model, d: Dock, kind: u32, index: u32) -> bool {
 priv fn instrument_menu(mut v: ui.View<Msg>, m: Model, menu: InstrumentMenu) {
     let .Some(d) = m.dock else { return }
     let left = m.column_w() + 12.0
-    let y = m.h - m.status_h() - m.dock_h() + TABS_H + TITLE_H
+    let y = if m.effect_front() { 4.0 } else { m.h - m.status_h() - m.dock_h() + TABS_H + TITLE_H }
     let kind = if m.song.device(d.device) is .Some(x) { x.kind } else { 0 }
     // Where its button has no room.
     let between = m.w < BLEND_WIDE && has_blends(kind)

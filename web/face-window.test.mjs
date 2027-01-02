@@ -257,6 +257,42 @@ test('automatic windows fit above the panel, respect Pin and leave the keyboard 
   song.faceLink.close()
 })
 
+test('the window of an effect has no keys and stays when another track or instrument is opened', t => {
+  const frame = { style: {}, remove() {} }
+  const setup = {
+    window: new EventTarget(), innerWidth: 1280, innerHeight: 800, localStorage: storage(),
+    document: { createElement: () => frame, body: { append() {} } },
+  }
+  Object.assign(globalThis, setup)
+  t.after(() => { for (const key of Object.keys(setup)) delete globalThis[key] })
+  let selected = 1, opened
+  const x = {
+    memory: { buffer: new ArrayBuffer(512) }, blood_alloc: () => 8, blood_free() {},
+    app_face_space: () => 40 * 2 ** 32 + 1200 * 65536 + 760, app_face_effect: (_, id) => id === 7,
+    app_page_waits: () => false, app_face_size: () => (960 << 16) + 600, app_face_selected: () => selected,
+    app_face_front: () => true, app_face_open(h, id) { opened = id; return true }, app_face_close: () => true, app_shortcuts: () => 0,
+    app_face_keys: () => 0n, app_face_layout: () => 0n, app_face_waits: () => false,
+    app_face_info(h, ptr) {
+      const data = new TextEncoder().encode('7 4 1\nCompressor\n')
+      new Uint8Array(x.memory.buffer, ptr, data.length).set(data)
+      return data.length
+    },
+  }
+  openFace({ exports: x, handle: 2n, wake() {} }, 7)
+  const link = window.faceLink
+  link.app.open_surface(960, 600)
+  link.ready({ listenFor() {}, close() {}, wake() {} }, { title() {}, focus() {}, keys() {} })
+  assert.ok(link.hidden)
+  assert.equal(parseFloat(frame.style.height), 636)
+  assert.equal(frame.title, 'Compressor effect window')
+  selected = 2
+  link.wake()
+  openFace({ exports: x, handle: 2n, wake() {} }, 2, { automatic: true })
+  assert.equal(frame.title, 'Compressor effect window')
+  assert.equal(opened, 7)
+  link.close()
+})
+
 test('a page question gets focus and Escape without retiring or moving the floating instrument', t => {
   const song = new EventTarget()
   let waiting = false, mounted = 0, removed = 0

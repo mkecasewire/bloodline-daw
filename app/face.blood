@@ -1,4 +1,4 @@
-/// The window of an instrument: its own face, drawn on a second surface over the same song. The page shows it in `web/face.html`,
+/// The window of an instrument or an effect: its own face, drawn on a second surface over the same song. The page shows it in `web/face.html`,
 /// floating over the song or as a window of the system.
 ///
 /// Every knob there writes the same settings as the panel below the song, so undo, automation, macros and saving come along.
@@ -27,7 +27,7 @@ struct Face {
 /// What the model knows of the window.
 @derive(Copy)
 pub struct FaceNow {
-    /// The instrument in the window, or 0.
+    /// The instrument or effect in the window, or 0.
     pub device: u32 = 0
     /// The window is what is being stepped and drawn now, not the page.
     pub front: bool = false
@@ -74,6 +74,8 @@ pub fn has_face(kind: u32) -> bool { kind != catalog.HARDWARE && kind != session
 
 /// The size that the face of an instrument is drawn for. The page scales the whole of it.
 pub fn face_size(kind: u32) -> (f64, f64) {
+    if catalog.is_effect(kind) { return EFFECT_FACE }
+    if catalog.is_note_effect(kind) { return NOTE_EFFECT_FACE }
     face_dimensions(kind, (760.0, 440.0))
 }
 
@@ -160,8 +162,9 @@ pub fn draw_face(m: Model, mut v: ui.View<Msg>) {
     v.stack("root", ui.Box { w: .Fill, h: .Fill, style: base }) { mut v =>
         if m.dock is .Some(d) && m.song.device(d.device) is .Some(dev) {
             let x = m.heard(dev.to_owned())
+            if !d.instrument { draw_effect_face(mut v, m, d, dev.to_owned()) }
             // One line for each face, in a file of its own.
-            match x.kind {
+            else { match x.kind {
                 catalog.PATCHWORK => draw_patchwork_face(mut v, m, x)
                 catalog.KICK => draw_kick_face(mut v, m, x)
                 catalog.JUNEBUG => draw_junebug_face(mut v, m, x)
@@ -210,9 +213,9 @@ pub fn draw_face(m: Model, mut v: ui.View<Msg>) {
                 catalog.BS_ORGANS => draw_bs_organs_face(mut v, m, x)
                 catalog.BS_DRUMS => draw_bs_drums_face(mut v, m, x)
                 _ => draw_plain_face(mut v, m, x)
-            }
+            } }
         } else {
-            write(mut v, "This instrument is no longer in the song.", 20.0, 20.0, m.w - 40.0, 18.0, TEXT, ui.Font.sized(13.0, 0))
+            write(mut v, "This is no longer in the song.", 20.0, 20.0, m.w - 40.0, 18.0, TEXT, ui.Font.sized(13.0, 0))
         }
         draw_menu(mut v, m)
         draw_held(mut v, m)
@@ -355,7 +358,7 @@ pub fn app_face_open(handle: u64, device: u32, width: f32, height: f32, reduced:
     let .Some(x) = s.model.song.device(device) else { return false }
     if !has_face(x.kind) { return false }
     let instrument = s.model.plays(device)
-    if !instrument && !has_drawn_face(x.kind) { return false }
+    if !instrument && !has_effect_face(x.kind) { return false }
     let dock = Dock { track: s.model.track_of(device), device, instrument }
     s.in_front(false)
     s.face = .Some(std.Box.new(Face { surface: face_surface(width, height, reduced), w: size(width), h: size(height), dock: .Some(dock) }))
@@ -424,6 +427,14 @@ pub fn app_face_size(handle: u64, device: u32) -> u32 {
     if !has_face(x.kind) { return 0 }
     let (w, h) = face_size(x.kind)
     w.to_u32() * 65536 + h.to_u32()
+}
+
+/// Whether a device is an effect, whose window has no keys and stays when another track is chosen.
+@export("app_face_effect")
+pub fn app_face_effect(handle: u64, device: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.song.device(device) is .Some(x) && has_effect_face(x.kind)
 }
 
 /// Whether the song page needs the space under its floating window. Unlike the redraw flag this
@@ -574,6 +585,8 @@ pub fn app_face_action(handle: u64, action: u32) -> bool {
     defer { std.hot.box_put<State>(handle, move s) }
     if !s.model.face.front { return false }
     let msg: Msg = match action {
+        0 if s.model.effect_front() => .Open { menu: effect_sounds_menu(s.model.effect_kind()) }
+        1 | 2 if s.model.effect_front() => s.model.next_effect_sound(action == 2) ?? return true
         0 => .Browse { msg: .Open }
         1 | 2 => .Browse { msg: .Skip { down: action == 2 } }
         3 if !(s.model.menu is .None) || s.model.edit.is_some() || s.model.drag.is_some() => .Escape

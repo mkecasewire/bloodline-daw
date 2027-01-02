@@ -213,6 +213,9 @@ takes the marks away.
 
 - **Play a brass section from one keyboard.** In [Horns and saxes](each-instrument.md), choose **Brass section** and play a chord. Notes you strike together go to different players.
 
+- **See an effect large while you mix.** Click **Window** in the title of an effect. Its picture, its knobs and the level before and after
+  it float above the song, or go to a second screen with **Own window**. See [Effects](effects.md).
+
 ## December 2026
 
 The following changes came between 29 and 31 December 2026. They are sorted by what you may want to do, with the newest or most useful first.

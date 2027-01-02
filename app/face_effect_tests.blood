@@ -1,0 +1,193 @@
+namespace app;
+
+// Gives the app of a host a track with an effect, and returns the effect.
+priv fn add_an_effect(h: u64, kind: u32) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(h) else { return 0 }
+    defer { std.hot.box_put<State>(h, move s) }
+    let track = s.model.song.add_track("Voice") ?? 0
+    s.model.song.add_effect(track, kind, 0) ?? 0
+}
+
+priv fn watched_by(h: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(h) else { return 9999 }
+    defer { std.hot.box_put<State>(h, move s) }
+    s.model.effect_meters.device
+}
+
+test "a knob turned in the window of an effect is one undo step of the song" {
+    let (r, id) = effect_window(catalog.COMPRESSOR)
+    let before = params_of(r, id)
+    let (x, y, w, h) = r.controls("Threshold")[0]
+    r.drag(0, (x + w / 2.0, y + h / 2.0), (x + w / 2.0, y + h / 2.0 - 40.0))
+    let after = params_of(r, id)
+    assert after[0] > before[0] && after[1..] == before[1..]
+    assert r.m.song.undo() && params_of(r, id) == before
+}
+
+priv fn params_of(r: Rig, id: u32) -> Vec<f64> { if r.m.song.device(id) is .Some(x) { x.params.clone() } else { [] } }
+
+test "the engine measures the effect in the window, also beside another in the panel, until the window closes" {
+    let h = open_surface(1280.0, 720.0, false)
+    let id = add_an_effect(h, catalog.COMPRESSOR)
+    assert app_face_effect(h, id) && app_face_size(h, id) == 960 * 65536 + 600
+    let other = add_an_effect(h, catalog.LIMITER)
+    let header = [0u32; 32]
+    assert watched_by(h) == 0
+    assert app_face_open(h, id, 960.0, 600.0, true) && watched_by(h) == id
+    if std.hot.try_box_take<State>(h) is .Some(s) {
+        s.model.dock = .Some(Dock { track: s.model.track_of(other), device: other })
+        std.hot.box_put<State>(h, move s)
+    }
+    let _ = step_surface(h, 1, 0, 0, 0, 0, mut header)
+    assert watched_by(h) == id
+    let _ = app_face_front(h, 1)
+    let _ = step_surface(h, 2, 0, 0, 0, 0, mut header)
+    let _ = app_face_front(h, 0)
+    assert watched_by(h) == id && app_face_close(h) && watched_by(h) == other
+    assert close_surface(h)
+}
+
+test "the window ends with its effect and never jumps to the one beside it" {
+    let h = open_surface(1280.0, 720.0, false)
+    let id = add_an_effect(h, catalog.COMPRESSOR)
+    let header = [0u32; 32]
+    let words = [0u8; 200]
+    assert app_face_open(h, id, 960.0, 600.0, true)
+    if std.hot.try_box_take<State>(h) is .Some(s) {
+        let track = s.model.track_of(id)
+        let _ = s.model.song.add_effect(track, catalog.LIMITER, 0)
+        std.hot.box_put<State>(h, move s)
+    }
+    assert app_face_front(h, 1) && step_surface(h, 1, 0, 0, 0, 0, mut header) != 0 && app_face_info(h, mut words) > 0 && app_face_front(h, 0)
+    if std.hot.try_box_take<State>(h) is .Some(s) {
+        assert s.model.song.remove_device(id)
+        std.hot.box_put<State>(h, move s)
+    }
+    assert app_face_front(h, 1) && step_surface(h, 2, 0, 0, 0, 0, mut header) != 0 && app_face_info(h, mut words) == 0
+    assert close_surface(h)
+}
+
+priv fn with_a_window() -> Vec<u32> {
+    let out: Vec<u32> = [kind for kind in catalog.EFFECTS]
+    for kind in catalog.NOTE_EFFECTS { out.push(kind) }
+    out
+}
+
+// A window on one effect, with its front before the rig.
+priv fn effect_window(kind: u32) -> (Rig, u32) {
+    let r = Rig.new()
+    let track = r.m.song.project().tracks[0].id
+    let id = r.m.song.add_effect(track, kind, 0) ?? 0
+    let (w, h) = face_size(kind)
+    r.m.face.device = id
+    r.m.face.front = true
+    r.m.w = w
+    r.m.h = h
+    r.m.dock = .Some(Dock { track, device: id })
+    r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
+    r.redraw()
+    (move r, id)
+}
+
+test "every effect opens, also without a picture, with each of its settings once and inside the window" {
+    for kind in with_a_window() {
+        let (r, id) = effect_window(kind)
+        let .Some(found) = r.m.song.device(id) else { assert false; return }
+        let x = found.to_owned()
+        let .Some(d) = r.m.dock else { assert false; return }
+        let (pages, _) = r.m.front_pages(d, x)
+        let (w, h) = face_size(kind)
+        let settings: Vec<u32> = []
+        for i in 0..pages.len() {
+            settings.append_cloned(pages[i].knobs)
+            settings.append_cloned(pages[i].choices)
+            r.m.open_front_tab(i.to_u32())
+            r.redraw()
+            let all = r.controls("")
+            assert all.len() >= pages[i].knobs.len() + pages[i].choices.len() + 1
+            for (a, b, cw, ch) in all {
+                if !(a >= 0.0 && b >= 0.0 && a + cw <= w && b + ch <= h) { std.test.fail_msg("${catalog.kind_name(kind) ?? ""}, tab $i: a control at $a, $b, $cw wide and $ch high") }
+            }
+        }
+        for i in r.m.shown_settings(d, x) {
+            let times: u64 = 0
+            for s in settings { if s == i { times += 1 } }
+            if i.to_u64() < x.params.len() && times != 1 { std.test.fail_msg("${catalog.kind_name(kind) ?? ""}: setting $i") }
+        }
+    }
+}
+
+test "Window in the title of an effect asks for its window, and the title has room for it" {
+    let crowded = ""
+    for kind in with_a_window() {
+        let r = effects_rig()
+        let id = r.m.song.add_effect(r.m.song.project().tracks[0].id, kind, 0) ?? 0
+        r.m.open_effect(id)
+        r.m.w = 960.0
+        r.s = ui.web.Surface.open<Msg>(960.0, 900.0, false)
+        r.redraw()
+        // One effect has a setting of this name too.
+        let all = [c for c in r.controls("Window") if c.2 == 60.0]
+        assert all.len() == 1
+        let (x, y, w, _) = all[0]
+        assert x + w <= 960.0
+        for (a, b, cw, ch) in r.controls("") {
+            if b >= y - 4.0 && b + ch <= y + 28.0 && a + cw <= x && a >= FILES_W && a < FILES_W + 14.0 + 6.3 * (catalog.kind_name(kind) ?? "").len().to_f64() { crowded = "$crowded ${catalog.kind_name(kind) ?? ""}: a button at $a, $cw wide, covers the name." }
+        }
+        r.m.effects.clear()
+        r.click(0, x + 30.0, y + 11.0)
+        assert r.m.effects.contains((FACE_HOST, id.to_f64()))
+    }
+    if !crowded.is_empty() { std.test.fail_msg(crowded) }
+}
+
+// Where a tab lies. Those of PoraUI have their name as a value.
+priv fn tab_at(r: Rig, name: str) -> Option<(f64, f64)> {
+    let nodes = Vec.filled<ui.engine.A11yNode>(500, ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 })
+    let names = Vec.filled<u8>(20000, 0)
+    let count = r.s.copy_controls(mut nodes).to_u64()
+    let _ = r.s.copy_names(mut names)
+    for n in nodes[0..count] {
+        let at = n.value_at.to_u64()
+        if names[at..at + n.value_len.to_u64()] == std.bytes.of_str(name) { return .Some((n.x.to_f64() + n.w.to_f64() / 2.0, n.y.to_f64() + n.h.to_f64() / 2.0)) }
+    }
+    .None
+}
+
+test "a tab shows its band, and a band chosen in the picture opens its tab" {
+    let (r, _) = effect_window(catalog.EQUALISER)
+    let .Some((x, y)) = tab_at(r, "Band 3\u{a0}") else { assert false; return }
+    r.click(0, x, y)
+    assert r.m.dock is .Some(d) && d.band == 2
+    assert !r.controls("Band 3 gain").is_empty() && r.controls("Band 1 gain").is_empty()
+    // The handle of band 2 in the picture.
+    let (bx, by) = r.m.handle(r.m.song.project().tracks[0].effects[0].clone(), 1)
+    r.click(0, bx, by)
+    assert r.m.dock is .Some(d) && d.band == 1 && !r.controls("Band 2 gain").is_empty()
+}
+
+test "a band grabbed in the picture opens its tab, also from that of the whole effect" {
+    let (r, _) = effect_window(catalog.LARGE_EQ)
+    let .Some((x, y)) = tab_at(r, "Whole effect\u{a0}") else { assert false; return }
+    r.click(0, x, y)
+    assert r.controls("Band 2 gain").is_empty()
+    let (bx, by) = r.m.handle(r.m.song.project().tracks[0].effects[0].clone(), 1)
+    r.click(0, bx, by)
+    assert !r.controls("Band 2 gain").is_empty()
+}
+
+test "the lists of sounds fit in the window of every effect" {
+    for kind in with_a_window() {
+        let (r, _) = effect_window(kind)
+        let (w, h) = face_size(kind)
+        for menu in [effect_sounds_menu(kind), Menu.MySounds { view: .All }] {
+            r.m.menu = menu
+            r.redraw()
+            let all = r.controls("")
+            assert !all.is_empty()
+            for (a, b, cw, ch) in all {
+                if !(a >= 0.0 && b >= 0.0 && a + cw <= w && b + ch <= h) { std.test.fail_msg("${catalog.kind_name(kind) ?? ""}: a control at $a, $b, $cw wide and $ch high") }
+            }
+        }
+    }
+}

@@ -31,6 +31,19 @@ In the mixer, the strip itself lists the effects:
 - The square before a name switches the effect off and on. Click the name to open it. Drag the name to another place or another
   strip, with **Ctrl** to copy it. With the keyboard, hold **Alt** and use the up and down arrows.
 
+## Open an effect in its own window
+
+Click **Window** in the title of an effect. A large picture of what it does stands at the top, with its knobs, switches and lists below. Turning a
+knob there is the same as in the panel, and **Ctrl+Z** takes it back.
+
+- **Before** and **After** show the level of the sound on both sides of the effect while the song plays. A bar turns red above 0 dB.
+- An effect with many settings has tabs, such as one for each band.
+- The name of the sound in the bar at the top opens the list of sounds. **‹** and **›** try the one before and the next.
+- Drag the bar at the top to move the window and a corner to change its size. **Own window** makes it a window of the system, for a second screen.
+- The window stays on its effect when you choose another track. Only one window is open at a time. **Escape** closes it.
+
+The grids of **Step effect**, **Drawn echoes**, **Step pattern** and **Rhythm** stay in the panel. Plugins have windows of their own.
+
 ## Choose a built-in effect
 
 The tables follow the groups of the **+ Add** menu. Effects on notes, such as an [arpeggiator](words.md#arpeggiator), stand there too, on a track with an

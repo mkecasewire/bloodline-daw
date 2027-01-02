@@ -4493,7 +4493,12 @@ ends the key when the window loses the focus or is hidden, and then waits for a 
   and `app_face_drip_pixels` copies a place, which `web/face-drip.js` puts on a canvas below the surface. The controls over it are
   those of `app/face_drip.blood` and show nothing themselves. It runs only while something moves. The look (`app_face_drip_look`) is that of the
   person, in `bloodline-drip-look`.
-- Host request `470` opens the window with the instrument as its argument.
+- Host request `470` opens the window with the instrument or effect as its argument.
+- **Effects** have one front for all of them, `app/face_effect.blood`: the picture, **On**, the sounds, two meters and the settings in groups, from
+  the cards, tabs, switches and meters of PoraUI in our colours (`app/pora_theme.blood`). Unlike the front of an instrument it takes
+  the colours of the theme (`Model.repaints`). There are no keys, and the window stays on its effect when another track is chosen. The engine measures
+  the effect in the window before that of the panel (`check_watch`). Effects on notes have no picture and no meters.
+- **A new picture of an effect** is `app/…_show.blood` with `draw_…_show(mut v, m, x, w, h)`: enter it as one line in `draw_effect_show`.
 
 ## Parts of an instrument's panel
 

@@ -392,13 +392,18 @@ export function controlRole(value) {
 // keyboard and screen readers would stop at them for nothing. PoraUI gives the tabs and the choices of a list only a value, which is
 // then the name.
 // Bloodline: a row in a list of PoraUI has its text as its value and no name, and is named by it.
+// A tab of PoraUI says its text only as a value, which is its name then.
 export const forKeys = controls => controls
   .map(c => c.name || !c.value || !(c.flags & A11Y_FLAG.selectable || c.role === ROLE.listItem) || c.value.startsWith('\u0001') ? c : { ...c, name: c.value.trim(), value: '' })
   
   .map(c => c.name || !(c.flags & A11Y_FLAG.selectable) || c.value?.startsWith('\u0001') ? c : { ...c, name: c.value })
   
   .map(c => !c.name && c.flags & A11Y_FLAG.selectable && c.value && !c.value.startsWith('\u0001') ? { ...c, name: c.value } : c)
-  .filter(c => c.name || c.role === ROLE.textField)
+  .flatMap(c => {
+  if (c.name || c.role === ROLE.textField) return c
+  const name = c.role === ROLE.button && !c.value?.startsWith('\u0001') && c.value?.trim()
+  return name ? { ...c, name, value: '' } : []
+})
 // Bloodline: the title of a panel that lies over the page: its first text of 13 pixels or more. Menus have none.
 export const panelTitle = runs => runs.find(r => r.overlay && r.size >= 13 && r.text.trim())?.text ?? ''
 const setAttr = (node, name, value) => {

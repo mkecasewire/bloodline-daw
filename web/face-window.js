@@ -117,7 +117,8 @@ export function drag(node, event, move, end) {
 /** Opens a face or brings the existing one to the front. */
 export function openFace(ui, device, { reduced = false, onAppError, update, press, listen, say, automatic = false } = {}) {
   if (window.faceLink) {
-    if (automatic && window.faceLink.pinned) return
+    // An effect stays open while other tracks are chosen.
+    if (automatic && (window.faceLink.pinned || window.faceLink.effect)) return
     return window.faceLink.show(device, !automatic)
   }
   const { exports: x, handle } = ui
@@ -149,7 +150,7 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
       giveWay()
       layer()
       const next = x.app_face_selected(handle)
-      if (next !== selected && next && !link.pinned) {
+      if (next !== selected && next && !link.pinned && !link.effect) {
         show(next, false)
         return layer()
       }
@@ -381,7 +382,7 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
     }
     device = id
     info = { kind, track }
-    frame.title = name + ' instrument window'
+    frame.title = name + (link.effect ? ' effect window' : ' instrument window')
     child.title(name, sound.join(' '))
   }
   function chrome() { return link.hidden ? TOOLBAR : TOOLBAR + KEYS }
@@ -399,7 +400,8 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
     const room = () => first ? besidePanel(w, h, chrome()) : Math.min(1, limit())
     // The keys of the window make way before its texts get too small, unless the person chose.
     link.hidden = place?.hidden ?? false
-    if (place?.hidden == null) link.hidden = room() < READABLE
+    if (link.effect) link.hidden = true
+    else if (place?.hidden == null) link.hidden = room() < READABLE
     const scale = Math.max(0.1, Math.min(place?.scale || Math.max(READABLE, room()), limit()))
     const width = Math.round(w * scale), height = Math.round(h * scale) + chrome()
     const { top, wide } = first ? space() : { top: 56, wide: innerWidth - 8 }
@@ -425,7 +427,7 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
       place.popup = { left, top, width, height }
     } else if (moved) {
       Object.assign(place, { left: bounds.left, top: bounds.top, scale: bounds.width / link.size.width })
-      if (link.hidden) place.hidden = true
+      if (link.hidden && !link.effect) place.hidden = true
     }
     store({ ...saved(), [info.kind]: place })
   }
@@ -470,6 +472,7 @@ export function openFace(ui, device, { reduced = false, onAppError, update, pres
     automatic = !focus
     release()
     device = id
+    link.effect = !!x.app_face_effect?.(handle, id)
     selected = x.app_face_selected(handle)
     link.size = { width: size >>> 16, height: size & 65535 }
     info = place = undefined

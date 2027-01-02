@@ -76,9 +76,10 @@ fn EffectMeters.newest(e: EffectMeters, n: u64) -> Vec<Passed> { e.passed[e.pass
 
 priv fn watch_instrument(kind: u32) -> bool { kind == catalog.PATCHWORK || kind == catalog.SAMPLED || has_sample_view(kind) }
 
-/// Asks the host for the open effect, sample heads, zones or Patchwork lamps.
+/// Asks the host for the open effect, sample heads, zones or Patchwork lamps. The effect in the window comes before that of the panel.
 pub fn Model.check_watch(mut m: Model) {
-    let open = if m.ears.device != 0 { m.ears.device } else if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.on && (if d.instrument { watch_instrument(x.kind) } else { catalog.is_effect(x.kind) }) { x.id }
+    let window = if m.effect_in_window() is .Some(id) && m.song.device(id) is .Some(x) && x.on && catalog.is_effect(x.kind) { id } else { 0 }
+    let open = if m.ears.device != 0 { m.ears.device } else if window != 0 { window } else if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.on && (if d.instrument { watch_instrument(x.kind) } else { catalog.is_effect(x.kind) }) { x.id }
         else if m.song.device(m.face.device) is .Some(x) && x.on && watch_instrument(x.kind) { x.id } else { 0u32 }
     if open == m.effect_meters.device { return }
     // No further silence report will reach a sampled instrument once the watch moves.

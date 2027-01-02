@@ -973,6 +973,8 @@ test('the value of a control can say that it is a slider, a clip or a picture to
 test('Tab does not stop at an area that only takes the pointer', () => {
   const controls = [{ role: ROLE.button, name: 'Mode' }, { role: ROLE.button, name: '' }, { role: ROLE.textField, name: '' }, { role: ROLE.switch, name: 'Loop' }]
   assert.deepEqual(forKeys(controls), [controls[0], controls[2], controls[3]])
+  // A tab of PoraUI has its text only as a value.
+  assert.deepEqual(forKeys([{ name: '', role: 7, flags: 16, value: 'Band 3\u00a0' }]), [{ name: 'Band 3', role: 7, flags: 16, value: '' }])
 })
 
 test('Tab stops at a list row whose words are in its value', () => {

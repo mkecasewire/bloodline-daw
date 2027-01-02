@@ -311,7 +311,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         .Head { id } | .Strip { id } => if !m.chosen_tracks().contains(id) { choose_track(mut m, id) }
         .Chord { beat } | .ChordEdge { beat, .. } => m.press_chord(beat, t.shift || t.cmd)
         .Knob { .. } | .Fader { .. } | .Setting { .. } | .Handle { .. } | .PictureHandle { .. } | .HistoryLine { .. } | .Pattern { .. } | .Taps { .. } | .Columns { .. } | .Star { .. } | .PadBorder { .. } | .NotePattern | .Steps => drag_to(mut m, t)
-        .Band { id: _, band } => if m.dock is .Some(d) { m.dock = .Some(Dock { band, ..d }); m.open_eq_points() }
+        .Band { id: _, band } => if m.dock is .Some(d) { m.dock = .Some(Dock { band, page: band.to_u32(), ..d }); m.open_eq_points() }
         _ => ()
     }
 }
