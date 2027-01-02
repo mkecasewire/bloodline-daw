@@ -41,6 +41,17 @@ test('an unchanged frame paints nothing', () => {
   assert.deepEqual(after(frame(wave), frame(wave)), [])
 })
 
+test('a moved triangle is painted where it was and where it is', () => {
+  const tri = (x) => {
+    const data = new DataView(new ArrayBuffer(STRIDE.tri))
+    ;[x, 10, x + 20, 10, x, 30].forEach((v, k) => data.setFloat32(4 * k, v, true))
+    return new Uint8Array(data.buffer)
+  }
+  const page = (x) => ({ ...frame(wave), tris: tri(x), triCount: 1 })
+  const rects = after(page(40), page(50))
+  assert.deepEqual(rects, [[39, 9, 71, 31]])
+})
+
 test('what comes or goes in the middle leaves the rest alone', () => {
   const more = [...wave.slice(0, 900), [10, 300, 5, 5], [20, 300, 5, 5], ...wave.slice(900)]
   assert.deepEqual(after(frame(wave), frame(more)), [[10, 300, 15, 305], [20, 300, 25, 305]])
