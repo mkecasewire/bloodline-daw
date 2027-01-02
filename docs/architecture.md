@@ -416,7 +416,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   a deleted macro wait until a new macro takes its place, which then forgets them. `Macro.locked` is only for `chance_position`.
   `app/positions.blood` has the panel. On its way to a position a macro is held with `hold` while the project has the new value
   already, so undo, saving and stopping need nothing special; `tick_positions` lets go if anything else changes that value.
-- The choices for printed notes (`session/sheet.blood`, since version 125, and a violin or a bass clef since 148) are the staff and strings of each track, the track with the
+- The choices for printed notes (`session/sheet.blood`, since version 125, and a violin or a bass clef since 150) are the staff and strings of each track, the track with the
   lyrics, chord names and the paper. `finish` forgets those of a deleted track, and the usual ones are not in the file.
 - The crossfader (`session/crossfader.blood`, since version 68) is a control of the main track, `crossfader()`, from 0 for A to 1 for B, so
   lanes, writing, macros and undo treat it like a volume. It has no motions. `Track.side` says where a track belongs, `Project.crossfader`
