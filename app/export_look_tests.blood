@@ -32,6 +32,21 @@ test "each purpose gives the format and the rate named in the guide" {
     assert r.m.export_effective_rate() == 44100
 }
 
+test "each purpose takes the whole song and turns a speech goal off" {
+    let r = look_dialog()
+    assert r.m.song.set_loop(0.0, 4.0) && r.m.song.set_loop_on(true)
+    r.click_on(0, "More")
+    r.click_on(0, "Loop")
+    r.m.on_export(.Speech { goal: .Podcast })
+    assert r.m.export_effective_range() is .Loop && r.m.export_ui.goal is .Podcast
+    for purpose in ["For a release", "For a friend", "For a video", "For another program"] {
+        r.m.on_export(.Range { range: .Loop })
+        r.m.on_export(.Speech { goal: .Podcast })
+        r.click_on(0, purpose)
+        assert r.m.export_effective_range() is .Song && r.m.export_ui.goal is .Off
+    }
+}
+
 test "the last own choice is still there the next time" {
     let r = look_dialog()
     r.click_on(0, "More")

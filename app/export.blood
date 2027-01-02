@@ -634,7 +634,7 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
                 .FilmSound { plain } => { m.export_ui.film_plain = plain; m.export_ui.purpose = .Own }
                 .Explicit { say } => { m.export_ui.explicit = say; m.export_ui.typed = true }
                 .Words { on } => { m.export_ui.words = on }
-                .Rings { on } => { m.export_ui.rings = on }
+                .Rings { on } => { m.export_ui.rings = on; m.export_ui.purpose = .Own }
                 .Bits { bits } => {
                     let ok = bits == 16 || bits == 24 || (bits == 32 && m.writes_floats())
                     if ok { m.export_ui.bits = bits; m.export_ui.purpose = .Own }
@@ -655,11 +655,13 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
                 }
                 .Speech { goal } => {
                     m.export_ui.goal = goal
+                    m.export_ui.purpose = .Own
                     if !(goal is .Off) { m.export_ui.normalize = false }
                 }
                 .Normalize { on, target_tenths } => {
                     m.export_ui.goal = .Off
                     m.export_ui.normalize = on
+                    m.export_ui.purpose = .Own
                     if on { m.export_ui.target_tenths = target_tenths }
                 }
                 .Tracks { on } => { m.export_ui.stems = on; m.export_ui.dawproject = false; m.export_ui.purpose = .Own; try_finer(mut m) }
@@ -1061,6 +1063,12 @@ pub fn Model.apply_export_purpose(mut m: Model, index: u64) {
     m.export_ui.finer = false
     m.export_ui.plain = false
     m.export_ui.groups = false
+    // More is closed, so a purpose must not keep a range, a speech goal or another hidden choice.
+    m.export_ui.range = .Song
+    m.export_ui.goal = .Off
+    m.export_ui.no_place = false
+    m.export_ui.rings = false
+    m.export_ui.fold_tail = false
     match index {
         0 => {
             m.export_ui.purpose = .Release
@@ -1090,7 +1098,6 @@ pub fn Model.apply_export_purpose(mut m: Model, index: u64) {
             m.export_ui.bits = 24
             m.export_ui.rate = 0
             m.export_ui.bitrate = 192000
-            m.export_ui.no_place = false
         }
         _ => { m.export_ui.purpose = .Own }
     }
