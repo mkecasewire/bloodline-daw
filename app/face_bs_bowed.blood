@@ -2,7 +2,7 @@
 namespace app;
 
 /// The width and height that it is drawn for.
-pub const BS_BOWED_FACE: (f64, f64) = (1060.0, 454.0)
+pub const BS_BOWED_FACE: (f64, f64) = (1060.0, 534.0)
 
 priv const BOW_WIDTH: u32 = 10
 
@@ -36,17 +36,17 @@ pub fn draw_bs_bowed_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let id = x.id
     let stroke = m.bow_position()
     if v.begin_memo("backdrop", 1) is .Some(memo) {
-        v.stack("backdrop", ui.Box { w: px(1060.0), h: px(340.0) }) { mut v =>
+        v.stack("backdrop", ui.Box { w: px(1060.0), h: px(420.0) }) { mut v =>
             v.decorative()
-            block(mut v, 0.0, 0.0, 1060.0, 340.0, rgb(0x151b21))
-            block(mut v, 16.0, 54.0, 1028.0, 280.0, rgb(0x263038))
+            block(mut v, 0.0, 0.0, 1060.0, 420.0, rgb(0x151b21))
+            block(mut v, 16.0, 134.0, 1028.0, 280.0, rgb(0x263038))
         }
         v.end_memo(move memo)
     }
     bs_names(mut v, m, x, 16.0, 14.0, 1028.0, 8)
     let width = if which == 3 { m.travel_now(x, BOW_WIDTH) } else { 0.0 }
     let bowed_stamp = mix(mix(which.to_u64(), stroke.to_bits()), width.to_bits())
-    at_place(mut v, 11, 160.0, 54.0) { mut v =>
+    at_place(mut v, 11, 160.0, 134.0) { mut v =>
         if v.begin_memo("bowed", bowed_stamp) is .Some(memo) {
             v.stack("bowed", ui.Box { w: px(740.0), h: px(280.0) }) { mut v =>
                 v.decorative()
@@ -75,11 +75,11 @@ pub fn draw_bs_bowed_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         }
     }
     // Fingerboard to the left, bow to the right. Grip is the pressure control on bowed objects.
-    for (index, name, left, top) in [(2u32, "Vibrato", 28.0f64, 66.0f64), (BOW_WIDTH, "Width", 28.0, 206.0),
-        (3u32, "Attack", 912.0, 66.0), (14u32, "Grip", 912.0, 206.0)] {
+    for (index, name, left, top) in [(2u32, "Vibrato", 28.0f64, 146.0f64), (BOW_WIDTH, "Width", 28.0, 286.0),
+        (3u32, "Attack", 912.0, 146.0), (14u32, "Grip", 912.0, 286.0)] {
         at_place(mut v, 100 + index.to_u64(), left, top) { mut v =>
             picture_knob(mut v, m, x, index, name, "knob-cream-64", 80.0, 120.0, 0xffedd0)
         }
     }
-    bs_knobs(mut v, m, x, 26.0, 351.0, 1008.0, [2, 3, BOW_WIDTH, 14])
+    bs_knobs(mut v, m, x, 26.0, 431.0, 1008.0, [2, 3, BOW_WIDTH, 14])
 }

@@ -289,7 +289,12 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
         .Starts { msg: asked } => m.on_starts(asked)
         .Taps { msg: asked } => m.on_taps(d.device, asked)
         .InKey => m.tune_to_key(d.device)
-        .Set { index, value } => if !start_own_scale(mut m, d.device, index, value) && !start_own_notes(mut m, d.device, index, value) && !start_own_curve(mut m, d.device, index, value) && !choose_box(mut m, d.device, index, value) { let _ = write_setting(mut m, d.device, index, value); m.hand_follows(d.device, index, value) }
+        .Set { index, value } => if !start_own_scale(mut m, d.device, index, value) && !start_own_notes(mut m, d.device, index, value) && !start_own_curve(mut m, d.device, index, value) && !choose_box(mut m, d.device, index, value) {
+            let before = if m.song.device(d.device) is .Some(x) { x.params[index.to_u64()] } else { value }
+            let _ = write_setting(mut m, d.device, index, value)
+            m.hand_follows(d.device, index, value)
+            if m.song.device(d.device) is .Some(x) && catalog.picks_bloodsound(x.kind, index) && before != value { m.hear_phrase() }
+        }
         .Follow { track } => {
             let before = if m.song.device(d.device) is .Some(x) { x.key_before } else { false }
             let _ = m.song.set_device_key(d.device, track, before)

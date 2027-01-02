@@ -37,6 +37,7 @@ Every change is marked with a `Bloodline:` comment. To update, copy the new file
 | `render.js` | plain rectangles take a short path on Canvas 2D | a waveform is thousands of them |
 | `render.js` | Canvas 2D, and WebGPU only with `?gpu=1` in the address | text lies between the shapes, so WebGPU copies the whole page up to eight times a frame |
 | `render.js` | Canvas 2D paints only the rectangles that changed since the frame before, which `changes.js` finds, apart for the page and for what floats above it | the playhead and meters move all the time, the waveforms do not, and a menu leaves the page below it alone |
+| `render.js`, `abi.js`, `changes.js` | Canvas 2D paints filled triangles, and a change of a triangle paints its place again | Blood 0.0.28 writes triangles into the frame, and the stock browser host never draws them |
 
 The page needs `<div id="surface">` holding `<canvas id="back">`, `<canvas id="labels">` and `<div id="access">`.
 

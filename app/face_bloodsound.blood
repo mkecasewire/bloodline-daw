@@ -4,19 +4,135 @@ namespace app;
 priv const BS_KNOB_W: f64 = 84.0
 priv const BS_KNOB_LINE: f64 = 90.0
 
-/// The instruments of the family as buttons, `across` in a row. Rows are 32 high. Nothing for the drum kits, whose styles are a setting of their own.
+/// Search, group and the typed words of the open family window.
+pub struct BloodsoundFind {
+    pub kind: u32 = 0
+    pub query: str = ""
+    /// 0 shows every instrument; otherwise one more than the group in `catalog.bloodsound_groups`.
+    pub group: u64 = 0
+}
+
+/// What the shared picker asks for.
+pub enum BloodsoundMsg {
+    Find { query: str }
+    Group { at: u64 }
+    Step { by: i64 }
+}
+
+/// Handles a message of the shared picker.
+pub fn Model.on_bloodsound(mut m: Model, msg: BloodsoundMsg, mut cmds: ui.Cmds<Msg>) {
+    let .Some(d) = m.dock else { return }
+    let id = d.device
+    let kind = if m.song.device(id) is .Some(x) { x.kind } else { return }
+    if catalog.bloodsound_count(kind) == 0 { return }
+    m.bloodsound_find_ready(kind)
+    match msg {
+        .Find { query } => m.bloodsound_find.query = query.clone()
+        .Group { at } => m.bloodsound_find.group = at
+        .Step { by } => m.step_bloodsound(id, by)
+    }
+    let _ = cmds
+}
+
+fn Model.bloodsound_find_ready(mut m: Model, kind: u32) {
+    if m.bloodsound_find.kind != kind { m.bloodsound_find = BloodsoundFind { kind } }
+}
+
+fn Model.bs_query(m: Model, kind: u32) -> str {
+    if m.bloodsound_find.kind == kind { m.bloodsound_find.query.clone() } else { "" }
+}
+
+fn Model.bs_group(m: Model, kind: u32) -> u64 {
+    if m.bloodsound_find.kind == kind { m.bloodsound_find.group } else { 0 }
+}
+
+// The instruments that the search and the group still show, in saved order.
+fn Model.bloodsound_shown(m: Model, kind: u32) -> Vec<u64> {
+    let query = m.bs_query(kind)
+    let group = m.bs_group(kind)
+    let shown: Vec<u64> = []
+    for i in 0..catalog.bloodsound_count(kind) {
+        if catalog.bloodsound_matches(kind, i, query, group) { shown.push(i) }
+    }
+    shown
+}
+
+fn Model.step_bloodsound(mut m: Model, id: u32, by: i64) {
+    let .Some(x) = m.song.device(id) else { return }
+    let kind = x.kind
+    let shown = m.bloodsound_shown(kind)
+    if shown.is_empty() { return }
+    let now = std.f64.clamp(m.value_now(x, catalog.BS_INSTRUMENT), 0.0, catalog.bloodsound_count(kind).to_f64() - 1.0).to_u64()
+    let at = shown.find_index({ i => i == now }) ?? 0
+    let next = shown[std.num.clamp(at.to_i64() + by, 0, shown.len().to_i64() - 1).to_u64()]
+    if next == now { return }
+    m.tour_sound(id, catalog.BS_INSTRUMENT, now.to_f64(), next.to_f64())
+    m.hear_phrase()
+}
+
+/// Search, groups, the instruments of the family as buttons, `across` in a row, and the chosen one with its range.
+/// Rows of names are 32 high. Nothing for the drum kits, whose styles are a setting of their own.
 pub fn bs_names(mut v: ui.View<Msg>, m: Model, x: session.Device, left: f64, top: f64, w: f64, across: u64) {
+    if catalog.bloodsound_count(x.kind) == 0 { return }
     let now = m.value_now(x, catalog.BS_INSTRUMENT)
-    let each = std.f64.floor((w + 4.0) / std.num.max(across, 1).to_f64())
-    let id = x.id
-    for i in 0..catalog.bloodsound_count(x.kind) {
-        let .Some(entry) = catalog.bloodsound_at(x.kind, i) else { return }
-        let (col, row) = (i % std.num.max(across, 1), i / std.num.max(across, 1))
-        at_place(mut v, 9000 + i, left + each * col.to_f64(), top + 32.0 * row.to_f64()) { mut v =>
-            value_button(mut v, "name", entry.name.clone(), entry.name, if now == i.to_f64() { .On } else { .Plain }, each - 4.0, 26.0, ui.Font.aligned(11.0, 0, .Center), Msg.Device { msg: .Set { index: catalog.BS_INSTRUMENT, value: i.to_f64() } })
-            v.on_input(|move e| { heed(m, e, .Setting { id, index: catalog.BS_INSTRUMENT }) })
+    let query = m.bs_query(x.kind)
+    let group = m.bs_group(x.kind)
+    let shown = m.bloodsound_shown(x.kind)
+    let theme = pora_theme(m)
+    let kept = (catalog.bloodsound_count(x.kind) + std.num.max(across, 1) - 1) / std.num.max(across, 1)
+    let tall = BS_FIND_H + 32.0 * kept.to_f64() + BS_SHOW_H
+    // A face-level rectangle paints before the stacks of the family, so the light ground sits in a stack of its own.
+    at_place(mut v, 8979, left, top) { mut v =>
+        v.stack("picker", ui.Box { w: px(w), h: px(tall) }) { mut v =>
+            v.decorative()
+            block(mut v, 0.0, 0.0, w, tall, rgb(FIELD))
         }
     }
+    at_place(mut v, 8980, left, top) { mut v =>
+        v.row("find", ui.Box { w: px(w), h: px(BS_FIND_H), gap: 8.0, align: .Center }) { mut v =>
+            v.stack("search", ui.Box { w: px(220.0), h: px(BS_FIND_H) }) { mut v =>
+                poraui.search_field(mut v, "query", "Find an instrument", query, theme, poraui.Input { size: .Sm, width: .Fill }) { move q =>
+                    Msg.Bloodsound { msg: .Find { query: q } }
+                }
+            }
+            let groups = catalog.bloodsound_groups(x.kind)
+            let items: Vec<poraui.Item> = []
+            items.push(poraui.Item { key: "all", label: "All" })
+            for i in 0..groups.len() { items.push(poraui.Item { key: "g$i", label: groups[i].clone() }) }
+            let key = if group == 0 { "all" } else { "g${group - 1}" }
+            let selected = poraui.core.SelectedKeys.from_keys([key], .Single)
+            poraui.toggle_button_group(mut v, "groups", items.view_of(), selected, theme, poraui.ToggleButtonGroup {
+                selection_mode: .Single, required: true, detached: true, size: .Sm, radius: .Sm
+            }) { ev =>
+                match ev {
+                    .Toggle { index } => Msg.Bloodsound { msg: .Group { at: index } }
+                    .Focus { .. } => Msg.Bloodsound { msg: .Group { at: group } }
+                }
+            }
+        }
+    }
+    let names_top = top + BS_FIND_H
+    let each = std.f64.floor((w + 4.0) / std.num.max(across, 1).to_f64())
+    let id = x.id
+    if shown.is_empty() {
+        at_place(mut v, 8990, left, names_top) { mut v =>
+            write(mut v, "No instrument fits. Choose All, or clear the search.", 0.0, 4.0, w, 16.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        }
+    }
+    for place in 0..shown.len() {
+        let i = shown[place]
+        let .Some(entry) = catalog.bloodsound_at(x.kind, i) else { continue }
+        let (col, row) = (place % std.num.max(across, 1), place / std.num.max(across, 1))
+        at_place(mut v, 9000 + i, left + each * col.to_f64(), names_top + 32.0 * row.to_f64()) { mut v =>
+            value_button(mut v, "name", entry.name.clone(), entry.name, if now == i.to_f64() { .On } else { .Plain }, each - 4.0, 26.0, ui.Font.aligned(11.0, 0, .Center), Msg.Device { msg: .Set { index: catalog.BS_INSTRUMENT, value: i.to_f64() } })
+            v.on_input(|move e| { heed(m, e, .Setting { id, index: catalog.BS_INSTRUMENT }) })
+            v.describe(ui.SELECTABLE | (if now == i.to_f64() { ui.SELECTED } else { 0u8 }), catalog.bloodsound_about(x.kind, i))
+            for (key, by) in [(ui.KeyIn.Left, -1i64), (.Right, 1), (.Up, -across.to_i64()), (.Down, across.to_i64())] {
+                v.on_key(key, ui.Mods {}, Msg.Bloodsound { msg: .Step { by } })
+            }
+        }
+    }
+    draw_bloodsound_show(mut v, m, x, left, names_top + 32.0 * kept.to_f64(), w)
 }
 
 /// A knob for every setting but the instrument and those in `placed`, in rows of 90. So a setting that is added later is never missing.
