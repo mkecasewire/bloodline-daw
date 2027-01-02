@@ -80,6 +80,7 @@ https://github.com/rishabhx29/serumui
   - `app/pipe_organ_show.blood`: the bars of `equaliser`, one row for each stop.
   - `app/sibyl_show.blood`: the travelling dot of `animated_beam`.
   - `app/winds_show.blood`: the bars of `equaliser` along the bore.
+  - `app/canon_voices_show.blood`: the rows of `animated_list`, one for each voice.
   - Also: `app/choir_show.blood`, `app/face_drone_show.blood`, `app/face_drum_synth_show.blood`, `app/rotary_show.blood`, `app/sing_back_loop_show.blood`.
   Its licence:
 

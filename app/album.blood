@@ -183,7 +183,7 @@ pub fn Album.new() -> Album {
 
 priv fn album_msg(move msg: AlbumMsg) -> Msg { Msg.Album { msg } }
 
-priv fn field_of(text: str) -> ui.TextField {
+priv fn album_field_of(text: str) -> ui.TextField {
     let field = ui.TextField {}
     field.set(text)
     field
@@ -193,8 +193,8 @@ priv fn gap_seconds(gap: f64) -> f64 { std.f64.abs(gap) }
 
 priv fn AlbumTrack.from_news(n: AlbumTrackNews) -> AlbumTrack {
     AlbumTrack {
-        id: n.id, song: n.song, file: n.file, title: field_of(n.title), trim: field_of(short_db(n.trim))
-        seconds: field_of(short_db(gap_seconds(n.seconds))), gap: n.seconds, missing: n.missing, note: n.note.clone() ?? ""
+        id: n.id, song: n.song, file: n.file, title: album_field_of(n.title), trim: album_field_of(short_db(n.trim))
+        seconds: album_field_of(short_db(gap_seconds(n.seconds))), gap: n.seconds, missing: n.missing, note: n.note.clone() ?? ""
         loud: n.loud, after: n.after, peak: n.peak, curve: n.curve.clone(), length: n.length
         can_include: n.can_include, include: n.include
     }
