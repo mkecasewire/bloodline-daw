@@ -151,7 +151,10 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Layers { msg: asked } => if m.drag.is_none() { m.notice = ""; on_layers(mut m, asked) }
         .BendRange { msg: asked } => if m.drag.is_none() { m.notice = ""; on_bend_range(mut m, asked) }
         .ClipEffect { msg: act } => on_clip_effect(mut m, move act)
-        .Cleanup { msg: act } => on_cleanup(mut m, act)
+        .Cleanup { msg: act } => {
+            if act is .Pick { nav, .. } { let _ = nav.focus(mut cmds) }
+            on_cleanup(mut m, act)
+        }
         .Ride { msg: act } => on_ride(mut m, act)
         .Speakers { msg: act } => on_speakers(mut m, act)
         .Support { msg: act } => on_support(mut m, act)

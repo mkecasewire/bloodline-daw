@@ -662,7 +662,7 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   recordings](repair.md).
 - **Separate a recording with AI in the installed program.** Choose [Split into parts…](app) and listen to the
   drums, bass, voice and rest before adding four tracks. See [Change and repair recordings](repair.md).
-- **Clean up a recording.** Take out noise, hum or clicks, and hear what was removed. [Clean up the clip…](app) See
+- **Clean up a recording.** Compare Before, After and Hear what was removed. Pull across the wave to mark steady noise. Marks for clicks and shading for pauses are estimates. [Clean up the clip…](app) See
   [Change and repair recordings](repair.md).
 - **Bring a sung line in tune.** Select a recording of one voice, choose a key and listen before you keep it. [Correct
   pitch…](app) See [Change and repair recordings](repair.md).
