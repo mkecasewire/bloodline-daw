@@ -1577,3 +1577,13 @@ pub fn Device.deep_tone(d: Device) -> (f64, f64) {
         _ => (0.0, 0.0)
     }
 }
+
+/// How far one band of a multiband compressor is turning down, in dB. Zero for other kinds.
+pub fn Device.band_cut(d: Device, band: u32) -> f32 {
+    match d.unit { .Multiband(u) => u.reduction(band), _ => 0.0 }
+}
+
+/// Peak of one band of a multiband compressor in the last block, in dB. −120 for other kinds.
+pub fn Device.band_level(d: Device, band: u32) -> f32 {
+    match d.unit { .Multiband(u) => u.band_level(band), _ => -120.0 }
+}

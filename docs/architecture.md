@@ -1762,6 +1762,7 @@ goes to −120. `web/worklet.js` sends the numbers with its reports, about 30 ti
 For Bad line (60) one more follows: 1 when a packet was missing since the last call, else 0.
 For Dynamic EQ (16) 12 more follow, only while it is open: for each of the six bands the level it hears, in dB, and the gain it applies now, in dB.
 For Resonators (27) six more follow, how loud each of the six is ringing now, only while that effect is open.
+For a multiband compressor (18) eight more follow, only while it is open: the most each of four bands turned down since the last call, in dB, then the peak of each band, −120 for silence or an unused band. `app/multiband_lanes_show.blood` draws one lane for each range from these.
 For Phase fit (53) 386 more follow, added up since the last call and only while it follows a track (`fx.PhaseEar`): the seconds in which both could be heard,
 the distance between two frequencies in Hz, then for 96 frequencies from the fourth on the energy of its sound, that of the other
 track, and the real and imaginary part of the two together. `app/phase_fit.blood` adds them up over eight seconds, and `fx.best_phase_fit`
@@ -2520,7 +2521,7 @@ them through `notefx` as the plan does, and the keys of the hand go through a `n
 
 The pictures of the other effects are in `app/effect_pictures.blood`. What they show comes from `fx/pictures.blood`, which runs an effect on
 a short sound or uses its formulas, so `app` depends on `fx` for these functions only. Its tests hold them to what the effects do.
-Handles go through `write_setting`, like the sliders.
+Handles go through `write_setting`, like the sliders. The multiband compressor draws its lanes in `app/multiband_lanes_show.blood`.
 `app/space_show.blood` draws the sphere of Space in any size. `EffectMeters.space` keeps its light: reports of the effect feed it, `fade_space`
 lets it fade before every frame by the time of the decay, and `space_shines` asks for frames only while there is light.
 `app/wooden_body_shape_show.blood` draws the front of Wooden body in any size from the newest report alone, so it asks for no frames.

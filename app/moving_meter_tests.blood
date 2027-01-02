@@ -61,6 +61,6 @@ test "every effect has a moving meter in a usual window, and drawings keep their
         }
         r.redraw()
     }
-    // Six columns of settings need the whole of the smallest window.
-    assert std.text.join(tight, ", ") == "Dynamic EQ at 1024.0"
+    // Six columns of settings need the whole of the smallest window. Four columns and the lanes of the multiband compressor leave no room for the meter at 1280.
+    assert std.text.join(tight, ", ") == "Dynamic EQ at 1024.0, Multiband compressor at 1280.0"
 }

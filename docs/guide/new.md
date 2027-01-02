@@ -222,6 +222,7 @@ takes the marks away.
 - **Build a new beat from blocks.** [New beat from this loop…](sounds.md) shows every slice as a coloured block. Drag
   blocks to change places, double them or make them silent, and lock what should stay before you ask for
   another beat. The last six beats stay as cards, so you can go back.
+- **See each range of the Multiband compressor.** The picture beside its settings has a lane for the lows, the middles and the highs. Each lane shows what that range took away in the last three seconds and its level now. Drag a border to move it, or click the name of a lane to hear only that range. See [Each effect](each-effect.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on
