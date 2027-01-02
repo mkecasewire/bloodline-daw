@@ -3,6 +3,7 @@ import { createEars } from './ears.js'
 import { createEvener } from './room.js'
 import { createGuard } from './guard.js'
 import { Engine } from './engine.js'
+import { createHeldNotes } from './held-notes.js'
 import { HeardInputs } from './heard-inputs.js'
 import { createLayerChains } from './layer-chains.js'
 import { createLayerKeys } from './layers.js'
@@ -95,6 +96,7 @@ class Player extends AudioWorkletProcessor {
       this.heard = new HeardInputs(this.engine)
       this.engine.x.bl_let_loops(this.engine.handle)
       this.layersOfLoops = createLoopLayers(this.engine)
+      this.held = createHeldNotes({ rate: sampleRate, read: (place) => this.engine.held(place), tell: (message) => this.port.postMessage(message) })
       this.chains = createLayerChains(this.engine, (track, pitch, velocity, on, frame, made) => {
         // The page plays the synths outside the computer, but it does not know what effects make here.
         if (!this.sound(track, pitch, velocity, on, frame) && made) this.port.postMessage({ type: 'layerKey', track, pitch, velocity, on })
@@ -287,6 +289,12 @@ class Player extends AudioWorkletProcessor {
         this.changeEffects(message.words)
         if (this.turned !== message.track || !message.words.length) this.midi = 0
         this.turned = message.words.length ? message.track : 0
+        return
+      case 'watchHeld':
+        this.held.watch(message.place)
+        return
+      case 'letGo':
+        x.bl_let_held_go(handle, message.place, message.key)
         return
       case 'layers':
         this.turn(1)
@@ -591,6 +599,7 @@ class Player extends AudioWorkletProcessor {
       this.heard.give(input)
       if (this.repeats) this.hit(this.repeating, this.engine.hits(left.length))
       this.turn(left.length)
+      this.held.look(left.length)
       if (this.played.size) {
         const at = this.engine.x.bl_playing(this.engine.handle) ? Math.round(this.made() * sampleRate) : undefined
         const here = this.engine.x.bl_position(this.engine.handle) * sampleRate

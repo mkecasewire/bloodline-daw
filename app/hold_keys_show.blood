@@ -1,0 +1,226 @@
+/// The notes that Hold plays now, each as a chip that lets go of it, above a keyboard with the border of "Only below".
+namespace app;
+
+/// Requests to the host: report what the Hold at this place among the effects on played notes plays, −1 for none; and end a key there,
+/// by the number of `bl_let_held_go`.
+pub const WATCH_HELD: u32 = 486
+pub const LET_HELD_GO: u32 = 487
+
+priv const HOLD_BASS: u32 = 128
+priv const HOLD_ALL: u32 = 129
+/// Where "Only below" goes when its switch is turned on, middle C.
+priv const HOLD_HALF: f64 = 60.0
+priv const HOLD_EDGE: f64 = 8.0
+priv const HOLD_TOP_H: f64 = 32.0
+priv const HOLD_CHIP_W: f64 = 64.0
+priv const HOLD_CHIP_H: f64 = 28.0
+priv const HOLD_PIANO_H: f64 = 34.0
+
+/// Why a note of Hold sounds.
+@derive(Copy, Eq, Show)
+pub enum HoldBy { Finger, Effect, Bass, Clip, ClipHeld }
+
+/// What the open Hold plays. None of it is in the project.
+pub struct HoldShown {
+    /// The effect that the host reports, and its place there. 0 for none.
+    device: u32 = 0
+    place: u32 = 0
+    /// As `bl_held_notes` writes it: the keys, and the bass note that sounds along.
+    keys: Vec<f64> = []
+    /// The notes of the clips before and after the effect, as of this revision of the song.
+    clips: Option<(Vec<(f64, f64, u32)>, Vec<(f64, f64, u32)>)> = .None
+    revision: u64 = 0
+    seen: u32 = 0
+    /// Those that sound at the playhead.
+    now: Vec<(u32, HoldBy)> = []
+}
+
+// The open Hold with its track, if it is on.
+priv fn Model.open_hold(m: Model) -> Option<(u32, u32)> {
+    let .Some(d) = m.dock else { return .None }
+    if !d.instrument && m.song.device(d.device) is .Some(x) && x.kind == catalog.NOTE_HOLD && x.on { .Some((d.track, x.id)) } else { .None }
+}
+
+/// Asks the host for the notes of the open Hold while its track is the one that is played by hand.
+pub fn Model.check_hold(mut m: Model) {
+    let (device, place) = (0u32, 0u32)
+    if m.open_hold() is .Some((track, id)) && m.live_track() == track {
+        for x in m.chain(track) {
+            if x.id == id { device = id; break }
+            if x.on && catalog.is_note_effect(x.kind) { place += 1 }
+        }
+    }
+    if device == m.hold_shown.device && (device == 0 || place == m.hold_shown.place) { return }
+    m.hold_shown = HoldShown { device, place }
+    m.ask(WATCH_HELD, if device == 0 { -1.0 } else { place.to_f64() })
+}
+
+/// Takes what the Hold at a place plays, in the layout of `bl_held_notes`. False, changing nothing, for another place or bad numbers.
+@export("app_held_notes")
+pub fn app_held_notes(handle: u64, place: u32, values: [f64]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.take_held(place, values)
+}
+
+/// See `app_held_notes`.
+pub fn Model.take_held(mut m: Model, place: u32, values: [f64]) -> bool {
+    if m.hold_shown.device == 0 || place != m.hold_shown.place || values.len() != 129 { return false }
+    if !values[..128].all({ x => x == 0.0 || x == 1.0 || x == 2.0 }) || !(values[128] >= -1.0 && values[128] <= 127.0) { return false }
+    m.hold_shown.keys = values.to_vec()
+    m.stale = true
+    true
+}
+
+/// Finds which notes of clips go through the open Hold at the playhead. They are in the plan, so nobody can let go of them.
+pub fn Model.hear_hold_clips(mut m: Model) {
+    let now: Vec<(u32, HoldBy)> = []
+    if m.clock.playing && m.open_hold() is .Some((track, id)) {
+        let revision = m.song.revision()
+        if m.hold_shown.revision != revision || m.hold_shown.seen != id || m.hold_shown.clips.is_none() {
+            m.hold_shown.clips = m.song.notes_around(track, id)
+            m.hold_shown.revision = revision
+            m.hold_shown.seen = id
+        }
+        // A cell of the launcher plays instead of the clips.
+        let heard = m.song.track(track) is .Some(t) && m.song.project().audible(t) && m.playing(track).now == 0.0
+        if heard && m.hold_shown.clips is .Some((before, after)) { now = hold_clip_notes(before, after, m.position()) }
+    }
+    if now == m.hold_shown.now { return }
+    m.hold_shown.now = move now
+    m.stale = true
+}
+
+// The notes that sound at a second of the song, from low to high. What goes in is still pressed.
+priv fn hold_clip_notes(before: [(f64, f64, u32)], after: [(f64, f64, u32)], at: f64) -> Vec<(u32, HoldBy)> {
+    let out: Vec<(u32, HoldBy)> = []
+    for (start, end, pitch) in after {
+        if at < start || at >= end || out.view_of().any({ x => x.0 == pitch }) { continue }
+        out.push((pitch, if before.any({ x => x.2 == pitch && at >= x.0 && at < x.1 }) { .Clip } else { .ClipHeld }))
+    }
+    out.sort_by { a, b => a.0.cmp(b.0) }
+    out
+}
+
+/// What the open Hold plays, in the order of the keyboard.
+pub fn Model.hold_notes_now(m: Model) -> Vec<(u32, HoldBy)> {
+    let out = m.hold_shown.now.clone()
+    let keys: view Vec<f64> = m.hold_shown.keys
+    if keys.len() == 129 {
+        for k in 0..128u64 { if keys[k] != 0.0 { out.push((k.to_u32(), if keys[k] == 2.0 { .Effect } else { .Finger })) } }
+        if keys[128] >= 0.0 { out.push((keys[128].to_u32(), .Bass)) }
+    }
+    out.sort_by { a, b => a.0.cmp(b.0) }
+    out
+}
+
+/// Ends a note of the open Hold, or all of them.
+pub fn Model.let_held_go(mut m: Model, key: u32) { if m.hold_shown.device != 0 && key <= HOLD_ALL { m.ask(LET_HELD_GO, key.to_f64()) } }
+
+/// Draws Hold in a box of this size.
+pub fn hold_keys_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let t = pora_theme(m)
+    let notes = m.hold_notes_now()
+    let names = m.prefs.notes
+    let below = x.params[catalog.HOLD_BELOW.to_u64()]
+    let split = below < 127.0
+    let free = notes.view_of().any({ n => !(n.1 is .Clip | .ClipHeld) })
+    let small = ui.Font.sized(11.0, 0)
+    v.stack("hold", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        let room = h - HOLD_TOP_H - HOLD_PIANO_H - 22.0
+        let across = std.num.max(1, ((w - 2.0 * HOLD_EDGE) / HOLD_CHIP_W).to_u64())
+        let fits = across * std.num.max(1, (std.f64.max(0.0, room) / HOLD_CHIP_H).to_u64())
+        // The last place says how many more there are.
+        let shown = if notes.len() > fits { fits - 1 } else { notes.len() }
+        let y = h - HOLD_PIANO_H - 18.0
+        if notes.is_empty() {
+            write(mut v, if !x.on { "Switched off" } else if m.live_track() != m.track_of(x.id) { "Choose this track to play it" } else { "Nothing is held. Play a chord and let go." }, HOLD_EDGE, HOLD_TOP_H + 6.0, w - 2.0 * HOLD_EDGE, 15.0, DIM_TEXT, small)
+        }
+        if shown < notes.len() { write(mut v, "+ ${notes.len() - shown} more", HOLD_EDGE + (shown % across).to_f64() * HOLD_CHIP_W, HOLD_TOP_H + (shown / across).to_f64() * HOLD_CHIP_H + 5.0, HOLD_CHIP_W - 4.0, 15.0, TEXT, small) }
+        write(mut v, if split { "Below ${names.pitch(below.to_i32())} holds, the rest plays freely" } else { "Every key holds" }, HOLD_EDGE, h - 16.0, w - 2.0 * HOLD_EDGE, 14.0, DIM_TEXT, ui.Font.sized(10.0, 0))
+        at_place(mut v, 0, HOLD_EDGE, 6.0) { mut v =>
+            poraui.switch(mut v, "split", "Only below\u{a0}", split, t, poraui.Choice { size: .Sm }, Msg.Device { msg: .Set { index: catalog.HOLD_BELOW, value: if split { 127.0 } else { HOLD_HALF } } })
+        }
+        at_place(mut v, 1, w - HOLD_EDGE - 84.0, 5.0) { mut v => button(mut v, "all", "Let all go", if free { .Plain } else { .Off }, 84.0, 22.0, false, Msg.LetHeldGo { key: HOLD_ALL }) }
+        for i in 0..shown {
+            let (pitch, by) = notes[i]
+            at_place(mut v, 10 + i, HOLD_EDGE + (i % across).to_f64() * HOLD_CHIP_W, HOLD_TOP_H + (i / across).to_f64() * HOLD_CHIP_H) { mut v =>
+                hold_chip(mut v, t, names.pitch(pitch.to_i32()), pitch, by)
+            }
+        }
+        at_place(mut v, 2, HOLD_EDGE, y) { mut v => hold_piano(mut v, m, notes, below, w - 2.0 * HOLD_EDGE) }
+    }
+}
+
+// A note: strong under a finger, pale when the effect holds it. Those of clips have no button.
+priv fn hold_chip(mut v: ui.View<Msg>, t: poraui.theme.Theme, name: str, pitch: u32, by: HoldBy) {
+    let pressed = by is .Finger | .Clip
+    let played = !(by is .Clip | .ClipHeld)
+    let look = poraui.Chip { color: .Accent, variant: if pressed { .Primary } else if by is .Bass { .Secondary } else { .Soft }, icon: if played { .Some(.X) } else { .None } }
+    let why = match by { .Finger => "under your finger", .Effect => "held", .Bass => "bass note along", .Clip => "played by a clip", .ClipHeld => "held from a clip" }
+    v.stack("note", ui.Box { w: px(HOLD_CHIP_W - 4.0), h: px(24.0) }) { mut v =>
+        poraui.chip(mut v, "chip", "$name\u{a0}", t, look)
+        if !played { v.describe(ui.READ_ONLY, "$name, $why"); return }
+        let clear = invisible(mut v)
+        v.button_box("go", "Let go of $name", .Fill, .Fill, clear, Msg.LetHeldGo { key: if by is .Bass { HOLD_BASS } else { pitch } })
+        v.describe(0, "$name, $why")
+    }
+}
+
+// Where the left edge of a key lies. Every key is as wide as the others, as in the note editor.
+priv fn hold_key_x(key: f64, w: f64) -> f64 { std.f64.round(w * key / 128.0) }
+
+// 127 stands for no border, which is the right end.
+priv fn hold_border_x(below: f64, w: f64) -> f64 { if below >= 127.0 { w } else { hold_key_x(below, w) } }
+
+priv fn hold_piano(mut v: ui.View<Msg>, m: Model, notes: [(u32, HoldBy)], below: f64, w: f64) {
+    v.stack("piano", ui.Box { w: px(w), h: px(HOLD_PIANO_H) }) { mut v =>
+        v.decorative()
+        block(mut v, 0.0, 0.0, w, HOLD_PIANO_H, rgb(BUTTON_EDGE))
+        block(mut v, 1.0, 1.0, w - 2.0, HOLD_PIANO_H - 2.0, rgb(IVORY))
+        for k in 0..128u32 {
+            let a = hold_key_x(k.to_f64(), w)
+            if k % 12 is 1 | 3 | 6 | 8 | 10 { block(mut v, a, 1.0, hold_key_x(k.to_f64() + 1.0, w) - a, HOLD_PIANO_H * 0.6, rgb(EBONY)) }
+            else if k % 12 == 0 && k > 0 { block(mut v, a, 1.0, 1.0, HOLD_PIANO_H - 2.0, rgb(BUTTON_EDGE)) }
+        }
+        for (pitch, by) in notes {
+            let a = hold_key_x(pitch.to_f64(), w)
+            let wide = std.f64.max(3.0, hold_key_x(pitch.to_f64() + 1.0, w) - a)
+            // Full under a finger, the lower half when it is held.
+            if by is .Finger | .Clip { block(mut v, a, 1.0, wide, HOLD_PIANO_H - 2.0, rgb(LINK)) } else { block(mut v, a, HOLD_PIANO_H / 2.0, wide, HOLD_PIANO_H / 2.0 - 1.0, rgb(LINK)) }
+        }
+        let edge = hold_border_x(below, w)
+        block(mut v, 0.0, HOLD_PIANO_H - 4.0, edge, 4.0, rgb(ON))
+        block(mut v, std.f64.min(edge, w - 2.0) - 1.0, 0.0, 3.0, HOLD_PIANO_H, rgb(TEXT))
+        block(mut v, std.f64.min(edge, w - 2.0) - 4.0, 0.0, 9.0, 8.0, rgb(TEXT))
+        v.on_input(|move e| { pointer(m, e, .Curve) })
+    }
+}
+
+// Where the keyboard of the open Hold lies on the surface.
+fn Model.hold_piano_frame(m: Model, x: session.Device) -> Option<Frame> {
+    let .Some(c) = m.picture_plot(x) else { return .None }
+    let (w, h) = (c.w + PLOT_X + 8.0, c.h + PLOT_Y + 20.0)
+    .Some(Frame { x: c.x - PLOT_X + HOLD_EDGE, y: c.y - PLOT_Y + h - HOLD_PIANO_H - 18.0, w: w - 2.0 * HOLD_EDGE, h: HOLD_PIANO_H })
+}
+
+/// The border on the keyboard of the open Hold. A press beside it brings it there.
+pub fn Model.grab_hold_keys(m: Model, x: f64, y: f64) -> Grab {
+    let .Some(d) = m.dock else { return .None }
+    let .Some(found) = m.song.device(d.device) else { return .None }
+    let .Some(c) = m.hold_piano_frame(found.to_owned()) else { return .None }
+    if x < c.x - HANDLE_NEAR || x > c.x + c.w + HANDLE_NEAR || y < c.y - 2.0 || y > c.y + c.h + 2.0 { return .None }
+    .PictureHandle { id: found.id, index: catalog.HOLD_BELOW }
+}
+
+/// Moves the border with the pointer, to whole keys.
+pub fn Model.drag_hold_keys(mut m: Model, id: u32, d: Drag, t: Touch) {
+    let .Some(found) = m.song.device(id) else { return }
+    let .Some(c) = m.hold_piano_frame(found.to_owned()) else { return }
+    let .Some((p, stored)) = m.setting(id, catalog.HOLD_BELOW) else { return }
+    let old = m.held_from(m.setting_control(id, catalog.HOLD_BELOW)) ?? stored
+    let near = d.shift || std.f64.abs(d.x - c.x - hold_border_x(old, c.w)) <= HANDLE_NEAR
+    if near && t.x == d.x { return }
+    let want = if near { old + (t.x - d.x) / c.w * 128.0 * if d.shift { 0.1 } else { 1.0 } } else { (t.x - c.x) / c.w * 128.0 }
+    let _ = write_setting(mut m, id, catalog.HOLD_BELOW, std.f64.clamp(std.f64.round(want), p.min, p.max))
+}

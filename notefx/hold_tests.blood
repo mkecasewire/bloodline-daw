@@ -97,3 +97,49 @@ test "a jump and other tempos leave held notes alone" {
         assert e.process([], Time {}, 64) && e.events() == [off(0, 60)]
     }
 }
+
+priv fn held(e: Effect) -> Vec<(u32, u32)> { [(k, e.held_as(k)) for k in 0..128u32 if e.held_as(k) != HELD_NOT] }
+
+test "letting go of one held key ends only that one, and its finger may still come up" {
+    let e = make(.Hold, [])
+    assert e.process([on(0, 60), on(0, 64), on(0, 67), off(9, 60), off(9, 64)], Time {}, 64)
+    assert held(e) == [(60u32, HELD_BY_EFFECT), (64, HELD_BY_EFFECT), (67, HELD_BY_FINGER)]
+    assert e.let_key_go(.Some(64)) && !e.let_key_go(.Some(65))
+    assert e.process([], Time {}, 64) && e.events() == [off(0, 64)] && held(e) == [(60u32, HELD_BY_EFFECT), (67, HELD_BY_FINGER)]
+    assert e.let_key_go(.Some(67)) && e.process([], Time {}, 64) && e.events() == [off(0, 67)]
+    assert e.process([off(0, 67)], Time {}, 64) && e.events().is_empty() && e.sounding == 1
+    // As a switch, the next press starts the key again.
+    let s = make(.Hold, [AGAIN])
+    assert s.process([on(0, 60), off(9, 60)], Time {}, 64) && s.let_key_go(.Some(60))
+    assert s.process([], Time {}, 64) && s.events() == [off(0, 60)]
+    assert s.process([on(0, 60)], Time {}, 64) && s.events() == [on(0, 60)]
+}
+
+test "letting all go is silent in the next block, in every kind of hold" {
+    for way in [0.0f64, 1.0, 2.0] {
+        for playing in [false, true] {
+            let e = make(.Hold, [(catalog.HOLD_WAY, way)])
+            assert e.process([on(0, 60), on(0, 64), off(9, 60)], Time { playing }, 64) && e.sounding > 0
+            e.let_all_go()
+            assert e.process([], Time { playing, beat: 64.0 / 24_000.0 }, 64) && e.sounding == 0 && held(e).is_empty()
+            assert e.events().all({ x => !x.on && x.frame == 0 })
+            assert e.process([off(0, 64)], Time { playing, beat: 128.0 / 24_000.0 }, 64) && e.events().is_empty()
+        }
+    }
+}
+
+test "the bass note can be let go alone, and ends with the last key that is let go" {
+    let e = make(.Hold, [ALONG])
+    assert e.process([on(0, 60), on(0, 64)], Time {}, 64) && e.bass_along() == .Some(36)
+    assert e.let_key_go(.Some(60)) && e.process([], Time {}, 64) && e.bass_along() == .Some(36)
+    assert e.let_key_go(.Some(64)) && e.process([], Time {}, 64) && e.bass_along().is_none() && e.sounding == 0
+    let f = make(.Hold, [ALONG])
+    assert f.process([on(0, 60)], Time {}, 64) && f.let_key_go(.None)
+    assert f.process([], Time {}, 64) && f.events() == [off(0, 36)] && held(f) == [(60u32, HELD_BY_FINGER)]
+}
+
+test "a key above the border is played and not kept" {
+    let e = make(.Hold, [(catalog.HOLD_BELOW, 60.0)])
+    assert e.process([on(0, 59), on(0, 60)], Time {}, 64) && held(e) == [(59u32, HELD_BY_FINGER), (60, HELD_BY_FINGER)]
+    assert e.process([off(0, 59), off(0, 60)], Time {}, 64) && held(e) == [(59u32, HELD_BY_EFFECT)]
+}

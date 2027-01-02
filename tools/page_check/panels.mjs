@@ -439,6 +439,7 @@ export const PANELS = [
   { name: 'fit the phase, listening', open: [audio, 'Add effect: Phase fit', 'Fit the phase to another track…', { click: 'Bass' }, { click: 'Stop and return to the start marker' }], after: [undo, undo] },
   { name: 'effect Which notes', open: [notes, 'Add effect on notes: Which notes'], after: [undo] },
   { name: 'tune drums', open: [notes, 'Use instrument: Drum machine', 'Key of the song…', { click: 'Use C major' }, { press: 'Escape' }, 'Tune the drums to the song…', { click: 'After' }], after: [undo, undo] },
+  { name: 'effect Hold', open: [notes, 'Add effect on notes: Hold'], after: [undo] },
   panel('sampled copy', notes, 'Make a sampled copy of the instrument…'),
   { name: 'REAPER project with bends', open: [{ run: bendsProject }, shows('Bend by 2 semitones')], after: [] },
   { name: 'MPC program', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.xpm', import.meta.url)) }], after: [] },

@@ -129,6 +129,26 @@ pub fn Engine.take_keys(mut e: Engine, frames: u32, mut out: [f64]) -> u32 {
     count.to_u32()
 }
 
+/// Numbers that `Engine.held_notes` writes.
+pub const HELD_WORDS: u64 = 129
+
+/// Writes what the Hold at this place among the effects of the chosen hand plays now: for each key 0, 1 with a finger on it or 2 held by the
+/// effect, and then the bass note that sounds along, or −1. False, writing nothing, if no Hold is there or `out` is too short.
+pub fn Engine.held_notes(e: Engine, place: u64, mut out: [f64]) -> bool {
+    if out.len < HELD_WORDS || place >= e.hand.kinds.len() || e.hand.kinds[place] != catalog.NOTE_HOLD { return false }
+    let x: view notefx.Effect = e.hand.chain[place]
+    for key in 0..128u32 { out[key.to_u64()] = x.held_as(key).to_f64() }
+    out[128] = if x.bass_along() is .Some(pitch) { pitch.to_f64() } else { -1.0 }
+    true
+}
+
+/// Has that Hold end a key with the next block, its bass note for 128, or everything for 129. False if there was nothing to end.
+pub fn Engine.let_held_go(mut e: Engine, place: u64, key: u32) -> bool {
+    if key > 129 || place >= e.hand.kinds.len() || e.hand.kinds[place] != catalog.NOTE_HOLD { return false }
+    if key == 129 { e.hand.chain[place].let_all_go(); return true }
+    e.hand.chain[place].let_key_go(if key == 128 { .None } else { .Some(key) })
+}
+
 /// Whether the effects of the chosen hand may still make notes without another key, as an echo does.
 pub fn Engine.hand_waits(e: Engine) -> bool { !e.hand.waiting.is_empty() || e.hand.chain.view_of().any({ x => x.is_busy() }) }
 
@@ -170,4 +190,20 @@ pub fn bl_note_keys(handle: u64, frames: u32, mut out: [f64]) -> u32 {
     let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return 0 }
     defer { std.hot.box_put<Engine>(handle, move e) }
     e.take_keys(frames, mut out)
+}
+
+/// `Engine.held_notes` for a handle.
+@export("bl_held_notes")
+pub fn bl_held_notes(handle: u64, place: u32, mut out: [f64]) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.held_notes(place.to_u64(), mut out)
+}
+
+/// `Engine.let_held_go` for a handle.
+@export("bl_let_held_go")
+pub fn bl_let_held_go(handle: u64, place: u32, key: u32) -> bool {
+    let .Some(e) = std.hot.try_box_take<Engine>(handle) else { return false }
+    defer { std.hot.box_put<Engine>(handle, move e) }
+    e.let_held_go(place.to_u64(), key)
 }

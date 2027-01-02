@@ -1167,6 +1167,8 @@ bl_live(h, track: u32, key: u32, velocity: f64, on: bool) -> bool     starts or 
 bl_note_effects(h, words: [f64], mut out: [f64]) -> u32     the effects on notes for keys played by hand; the number of keys to end, 4294967295 if refused
 bl_note_key(h, key: u32, velocity: f64, on: bool) -> bool   a key for those effects
 bl_note_keys(h, frames: u32, mut out: [f64]) -> u32         what comes out in the next frames, as pairs of key and velocity, 0 for an end
+bl_held_notes(h, place: u32, mut out: [f64]) -> bool   what the Hold at this place of the chosen set plays: 128 keys as 0, 1 under a finger or 2 held, and its bass note or −1
+bl_let_held_go(h, place: u32, key: u32) -> bool   has that Hold end a key with the next block, its bass for 128, all for 129
 bl_repeat(h, step: f64) -> bool                  has held keys strike every `step` beats, 1/32 to 4, or 0 for not any more; see below
 bl_repeat_key(h, key: u32, velocity: f64, on: bool) -> bool   holds such a key or lets go of it; true if a hit of it has to end now
 bl_repeat_press(h, key: u32, pressure: f64) -> bool   how hard it is pressed, for its next hits
@@ -2076,6 +2078,7 @@ app_note_effects(h, mut out: [f64]) -> u32       the effects on notes of that tr
 app_layers(h, mut out: [f64]) -> u32             the tracks that play its keys too, six numbers each; words needed
 app_layer_chain(h, track: u32, mut out: [f64]) -> u32    for a layer with effects on notes: how many words they take, those words, and its own layers as `app_layers` has them; words needed
 app_live_keys(h, octave: i32, velocity: f64) -> bool     the octave (-1 to 9) and loudness (0 to 1) of the computer keys
+app_held_notes(h, place: u32, values: [f64]) -> bool   layout of bl_held_notes, for the picture of the open Hold; request 486 asks for them, 487 lets go
 app_live_note(h, pitch: u32, on: bool) -> bool   a key went down or up on any keyboard, for the picture
 app_live_pedal(h, value: f64) -> bool            how far the player holds the pedal, 0 to 1, for the picture of the piano
 app_grip_plan(h, mut out: [f64]) -> u32          plan that strums the grip clicked last on Strings; numbers needed, 0 before the first

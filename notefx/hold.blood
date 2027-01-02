@@ -105,3 +105,43 @@ priv fn Effect.hold_leaves(e: Effect, param: u32, low: f64, high: f64, from: f64
     }
     std.f64.INFINITY
 }
+
+/// What `Effect.held_as` says of a key: nothing sounds of it, a finger is on it, or Hold keeps it.
+pub const HELD_NOT: u32 = 0
+pub const HELD_BY_FINGER: u32 = 1
+pub const HELD_BY_EFFECT: u32 = 2
+
+/// Whether `Hold` plays a key now, and why: one of the three above. Other effects hold nothing.
+pub fn Effect.held_as(e: Effect, key: u32) -> u32 {
+    if e.kind != .Hold || key >= NO_KEY { return HELD_NOT }
+    let best = HELD_NOT
+    for v in e.voices { if v.used && v.sounding && v.key == key { best = std.num.max(best, if v.place == .Held { HELD_BY_EFFECT } else { HELD_BY_FINGER }) } }
+    best
+}
+
+/// The bass note that `Hold` has sound along, if it does now.
+pub fn Effect.bass_along(e: Effect) -> Option<u32> {
+    if e.kind != .Hold { return .None }
+    let .Some(i) = e.voices.find_index({ v => v.used && v.sounding && v.key == HOLD_BASS_KEY }) else { return .None }
+    .Some(e.voices[i].pitch)
+}
+
+/// Has `Hold` end a key at the start of the next block, or its bass note for `.None`, whether a finger is on it or not. The others go on,
+/// but the bass ends with the last key that has it sound. False if it does not play now.
+pub fn Effect.let_key_go(mut e: Effect, key: Option<u32>) -> bool {
+    if e.kind != .Hold { return false }
+    let which = key ?? HOLD_BASS_KEY
+    let found = false
+    for v in mut e.voices { if v.used && v.key == which { v.end_hold_now(e.clock); found = true } }
+    if found && !e.hold_along() { for v in mut e.voices { if v.used && v.key == HOLD_BASS_KEY { v.end_hold_now(e.clock) } } }
+    found
+}
+
+/// Has `Hold` end everything at the start of the next block.
+pub fn Effect.let_all_go(mut e: Effect) {
+    if e.kind != .Hold { return }
+    for v in mut e.voices { if v.used { v.end_hold_now(e.clock) } }
+}
+
+// `time_hold` finds the end of held voices anew, so it is none any more.
+priv fn Voice.end_hold_now(mut v: Voice, now: f64) { v.place = .Aside; v.by = NO_KEY; v.end = now }

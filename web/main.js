@@ -210,6 +210,8 @@ const EFFECT = {
   songFilesJob: 304,
   keepEars: 385,
   watch: 227,
+  watchHeld: 486,
+  letHeldGo: 487,
   lendSound: 280,
   viewMix: 232,
   listenAs: 233,
@@ -1008,6 +1010,11 @@ const audio = createAudio({
   onLayerKey: (...note) => midiOut.play(...note),
   store: audioStore, readPlan: enginePlan, onState, onPreview, report: show, processed: (id) => cellTake.sample(id) ?? stretches.sample(id) ?? pluginTracks.sample(id),
   onHits: heardHits,
+  onHeld(place, values) {
+    if (!ui || appFailed) return
+    lend(ui.exports, [values], (ptr, length) => ui.exports.app_held_notes(ui.handle, place, ptr, length))
+    ui.wake()
+  },
   onPlayed: (track) => pluginTracks.played(track),
   onLate: (device, times) => pluginTracks.late(device, times),
   onCells: (any) => pluginTracks.launcher(any),
@@ -2594,6 +2601,10 @@ function perform(effect, argument) {
       return lendSound(argument)
     case EFFECT.watch:
       return audio.watch(argument)
+    case EFFECT.watchHeld:
+      return audio.watchHeld(argument)
+    case EFFECT.letHeldGo:
+      return audio.letHeldGo(argument)
     case EFFECT.viewMix:
       return audio.view([...pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_view_sources(ui.handle, ptr, length))], argument === 1)
     case EFFECT.listenAs:
