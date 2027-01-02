@@ -1,0 +1,145 @@
+/// Looks at the path of a tour and at the light through the real interface.
+namespace app;
+
+priv fn path_tour(tour: Tour) -> Rig {
+    let r = Rig.empty()
+    path_window(mut r, 1440.0, 900.0)
+    path_tell(mut r, .Start { tour })
+    r
+}
+
+priv fn path_window(mut r: Rig, w: f64, h: f64) {
+    r.m.w = w
+    r.m.h = h
+    r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
+    path_look(mut r)
+}
+
+// Two frames, as the page draws them, and the time that the light needs.
+priv fn path_look(mut r: Rig) {
+    r.redraw()
+    let _ = r.m.point_tour(r.s)
+    r.redraw()
+    r.m.tick(r.m.clock.now + 300000000)
+    r.redraw()
+}
+
+priv fn path_tell(mut r: Rig, move msg: TourMsg) {
+    let _ = on(mut r.m, Msg.FirstSteps { msg }, ui.Cmds.new<Msg>())
+    path_look(mut r)
+}
+
+priv fn path_lit(r: Rig, name: str) -> bool {
+    r.m.tour_light() is .Some(at) && r.controls(name).view_of().any({ c => std.f64.abs(c.0 - at.0) < 1.0 && std.f64.abs(c.1 - at.1) < 1.0 && std.f64.abs(c.2 - at.2) < 1.0 })
+}
+
+test "the light lies on the thing of every step, also in a smaller window" {
+    // One open step after the other, in a song that has what the step needs.
+    for (tour, step, name) in [
+        (Tour.Beat, 0u64, "Project menu"), (.Beat, 2, "Play (Space)"), (.Beat, 4, "Tempo, beats per minute"), (.Sound, 0, "Sounds"), (.Sound, 3, "Play (Space)")
+        (.Melody, 0, "Instrument track"), (.Melody, 4, "Play (Space)"), (.Mix, 1, "Mixer"), (.Mix, 2, "A volume"), (.Mix, 3, "Effects of A"), (.Mix, 4, "Export…")
+    ] {
+        let r = path_tour(tour)
+        let _ = r.m.song.add_track("A")
+        // Everything done, so that each step can be shown.
+        r.m.tours.at = tour_length(tour)
+        path_tell(mut r, .Read { step })
+        assert path_lit(r, name)
+        path_window(mut r, 1300.0, 620.0)
+        assert path_lit(r, name)
+    }
+}
+
+test "the light lies on the lane and the clip of a step, also in a smaller window" {
+    let r = path_tour(.Melody)
+    r.press_button("Add instrument track")
+    path_look(mut r)
+    r.m.tours.at = 5
+    let track = r.m.song.project().tracks[0].id
+    path_tell(mut r, .Read { step: 2 })
+    let (_, y, _, _) = r.m.tour_light() ?? (0.0, 0.0, 0.0, 0.0)
+    assert y == r.m.lanes_y()
+    path_window(mut r, 1300.0, 620.0)
+    assert r.m.tour_light() is .Some(at) && at.0 == r.m.timeline_x() && at.1 == r.m.lanes_y() && at.3 <= r.m.lanes_h()
+    let clip = r.m.song.add_note_clip(track, "Tune", 0.0, 4.0, []) ?? 0
+    path_tell(mut r, .Read { step: 3 })
+    let label = r.m.clip_label(r.m.song.project().clips[0])
+    assert clip != 0 && path_lit(r, label)
+}
+
+test "a done step is read again, and the tour goes on where it was" {
+    let r = path_tour(.Beat)
+    let grid = Vec.filled(8 * 16, 0.0f64)
+    grid[0] = 1.0
+    assert add_steps(mut r.m, 16, 1, 4.0, 0.0, grid)
+    path_look(mut r)
+    assert r.m.tours.at == 2
+    let now = r.m.tours.text.clone()
+    r.press_button("Step 1: Open")
+    path_look(mut r)
+    assert r.m.tours.at == 2 && r.m.tours.read is .Some(0)
+    assert r.m.tours.text.contains("Open Drum steps")
+    assert path_lit(r, "Project menu")
+    assert r.m.spoken().contains("Step 1 of 5")
+    // A step to come shows nothing yet.
+    r.press_button("Step 5: Tempo")
+    path_look(mut r)
+    assert r.m.tours.text.contains("Open Drum steps")
+    r.press_button("Go on with step 3")
+    path_look(mut r)
+    assert r.m.tours.text == now && path_lit(r, "Play (Space)")
+    r.press_button("Step 2: Add")
+    path_look(mut r)
+    assert r.m.tours.text.contains("Click squares")
+    // The step to do now was done: the box goes on with the next one.
+    for _ in 0..2 { let (found, _) = run_command(mut r.m, "Play or stop", ui.Cmds.new<Msg>()); assert found; path_look(mut r) }
+    assert r.m.tours.at == 3 && r.m.tours.read.is_none()
+}
+
+test "an undone step is open again in the path" {
+    let r = path_tour(.Beat)
+    let grid = Vec.filled(8 * 16, 0.0f64)
+    grid[0] = 1.0
+    assert add_steps(mut r.m, 16, 1, 4.0, 0.0, grid)
+    path_look(mut r)
+    assert tour_step_state(1, r.m.tours.at) == .Done
+    r.press_button("Step 2: Add")
+    path_look(mut r)
+    assert r.m.song.undo()
+    path_look(mut r)
+    assert r.m.tours.at == 1 && r.m.tours.read.is_none() && tour_step_state(1, r.m.tours.at) == .Now && tour_step_state(2, r.m.tours.at) == .ToCome
+    assert r.m.tours.text.contains("Click squares") && !r.controls("Step 2: Add").is_empty()
+}
+
+test "the light flies to another thing, then rests, and with less movement it is there at once" {
+    for calm in [false, true] {
+        let r = path_tour(.Beat)
+        r.m.prefs.calm = calm
+        r.m.tours.at = 5
+        path_tell(mut r, .Read { step: 0 })
+        let from = r.m.tour_light()
+        let _ = on(mut r.m, Msg.FirstSteps { msg: .Read { step: 4 } }, ui.Cmds.new<Msg>())
+        assert r.m.point_tour(r.s)
+        assert (r.m.tour_light() == from) != calm
+        r.m.ticked = false
+        r.m.tick(r.m.clock.now + 50000000)
+        assert r.m.rotor.turns != calm && r.m.ticked != calm && (r.m.tour_light() == r.m.tours.place) == calm
+        r.m.tick(r.m.clock.now + 300000000)
+        assert path_lit(r, "Tempo, beats per minute") && !r.m.rotor.turns
+        r.m.ticked = false
+        r.m.tick(r.m.clock.now + 300000000)
+        assert !r.m.ticked
+        // A thing that moves with the page takes the light along.
+        let (x, y, w, h) = r.m.tours.place ?? (0.0, 0.0, 0.0, 0.0)
+        r.m.tours.place = .Some((x + 9.0, y, w, h))
+        assert r.m.point_tour(r.s) && path_lit(r, "Tempo, beats per minute")
+    }
+}
+
+test "only the light on an entry of the open menu lies above that menu" {
+    let r = path_tour(.Beat)
+    assert !r.m.tours.light.in_menu
+    r.press_button("Project menu")
+    path_look(mut r)
+    assert path_lit(r, "Play and write") && r.m.tours.light.in_menu
+}

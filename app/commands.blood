@@ -729,6 +729,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Send track to…", msg: .Open { menu: .Sends { id } }, needs: .Sender, track: true },
         Command { name: "Track delay…", msg: .Open { menu: .Delay { id } }, needs: .Track, track: true },
         Command { name: "Notes from…", msg: .Layers { msg: .Open { track: id } }, needs: .Plain, track: true },
+        Command { name: "Move where the keyboard divides…", msg: .Layers { msg: .Divide { track: id } }, needs: .Plain, track: true, words: "split point" },
         Command { name: "Choose how far the pitch wheel bends…", msg: .BendRange { msg: .Open { track: id } }, needs: .Plain, track: true },
         Command { name: "Add a layer", msg: .Layers { msg: .Add { track: id } }, needs: .Plain, track: true },
         Command { name: "Instrument of the track", msg: .Instrument { msg: .Open { track: id } }, needs: .Plain, track: true },

@@ -94,8 +94,8 @@ Open a panel with a button below, then use the controls in the song.
   to hear them. For a drum pattern of your own, open [Drum steps](app), click squares and choose **Add to song**.
 - **Add a bass.** Click the ruler where it should start. In [Ideas](app), leave only **Bass** blue.
   Choose **Notes** and **Add to song**, then **Close**.
-- **Record a microphone.** [Add audio track](app), click **R** on that row and allow the microphone.
-  **R** on the track chooses what to record. **Start recording** begins the take. Press **Space** to stop.
+- **Record a microphone.** [Add audio track](app), click the record mark **●** on that row and allow the microphone.
+  **●** on the track chooses what to record. **Start recording** begins the take. Press **Space** to stop.
 - **Sing over a loop.** Select the backing clip and choose [Loop selection](app). With headphones on,
   record on a separate audio track. Each turn of the [loop](words.md#loop) makes another [take](recording.md).
 - **Change a sound.** Select a track with notes and open [Instrument of the track](app).
@@ -146,7 +146,7 @@ Choose **Full motion** to allow scrolling and animation again.
 If some tracks look alike to you, press **Colours of tracks…** there and tick **Easy to tell apart**. Tracks with neighbouring colours in
 the list then also differ in brightness. Only what you see changes: the song, and what others see of it, stays the same.
 
-An underline marks **R** (armed), **M** ([muted](words.md#mute)) and **S** ([solo](words.md#solo)) when on. An exclamation mark above
+An underline marks **●** (armed), **M** ([muted](words.md#mute)) and **S** ([solo](words.md#solo)) when on. An exclamation mark above
 the meters means the level went too high. In the launcher, **Live** has one line and **Next** has two.
 A line across the meters shows where it gets too loud, and a peak above it has a red block. A muted clip has an **M** before
 its name, and a muted note a line through it. A slider with a thin line along it follows automation; one with gaps is being written.

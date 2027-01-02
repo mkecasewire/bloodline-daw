@@ -66,6 +66,8 @@ pub fn Param.slider(p: Param) -> Slider {
 
 /// The part of the slider in which a motion moves this value: all of it, unless the choices have two parts.
 pub fn Slider.part(s: Slider, value: f64) -> Slider {
+    // Motions on a pad in the original level range keep their depth and ceiling.
+    if s.min == 0.0 && s.max == PAD_LOUD && value <= 1.0 { return Slider { max: 1.0, ..s } }
     if s.split == 0.0 { s } else if value <= s.split { Slider { max: s.split, split: 0.0, ..s } } else { Slider { min: s.split + 1.0, split: 0.0, ..s } }
 }
 

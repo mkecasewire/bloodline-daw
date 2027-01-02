@@ -14,7 +14,8 @@ priv fn practice_fixed_height(m: Model) -> f64 {
     let foot = 26.0 + 4.0 * 15.0 + 15.0 + 26.0
     let voice = if find_single_stereo_clip(m).is_some() { PRACTICE_ROW_H } else { 0.0 }
     let status = if m.practice.status.is_empty() { 0.0 } else { 15.0 + LOOK_GAP }
-    2.0 * LOOK_PAD + head + foot + 15.0 * LOOK_GAP + voice + status
+    let rounds = if practice_narrow(m) { PRACTICE_ROW_H } else { 0.0 }
+    2.0 * LOOK_PAD + head + foot + 15.0 * LOOK_GAP + voice + status + rounds
 }
 
 /// Draws Practise… so that the speed of now, the stair and the three large buttons can be read from two metres.
@@ -84,10 +85,10 @@ pub fn practice_look(mut v: ui.View<Msg>, m: Model) {
                 change_button(mut v, "step_down", "Step down", "−", "${pr.step_pct}%", .Plain, 24.0, 24.0, Msg.Practice { action: .SetStep { pct: std.u32.saturating_sub(pr.step_pct, 1) } })
                 practice_label(mut v, "val_step", "${pr.step_pct}%", 38.0, 0, TEXT)
                 change_button(mut v, "step_up", "Step up", "+", "${pr.step_pct}%", .Plain, 24.0, 24.0, Msg.Practice { action: .SetStep { pct: pr.step_pct + 1 } })
-                practice_label(mut v, "lbl_rounds", "every", 44.0, 0, DIM_TEXT)
-                change_button(mut v, "rounds_down", "Rounds for each step down", "−", "${pr.rounds_per_step}", .Plain, 24.0, 24.0, Msg.Practice { action: .SetRounds { n: std.u32.saturating_sub(pr.rounds_per_step, 1) } })
-                practice_label(mut v, "val_rounds", "${pr.rounds_per_step}", 26.0, 0, TEXT)
-                change_button(mut v, "rounds_up", "Rounds for each step up", "+", "${pr.rounds_per_step}", .Plain, 24.0, 24.0, Msg.Practice { action: .SetRounds { n: pr.rounds_per_step + 1 } })
+                if !practice_narrow(m) { practice_rounds_row(mut v, pr.rounds_per_step) }
+            }
+            if practice_narrow(m) {
+                v.row("rounds", ui.Box { h: px(26.0), gap: 6.0, align: .Center }) { mut v => practice_rounds_row(mut v, pr.rounds_per_step) }
             }
             for i in top..top + rows {
                 let t = p.tracks[i]
@@ -123,6 +124,16 @@ pub fn practice_look(mut v: ui.View<Msg>, m: Model) {
             }
         }
     }
+}
+
+/// Whether the window is too narrow for the longest rows, as on a phone. They are then broken or shorter.
+pub fn practice_narrow(m: Model) -> bool { m.w < 484.0 }
+
+priv fn practice_rounds_row(mut v: ui.View<Msg>, rounds: u32) {
+    practice_label(mut v, "lbl_rounds", "every", 44.0, 0, DIM_TEXT)
+    change_button(mut v, "rounds_down", "Rounds for each step down", "−", "${rounds}", .Plain, 24.0, 24.0, Msg.Practice { action: .SetRounds { n: std.u32.saturating_sub(rounds, 1) } })
+    practice_label(mut v, "val_rounds", "${rounds}", 26.0, 0, TEXT)
+    change_button(mut v, "rounds_up", "Rounds for each step up", "+", "${rounds}", .Plain, 24.0, 24.0, Msg.Practice { action: .SetRounds { n: rounds + 1 } })
 }
 
 // The speeds of the rounds still to play, the one of now lit.

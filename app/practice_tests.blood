@@ -318,6 +318,20 @@ test "a full practice report keeps Close inside the panel on a small screen" {
     assert h <= r.m.h - 16.0 && close + tall + LOOK_PAD <= (r.m.h + h) / 2.0 + 1.0
 }
 
+test "every button of the practice panel can be reached in a window as narrow as a phone" {
+    let r = Rig.new()
+    r.m.w = 390.0
+    r.m.h = 800.0
+    open_practice(mut r.m)
+    r.redraw()
+    for name in ["Rounds for each step up", "Last speed up", "Before each round", "Once again", "Play", "Solo", "Close"] {
+        let (x, _, wide, _) = r.controls(name)[0]
+        assert x >= 12.0 && x + wide <= 378.0
+    }
+    r.press_button("Rounds for each step up")
+    assert r.m.practice.rounds_per_step == 3
+}
+
 test "settings from a plugin window stay after an ear game, which closes first" {
     let h = open_surface(800.0, 600.0, false)
     let .Some(s) = std.hot.try_box_take<State>(h) else { assert false; return }

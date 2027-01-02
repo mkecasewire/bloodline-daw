@@ -1,0 +1,76 @@
+/// The icons in the heads of the tracks and on the strips of the mixer.
+namespace app;
+
+priv fn shows_glyph(r: Rig, glyph: str) -> bool { painted_text(r).contains("\u{4}$glyph") }
+
+// Without the files at the left, whose icons are not meant here, and with one track.
+priv fn one_head(name: str) -> (Rig, u32) {
+    let r = Rig.empty()
+    let id = r.m.song.add_track(name) ?? 0
+    r.redraw()
+    (r, id)
+}
+
+test "an armed track has a filled record mark, also on a narrow strip without the button, and the button keeps its name" {
+    for narrow in [false, true] {
+        let (r, id) = one_head("Take")
+        r.click_on(0, "Arm Take for recording")
+        assert r.m.is_armed(id) && shows_glyph(r, "record on") && painted_text(r).contains("Take")
+        r.m.mixer = true
+        r.m.looks.narrow = narrow
+        r.redraw()
+        assert shows_glyph(r, "record on")
+        r.m.rec.armed = []
+        r.redraw()
+        assert !shows_glyph(r, "record on")
+    }
+}
+
+test "the icon of a track tells an audio track, an instrument, a hardware synth, a group and a return apart" {
+    let (r, id) = one_head("Lead")
+    assert shows_glyph(r, "waveform") && !shows_glyph(r, "plug")
+    assert r.m.song.set_instrument(id, catalog.HARDWARE).is_some()
+    r.redraw()
+    assert shows_glyph(r, "plug") && !shows_glyph(r, "waveform")
+    assert r.m.song.add_return("Echo").is_some()
+    r.redraw()
+    assert shows_glyph(r, "arrow-u-turn") && !shows_glyph(r, "folder")
+    let all = r.m.song.add_group("All") ?? 0
+    assert r.m.song.set_track_group(id, all)
+    r.redraw()
+    assert shows_glyph(r, "folder") && shows_glyph(r, "speaker")
+    let families = [hue_glyph(k) for k in HUE_KINDS]
+    for i in 0..families.len() { assert families[..i].find_index({ x => x == families[i] }) is .None }
+}
+
+test "a folded, a frozen and a joined track each have a sign of their own" {
+    let (r, id) = one_head("A")
+    let other = r.m.song.add_track("B") ?? 0
+    r.redraw()
+    assert shows_glyph(r, "chevron-down") && !shows_glyph(r, "chevron-right") && !shows_glyph(r, "link") && !shows_glyph(r, "snowflake")
+    // Only a track that sounds can be frozen.
+    let sound = sample(mut r.m, "frozen", 6.0)
+    assert r.m.song.add_effect(id, catalog.PITCHER, 0).is_some() && r.m.song.add_clip(id, sound, 0.0).is_some()
+    assert r.m.song.freeze([(id, sound)]) && r.m.song.join_tracks([id, other])
+    r.redraw()
+    r.click_on(0, "Fold A")
+    r.redraw()
+    assert shows_glyph(r, "chevron-right") && shows_glyph(r, "snowflake") && shows_glyph(r, "link")
+    r.m.second.chosen = 1
+    r.m.second.marks = [other]
+    r.redraw()
+    assert shows_glyph(r, "headphones")
+}
+
+test "the word Muted makes way for the name, and a sign does not" {
+    for (name, worded) in [("Take", true), ("A rather long name", false)] {
+        let (r, id) = one_head(name)
+        r.click_on(0, "Mute $name")
+        r.redraw()
+        assert painted_text(r).contains("Muted") == worded
+        let sound = sample(mut r.m, "frozen", 6.0)
+        assert r.m.song.add_clip(id, sound, 0.0).is_some() && r.m.song.add_effect(id, catalog.PITCHER, 0).is_some() && r.m.song.freeze([(id, sound)])
+        r.redraw()
+        assert shows_glyph(r, "snowflake") && painted_text(r).contains(name)
+    }
+}

@@ -22,7 +22,7 @@ fn Model.advance_bow(mut m: Model, passed: f64) {
         // A change in loudness affects only the distance travelled in this frame.
         m.face.bow_phase = std.f64.rem_euclid(m.face.bow_phase + passed * (3.0 + 6.0 * level), 2.0 * std.f64.PI)
         m.rotor.turns = true
-        m.stale = true
+        m.face.moved = true
         return
     }
 }

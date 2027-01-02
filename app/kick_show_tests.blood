@@ -1,0 +1,78 @@
+namespace app;
+
+// The Kick maker in its window on a track of its own, with these notes from the start of the song.
+priv fn kick_show_rig(list: Vec<notes.Note>) -> Rig {
+    let r = Rig.empty()
+    let track = r.m.song.add_track("Kick") ?? 0
+    let id = r.m.song.set_instrument(track, catalog.KICK) ?? 0
+    if !list.is_empty() { assert r.m.song.add_note_clip(track, "Kick", 0.0, 64.0, list).is_some() }
+    r.m.dock = .Some(Dock { track, device: id, instrument: true })
+    r.m.face = FaceNow { device: id, front: true }
+    let (w, h) = KICK_FACE
+    r.m.w = w
+    r.m.h = h
+    r.s = face_surface(w.to_f32(), h.to_f32(), false)
+    r
+}
+
+priv fn kick_shown(r: Rig) -> KickLook {
+    let assert .Some(x) = r.m.song.device(r.m.face.device)
+    r.m.kick_look(x.to_owned())
+}
+
+test "the rings of a kick lie close together while it is high and far apart in the low end" {
+    let r = kick_show_rig([])
+    let k = kick_shown(r)
+    // All of it at once: the outermost is its beginning.
+    let all = [x.radius for x in k.rings(KickHit { strength: 1.0 }, 0.499, k.length)]
+    let gaps = [all[i - 1] - all[i] for i in 1..all.len()]
+    assert gaps.len() > 6 && gaps[0] < 0.5 * gaps[gaps.len() - 1]
+    for i in 1..gaps.len() { assert gaps[i] >= gaps[i - 1] - 1.0e-9 }
+    // A higher second point of the pitch curve keeps the rings in the middle of the fall closer.
+    let at = 0.018f64
+    let wide = k.gap(at, 0)
+    assert r.m.song.set_device_param(r.m.face.device, catalog.KICK_PITCH + 1, 0.9)
+    assert kick_shown(r).gap(at, 0) < 0.8 * wide
+}
+
+test "a hit every sixteenth at 180 bpm is a set of rings each, and leaves no old rings behind" {
+    let r = kick_show_rig([notes.Note { start: i.to_f64() * 0.25, length: 0.25, pitch: 36 } for i in 0..64u64])
+    assert r.m.song.set_bpm(180.0)
+    r.m.place(0.0, true)
+    let begun: std.Map<u64, bool> = std.Map.new()
+    for frame in 1..401u64 {
+        r.m.tick(frame * 16666667)
+        for h in r.m.kick.hits {
+            begun.insert(h.at, true)
+            // The last one is cut off by no other and rings to its end.
+            assert h.end == std.f64.INFINITY || r.m.clock.now - h.at < 700000000
+        }
+        // Half a second of flight and a twelfth between two hits.
+        assert r.m.kick.hits.len() <= 8
+    }
+    // The 64 notes end after 5.33 seconds, and then nothing asks for a frame any more.
+    assert begun.len() == 64 && r.m.kick.hits.len() == 0
+    r.m.place(0.0, false)
+    r.m.stale = false
+    r.m.tick(401 * 16666667)
+    assert !r.m.rotor.turns && !r.m.stale
+}
+
+test "a key sends out rings without the song, and with less motion they only light up" {
+    for calm in [false, true] {
+        let r = kick_show_rig([])
+        r.m.prefs.calm = calm
+        r.m.track = .Some(r.m.track_of(r.m.face.device))
+        r.m.tick(1000000000)
+        r.m.stale = false
+        r.m.live_play.held[36] = true
+        r.m.tick(1016000000)
+        assert r.m.kick.hits.len() == 1 && r.m.stale
+        r.m.stale = false
+        r.m.tick(1100000000)
+        assert r.m.stale == !calm && r.m.rotor.turns
+        // It is over although the key is still down.
+        r.m.tick(3000000000)
+        assert r.m.kick.hits.len() == 0 && r.m.stale && !r.m.rotor.turns
+    }
+}
