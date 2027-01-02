@@ -20,8 +20,10 @@ priv fn Model.hands_held(m: Model) -> bool {
 /// Opens the card at once, or after a rest. `now` is true for the keyboard.
 priv fn arm_look(mut m: Model, mut cmds: ui.Cmds<Msg>, over: bool, now: bool) {
     m.explain.rest = m.explain.rest.wrapping_add(1)
+    m.explain.label = ""
     if !over || !m.explain.on || !m.explain.beside || m.drag.is_some() || m.live_play.on || m.hands_held() {
         m.explain.look_open = false
+        if m.explain.warm { cmds.after(std.time.millis(500), Msg.Explain { msg: .Cool { gen: m.explain.rest } }) }
         return
     }
     if now || m.explain.warm || m.explain.keyed {
@@ -45,6 +47,7 @@ pub fn first_sentence(text: str) -> str {
 
 /// The name of the control the card is about.
 pub fn Model.look_name(m: Model, topic: Topic) -> str {
+    if !m.explain.label.is_empty() && m.topic() == .Some(topic) { return m.explain.label.clone() }
     match topic {
         .Setting { id, index } => if m.setting(id, index) is .Some((p, _)) { p.name } else { "" }
         .Pair { id, across, .. } => if m.setting(id, across) is .Some((p, _)) { p.name } else { "" }
@@ -58,6 +61,8 @@ pub fn Model.look_name(m: Model, topic: Topic) -> str {
             .Tempo => "Tempo"
             .Pitch => "Pitch"
         }
+        .Bar { button } => bar_command(button)
+        .Title { button } => { let (_, command) = title_words(button); command }
         .Volume => "Volume"
         .MainVolume => "Main volume"
         .Pan => "Pan"
@@ -74,6 +79,11 @@ pub fn Model.look_name(m: Model, topic: Topic) -> str {
 
 /// The value of the control, or nothing.
 pub fn Model.look_value(m: Model, topic: Topic) -> str {
+    let slider: Option<Knob> = if m.explain.keyed { m.explain.knob } else {
+        match m.hover { .Knob { knob } | .Fader { knob } => .Some(knob), _ => .None }
+    }
+    if slider is .Some(k) && topic_of_knob(k) == .Some(topic) { return knob_text(k, m.knob(k)) }
+    if topic is .Bar { button: .Tempo } { return "${short_number(m.tempo_here().bpm, 2)} BPM" }
     match topic {
         .Setting { id, index } => {
             let .Some((p, value)) = m.setting(id, index) else { return "" }
@@ -99,16 +109,18 @@ pub fn Model.look_keys(m: Model, topic: Topic) -> str {
 priv fn bar_command(button: BarButton) -> str {
     match button {
         .Play => "Play or stop"
-        .Stop => "Stop"
-        .Record => "Record"
+        .Stop => "Stop and return to the start marker"
+        .Record => "Record or stop recording"
+        .Loop => "Loop on or off"
+        .Launcher => "Clip launcher or arrangement"
         .Undo => "Undo"
         .Redo => "Redo"
-        .Click => "Metronome"
-        .Mixer => "Mixer"
+        .Click => "Metronome on or off"
+        .Mixer => "Mixer or arrangement"
         .Keys => "Keyboard and mouse shortcuts"
-        .Preferences => "Preferences"
-        .Export => "Export"
-        .Import => "Import"
+        .Preferences => "Preferences: Audio"
+        .Export => "Export song or tracks as WAV…"
+        .Import => "Import audio"
         _ => ""
     }
 }
@@ -138,5 +150,25 @@ pub fn draw_explain_look(mut v: ui.View<Msg>, m: Model) {
         poraui.text(mut v, "sentence", sentence, t, poraui.Text { size: 12.0, width: .Fill })
         if !value.is_empty() { poraui.text(mut v, "value", value, t, poraui.Text { size: 11.0, muted: true, width: .Fill }) }
         if !keys.is_empty() { poraui.kbd(mut v, "keys", keys, t) }
+    }
+}
+
+// Read the same localized name as the screen reader once per new anchor.
+fn read_look_label(mut m: Model, s: ui.web.Surface<Msg>) {
+    if !m.explain.on || !m.explain.beside || m.explain.read_at == m.explain.rest { return }
+    m.explain.read_at = m.explain.rest
+    if m.topic().is_none() { return }
+    let r = m.explain.at
+    if r.w <= 0.0 || r.h <= 0.0 { return }
+    let id = under_pointer(s.controls, r.x + r.w / 2.0, r.y + r.h / 2.0)
+    for n in s.controls {
+        if n.id != id || n.label_len == 0 { continue }
+        let to = n.label_at.to_u64() + n.label_len.to_u64()
+        let empty: Vec<u8> = []
+        let bytes = Vec.filled<u8>(s.copy_names(mut empty).to_u64(), 0)
+        if to > bytes.len() { return }
+        let _ = s.copy_names(mut bytes)
+        m.explain.label = std.text.from_utf8_slice(bytes[n.label_at.to_u64()..to]) ?? ""
+        return
     }
 }

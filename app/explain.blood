@@ -52,6 +52,9 @@ pub struct Explain {
     pub warm: bool = false
     /// Which rest a delayed opening belongs to.
     pub rest: u64 = 0
+    read_at: u64 = 0
+    label: str = ""
+    knob: Option<Knob> = .None
 }
 
 @derive(Copy)
@@ -59,8 +62,9 @@ pub enum ExplainMsg {
     Toggle
     Beside
     Over { topic: Option<Topic>, at: ui.Rect = ui.Rect.zero() }
-    Focus { topic: Option<Topic>, at: ui.Rect = ui.Rect.zero() }
+    Focus { topic: Option<Topic>, knob: Option<Knob> = .None, at: ui.Rect = ui.Rect.zero() }
     Rest { gen: u64 }
+    Cool { gen: u64 }
     Card { event: poraui.HoverCardEvent }
 }
 
@@ -85,11 +89,13 @@ pub fn Model.on_explain(mut m: Model, msg: ExplainMsg) {
             // A step of a pattern has a pointer of its own as well.
             if topic.is_none() { m.hover = .None }
         }
-        .Focus { topic, at } => {
+        .Focus { topic, knob, at } => {
+            m.explain.knob = knob
             m.explain.focus = topic
             m.explain.keyed = topic.is_some()
             if at.w > 0.0 && at.h > 0.0 { m.explain.at = at }
         }
+        .Cool { gen } => if gen == m.explain.rest { m.explain.warm = false }
         .Rest { gen } => {
             if gen == m.explain.rest && m.look_ready() { m.explain.look_open = true; m.explain.warm = true }
         }
@@ -365,7 +371,8 @@ pub fn heed_focus(m: Model, area: Area, here: bool) -> ui.Reply<Msg> { heed_focu
 pub fn heed_focus_at(m: Model, area: Area, here: bool, at: ui.Rect) -> ui.Reply<Msg> {
     let topic = topic_of_area(area)
     if !m.explain.on || topic.is_none() { return .Pass }
-    .Send(.Explain { msg: .Focus { topic: if here { topic } else { .None }, at } })
+    let slider: Option<Knob> = match area { .Knob { knob } | .Fader { knob } => .Some(knob), _ => .None }
+    .Send(.Explain { msg: .Focus { topic: if here { topic } else { .None }, at, knob: slider } })
 }
 
 /// Writes an explanation in two lines of the status bar, `w` wide.

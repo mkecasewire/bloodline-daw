@@ -118,3 +118,28 @@ test "the host keeps whether help appears beside a control" {
     assert !app_explain_beside(0, 1)
     let _ = close_surface(h)
 }
+
+test "leaving the controls for two seconds restores the wait" {
+    let r = taught_look(1440.0, 900.0)
+    rest_on_look(mut r, "Threshold")
+    wait_look(mut r)
+    assert r.m.explain.look_open
+    r.move_to(0, 1.0, 899.0)
+    r.t += 2000000000
+    r.redraw()
+    r.redraw()
+    rest_on_look(mut r, "Ratio")
+    assert !r.m.explain.look_open
+    wait_look(mut r)
+    assert r.m.explain.look_open
+}
+
+test "the Record shortcut and a fader level use the current bindings and gain" {
+    let r = taught_look(1440.0, 900.0)
+    r.m.bind_keys()
+    assert r.m.look_keys(.Bar { button: .Record }) == "R"
+    let id = r.m.song.project().tracks[0].id
+    r.m.hover = .Fader { knob: .Volume { id } }
+    assert r.m.look_value(.Volume).contains("dB")
+    assert r.m.look_value(.Bar { button: .Tempo }).contains("BPM")
+}

@@ -51,7 +51,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     if !(msg is .Hover { .. }) { m.face.done = m.face.done.wrapping_add(1) }
     // Looking at a control closes, ends and clears nothing.
     if msg is .Explain { msg: asked } {
-        if asked is .Over { .. } | .Focus { .. } | .Rest { .. } | .Card { .. } {
+        if asked is .Over { .. } | .Focus { .. } | .Rest { .. } | .Cool { .. } | .Card { .. } {
             m.on_explain(asked)
             match asked {
                 .Over { topic, .. } => arm_look(mut m, mut cmds, topic.is_some(), false)
