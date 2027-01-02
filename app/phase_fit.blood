@@ -6,7 +6,10 @@ namespace app;
 priv const FIT_SECONDS: f64 = 8.0
 /// What is left of the past after each report, of which there are about 29 a second.
 priv const FIT_KEPT: f64 = 0.95
+/// The least and the most width of the picture, and its share of the panel between them.
 priv const FIT_VIEW_W: f64 = 214.0
+priv const FIT_VIEW_MOST: f64 = 460.0
+priv const FIT_VIEW_PART: f64 = 0.36
 
 /// What was heard of the open Phase fit and of the track that it follows.
 pub struct PhaseFitting {
@@ -17,12 +20,19 @@ pub struct PhaseFitting {
     /// The layout of `fx.PhaseEar.read`: all since it began to listen, and the last moments.
     pub heard: Vec<f64> = []
     pub recent: Vec<f64> = []
+    /// 40 ms of this sound, before the effect, and of the other one around the last strong hit; see `fx.PHASE_SEEN`.
+    pub moment: Vec<f64> = []
+    /// The place in the picture that the keyboard is at.
+    pub look: poraui.ChartState = poraui.ChartState.new()
 }
 
 fn PhaseFitting.seconds(f: PhaseFitting) -> f64 { if f.heard.is_empty() { 0.0 } else { f.heard[0] } }
 
 /// The width that the view takes from the settings.
-priv fn phase_fit_w(kind: u32) -> f64 { if kind == catalog.PHASEFIT { FIT_VIEW_W + 16.0 } else { 0.0 } }
+priv fn phase_fit_w(m: Model, kind: u32) -> f64 {
+    if kind != catalog.PHASEFIT { return 0.0 }
+    std.f64.round(std.f64.clamp((m.w - FILES_W - 24.0) * FIT_VIEW_PART, FIT_VIEW_W, FIT_VIEW_MOST)) + 16.0
+}
 
 /// Listens to this track and the open Phase fit. For 0 it asks for the track, or stops listening without a change.
 pub fn Model.fit_phase(mut m: Model, track: u32) {
@@ -50,9 +60,11 @@ priv fn add_phase(mut to: Vec<f64>, more: [f32], kept: f64) {
 }
 
 /// Takes what the engine heard since its last report; see `Model.measured_effect`.
-fn Model.hear_phase(mut m: Model, x: session.Device, more: [f32]) {
-    if x.kind != catalog.PHASEFIT || more.len() != fx.PHASE_HEARD { return }
+fn Model.hear_phase(mut m: Model, x: session.Device, all: [f32]) {
+    if x.kind != catalog.PHASEFIT || all.len() != fx.PHASE_HEARD + fx.PHASE_SEEN { return }
+    let more = all[..fx.PHASE_HEARD]
     if x.key != m.fitting.key { m.fitting = PhaseFitting { key: x.key } }
+    if x.key != 0 { m.fitting.see(all[fx.PHASE_HEARD..]) }
     if x.key == 0 || more[0] <= 0.0 { return }
     add_phase(mut m.fitting.recent, more, FIT_KEPT)
     if !m.fitting.on { return }
@@ -86,25 +98,8 @@ fn Model.phase_agrees(m: Model, x: session.Device) -> Option<f64> {
 }
 
 priv fn draw_phase_fit(mut v: ui.View<Msg>, m: Model, x: session.Device) {
-    let w = FIT_VIEW_W
-    let agrees = m.phase_agrees(x)
-    let hint = if !x.on { "Switch the effect on to fit it." }
-        else if m.fitting.on { "Listening… ${std.f64.floor(m.fitting.seconds()).to_u32()} of 8 seconds. Only moments with both tracks count." }
-        else if x.key == 0 { "Choose the other recording of the same sound." }
-        else if agrees.is_none() { "Play a part with both tracks to see how well they agree." }
-        else { "0 cancels, 50 is unrelated, 100 adds up." }
-    v.col("fit", ui.Box { w: px(w + 16.0), h: .Fill, gap: 8.0, pad: ui.Insets { left: 0.0, top: 6.0, right: 16.0, bottom: 0.0 } }) { mut v =>
-        v.stack("agree", ui.Box { w: px(w), h: px(34.0) }) { mut v =>
-            write(mut v, "Both agree", 0.0, 0.0, 100.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
-            write(mut v, if agrees is .Some(a) { agreement_text(a) } else { "\u{2013}" }, 100.0, 0.0, w - 100.0, 14.0, TEXT, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Right))
-            block(mut v, 0.0, 20.0, w, 12.0, rgb(RULE))
-            block(mut v, 1.0, 21.0, w - 2.0, 10.0, rgb(TROUGH))
-            if agrees is .Some(a) { block(mut v, 1.0, 21.0, std.f64.round((w - 2.0) * a / 100.0), 10.0, rgb(LINK)) }
-        }
-        button(mut v, "to", if m.fitting.on { "Stop listening" } else { "Fit to…" }, if !x.on { .Off } else if m.fitting.on { .On } else { .Plain }, 110.0, 23.0, false, Msg.FitPhase { track: 0 })
-        teach(mut v, m, .FitPhase, 0, "")
-        // `in_lines` guesses the widths, a letter too narrow for some of these.
-        let lines = in_lines(hint, w - 12.0)
-        for i in 0..lines.len() { v.row_at("hint", i, ui.Box { h: px(15.0) }) { mut v => whole_line(mut v, "text", lines[i], 11.0, 0, TEXT) } }
+    let w = phase_fit_w(m, x.kind) - 16.0
+    v.col("fit", ui.Box { w: px(w + 16.0), h: .Fill, pad: ui.Insets { left: 0.0, top: 6.0, right: 16.0, bottom: 0.0 } }) { mut v =>
+        draw_phase_two(mut v, m, x, w, m.editor_h() - 1.0 - TABS_H - TITLE_H - 14.0)
     }
 }

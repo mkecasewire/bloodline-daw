@@ -1,0 +1,65 @@
+/// The picture of both waves in Phase fit, with reports of a real ear.
+namespace app;
+
+/// An open Phase fit on a track that follows B, which says the same.
+priv fn two_rig() -> (Rig, u32) {
+    let (r, id) = metered("Phase fit")
+    let b = r.m.song.project().tracks[1].id
+    assert r.m.song.set_device_key(id, b, false)
+    for x in fit_reports(r.m.rate(), false, [], 1.0) { assert r.m.measured_effect(id, x) }
+    r.redraw()
+    (move r, id)
+}
+
+priv fn two_now(r: Rig, id: u32) -> f64 {
+    let .Some(x) = r.m.song.device(id) else { assert false; return 0.0 }
+    r.m.phase_agrees(x.to_owned()) ?? -1.0
+}
+
+test "two equal waves lie on each other and go together 100 percent, and upside down they do the opposite" {
+    let (r, id) = two_rig()
+    assert two_now(r, id) > 99.9 && r.controls("Both waves at the last hit, together 100%").len() == 1
+    let step = r.m.fitting.points_a_second()
+    let params = [p.default for p in catalog.params(catalog.PHASEFIT)]
+    let (own, other) = two_waves(r.m.fitting.moment, step, r.m.rate(), params)
+    assert own.len() > 100 && other.view_of().any({ y => y.abs() > 0.9 })
+    for i in 0..own.len() { assert std.f64.abs(own[i] - other[i]) < 0.001 }
+    assert r.m.song.set_device_param(id, catalog.FIT_FLIP.to_u32(), 1.0)
+    r.redraw()
+    assert two_now(r, id) < 0.1 && r.controls("Both waves at the last hit, together 0%").len() == 1
+    params[catalog.FIT_FLIP] = 1.0
+    let (over, _) = two_waves(r.m.fitting.moment, step, r.m.rate(), params)
+    for i in 0..own.len() { assert std.f64.abs(over[i] + own[i]) < 0.001 }
+}
+
+test "dragging the wave delays it by as much as it moves, in one undo step" {
+    let (r, id) = two_rig()
+    let (x, y, w, h) = r.controls("Both waves at the last hit, together 100%")[0]
+    let steps = r.m.song.steps().len()
+    let .Some(ms) = r.m.fitting.ms_in(w) else { assert false; return }
+    let by = std.f64.round(w * 4.0 / ms)
+    r.drag(0, (x + 20.0, y + h / 2.0), (x + 20.0 + by, y + h / 2.0))
+    let .Some(d) = r.m.song.device(id) else { assert false; return }
+    let delay = d.params[catalog.FIT_DELAY]
+    assert std.f64.abs(delay - by / w * ms) <= 0.01 && std.f64.abs(delay - 4.0) < 0.1
+    assert r.m.song.steps().len() == steps + 1 && two_now(r, id) < 90.0
+    // The drawn wave went as far as the pointer.
+    let step = r.m.fitting.points_a_second()
+    let plain = [p.default for p in catalog.params(catalog.PHASEFIT)]
+    let late = plain.clone()
+    late[catalog.FIT_DELAY] = 24.0 * 1000.0 / step
+    let (own, _) = two_waves(r.m.fitting.moment, step, r.m.rate(), plain)
+    let (moved, _) = two_waves(r.m.fitting.moment, step, r.m.rate(), late)
+    for i in 24..own.len() { assert std.f64.abs(moved[i] - own[i - 24]) < 0.02 }
+    // It ends at the most the setting can do.
+    r.drag(0, (x + 5.0, y + h / 2.0), (x + w - 2.0, y + h / 2.0))
+    assert r.m.song.device(id) is .Some(z) && z.params[catalog.FIT_DELAY] == 10.0
+}
+
+test "after another effect is opened, or for another track, the picture waits for a new hit" {
+    let (r, id) = two_rig()
+    assert !r.m.fitting.moment.is_empty() && r.m.song.set_device_key(id, 0, false)
+    for x in fit_reports(r.m.rate(), false, [], 0.1) { assert r.m.measured_effect(id, x) }
+    r.redraw()
+    assert r.m.fitting.moment.is_empty() && r.controls("Both waves at the last hit, together 100%").is_empty()
+}

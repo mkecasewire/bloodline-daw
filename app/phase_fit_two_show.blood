@@ -1,0 +1,133 @@
+/// The two sounds of an open Phase fit, laid over each other: a few milliseconds of both at the last strong hit. The engine keeps
+/// that piece as it is before the effect (`fx.PhaseEar`), and `fx.phase_fitted` does to it here what the settings do, so the wave
+/// follows a drag at once, also in silence. Each wave is as high as the picture: what counts is where they go up and down together.
+namespace app;
+
+/// The part of the piece that is drawn. The 10 ms before it are what a delay moves into the picture.
+priv const TWO_FROM: u64 = 60
+priv const TWO_POINTS: u64 = fx.PHASE_MOMENT - TWO_FROM
+/// What the chart keeps free at its right edge.
+priv const TWO_EDGE: f64 = 6.0
+priv const TWO_HEAD_H: f64 = 24.0
+priv const TWO_MARKS_H: f64 = 14.0
+priv const TWO_BUTTON_W: f64 = 110.0
+/// Below this width the sentence goes under the button.
+priv const TWO_WIDE: f64 = 330.0
+
+/// Points of the piece in a second, 0 before anything was heard.
+fn PhaseFitting.points_a_second(f: PhaseFitting) -> f64 { if f.recent.is_empty() { 0.0 } else { f.recent[1] * 1024.0 } }
+
+/// How many milliseconds lie in a picture of this width, for a drag. None without a piece.
+fn PhaseFitting.ms_in(f: PhaseFitting, w: f64) -> Option<f64> {
+    if f.moment.is_empty() || f.points_a_second() <= 0.0 { return .None }
+    .Some(1000.0 * (TWO_POINTS - 1).to_f64() / f.points_a_second() * w / std.f64.max(1.0, w - TWO_EDGE))
+}
+
+// Takes the piece around a hit, if the report has a new one.
+fn PhaseFitting.see(mut f: PhaseFitting, piece: [f32]) { if piece[0] > 0.0 { f.moment = [y.to_f64() for y in piece[1..]] } }
+
+/// Both waves as they are drawn, from -1 to 1: this track after the settings, then the other one.
+pub fn two_waves(moment: [f64], step: f64, rate: f64, values: [f64]) -> (Vec<f64>, Vec<f64>) {
+    if moment.len() != 2 * fx.PHASE_MOMENT { return ([], []) }
+    let raw = moment[..fx.PHASE_MOMENT]
+    let other = moment[fx.PHASE_MOMENT..]
+    // By the height before the settings, so a drag does not change it.
+    (scaled(fx.phase_fitted(raw, step, rate, values), highest(raw)), scaled(other, highest(other)))
+}
+
+priv fn highest(wave: [f64]) -> f64 {
+    let most = 1.0e-9f64
+    for x in wave { most = std.f64.max(most, x.abs()) }
+    most
+}
+
+priv fn scaled(wave: [f64], most: f64) -> Vec<f64> { [std.f64.clamp(x / most, -1.0, 1.0) for x in wave[TWO_FROM..]] }
+
+priv fn phase_percent(x: Option<f64>) -> str { if x is .Some(a) { "${std.f64.round(a).to_u32()}%" } else { "\u{2013}" } }
+
+/// Moves the wave under the pointer: what goes right comes later.
+fn Model.drag_wave(mut m: Model, id: u32, d: Drag, t: Touch) {
+    let index = catalog.FIT_DELAY.to_u32()
+    let .Some((p, stored)) = m.setting(id, index) else { return }
+    let .Some(ms) = m.fitting.ms_in(t.width) else { return }
+    let old = m.held_from(m.setting_control(id, index)) ?? stored
+    let by = (t.x - d.x) / std.f64.max(1.0, t.width) * ms * if d.shift { 0.1 } else { 1.0 }
+    let want = if by == 0.0 { old } else { std.f64.round((old + by) * 100.0) / 100.0 }
+    let _ = write_setting(mut m, id, index, std.f64.clamp(want, p.min, p.max))
+}
+
+/// Draws the picture with its numbers and the button in a box of this size.
+pub fn draw_phase_two(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let now = m.phase_agrees(x)
+    let plain = session.Device { params: [p.default for p in catalog.params(catalog.PHASEFIT)], ..x.clone() }
+    let before = m.phase_agrees(plain)
+    let wide = w >= TWO_WIDE
+    let high = h - TWO_HEAD_H - TWO_MARKS_H - if wide { 30.0 } else { 58.0 }
+    let shown = m.fitting.key == x.key && x.key != 0 && !m.fitting.moment.is_empty() && m.fitting.points_a_second() > 0.0
+    let hint = if !x.on { "Switch the effect on to fit it." }
+        else if m.fitting.on { "Listening… ${std.f64.floor(m.fitting.seconds()).to_u32()} of 8 seconds. Only moments with both tracks count." }
+        else if x.key == 0 { "Choose the other recording of the same sound." }
+        else if !shown { "Play a part with both tracks to see how well they go together." }
+        else { "Drag the blue wave onto the grey one, which is the other track." }
+    v.stack("two", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        let bold = ui.Font.sized(15.0, ui.FACE_SEMIBOLD)
+        write(mut v, "Together now", 0.0, 4.0, 76.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+        write(mut v, phase_percent(now), 76.0, 0.0, 50.0, 19.0, if x.on { LINK } else { DIM_TEXT }, bold)
+        write(mut v, "Before", w - 92.0, 4.0, 42.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        write(mut v, phase_percent(before), w - 50.0, 0.0, 50.0, 19.0, DIM_TEXT, ui.Font.aligned(15.0, ui.FACE_SEMIBOLD, .Right))
+        if shown {
+            let step = m.fitting.points_a_second()
+            for ms in [0.0f64, 10.0, 20.0] {
+                let at = (w - TWO_EDGE) * ((fx.PHASE_BEFORE - TWO_FROM).to_f64() + ms * step / 1000.0) / (TWO_POINTS - 1).to_f64()
+                write(mut v, if ms == 0.0 { "Hit" } else { "+${ms.to_u32()} ms" }, at - 24.0, TWO_HEAD_H + high + 1.0, 48.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Center))
+            }
+        }
+        phase_part(mut v, "plot", 0.0, TWO_HEAD_H, w, high) { mut v =>
+            block(mut v, 0.0, 0.0, w, high, rgb(RULE))
+            block(mut v, 1.0, 1.0, w - 2.0, high - 2.0, rgb(FIELD))
+            if shown { draw_two_waves(mut v, m, x, phase_percent(now), w, high) }
+        }
+        let foot = TWO_HEAD_H + high + TWO_MARKS_H + 4.0
+        phase_part(mut v, "fit", 0.0, foot, TWO_BUTTON_W, 23.0) { mut v =>
+            button(mut v, "to", if m.fitting.on { "Stop listening" } else { "Fit to…" }, if !x.on { .Off } else if m.fitting.on { .On } else { .Plain }, TWO_BUTTON_W, 23.0, false, Msg.FitPhase { track: 0 })
+            teach(mut v, m, .FitPhase, 0, "")
+        }
+        let (left, top): (f64, f64) = if wide { (TWO_BUTTON_W + 10.0, foot - 2.0) } else { (0.0, foot + 26.0) }
+        // `in_lines` guesses the widths, a letter too narrow for some of these.
+        phase_part(mut v, "hint", left, top, w - left, 30.0) { mut v =>
+            let lines = in_lines(hint, w - left - 12.0)
+            v.col("lines", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                for i in 0..lines.len() { v.row_at("line", i, ui.Box { h: px(15.0) }) { mut v => whole_line(mut v, "text", lines[i], 11.0, 0, TEXT) } }
+            }
+        }
+    }
+}
+
+priv fn draw_two_waves(mut v: ui.View<Msg>, m: Model, x: session.Device, agrees: str, w: f64, h: f64) {
+    let step = m.fitting.points_a_second()
+    let (own, other) = two_waves(m.fitting.moment, step, m.rate(), x.params)
+    let names = [{
+        let ms = (i.to_f64() - (fx.PHASE_BEFORE - TWO_FROM).to_f64()) * 1000.0 / step
+        "${std.text.fmt_f64_fixed(ms, 1)} ms"
+    } for i in 0..TWO_POINTS]
+    let data = poraui.ChartData.new(names, [
+        poraui.ChartSeries { label: if x.key != 0 { track_name(m, x.key) } else { "The other track" }, values: other, color: .Some(pora(OFF_TEXT)) }
+        poraui.ChartSeries { label: "This track", values: own, color: .Some(pora(if x.on { LINK } else { BUTTON_EDGE })) }
+    ], .Percent).with_range(.Some(-1.0), .Some(1.0))
+    // Without motion: the wave lies where the hand has it.
+    let spec = poraui.Chart {
+        width: w.to_f32(), height: h.to_f32(), curve: .Linear, axes: false, legend: false, tooltip: false, animate: false, ticks: .Some(2)
+        ground: .Some(pora(FIELD))
+    }
+    poraui.line_chart(mut v, "waves", "Both waves at the last hit, together $agrees", data, m.fitting.look, pora_theme(m), spec, { event => Msg.PhaseLook { event } })
+    // The pointer moves the wave, and the keys read the chart below.
+    v.rect("wave", ui.Box { w: .Fill, h: .Fill })
+    v.decorative()
+    v.on_input(|move e| { pointer(m, e, .PhaseWave { id: x.id }) })
+}
+
+priv fn phase_part(mut v: ui.View<Msg>, key: str, x: f64, y: f64, w: f64, h: f64, body: |mut ui.View<Msg>| -> ()) {
+    v.stack("$key-place", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x.to_f32(), top: y.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.stack(key, ui.Box { w: px(w), h: px(h) }, body)
+    }
+}

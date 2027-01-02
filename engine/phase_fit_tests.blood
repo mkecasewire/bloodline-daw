@@ -29,10 +29,10 @@ test "an open phase fit reports what it needs to find the delay of the other tra
         assert e.play(0.0)
         let _ = render(mut e, 80_000, block)
         let small: Vec<f32> = [1.0]
-        assert e.read_watch(mut small) == WATCHED + fx.PHASE_HEARD && small[0] == 1.0
-        let out: Vec<f32> = Vec.filled(WATCHED + fx.PHASE_HEARD, 9.0)
+        assert e.read_watch(mut small) == WATCHED + fx.PHASE_HEARD + fx.PHASE_SEEN && small[0] == 1.0
+        let out: Vec<f32> = Vec.filled(WATCHED + fx.PHASE_HEARD + fx.PHASE_SEEN, 9.0)
         assert e.read_watch(mut out) == out.len()
-        let heard = [x.to_f64() for x in out[WATCHED..]]
+        let heard = [x.to_f64() for x in out[WATCHED..WATCHED + fx.PHASE_HEARD]]
         let rate = e.rate
         let .Some(got) = fx.best_phase_fit(heard, rate) else { assert false; return }
         assert std.f64.abs(got.values[catalog.FIT_DELAY] - 48_000.0 / rate) < 0.05 * 48_000.0 / rate

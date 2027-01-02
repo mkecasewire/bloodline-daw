@@ -153,3 +153,37 @@ test "ten seconds of noise at full level with each setting at its ends stay fini
         } }
     }
 }
+
+test "the ear keeps 40 ms around the last hit of both sounds, and the settings move it as the effect moves the sound" {
+    let rate = 48_000.0
+    let sound = plucked(rate, 1.0)
+    let late = fitted(rate, [(catalog.FIT_DELAY, 3.0), (catalog.FIT_TURN, 1.0), (catalog.FIT_FLIP, 1.0)], sound)
+    let .Some(e) = move PhaseEar.new(rate.to_f32()) else { assert false; return }
+    let out: Vec<f32> = Vec.filled(PHASE_HEARD + PHASE_SEEN, 9.0)
+    e.read(mut out)
+    assert out[PHASE_HEARD] == 0.0
+    e.feed(sound, sound, late, late)
+    e.read(mut out)
+    let piece = [x.to_f64() for x in out[PHASE_HEARD + 1..]]
+    assert out[PHASE_HEARD] == 1.0
+    let (own, other) = (piece[..PHASE_MOMENT], piece[PHASE_MOMENT..])
+    let most = 0.0f64
+    for x in own { most = std.f64.max(most, x.abs()) }
+    assert most > 0.05
+    let moved = phase_fitted(own, 6000.0, rate, [1.0, 3.0, 1.0, 120.0, 0.7, 100.0])
+    let same = phase_fitted(own, 6000.0, rate, [0.0, 0.0, 0.0, 120.0, 0.7, 100.0])
+    for i in 0..PHASE_MOMENT { assert std.f64.abs(same[i] - own[i]) < 1.0e-4 }
+    for i in 70..PHASE_MOMENT { assert std.f64.abs(moved[i] - other[i]) < 0.05 * most }
+    // Once told, it is not new again, and a sound alone is none.
+    e.read(mut out)
+    assert out[PHASE_HEARD] == 0.0
+    e.reset()
+    let none: Vec<f32> = Vec.filled(sound.len(), 0.0)
+    e.feed(sound, sound, none, none)
+    e.read(mut out)
+    assert out[PHASE_HEARD] == 0.0
+    // A delay between two points is smooth up to the end: a ramp stays one.
+    let ramp = [i.to_f64() / 240.0 for i in 0..240u64]
+    let half = phase_fitted(ramp, 6000.0, rate, [0.0, 2.25, 0.0, 120.0, 0.7, 100.0])
+    for i in 61..240u64 { assert std.f64.abs(half[i] - half[i - 1] - 1.0 / 240.0) < 0.001 }
+}
