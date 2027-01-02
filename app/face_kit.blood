@@ -31,22 +31,28 @@ priv fn studio_dials(mut v: ui.View<Msg>, m: Model, x: session.Device, left: f64
 }
 
 priv fn studio_kit(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, chosen: u64) {
-    picture(mut v, "kit-room-1", 0, 16.0, 16.0, 632.0, 414.0)
-    // The two wall lamps show how much room is in the mix.
-    let light = 340.0 * m.travel_now(x, catalog.AK_ROOM)
-    if light > 0.0 {
-        for left in [16.0f64, 628.0] {
-            picture(mut v, "kit-lamp-1", 0, left, 223.0 - light / 2.0, 20.0, light)
+    let scale = kit_room_scale(m.travel_now(x, catalog.AK_DISTANCE), m.travel_now(x, catalog.AK_ROOM_LENGTH))
+    let left = 332.0 - 316.0 * scale
+    let top = 223.0 - 207.0 * scale
+    picture(mut v, "kit-room-1", 0, left, top, 632.0 * scale, 414.0 * scale)
+    for (index, name, x0, y0) in [(catalog.AK_CLOSE, "Close", 134.0, 404.0), (catalog.AK_ABOVE, "Above", 422.0, 16.0), (catalog.AK_ROOM, "Room", 492.0, 404.0)] {
+        kit_spotlight_card(mut v, m, x, index, name, x0, y0)
+        write(mut v, "$name mic", x0, y0 + 5.0, 108.0, 16.0, STUDIO_IVORY, ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center))
+        let beam = kit_beam(m.travel_now(x, index))
+        if beam > 0.0 {
+            picture(mut v, "kit-lamp-1", 0, x0 + 44.0, if index == catalog.AK_ABOVE { y0 + 26.0 } else { y0 - beam }, 20.0, beam)
         }
     }
     let lit = m.lit_keys(d.track)
     for i in 0..KIT_PIECES.len() {
-        let p = KIT_PIECES[i]
-        let (cx, cy, _, h) = STUDIO_HITS[i]
-        let hit = i == 0 && lit[catalog.AK_LOWEST.to_u64()]
-        for (key, _, _) in p.strikes { if key > 0 && lit[key.to_u64()] { hit = true } }
-        if hit { picture(mut v, "kit-light-9", i.to_u32(), cx + 16.0 - 88.0, cy + 16.0 - 84.0, 176.0, 168.0) }
-        if i == chosen { picture(mut v, "kit-mark-1", 0, cx + 6.0, cy + h * 0.4, 20.0, 20.0) }
+        let (cx, cy, w, h) = STUDIO_HITS[i]
+        if kit_strike(i, lit) is .Some(radius) {
+            // The illuminated skin dips; a cymbal tips farther at the edge.
+            let dip = if KIT_PIECES[i].metal { 7.0 } else { 3.0 }
+            picture(mut v, "kit-light-9", i.to_u32(), left + (cx - 88.0) * scale, top + (cy - 84.0 + dip) * scale, 176.0 * scale, (168.0 - dip) * scale)
+            picture(mut v, "kit-light-9", i.to_u32(), left + (cx + radius * w * 0.45 - 19.0) * scale, top + (cy - 18.0) * scale, 38.0 * scale, 36.0 * scale)
+        }
+        if i == chosen { picture(mut v, "kit-mark-1", 0, left + cx * scale - 10.0, top + (cy + h * 0.4) * scale - 10.0, 20.0, 20.0) }
     }
     // Both overheads share one distance. The knob below also gives keyboard access and an exact value.
     let id = x.id
@@ -56,9 +62,9 @@ priv fn studio_kit(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, ch
         let p = KIT_PIECES[i]
         let (cx, cy, w, h) = STUDIO_HITS[i]
         let key = if i == chosen { catalog.DRUM_FIRST + d.pad } else { p.strikes[0].0 }
-        at_place(mut v, i, cx + 16.0 - w / 2.0, cy + 16.0 - h / 2.0) { mut v =>
+        at_place(mut v, i, left + (cx - w / 2.0) * scale, top + (cy - h / 2.0) * scale) { mut v =>
             let clear = invisible(mut v)
-            v.button_box("piece", p.name, px(w), px(h), clear, Msg.Instrument { msg: .Kit { msg: .Tap { key } } })
+            v.button_box("piece", p.name, px(w * scale), px(h * scale), clear, Msg.Instrument { msg: .Kit { msg: .Tap { key } } })
             v.describe(if i == chosen { ui.SELECTED | ui.SELECTABLE } else { ui.SELECTABLE }, m.taught(.KitPiece, "MIDI key $key"))
             v.on_input(|move e| {
                 match e.kind {
