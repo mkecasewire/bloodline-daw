@@ -15,6 +15,8 @@ priv const WHICH_HEAD_H: f64 = 26.0
 priv const WHICH_NAMES_H: f64 = 15.0
 priv const WHICH_SLIDER_H: f64 = 24.0
 priv const WHICH_LAST_H: f64 = 20.0
+// The names of the sliders, where there is room.
+priv const WHICH_WORD_W: f64 = 54.0
 // The middle of a thumb of a slider at its end.
 priv const WHICH_THUMB: f64 = 12.0
 // The rate of the effects that follow the hand. They only count and compare, so the lowest will do.
@@ -41,7 +43,8 @@ pub struct WhichNow {
     priv notes: Vec<session.WhichNote> = []
     /// What the hand played last, each with its beat.
     priv hand: Vec<(f64, WhichPoint)> = []
-    priv pass: Option<WhichHand> = .None
+    /// Boxed, because the whole state of the app must stay below the 1 MiB that Blood can move at once.
+    priv pass: Option<std.Box<WhichHand>> = .None
 }
 
 // The effect as the engine has it for the hand, and once more without its limit for how many sound, which tells why a note is missing.
@@ -92,9 +95,10 @@ priv fn WhichHand.turn(mut h: WhichHand, input: [notefx.Event], bpm: f64, frames
 /// Brings the effects that follow the hand to this moment. A start, a stop and a jump begin their count again, as in the engine.
 pub fn Model.pass_which(mut m: Model) {
     let (now, playing, bpm, at) = (m.clock.now, m.clock.playing, m.bpm().at(m.playhead()), m.playhead())
-    if playing && !(m.which.pass is .Some(h) && h.playing) { m.which.hand.clear() }
+    if playing && !(m.which.pass is .Some(h) && h.view().playing) { m.which.hand.clear() }
     let held = std.mem.replace(mut m.which.pass, .None)
-    let .Some(h) = move held else { return }
+    let .Some(box) = move held else { return }
+    let h = (move box).into_inner()
     let passed = (now - std.num.min(now, h.now)).to_f64() / 1000000000.0 * bpm / 60.0
     let left = if playing { at - h.beat } else { std.f64.min(8.0, passed) }
     h.now = now
@@ -111,22 +115,23 @@ pub fn Model.pass_which(mut m: Model) {
         h.turn([], part * 60.0 * WHICH_RATE / frames, frames.to_u64())
         left -= part
     }
-    m.which.pass = .Some(move h)
+    m.which.pass = .Some(std.Box.new(move h))
 }
 
 /// A key of the hand went down or up.
 pub fn Model.which_key(mut m: Model, pitch: u32, velocity: f64, on: bool) {
     if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return }
     let .Some(d) = m.which_by_hand() else { m.which.pass = .None; return }
-    if !(m.which.pass is .Some(h) && h.device == d.id) {
+    if !(m.which.pass is .Some(h) && h.view().device == d.id) {
         let .Some(real) = move notefx.Effect.new(.Pass, WHICH_RATE) else { return }
         let .Some(counts) = move notefx.Effect.new(.Pass, WHICH_RATE) else { return }
         m.which.hand.clear()
-        m.which.pass = .Some(WhichHand { device: d.id, real: move real, counts: move counts, beat: m.playhead(), now: m.clock.now, playing: m.clock.playing })
+        m.which.pass = .Some(std.Box.new(WhichHand { device: d.id, real: move real, counts: move counts, beat: m.playhead(), now: m.clock.now, playing: m.clock.playing }))
     }
     m.pass_which()
     let held = std.mem.replace(mut m.which.pass, .None)
-    let .Some(h) = move held else { return }
+    let .Some(box) = move held else { return }
+    let h = (move box).into_inner()
     for i in 0..d.params.len() {
         let index = i.to_u32()
         let value = if index == catalog.PASS_OTHERS { 0.0 } else { d.params[i] }
@@ -140,7 +145,7 @@ pub fn Model.which_key(mut m: Model, pitch: u32, velocity: f64, on: bool) {
         if m.which.hand.len() >= WHICH_HAND { let _ = m.which.hand.remove(0) catch { std.NotFound { .. } => return } }
         m.which.hand.push((m.playhead(), WhichPoint { pitch, velocity, plays, counted, down: true }))
     }
-    m.which.pass = .Some(move h)
+    m.which.pass = .Some(std.Box.new(move h))
     if m.which.device == d.id { m.stale = true }
 }
 
@@ -168,7 +173,7 @@ pub fn Model.which_points(m: Model, x: session.Device) -> Vec<WhichPoint> {
             lo += 1
         }
     }
-    if !(m.which.pass is .Some(h) && h.device == x.id) { return out }
+    if !(m.which.pass is .Some(h) && h.view().device == x.id) { return out }
     let played: Vec<WhichPoint> = []
     let (song, newest) = (m.playhead(), 0.0f64)
     for i in 0..m.which.hand.len() {
@@ -222,7 +227,7 @@ priv fn which_places(w: f64, h: f64) -> (Frame, Frame, Frame) {
     let field = Frame { x: PLOT_X, y: WHICH_HEAD_H, w: wide, h: high }
     let half = std.f64.floor((wide - 12.0) / 2.0)
     let y = field.y + field.h + WHICH_NAMES_H
-    let word = if wide < 300.0 { 0.0 } else { 46.0 }
+    let word = if wide < 300.0 { 0.0 } else { WHICH_WORD_W }
     (field, Frame { x: PLOT_X + word, y, w: half - word, h: WHICH_SLIDER_H }, Frame { x: PLOT_X + half + 12.0 + word, y, w: half - word, h: WHICH_SLIDER_H })
 }
 
@@ -318,8 +323,8 @@ pub fn draw_which_notes(mut v: ui.View<Msg>, m: Model, x: session.Device, stored
         v.decorative()
         draw_which_field(mut v, m, x, points, f)
         if keys.x > PLOT_X {
-            write(mut v, "Keys", PLOT_X, keys.y + 5.0, 46.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
-            write(mut v, "Strength", strength.x - 46.0, keys.y + 5.0, 46.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            write(mut v, "Keys", PLOT_X, keys.y + 5.0, WHICH_WORD_W, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            write(mut v, "Strength", strength.x - WHICH_WORD_W, keys.y + 5.0, WHICH_WORD_W, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
         }
     }
     which_slider(mut v, m, stored, "keys", "Keys that play", keys, catalog.PASS_LOW, poraui.RangeSlider { min: 0.0, max: 127.0, step: 1.0, width: keys.w.to_f32(), show_label: false })

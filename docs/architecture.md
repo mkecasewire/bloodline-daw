@@ -2423,6 +2423,9 @@ main track, and the settings of one effect in it. Which track and effect it show
 ranges come from `catalog`, so a new kind of effect appears without new code; a few have a drawing of their
 own, which repeats the formula of `fx/equaliser.blood`.
 
+The field of Which notes is in `app/which_notes_area_show.blood`. `Session.which_notes` says what becomes of each note of a clip, by running
+them through `notefx` as the plan does, and the keys of the hand go through a `notefx.Effect` of the app.
+
 The pictures of the other effects are in `app/effect_pictures.blood`. What they show comes from `fx/pictures.blood`, which runs an effect on
 a short sound or uses its formulas, so `app` depends on `fx` for these functions only. Its tests hold them to what the effects do.
 Handles go through `write_setting`, like the sliders.

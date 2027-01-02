@@ -11,6 +11,8 @@ takes the marks away.
 
 ## January 2027
 
+- **See which notes get through.** [Which notes](note-effects.md) has a field of keys and strengths. Drag it,
+  a side or a corner, and what lies in it plays. Each note lights up, and a sentence says why the last one was left out.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
