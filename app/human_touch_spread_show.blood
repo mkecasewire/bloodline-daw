@@ -1,0 +1,63 @@
+/// Human touch. Use the same note processor and its song position seed, including the preceding strokes.
+namespace app;
+
+priv fn human_stroke(keys: [notes.Note], p: [f64], bpm: f64) -> Vec<notefx.Event> {
+    if keys.is_empty() { return [] }
+    let .Some(effect) = notefx.Effect.new(.Human, 8000.0) else { return [] }
+    for i in 0..p.len() { let _ = effect.set(i.to_u32(), p[i]) }
+    let rate = 480000.0 / bpm
+    let last = keys[keys.len() - 1].start
+    let base = keys[0].start
+    let newest = std.f64.round((last - base) * rate).to_u64()
+    let end = newest + 2001
+    let out: Vec<notefx.Event> = []
+    let next = 0u64
+    let at = 0u64
+    while at < end {
+        let count = std.num.min(notefx.MAX_BLOCK, end - at)
+        let input: Vec<notefx.Event> = []
+        while next < keys.len() {
+            let n = keys[next]
+            let frame = std.f64.round((n.start - base) * rate).to_u64()
+            if frame >= at + count { break }
+            input.push(notefx.Event { frame: frame - at, pitch: n.pitch.to_u32(), velocity: n.velocity, on: true })
+            next += 1
+        }
+        if !effect.process(input, notefx.Time { beat: base + at.to_f64() / rate, bpm, playing: true }, count) { return [] }
+        for e in effect.events() {
+            if e.on && at + e.frame >= newest { out.push(notefx.Event { frame: at + e.frame - newest, ..e }) }
+        }
+        at += count
+    }
+    out.sort_by { a, b => a.pitch.cmp(b.pitch) }
+    out
+}
+
+priv fn human_touch_spread_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let keys = note_picture_keys(m)
+    if keys.is_empty() || !x.on {
+        write(mut v, if x.on { "Play a chord to see the stroke" } else { "Human touch is off" }, 4.0, h / 2.0 - 8.0, w - 8.0, 16.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Center))
+        return
+    }
+    let bpm = m.bpm().at(keys[keys.len() - 1].start)
+    let .Some(memo) = v.begin_memo("stroke", mix(note_picture_stamp(keys, x, w, h), bpm.to_bits())) else { return }
+    defer { v.end_memo(move memo) }
+    let hits = human_stroke(keys, x.params, bpm)
+    if hits.is_empty() { return }
+    let descending = hits[0].frame > hits[hits.len() - 1].frame
+    let span = std.f64.max(20.0, x.params[catalog.HUMAN_STRUM.to_u64()] + x.params[catalog.HUMAN_LATE.to_u64()])
+    let chance = x.params[catalog.HUMAN_STRENGTH.to_u64()] / 100.0
+    let direction = if descending { "← High to low" } else { "Low to high →" }
+    write(mut v, "$direction   ·   ${short_number(x.params[0], 1)} ms", 8.0, 4.0, w - 16.0, 16.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+    let data = poraui.ChartData.new([m.pitch_text(e.pitch.to_i32()) for e in hits], [
+        poraui.ChartSeries { label: "Start", values: [e.frame.to_f64() / (8.0 * span) for e in hits], color: .Some(pora(FIELD)) }
+        poraui.ChartSeries { label: "Strength", values: [e.velocity for e in hits], color: .Some(pora(LINK)) }
+        poraui.ChartSeries { label: "Chance", values: [std.f64.min(1.0 - e.velocity, e.velocity * chance) for e in hits], color: .Some(pora(MAP_VIEW)) }
+    ], .Decimal).with_range(.Some(0.0), .Some(2.0))
+    v.col("bars", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
+        poraui.bar_chart(mut v, "notes", "Human touch", data, poraui.ChartState.new(), pora_theme(m), poraui.Chart {
+            width: w.to_f32(), height: (h - 24.0).to_f32(), horizontal: true, stack: .Sum, axes: false, grid: false
+            legend: false, animate: false, tooltip: false, disabled: true, bar_radius: 0.0
+        }) { _ => .Hover { grab: .None } }
+    }
+}

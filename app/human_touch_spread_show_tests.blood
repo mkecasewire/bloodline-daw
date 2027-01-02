@@ -1,0 +1,14 @@
+namespace app;
+
+test "human touch bars start with the highest pitch for the high-first stroke and span the full strum" {
+    let keys = [notes.Note { pitch, start: 1.0, length: 0.5 } for pitch in [60i32, 64, 67]]
+    let p = [150.0f64, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    let hits = human_stroke(keys, p, 120.0)
+    assert hits.len() == 3 && hits[2].pitch == 67 && hits[2].frame == 0
+    assert hits[1].frame == 600 && hits[0].frame == 1200
+    p[1] = 0.0
+    p[2] = 100.0
+    let reverse = human_stroke(keys, p, 90.0)
+    assert reverse[0].frame == 0 && reverse[1].frame > 600 && reverse[2].frame == 1200
+    assert human_stroke([], p, 90.0).is_empty()
+}
