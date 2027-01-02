@@ -17,7 +17,7 @@ priv fn note_echo_levels(p: [f64]) -> Vec<f64> {
     levels
 }
 
-priv fn Model.start_echo_light(mut m: Model) {
+fn Model.start_echo_light(mut m: Model) {
     let .Some(d) = m.dock else { return }
     if m.live_track() != d.track { return }
     let .Some(x) = m.song.device(d.device) else { return }
@@ -27,7 +27,7 @@ priv fn Model.start_echo_light(mut m: Model) {
     m.stale = true
 }
 
-priv fn Model.tick_echo_lights(mut m: Model) {
+fn Model.tick_echo_lights(mut m: Model) {
     if m.live_play.echo_keys.is_empty() { return }
     m.stale = true
     if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.NOTE_ECHO && x.on {
