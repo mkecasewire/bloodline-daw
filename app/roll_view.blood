@@ -119,7 +119,7 @@ priv fn quantise_w(r: Roll) -> f64 { if r.clips.len() > 1 { 80.0 } else { 60.0 }
 priv fn roll_tools_fit(r: Roll) -> u64 {
     let room = r.w - FILES_W
     let base = grid_button_x(r) + 78.0 + 9.0
-    let widths: [f64; 8] = [112.0, ROLL_TOOL_W, ROLL_TOOL_W, quantise_w(r), ROLL_TOOL_W, 48.0, PARTS_GROUP_W, 84.0]
+    let widths = optional_widths(r)
     let total = base
     for w in widths { total += TOOL_GAP + w }
     if total <= room { return widths.len() }
@@ -136,6 +136,15 @@ priv fn roll_tools_fit(r: Roll) -> u64 {
     fit
 }
 
+priv fn optional_widths(r: Roll) -> [f64; 8] { [112.0, ROLL_TOOL_W, ROLL_TOOL_W, quantise_w(r), ROLL_TOOL_W, 48.0, PARTS_GROUP_W, 84.0] }
+
+/// Where the optional tool with this place in the row begins, for the menu below it.
+pub fn roll_tool_x(r: Roll, at: u64) -> f64 {
+    let x = grid_button_x(r) + 78.0 + TOOL_GAP
+    for w in optional_widths(r)[0..at] { x += w + TOOL_GAP }
+    x
+}
+
 priv fn grid_button_x(r: Roll) -> f64 { 9.0 + (if r.bending { 3.0 } else { 2.0 }) * (ROLL_TOOL_W + TOOL_GAP) }
 
 priv fn roll_button(mut v: ui.View<Msg>, r: Roll, key: str, label: str, glyph: str, on: bool, grab: RollGrab, move msg: RollMsg) {
@@ -145,7 +154,7 @@ priv fn roll_button(mut v: ui.View<Msg>, r: Roll, key: str, label: str, glyph: s
         let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
         v.button_box("press", label, .Fill, .Fill, style, ask(move msg))
         if grab is .ZoomButton { v.describe(0, "The command Show the whole clip shows all of it again") }
-        else { v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if grab is .FoldButton && r.fold is .Scale { "In scale" } else { "" }) }
+        else { v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if grab is .FoldButton && r.fold is .Scale { "In scale" } else if grab is .FoldButton && !r.drums.is_empty() { "Only the drums of this kit" } else { "" }) }
         v.on_input(|move e| {
             match e.kind {
                 .Move if r.drag.is_none() && r.hover != grab => .Send(ask(.Hover { grab }))
@@ -563,7 +572,7 @@ priv fn draw_roll_menu(mut v: ui.View<Msg>, r: Roll) {
                 for i in 0..ROLL_STEPS.len() { roll_choice(mut v, i, ROLL_STEPS[i].0, 124.0, r.step == i, ask(.Step { ix: i })) }
             }
         }
-        .Scale => roll_menu(mut v, grid_button_x(r) + 78.0 + TOOL_GAP, ROLL_TOOLS_H - 4.0, 310.0, 12) { mut v =>
+        .Scale => roll_menu(mut v, roll_tool_x(r, 0), ROLL_TOOLS_H - 4.0, 310.0, 12) { mut v =>
             v.row("both", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.col("tonics", ui.Box { w: px(50.0) }) { mut v =>
                     for i in 0..12u64 { roll_choice(mut v, i, r.note_names.tone(i.to_i32()), 50.0, r.tonic.to_u64() == i, ask(.Tonic { tonic: i.to_i32() })) }

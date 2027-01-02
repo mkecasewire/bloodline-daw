@@ -23,3 +23,21 @@ test "note tool icons fill on selection by name or key" {
     r.push("Fold the keys")
     assert tool_paint(r).contains("\u{4}layers on")
 }
+
+test "the menus of the note tools open below their buttons" {
+    let r = Rig.new()
+    let _ = on(mut r.m, Msg.NewNotes { track: 0 }, ui.Cmds.new())
+    r.redraw()
+    let .Some(n) = r.m.notes else { assert false; return }
+    assert std.f64.abs(FILES_W + roll_tool_x(n.roll, 6) - r.control("Other parts").0) < 2.0
+    let (left, y, w, h) = r.control("Change notes…")
+    r.click(0, left + w / 2.0, y + h / 2.0)
+    assert std.f64.abs(r.control("Octave up").0 - left) < 8.0
+}
+
+test "the buttons of a clip without a word say their name and key" {
+    let r = Rig.new()
+    for (topic, start) in [(Topic.Split, "Split (Ctrl+E). "), (.Duplicate, "Duplicate (Ctrl+D). "), (.Delete, "Delete (Delete). ")] {
+        assert (r.m.explanation(topic) ?? "").starts_with(start)
+    }
+}

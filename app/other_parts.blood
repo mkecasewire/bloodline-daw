@@ -2,8 +2,6 @@
 namespace app;
 
 priv const PART_W: f64 = 176.0
-/// How far the button is into the tools of the note editor.
-priv const PARTS_X: f64 = 616.0
 
 /// Which other parts show behind the notes. Kept while the app is open.
 pub struct Parts { pub on: bool = false, pub hidden: Vec<u32> = [] }
@@ -113,7 +111,7 @@ pub fn draw_parts_menu(mut v: ui.View<Msg>, r: Roll) {
     let listed = std.num.min(count, tall * wide)
     let rows = std.num.clamp(listed, 1, tall)
     let w = std.num.max(1, (listed + tall - 1) / tall).to_f64() * PART_W
-    let x = std.f64.max(4.0, std.f64.min(PARTS_X, r.w - FILES_W - w - 8.0))
+    let x = std.f64.max(4.0, std.f64.min(roll_tool_x(r, 6), r.w - FILES_W - w - 8.0))
     roll_menu(mut v, x, ROLL_TOOLS_H - 4.0, w, rows + 1) { mut v =>
         v.row("lists", ui.Box { w: .Fill, h: px(rows.to_f64() * MENU_ITEM_H) }) { mut v =>
             if count == 0 { write(mut v, "No other notes at this time", 8.0, 3.0, w - 16.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
