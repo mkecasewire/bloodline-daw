@@ -22,6 +22,11 @@ test "the panel asks for Main, then the chosen track and one beside it, and for 
     r.press_button("Chosen track")
     r.press_button("Next track to compare with")
     assert [x.source for x in r.m.mix_view.seen] == [a, b] && r.m.effects == [(VIEW_MIX, 0.0), (VIEW_MIX, 0.0)]
+    assert r.m.viewed(0, view_report(a, 1.0, 1.0, 442.0, 10, 20))
+    assert r.m.viewed(1, view_report(b, 1.0, 1.0, 442.0, 30, 40))
+    let levels = meters_spectrum_levels(r.m)
+    assert levels.series() == 2 && levels.name(0) == mix_source_name(r.m, a) && levels.name(1) == mix_source_name(r.m, b)
+    assert levels.value(0, 15) == -24.0 && levels.value(1, 15) == -80.0
     // The panel follows another choice. A track is not compared with itself, nor with one that is gone.
     choose_track(mut r.m, b)
     r.redraw()
@@ -133,6 +138,9 @@ test "the spectrum chart keeps the bands in dB" {
     let data = meters_spectrum_data(r.m)
     // The floor is −90, and the area above it reaches the band in dB: −90 + 66 = −24.
     assert data.value(0, 15) == -90.0 && data.value(1, 15) == 66.0 && data.value(1, 0) == 10.0
+    let levels = meters_spectrum_levels(r.m)
+    assert levels.series() == 1 && levels.name(0) == "Main"
+    assert "${levels.name(0)} ${levels.text(levels.value(0, 15))}" == "Main -24 dB"
     assert data.value(2, 15) == -24.0 && data.text(-20.0).contains("dB")
 }
 

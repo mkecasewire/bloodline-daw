@@ -223,20 +223,44 @@ priv fn meters_spectrum_behind(m: Model) -> Option<poraui.ChartData> {
     .Some(meters_chart_data(move labels, move series))
 }
 
+/// PoraUI reads the raw series for both the pointer and the spoken description.
+/// Only the outlines take input. Their values are actual levels, never heights above the floor.
+priv fn meters_spectrum_levels(m: Model) -> poraui.ChartData {
+    let labels: Vec<str> = [hz_text(band_hz(b.to_f64())) for b in 0..V_BANDS]
+    let series: Vec<poraui.ChartSeries> = []
+    let seen = m.mix_view.seen.view_of()
+    for i in 0..seen.len() {
+        if seen[i].values.is_empty() { continue }
+        let ink = if i == 0 { METER_LEVEL } else { METER_OTHER }
+        series.push(poraui.ChartSeries { label: mix_source_name(m, seen[i].source), values: meters_band_dbs(seen[i].values, true), color: .Some(pora(ink)) })
+    }
+    meters_chart_data(move labels, move series)
+}
+
 priv fn meters_spectrum(mut v: ui.View<Msg>, m: Model, left: f64, top: f64, w: f64, h: f64, large: bool) {
     let t = pora_theme(m)
     let data = meters_spectrum_data(m)
     let spec = poraui.Chart {
         width: w.to_f32(), height: h.to_f32(), stretch: true, curve: .Linear, stack: .Sum, grid: large, axes: large
-        legend: false, tooltip: large, animate: false, from_zero: true
+        legend: false, tooltip: false, disabled: true, animate: false, from_zero: true
     }
     let pad = ui.Insets { left: left.to_f32(), top: top.to_f32(), right: 0.0, bottom: 0.0 }
     v.stack(if large { "spectrum" } else { "spectrum-small" }, ui.Box { w: px(w), h: px(h), pad }) { mut v =>
+        let paint = pora_theme(m)
+        paint.disabled_opacity = 1.0
+        let idle = poraui.ChartState.new()
         if meters_spectrum_behind(m) is .Some(behind) {
-            let quiet = poraui.Chart { grid: false, axes: large, tooltip: false, ..spec }
-            poraui.area_chart(mut v, "behind", "Spectrum beside", behind, m.mix_view.spectrum_state, t, quiet) { event => Msg.MixView { msg: .Chart { event } } }
+            let quiet = poraui.Chart { grid: false, ..spec }
+            poraui.area_chart(mut v, "behind", "Spectrum beside", behind, idle, paint, quiet) { event => Msg.MixView { msg: .Chart { event } } }
         }
-        poraui.area_chart(mut v, "area", "Spectrum", data, m.mix_view.spectrum_state, t, spec) { event => Msg.MixView { msg: .Chart { event } } }
+        poraui.area_chart(mut v, "area", "Spectrum fill", data, idle, paint, spec) { event => Msg.MixView { msg: .Chart { event } } }
+        if large {
+            let levels = meters_spectrum_levels(m)
+            if levels.series() > 0 {
+                let lines = poraui.Chart { grid: false, stack: .Off, disabled: false, tooltip: true, ..spec }
+                poraui.line_chart(mut v, "levels", "Spectrum levels", levels, m.mix_view.spectrum_state, t, lines) { event => Msg.MixView { msg: .Chart { event } } }
+            }
+        }
     }
     if large {
         let (plot_x, plot_y, plot_w, _) = meters_plot(left, top, w, h, large)
