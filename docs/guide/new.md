@@ -155,6 +155,9 @@ takes the marks away.
 - **Check a folder of recordings before it becomes a song.** [Open files as the tracks of one song…](app) shows every
   track in a table with its wave. Correct a name or a kind, part left and right, and see whether tempo and key are sure or guessed.
   See [Files and formats](files.md).
+- **See what a song still loads.** If it takes longer than half a second, a bar below the top of the window names the plugins or
+  recordings and says how many are left. Clips stay quiet until their sound is there, and nothing moves when it comes. If a
+  recording is missing, its clip says so and the rest goes on. See [Plugins](plugins.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on
@@ -1409,7 +1412,7 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   or one of our effects for all its places, and go back to the original at any time. [Missing plugins…](app) See [Plugins](plugins.md).
 - **Keep playing after a plugin stops.** The song goes on without it. Click **Try again** to reopen it with its last
   saved settings or **Leave it off**. See [Plugins](plugins.md).
-- **Play waits until your plugins are ready.** The Play button shows how far the plugins and recordings are. Press
+- **Play waits until your plugins are ready.** A bar shows how far the plugins and recordings are. Press
   Play meanwhile and the song starts by itself, or press **Play now**. Several plugins open at the same time, so large
   songs are ready sooner. See [Plugins](plugins.md).
 - **Take plugin audio along.** Include finished plugin sounds in a song, sent tracks or a backup for a computer without

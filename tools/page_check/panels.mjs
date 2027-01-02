@@ -52,6 +52,16 @@ const synthReturn = `import('./hardware-record.js').then(({ chooseReturn }) => v
   recorder: { opened: () => true, recording: () => false, inputChannels: () => 2 },
   context: {}, delay: 0.02, settings: { delays: {} }, inputName: 'Box', remember() {},
 }).catch(() => {}))`
+// Keeps recordings from reaching the engine until `letSoundIn()`, as on a slow disk.
+const slowSound = `(() => {
+  const post = MessagePort.prototype.postMessage
+  const held = []
+  MessagePort.prototype.postMessage = function (data, ...rest) {
+    if (data?.type === 'write') held.push(() => post.call(this, data, ...rest))
+    else post.call(this, data, ...rest)
+  }
+  window.letSoundIn = () => { MessagePort.prototype.postMessage = post; for (const send of held) send() }
+})()`
 // Something to follow and something to send the beat to.
 const midiPorts = `(() => {
   const port = (id, name) => [id, { id, name, state: 'connected', connection: 'open', onmidimessage: null, send() {}, clear() {}, open: async () => {}, close: async () => {} }]
@@ -352,6 +362,7 @@ export const PANELS = [
   { name: 'what comes in, tested', open: [{ run: midiBox }, 'What comes in from MIDI…', { click: 'Test my keyboard' }, { click: 'Skip' }, { click: 'Skip' }, { click: 'I have no pedal' }, { click: 'I have no wheels' }], after: [unplugged] },
   panel('guide', 'Guide'),
   panel('what is new', 'What is new'),
+  { name: 'song that still loads', open: [{ run: slowSound }, { recordings: ['Night Bass.wav', 'Night Pad.wav'] }, { run: 'new Promise((done) => setTimeout(done, 1500))' }, { click: 'Play (Space)' }], after: [{ run: 'letSoundIn()' }, { click: 'Stop and return to the start marker' }, undo] },
   panel('shortcuts', 'Keyboard and mouse shortcuts'),
   { name: 'something went wrong', open: ['Something went wrong…'], after: [{ run: "document.getElementById('fault')?.close()" }] },
   { name: 'built-in sounds', open: ['Built-in sounds'], after: ['Project audio'] },
@@ -595,6 +606,8 @@ export const ACCEPTED = [
   [/^effect Microphone: Controls overlap: "Where the microphone hears".* and "Singer,/, 'the singer lies on the pattern of the microphone'],
   [/^(phrases|built-in sounds, none found): (Cut off|Hard to read): "0:40"/, 'the times under the tracks end at the edge of the window at large scale'],
   [/^(guide|what is new): (Cut off: "Drop audio or MIDI|Hard to read: "Loop 8 bars")/, 'the guide takes a part of the width while it is open'],
+  [/^song that still loads: Cut off: "Night (Bass|Pad)"$/, 'the name of a short clip ends where the clip does'],
+  [/^song that still loads: Cut off: "Remove unused"$/, 'the quiet bars beside it move, so only a part of the page is painted again, and its edge runs through this text'],
   [/^effect Multiband compressor: .*"(Bar = used|Remove unused)"/, 'the tall panel covers the end of the list of files in a low window'],
   [/^effect (Dynamic EQ|Multiband compressor): Control too small: "(Chords|Lead)"/, 'the tall panel covers the lower edge of the track list'],
   [/^(effect|instrument) .+: Control too small: "Lead" \(312x12 px/, 'the open panel covers the lower edge of the track list at large scale'],

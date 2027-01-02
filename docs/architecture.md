@@ -2103,6 +2103,7 @@ app_preset_track(h, x: f64, y: f64) -> u32                  track under a droppe
 app_add_plugin_preset(h, track: u32, id: [u8], state: [u8]) -> bool   add the installed plugin with base64 settings in one undo step
 app_plugin_sound(h, device: u32, sample: u32, seconds: f64) -> bool     the engine sample with its result; 0 seconds takes it back
 app_loading(h, left: u32, total: u32, slow: u32, name: [u8]) -> f64   how much the song still loads, whether to show it, and a plugin among it; 0 left starts a song that waits; returns the second where Play starts
+app_loading_recordings(h, coming: [u32], gone: [u32])      the samples that the engine still gets, once that takes half a second, and those that it cannot get; their clips show it
 app_plugin_status(h, device: u32, status: u32) -> bool      0 no companion, 1 processing, 2 ready, 3 not on this computer, 4 stopped by itself, 5 cannot be used, 6 no companion but a stored result
 app_plugin_settings(h, device: u32, json: [u8]) -> bool     what automation can move: a list of { id, name, value }
 app_plugin_texts(h, device: u32, setting: u32, json: [u8]) -> bool    how the plugin writes 1,001 values of a setting, evenly from 0 to 1
@@ -4294,7 +4295,9 @@ Until its plugins are open and its recordings are in the engine, a song sounds w
 last `app_loading` starts the song. Pressed again it starts at once. Launcher cells, recording and the panels that play a
 part of the song do not wait.
 
-`web/song-loading.js` looks every 100 ms while something loads, and gives up what has not moved for 40 seconds. What counts:
+`web/song-loading.js` looks every 100 ms while something loads, and gives up what has not moved for 40 seconds. After half a second the app
+shows a bar with what loads, and a quiet bar over the wave of each clip whose recording the engine does not have in full, also where Play does
+not wait for it (`app/loading_look.blood`). A clip whose recording is not in storage says that it is missing. What counts:
 
 - `pluginTracks.loading(from)`: the plugins of tracks that have no sound with them yet, or of long tracks not enough of it
   (`mayStart`). A change of a finished track does not count, nor do plugins that are missing, refused or crashed. Without a

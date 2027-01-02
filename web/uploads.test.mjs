@@ -94,6 +94,7 @@ test('instruments are ready before everything else, and missing or damaged sampl
   assert.equal(s.log.length, 2)
   assert(ready)
   assert.deepEqual(errors, ['it is missing from storage, so its clips are silent', 'it is damaged'])
+  assert.deepEqual(s.uploads.lost(), [9, 8])
 })
 
 test('without room it drops what nothing plays and sends the sample again from its start', async () => {
@@ -443,4 +444,31 @@ test('the start of the loop is needed soon when playback is about to jump back t
   }
   assert.deepEqual(uploads.missing(70), [])
   for (const second of [0, 5, 9, 70, 75, 80]) assert(written.includes(second), `second ${second} came first`)
+})
+
+test('a later piece that cannot be read tells the clips after the first piece ended the wait', async () => {
+  const rate = 1000
+  const marks = []
+  let fail
+  const uploads = createUploads({
+    readers: 2, pieceFrames: 2000, maxResidentBytes: 16000,
+    playhead: () => 0, makeRoom() {},
+    info: async () => ({ rate, channels: 1, frames: (LONG_SECONDS + 10) * rate }),
+    readRange: async (_id, from, count) => {
+      if (from) return new Promise((_resolve, reject) => { fail = reject })
+      return { rate, channels: [new Float32Array(count)] }
+    },
+    load: assert.fail, request: async () => ({ ok: true }),
+    changed: () => marks.push(uploads.lost()),
+  })
+  const errors = []
+  uploads.want(new Map([[7, [clip(0, 0, LONG_SECONDS + 10)]]]), (error) => errors.push(error.message))
+  await settled()
+  assert.deepEqual(uploads.arriving(), [])
+  assert.deepEqual(marks.at(-1), [])
+  fail(Error('the next piece is missing'))
+  await settled()
+  assert.deepEqual(errors, ['the next piece is missing'])
+  assert.deepEqual(uploads.lost(), [7])
+  assert.deepEqual(marks.at(-1), [7])
 })

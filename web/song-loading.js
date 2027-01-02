@@ -1,7 +1,7 @@
 // Tells the app what an open song still loads, so that Play can wait for it. See "Play waits" in docs/architecture.md.
 
 // Shorter than this, the app starts late but shows nothing.
-const SLOW_MS = 300
+const SLOW_MS = 500
 const LOOK_MS = 100
 // Nothing has moved for this long, so the song plays without it. A plugin that does not open is given up sooner, by itself.
 const STUCK_MS = 40000
@@ -9,9 +9,10 @@ const STUCK_MS = 40000
 /**
  * `parts(from)` lists what is loading, each as `{ key, name, steps }`: `name` is that of a plugin, and a change of `steps` says
  * that it gets on. `from` is where Play would start, in seconds. `tell(left, total, slow, name)` passes it on and returns that
- * place. `report(text)` tells the person what is given up. `later` is `setTimeout`, and `now` the time in milliseconds.
+ * place. `recordings()` lists those that the engine still gets, `{ coming, gone }`, also those that Play does not wait for, and
+ * `mark(coming, gone)` passes that on for their clips. `report(text)` tells the person what is given up. `later` is `setTimeout`, and `now` the time in milliseconds.
  */
-export function createSongLoading({ parts, tell, report, later = setTimeout, now = () => performance.now() }) {
+export function createSongLoading({ parts, tell, recordings = () => ({ coming: [], gone: [] }), mark: show = () => {}, report, later = setTimeout, now = () => performance.now() }) {
   // All that was loading since the last time that nothing was.
   const seen = new Set()
   // What was given up, for as long as it is still there.
@@ -22,8 +23,27 @@ export function createSongLoading({ parts, tell, report, later = setTimeout, now
   let mark = ''
   let told = ''
   let looking = false
+  // Since when recordings are coming, and what their clips were told last.
+  let coming
+  let marked = '[[],[]]'
+
+  /** Tells the clips, and whether more is to come. */
+  function checkRecordings() {
+    const list = recordings()
+    if (!list.coming.length) coming = undefined
+    else coming ??= now()
+    const slow = coming !== undefined && now() - coming >= SLOW_MS
+    const news = [slow ? list.coming : [], list.gone]
+    const text = JSON.stringify(news)
+    if (text !== marked) {
+      marked = text
+      show(...news)
+    }
+    return coming !== undefined
+  }
 
   function check() {
+    const more = checkRecordings()
     const all = parts(from, seen.size > 0)
     stuck = new Set(all.map(({ key }) => key).filter((key) => stuck.has(key)))
     let left = all.filter(({ key }) => !stuck.has(key))
@@ -46,7 +66,7 @@ export function createSongLoading({ parts, tell, report, later = setTimeout, now
       told = text
       from = tell(left.length, seen.size, slow, name)
     }
-    if (!all.length || looking) return
+    if (!all.length && !more || looking) return
     looking = true
     later(() => {
       looking = false
@@ -61,7 +81,8 @@ export function createSongLoading({ parts, tell, report, later = setTimeout, now
     forget() {
       seen.clear()
       stuck.clear()
-      told = ''
+      told = marked = ''
+      coming = undefined
       from = 0
     },
   }

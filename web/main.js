@@ -1450,7 +1450,7 @@ const copied = createCopied({
 })
 const portable = pluginCopies({ store, renders, flac, convert, show })
 const pluginTracks = createPluginTracks({ app: pluginCalls(), audio, newEngine, settings, fault: pluginFault, report: show, kept: renders, song: store.song, lacking: tellLacking, portable })
-const songLoading = createSongLoading({ parts: loadingParts, tell: tellLoading, report: show })
+const songLoading = createSongLoading({ parts: loadingParts, tell: tellLoading, recordings: () => (!ui || appFailed || restoring ? { coming: [], gone: [] } : audio.recordings()), mark: markRecordings, report: show })
 const freezer = createFreezer({
   app: renderCalls(),
   audio,
@@ -3418,6 +3418,12 @@ function tellLoading(left, total, slow, name) {
   if (!left) for (const [effect, argument] of drainEffects(ui.exports, ui.handle)) perform(effect, argument)
   ui.wake()
   return start
+}
+
+function markRecordings(coming, gone) {
+  if (!ui || appFailed) return
+  lend(ui.exports, [Uint32Array.from(coming), Uint32Array.from(gone)], (...lists) => ui.exports.app_loading_recordings(ui.handle, ...lists))
+  ui.wake()
 }
 
 function syncPlugins() {

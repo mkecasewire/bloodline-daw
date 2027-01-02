@@ -74,7 +74,6 @@ priv fn draw_reduced_bar(mut v: ui.View<Msg>, m: Model) {
         v.row("transport", ui.Box { w: .Hug, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
             v.stack("start", ui.Box { w: px(48.0), h: px(34.0) }) { mut v =>
                 reduced_button(mut v, "play", m.with_key(if playing { tr(lang, "bar.pause") } else { tr(lang, "bar.play") }, "Space"), if playing { "pause" } else { "play" }, if playing { .Record } else if m.loading.waits.is_some() { .On } else { .Plain }, 48.0, Msg.PlayStop)
-                draw_loaded(mut v, m, 48.0, 34.0)
             }
             reduced_button(mut v, "stop", tr(lang, "bar.stop_label"), "stop", .Plain, 40.0, Msg.Stop)
             reduced_button(mut v, "loop", m.with_key(tr(lang, "bar.loop"), "Ctrl+L"), "repeat", if m.song.loops() { .On } else { .Plain }, 40.0, Msg.ToggleLoop)
@@ -181,7 +180,6 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
             let playing = m.clock.playing
             v.stack("start", ui.Box { w: px(34.0), h: px(24.0) }) { mut v =>
                 transport_button(mut v, m, .Play, "play", m.with_key(if playing { tr(lang, "bar.pause") } else { tr(lang, "bar.play") }, "Space"), if playing { "pause" } else { "play" }, if playing { .Record } else if m.loading.waits.is_some() { .On } else { .Plain }, 34.0, 24.0, Msg.PlayStop)
-                draw_loaded(mut v, m, 34.0, 24.0)
             }
             transport_button(mut v, m, .Stop, "stop", tr(lang, "bar.stop_label"), "stop", .Plain, 29.0, 24.0, Msg.Stop)
             transport_button(mut v, m, .Loop, "loop", m.with_key(tr(lang, "bar.loop"), "Ctrl+L"), "repeat", if m.song.loops() { .On } else { .Plain }, 29.0, 24.0, Msg.ToggleLoop)

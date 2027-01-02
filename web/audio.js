@@ -1200,6 +1200,12 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     /** Whether the engine still gets recordings, also those that Play does not wait for. */
     arriving: () => uploads.arriving().length > 0,
 
+    /** The ids of the recordings that the engine still gets, and of those that it cannot get. */
+    recordings() {
+      const own = (id) => id < FIRST_RENDER
+      return { coming: uploads.arriving().filter(own), gone: uploads.lost().filter(own) }
+    },
+
     /** Where the engine is in the song now, in seconds. What is heard may be a little behind. Without reports it stands still. */
     playhead: () => ({ position: made + (playing ? Math.min(LONGEST_GUESS, Math.max(0, clock().currentTime - heardAt)) : 0), playing }),
 
