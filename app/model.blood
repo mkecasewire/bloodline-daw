@@ -696,6 +696,10 @@ pub enum Msg {
     /// For closing a gap while the music runs on; see `on_run_on`.
     RunOn { msg: RunOnMsg }
     Microphones { msg: MicrophoneMsg }
+    /// The radar of the microphone picture.
+    MicPattern { event: poraui.ChartEvent }
+    /// Arrow keys on the singer of the microphone picture.
+    MicSinger { nearer: f64, side: f64, fine: bool }
     /// For "Check the notes…".
     NoteCheck { msg: NoteCheckMsg }
     /// For the panel with the mixes of the song; see `on_mixes`.
@@ -1031,6 +1035,8 @@ pub struct Model {
     pub locked: LockOffer = LockOffer {}
     pub loudness: Option<Loudness> = .None
     pub effect_meters: EffectMeters = EffectMeters {}
+    /// What the radar of the microphone is reading. It belongs to the view.
+    pub mic_chart: poraui.ChartState = poraui.ChartState.new()
     pub learning: NoiseLearning = NoiseLearning {}
     /// The loopers that have memory in the engine.
     pub loops: Vec<LoopNow> = []
