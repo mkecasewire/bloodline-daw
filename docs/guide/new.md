@@ -63,6 +63,7 @@ takes the marks away.
 - **See your sound in the wood.** The effect **Wooden body** now shows the instrument that you chose, as large as **Size** says. Lows
   light up its wide part and highs its top, and a mark shows the frequency that **Notch** cuts, also when **Auto** found it. See
   [Effects](effects.md).
+- **See how hard Amp and Amp capture are working.** Three glass tubes glow with the level after Input and Gain, and dim for a moment when Sag lets the voltage drop. Amp capture shows the same drawing with the name of its capture. See [Each effect](each-effect.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on
