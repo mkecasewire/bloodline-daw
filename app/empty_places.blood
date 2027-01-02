@@ -32,6 +32,7 @@ pub fn Model.clear_search(mut m: Model, which: Searched, mut cmds: ui.Cmds<Msg>)
 }
 
 /// Draws an empty place in the middle of its parent. A `small` one has only the sentence and the buttons.
+/// The text stays on one line: in the column of files there is room for about 34 letters.
 pub fn empty_place(mut v: ui.View<Msg>, m: Model, key: str, icon: poraui.theme.IconName, title: str, text: str, small: bool, buttons: (mut ui.View<Msg>) -> ()) {
     let spec = if small { poraui.EmptyState { description: text.clone(), padding: 4.0 } } else { poraui.EmptyState { title: title.clone(), description: text.clone(), icon: .Some(icon) } }
     poraui.empty_state(mut v, key, pora_theme(m), spec, buttons)
@@ -42,10 +43,10 @@ pub fn place_button(mut v: ui.View<Msg>, m: Model, label: str, main: bool, move 
     poraui.button(mut v, label, label, pora_theme(m), poraui.Button { variant: if main { .Primary } else { .Outline }, size: .Sm, radius: .Sm }, move msg)
 }
 
-/// What an empty song says, above the other ways to begin.
+/// What an empty song says, above the other ways to begin. The main button there is "Import audio".
 pub fn empty_song(mut v: ui.View<Msg>, m: Model) {
     empty_place(mut v, m, "place", .AudioLines, "Drop audio or MIDI files here to start", "Or begin with a recording, or with a template that has tracks and sounds.", m.lanes_h() < ROOMY_H) { mut v =>
-        place_button(mut v, m, "Record something", true, Msg.Record)
+        place_button(mut v, m, "Record something", false, Msg.Record)
         place_button(mut v, m, "Open a template", false, Msg.Template { msg: .Choose })
     }
 }
@@ -107,7 +108,7 @@ pub fn empty_search(mut v: ui.View<Msg>, m: Model, text: str, which: Searched) {
 
 /// The list of the song's recordings while there are none.
 pub fn empty_files(mut v: ui.View<Msg>, m: Model) {
-    empty_place(mut v, m, "nothing", .Inbox, "", "The recordings of this song show here. Drop files, or choose some.", true) { mut v =>
+    empty_place(mut v, m, "nothing", .Inbox, "", "Drop files here, or choose some.", true) { mut v =>
         place_button(mut v, m, "Choose files", true, Msg.Import)
     }
 }

@@ -434,7 +434,7 @@ pub fn draw_builtin(mut v: ui.View<Msg>, m: Model, shown: u64) {
             .Folder { at } => draw_folder(mut v, m, at)
         }
     }
-    if b.rows.is_empty() { empty_search(mut v, m, "No sound has this name or style, also none in your own folders.", .Files) }
+    if b.rows.is_empty() { empty_search(mut v, m, "No sound here or in your folders.", .Files) }
 }
 
 /// Lets the arrow keys go from row to row.
