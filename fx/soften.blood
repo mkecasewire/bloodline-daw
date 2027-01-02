@@ -96,6 +96,11 @@ priv struct Soften {
     /// The furthest any bin is turned down, in the window being worked on and in the one before.
     most: f32 = 0.0
     shown: f32 = 0.0
+    /// Only while the panel is open: the most each bar stuck out and was cut, in dB, and the frequency of that tone.
+    watching: bool = false
+    heard_stick: Vec<f32> = []
+    heard_cut: Vec<f32> = []
+    heard_hz: Vec<f32> = []
 }
 
 priv fn soften_side(bins: u64) -> SoftenSide {
@@ -153,6 +158,7 @@ priv fn soften_reset(mut u: Soften) {
     u.wait = 0
     u.stage = SOFTEN_STAGES
     u.shown = 0.0
+    for i in 0..u.heard_stick.len() { u.heard_stick[i] = 0.0; u.heard_cut[i] = 0.0; u.heard_hz[i] = 0.0 }
     // The tables may be half made.
     u.made_for = [-1.0; 7]
 }
@@ -217,7 +223,10 @@ priv fn soften_work(mut u: Soften, until: u64) {
         if left == 0 {
             u.stage += 1
             u.place = 0
-            if u.stage == SOFTEN_INVERSE { u.shown = u.most }
+            if u.stage == SOFTEN_INVERSE {
+                u.shown = u.most
+                soften_hear(mut u)
+            }
             continue
         }
         if u.done >= until { return }
@@ -378,4 +387,62 @@ priv fn soften_add(mut u: Soften, from: u64, to: u64) {
         u.out_l[at] = audio.denorm_guard(u.out_l[at] + w * l)
         u.out_r[at] = audio.denorm_guard(u.out_r[at] + w * r)
     }
+}
+
+priv fn soften_bar_of(hz: f64) -> u64 {
+    if !(hz > 20.0) { return 0 }
+    let t = std.f64.log10(hz / 20.0) / 3.0
+    std.num.min(SOFTEN_BARS - 1, std.f64.floor(std.f64.clamp(t, 0.0, 0.999999) * SOFTEN_BARS.to_f64()).to_u64())
+}
+
+priv fn soften_stick(s: SoftenSide, slope: [f32], low: [u64], high: [u64], k: u64) -> f32 {
+    let last = s.level.len() - 1
+    if k <= SOFTEN_LOBE || k == last { return 0.0 }
+    let own = s.level[k]
+    let (l, h) = (low[k], high[k])
+    let rest = s.below[l] - (slope[k] - slope[l])
+    if h <= last { rest = std.num.max(rest, s.above[h] - (slope[h] - slope[k])) }
+    std.num.max(0.0, SOFTEN_STEP * (own - rest))
+}
+
+/// Keeps the strongest stick-out and cut of each bar since the last read. Only while the panel is open.
+priv fn soften_hear(mut u: Soften) {
+    if !u.watching || u.heard_stick.len() != SOFTEN_BARS { return }
+    let last = u.a.level.len() - 1
+    for k in 0..u.a.level.len() {
+        if k > last { break }
+        let hz = k.to_f64() * u.rate / u.size.to_f64()
+        if hz < 20.0 || hz > 20_000.0 { continue }
+        let bar = soften_bar_of(hz)
+        let stick = std.num.max(soften_stick(u.a, u.slope, u.low, u.high, k), if u.plan.apart { soften_stick(u.b, u.slope, u.low, u.high, k) } else { 0.0 })
+        let cut = std.num.max(u.a.cut[k], u.b.cut[k])
+        if stick > u.heard_stick[bar] { u.heard_stick[bar] = stick; u.heard_hz[bar] = hz.to_f32() }
+        u.heard_cut[bar] = std.num.max(u.heard_cut[bar], cut)
+    }
+}
+
+priv fn soften_watch(mut u: Soften, on: bool) {
+    u.watching = on
+    if on && u.heard_stick.len() != SOFTEN_BARS {
+        u.heard_stick = Vec.filled(SOFTEN_BARS, 0.0f32)
+        u.heard_cut = Vec.filled(SOFTEN_BARS, 0.0f32)
+        u.heard_hz = Vec.filled(SOFTEN_BARS, 0.0f32)
+    }
+    if !on {
+        u.heard_stick = []
+        u.heard_cut = []
+        u.heard_hz = []
+    }
+}
+
+priv fn soften_read(mut u: Soften, mut out: [f32]) -> u64 {
+    let need = SOFTEN_BARS * 3
+    if out.len() < need { return need }
+    for i in 0..SOFTEN_BARS {
+        out[3 * i] = if i < u.heard_stick.len() { u.heard_stick[i] } else { 0.0 }
+        out[3 * i + 1] = if i < u.heard_cut.len() { u.heard_cut[i] } else { 0.0 }
+        out[3 * i + 2] = if i < u.heard_hz.len() { u.heard_hz[i] } else { 0.0 }
+        if i < u.heard_stick.len() { u.heard_stick[i] = 0.0; u.heard_cut[i] = 0.0; u.heard_hz[i] = 0.0 }
+    }
+    need
 }

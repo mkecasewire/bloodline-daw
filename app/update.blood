@@ -375,6 +375,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Parts { msg: asked } => cmds = m.on_parts(asked, move cmds)
         .Views { msg: asked } => if m.drag.is_none() { m.finish_edit(); m.on_views(move asked, mut cmds); m.prune(); m.clamp_view() }
         .Find { msg: asked } => if m.drag.is_none() { cmds = on_find(mut m, move asked, move cmds) }
+        .HarshChart { event } => { m.apply_harsh(event) }
         .Grouped { msg: .Choose } => if m.chosen_effect() is .Some(chosen) { return on(mut m, chosen, move cmds) }
         .Grouped { msg: asked } => m.on_grouped(asked)
         .Shortcuts { msg: asked } => if m.drag.is_none() { m.on_shortcuts(asked) }

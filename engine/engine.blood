@@ -499,7 +499,7 @@ pub fn Engine.set_plan(mut e: Engine, all: [f64]) -> u32 {
     prepare_chains(mut e.next, e.current, mut e.units, e.rate.to_f32(), e.skips_late, e.reaches, e.lets_loop)
     let live = e.live()
     prepare_players(mut e.next, e.current, mut e.players, e.kit, e.rate.to_f32(), e.samples, live)
-    if !e.watch.is_empty() { e.watch_patch(true) }
+    if !e.watch.is_empty() { e.watch_patch(true); e.arm_soften_watch() }
     e.prepare_grid(move grid)
     prepare_keys(mut e.next)
     prepare_leads(mut e.next, mut e.units)

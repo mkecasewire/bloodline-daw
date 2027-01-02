@@ -840,6 +840,8 @@ pub enum Msg {
     Finger { key: FingerKey }
     /// Opens or closes a part of the channel strip; see `on_strip_parts`.
     StripParts { msg: StripPartsMsg }
+    /// Pointer and keys of the Harshness bar chart.
+    HarshChart { event: poraui.ChartEvent }
 }
 
 /// The host's side: see `app_host_state`.
@@ -1195,6 +1197,8 @@ pub struct Model {
     pub saturator_chart: std.Box<poraui.ChartState> = std.Box.new(poraui.ChartState.new())
     // In a box: the compiler for the browser refuses a `State` that is much larger.
     pub noise_print: std.Box<NoisePrintSeen> = std.Box.new(NoisePrintSeen.new())
+    /// The bars of the open Harshness, kept so the chart can glide. In a box: `State` stays within 128 KB.
+    pub harsh: Option<std.Box<HarshChart>> = .None
     /// The picture of the open Sampler or Granular.
     pub sample_view: SampleView = SampleView {}
     /// One while the window of a sampled instrument is open, else none. In a list, because the whole state must stay small.

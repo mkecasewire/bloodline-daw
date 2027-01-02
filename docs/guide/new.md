@@ -1171,6 +1171,8 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   detail](each-effect.md).
 - **Take the whistle out of a voice.** The new effect **Harshness** finds ringing tones by itself and turns them down
   only while they are there. Find it under **Loudness and tone** in **Effects**. See [Each effect in detail](each-effect.md).
+- **See which tones Harshness pulls down.** Thin bars over frequency mark what sticks out; the piece that was cut lies
+  above them. Drag **Works from** and **Works up to** on the picture.
 - **Adjust the middle or sides with eight bands.** Add Equaliser 8 or keep your four existing bands with [Turn into
   Equaliser 8](app). Try a steep cut, a notch or a tilt. See [Each effect in detail](each-effect.md).
 - **Hear the bass on a phone, and open up a dull recording.** The new effect **Bass and air** adds overtones that an
