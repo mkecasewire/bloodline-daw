@@ -100,14 +100,15 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     }
     if values.len() < WATCHED { return false }
     let x = found.to_owned()
-    // What Phase fit heard and what a gate did come behind the others, and so do the bands of a Vocoder, and where a rotating speaker points, and what Sing back holds.
+    // What Phase fit heard and what a gate did come behind the others, and so do the bands of a Vocoder, and where a rotating speaker points, and what Sing back holds. Bad line adds whether a packet was missing.
+    let line = x.kind == catalog.BADLINE && values.len() == WATCHED + 1
     let more = values[WATCHED..]
     let gate = x.kind == catalog.GATE && more.len() == 2
     if !more.is_empty() && !gate && !(x.kind == catalog.PHASEFIT && more.len() == fx.PHASE_HEARD)
         && !(x.kind == catalog.VOCODER && values.len() == WATCHED + fx.VOCODER_SHOWN)
         && !(x.kind == catalog.ROTARY && rotary_numbers(values[WATCHED..]))
         && !(x.kind == catalog.SINGBACK && sing_back_numbers(values[WATCHED..])) { return false }
-    if gate && !(more[0] >= 0.0 && more[0] <= 1.0e6 && more[1] >= 0.0 && more[1] <= 1.0) { return false }
+    if gate && !(more[0] >= 0.0 && more[0] <= 1.0e6 && more[1] >= 0.0 && more[1] <= 1.0) && !line { return false }
     for y in values[..WATCHED] { if !(y.abs() <= 1000.0) { return false } }
     for y in values[WATCHED..] { if !y.is_finite() { return false } }
     let settings = x.params.clone()
@@ -128,7 +129,8 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     m.see_vocoder(x, values[WATCHED..])
     m.hear_rotary(x, values[WATCHED..])
     m.effect_meters.sung = if x.kind == catalog.SINGBACK { values[WATCHED..].to_vec() } else { [] }
-    m.effect_meters.passed.push(Passed { before: values[PEAK_IN].to_f64(), after: values[PEAK_OUT].to_f64(), cut: values[CUT].to_f64(), openings: if gate { more[0].to_f64() } else { 0.0 }, open: if gate { more[1].to_f64() } else { 0.0 } })
+    let gap = line && values[WATCHED] > 0.5
+    m.effect_meters.passed.push(Passed { before: values[PEAK_IN].to_f64(), after: values[PEAK_OUT].to_f64(), cut: values[CUT].to_f64(), openings: if gate { more[0].to_f64() } else { 0.0 }, open: if gate { more[1].to_f64() } else { 0.0 }, gap })
     let most = if x.kind == catalog.GATE { GATE_KEPT } else { KEPT_CUTS }
     if m.effect_meters.passed.len() > most { m.effect_meters.passed = m.effect_meters.passed[m.effect_meters.passed.len() - most..].to_vec() }
     if x.kind == catalog.SPECTRAL { m.keep_freeze_field(x) }

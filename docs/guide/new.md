@@ -57,6 +57,9 @@ takes the marks away.
 - **See which hits a gate lets through.** The picture of the [gate](words.md#gate) shows the last four seconds, in colour where it
   was open and grey where it was closed. Drag the two lines to choose when it opens and closes. If it flutters, a sentence
   says what helps.
+- **See how bad Bad line is.** Its picture shows a sentence that loses, repeats or mixes letters where the call drops, fills
+  or adds noise, and a row of packets that came or were lost. Tiny file has no packets: the sentence wears by the damage
+  while sound comes in. In a song with lyrics it uses the line that is sung now. See [Mixing](mixing.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

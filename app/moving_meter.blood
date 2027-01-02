@@ -5,7 +5,7 @@ namespace app;
 /// One report: the peaks before and after the effect, and how much it turned down, in dB. For a gate also how often it opened
 /// and for which part of the time it was open.
 @derive(Copy)
-pub struct Passed { pub before: f64, pub after: f64, pub cut: f64, pub openings: f64 = 0.0, pub open: f64 = 0.0 }
+pub struct Passed { pub before: f64, pub after: f64, pub cut: f64, pub openings: f64 = 0.0, pub open: f64 = 0.0, pub gap: bool = false }
 
 // With its gap on the left and at the edge.
 priv const METER_BARS_W: f64 = 126.0

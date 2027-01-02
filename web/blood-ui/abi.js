@@ -48,6 +48,15 @@ export const RUN_CLIP_INDEX = 64
 export const RUN_OVERLAY = 128
 export const NO_CLIP = 0xffffffff
 export const ICON_CLIP_INDEX = 64
+/** Filled triangle: three points, three inks, then clip and flags. */
+export const TRI = Object.freeze({
+  a: 0,
+  b: 8,
+  c: 16,
+  ink: 24,
+  clip: 48,
+  flags: 52,
+})
 
 export const EDIT_OP = Object.freeze({
   select: 0,

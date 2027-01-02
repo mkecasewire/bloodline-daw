@@ -213,6 +213,22 @@ test('Canvas 2D fills a triangle and strokes its edge so neighbouring fills meet
   assert.deepEqual(back.calls.find(([name]) => name === 'moveTo'), ['moveTo', 10, 10])
 })
 
+test('Canvas 2D fills a triangle from its three corners', async (t) => {
+  set(t, 'location', { search: '' })
+  const { NO_CLIP, TRI } = await import('./blood-ui/abi.js')
+  const back = trackingInk()
+  const canvas = { getContext: () => back, cloneNode: () => canvas, replaceWith() {} }
+  const [, draw] = await renderer(canvas, () => {})
+  const tris = new Uint8Array(STRIDE.tri)
+  const d = new DataView(tris.buffer)
+  ;[10, 30, 30, 30, 20, 10].forEach((v, k) => d.setFloat32(TRI.a + 4 * k, v, true))
+  ;[0, 0, 1, 1].forEach((v, k) => d.setUint16(TRI.ink + 2 * k, encodeHalf(v), true))
+  d.setUint32(TRI.clip, NO_CLIP, true)
+  draw({ quads: new Uint8Array(0), count: 0, clips: new Uint8Array(0), clipCount: 0, strokes: new Uint8Array(0), strokeCount: 0, tris, triCount: 1, runs: [] }, 500, 500, 1)
+  assert.equal(back.calls.filter(([name]) => name === 'fill').length, 1)
+  assert.deepEqual(back.calls.filter(([name]) => name === 'moveTo' || name === 'lineTo'), [['moveTo', 10, 30], ['lineTo', 30, 30], ['lineTo', 20, 10]])
+})
+
 test('consecutive plain line strokes reuse strokeStyle, lineWidth and lineCap', async (t) => {
   set(t, 'location', { search: '' })
   const { NO_CLIP, STROKE, STROKE_KIND } = await import('./blood-ui/abi.js')

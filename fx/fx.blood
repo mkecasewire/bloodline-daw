@@ -1451,6 +1451,15 @@ pub fn Device.gate_marks(mut d: Device) -> (f32, f32) {
     }
 }
 
+/// True while Bad line is in a missing packet, or fading back from one. Other kinds give false.
+pub fn Device.bad_line_gap(d: Device) -> bool {
+    if !d.pair.is_empty() { return d.pair[0].bad_line_gap() || d.pair[1].bad_line_gap() }
+    match d.unit {
+        .BadLine(u) => u.missing > 0 || u.fade > 0.0
+        _ => false
+    }
+}
+
 /// How far the dynamics device is turning the sound down right now, in dB, 0 or more; 0 for other kinds.
 /// For Width it is how much would be lost in mono.
 pub fn Device.reduction(d: Device) -> f32 {
