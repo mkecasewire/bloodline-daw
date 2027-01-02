@@ -169,9 +169,10 @@ pub fn groove_other_feels(g: Grooving) -> u64 {
 
 /// The wheel over the Groove panel moves the small pictures of the other feels. True over the panel.
 pub fn Model.wheel_groove(mut m: Model, x: f64, y: f64, dy: f64, mods: u32) -> bool {
-    if !m.trying_groove() || mods & 9 != 0 { return false }
+    if !m.trying_groove() { return false }
     let (left, top, w, h) = m.groove_box()
     if x < left || x >= left + w || y < top || y >= top + h { return false }
+    if mods & 9 != 0 { return true }
     let most = std.u64.saturating_sub(groove_other_feels(m.groove), LOOK_FEEL_COLS)
     let rows = m.wheel_rows(dy, LOOK_CHART_H + LOOK_NAME_H)
     m.groove.feels_top = std.num.min(scrolled(m.groove.feels_top, rows * LOOK_FEEL_COLS.to_i64()), most)
@@ -202,6 +203,7 @@ priv fn feel_chart(index: u32, beats: f64, steps: u32, timing: f64) -> poraui.Ch
 pub fn groove_pora_slider(mut v: ui.View<Msg>, m: Model, i: u64) {
     let g = m.groove
     let value = g.amounts[i]
+    let sliding = g.sliding is .Some(active) && active == i
     let text = "${value.to_u32()}%"
     let t = pora_theme(m)
     v.row_ix(i, ui.Box { h: px(26.0), align: .Center, gap: 6.0 }) { mut v =>
@@ -218,7 +220,7 @@ pub fn groove_pora_slider(mut v: ui.View<Msg>, m: Model, i: u64) {
                 let at = (e.x / std.f32.max(1.0, e.rect.w)).to_f64()
                 match e.kind {
                     .Down { button: .Left, clicks } => if clicks == 2 { .Send(ask_groove(.Reset { index: i })) } else { .Send(ask_groove(.Slide { index: i, at, phase: .Down })) }
-                    .Move => .Send(ask_groove(.Slide { index: i, at, phase: .Move }))
+                    .Move => if sliding { .Send(ask_groove(.Slide { index: i, at, phase: .Move })) } else { .Pass }
                     .Up { button: .Left } => .Send(ask_groove(.Slide { index: i, at, phase: .Up }))
                     .Cancel => .Send(ask_groove(.Slide { index: i, at, phase: .Cancel }))
                     _ => .Pass

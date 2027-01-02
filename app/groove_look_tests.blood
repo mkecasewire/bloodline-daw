@@ -69,3 +69,28 @@ test "the wheel over Groove moves the other feels, and the tracks stay" {
     r.redraw()
     assert r.controls("Straight").len() == 1
 }
+
+test "passing over a Groove slider cannot edit it or undo its reset" {
+    let r = Rig.new()
+    let id = put_notes(mut r, 8.0, 4.0, [0.0, 0.25, 0.5, 0.75])
+    open_on(mut r, [id])
+    let (x, y, w, h) = r.control("Strength")
+    r.move_to(0, x + w * 0.9, y + h / 2.0)
+    assert r.m.groove.amounts[1] == 50.0
+    r.twice((x + w * 0.9, y + h / 2.0))
+    r.move_to(0, x + w * 0.9 + 1.0, y + h / 2.0)
+    assert r.m.groove.amounts[1] == 50.0
+}
+
+test "the timeline scrolls beside Groove but cannot zoom under it" {
+    let r = Rig.new()
+    let id = put_notes(mut r, 8.0, 4.0, [0.0, 0.25, 0.5, 0.75])
+    open_on(mut r, [id])
+    let (left, top, w, h) = r.m.groove_box()
+    let before = r.m.left
+    assert r.m.wheel(left - 100.0, top + 100.0, 80.0, 0.0, 0)
+    assert r.m.left > before
+    let zoom = r.m.zoom
+    assert r.m.wheel(left + w / 2.0, top + h / 2.0, 0.0, 80.0, CTRL)
+    assert r.m.zoom == zoom && r.m.groove.feels_top == 0
+}
