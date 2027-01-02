@@ -100,14 +100,18 @@ priv fn human_touch_spread_show(mut v: ui.View<Msg>, m: Model, x: session.Device
     let turns = held && x.params[catalog.HUMAN_STROKE.to_u64()] == 2.0
     let direction = if turns { "Low to high, then back" } else if descending { "← High to low" } else { "Low to high →" }
     write(mut v, "$direction   ·   ${short_number(x.params[0], 1)} ms", 8.0, 4.0, w - 16.0, 16.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+    // The highest note is on top, and its name stands before its bar. The chart leaves 8 pixels free above and below its rows.
+    hits.reverse()
+    let row = (h - 40.0) / hits.len().to_f64()
+    if row >= 12.0 { for i in 0..hits.len() { write(mut v, m.pitch_text(hits[i].pitch.to_i32()), 8.0, 32.0 + row * (i.to_f64() + 0.5) - 7.0, 32.0, 14.0, TEXT, ui.Font.sized(11.0, 0)) } }
     let data = poraui.ChartData.new([m.pitch_text(e.pitch.to_i32()) for e in hits], [
         poraui.ChartSeries { label: "Start", values: [e.frame.to_f64() / (8.0 * span) for e in hits], color: .Some(pora(FIELD)) }
         poraui.ChartSeries { label: "Strength", values: [e.velocity for e in hits], color: .Some(pora(LINK)) }
         poraui.ChartSeries { label: "Chance", values: [std.f64.min(1.0 - e.velocity, e.velocity * chance) for e in hits], color: .Some(pora(MAP_VIEW)) }
     ], .Decimal).with_range(.Some(0.0), .Some(2.0))
-    v.col("bars", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
+    v.col("bars", ui.Box { w: .Fill, h: .Fill, justify: .End, pad: ui.Insets { left: 34.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         poraui.bar_chart(mut v, "notes", "Human touch", data, poraui.ChartState.new(), pora_theme(m), poraui.Chart {
-            width: w.to_f32(), height: (h - 24.0).to_f32(), horizontal: true, stack: .Sum, axes: false, grid: false
+            width: (w - 34.0).to_f32(), height: (h - 24.0).to_f32(), horizontal: true, stack: .Sum, axes: false, grid: false
             legend: false, animate: false, tooltip: false, disabled: true, bar_radius: 0.0
         }) { _ => .Hover { grab: .None } }
     }

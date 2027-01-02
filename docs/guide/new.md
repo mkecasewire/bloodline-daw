@@ -11,7 +11,7 @@ takes the marks away.
 
 ## January 2027
 
-- **See the stroke in Human touch.** Play a chord. Read the notes from low to high. A later start moves a bar
+- **See the stroke in Human touch.** Play a chord. Each of its notes is a bar with its name, the highest on top. A later start moves a bar
   to the right, a harder hit makes it longer and the pale end shows how much chance can change it. See [Effects](effects.md).
 
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
