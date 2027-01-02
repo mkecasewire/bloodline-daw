@@ -15,6 +15,8 @@ pub const ALBUM_JOIN_S: f64 = 10.0
 
 priv const ALBUM_MOST: u64 = 99
 priv const ALBUM_GAP_MOST: f64 = 30.0
+/// Height of one song and the gap after it, in the scrolling list.
+pub const ALBUM_SLOT: f64 = 62.0
 
 /// What the panel asks for.
 pub enum AlbumMsg {
@@ -44,6 +46,8 @@ pub enum AlbumMsg {
     /// Drag the gap after a song. `seconds` is the new length, never below 0.
     DragGap { index: u64, seconds: f64 }
     List { event: poraui.ListEvent }
+    /// The saved-song list that opens.
+    Saved { event: poraui.PickerEvent }
 }
 
 /// Which field is being typed.
@@ -91,7 +95,10 @@ pub struct Album {
     pub running: bool = false
     pub next_id: u32 = 1
     pub table: poraui.Collection = poraui.Collection.new([], .Single)
+    pub saved: poraui.PickerState = poraui.PickerState.new([])
     pub listen_at: u64 = 0
+    /// First song shown in the scrolling list.
+    pub top: u64 = 0
 }
 
 @derive(std.Json)
@@ -160,7 +167,7 @@ pub struct AlbumPlan {
 
 /// A fresh album with an empty table.
 pub fn Album.new() -> Album {
-    Album { table: poraui.Collection.new([], .Single) }
+    Album { table: poraui.Collection.new([], .Single), saved: poraui.PickerState.new([]) }
 }
 
 priv fn album_msg(move msg: AlbumMsg) -> Msg { Msg.Album { msg } }
@@ -253,7 +260,14 @@ pub fn Album.missing_line(s: Album, index: u64) -> str {
     if s.tracks[index].note.is_empty() { "$title is missing. This song is no longer saved here." } else { s.tracks[index].note.clone() }
 }
 
-/// Seconds of the album, with the gaps.
+/// Whether every song has a measured length.
+pub fn Album.length_known(s: Album) -> bool {
+    if s.tracks.is_empty() { return false }
+    for t in s.tracks { if !(t.length > 0.0) { return false } }
+    true
+}
+
+/// Seconds of the album, with the gaps. Each song's length is the song alone.
 pub fn Album.length(s: Album) -> f64 {
     let total = 0.0
     for i in 0..s.tracks.len() {
@@ -261,6 +275,25 @@ pub fn Album.length(s: Album) -> f64 {
         if i + 1 < s.tracks.len() { total += s.tracks[i].gap }
     }
     total
+}
+
+/// Rebuilds the saved-song list that opens.
+pub fn Album.fill_saved(mut s: Album) {
+    let items: Vec<poraui.Item> = [poraui.Item { key: "${song.id}", label: song.name.clone() } for song in s.songs]
+    s.saved.data.replace(move items)
+}
+
+/// How many song slots the panel can show above the buttons.
+pub fn album_list_rows(m: Model) -> u64 {
+    let h = std.f64.min(640.0, std.f64.max(360.0, m.h - 16.0))
+    // Head, details, saved songs, headings, buttons, length, note and padding.
+    let used = 12.0 + 26.0 + 24.0 + 24.0 + 20.0 + 26.0 + 22.0 + 18.0 + 12.0 + 6.0 * 8.0
+    std.num.max(1, ((h - used) / ALBUM_SLOT).to_u64())
+}
+
+priv fn Album.clamp_top(mut s: Album, rows: u64) {
+    let most = std.u64.saturating_sub(s.tracks.len(), rows)
+    if s.top > most { s.top = most }
 }
 
 /// Rebuilds the table so that its order is that of the files.
@@ -287,8 +320,10 @@ pub fn Album.fill_table(mut s: Album) {
 pub fn Model.album_now(m: Model) -> view Album { m.album.view() }
 
 priv fn Model.album_keep(mut m: Model) {
+    let rows = album_list_rows(m)
     let held: [Album] = m.album.view_of_mut()
     held[0].fill_table()
+    held[0].clamp_top(rows)
     m.stale = true
     m.ask(OPEN_ALBUM, 7.0)
 }
@@ -405,6 +440,12 @@ pub fn Model.on_album(mut m: Model, msg: AlbumMsg, mut cmds: ui.Cmds<Msg>) {
             let held: [Album] = m.album.view_of_mut()
             let _ = held[0].table.apply(event, mut cmds)
         }
+        .Saved { event } => {
+            let held: [Album] = m.album.view_of_mut()
+            if held[0].saved.apply(event, mut cmds) is .Some(i) && i < held[0].songs.len() {
+                held[0].chosen = held[0].songs[i].id
+            }
+        }
     }
 }
 
@@ -433,10 +474,12 @@ pub fn Model.type_album(mut m: Model, field: AlbumField, change: ui.FieldChange)
 pub fn Model.album_news(mut m: Model, json: [u8]) -> bool {
     let news = std.json.decode_bytes<AlbumNews>(json) catch { std.json.Bad { .. } => return false }
     m.stale = true
+    let rows = album_list_rows(m)
     let held: [Album] = m.album.view_of_mut()
     if !news.songs.is_empty() || news.replace {
         held[0].songs = news.songs.clone()
         if held[0].chosen == 0 && !held[0].songs.is_empty() { held[0].chosen = held[0].songs[0].id }
+        held[0].fill_saved()
     }
     if news.replace {
         held[0].tracks = [AlbumTrack.from_news(t) for t in news.tracks]
@@ -451,10 +494,13 @@ pub fn Model.album_news(mut m: Model, json: [u8]) -> bool {
         let most = 0u32
         for t in news.tracks { most = std.num.max(most, t.id) }
         held[0].next_id = most + 1
+        held[0].top = 0
     } else {
         for n in news.tracks {
+            let found = false
             for t in mut held[0].tracks {
                 if t.id != n.id { continue }
+                found = true
                 t.missing = n.missing
                 t.note = n.note.clone()
                 t.loud = n.loud
@@ -466,6 +512,11 @@ pub fn Model.album_news(mut m: Model, json: [u8]) -> bool {
                 if n.can_include { t.can_include = true }
                 if n.can_include { t.include = n.include }
             }
+            // A message that only adds a song leaves the others as they were.
+            if !found && held[0].tracks.len() < ALBUM_MOST {
+                held[0].tracks.push(AlbumTrack.from_news(n))
+                held[0].next_id = std.num.max(held[0].next_id, n.id + 1)
+            }
         }
     }
     if !news.replace && !news.cover.is_empty() {
@@ -475,6 +526,7 @@ pub fn Model.album_news(mut m: Model, json: [u8]) -> bool {
     if !news.note.is_empty() || news.replace { held[0].note = news.note.clone() }
     held[0].running = news.running
     held[0].fill_table()
+    held[0].clamp_top(rows)
     true
 }
 
@@ -494,13 +546,12 @@ pub fn Model.album_plan(m: Model) -> str {
     })
 }
 
-/// The wheel over the panel scrolls the table.
+/// The wheel over the panel scrolls the songs.
 pub fn Model.wheel_album(mut m: Model, dy: f64) -> bool {
-    let rows = m.wheel_rows(dy, 36.0)
-    let offset = m.album_now().table.scroll_offset() + rows.to_f32() * 36.0
-    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    let shown = album_list_rows(m)
+    let by = m.wheel_rows(dy, ALBUM_SLOT)
     let held: [Album] = m.album.view_of_mut()
-    let _ = held[0].table.apply(.Scroll { offset: std.f32.max(0.0, offset), smooth: false }, mut cmds)
+    held[0].top = std.num.min(scrolled(held[0].top, by), std.u64.saturating_sub(held[0].tracks.len(), shown))
     m.stale = true
     true
 }

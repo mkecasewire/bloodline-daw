@@ -2,8 +2,6 @@
 namespace app
 
 priv const ALBUM_W: f64 = 920.0
-priv const ALBUM_ROW: f64 = 36.0
-priv const ALBUM_ROWS: u64 = 5
 
 priv fn album_field(mut v: ui.View<Msg>, key: str, label: str, field: ui.TextField, what: AlbumField, w: f64) {
     let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), color: .Some(rgb(TEXT)), corners: .Sharp, border: .Some(rgb(BUTTON_EDGE)), border_w: 1.0, pad: ui.Insets.xy(6.0, 0.0) })
@@ -17,22 +15,20 @@ priv fn album_label(mut v: ui.View<Msg>, key: str, text: str, w: f64) {
     v.text_box(key, text, px(w), px(16.0), style)
 }
 
-priv fn album_columns() -> [poraui.TableColumn; 5] {
-    [
-        // PoraUI draws these headings with a guessed width that can cut the last letter.
-        // A trailing space keeps the letters whole; the table still names the columns.
-        poraui.TableColumn { title: "Order  ", width: px(88.0), sortable: false }
-        poraui.TableColumn { title: "Title  ", width: .Fill, sortable: false }
-        poraui.TableColumn { title: "Before → after  ", width: px(148.0), sortable: false }
-        poraui.TableColumn { title: "Peak  ", width: px(88.0), sortable: false }
-        poraui.TableColumn { title: "Mark  ", width: px(96.0), sortable: false }
-    ]
-}
-
 priv fn album_spark(curve: Vec<f64>) -> poraui.ChartData {
     let values: Vec<f64> = if curve.len() < 2 { [0.0, 0.0] } else { curve.clone() }
     let cats = ["$i" for i in 0..values.len()]
     poraui.ChartData.new(move cats, [poraui.ChartSeries { label: "", values: move values, color: .Some(pora(WAVE)) }], .Decimal)
+}
+
+priv fn album_headings(mut v: ui.View<Msg>) {
+    v.row("headings", ui.Box { h: px(20.0), align: .Center, gap: 6.0 }) { mut v =>
+        album_label(mut v, "order", "Order", 36.0)
+        album_label(mut v, "title", "Title", 140.0)
+        album_label(mut v, "loud", "Before → after", 100.0)
+        album_label(mut v, "peak", "Peak", 44.0)
+        album_label(mut v, "mark", "Mark", 40.0)
+    }
 }
 
 /// Draws the album panel.
@@ -41,6 +37,9 @@ pub fn draw_album(mut v: ui.View<Msg>, m: Model) {
     let w = std.f64.min(ALBUM_W, std.f64.max(320.0, m.w - 16.0))
     let h = std.f64.min(640.0, std.f64.max(360.0, m.h - 16.0))
     let running = s.running
+    let shown = album_list_rows(m)
+    let first = std.num.min(s.top, std.u64.saturating_sub(s.tracks.len(), shown))
+    let last = std.num.min(s.tracks.len(), first + shown)
     panel(mut v, m, (m.w - w) / 2.0, std.f64.max(8.0, (m.h - h) / 2.0), w, h) { mut v => v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.rect("inside", ui.Box { w: .Fill, h: .Fill })
         v.on_click(album_msg(.Stay))
@@ -67,16 +66,14 @@ pub fn draw_album(mut v: ui.View<Msg>, m: Model) {
             if !s.cover_note.is_empty() { whole_line(mut v, "cover_note", s.cover_note, 11.0, 0, DIM_TEXT) }
             v.row("add", ui.Box { h: px(24.0), align: .Center, gap: 6.0 }) { mut v =>
                 album_label(mut v, "saved", "Saved song", 80.0)
-                for song in s.songs {
-                    button(mut v, "song_${song.id}", song.name, if s.chosen == song.id { .On } else { .Plain }, 90.0, 22.0, false, album_msg(.ChooseSong { id: song.id }))
-                }
+                poraui.select(mut v, "saved_song", "Saved song", s.saved, pora_theme(m), poraui.Picker { width: if w < 640.0 { 140.0f32 } else { 220.0f32 }, rows: 5, row_height: 28.0 }, { move event => album_msg(.Saved { event }) })
                 button(mut v, "add", "Add song", if running || s.chosen == 0 { .Off } else { .Plain }, 80.0, 22.0, false, album_msg(.AddSong))
                 button(mut v, "wavs", "Add WAVs", if running { .Off } else { .Plain }, 84.0, 22.0, false, album_msg(.AddWavs))
             }
-            poraui.table(mut v, "songs", s.table, album_columns(), pora_theme(m), poraui.ListBox { rows: ALBUM_ROWS, row_height: ALBUM_ROW.to_f32(), checkmarks: false }, { event => album_msg(.List { event }) })
-            v.col("rows", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+            album_headings(mut v)
+            v.col("rows", ui.Box { w: .Fill, h: px(ALBUM_SLOT * shown.to_f64()), gap: 0.0 }) { mut v =>
                 if s.tracks.is_empty() { whole_line(mut v, "empty", "Add a saved song or a finished WAV.", 11.0, 0, DIM_TEXT) }
-                for i in 0..s.tracks.len() { album_song_row(mut v, m, i, running) }
+                for i in first..last { album_song_row(mut v, m, i, running) }
             }
             v.row("work", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
                 button(mut v, "even", "Even out", if running { .Off } else if s.even { .On } else { .Plain }, 80.0, 24.0, false, album_msg(.Even { on: !s.even }))
@@ -97,17 +94,20 @@ pub fn draw_album(mut v: ui.View<Msg>, m: Model) {
 
 priv fn album_length(mut v: ui.View<Msg>, m: Model) {
     let s: view Album = m.album_now()
-    let total = s.length()
-    let minutes = (total / 60.0).to_u64()
-    let seconds = std.f64.round(total - minutes.to_f64() * 60.0).to_u64()
-    let text = "Whole length $minutes min $seconds s"
     v.col("length", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-        whole_line(mut v, "text", text, 12.0, ui.FACE_SEMIBOLD, TEXT)
-        // A compact disc holds 74 minutes. The mark is only for somebody who makes one.
-        if s.long {
-            let share = std.f64.clamp(total / (ALBUM_CD_MINUTES * 60.0), 0.0, 1.0).to_f32()
-            poraui.meter(mut v, "cd", "74 minutes on a CD", share, pora_theme(m), poraui.Progress { width: 280.0, height: 8.0, show_value: false })
-            if total > ALBUM_CD_MINUTES * 60.0 { whole_line(mut v, "over", "This is longer than 74 minutes.", 11.0, 0, RED) }
+        if !s.length_known() {
+            whole_line(mut v, "text", "Whole length is not known yet.", 12.0, ui.FACE_SEMIBOLD, TEXT)
+        } else {
+            let total = s.length()
+            let minutes = (total / 60.0).to_u64()
+            let seconds = std.f64.round(total - minutes.to_f64() * 60.0).to_u64()
+            whole_line(mut v, "text", "Whole length $minutes min $seconds s", 12.0, ui.FACE_SEMIBOLD, TEXT)
+            // A compact disc holds 74 minutes. The mark is only for somebody who makes one.
+            if s.long {
+                let share = std.f64.clamp(total / (ALBUM_CD_MINUTES * 60.0), 0.0, 1.0).to_f32()
+                poraui.meter(mut v, "cd", "74 minutes on a CD", share, pora_theme(m), poraui.Progress { width: 280.0, height: 8.0, show_value: false })
+                if total > ALBUM_CD_MINUTES * 60.0 { whole_line(mut v, "over", "This is longer than 74 minutes.", 11.0, 0, RED) }
+            }
         }
     }
 }
@@ -116,31 +116,41 @@ priv fn album_song_row(mut v: ui.View<Msg>, m: Model, i: u64, running: bool) {
     let t: view AlbumTrack = m.album_now().tracks[i]
     let n = i + 1
     let last = i + 1 == m.album_now().tracks.len()
-    v.col_ix(i, ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+    let order = if n < 10 { "0$n" } else { "$n" }
+    let before = if t.loud is .Some(x) && x.is_finite() { short_db(x) } else { "—" }
+    let after = if t.after is .Some(x) && x.is_finite() { short_db(x) } else { "" }
+    let loud = if !after.is_empty() && before != "—" { "$before → $after" } else { before }
+    let peak = if t.peak is .Some(x) && x.is_finite() { short_db(x) } else { "—" }
+    v.col_ix(i, ui.Box { w: .Fill, h: px(ALBUM_SLOT), gap: 2.0 }) { mut v =>
         v.row("song", ui.Box { h: px(28.0), align: .Center, gap: 6.0 }) { mut v =>
             v.stack("drag", ui.Box { w: px(28.0), h: px(24.0) }) { mut v =>
                 value_button(mut v, "hold", "Move · $n", "↕", if running { .Off } else { .Plain }, 28.0, 22.0, ui.Font.aligned(12.0, 0, .Center), album_msg(.Stay))
                 v.on_drag { e =>
                     if e.kind is .End {
-                        let step = ALBUM_ROW + 8.0
-                        let to = std.f64.clamp(i.to_f64() + std.f64.round(e.dy.to_f64() / step), 0.0, (m.album_now().tracks.len() - 1).to_f64()).to_u64()
+                        let to = std.f64.clamp(i.to_f64() + std.f64.round(e.dy.to_f64() / ALBUM_SLOT), 0.0, (m.album_now().tracks.len() - 1).to_f64()).to_u64()
                         .Some(album_msg(.DragSong { from: i, to }))
                     } else { .None }
                 }
             }
+            album_label(mut v, "order", order, 28.0)
             value_button(mut v, "up", "Move up · $n", "↑", if i == 0 || running { .Off } else { .Plain }, 28.0, 22.0, ui.Font.aligned(12.0, 0, .Center), album_msg(.Move { index: i, by: -1 }))
             value_button(mut v, "down", "Move down · $n", "↓", if last || running { .Off } else { .Plain }, 28.0, 22.0, ui.Font.aligned(12.0, 0, .Center), album_msg(.Move { index: i, by: 1 }))
             album_field(mut v, "title", "Title · $n", t.title, .Title { index: i }, 140.0)
+            album_label(mut v, "loud", loud, 100.0)
+            album_label(mut v, "peak", peak, 44.0)
             album_field(mut v, "trim", "Trim in dB · $n", t.trim, .Trim { index: i }, 52.0)
             if t.curve.len() >= 2 {
-                poraui.sparkline(mut v, "spark", "Loudness over time · $n", album_spark(t.curve), pora_theme(m), poraui.Sparkline { width: 120.0, height: 24.0, endpoint: false, animate: false, fill: true })
+                poraui.sparkline(mut v, "spark", "Loudness over time · $n", album_spark(t.curve), pora_theme(m), poraui.Sparkline { width: 80.0, height: 24.0, endpoint: false, animate: false, fill: true })
             }
-            if t.loud is .Some(loud) && loud.is_finite() {
-                poraui.meter(mut v, "meter", "", m.album_now().meter_of(loud), pora_theme(m), poraui.Progress { width: 80.0, height: 8.0, show_value: false, color: if m.album_now().far(i) { .Warning } else { .Accent } })
+            if t.loud is .Some(loudness) && loudness.is_finite() {
+                poraui.meter(mut v, "meter", "", m.album_now().meter_of(loudness), pora_theme(m), poraui.Progress { width: 64.0, height: 8.0, show_value: false, color: if m.album_now().far(i) { .Warning } else { .Accent } })
             }
             if m.album_now().far(i) {
                 let far = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(rgb(MUTE)) })
                 v.text_box("far", "Far", px(32.0), px(16.0), far)
+            } else if t.missing {
+                let miss = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(rgb(RED)) })
+                v.text_box("mark", "Missing", px(56.0), px(16.0), miss)
             }
             value_button(mut v, "remove", "Remove · $n", "Remove", if running { .Off } else { .Plain }, 72.0, 22.0, ui.Font.aligned(11.0, 0, .Center), album_msg(.Remove { index: i }))
         }
@@ -168,7 +178,8 @@ priv fn album_gap_row(mut v: ui.View<Msg>, m: Model, i: u64, running: bool) {
             v.rect("bar", ui.Box { w: .Fill, h: .Fill, style: bg })
             v.describe(0, "Gap · $n")
             v.on_drag { e =>
-                if e.kind is .Move | .End {
+                // The way is from the start of the drag. Send once, as the songs do.
+                if e.kind is .End {
                     let start = std.f64.abs(m.album_now().tracks[i].gap)
                     let next = std.f64.clamp(start + e.dx.to_f64() / 8.0, 0.0, 30.0)
                     .Some(album_msg(.DragGap { index: i, seconds: next }))

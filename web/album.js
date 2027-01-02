@@ -459,8 +459,7 @@ export function createAlbumPanel(host) {
     const id = nextId++
     const track = { id, song: song.id, file: false, title: song.name, trim: 0, seconds: 0 }
     const about = await songNews(track)
-    const tracks = [...(plan.tracks ?? []), { ...track, ...about }]
-    tell({ replace: true, tracks, songs: plan.songs, name: plan.name, artist: plan.artist, year: plan.year, format: plan.format, long: plan.long, even: plan.even, cover: album?.cover ?? '', cover_note: coverNote(album?.picture) })
+    tell({ tracks: [{ ...track, ...about }], songs: plan.songs })
     await persist()
   }
 
@@ -468,13 +467,13 @@ export function createAlbumPanel(host) {
     const picked = await pickFiles({ multiple: true, accept: '.wav,audio/wav' })
     if (!picked.length) return
     const plan = host.app.plan() ?? { tracks: [] }
-    const tracks = [...(plan.tracks ?? [])]
+    const tracks = []
     for (const file of picked) {
       const id = nextId++
       files.set(id, file)
       tracks.push({ id, song: 0, file: true, title: file.name.replace(/\.wav$/i, ''), trim: 0, seconds: 0, missing: false, note: '' })
     }
-    tell({ replace: true, tracks, name: plan.name, artist: plan.artist, year: plan.year, format: plan.format, long: plan.long, even: plan.even, cover: album?.cover ?? '', cover_note: coverNote(album?.picture) })
+    tell({ tracks })
     await persist()
   }
 
@@ -514,9 +513,11 @@ export function createAlbumPanel(host) {
           pieces.push(row.index === 0 ? excerpt(mix.blocks, Math.max(0, mix.frames - seconds - pause), mix.frames)
             : excerpt(mix.blocks, 0, Math.min(mix.frames, seconds + blend)))
         } else {
+          // mix.frames already holds the pause or blend. The album adds the gap itself.
+          const join = row.index + 1 === current.tracks.length ? 0 : Math.round(track.seconds * RATE)
           measured.push({
             id: track.id, loud: stats.before, after: stats.after, peak: stats.peak,
-            curve: loudnessCurve(mix.blocks, mix.frames), length: mix.frames / RATE, missing: false,
+            curve: loudnessCurve(mix.blocks, mix.frames), length: (mix.frames - join) / RATE, missing: false,
           })
           tell({ running: true, tracks: measured, note: 'Measured ' + track.title })
           if (filesOut) await filesOut.add(row)

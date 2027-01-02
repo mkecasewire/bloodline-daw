@@ -17,6 +17,19 @@ priv fn album_rig(titles: [str]) -> Rig {
     r
 }
 
+priv fn album_mark_known(mut r: Rig) {
+    let held: [Album] = r.m.album.view_of_mut()
+    held[0].tracks[0].loud = .Some(-16.0)
+    held[0].tracks[0].after = .Some(-16.0)
+    held[0].tracks[0].peak = .Some(-1.2)
+    held[0].tracks[0].length = 180.0
+    held[0].tracks[0].can_include = true
+    held[0].tracks[0].include = true
+    held[0].tracks[1].missing = true
+    held[0].tracks[1].note = "Lost is missing. This song is no longer saved here."
+    held[0].fill_table()
+}
+
 priv fn album_loud(mut r: Rig, index: u64, loud: f64) {
     let held: [Album] = r.m.album.view_of_mut()
     held[0].tracks[index].loud = .Some(loud)
@@ -56,4 +69,58 @@ test "a missing song is a line that says so" {
     assert line.contains("missing") && line.contains("Lost")
     assert r.m.album_now().missing_line(1).is_empty()
     assert r.m.album_now().table.item(0) is .Some(row) && row.cells[3] == "Missing"
+}
+
+test "twelve songs keep Download ZIP inside the panel and reach the last song" {
+    let r = album_rig(["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"])
+    let h = std.f64.min(640.0, std.f64.max(360.0, r.m.h - 16.0))
+    let top = std.f64.max(8.0, (r.m.h - h) / 2.0)
+    let zip = r.controls("Download ZIP")
+    assert zip.len() == 1
+    assert zip[0].1 >= top && zip[0].1 + zip[0].3 <= top + h
+    assert r.controls("Measure").len() == 1
+    for _ in 0..20 {
+        if !r.controls("Title · 12").is_empty() { break }
+        assert r.m.wheel(r.m.w / 2.0, r.m.h / 2.0, 0.0, 80.0, 0)
+        r.redraw()
+    }
+    assert !r.controls("Title · 12").is_empty()
+    assert r.controls("Download ZIP")[0].1 + r.controls("Download ZIP")[0].3 <= top + h
+}
+
+test "two songs of three minutes with a pause of ten seconds last 6 min 10 s" {
+    let r = album_rig(["A", "B"])
+    assert !r.m.album_now().length_known()
+    let held: [Album] = r.m.album.view_of_mut()
+    held[0].tracks[0].length = 180.0
+    held[0].tracks[1].length = 180.0
+    held[0].tracks[0].gap = 10.0
+    assert held[0].length() == 370.0
+    held[0].tracks[0].gap = -10.0
+    assert held[0].length() == 350.0
+}
+
+test "adding a song keeps what is known about the others" {
+    let r = album_rig(["Kept", "Lost"])
+    album_mark_known(mut r)
+    assert r.m.album_news(std.bytes.of_str(std.json.encode(AlbumNews {
+        tracks: [AlbumTrackNews { id: 3, title: "New", trim: 0.0, seconds: 0.0 }]
+        songs: [AlbumSong { id: 1, name: "Demo song" }]
+    })))
+    assert r.m.album_now().tracks.len() == 3
+    assert r.m.album_now().tracks[0].loud is .Some(x) && x == -16.0
+    assert r.m.album_now().tracks[0].can_include && r.m.album_now().tracks[0].include
+    assert r.m.album_now().tracks[1].missing
+    assert r.m.album_now().missing_line(1).contains("missing")
+    assert r.m.album_now().tracks[2].title.value == "New"
+}
+
+test "dragging the gap uses the way from the start of the drag" {
+    let r = album_rig(["A", "B"])
+    let seconds = r.controls("Seconds · 1")
+    assert seconds.len() == 1
+    let (x, y, w, h) = seconds[0]
+    // The gap bar sits just after the seconds field.
+    r.drag(0, (x + w + 16.0, y + h / 2.0), (x + w + 56.0, y + h / 2.0))
+    assert r.m.album_now().tracks[0].gap == 5.0
 }

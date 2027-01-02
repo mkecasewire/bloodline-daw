@@ -3937,8 +3937,9 @@ and project files keep the clicks.
 
 "Put together an album…" opens a Blood panel (`app/album.blood`, `app/album_look.blood`). Request `261` asks the page to open the list (0),
 add the chosen song (1), add WAV files (2), choose a cover (3), measure (4), listen to a join (5), write the ZIP (6), keep the list (7) or
-stop (-1). `web/album.js` keeps the files, reads the songs and writes the ZIP, as before. The table follows the order of the files. A song
-4 LUFS from the others is marked. A missing song is a line that says so.
+stop (-1). `web/album.js` keeps the files, reads the songs and writes the ZIP, as before. One scrolling list follows the order of the files, with the
+fields in the rows and the buttons below it. A song 4 LUFS from the others is marked. A missing song is a line that says so. Adding a song
+leaves the measurements of the others.
 
 ## Converting files
 
