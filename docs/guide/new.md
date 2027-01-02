@@ -11,6 +11,8 @@ takes the marks away.
 
 ## January 2027
 
+- **See first what an import brought.** After an import, and under **Project › What the import changed…**, one sentence
+  and three numbers come first: brought, changed, left out. Each opens its group. [What the import changed…](app)
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
@@ -1095,9 +1097,10 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   [Import from Ableton…](app) See [From Ableton Live](ableton.md).
 - **See all your Ableton sets at once.** Choose a folder and read which sets have all their sounds and plugins before
   you open one. [Look through Ableton sets…](app) See [From Ableton Live](ableton.md).
-- **Open the list of an Ableton import again.** The song keeps what came in, what changed and what was left out. Click
-  a line to go to its track, or copy the list as text. [What the import changed…](app) See [From Ableton
-  Live](ableton.md).
+- **Open the list of an Ableton import again.** The song keeps what came in, what changed and what was left out. The
+  panel first says how many of each. Click a number to open that group; the same thing is one line with its number.
+  Click a line to see its tracks, then a track to go there, or copy the list as text. [What the import changed…](app)
+  See [From Ableton Live](ableton.md).
 - **Drop a Live clip into your song.** An `.alc` file lands on a track or a launcher cell, or brings its instrument
   and effects below the tracks. Tracks saved as a set can join the open song too. See [From Ableton Live](ableton.md).
 - **Drop a Live preset on a track.** Drop several together to choose sounds for **My sounds**. See [From Ableton

@@ -289,9 +289,13 @@ test "the report of an import can be read to its end, long sentences too" {
     r.m.open_imported()
     r.redraw()
     assert r.controls("Close").len() == 1
-    assert r.controls("More").len() == 1 && report_fit(r.m) < 60
-    for _ in 0..9 { if r.m.report_top + report_fit(r.m) < lines.len() { r.press_button("More") } }
-    assert r.m.report_top + report_fit(r.m) == lines.len() && r.m.wheel(500.0, 300.0, 0.0, -1.0e9, 0) && r.m.report_top < lines.len() - report_fit(r.m)
+    r.press_button("Brought 80")
+    r.press_button("Left out 1")
+    r.redraw()
+    let shown = import_look_rows(r.m)
+    assert r.controls("More").len() == 1 && import_look_fit(r.m) < 60
+    for _ in 0..12 { if r.m.report_top + import_look_fit(r.m) < shown.len() { r.press_button("More") } }
+    assert r.m.report_top + import_look_fit(r.m) == shown.len() && r.m.wheel(500.0, 300.0, 0.0, -1.0e9, 0) && r.m.report_top < shown.len() - import_look_fit(r.m)
     r.press_button("Close")
     assert r.m.menu is .None
 }
