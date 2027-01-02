@@ -1,0 +1,58 @@
+/// The two travelling halves of the initial pluck reflect at the fixed ends.
+namespace app;
+
+priv fn strings_reflect(t: f64) -> f64 { 1.0 - std.f64.abs(t - 2.0 * std.f64.floor(t / 2.0) - 1.0) }
+
+priv fn strings_wave(t: f64, pluck: f64, edge: f64) -> f64 {
+    let u = strings_reflect(t)
+    let corner = std.f64.min(u / pluck, (1.0 - u) / (1.0 - pluck))
+    let round = std.f64.sin(std.f64.PI * t)
+    round + edge * ((if t < 0.0 || t > 1.0 { -corner } else { corner }) - round)
+}
+
+priv fn strings_at(t: f64, pluck: f64, phase: f64, edge: f64, level: f64) -> f64 {
+    if level < 0.01 || t <= 0.0 || t >= 1.0 { return 0.0 }
+    30.0 * level * (strings_wave(t - phase, pluck, edge) + strings_wave(t + phase, pluck, edge))
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+// Animated beam's two end caps, track and travelling dot. Each moving corner has its own runner.
+priv fn strings_beam(mut v: ui.View<Msg>, m: Model, x: session.Device, look: WoodLook, hit: f64) {
+    let beam_w = LONG_TO - LONG_FROM
+    let middle = LONG_H / 2.0
+    let pluck = std.f64.clamp((hit - LONG_FROM) / beam_w, 0.01, 0.99)
+    let level = if x.on { m.wood_level() } else { 0.0 }
+    let age: Option<f64> = .None
+    if level >= 0.01 && m.dock is .Some(d) && m.air_since(session.Layer { of: d.track }, 4.0) is .Some(b) {
+        age = .Some(session.beats_to_seconds(b, m.bpm()))
+    }
+    let phase = if m.rotor.still || m.prefs.calm || level < 0.01 { 0.0 } else { strings_reflect((age ?? m.wood_time()) * 3.0) }
+    let hard = (m.travel_now(x, 1) + m.travel_now(x, 2)) * 0.5
+    let edge = hard * (if age is .Some(a) { std.f64.exp(-2.0 * a) } else { level })
+    let body = m.travel_now(x, 9)
+    wood_box(mut v, LONG_FROM, middle - 0.5, beam_w, 1.0, 0.0, rgb(look.dim).with_alpha(0.45))
+    for end in [LONG_FROM, LONG_TO] { wood_box(mut v, end - 6.0, middle - 12.0, 12.0, 24.0, 6.0, rgb(look.ink)) }
+    for direction in [-1.0f64, 1.0] {
+        let t = strings_reflect(pluck + direction * phase)
+        let y = middle + strings_at(t, pluck, phase, edge, level)
+        let left = LONG_FROM + t * beam_w
+        if level >= 0.01 {
+            wood_box(mut v, left - 8.0, y - 8.0, 16.0, 16.0, 8.0, rgb(look.glow).with_alpha(0.25))
+            wood_box(mut v, left - 4.0, y - 4.0, 8.0, 8.0, 4.0, rgb(look.glow))
+        }
+    }
+    v.canvas_static("string", ui.Size { w: LONG_W.to_f32(), h: LONG_H.to_f32() }, |mut c| {
+        let steps = 72u64
+        let heights = [middle + strings_at(i.to_f64() / steps.to_f64(), pluck, phase, edge, level) for i in 0..steps + 1]
+        for i in 0..steps {
+            let left = LONG_FROM + beam_w * i.to_f64() / steps.to_f64()
+            let right = left + beam_w / steps.to_f64()
+            if body > 0.0 {
+                c.line(ui.canvas.Pt.new(left.to_f32(), (heights[i] + 8.0).to_f32()), ui.canvas.Pt.new(right.to_f32(), (heights[i + 1] + 8.0).to_f32()),
+                    ui.canvas.StrokeStyle { width: (4.0 + body * 9.0).to_f32(), ink: rgb(look.ground).with_alpha((0.5 * body).to_f32()) })
+            }
+            c.line(ui.canvas.Pt.new(left.to_f32(), heights[i].to_f32()), ui.canvas.Pt.new(right.to_f32(), heights[i + 1].to_f32()),
+                ui.canvas.StrokeStyle { width: 3.0, ink: rgb(if level >= 0.01 { look.glow } else { look.ink }) })
+        }
+    })
+}

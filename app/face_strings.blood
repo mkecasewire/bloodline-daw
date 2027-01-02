@@ -43,13 +43,13 @@ priv fn strings_play(mut v: ui.View<Msg>, m: Model, x: session.Device, look: Woo
     let (hit, pickup) = (LONG_FROM + way * m.value_now(x, 3), LONG_FROM + way * m.value_now(x, 7))
     v.stack("play", ui.Box { w: px(LONG_W), h: px(LONG_H), style: over }) { mut v =>
         v.decorative()
-        v.canvas_static("strings", ui.Size { w: LONG_W.to_f32(), h: LONG_H.to_f32() }, |mut c| { strings_swing(mut c, m, x, look, model, hit) })
+        if model == 0 { strings_beam(mut v, m, x, look, hit) } else { v.canvas_static("strings", ui.Size { w: LONG_W.to_f32(), h: LONG_H.to_f32() }, |mut c| { strings_swing(mut c, m, x, look) }) }
         wood_sheet(mut v, 0.0, 0.0, LONG_W, LONG_H) { mut v =>
             write(mut v, if model == 0 { "Plucked here" } else { "Struck here" }, std.f64.min(hit + 30.0, LONG_W - 100.0), 12.0, 90.0, 15.0, 0xffffff, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
             wood_box(mut v, std.f64.min(hit + 24.0, LONG_W - 106.0), 9.0, 86.0, 21.0, 5.0, rgb(0x120c08).with_alpha(0.82))
             if model == 0 {
                 // A pick, its tip on the string that it holds.
-                for k in 0..13u64 { let t = k.to_f64() / 12.0; wood_box(mut v, hit - 15.0 + 13.0 * t * t, 36.0 + 3.4 * k.to_f64(), 30.0 - 26.0 * t * t, 5.0, 2.0, rgb(0xb5342c)) }
+                for k in 0..13u64 { let t = k.to_f64() / 12.0; wood_box(mut v, hit - 15.0 + 13.0 * t * t, 76.0 + 3.4 * k.to_f64(), 30.0 - 26.0 * t * t, 5.0, 2.0, rgb(0xb5342c)) }
             } else { picture(mut v, "mallet-8", std.f64.round(m.travel_now(x, 2) * 7.0).to_u32(), hit - 24.0, 62.0, 48.0, 48.0) }
         }
         v.on_input(|move e| {
@@ -75,31 +75,16 @@ priv fn strings_play(mut v: ui.View<Msg>, m: Model, x: session.Device, look: Woo
     }
 }
 
-// Six strings, or the middle bar or tine. At rest the place that is played is pulled aside a little: further if it is played hard, thicker
-// for a softer material, and with more lines beside it the longer it rings. While it sounds, it swings.
-priv fn strings_swing(mut c: ui.canvas.Ctx, m: Model, x: session.Device, look: WoodLook, model: u32, hit: f64) {
+// Struck bar or tine.
+priv fn strings_swing(mut c: ui.canvas.Ctx, m: Model, x: session.Device, look: WoodLook) {
     let level = if x.on { m.wood_level() } else { 0.0 }
-    let (time, hard) = (m.wood_time(), m.travel_now(x, 1))
-    let lit = if m.dock is .Some(d) { m.lit_keys(d.track) } else { [false; 128] }
-    let count: u64 = if model == 0 { 6 } else { 1 }
-    let thick = if model == 0 { 3.0 - 1.6 * m.travel_now(x, 8) } else { 3.0 }
-    for i in 0..count {
-        let middle = if model == 0 { LONG_H / 2.0 + 16.0 * (i.to_f64() - 2.5) } else { LONG_H / 2.0 }
-        let mine = model != 0
-        for key in 0..128u64 { if lit[key] && key % 6 == i { mine = true } }
-        let sounding = level >= 0.01
-        let far = if sounding { (if mine { 11.0 } else { 3.0 }) * level } else if model != 0 || i == 1 { 4.0 + 7.0 * hard } else { 0.0 }
-        let ghosts: u64 = if far == 0.0 { 1 } else { 1 + (3.0 * m.travel_now(x, 5)).to_u64() }
-        for g in 0..ghosts {
-            let turn = if sounding { std.f64.cos(38.0 * time + i.to_f64() - 0.5 * g.to_f64()) } else { 1.0 - 0.45 * g.to_f64() }
-            let string: u32 = if model == 0 { if m.travel_now(x, 8) < 0.35 { 0xf3e2c0 } else { 0xe9ecef } } else { look.glow }
-            let st = ui.canvas.StrokeStyle { width: (thick * (1.0 - 0.12 * i.to_f64())).to_f32(), ink: rgb(if sounding && mine { look.glow } else { string }).with_alpha((0.95 / (1.0 + 1.6 * g.to_f64())).to_f32()) }
-            if model == 0 {
-                let peak = ui.canvas.Pt.new(hit.to_f32(), (middle + far * turn).to_f32())
-                c.line(ui.canvas.Pt.new(LONG_FROM.to_f32(), middle.to_f32()), peak, st)
-                c.line(peak, ui.canvas.Pt.new(LONG_W.to_f32(), middle.to_f32()), st)
-            } else { wood_mode(mut c, LONG_FROM, LONG_TO, middle, far * turn, st) }
-        }
+    let time = if m.prefs.calm { 0.0 } else { m.wood_time() }
+    let far = if level >= 0.01 { 11.0 * level } else { 4.0 + 7.0 * m.travel_now(x, 1) }
+    let ghosts = 1 + (3.0 * m.travel_now(x, 5)).to_u64()
+    for g in 0..ghosts {
+        let turn = if level >= 0.01 { std.f64.cos(38.0 * time - 0.5 * g.to_f64()) } else { 1.0 - 0.45 * g.to_f64() }
+        let st = ui.canvas.StrokeStyle { width: 3.0, ink: rgb(look.glow).with_alpha((0.95 / (1.0 + 1.6 * g.to_f64())).to_f32()) }
+        wood_mode(mut c, LONG_FROM, LONG_TO, LONG_H / 2.0, far * turn, st)
     }
 }
 
