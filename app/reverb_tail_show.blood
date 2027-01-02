@@ -10,7 +10,7 @@ priv const TAIL_CHART_EDGE: f64 = 6.0
 /// Pixels to each point of an area.
 priv const TAIL_STEP: f64 = 2.0
 priv const TAIL_GRIP: f64 = 11.0
-/// So many reports, about a tenth of a second, tell how loud the room rings.
+/// So many reports, about a fifth of a second, tell how loud the room rings.
 priv const TAIL_REPORTS: u64 = 6
 // The areas, lighter than their edges.
 priv const TAIL_FILL: u32 = 0xA9BAD6
@@ -87,6 +87,8 @@ priv fn dragged_tail(p: [f64], index: u32, old: f64, by: f64, total: f64) -> f64
 pub fn Model.tail_now(m: Model, x: session.Device) -> Option<f64> {
     let e = m.effect_meters
     if e.device != x.id || !x.on || e.values.is_empty() { return .None }
+    // After a second press on Stop a silent report is the last one, and those before it would stay.
+    if e.at(LEVEL_OUT) <= SILENT { return .None }
     // The highest of a few reports, because one is so short that the peak jumps.
     let (before, after) = (SILENT, SILENT)
     for s in e.passed[std.u64.saturating_sub(e.passed.len(), TAIL_REPORTS)..] {

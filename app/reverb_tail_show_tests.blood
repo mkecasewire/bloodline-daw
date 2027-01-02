@@ -84,4 +84,7 @@ test "the point in the picture of a reverb is what rings beside the sound that g
     }
     tail_hears(mut r, x.id, -30.0, -120.0, -70.0)
     assert r.m.tail_now(x).is_none()
+    // A second press on Stop ends the tail at once, and the engine reports nothing more.
+    tail_hears(mut r, x.id, -16.0, -120.0, -40.0)
+    assert r.m.measured_effect(x.id, report_of(0.0, -120.0, -120.0, -120.0)) && r.m.tail_now(x).is_none()
 }
