@@ -102,3 +102,20 @@ test "a Random turn uses its own round at the playhead" {
     let drawn = r.m.motion_drawn(of)
     assert std.f64.abs(drawn[16] - slider.travel(here.1)) < 1e-6
 }
+
+test "the list of the select lies over the lists below it and chooses a shape" {
+    let r = effects_rig()
+    add_named(mut r, "Delay")
+    let of = r.m.setting_control(edited(r), catalog.DELAY_MIX.to_u32())
+    r.click_on(RIGHT_BUTTON, "Mix")
+    r.press_button("Move by itself")
+    // The select is named by its choice and stands above the line "Sine" of the list.
+    let all = r.controls("Sine")
+    assert all.len() == 2
+    let (x, y, w, h) = if all[0].1 < all[1].1 { all[0] } else { all[1] }
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    for _ in 0..30 { r.t += 20_000_000; r.redraw() }
+    // The rows begin 8 below the select and are 22 high; the third is Rising.
+    r.click(0, x + w / 2.0, y + h + 8.0 + 22.0 * 2.5)
+    assert r.m.song.motion(of) is .Some(now) && now.shape == SHAPE_CODES[2]
+}
