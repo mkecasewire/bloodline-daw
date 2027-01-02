@@ -9,7 +9,7 @@ pub const PICTURE_RATE: f64 = 48_000.0
 /// The wave that the pictures of the saturator and the bitcrusher show, in Hz, and its peak.
 pub const PICTURE_HZ: f64 = 500.0
 pub const PICTURE_PEAK: f64 = 0.6
-/// The rate of the hit that `picture_hit` shapes. The effect sounds the same at every rate.
+/// The rate that `picture_shaped` works at. The effect sounds the same at every rate.
 pub const HIT_RATE: f64 = 16_000.0
 
 /// The wave of the pictures at a place in its period.
@@ -48,11 +48,6 @@ priv fn picture_run(kind: u32, v: [f64], rate: f64, mut left: [f32], mut right: 
             for i in 0..v.len() { bitcrusher_set(mut u, i, v[i], true) }
             bitcrusher_process(mut u, mut left, mut right)
         }
-        catalog.TRANSIENT_SHAPER => {
-            let u = new_transient_shaper(rate)
-            for i in 0..v.len() { transient_shaper_set(mut u, i, v[i], true) }
-            transient_shaper_process(mut u, mut left, mut right)
-        }
         _ => {
             let u = new_stereo_tool(rate)
             // The crossover needs time, and below it the side is simply gone.
@@ -76,14 +71,30 @@ pub fn picture_hit(t: f64) -> f64 {
     PICTURE_PEAK * std.f64.max(bare, 0.0316)
 }
 
-/// The level of that hit after a transient shaper, `frames` values at `HIT_RATE` from `before` seconds before it.
-pub fn picture_shaped_hit(v: [f64], before: f64, frames: u64) -> Vec<f64> {
-    // The other sounds have been there for a while, so the effect is at rest when the hit comes.
-    let rest = frames_in(0.1, HIT_RATE)
-    let left = [picture_hit((i.to_f64() - rest.to_f64()) / HIT_RATE - before).to_f32() for i in 0..rest + frames]
-    let right = left.clone()
-    picture_run(catalog.TRANSIENT_SHAPER, v, HIT_RATE, mut left, mut right)
-    [x.to_f64() for x in left[rest..]]
+/// The outline of a sound after a transient shaper: for each of these levels, which last `HIT_STEP_S`, the level that comes out and
+/// the share of Attack in the change, from 0 to 1.
+pub fn picture_shaped(v: [f64], levels: [f64]) -> Vec<(f64, f64)> {
+    let u = new_transient_shaper(HIT_RATE)
+    for i in 0..v.len() { transient_shaper_set(mut u, i, v[i], true) }
+    let each = frames_in(HIT_STEP_S, HIT_RATE)
+    let out: Vec<(f64, f64)> = []
+    let share: f64 = 0.5
+    if levels.is_empty() { return out }
+    // What sounds at the start has been there for a while, so the effect is at rest when the hit comes.
+    let rest = frames_in(0.1, HIT_RATE) / each
+    for k in 0..rest + levels.len() {
+        let level = levels[std.u64.saturating_sub(k, rest)].to_f32()
+        let left = [level for _ in 0..each]
+        let right = left.clone()
+        transient_shaper_process(mut u, mut left, mut right)
+        if k < rest { continue }
+        let (attack, sustain) = (std.f64.abs(u.by_attack), std.f64.abs(u.by_sustain))
+        let most: f64 = 0.0
+        for x in left { most = std.num.max(most, x.to_f64()) }
+        if attack + sustain > 0.0 { share = attack / (attack + sustain) }
+        out.push((most, share))
+    }
+    out
 }
 
 /// A circle of `points` places between left and right after a stereo tool, as left and right. Even noise fills a circle.

@@ -246,3 +246,49 @@ test "a watched chorus, flanger or phaser says where it is in its round" {
         assert e.read_watch(mut out) == WATCHED + 1 && first > 0.0 && out[WATCHED] > first && out[WATCHED] < 1.0
     }
 }
+
+// A hit that dies away, through a Transient shaper.
+priv fn hit_song(attack: f64, sustain: f64) -> Engine {
+    let e = open()
+    assert e.begin_sample(1, 1, 24_000)
+    assert e.write_sample(1, 0, 0, Vec.from_fn(24_000) { i => (if i / 8 % 2 == 0 { 0.5f32 } else { -0.5 }) * std.f32.exp(-(i % 4800).to_f32() / 400.0) })
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 24_000.0)]), [(5.0, 0.0, catalog.TRANSIENT_SHAPER)])
+    let at = settings_at(1)
+    words[at + catalog.TS_ATTACK] = attack
+    words[at + catalog.TS_SUSTAIN] = sustain
+    assert e.set_plan(words) == PLAN_OK
+    e
+}
+
+test "an open transient shaper reports both outlines of its hits, and the sound stays the same" {
+    for (attack, sustain) in [(0.0f64, 0.0f64), (100.0, 0.0), (0.0, -100.0)] {
+        for block in [128u64, 4096] {
+            let e = hit_song(attack, sustain)
+            let plain = hit_song(attack, sustain)
+            e.set_watch(5)
+            assert e.play(0.0) && plain.play(0.0)
+            let (l, r) = render(mut e, 900, block)
+            let (want_l, want_r) = render(mut plain, 900, block)
+            assert l == want_l && r == want_r
+            let out: Vec<f32> = Vec.filled(WATCHED + fx.HITS_HEARD, 9.0)
+            let small = [9.0f32]
+            assert e.read_watch(mut small) == out.len() && small[0] == 9.0
+            assert e.read_watch(mut out) == out.len()
+            let n = out[WATCHED].to_u64()
+            assert n >= 40 && n <= fx.HIT_STEPS
+            let (most, moved, least) = (0.0f32, 0.0f32, 0.0f32)
+            for i in 0..n {
+                let (before, after, share) = (out[WATCHED + 1 + 3 * i], out[WATCHED + 2 + 3 * i], out[WATCHED + 3 + 3 * i])
+                let by = after - before
+                if attack == 0.0 && sustain == 0.0 { assert by == 0.0 && share == 0.5 }
+                if by.abs() > 1.0 { assert share == (if attack > 0.0 { 1.0 } else { 0.0 }) }
+                if i < 12 { most = std.num.max(most, by) } else if i > 20 { moved = std.num.max(moved, by.abs()); least = std.num.min(least, by) }
+            }
+            if attack > 0.0 { assert most > 3.0 && moved < 1.5 }
+            if sustain < 0.0 { assert most < 0.5 && least < -3.0 }
+            // A second read has only what came since.
+            assert e.read_watch(mut out) == out.len() && out[WATCHED] == 0.0
+            assert render_without_heap(mut e, 40) == 5120
+        }
+    }
+}

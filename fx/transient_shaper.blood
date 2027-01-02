@@ -42,6 +42,9 @@ priv struct TransientShaper {
     env_slow_att: f64 = 0.0
     env_slow_sus: f64 = 0.0
     smooth_gain_db: f64 = 0.0
+    /// What either setting asked for at the last frame, in dB. Only the picture reads it.
+    by_attack: f64 = 0.0
+    by_sustain: f64 = 0.0
 }
 
 @inline
@@ -85,12 +88,16 @@ priv fn transient_shaper_reset(mut u: TransientShaper) {
     u.env_slow_att = 0.0
     u.env_slow_sus = 0.0
     u.smooth_gain_db = 0.0
+    u.by_attack = 0.0
+    u.by_sustain = 0.0
     u.frame = 0
 }
 
 @budget(max_heap_allocs: 0)
 priv fn transient_shaper_process(mut u: TransientShaper, mut left: [f32], mut right: [f32]) {
     let limit = LARGEST_F32.to_f64()
+    u.by_attack = 0.0
+    u.by_sustain = 0.0
     for i in 0..left.len() {
         let att_amt = glide_next(mut u.attack)
         let sus_amt = glide_next(mut u.sustain)
@@ -111,6 +118,8 @@ priv fn transient_shaper_process(mut u: TransientShaper, mut left: [f32], mut ri
                 let db_slow_sus = ts_level_db(u.env_slow_sus)
                 let att_diff = std.num.clamp(db_fast - db_slow_att, 0.0, TS_DIFF_MAX_DB)
                 let sus_diff = std.num.clamp(db_slow_sus - db_fast, 0.0, TS_DIFF_MAX_DB)
+                u.by_attack = att_amt * att_diff * TS_SENSITIVITY
+                u.by_sustain = sus_amt * sus_diff * TS_SENSITIVITY
                 std.num.clamp(
                     (att_amt * att_diff + sus_amt * sus_diff) * TS_SENSITIVITY,
                     TS_GAIN_MIN_DB,

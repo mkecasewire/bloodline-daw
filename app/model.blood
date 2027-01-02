@@ -1078,6 +1078,8 @@ pub struct Model {
     pub fitting: PhaseFitting = PhaseFitting {}
     // In a box: the compiler for the browser refuses a `State` that is much larger.
     pub ride_seen: std.Box<RideSeen> = std.Box.new(RideSeen.new())
+    /// What the open transient shaper has heard.
+    pub heard_hits: HeardHits = HeardHits {}
     /// The picture of the open Sampler or Granular.
     pub sample_view: SampleView = SampleView {}
     /// One while the window of a sampled instrument is open, else none. In a list, because the whole state must stay small.

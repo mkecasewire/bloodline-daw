@@ -52,16 +52,21 @@ test "the picture of the bitcrusher is the wave that comes out" {
 }
 
 test "the picture of the transient shaper is the hit that comes out at any rate" {
+    let levels = [picture_hit(i.to_f64() * HIT_STEP_S - 0.02) for i in 0..100u64]
     for (attack, sustain) in [(100.0f64, 0.0f64), (-100.0, 0.0), (0.0, 100.0), (60.0, -80.0), (0.0, 0.0)] {
         let (d, v) = effect_with(TRANSIENT_SHAPER, 48000.0, [(TS_ATTACK, attack), (TS_SUSTAIN, sustain)])
-        let shown = picture_shaped_hit(v, 0.02, 3200)
-        let (left, _) = ran(mut d, [picture_hit(i.to_f64() / 48000.0 - 0.12).to_f32() for i in 0..3 * 4800u64])
-        for i in 0..3200u64 { assert std.f64.abs(20.0 * std.f64.log10(shown[i] / left[4800 + 3 * i].to_f64())) < 1.0 }
+        let shown = picture_shaped(v, levels)
+        let (left, _) = ran(mut d, [levels[std.u64.saturating_sub(i / 96, 50)].to_f32() for i in 0..150 * 96u64])
+        for i in 0..100u64 {
+            assert std.f64.abs(db(shown[i].0 / peak(left[(50 + i) * 96..(51 + i) * 96]).to_f64())) < 1.0
+            if attack == 0.0 && sustain == 0.0 { assert std.f64.abs(shown[i].0 - levels[i]) < 1.0e-6 && shown[i].1 == 0.5 }
+        }
     }
-    let v = [100.0f64, 0.0]
-    let most: f64 = 0.0
-    for x in picture_shaped_hit(v, 0.02, 3200) { most = std.f64.max(most, x) }
-    assert most > 1.0
+    // More attack makes only the start higher, and it is what Attack did.
+    let plain = picture_shaped([0.0, 0.0], levels)
+    let hard = picture_shaped([100.0, 0.0], levels)
+    assert db(hard[12].0 / plain[12].0) > 4.0 && hard[12].1 == 1.0
+    for i in 60..100u64 { assert std.f64.abs(db(hard[i].0 / plain[i].0)) < 0.5 }
 }
 
 test "the picture of the stereo tool is where the sides end up" {
