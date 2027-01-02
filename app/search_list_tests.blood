@@ -71,7 +71,26 @@ test "the chosen line always shows, and the first of a group with its title" {
     for _ in 0..r.m.find.found.len() {
         r.key(0, 63232.0)
         let row = r.m.find.row_of(r.m.find.at)
-        assert row < r.m.find.top + SEARCH_ROWS && r.m.find.top <= if firsts.contains(r.m.find.at) { row - 1 } else { row }
+        assert row < r.m.find.top + r.m.search_rows_shown() && r.m.find.top <= if firsts.contains(r.m.find.at) { row - 1 } else { row }
     }
     assert r.m.find.at == 0 && r.m.find.top == 0
+}
+
+test "in a low window the search shows fewer rows, and the chosen line is whole" {
+    let r = Rig.new()
+    r.m.h = 430.0
+    r.s = ui.web.Surface.open<Msg>(1440.0, 430.0, false)
+    r.redraw()
+    r.find("re")
+    for _ in 0..20 { r.key(0, 63233.0) }
+    let lines = r.controls(r.m.find.found[r.m.find.at].name)
+    assert r.m.find.at == 20 && lines.len() == 1
+    let (_, y, _, h) = lines[0]
+    assert h >= 27.0 && y + h <= 430.0 - 16.0
+}
+
+test "a drum kit stands with the instruments" {
+    let r = Rig.new()
+    r.find("drum kit: techno")
+    assert first_found(r) == "Use drum kit: Techno" && r.m.find.titles[0].group == .Instrument
 }

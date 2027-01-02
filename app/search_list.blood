@@ -4,8 +4,13 @@ namespace app;
 /// How many of the last used lines an empty search shows first.
 pub const SEARCH_USED: u64 = 5
 
-/// How many rows show at once, titles among them.
-pub const SEARCH_ROWS: u64 = 14
+// How many rows show at most, titles among them, and the least in a low window.
+priv const SEARCH_ROWS: u64 = 14
+priv const SEARCH_ROWS_LEAST: u64 = 3
+// What the window of the search has besides its rows, and what PoraUI leaves free around it.
+priv const SEARCH_FIELD_H: f64 = 42.0
+priv const SEARCH_FOOT_H: f64 = 28.0
+priv const SEARCH_AROUND: f64 = 32.0
 
 priv const SEARCH_W: f64 = 680.0
 priv const SEARCH_ROW_H: f64 = 28.0
@@ -29,7 +34,7 @@ pub struct SearchTitle { pub group: SearchGroup, pub first: u64 }
 /// The group of a line. A command whose name ends with "…" opens a panel.
 pub fn Found.group(f: Found) -> SearchGroup {
     match f.target {
-        .Command { name } => if name.starts_with("Add effect") { .Effect } else if name.starts_with("Use instrument") || name.starts_with("Use kit") { .Instrument } else if name.ends_with("…") { .Panel } else { .Command }
+        .Command { name } => if name.starts_with("Add effect") { .Effect } else if name.starts_with("Use instrument") || name.starts_with("Use drum kit") { .Instrument } else if name.ends_with("…") { .Panel } else { .Command }
         .Track { .. } | .Clip { .. } | .File { .. } | .Jump { .. } => .Song
         .Sound { .. } | .Sounds => .Sound
         .Question { .. } | .Definition { .. } => .Guide
@@ -125,11 +130,17 @@ fn Finder.row_of(f: Finder, at: u64) -> u64 {
     at + above
 }
 
-/// Scrolls so that the chosen line shows, with its title if it is the first of its group.
-pub fn Finder.reveal(mut f: Finder) {
+/// How many rows fit in the window, titles among them.
+pub fn Model.search_rows_shown(m: Model) -> u64 {
+    let room = (m.h - SEARCH_AROUND - SEARCH_FIELD_H - SEARCH_FOOT_H) / SEARCH_ROW_H
+    std.f64.clamp(room, SEARCH_ROWS_LEAST.to_f64(), SEARCH_ROWS.to_f64()).to_u64()
+}
+
+/// Scrolls so that the chosen line shows among `shown` rows, with its title if it is the first of its group.
+pub fn Finder.reveal(mut f: Finder, shown: u64) {
     let row = f.row_of(f.at)
     let first = if f.titles.view_of().any({ t => t.first == f.at }) { row - 1 } else { row }
-    f.top = std.num.clamp(f.top, row + 1 - std.num.min(row + 1, SEARCH_ROWS), first)
+    f.top = std.num.clamp(f.top, row + 1 - std.num.min(row + 1, shown), first)
 }
 
 // The search
@@ -137,22 +148,23 @@ pub fn Finder.reveal(mut f: Finder) {
 /// Draws the search: the window, the magnifying glass and the keys are parts of PoraUI.
 pub fn draw_find(mut v: ui.View<Msg>, m: Model) {
     let t = pora_theme(m)
-    let h = 42.0 + SEARCH_ROW_H * SEARCH_ROWS.to_f64() + 28.0
+    let shown = m.search_rows_shown()
+    let h = SEARCH_FIELD_H + SEARCH_ROW_H * shown.to_f64() + SEARCH_FOOT_H
     let window = poraui.Panel { backdrop: .Transparent, width: SEARCH_W.to_f32(), height: h.to_f32(), fixed_height: true, padding: 0.0, gap: 0.0, close_button: false }
     poraui.modal(mut v, "menu", "", t, window, Msg.Escape) { mut v =>
         menu_keys(mut v, m)
         v.col("find", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             // The mark of the focus goes around the glass and the field together.
             let bar = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp }.with_focus_for(v.scope_id().child("bar").child("text")))
-            v.row("bar", ui.Box { w: .Fill, h: px(42.0), align: .Center, gap: 8.0, pad: ui.Insets { left: 14.0, top: 0.0, right: 9.0, bottom: 0.0 }, style: bar }) { mut v =>
+            v.row("bar", ui.Box { w: .Fill, h: px(SEARCH_FIELD_H), align: .Center, gap: 8.0, pad: ui.Insets { left: 14.0, top: 0.0, right: 9.0, bottom: 0.0 }, style: bar }) { mut v =>
                 poraui.pora_icon(mut v, "glass", .Search, 16.0, t.muted, "")
                 search_field(mut v, m)
             }
-            v.col("rows", ui.Box { w: .Fill, h: px(SEARCH_ROW_H * SEARCH_ROWS.to_f64()) }) { mut v =>
+            v.col("rows", ui.Box { w: .Fill, h: px(SEARCH_ROW_H * shown.to_f64()) }) { mut v =>
                 if m.find.found.is_empty() { write(mut v, "Nothing has this in its name.", 14.0, 8.0, SEARCH_W - 28.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
                 search_rows(mut v, m, t)
             }
-            v.stack("foot", ui.Box { w: .Fill, h: px(28.0) }) { mut v =>
+            v.stack("foot", ui.Box { w: .Fill, h: px(SEARCH_FOOT_H) }) { mut v =>
                 block(mut v, 0.0, 0.0, SEARCH_W, 1.0, rgb(SOFT_RULE))
                 write(mut v, "Type parts of words, or what is wrong. Up and Down choose, Enter runs it or goes there, Esc closes.", 14.0, 8.0, SEARCH_W - 28.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
             }
@@ -166,13 +178,13 @@ priv fn search_field(mut v: ui.View<Msg>, m: Model) {
     v.text_field("text", "Find a command, track, clip or audio file", m.find.field, spec, |move change| Msg.Find { msg: .Typed { change } })
     v.on_key(.Enter, ui.Mods {}, Msg.Find { msg: .Enter })
     v.on_key(.Escape, ui.Mods {}, Msg.Escape)
-    let page = (SEARCH_ROWS - 2).to_i64()
+    let page = (m.search_rows_shown() - 2).to_i64()
     for (key, by) in [(ui.KeyIn.Down, 1i64), (.Up, -1), (.PageDown, page), (.PageUp, -page)] { v.on_key(key, ui.Mods {}, Msg.Find { msg: .Step { by } }) }
 }
 
 priv fn search_rows(mut v: ui.View<Msg>, m: Model, t: poraui.theme.Theme) {
     let words = [w.clone() for w in std.text.lower(m.find.field.value).split(" ") if !w.is_empty()]
-    let (from, to) = (m.find.top, m.find.top + SEARCH_ROWS)
+    let (from, to) = (m.find.top, m.find.top + m.search_rows_shown())
     let row: u64 = 0
     let next: u64 = 0
     for at in 0..m.find.found.len() {

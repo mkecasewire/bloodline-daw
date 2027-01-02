@@ -882,7 +882,7 @@ pub fn on_find(mut m: Model, move msg: FindMsg, move cmds: ui.Cmds<Msg>) -> ui.C
         }
         .Step { by } => if m.menu is .Find && !m.find.found.is_empty() {
             m.find.at = std.num.clamp(m.find.at.to_i64() + by, 0, m.find.found.len().to_i64() - 1).to_u64()
-            m.find.reveal()
+            m.find.reveal(m.search_rows_shown())
         }
         .Enter => {
             let at = m.find.at
@@ -1125,7 +1125,7 @@ pub fn Model.find_again(mut m: Model) {
     let .Some(now) = m.find.found.find_index({ f => f.target == target }) else { return }
     m.find.at = now
     m.find.top = top
-    m.find.reveal()
+    m.find.reveal(m.search_rows_shown())
 }
 
 priv fn findable(m: Model) -> Vec<Found> {
@@ -1159,7 +1159,7 @@ priv fn target_name(m: Model) -> str { if m.song.track(chosen_track(m) ?? 0) is 
 
 /// The wheel over the search scrolls its results.
 pub fn Model.wheel_find(mut m: Model, dy: f64) -> bool {
-    let most = std.u64.saturating_sub(m.find.rows(), SEARCH_ROWS)
+    let most = std.u64.saturating_sub(m.find.rows(), m.search_rows_shown())
     m.find.top = std.num.min(scrolled(m.find.top, m.wheel_rows(dy, ITEM_H)), most)
     m.stale = true
     true
