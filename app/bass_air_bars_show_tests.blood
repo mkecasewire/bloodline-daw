@@ -1,0 +1,99 @@
+/// The bars of Bass and air against the effect itself: a tone goes through it, and the meter of the engine hears both sides.
+namespace app;
+
+// What the engine reports after three seconds of these tones, each with a level.
+priv fn warmth_report(p: [f64], tones: [(f64, f64)]) -> Vec<f32> {
+    let out = report_of(0.0, -12.0, -12.0, -12.0)
+    let .Some(d) = move fx.Device.new(catalog.WARMTH, 48000.0) else { assert false; return out }
+    let .Some(before) = move meter.Meter.new(48000.0) else { assert false; return out }
+    let .Some(added) = move meter.Meter.new(48000.0) else { assert false; return out }
+    let .Some(after) = move meter.Meter.new(48000.0) else { assert false; return out }
+    for i in 0..p.len() { assert d.set(i.to_u32(), p[i]) }
+    for block in 0..2250u64 {
+        let l = [0.0f32; 64]
+        for i in 0..64u64 {
+            let t = (block * 64 + i).to_f64() / 48000.0
+            for (hz, level) in tones { l[i] += (level * std.f64.sin(6.283185307179586 * std.f64.fract(hz * t))).to_f32() }
+        }
+        let r = l
+        let _ = before.feed(l, r)
+        d.process(mut l, mut r)
+        let _ = after.feed(l, r)
+        assert d.warmth_added(mut l, mut r)
+        let _ = added.feed(l, r)
+    }
+    let (a, b, c) = (before.read(), after.read(), added.read())
+    for i in 0..BANDS {
+        out[BANDS_IN + i] = a.spectrum[i]
+        out[BANDS_OUT + i] = b.spectrum[i]
+        out.push(c.spectrum[i])
+    }
+    out
+}
+
+priv fn warmth_settings(changes: [(u64, f64)]) -> Vec<f64> {
+    let p = defaults(catalog.WARMTH)
+    for i in [catalog.WARMTH_BASS, catalog.WARMTH_OCTAVE, catalog.WARMTH_AIR] { p[i] = 0.0 }
+    for (i, x) in changes { p[i] = x }
+    p
+}
+
+priv fn warmth_seen(changes: [(u64, f64)], tones: [(f64, f64)]) -> [WarmthRange; 10] {
+    let p = warmth_settings(changes)
+    let out = warmth_report(p, tones)
+    warmth_ranges(out[BANDS_IN..BANDS_OUT], out[BANDS_OUT..PEAK_IN], out[WATCHED..], p)
+}
+
+priv fn most_added(bars: [WarmthRange], kind: u64) -> u64 {
+    let best: u64 = 0
+    for i in 0..bars.len() { if bars[i].added[kind] > bars[best].added[kind] { best = i } }
+    best
+}
+
+test "bass air bars have no colour with all amounts at 0" {
+    let bars = warmth_seen([], [(100.0, 0.3), (1000.0, 0.2), (7000.0, 0.1)])
+    for r in bars { assert r.heights()[..3] == [0.0, 0.0, 0.0] }
+    assert bars[2].heights()[3] > 40.0
+}
+
+test "bass air bars show the octave below one octave under its tone" {
+    // 100 Hz lies in the bar of 125 Hz, and 50 Hz in that of 63 Hz.
+    let bars = warmth_seen([(catalog.WARMTH_OCTAVE, 100.0)], [(100.0, 0.3), (1000.0, 0.1)])
+    assert most_added(bars, WARMTH_SUB) == 1 && bars[1].heights()[0] > 30.0
+    for r in bars { assert r.added[WARMTH_TONES] == 0.0 && r.added[WARMTH_TOP] == 0.0 }
+    // The tone itself is in the sound but not in the colour.
+    assert bars[2].heights()[3] > 15.0 && bars[5].heights()[0] == 0.0 && bars[5].heights()[3] > 30.0
+}
+
+test "bass air bars show overtones above the bass, air at the top, and only the colour with Listen" {
+    let changes: Vec<(u64, f64)> = [(catalog.WARMTH_BASS, 80.0), (catalog.WARMTH_OCTAVE, 50.0), (catalog.WARMTH_AIR, 80.0)]
+    let tones: Vec<(f64, f64)> = [(60.0, 0.3), (1500.0, 0.05), (3500.0, 0.1)]
+    let bars = warmth_seen(changes, tones)
+    assert most_added(bars, WARMTH_SUB) == 0 && most_added(bars, WARMTH_TONES) is 2 | 3 && most_added(bars, WARMTH_TOP) == 8
+    assert bars[2].heights()[3] > 0.0
+    let listened = warmth_seen([changes[0], changes[1], changes[2], (catalog.WARMTH_LISTEN, 1.0)], tones)
+    for i in 0..10u64 {
+        // The colours stay as they were.
+        for k in 0..3u64 { assert (listened[i].heights()[k] - bars[i].heights()[k]).abs() < 0.5 }
+        assert listened[i].heights()[3] == 0.0
+    }
+}
+
+test "bass air bars can be read with the keyboard, and rest without sound" {
+    let (r, id) = metered("Bass and air")
+    assert painted_text(r).contains("Play to see what is added.") && painted_text(r).contains("Phones play from here")
+    for i in [catalog.WARMTH_BASS, catalog.WARMTH_AIR] { assert r.m.song.set_device_param(id, i.to_u32(), 0.0) }
+    assert r.m.song.set_device_param(id, catalog.WARMTH_OCTAVE.to_u32(), 100.0)
+    let .Some(found) = r.m.song.device(id) else { assert false; return }
+    let x = found.to_owned()
+    hear_reports(mut r, id, warmth_report(x.params, [(100.0, 0.3)]), 1)
+    assert painted_text(r).contains("Octave below") && r.m.warmth_bars(x)[1].added[WARMTH_SUB] > 0.0
+    // The pointer over the second bar.
+    let (a, top, w, h) = r.control("What Bass and air adds")
+    r.move_to(0, a + 0.15 * w, top + 0.5 * h)
+    r.redraw()
+    assert painted_text(r).contains("63 Hz: ") && painted_text(r).contains("octave below \u{2212}")
+    assert spoken_value(r, "What Bass and air adds").contains("octave below")
+    assert r.m.measured_effect(0, [])
+    for b in r.m.warmth_bars(x) { assert b.heights() == [0.0, 0.0, 0.0, 0.0] }
+}

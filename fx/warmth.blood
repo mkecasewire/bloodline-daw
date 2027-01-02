@@ -124,6 +124,8 @@ priv struct Warmth {
     power_before: f64 = 0.0
     power_after: f64 = 0.0
     frame: u64 = 0
+    /// What the last run added, as loud as it is heard.
+    added: [[f32; 64]; 2] = [[0.0; 64]; 2]
 }
 
 priv fn warm_svf(rate: f64, hz: f64, q: f64) -> Svf64 {
@@ -475,6 +477,7 @@ priv fn warmth_process(mut u: Warmth, mut left: [f32], mut right: [f32]) {
         let wet_r = settle_f64((kept * x[1] + new[1]) * gain).to_f32()
         left[i] = if mix == 0.0 { dry_l } else { mixed(dry_l, wet_l, mix) }
         right[i] = if mix == 0.0 { dry_r } else { mixed(dry_r, wet_r, mix) }
+        for c in 0..2u64 { u.added[c][i & 63] = (new[c] * gain).to_f32() * mix }
 
         u.frame += 1
         if u.frame % 64 == 0 { warm_flush(mut u) }
@@ -506,4 +509,15 @@ priv fn warm_flush(mut u: Warmth) {
     u.all_power = settle_f64(u.all_power)
     u.power_before = settle_f64(u.power_before)
     u.power_after = settle_f64(u.power_after)
+}
+
+/// Copies what the last run of at most 64 frames added to the sound. Other effects leave `left` and `right` alone and say false.
+@budget(max_heap_allocs: 0)
+pub fn Device.warmth_added(d: Device, mut left: [f32], mut right: [f32]) -> bool {
+    let .Warmth(u) = d.unit else { return false }
+    for i in 0..std.num.min(64, left.len()) {
+        left[i] = u.added[0][i]
+        right[i] = u.added[1][i]
+    }
+    true
 }
