@@ -60,7 +60,7 @@ pub fn assign_menu(e: ui.InputEvent) -> ui.Reply<Msg> {
 }
 
 /// A button of the transport: an icon, and the panel on a right click.
-pub fn transport_button(mut v: ui.View<Msg>, m: Model, which: BarButton, key: str, label: str, icon: Icon, look: Look, w: f64, h: f64, move msg: Msg) {
+pub fn transport_button(mut v: ui.View<Msg>, m: Model, which: BarButton, key: str, label: str, glyph: str, look: Look, w: f64, h: f64, move msg: Msg) {
     v.stack(key, ui.Box { w: px(w), h: px(h) }) { mut v =>
         let style = button_style(mut v, look, true, ui.Font.sized(0.0, 0))
         v.button_box("press", label, .Fill, .Fill, style, move msg)
@@ -68,7 +68,7 @@ pub fn transport_button(mut v: ui.View<Msg>, m: Model, which: BarButton, key: st
         let topic = Topic.Bar { button: which }
         v.on_input(|move e| { if e.kind is .Down { button: .Right, .. } { assign_menu(e) } else { heed(m, e, topic) } })
         v.describe(if look is .On { ui.SELECTABLE | ui.SELECTED } else { 0 }, m.taught(topic, ""))
-        icon_at(mut v, icon, w, h, colours(look).2)
+        icon_on_button(mut v, glyph, w, h, 16.0, look)
     }
 }
 

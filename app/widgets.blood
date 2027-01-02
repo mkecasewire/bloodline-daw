@@ -5,7 +5,7 @@ namespace app;
 pub enum Look { Plain, Field, On, Record, Muted, Bare, Link, Off }
 
 @derive(Copy, Eq)
-pub enum Icon { Undo, Redo, Metronome, Play, Pause, Stop, Loop, Follow, Caret, Fold, Open, Plus, Tick, Record, Gear, Keyboard, Carry }
+pub enum Icon { Play, Stop, Caret, Fold, Open, Plus, Tick, Carry }
 
 /// A length in pixels.
 pub fn px(pt: f64) -> ui.Sizing { .Fixed { pt: pt.to_f32() } }
@@ -216,24 +216,9 @@ pub fn icon_at(mut v: ui.View<Msg>, icon: Icon, w: f64, h: f64, colour: u32) {
                 let half = 4.5 * (1.0 - std.f64.abs(i.to_f64() - 9.5) / 10.0)
                 block(mut v, x + 2.0, y + 1.0 + i.to_f64() * 0.5, half * 2.0, 0.5, rgb(ink))
             }
-            .Pause => {
-                block(mut v, x + 2.0, y + 1.0, 3.0, 10.0, rgb(ink))
-                block(mut v, x + 7.0, y + 1.0, 3.0, 10.0, rgb(ink))
-            }
             .Stop => block(mut v, x, y, 10.0, 10.0, rgb(ink))
-            .Record => for i in 0..20 {
-                let off = (i.to_f64() - 9.5) / 10.0
-                let half = 5.0 * std.f64.sqrt(1.0 - off * off)
-                block(mut v, x + 5.0 - half, y + i.to_f64() * 0.5, half * 2.0, 0.5, rgb(if ink == TEXT { SIGNAL } else { ink }))
-            }
             .Fold => for i in 0..6 { block(mut v, x + i.to_f64() * 0.67, y + i.to_f64(), 8.0 - i.to_f64() * 1.33, 1.0, rgb(DIM_TEXT)) }
             .Open => for i in 0..6 { block(mut v, x + 1.0 + i.to_f64(), y + i.to_f64() * 0.67, 1.0, 8.0 - i.to_f64() * 1.33, rgb(DIM_TEXT)) }
-            .Keyboard => {
-                block(mut v, x, y, 16.0, 12.0, rgb(ink))
-                let paper = if ink == TEXT { WHITE } else { ON }
-                for i in 0..3 { block(mut v, x + 1.0 + i.to_f64() * 5.0, y + 1.0, 4.0, 10.0, rgb(paper)) }
-                for i in 0..2 { block(mut v, x + 4.0 + i.to_f64() * 5.0, y + 1.0, 3.0, 6.0, rgb(ink)) }
-            }
             .Caret => for i in 0..4 { block(mut v, x + 1.375 + i.to_f64() * 0.75, y + 1.0 + i.to_f64(), 5.25 - i.to_f64() * 1.5, 1.0, rgb(ink)) }
             _ => v.canvas_static("lines", ui.Size { w: iw.to_f32(), h: ih.to_f32() }, |mut c| { paint_icon(mut c, icon, rgb(ink)) })
         }
@@ -242,11 +227,9 @@ pub fn icon_at(mut v: ui.View<Msg>, icon: Icon, w: f64, h: f64, colour: u32) {
 
 priv fn icon_size(icon: Icon) -> (f64, f64) {
     match icon {
-        .Undo | .Redo | .Metronome | .Gear => (14.0, 14.0)
-        .Play | .Pause | .Tick => (12.0, 12.0)
-        .Stop | .Plus | .Record => (10.0, 10.0)
-        .Loop => (16.0, 14.0)
-        .Follow | .Keyboard | .Carry => (16.0, 12.0)
+        .Play | .Tick => (12.0, 12.0)
+        .Stop | .Plus => (10.0, 10.0)
+        .Carry => (16.0, 12.0)
         .Caret | .Fold => (8.0, 6.0)
         .Open => (8.0, 8.0)
     }
@@ -262,39 +245,9 @@ priv fn trace(mut c: ui.canvas.Ctx, points: [(f32, f32)], width: f32, ink: ui.Co
 
 priv fn paint_icon(mut c: ui.canvas.Ctx, icon: Icon, ink: ui.Color) {
     match icon {
-        .Undo => {
-            trace(mut c, [(5.0, 2.0), (2.0, 5.0), (5.0, 8.0)], 1.4, ink)
-            trace(mut c, [(2.0, 5.0), (8.5, 5.0), (10.9, 6.0), (12.0, 8.5), (10.9, 11.0), (8.5, 12.0), (5.0, 12.0)], 1.4, ink)
-        }
-        .Redo => {
-            trace(mut c, [(9.0, 2.0), (12.0, 5.0), (9.0, 8.0)], 1.4, ink)
-            trace(mut c, [(12.0, 5.0), (5.5, 5.0), (3.1, 6.0), (2.0, 8.5), (3.1, 11.0), (5.5, 12.0), (9.0, 12.0)], 1.4, ink)
-        }
-        .Metronome => {
-            trace(mut c, [(5.0, 1.5), (9.0, 1.5), (11.5, 12.5), (2.5, 12.5), (5.0, 1.5)], 1.4, ink)
-            trace(mut c, [(7.0, 9.0), (11.5, 3.0)], 1.4, ink)
-        }
-        .Loop => {
-            trace(mut c, [(10.0, 1.0), (13.0, 3.5), (10.0, 6.0)], 1.5, ink)
-            trace(mut c, [(13.0, 3.5), (4.5, 3.5), (2.4, 4.4), (1.5, 6.5), (1.5, 7.0)], 1.5, ink)
-            trace(mut c, [(6.0, 13.0), (3.0, 10.5), (6.0, 8.0)], 1.5, ink)
-            trace(mut c, [(3.0, 10.5), (11.5, 10.5), (13.6, 9.6), (14.5, 7.5), (14.5, 7.0)], 1.5, ink)
-        }
-        .Follow => {
-            trace(mut c, [(3.0, 0.0), (3.0, 12.0)], 1.5, ink)
-            trace(mut c, [(6.0, 6.0), (14.0, 6.0)], 1.5, ink)
-            trace(mut c, [(11.0, 3.0), (14.0, 6.0), (11.0, 9.0)], 1.5, ink)
-        }
         .Plus => {
             trace(mut c, [(5.0, 0.0), (5.0, 10.0)], 1.5, ink)
             trace(mut c, [(0.0, 5.0), (10.0, 5.0)], 1.5, ink)
-        }
-        .Gear => {
-            // A ring with eight teeth.
-            for (x, y) in [(1.0f32, 0.0f32), (0.707, 0.707), (0.0, 1.0), (-0.707, 0.707), (-1.0, 0.0), (-0.707, -0.707), (0.0, -1.0), (0.707, -0.707)] {
-                trace(mut c, [(7.0 + x * 4.0, 7.0 + y * 4.0), (7.0 + x * 6.5, 7.0 + y * 6.5)], 2.0, ink)
-            }
-            trace(mut c, [(11.0, 7.0), (9.8, 9.8), (7.0, 11.0), (4.2, 9.8), (3.0, 7.0), (4.2, 4.2), (7.0, 3.0), (9.8, 4.2), (11.0, 7.0)], 1.8, ink)
         }
         .Carry => {
             // A clip with a curve below it.

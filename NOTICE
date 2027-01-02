@@ -18,3 +18,9 @@ https://github.com/facebookresearch/stem-fission
   `unmix/` was written for Bloodline from its code around the model (`encoder.py`, `separator.py`, `pipeline.py`): how a song is cut,
   mirrored, turned into spectra and joined again. `unmix/reference_tests.blood` has numbers that this code calculated. No code or weights of
   it are here.
+
+Hemoglyph 0.7.2
+Copyright (c) 2026 Hemoglyph contributors, MIT licence, in full in `art/icons/LICENSE`
+https://github.com/Abaans/hemoglyph
+  The icons of the app come from its library, or from recipes of our own in `art/icons/own.gly` that it draws. `web/blood-ui/icon-shapes.js`
+  has their shapes, with the licence at its head. Its program is not here: only `tools/icons.mjs` uses it.
