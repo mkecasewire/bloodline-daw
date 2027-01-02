@@ -1,53 +1,27 @@
-/// PoraUI colours taken from Bloodline's light palette, so a later theme pass can remap them.
+/// The colours and sizes of Bloodline for the parts of PoraUI.
 namespace app;
 
-priv fn pora_rgb(c: u32) -> poraui.core.RgbaColor { poraui.core.rgba32((c << 8) | 0xFF) }
-
-/// Theme for PoraUI charts and controls. Drawing still uses the light colours of `app/theme.blood`.
-pub fn pora_theme(m: Model) -> poraui.theme.Theme {
-    let t = poraui.theme.Theme.light()
-    let ground = pora_rgb(FIELD)
-    let ink = pora_rgb(TEXT)
-    let dim = pora_rgb(DIM_TEXT)
-    let line = pora_rgb(RULE)
-    let accent = pora_rgb(LINK)
-    let panel = pora_rgb(PANEL)
-    t.background = ground
-    t.foreground = ink
-    t.muted = dim
-    t.scrollbar = pora_rgb(BUTTON_EDGE)
-    t.surface = ground
-    t.surface_foreground = ink
-    t.surface_secondary = panel
-    t.surface_tertiary = pora_rgb(BUTTON)
-    t.overlay = ground
-    t.overlay_foreground = ink
-    t.overlay_hairline = line
-    t.segment = pora_rgb(BUTTON)
-    t.segment_foreground = ink
-    t.default = pora_rgb(BUTTON)
-    t.default_foreground = ink
-    t.fill = panel
-    t.fill_hover = pora_rgb(BUTTON_HOVER)
-    t.accent = accent
-    t.accent_foreground = pora_rgb(ON_LINK)
-    t.success = pora_rgb(METER_LEVEL)
-    t.success_foreground = ink
-    t.warning = pora_rgb(MUTE)
-    t.warning_foreground = ink
-    t.danger = pora_rgb(RED)
-    t.danger_foreground = pora_rgb(WHITE)
-    t.field = ground
-    t.field_foreground = ink
-    t.field_placeholder = dim
-    t.field_border = line
-    t.border = line
-    t.separator = pora_rgb(SOFT_RULE)
-    t.focus = accent
-    t.link = accent
-    t.backdrop = pora_rgb(DARK)
-    t.radius = 0.0
-    t.field_radius = 0.0
-    let _ = m
-    t
+/// Our theme as PoraUI wants it. It always holds the light colours of app/theme.blood, whatever theme is on: the frame is repainted
+/// on its way to the browser, see app/themes.blood, and that turns these into dark, high contrast and a person's own theme.
+/// So never ask it whether the theme is dark. A colour that PoraUI mixes itself has no row there and gets its lightness turned around.
+pub fn pora_theme(_m: Model) -> poraui.theme.Theme {
+    poraui.theme.ThemeDocument {
+        background: .Some(pora(BASE)), foreground: .Some(pora(TEXT)), muted: .Some(pora(DIM_TEXT)), scrollbar: .Some(pora(RULE))
+        surface: .Some(pora(FIELD)), surface_secondary: .Some(pora(PANEL)), surface_tertiary: .Some(pora(BASE))
+        overlay: .Some(pora(FIELD)), segment: .Some(pora(WHITE)), fill: .Some(pora(TROUGH)), fill_hover: .Some(pora(BUTTON_HOVER))
+        default: .Some(pora(BUTTON)), default_hover: .Some(pora(BUTTON_HOVER))
+        // Marks on a strong colour are CHALK: WHITE is paper, and turns dark where it is not text.
+        accent: .Some(pora(ON)), accent_foreground: .Some(pora(CHALK)), accent_hover: .Some(pora(ON))
+        danger: .Some(pora(RED)), danger_foreground: .Some(pora(CHALK)), danger_hover: .Some(pora(RED))
+        warning: .Some(pora(MUTE)), warning_foreground: .Some(pora(TEXT)), warning_hover: .Some(pora(MUTE))
+        // This green stays bright in every theme, and black stays black.
+        success: .Some(pora(METER_LEVEL)), success_foreground: .Some(pora(0)), success_hover: .Some(pora(METER_LEVEL))
+        field: .Some(pora(FIELD)), field_placeholder: .Some(pora(OFF_TEXT)), field_border: .Some(pora(BUTTON_EDGE)), field_border_width: .Some(1.0)
+        border: .Some(pora(BUTTON_EDGE)), separator: .Some(pora(SOFT_RULE)), focus: .Some(pora(ON_EDGE)), link: .Some(pora(LINK))
+        // Sharp corners, as everywhere here. A button of PoraUI is round unless it says `radius: .Sm`.
+        radius: .Some(0.0), font_xs: .Some(11.0), font_sm: .Some(12.0), font_md: .Some(13.0), font_lg: .Some(16.0), font_xl: .Some(20.0)
+    }.resolve()
 }
+
+/// A colour of app/theme.blood for PoraUI.
+pub fn pora(c: u32) -> poraui.core.RgbaColor { poraui.core.rgba32((c << 8) | 255) }

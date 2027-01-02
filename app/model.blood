@@ -1031,6 +1031,10 @@ pub struct Model {
     pub locked: LockOffer = LockOffer {}
     pub loudness: Option<Loudness> = .None
     pub effect_meters: EffectMeters = EffectMeters {}
+    /// The repeat of Delay or Echo that is read in its picture.
+    pub delay_read: Option<DelayRead> = .None
+    /// How many beats that picture shows while one of its bars is dragged.
+    pub delay_scale: f64 = 4.0
     pub learning: NoiseLearning = NoiseLearning {}
     /// The loopers that have memory in the engine.
     pub loops: Vec<LoopNow> = []

@@ -20,6 +20,7 @@ https://github.com/facebookresearch/stem-fission
   it are here.
 
 PoraUI 0.4.0
-Copyright 2026 Porabuild / PoraUI contributors, Apache-2.0 licence
+Copyright 2026 Porabuild / PoraUI contributors, Apache License 2.0
 https://github.com/Porabuild/PoraUI
-  Charts of the Delay and Echo pictures use `poraui.bar_chart`. `poraui/LICENSE` and `poraui/NOTICE` are copied into the site.
+  `app/` is built with its packages `poraui`, `poraui.core` and `poraui.theme`, unchanged. `poraui/` has its licence and its NOTICE, which go
+  into the site as `dist/poraui/`.

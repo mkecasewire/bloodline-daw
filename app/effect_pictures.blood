@@ -210,7 +210,7 @@ priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Devic
             else if x.kind == catalog.STEREO_TOOL { draw_width(mut v, g, x.params) }
             else { draw_rounds(mut v, m, g, x) }
         }
-        if has_levels(x.kind) || x.kind == catalog.DELAY || x.kind == catalog.ECHO { v.on_input(|move e| { pointer(m, e, .Curve) }) }
+        if has_levels(x.kind) { v.on_input(|move e| { pointer(m, e, .Curve) }) }
     }
 }
 

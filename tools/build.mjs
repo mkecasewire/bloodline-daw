@@ -249,9 +249,9 @@ export function collectSite(folder) {
     }
   }
   if (existsSync(join(folder, 'poraui'))) {
-    for (const [from, to] of [['LICENSE', 'LICENSE.txt'], ['NOTICE', 'NOTICE.txt']]) {
-      cpSync(join(folder, 'poraui', from), join(dist, 'poraui', to))
-      paths.push('poraui/' + to)
+    for (const file of ['LICENSE', 'NOTICE']) {
+      cpSync(join(folder, 'poraui', file), join(dist, 'poraui', file + '.txt'))
+      paths.push('poraui/' + file + '.txt')
     }
   }
 

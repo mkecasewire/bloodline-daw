@@ -1,59 +1,157 @@
-/// The bars of Delay and Echo against the repeats, and a drag as one undo step.
+/// The bars of Delay and Echo against the effects themselves and where they are drawn, and their drags with real events.
 namespace app;
 
-priv fn delay_device(time: f64, feedback: f64, mix: f64) -> session.Device {
-    let params = [p.default for p in catalog.params(catalog.DELAY)]
-    params[catalog.DELAY_TIME] = time
-    params[catalog.DELAY_FEEDBACK] = feedback
-    params[catalog.DELAY_MIX] = mix
-    params[catalog.DELAY_LOW_CUT] = catalog.LOW_CUT_OFF
-    params[catalog.DELAY_HIGH_CUT] = catalog.HIGH_CUT_OFF
-    session.Device { id: 1, kind: catalog.DELAY, on: true, params }
+priv fn delay_rig(name: str, values: [(u64, f64)]) -> Rig {
+    let r = effects_rig()
+    add_named(mut r, name)
+    for (index, value) in values { assert r.m.song.set_device_param(edited(r), index.to_u32(), value) }
+    r.redraw()
+    r
 }
 
-test "the bars of Delay lie where the repeats sound at 90 and 140 bpm" {
+priv fn delay_now(r: Rig, index: u64) -> f64 { if r.m.song.device(edited(r)) is .Some(x) { x.params[index] } else { -1.0 } }
+
+// The place of a beat in the picture.
+priv fn delay_spot(r: Rig, beat: f64) -> (f64, f64) {
+    let c = plot_of(r)
+    if r.m.song.device(edited(r)) is .Some(x) {
+        return (c.x + delay_x(beat, delay_span(x.to_owned(), r.m.bpm().at(r.m.playhead())), c.w), c.y + c.h * 0.6)
+    }
+    (0.0, 0.0)
+}
+
+// The middles and heights of the bars on the screen, by place: all that is as wide as a bar and stands on the floor of the plot.
+priv fn drawn_bars(r: Rig) -> Vec<(f64, f64)> {
+    let c = plot_of(r)
+    let out: Vec<(f64, f64)> = []
+    for q in r.s.shell.core.fb.quads {
+        let a = std.simd.f32x4.to_array(q.rect)
+        let (x, y, w, h) = (a[0].to_f64(), a[1].to_f64(), a[2].to_f64(), a[3].to_f64())
+        if std.f64.abs(w - 14.0) < 0.6 && x > c.x - 2.0 && x < c.x + c.w && std.f64.abs(y + h - c.y - c.h) < 1.5 { out.push((x + w / 2.0, h)) }
+    }
+    out
+}
+
+test "the bars of Delay are drawn on the beats where the repeats sound, at 90 and 140 bpm" {
     for bpm in [90.0f64, 140.0] {
-        let x = delay_device(0.3, 50.0, 40.0)
-        let bars = delay_bars(x, bpm)
-        let every = 0.3 * bpm / 60.0
-        assert bars.len() >= 3
-        for i in 0..bars.len() {
-            assert std.f64.abs(bars[i].beat - every * i.to_f64()) < 1.0e-9
-        }
-        let shown = echoes(x.params, bpm, delay_span(x, bpm))
-        assert shown.len() == bars.len()
-        for i in 0..shown.len() {
-            assert std.f64.abs(shown[i].0 - bars[i].beat) < 1.0e-9
-            assert std.f64.abs(shown[i].1 - bars[i].db) < 1.0e-9
+        for time in [0.3f64, 0.7] {
+            let r = delay_rig("Delay", [(catalog.DELAY_TIME, time), (catalog.DELAY_FEEDBACK, 50.0), (catalog.DELAY_MIX, 50.0)])
+            assert r.m.song.set_bpm(bpm)
+            r.redraw()
+            let drawn = drawn_bars(r)
+            assert drawn.len() >= 3
+            for i in 0..drawn.len() { assert std.f64.abs(drawn[i].0 - delay_spot(r, i.to_f64() * time * bpm / 60.0).0) < 1.1 }
+            // Half the level is 6 dB less of the 40 that the picture shows.
+            assert std.f64.abs((drawn[1].1 - drawn[2].1) / (plot_of(r).h - 2.0) - 6.02 / 40.0) < 0.02
         }
     }
 }
 
-test "feedback of 50 percent halves each Delay repeat" {
-    let x = delay_device(0.25, 50.0, 50.0)
-    let bars = delay_bars(x, 120.0)
-    assert bars.len() >= 3
-    let first = std.f64.pow(10.0, bars[1].db / 20.0)
-    let second = std.f64.pow(10.0, bars[2].db / 20.0)
-    assert std.f64.abs(second / first - 0.5) < 1.0e-6
+test "the bars of Echo have the time, side and level that it gives a click" {
+    for (left, right, bounce) in [(100.0f64, 150.0f64, 0.0f64), (100.0, 150.0, 1.0), (150.0, 100.0, 1.0), (120.0, 120.0, 0.0), (120.0, 120.0, 1.0)] {
+        let .Some(d) = move fx.Device.new(catalog.ECHO, 48000.0) else { assert false; return }
+        let v = defaults(catalog.ECHO)
+        for (index, value) in [
+            (catalog.ECHO_TIME_L, left), (catalog.ECHO_TIME_R, right), (catalog.ECHO_PING_PONG, bounce), (catalog.ECHO_FEEDBACK, 70.0)
+            (catalog.ECHO_MIX, 50.0), (catalog.ECHO_AGE, 0.0), (catalog.ECHO_LOW_CUT, catalog.LOW_CUT_OFF), (catalog.ECHO_HIGH_CUT, catalog.HIGH_CUT_OFF)
+        ] { v[index] = value }
+        for i in 0..v.len() { assert d.set(i.to_u32(), v[i]) }
+        d.reset()
+        // The sound of each side, one second of it.
+        let heard: Vec<(u64, DelaySide, f64)> = []
+        for block in 0..20u64 {
+            let a = [if block == 0 && i == 0 { 1.0 } else { 0.0f32 } for i in 0..2400u64]
+            let b = a.clone()
+            d.process(mut a, mut b)
+            for i in 0..2400u64 {
+                let (l, r) = (a[i].to_f64(), b[i].to_f64())
+                if l > 0.005 && r > 0.005 && left == right { heard.push((block * 2400 + i, .Both, l)) }
+                else {
+                    if l > 0.005 { heard.push((block * 2400 + i, .Left, l)) }
+                    if r > 0.005 { heard.push((block * 2400 + i, .Right, r)) }
+                }
+            }
+        }
+        // At 120 beats a minute a beat is 24,000 frames. The click itself comes first, on one side each where the times differ.
+        let shown = [b for b in delay_bars(session.Device { id: 1, kind: catalog.ECHO, on: true, params: move v }, 120.0, 4.0) if b.beat > 0.0 && b.beat < 1.99]
+        let after = [h for h in heard if h.0 > 0]
+        assert shown.len() >= 6 && shown.len() == after.len()
+        for i in 0..shown.len() {
+            assert std.f64.abs(shown[i].beat * 24000.0 - after[i].0.to_f64()) < 1.5 && shown[i].side == after[i].1
+            assert std.f64.abs(db_of(after[i].2) - shown[i].db) < 0.1
+        }
+    }
 }
 
-test "a drag of a Delay bar is one undo step" {
-    let r = effects_rig()
-    add_named(mut r, "Delay")
-    let id = edited(r)
-    let .Some(found) = r.m.song.device(id) else { assert false; return }
-    let x = found.to_owned()
-    let .Some(c) = r.m.picture_plot(x) else { assert false; return }
-    let bars = delay_bars(r.m.heard(x), r.m.bpm().at(r.m.playhead()))
-    assert bars.len() >= 2
-    let span = delay_span(x, r.m.bpm().at(r.m.playhead()))
-    let first = (c.x + c.w * bars[0].beat / span, c.y + c.h * 0.5)
-    let old = x.params[catalog.DELAY_TIME]
-    r.drag(0, first, (first.0 + 40.0, first.1))
-    let .Some(now) = r.m.song.device(id) else { assert false; return }
-    assert now.params[catalog.DELAY_TIME] != old
+test "a note that is longer than Echo holds is halved in its picture too" {
+    let v = defaults(catalog.ECHO)
+    v[catalog.ECHO_SYNC] = 1.0
+    v[catalog.ECHO_DIV_L] = 11.0
+    v[catalog.ECHO_DIV_R] = 11.0
+    let bars = delay_bars(session.Device { id: 1, kind: catalog.ECHO, on: true, params: move v }, 90.0, 4.0)
+    assert bars[1].beat == 2.0
+}
+
+test "only the filters make later bars darker, and the height stays the level" {
+    let x = session.Device { id: 1, kind: catalog.DELAY, on: true, params: defaults(catalog.DELAY) }
+    x.params[catalog.DELAY_LOW_CUT] = catalog.LOW_CUT_OFF
+    x.params[catalog.DELAY_HIGH_CUT] = catalog.HIGH_CUT_OFF
+    let open = delay_bars(x, 120.0, 4.0)
+    for b in open { assert b.dark < 1.0e-9 }
+    x.params[catalog.DELAY_HIGH_CUT] = 2000.0
+    let cut = delay_bars(x, 120.0, 4.0)
+    assert cut[1].dark < 1.0e-9 && cut[2].dark > 0.2 && cut[3].dark > cut[2].dark
+    for i in 0..cut.len() { assert cut[i].db == open[i].db }
+}
+
+test "a drag of the first repeat moves the time as far as the pointer, as one undo step" {
+    for (name, index, unit) in [("Delay", catalog.DELAY_TIME, 1.0f64), ("Echo", catalog.ECHO_TIME_L, 1000.0)] {
+        let r = delay_rig(name, [])
+        let bpm = r.m.bpm().at(r.m.playhead())
+        let old = delay_now(r, index)
+        let from = delay_spot(r, old / unit * bpm / 60.0)
+        // One pixel is a small step, and a place far to the right is where the bar then lies.
+        r.press(0, from.0, from.1)
+        r.move_to(0, from.0 + 1.0, from.1)
+        assert std.f64.abs(delay_now(r, index) / old - 1.0) < 0.05
+        let to = delay_spot(r, 1.5)
+        r.move_to(0, to.0 + 30.0, to.1)
+        r.move_to(0, to.0, to.1)
+        r.lift(0, to.0, to.1)
+        assert std.f64.abs(delay_now(r, index) / unit * bpm / 60.0 - 1.5) < 0.02
+        // Both sides of Echo are one bar here.
+        if name == "Echo" { assert delay_now(r, catalog.ECHO_TIME_R) == delay_now(r, catalog.ECHO_TIME_L) }
+        r.key(CTRL, 122.0)
+        assert delay_now(r, index) == old && (name == "Delay" || delay_now(r, catalog.ECHO_TIME_R) == old)
+    }
+}
+
+test "a drag of the second repeat changes the feedback, as one undo step" {
+    let r = delay_rig("Delay", [(catalog.DELAY_FEEDBACK, 50.0)])
+    let time = delay_now(r, catalog.DELAY_TIME)
+    let from = delay_spot(r, 2.0 * time * r.m.bpm().at(r.m.playhead()) / 60.0)
+    // 6 dB up of the 40 that the plot shows.
+    r.drag(0, from, (from.0, from.1 - plot_of(r).h * 3.01 / 40.0))
+    assert std.f64.abs(delay_now(r, catalog.DELAY_FEEDBACK) - 70.7) < 2.0 && delay_now(r, catalog.DELAY_TIME) == time
     r.key(CTRL, 122.0)
-    let .Some(back) = r.m.song.device(id) else { assert false; return }
-    assert back.params[catalog.DELAY_TIME] == old
+    assert delay_now(r, catalog.DELAY_FEEDBACK) == 50.0
+}
+
+test "a bar of Echo in time with the song goes from note to note and leaves the other side alone" {
+    let r = delay_rig("Echo", [(catalog.ECHO_SYNC, 1.0), (catalog.ECHO_DIV_L, 8.0), (catalog.ECHO_DIV_R, 6.0)])
+    r.drag(0, delay_spot(r, 1.0), delay_spot(r, 1.45))
+    assert delay_now(r, catalog.ECHO_DIV_L) == 9.0 && delay_now(r, catalog.ECHO_DIV_R) == 6.0
+    r.key(CTRL, 122.0)
+    assert delay_now(r, catalog.ECHO_DIV_L) == 8.0
+    r.drag(0, delay_spot(r, 0.75), delay_spot(r, 0.5))
+    assert delay_now(r, catalog.ECHO_DIV_L) == 8.0 && delay_now(r, catalog.ECHO_DIV_R) == 5.0
+}
+
+test "the arrow keys read the repeats" {
+    let r = delay_rig("Delay", [(catalog.DELAY_TIME, 0.5), (catalog.DELAY_MIX, 50.0), (catalog.DELAY_FEEDBACK, 50.0)])
+    r.tab_to("Repeats")
+    r.key(0, 63235.0)
+    assert r.has_control_value("Repeats", "The sound itself, \u{2212}6 dB")
+    r.key(0, 63235.0)
+    assert r.has_control_value("Repeats", "Beat 1, \u{2212}6 dB, both sides, 0% filtered away")
 }

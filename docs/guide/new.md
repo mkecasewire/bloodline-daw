@@ -794,7 +794,7 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   detail](each-effect.md).
 - **See what each effect does.** A picture beside the settings shows the echoes of a delay, the tail of a reverb and
   more, often with handles to drag. **Delay** and **Echo** draw each repeat as a bar on the beats: its height is the
-  level, its colour the side, and a drag of the first bar sets the time. A meter shows the sound before and after, and how much is turned down. **Match
+  level, its colour the side, its darkness what the filters took. Drag the first repeat sideways for the time and the second up or down for the feedback. A meter shows the sound before and after, and how much is turned down. **Match
   level** makes the comparison fair. [Effects of the track](app) See [Effects](effects.md).
 - **Find the sidechain.** **Compressor**, **Vocoder** and plugins with a second input now all call it [**Sidechain**](words.md#sidechain),
   at the top right of the effect. Choose the kick there to duck the bass. [Sidechain: listen to another track…](app)

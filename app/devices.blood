@@ -187,6 +187,8 @@ pub enum DeviceMsg {
     Pattern { msg: PatternMsg }
     /// For the pattern of Drawn echoes; see `on_taps`.
     Taps { msg: TapsMsg }
+    /// Reads a repeat in the picture of Delay or Echo.
+    ReadRepeat { at: Option<u64> }
     Follow { track: u32 }
     KeyBefore { before: bool }
     /// What plays the effect, and what it does without notes; see `played_effects.blood`.
@@ -289,6 +291,7 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
         .Pattern { msg: asked } => m.on_pattern(asked)
         .Starts { msg: asked } => m.on_starts(asked)
         .Taps { msg: asked } => m.on_taps(d.device, asked)
+        .ReadRepeat { at } => m.delay_read = if at is .Some(i) { .Some(DelayRead { device: d.device, at: i }) } else { .None }
         .InKey => m.tune_to_key(d.device)
         .Set { index, value } => if !start_own_scale(mut m, d.device, index, value) && !start_own_notes(mut m, d.device, index, value) && !start_own_curve(mut m, d.device, index, value) && !choose_box(mut m, d.device, index, value) { let _ = write_setting(mut m, d.device, index, value); m.hand_follows(d.device, index, value) }
         .Follow { track } => {
