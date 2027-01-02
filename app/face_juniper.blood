@@ -2,7 +2,7 @@
 /// The order of controls is fixed by catalog.JUNIPER_CONTROLS and juniper/params.blood.
 namespace app;
 
-pub const JUNIPER_FACE: (f64, f64) = (1040.0, 590.0)
+pub const JUNIPER_FACE: (f64, f64) = (1040.0, 720.0)
 priv const JUNIPER_LOOK: WoodLook = WoodLook { ground: 0x17252b, panel: 0x24373c, edge: 0x456065, ink: 0xf3f7ed, dim: 0xb1cfc6, glow: 0x7eeac1 }
 priv const JUNIPER_LOWER: u32 = 0xffc387
 priv const JUNIPER_LAYER: u32 = 38
@@ -34,14 +34,6 @@ fn Model.advance_juniper(mut m: Model, passed: f64) {
     if running || was != m.face.juniper_phase { m.stale = true }
 }
 
-priv fn juniper_tab(mut v: ui.View<Msg>, key: u64, page: u64, label: str, selected: bool, x: f64, y: f64, w: f64) {
-    at_place(mut v, key, x, y) { mut v =>
-        let style = wood_style(mut v, JUNIPER_LOOK, selected, ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center))
-        v.button_box("tab", label, px(w), px(28.0), style, Msg.Instrument { msg: .Page { page } })
-        v.describe(pressed(selected), "Juniper")
-    }
-}
-
 // Same alternating fan as juniper/sound.blood. The eight lanes keep their places when no note is down.
 priv fn juniper_position(i: u64, width: f64) -> f64 {
     let fan = (i.to_f64() - 3.5) / 3.5 * (if i % 2 == 0 { 1.0 } else { -1.0 })
@@ -66,7 +58,7 @@ priv fn juniper_field(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let phase = m.face.juniper_phase.to_u64()
     let time = m.wood_time()
     if v.begin_memo("field-bg", 1) is .Some(memo) {
-        wood_sheet(mut v, 16.0, 58.0, 360.0, 144.0) { mut v =>
+        wood_sheet(mut v, 16.0, 188.0, 360.0, 144.0) { mut v =>
             fp_plate(mut v, 0.0, 0.0, 360.0, 144.0, 0x0b181f, 7.0, 1.0, look.edge)
             write(mut v, "L", 12.0, 7.0, 20.0, 16.0, look.dim, ui.Font.sized(11.0, ui.FACE_BOLD))
             write(mut v, "STEREO VOICES", 80.0, 7.0, 200.0, 16.0, look.dim, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
@@ -84,7 +76,7 @@ priv fn juniper_field(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             stamp = mix(stamp, key)
         }
     }
-    at_place(mut v, 8, 16.0, 58.0) { mut v =>
+    at_place(mut v, 8, 16.0, 188.0) { mut v =>
         if v.begin_memo("voices", stamp) is .Some(memo) {
             v.canvas_static("voices", ui.Size { w: 360.0, h: 144.0 }, |mut c| {
                 for i in 0..8u64 {
@@ -110,11 +102,12 @@ priv fn juniper_field(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     }
 }
 
-priv fn juniper_curve(mut v: ui.View<Msg>, m: Model, x: session.Device, first: u32, left: f64, title: str, ink: u32) {
+priv fn juniper_curve(mut v: ui.View<Msg>, m: Model, x: session.Device, first: u32, left: f64, title: str, ink: u32, mark: u32) {
     let e = Envelope { attack: .Some(first), decay: .Some(first + 1), sustain: .Some(first + 2), release: .Some(first + 3) }
     let (line, each) = m.envelope_line(x, e, 476.0, 78.0)
-    wood_panel(mut v, JUNIPER_LOOK, left, 348.0, 498.0, 146.0, title)
-    at_place(mut v, 300 + first.to_u64(), left + 11.0, 375.0) { mut v =>
+    wood_panel(mut v, JUNIPER_LOOK, left, 478.0, 498.0, 146.0, title)
+    juniper_marks(mut v, left + 11.0, 585.0, 119.0, 4, mark)
+    at_place(mut v, 300 + first.to_u64(), left + 11.0, 505.0) { mut v =>
         v.stack("curve", ui.Box { w: px(476.0), h: px(78.0) }) { mut v =>
             block(mut v, 0.0, 0.0, 476.0, 78.0, rgb(0x0b181f))
             let stamp = ink.to_u64()
@@ -134,16 +127,17 @@ priv fn juniper_curve(mut v: ui.View<Msg>, m: Model, x: session.Device, first: u
             picture_handle(mut v, m, x.id, 2, line[1].0, line[1].1, e.attack, .None, each, 58.0)
         }
     }
-    at_place(mut v, 400 + first.to_u64(), left + 11.0, 458.0) { mut v =>
+    at_place(mut v, 400 + first.to_u64(), left + 11.0, 588.0) { mut v =>
         v.row("times", ui.Box { w: px(476.0), h: px(NUMBERED_H) }) { mut v =>
             for i in 0..4u32 { readout_ink(mut v, m, x, first + i, ["Attack", "Decay", "Sustain", "Release"][i.to_u64()], 119.0, JUNIPER_LOOK.ink) }
         }
     }
 }
 
-priv fn juniper_bank(mut v: ui.View<Msg>, m: Model, x: session.Device, first: u32, row: u64, title: str, list: [(u32, str)]) {
-    let top = 348.0 + 116.0 * row.to_f64()
+priv fn juniper_bank(mut v: ui.View<Msg>, m: Model, x: session.Device, first: u32, row: u64, title: str, mark: Option<u32>, list: [(u32, str)]) {
+    let top = 478.0 + 116.0 * row.to_f64()
     wood_panel(mut v, JUNIPER_LOOK, 16.0, top, 1008.0, 110.0, title)
+    if mark is .Some(ink) { juniper_marks(mut v, 20.0, top + 25.0, 1000.0 / list.len().to_f64(), list.len(), ink) }
     wood_knobs(mut v, m, x, JUNIPER_LOOK, [(first + i, name.clone()) for (i, name) in list], 20.0, top + 28.0, 1000.0 / list.len().to_f64(), 40.0)
 }
 
@@ -156,43 +150,44 @@ pub fn draw_juniper_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let base = JUNIPER_LAYER * part.to_u32()
     let colour = if part == 0 { look.glow } else { JUNIPER_LOWER }
     if v.begin_memo("header", part) is .Some(memo) {
-        v.stack("header", ui.Box { w: px(1040.0), h: px(590.0) }) { mut v =>
+        v.stack("header", ui.Box { w: px(1040.0), h: px(720.0) }) { mut v =>
             v.decorative()
-            block(mut v, 0.0, 0.0, 1040.0, 590.0, rgb(look.ground))
+            block(mut v, 0.0, 0.0, 1040.0, 720.0, rgb(look.ground))
             write(mut v, "JUNIPER", 20.0, 13.0, 135.0, 28.0, colour, ui.Font.sized(21.0, ui.FACE_BOLD))
             write(mut v, "From Synthin by binpas   ·   https://github.com/binpas/synthin", 507.0, 19.0, 510.0, 17.0, look.dim, ui.Font.aligned(12.0, 0, .Right))
         }
         v.end_memo(move memo)
     }
-    juniper_tab(mut v, 1, section * 2, "Upper", part == 0, 158.0, 13.0, 106.0)
-    juniper_tab(mut v, 2, section * 2 + 1, "Lower", part == 1, 270.0, 13.0, 106.0)
+    at_place(mut v, 1, 158.0, 11.0) { mut v => juniper_toggles(mut v, m, "sound", ["Upper", "Lower"], part, section * 2, 1, colour, 218.0) }
+    juniper_strip(mut v, m, x, 16.0, 56.0)
+    juniper_mixed(mut v, m, x, base, 728.0, 56.0, colour)
     juniper_field(mut v, m, x)
     if v.begin_memo("filter-panel", part) is .Some(memo) {
-        wood_panel(mut v, look, 388.0, 58.0, 636.0, 144.0, if part == 0 { "Upper filter   /   Mix and output" } else { "Lower filter   /   Mix and output" })
+        wood_panel(mut v, look, 388.0, 188.0, 636.0, 144.0, if part == 0 { "Upper filter   /   Mix and output" } else { "Lower filter   /   Mix and output" })
+        juniper_marks(mut v, 396.0, 324.0, 124.0, 2, colour)
         v.end_memo(move memo)
     }
     let lead = [(base + 18, "Cutoff"), (base + 19, "Resonance"), (78, "Part balance"), (93, "Width"), (catalog.JUNIPER_LEVEL, "Level")]
     for i in 0..lead.len() {
         let (index, label) = lead[i]
-        at_place(mut v, 20 + i, 396.0 + 124.0 * i.to_f64(), 84.0) { mut v =>
+        at_place(mut v, 20 + i, 396.0 + 124.0 * i.to_f64(), 214.0) { mut v =>
             picture_knob(mut v, m, x, index, label, "knob-black-64", 72.0, 124.0, look.ink)
         }
     }
-    wood_knobs(mut v, m, x, look, [(76, "Keyboard"), (77, "Split at"), (80, "Voices"), (81, "Arpeggio"), (82, "Octaves"), (83, "Steps per second"), (94, "Chorus")], 16.0, 213.0, 144.0, 46.0)
-    for i in 0..3u64 {
-        juniper_tab(mut v, 3 + i, 2 * i + part, ["Envelopes", "Waves and motion", "Playing and effects"][i], i == section, 16.0 + 176.0 * i.to_f64(), 307.0, 168.0)
-    }
+    wood_knobs(mut v, m, x, look, [(76, "Keyboard"), (77, "Split at"), (80, "Voices"), (81, "Arpeggio"), (82, "Octaves"), (83, "Steps per second"), (94, "Chorus")], 16.0, 343.0, 144.0, 46.0)
+    at_place(mut v, 2, 16.0, 435.0) { mut v => juniper_toggles(mut v, m, "section", ["Envelopes", "Waves and motion", "Playing and effects"], section, part, 2, colour, 520.0) }
     if section == 0 {
-        write(mut v, "Drag the squares or change the values below", 568.0, 312.0, 449.0, 16.0, look.dim, ui.Font.aligned(12.0, 0, .Right))
+        write(mut v, "Drag the squares or change the values below", 568.0, 442.0, 449.0, 16.0, look.dim, ui.Font.aligned(12.0, 0, .Right))
         let second = m.value_now(x, base + 22) > 0.0
-        juniper_curve(mut v, m, x, base + 27, 16.0, if second { "Envelope 1   /   Pitch and pulse" } else { "Envelope 1   /   Filter" }, colour)
-        juniper_curve(mut v, m, x, base + 33, 526.0, if second { "Envelope 2   /   Level and filter" } else { "Envelope 2   /   Level" }, look.ink)
-        wood_knobs(mut v, m, x, look, [(base + 17, "High-pass"), (base + 20, "Gentle filter"), (base + 21, "Filter envelope"), (base + 22, "Filter by env. 2"), (base + 23, "Filter LFO"), (base + 24, "Key follow"), (base + 25, "Part level"), (base + 26, "Tremolo")], 16.0, 503.0, 126.0, 40.0)
+        juniper_curve(mut v, m, x, base + 27, 16.0, if second { "Envelope 1   /   Pitch and pulse" } else { "Envelope 1   /   Filter" }, colour, colour)
+        juniper_curve(mut v, m, x, base + 33, 526.0, if second { "Envelope 2   /   Level and filter" } else { "Envelope 2   /   Level" }, look.ink, colour)
+        juniper_marks(mut v, 16.0, 630.0, 126.0, 8, colour)
+        wood_knobs(mut v, m, x, look, [(base + 17, "High-pass"), (base + 20, "Gentle filter"), (base + 21, "Filter envelope"), (base + 22, "Filter by env. 2"), (base + 23, "Filter LFO"), (base + 24, "Key follow"), (base + 25, "Part level"), (base + 26, "Tremolo")], 16.0, 633.0, 126.0, 40.0)
     } else if section == 1 {
-        juniper_bank(mut v, m, x, base, 0, "Oscillators", [(9, "Range 1"), (10, "Wave 1"), (11, "Sync"), (12, "Wave 2 slow"), (13, "Range 2"), (14, "Fine tune 2"), (15, "Wave 2"), (16, "Mix"), (6, "Pulse width"), (7, "Width by")])
-        juniper_bank(mut v, m, x, base, 1, "Motion and response", [(0, "LFO speed"), (1, "LFO delay"), (2, "LFO wave"), (3, "Vibrato"), (4, "Pitch env."), (5, "Bends"), (8, "Cross mod."), (31, "Quick keys 1"), (32, "Env. 1 down"), (37, "Quick keys 2")])
+        juniper_bank(mut v, m, x, base, 0, "Oscillators", .Some(colour), [(9, "Range 1"), (10, "Wave 1"), (11, "Sync"), (12, "Wave 2 slow"), (13, "Range 2"), (14, "Fine tune 2"), (15, "Wave 2"), (16, "Mix"), (6, "Pulse width"), (7, "Width by")])
+        juniper_bank(mut v, m, x, base, 1, "Motion and response", .Some(colour), [(0, "LFO speed"), (1, "LFO delay"), (2, "LFO wave"), (3, "Vibrato"), (4, "Pitch env."), (5, "Bends"), (8, "Cross mod."), (31, "Quick keys 1"), (32, "Env. 1 down"), (37, "Quick keys 2")])
     } else {
-        juniper_bank(mut v, m, x, 0, 0, "Playing   /   Both parts", [(79, "Tune"), (84, "Glide time"), (85, "Bend filter"), (86, "Wheel vibrato"), (87, "Wheel filter"), (88, "Velocity filter"), (89, "Velocity level"), (90, "Press filter"), (91, "Press vibrato"), (92, "Drift")])
-        juniper_bank(mut v, m, x, 0, 1, "Effects   /   Both parts", [(95, "Chorus speed"), (96, "Chorus depth"), (97, "Drive"), (98, "Echo time"), (99, "Echo repeats"), (100, "Echo"), (101, "Reverb time"), (102, "Damping"), (103, "Reverb")])
+        juniper_bank(mut v, m, x, 0, 0, "Playing   /   Both parts", .None, [(79, "Tune"), (84, "Glide time"), (85, "Bend filter"), (86, "Wheel vibrato"), (87, "Wheel filter"), (88, "Velocity filter"), (89, "Velocity level"), (90, "Press filter"), (91, "Press vibrato"), (92, "Drift")])
+        juniper_bank(mut v, m, x, 0, 1, "Effects   /   Both parts", .None, [(95, "Chorus speed"), (96, "Chorus depth"), (97, "Drive"), (98, "Echo time"), (99, "Echo repeats"), (100, "Echo"), (101, "Reverb time"), (102, "Damping"), (103, "Reverb")])
     }
 }

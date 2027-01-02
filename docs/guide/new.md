@@ -374,6 +374,9 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   binpas. [Instrument of the track](app) Read more in [Each instrument in detail](each-instrument.md).
 - **Play synth-80, a big synth for brass and slow pads.** Each key plays two layers, and it has 16 sounds. It comes from Synthin
   by binpas. [Instrument of the track](app) Read more in [Each instrument in detail](each-instrument.md).
+- **See which sound of Juniper a key plays.** A strip of keys in its window shows where the upper and the lower sound play and how loud.
+  Drag the border when **Keyboard** is on **Split**. Beside it are the two waves of a sound and their mix. [Instrument of the
+  track](app) Read more in [Each instrument in detail](each-instrument.md).
 - **Play Juniper, a synth for wide pads, brass and arpeggios.** It can play two sounds at once or split the keyboard, and has
   16 sounds. It comes from Synthin by binpas. [Instrument of the track](app) Read more in [Each instrument in detail](each-instrument.md).
 - **Play Minnow, a fat synth for basses and leads.** It has three oscillators and 24 sounds. It comes from Synthin by

@@ -224,6 +224,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.on_device(asked, mut cmds)
             m.prune()
         }
+        .PoraFocus { nav } => if m.drag.is_none() { let _ = nav.focus(mut cmds) }
         .Instrument { msg: .Bloodsynth { msg: asked } } => if m.drag.is_none() {
             m.finish_edit()
             m.notice = ""

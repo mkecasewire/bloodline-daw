@@ -21,3 +21,70 @@ test "Juniper face exposes all 105 settings and edits the selected layer" {
     assert juniper_position(0, 0.0) == juniper_position(1, 0.0)
     assert juniper_position(0, 1.0) < 180.0 && juniper_position(1, 1.0) > 180.0
 }
+
+priv fn juniper_rig() -> Rig {
+    let r = instrument_rig(catalog.JUNIPER)
+    let (w, h) = JUNIPER_FACE
+    r.m.face.device = edited(r)
+    r.m.face.front = true
+    r.m.w = w
+    r.m.h = h
+    r.s = face_surface(w.to_f32(), h.to_f32(), false)
+    r.redraw()
+    r
+}
+
+test "dividing Juniper at C3 puts the border there, and it can be dragged" {
+    let gains: (f64, f64) = (0.64, 0.25)
+    assert juniper_areas(2.0, 48.0, gains) == ((48.0, 108.0), (24.0, 48.0))
+    assert juniper_areas(1.0, 48.0, gains) == ((24.0, 108.0), (24.0, 108.0))
+    assert juniper_areas(0.0, 48.0, (0.64, 0.0)) == ((24.0, 108.0), (0.0, 0.0))
+
+    let r = juniper_rig()
+    r.m.song.set_device_param(edited(r), 76, 2.0)
+    r.m.song.set_device_param(edited(r), 77, 48.0)
+    r.redraw()
+    // The strip is 16 from the left and 56 from the top. An octave further to the right the border is at C4.
+    let (x, y) = (16.0 + juniper_strip_x(48.0), 56.0 + JUNIPER_STRIP_TOP + JUNIPER_STRIP_H / 2.0)
+    r.drag(0, (x, y), (x + 12.0 * JUNIPER_STRIP_KEY, y))
+    assert turned_to(r, 77) == 60.0
+}
+
+test "a key lights the sounds of Juniper that it plays" {
+    let gains: (f64, f64) = (0.64, 0.25)
+    assert juniper_plays(2.0, 48.0, gains, 47) == (false, true) && juniper_plays(2.0, 48.0, gains, 48) == (true, false)
+    assert juniper_plays(1.0, 48.0, gains, 40) == (true, true) && juniper_plays(0.0, 48.0, gains, 40) == (true, false)
+    assert juniper_plays(1.0, 48.0, (0.64, 0.0), 40) == (true, false)
+}
+
+// How often the second wave falls back to its start.
+priv fn juniper_falls(p: [f64]) -> u64 {
+    let w = juniper_waves(p)
+    let n = 0u64
+    for i in 1..w.len() { if w[i].1 - w[i - 1].1 < -0.3 { n += 1 } }
+    n
+}
+
+test "the picture of the waves of Juniper shows their mix, cross modulation and sync" {
+    let r = juniper_rig()
+    let .Some(x) = r.m.song.device(edited(r)) else { assert false; return }
+    let p = x.params[0..38].to_vec()
+    p[8] = 0.0
+    p[9] = 1.0
+    p[10] = 1.0
+    p[11] = 0.0
+    p[12] = 0.0
+    p[13] = 7.0
+    p[14] = 0.0
+    p[15] = 1.0
+    p[16] = 0.0
+    assert juniper_waves(p).view_of().all({ w => w.1 == 0.0 && w.2 == w.0 })
+    p[16] = 0.5
+    let free = juniper_falls(p)
+    let plain = juniper_waves(p)
+    p[11] = 1.0
+    assert juniper_falls(p) > free
+    p[11] = 0.0
+    p[8] = 0.8
+    assert juniper_waves(p)[200].0 != plain[200].0
+}
