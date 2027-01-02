@@ -42,6 +42,9 @@ fn Model.offer_stand(mut m: Model, x: Lost) {
     m.vst.stands.row = x.places[0]
 }
 
+// While a stand-in is only being heard, the song is saved as it was before.
+fn Model.trying_stand(m: Model) -> bool { m.vst.stands.hearing && m.song.in_trial() }
+
 fn Model.quiet_stand(mut m: Model) {
     if !m.vst.stands.hearing { return }
     m.vst.stands.hearing = false
@@ -142,13 +145,13 @@ pub fn draw_stand_ins(mut v: ui.View<Msg>, m: Model) {
     let first = page * rows
     let end = std.num.min(first + rows, all.len())
     let w = std.f64.clamp(m.w - 24.0, 460.0, 900.0)
-    let h = 274.0 + 36.0 * (end - first).to_f64()
+    let h = 274.0 + 36.0 * (end - first).to_f64() + if m.companion_here() { 0.0 } else { 22.0 }
     let earlier = all.view_of().any { x => !x.open.is_empty() && m.remembered_for(x).is_some() }
     panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
         v.col("list", ui.Box { w: .Fill, h: .Fill, gap: 6.0, pad: ui.Insets.all(12.0) }) { mut v =>
             whole_line(mut v, "title", "Plugins that this computer does not have", 15.0, ui.FACE_SEMIBOLD, TEXT)
             whole_line(mut v, "note", stand_summary(m, all), 12.0, 0, TEXT)
-            if !m.companion_here() { whole_line(mut v, "offline", "Companion disconnected. All plugins are listed.", 11.0, 0, DIM_TEXT) }
+            if !m.companion_here() { whole_line(mut v, "offline", "The companion is not connected, so these are all plugins of the song. Our own effects can stand in already.", 11.0, 0, DIM_TEXT) }
             for i in first..end { if all[i].places[0] == m.vst.stands.row { stand_detail(mut v, m, all[i], w - 24.0) } }
             if first < end { stand_table(mut v, m, all, first, end, w - 24.0) }
             v.row("actions", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>

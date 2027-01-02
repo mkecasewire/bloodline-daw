@@ -47,7 +47,7 @@ pub fn Model.saved_apart(m: Model) -> str { m.song.save_apart(m.is_trying()) }
 /// The undo steps that lead to what `saved_apart` gives.
 pub fn Model.saved_steps(m: Model) -> str { m.song.save_steps(m.is_trying()) }
 
-fn Model.is_trying(m: Model) -> bool { m.clashes.listening.is_some() || m.trying_fill() || m.trying_beat() || m.trying_voices() || m.trying_swells() || m.trying_two_songs() || m.trying_swap() || m.trying_words() || m.trying_order() || m.speech.trial || m.trying_song() || m.trying_fit() || m.trying_groove() || m.trying_pauses() || m.moving_notes() || m.trying_mix() || m.making_versions() || m.trying_sound() || m.trying_similar() || m.practice.open || m.ears.device != 0 || m.other_key.open || m.trying_levels() || m.trying_alike() || m.trying_drums() || m.trying_blend() }
+fn Model.is_trying(m: Model) -> bool { m.clashes.listening.is_some() || m.trying_fill() || m.trying_beat() || m.trying_voices() || m.trying_swells() || m.trying_two_songs() || m.trying_swap() || m.trying_words() || m.trying_order() || m.speech.trial || m.trying_song() || m.trying_fit() || m.trying_groove() || m.trying_pauses() || m.moving_notes() || m.trying_mix() || m.making_versions() || m.trying_sound() || m.trying_similar() || m.practice.open || m.ears.device != 0 || m.other_key.open || m.trying_levels() || m.trying_alike() || m.trying_drums() || m.trying_blend() || m.trying_stand() }
 
 /// Takes a beat that is being tried out of the song before anything else happens. True if the message only had to stop it.
 pub fn Model.end_trial(mut m: Model, msg: Msg) -> bool {
