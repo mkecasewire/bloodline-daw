@@ -1020,7 +1020,7 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
 
 ## Add effects
 
-- **Warm the mix with Tape machine.** Start with **Open mix**, then raise **Drive** to soften loud hits. See [Each effect in detail](each-effect.md).
+- **Warm the mix with Tape machine.** Start with **Open mix**, then raise **Drive** to soften loud hits. The picture beside the settings shows the two reels and how the speed wavers. See [Each effect in detail](each-effect.md).
 - **Put a track in a real room.** Choose a radio studio, council chamber or one of two churches in
   the **Response** list of **Room**. See [Each effect in detail](each-effect.md).
 
@@ -1126,7 +1126,7 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   bands, a gate, [feedback](words.md#feedback) and six sounds to start from. Add it in the effects of a track. See [Each effect in
   detail](each-effect.md).
 - **Make a clean sound old.** The new effect **Worn tape and vinyl** sounds like a tape, a cassette, a record, an old
-  radio or a cheap sampler. Its **Stop** slows a track to a halt. See [Each effect in detail](each-effect.md).
+  radio or a cheap sampler. Its **Stop** slows a track to a halt. The same picture shows the dropouts and the stop. See [Each effect in detail](each-effect.md).
 - **Let drums ring in the chord of your song.** The new effect **Resonators** turns a beat or noise into strings,
   tubes, plates or bars that ring in the key of the song. Find it under **Colour** in **Effects**. See [Each effect in
   detail](each-effect.md).

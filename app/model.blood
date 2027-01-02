@@ -1148,6 +1148,8 @@ pub struct Model {
     /// The tape of the open Glitch.
     pub glitch_tape: GlitchTape = GlitchTape {}
     pub hold_shown: HoldShown = HoldShown {}
+    /// Stop, dropouts and the last four seconds of the open tape picture.
+    pub tape_waver: TapeWaver = TapeWaver {}
     pub learning: NoiseLearning = NoiseLearning {}
     /// The loopers that have memory in the engine.
     pub loops: Vec<LoopNow> = []

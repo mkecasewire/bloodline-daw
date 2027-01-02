@@ -147,6 +147,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     // Rings of the Drum machine still run after a hit, also when the song is stopped.
     if m.face.device != 0 && m.song.device(m.face.device) is .Some(kit) && kit.kind == catalog.DRUMS && m.drums_show_live() { m.ticked = true }
     m.hear_hold_clips()
+    m.tick_tape_waver(passed)
     if !m.clock.playing { return }
     m.ticked = true
     let reached = m.position()
