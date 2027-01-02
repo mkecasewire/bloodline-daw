@@ -177,7 +177,7 @@ priv fn tape_reels(mut v: ui.View<Msg>, m: Model, x: session.Device, seed: u64, 
     // Angle follows time and speed. Less motion still shows the place, without asking for extra frames.
     let turn = m.tape_waver.angle
     let ink = rgb(if x.on && heard { LINK } else { RULE })
-    let hub = rgb(if drop > 0.2 { MUTE } else { TEXT })
+    let hub = rgb(if drop > 0.2 { MUTE } else { WHITE })
     v.stack("reels", ui.Box { w: px(w), h: px(h) }) { mut v =>
         v.canvas_static("reels", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
             let r = std.f64.min(h * 0.42, w * 0.22)
@@ -208,7 +208,8 @@ priv fn reel(mut c: ui.canvas.Ctx, cx: f64, cy: f64, r: f64, turn: f64, ink: ui.
     }
     for k in 0..3u64 {
         let a = turn + k.to_f64() / 3.0
-        c.line(reel_pt(cx, cy, r * 0.22, a), reel_pt(cx, cy, r * 0.88, a), ui.canvas.StrokeStyle { width: 2.0, ink: hub })
+        // A thin triangle, not a line: the page paints triangles over all lines, so the reel would hide it.
+        c.tri_solid(reel_pt(cx, cy, r * 0.88, a), reel_pt(cx, cy, r * 0.2, a - 0.04), reel_pt(cx, cy, r * 0.2, a + 0.04), hub, sharp)
     }
 }
 

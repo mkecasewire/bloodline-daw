@@ -39,6 +39,22 @@ pub struct EffectMeters {
     /// Its settings, and the reports since they changed.
     pub settings: Vec<f64> = []
     pub steady: u64 = 0
+    /// What lights the picture of Space, one or none: in the list it takes no room in the state, whose size is limited.
+    pub space: Vec<SpaceLight> = []
+    /// What the picture of a grain cloud shows.
+    pub grains: std.Box<GrainShow> = std.Box.new(GrainShow {})
+    /// What the bands of a Vocoder do.
+    pub vocoder: VocoderSeen = VocoderSeen {}
+    /// Columns of the 31 bands after Freeze and blur, oldest first. Empty until that effect is heard.
+    pub freeze_cols: Vec<f64> = []
+    /// True while Freeze holds the field that was last heard.
+    pub freeze_held: bool = false
+    /// What Sing back holds, as `fx.Device.sung` has it. Empty for other effects.
+    pub sung: Vec<f32> = []
+    /// The frequency that Wooden body takes out now, 0 for none.
+    pub whistle: f64 = 0.0
+    /// Where a chorus, flanger or phaser is in its round.
+    pub copies: MovingCopies = MovingCopies {}
 }
 
 priv fn watch_instrument(kind: u32) -> bool { kind == catalog.PATCHWORK || has_sample_view(kind) }
@@ -71,6 +87,9 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
             m.effect_meters.values = []
             m.effect_meters.recent = []
             m.effect_meters.steady = 0
+            m.effect_meters.grains = std.Box.new(GrainShow {})
+            m.effect_meters.vocoder = VocoderSeen {}
+            m.effect_meters.sung = []
             m.stale = true
         }
         return true
@@ -85,8 +104,21 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     }
     if values.len() < WATCHED { return false }
     let x = found.to_owned()
-    // What Phase fit heard comes behind the others.
-    if values.len() != WATCHED && !(x.kind == catalog.PHASEFIT && values.len() == WATCHED + fx.PHASE_HEARD) { return false }
+    // What each effect writes behind the others, see `Engine.read_watch`.
+    let line = x.kind == catalog.BADLINE && values.len() == WATCHED + 1
+    let more = values[WATCHED..]
+    let gate = x.kind == catalog.GATE && more.len() == 2
+    let fits = match x.kind {
+        catalog.PHASEFIT => more.len() == fx.PHASE_HEARD
+        catalog.VOCODER => more.len() == fx.VOCODER_SHOWN
+        catalog.ROTARY => rotary_numbers(more)
+        catalog.SINGBACK => sing_back_numbers(more)
+        catalog.GATE => gate && more[0] >= 0.0 && more[0] <= 1.0e6 && more[1] >= 0.0 && more[1] <= 1.0
+        catalog.BODY => more.len() == 1 && more[0] >= 0.0
+        catalog.BADLINE | catalog.CHORUS | catalog.FLANGER | catalog.PHASER => more.len() == 1
+        _ => false
+    }
+    if !more.is_empty() && !fits { return false }
     for y in values[..WATCHED] { if !(y.abs() <= 1000.0) { return false } }
     for y in values[WATCHED..] { if !y.is_finite() { return false } }
     let settings = x.params.clone()
@@ -99,11 +131,21 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     if !quiet { recent.push(values[CUT]) }
     m.effect_meters.recent = move recent
     m.effect_meters.values = values[..WATCHED].to_vec()
+    if x.kind == catalog.SPACE { m.light_space(values[PEAK_IN].to_f64()) }
+    m.effect_meters.whistle = if x.kind == catalog.BODY && values.len() > WATCHED { values[WATCHED].to_f64() } else { 0.0 }
+    if goes_round(x.kind) && values.len() > WATCHED { m.take_turn(values[WATCHED].to_f64(), !quiet || values[LEVEL_OUT] > SILENT.to_f32()) }
     m.hear_noise(device, values)
+    m.hear_grains(x, values[PEAK_IN].to_f64())
     m.measured_ears(device)
     m.hear_phase(x, values[WATCHED..])
-    m.effect_meters.passed.push(Passed { before: values[PEAK_IN].to_f64(), after: values[PEAK_OUT].to_f64(), cut: values[CUT].to_f64() })
-    if m.effect_meters.passed.len() > KEPT_CUTS { m.effect_meters.passed = m.effect_meters.passed[m.effect_meters.passed.len() - KEPT_CUTS..].to_vec() }
+    m.see_vocoder(x, values[WATCHED..])
+    m.hear_rotary(x, values[WATCHED..])
+    m.effect_meters.sung = if x.kind == catalog.SINGBACK { values[WATCHED..].to_vec() } else { [] }
+    let gap = line && values[WATCHED] > 0.5
+    m.effect_meters.passed.push(Passed { before: values[PEAK_IN].to_f64(), after: values[PEAK_OUT].to_f64(), cut: values[CUT].to_f64(), openings: if gate { more[0].to_f64() } else { 0.0 }, open: if gate { more[1].to_f64() } else { 0.0 }, gap })
+    let most = if x.kind == catalog.GATE { GATE_KEPT } else { KEPT_CUTS }
+    if m.effect_meters.passed.len() > most { m.effect_meters.passed = m.effect_meters.passed[m.effect_meters.passed.len() - most..].to_vec() }
+    if x.kind == catalog.SPECTRAL { m.keep_freeze_field(x) }
     m.stale = true
     true
 }

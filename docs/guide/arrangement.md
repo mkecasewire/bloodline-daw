@@ -159,7 +159,7 @@ Right-click a track name or open its small menu.
   heard, and the notes. Press a kind for its next colour; this browser keeps them for all songs. Tracks that you gave a colour stay
   as they are unless you tick **Also change tracks with a colour of their own**. One Undo takes it back. Tick **New tracks get the colour of their kind** and new tracks follow by themselves. The same window opens
   with **Colours of tracks…** in Preferences, under **Appearance**.
-- A small drawing before the name shows the kind, where the name leaves room for it.
+- An icon before the name shows the kind of instrument, a wave for recordings or a plug for a hardware synth, where the name leaves room for it.
 - **Group** puts the track in a new group. **Tracks together › Ungroup** keeps the members.
   With a [return track](words.md#return-track) present, **Send and delay › Send to…** routes a copy of the sound to it.
   See [Mixing](mixing.md).

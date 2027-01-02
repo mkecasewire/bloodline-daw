@@ -67,6 +67,8 @@ export function createRegion(width, height, most = MOST_AREA, count = MOST_RECTS
         Math.min(width, Math.ceil((x + w) * scale)), Math.min(height, Math.ceil((y + h) * scale)),
       ]
       if (r[2] <= r[0] || r[3] <= r[1]) return true
+      // It changes nothing then, and a cloud of dots asks this hundreds of times.
+      if (rects.some((one) => one[0] <= r[0] && one[1] <= r[1] && one[2] >= r[2] && one[3] >= r[3])) return true
       rects.push(r)
       // Joins the two that cost least while that is free or there are too many. So the playhead stays a thin line,
       // apart from the meters and from a clip that it crosses.
@@ -186,7 +188,6 @@ function cells(frame, layer, columns, rows, scale) {
     return sum
   }
   const floats = new Float32Array(quads.buffer), lines = new Float32Array(strokes.buffer)
-  const corners = tris ? new Float32Array(tris.buffer) : null
   for (const i of frame.quadsOf[layer]) {
     const at = i * WORDS, r = at + QUAD.rect / 4
     // What reaches out of its box is painted with every part, so all of the page depends on it.
@@ -194,8 +195,9 @@ function cells(frame, layer, columns, rows, scale) {
       : add(sumOf(quads, at, WORDS), floats[r], floats[r + 1], floats[r + 2], floats[r + 3])
     if (!placed) return null
   }
-  for (const i of frame.trisOf[layer]) if (!add(sumOf(tris, i * TRI_WORDS, TRI_WORDS), ...triBox(corners, i))) return null
   for (const i of frame.strokesOf[layer]) if (!add(sumOf(strokes, i * STROKE_WORDS, STROKE_WORDS), ...strokeBox(lines, strokes, i))) return null
+  const corners = tris ? new Float32Array(tris.buffer) : new Float32Array(0)
+  for (const i of frame.trisOf?.[layer] ?? []) if (!add(sumOf(tris, i * TRI_WORDS, TRI_WORDS), ...triBox(corners, i))) return null
   const words = new Float32Array(17)
   for (const i of frame.runsOf[layer]) if (!add(runSum(runs[i], words), runs[i].x, runs[i].y, runs[i].w, runs[i].h)) return null
   return sums

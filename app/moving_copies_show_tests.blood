@@ -1,0 +1,96 @@
+/// The pictures of Chorus, Flanger and Phaser against their settings and the reports of the engine.
+namespace app;
+
+// The open effect with these settings, and a report of its place in the round.
+priv fn copies_rig(name: str, changes: [(u64, f64)]) -> (Rig, u32) {
+    let (r, id) = metered(name)
+    for (index, value) in changes { assert r.m.song.set_device_param(id, index.to_u32(), value) }
+    r.m.clock.now = 1_000_000_000
+    (move r, id)
+}
+
+priv fn copies_hear(mut r: Rig, id: u32, db: f64, turn: f64) -> bool {
+    let report = report_of(0.0, db, db, db)
+    report.push(turn.to_f32())
+    r.m.measured_effect(id, report)
+}
+
+priv fn copies_places(r: Rig, id: u32) -> Vec<f64> { if r.m.song.device(id) is .Some(x) { r.m.copies_turns(x.to_owned()) } else { [] } }
+
+test "depth at 0 stands still" {
+    for (name, kind) in [("Chorus", catalog.CHORUS), ("Flanger", catalog.FLANGER), ("Phaser", catalog.PHASER)] {
+        let (r, id) = copies_rig(name, [(catalog.CHORUS_DEPTH, 0.0)])
+        assert copies_hear(mut r, id, -6.0, 0.3) && copies_places(r, id) == [0.0]
+        r.m.clock.now += 50_000_000
+        assert copies_places(r, id) == [0.0]
+        let v = defaults(kind)
+        v[catalog.CHORUS_DEPTH] = 0.0
+        if kind == catalog.PHASER { assert copies_through(v, [0.1], 48000.0, 90) == copies_through(v, [0.6], 48000.0, 90) }
+        else { assert copies_of(kind, v, 0.1, 48000.0) == copies_of(kind, v, 0.6, 48000.0) }
+    }
+}
+
+test "the gaps of the phaser lie at its notches, as many as its stages give" {
+    for stages in 0..4u64 {
+        for turn in [0.0f64, 0.25, 0.6] {
+            let v = defaults(catalog.PHASER)
+            v[catalog.PHASER_STAGES] = stages.to_f64()
+            // Feedback fills the gaps a little, also in the sound.
+            v[catalog.PHASER_FEEDBACK] = 0.0
+            let parts = copies_through(v, [turn], 48000.0, COPIES_RIBS)
+            for hz in fx.picture_notches(v, turn, 48000.0) { assert parts[copies_column(hz, COPIES_RIBS)] < 0.05 }
+            // A gap may be two columns wide.
+            let gaps = [i for i in 1..COPIES_RIBS if parts[i] < 0.05 && parts[i - 1] >= 0.05]
+            assert gaps.len() == [2u64, 3, 4, 6][stages]
+        }
+    }
+}
+
+test "the picture is where the engine says, goes on with it, and rests in silence" {
+    let (r, id) = copies_rig("Chorus", [(catalog.CHORUS_RATE, 2.0)])
+    assert copies_hear(mut r, id, -6.0, 0.9)
+    assert std.f64.abs(copies_places(r, id)[0] - 0.9) < 1.0e-6
+    r.m.clock.now += 75_000_000
+    assert std.f64.abs(copies_places(r, id)[0] - 0.05) < 1.0e-6
+    // Without reports it waits.
+    r.m.clock.now += 5_000_000_000
+    assert std.f64.abs(copies_places(r, id)[0] - 0.1) < 1.0e-6
+    // A jump in the song takes it along at once.
+    assert copies_hear(mut r, id, -6.0, 0.4) && std.f64.abs(copies_places(r, id)[0] - 0.4) < 1.0e-6
+    for turn in [0.5f64, 0.6] {
+        assert copies_hear(mut r, id, -120.0, turn)
+        r.m.clock.now += 50_000_000
+        assert std.f64.abs(copies_places(r, id)[0] - 0.4) < 1.0e-6
+    }
+    assert !copies_hear(mut r, id, -6.0, std.f64.NAN)
+}
+
+test "above 8 rounds a second nothing flashes, and less motion takes few places" {
+    for name in ["Chorus", "Flanger", "Phaser"] {
+        let (r, id) = copies_rig(name, [(catalog.CHORUS_RATE, 8.5)])
+        for turn in [0.1f64, 0.5, 0.8] {
+            assert copies_hear(mut r, id, -6.0, turn) && copies_places(r, id) == [0.25, 0.75]
+            r.redraw()
+        }
+    }
+    let (r, id) = copies_rig("Chorus", [(catalog.CHORUS_RATE, 0.5)])
+    r.m.prefs.calm = true
+    assert copies_hear(mut r, id, -6.0, 0.25)
+    r.m.clock.now += 100_000_000
+    assert copies_hear(mut r, id, -6.0, 0.3) && copies_places(r, id) == [0.25]
+    r.m.clock.now += 400_000_000
+    assert copies_hear(mut r, id, -6.0, 0.5) && copies_places(r, id) == [0.5]
+}
+
+test "feedback brings more copies, and louder ones" {
+    let v = defaults(catalog.FLANGER)
+    v[catalog.FLANGER_FEEDBACK] = 0.0
+    assert copies_of(catalog.FLANGER, v, 0.0, 48000.0).len() == 2
+    v[catalog.FLANGER_FEEDBACK] = 50.0
+    let some = copies_of(catalog.FLANGER, v, 0.0, 48000.0)
+    v[catalog.FLANGER_FEEDBACK] = -90.0
+    let more = copies_of(catalog.FLANGER, v, 0.0, 48000.0)
+    assert some.len() > 2 && more.len() >= some.len() && more[2].1 > some[2].1
+    // All lie as far apart as the delay.
+    for i in 1..more.len() { assert std.f64.abs(more[i].0 - more[i - 1].0 - fx.picture_lag(catalog.FLANGER, v, 0.0, 48000.0)) < 1.0e-9 }
+}

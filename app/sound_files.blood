@@ -268,7 +268,7 @@ priv fn listen_plan(s: OwnSound, samples: [SoundAudio]) -> Vec<f64> {
     out
 }
 
-priv fn can_hear(s: OwnSound) -> bool { !s.devices.view_of().any({ d => d.plugin.is_some() }) }
+priv fn can_hear(s: OwnSound) -> bool { s.layers.is_none() && !s.devices.view_of().any({ d => d.plugin.is_some() }) }
 
 // The recordings that these notes play. A sampled instrument can hold hundreds of megabytes that they do not.
 priv fn needed_for(d: session.Device, phrase: [notes.Note]) -> Vec<u32> {
@@ -325,7 +325,7 @@ priv fn draw_sound_offer(mut v: ui.View<Msg>, m: Model) {
                 } }
             }
             let note = if o.bad == 1 { "1 more sound is damaged and was left out." } else if o.bad > 1 { "${o.bad} more sounds are damaged and were left out." }
-                else { "Effects are heard with a synth. Plugins cannot be heard here." }
+                else { "Effects are heard with a synth. Plugins and layers cannot be heard here." }
             line(mut v, "note", note, 11.0, 0, if o.bad > 0 { TEXT } else { DIM_TEXT })
             v.row("act", ui.Box { h: px(24.0), gap: 8.0 }) { mut v =>
                 button(mut v, "all", if chosen > 0 { "Choose none" } else { "Choose all new" }, if chosen > 0 || new > 0 { .Plain } else { .Off }, 104.0, 24.0, false, offer_msg(.All { on: chosen == 0 }))

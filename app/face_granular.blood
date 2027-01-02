@@ -1,12 +1,11 @@
-/// The face of Granular in its window: the recording with its grains as sparks where they are taken from. See `face.blood` and `face_sampler.blood`.
+/// The face of Granular in its window: the recording with its grains as sparks where they are taken from, and the box of `face_granular_show.blood`. See `face.blood` and `face_sampler.blood`.
 namespace app;
 
 /// The width and height that it is drawn for. The recording is as wide as that of the Sampler.
-pub const GRANULAR_FACE: (f64, f64) = (1000.0, 670.0)
+pub const GRANULAR_FACE: (f64, f64) = (1300.0, 670.0)
 
 priv const SPARK: u32 = 0xE2571A
 priv const SPARK_HALO: u32 = 0xF3B48C
-priv const MOST_SPARKS: f64 = 64.0
 
 pub fn draw_granular_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let now = m.heard(x)
@@ -14,6 +13,7 @@ pub fn draw_granular_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     at_place(mut v, 1, SAMPLE_FACE_X, 50.0) { mut v => studio_file(mut v, m, now) }
     at_place(mut v, 2, SAMPLE_FACE_X, SAMPLE_FACE_Y) { mut v => draw_sample_block(mut v, m, now) }
     at_place(mut v, 3, SAMPLE_FACE_X, SAMPLE_FACE_Y + SAMPLE_CAPTION_H) { mut v => granular_sparks(mut v, m, now, m.sample_block_w(), SAMPLE_FACE_H - SAMPLE_CAPTION_H - SAMPLE_PLACES_H) }
+    at_place(mut v, 7, 1000.0, 80.0) { mut v => draw_granular_box(mut v, m, now) }
     at_place(mut v, 4, 16.0, 392.0) { mut v => studio_knobs(mut v, m, x, [(GRANULAR_LENGTH, "Length"), (GRANULAR_COUNT, "Grains"), (GRANULAR_CUTOFF, "Cutoff"), (GRANULAR_LEVEL, "Level")]) }
     at_place(mut v, 5, 404.0, 390.0) { mut v => envelope_box(mut v, m, now, sample_stages(GRANULAR_ATTACK), 580.0, 116.0) }
     at_place(mut v, 6, 16.0, 526.0) { mut v => v.row("rest", ui.Box { h: px(120.0), gap: 36.0 }) { mut v =>
@@ -44,29 +44,17 @@ priv fn granular_window(x: session.Device, at: f64) -> f64 {
 // A number from 0 to 1 that is always the same for the same place in the row.
 priv fn spark_chance(n: u64) -> f64 { (mix(mix(0x9E37, n), n) >> 16 & 0xFFFF).to_f64() / 65535.0 }
 
-/// Where grains are taken from, as `(left, top, length, strength)` in the picture. They come from the settings and a fixed row of chances, which
-/// goes on by one step for each `step`, so nothing has to be asked of the engine.
-priv fn granular_places(x: session.Device, seconds: f64, step: u64, view_from: f64, view_span: f64, w: f64, h: f64) -> Vec<(f64, f64, f64, f64)> {
-    let p = x.params
-    let places = sample_places(x.kind, p, seconds)
-    let size = places.to - places.from
+/// Where grains are taken from, as `(left, top, length, strength)` in the picture, when `at` of them have begun.
+priv fn granular_places(x: session.Device, seconds: f64, at: f64, view_from: f64, view_span: f64, w: f64, h: f64) -> Vec<(f64, f64, f64, f64)> {
     let out: Vec<(f64, f64, f64, f64)> = []
-    if size <= 0.0 { return out }
-    let count = std.f64.clamp(p[GRANULAR_COUNT.to_u64()], 1.0, MOST_SPARKS).to_u64()
-    let long = std.f64.max(3.0, p[GRANULAR_LENGTH.to_u64()] / 1000.0 / std.f64.max(0.001, seconds) / view_span * w)
-    for i in 0..count {
-        let n = (step + i) * 4
-        let off = (places.head - places.from + places.spread * (2.0 * spark_chance(n) - 1.0)) / size
-        // They go round at the ends of the part, as the grains do.
-        let place = places.from + size * (off - std.f64.floor(off))
-        let pitch = std.f64.min(1.0, p[GRANULAR_PITCH_SPREAD.to_u64()] / 1200.0)
-        let up = 0.12 + 0.88 * std.f64.sqrt(pitch)
-        let top = h * (0.5 + 0.42 * up * (2.0 * spark_chance(n + 1) - 1.0))
-        let left = (place - view_from) / view_span * w
+    let long = std.f64.max(3.0, x.params[GRANULAR_LENGTH.to_u64()] / 1000.0 / std.f64.max(0.001, seconds) / view_span * w)
+    let up = 0.12 + 0.88 * std.f64.sqrt(std.f64.min(1.0, x.params[GRANULAR_PITCH_SPREAD.to_u64()] / 1200.0))
+    for s in granular_cloud(x, seconds, at, false) {
+        let left = (s.place - view_from) / view_span * w
         if left < 0.0 || left > w - 3.0 { continue }
         // Not cut off by the edge at the very start.
         let left = std.f64.max(2.0, left)
-        out.push((left, top, std.f64.min(long, w - 2.0 - left), 1.0 - p[GRANULAR_LEVEL_SPREAD.to_u64()] * spark_chance(n + 2)))
+        out.push((left, h * (0.5 - 0.42 * up * s.chance), std.f64.min(long, w - 2.0 - left), s.strength))
     }
     out
 }
@@ -74,8 +62,7 @@ priv fn granular_places(x: session.Device, seconds: f64, step: u64, view_from: f
 priv fn granular_sparks(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
     let .Some(s) = m.song.sample(x.samples[0]) else { return }
     if !x.on { return }
-    let step = if m.clock.playing { (std.f64.max(0.0, m.playhead()) * 8.0).to_u64() } else { 0 }
-    let sparks = granular_places(x, s.seconds(), step, m.sample_view.from, m.sample_view.span, w, h)
+    let sparks = granular_places(x, s.seconds(), granular_begun(m, x), m.sample_view.from, m.sample_view.span, w, h)
     v.stack("sparks", ui.Box { w: px(w), h: px(h) }) { mut v =>
         v.decorative()
         v.canvas_static("sparks", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {

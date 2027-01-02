@@ -216,7 +216,7 @@ priv fn add_notes(mut m: Model, on: u32, from: f64, to: f64) -> Option<u32> {
     }
     let .Some(t) = m.song.track(id) else { return .None }
     let name = t.name.clone()
-    if t.instrument.is_none() && m.song.set_instrument(id, catalog.SYNTH).is_none() { return .None }
+    if !m.song.plays_notes(id) && m.song.set_instrument(id, catalog.SYNTH).is_none() { return .None }
     m.song.add_note_clip(id, name, from, to - from, [])
 }
 
