@@ -109,6 +109,9 @@ test "Undo in a message takes back its step, and is gone once there is a later o
     let _ = sample(mut r.m, "late", 1.0)
     r.redraw()
     assert r.controls(label).len() == 1
+    // Below the button to close it, not on it.
+    let (_, y, _, h) = r.controls("Dismiss notification")[0]
+    assert r.controls(label)[0].1 >= y + h
     let old = r.m.toasts.all[0].id
     // A later step: the button goes, and asking for it all the same does nothing.
     assert r.m.song.add_track("D").is_some()

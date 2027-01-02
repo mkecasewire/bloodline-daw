@@ -219,9 +219,10 @@ pub fn draw_toasts(mut v: ui.View<Msg>, m: Model) {
                 let more = said_more(x, back)
                 v.stack_at("toast", x.id, ui.Box { w: .Fill, h: .Hug, style: solid }) { mut v =>
                     let color: poraui.core.Color = if x.failed { .Danger } else { .Default }
-                    let detail = if lines.len() == 1 { more.clone() } else { "" }
+                    let longer = lines.len() > 1 || back
+                    let detail = if longer { "" } else { more.clone() }
                     poraui.toast(mut v, poraui.Toast { key: "card", title: "${lines[0]}\u{a0}\u{a0}", detail, color }, theme, Msg.Toast { msg: .Close { id: x.id } })
-                    if lines.len() > 1 { draw_more_lines(mut v, lines, more, if x.failed { RED } else { TEXT }) }
+                    if longer { draw_more_lines(mut v, lines, more, if x.failed { RED } else { TEXT }, back) }
                     if back && x.step is .Some((name, _)) {
                         v.col("undo", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .End, pad: ui.Insets.all(9.0) }) { mut v =>
                             value_button(mut v, "press", "Undo this step: $name", "Undo", .Plain, 46.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.Toast { msg: .Undo { id: x.id } })
@@ -241,13 +242,16 @@ pub fn draw_toasts(mut v: ui.View<Msg>, m: Model) {
 }
 
 // The lines of a message after its first, and the smaller one below them. They lie on the card from its second line on.
-priv fn draw_more_lines(mut v: ui.View<Msg>, lines: Vec<str>, more: str, colour: u32) {
+priv fn draw_more_lines(mut v: ui.View<Msg>, lines: Vec<str>, more: str, colour: u32, back: bool) {
     let rise = ui.Style { animate: true, fade_enter: true, enter_dy: 16.0 }
     // It hides the lower edge of the card, and leaves the button to close it free.
     v.col("paper", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 0.0, top: 37.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         v.rect("sheet", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(rgb(FIELD)), corners: .Sharp, ..rise }) })
     }
-    let pad = ui.Insets { left: 44.0, top: SECOND_LINE.to_f32(), right: 50.0, bottom: 12.0 }
+    // Undo stands below the button to close it, with a gap.
+    let used = SECOND_LINE + TOAST_LINE_H * (lines.len() - 1).to_f64() + if more.is_empty() { 0.0 } else { TOAST_LINE_H + 2.0 }
+    let bottom = if back { std.f64.max(12.0, 73.0 - used) } else { 12.0 }
+    let pad = ui.Insets { left: 44.0, top: SECOND_LINE.to_f32(), right: 50.0, bottom: bottom.to_f32() }
     v.col("lines", ui.Box { w: .Fill, h: .Hug, pad, style: v.style(rise) }) { mut v =>
         let text = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), color: .Some(rgb(colour)) })
         for i in 1..lines.len() { v.col_ix(i, ui.Box { h: px(TOAST_LINE_H) }) { mut v => v.text_box("text", lines[i], .Fill, px(TOAST_LINE_H), text) } }
@@ -268,15 +272,19 @@ priv fn said_more(x: Said, back: bool) -> str {
 // The list
 
 /// The room that the button for the list takes in the status bar, once something was said.
-pub fn Model.messages_w(m: Model) -> f64 { if m.toasts.all.is_empty() || m.reduced() { 0.0 } else { MESSAGES_W + 8.0 } }
+pub fn Model.messages_w(m: Model) -> f64 { if m.toasts.all.is_empty() || m.reduced() { 0.0 } else { m.messages_button_w() + 8.0 } }
+
+// In a narrow window the button is a small one, because the line beside it needs the room.
+priv fn Model.messages_button_w(m: Model) -> f64 { if m.w < 1100.0 { 22.0 } else { MESSAGES_W } }
 
 /// Draws the button that opens the list.
 pub fn draw_messages_button(mut v: ui.View<Msg>, m: Model, right: f64) {
     if m.messages_w() == 0.0 { return }
-    let pad = ui.Insets { left: std.f64.max(0.0, m.w - right - MESSAGES_W).to_f32(), top: ((m.status_h() - 20.0) / 2.0).to_f32(), right: 0.0, bottom: 0.0 }
+    let w = m.messages_button_w()
+    let pad = ui.Insets { left: std.f64.max(0.0, m.w - right - w).to_f32(), top: ((m.status_h() - 20.0) / 2.0).to_f32(), right: 0.0, bottom: 0.0 }
     v.row("messages", ui.Box { w: .Fill, h: px(m.status_h()), pad }) { mut v =>
-        button(mut v, "press", "Messages", if m.menu is .Messages { .On } else { .Plain }, MESSAGES_W, 20.0, false, Msg.Toast { msg: .List })
-        v.describe(0, "Shows the last messages again")
+        let look: Look = if m.menu is .Messages { .On } else { .Plain }
+        value_button(mut v, "press", "Messages", if w < MESSAGES_W { "…" } else { "Messages" }, look, w, 20.0, ui.Font.aligned(11.0, 0, .Center), Msg.Toast { msg: .List })
     }
 }
 
