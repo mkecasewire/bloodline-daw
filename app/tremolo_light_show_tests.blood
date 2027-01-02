@@ -1,0 +1,115 @@
+/// The light of Tremolo and pan against the effect itself.
+namespace app;
+
+priv fn tremolo_defaults() -> Vec<f64> { [p.default for p in catalog.params(catalog.TREMOLO)] }
+
+priv fn tremolo_set(move v: Vec<f64>, index: u32, value: f64) -> Vec<f64> {
+    v[index] = value
+    v
+}
+
+priv fn tremolo_report(before: f64, after: f64) -> Vec<f32> {
+    let out: Vec<f32> = [0.0f32, -12.0, before.to_f32(), after.to_f32(), before.to_f32(), after.to_f32()]
+    for i in 0..62u64 { out.push(if i == 17 { -20.0 } else { -60.0 }) }
+    out.push(before.to_f32() + 3.0)
+    out.push(after.to_f32() + 3.0)
+    out
+}
+
+test "at depth 0 the light stands still in the middle" {
+    let v = tremolo_set(tremolo_defaults(), catalog.TRM_DEPTH, 0.0)
+    for phase in [0.0f64, 0.13, 0.25, 0.5, 0.77, 0.99] {
+        assert tremolo_light_side(v, phase) == 0.0
+        let pan = tremolo_set(tremolo_set(v.clone(), catalog.TRM_MODE, 1.0), catalog.TRM_DEPTH, 0.0)
+        assert tremolo_light_side(pan, phase) == 0.0
+        let both = tremolo_set(tremolo_set(v.clone(), catalog.TRM_MODE, 2.0), catalog.TRM_DEPTH, 0.0)
+        assert tremolo_light_side(both, phase) == 0.0
+    }
+    let r = effects_rig()
+    add_named(mut r, "Tremolo and pan")
+    let id = edited(r)
+    assert r.m.song.set_device_param(id, catalog.TRM_DEPTH, 0.0)
+    let .Some(found) = r.m.song.device(id) else { assert false; return }
+    let light = tremolo_light_now(r.m, found.to_owned())
+    assert light.side == 0.0 && light.rest
+}
+
+test "the place of the light equals the pan of the effect" {
+    let .Some(d) = move fx.Device.new(catalog.TREMOLO, 48000.0) else { assert false; return }
+    let v = tremolo_defaults()
+    for (index, value) in [
+        (catalog.TRM_MODE, 1.0f64), (catalog.TRM_DEPTH, 100.0), (catalog.TRM_SYNC, 0.0), (catalog.TRM_RATE, 4.0),
+        (catalog.TRM_SHAPE, 0.0), (catalog.TRM_HARDNESS, 0.0), (catalog.TRM_OFFSET, 0.0), (catalog.TRM_HARMONIC, 0.0),
+        (catalog.TRM_DYNAMICS, 0.0), (catalog.TRM_MIX, 100.0),
+    ] {
+        assert d.set(index, value)
+        v[index] = value
+    }
+    // A quarter of a turn at 4 Hz is 1/16 s: the sine is then at its top, and the pan at the right.
+    let skip = 3000u64
+    for _ in 0..skip / 100 {
+        let left = [0.4f32 for _ in 0..100u64]
+        let right = left.clone()
+        d.process(mut left, mut right)
+    }
+    let left = [0.4f32 for _ in 0..128u64]
+    let right = left.clone()
+    d.process(mut left, mut right)
+    let ll: f64 = 0.0
+    let rr: f64 = 0.0
+    for i in 0..128u64 {
+        ll += left[i].to_f64() * left[i].to_f64()
+        rr += right[i].to_f64() * right[i].to_f64()
+    }
+    let theta = std.f64.atan2(std.f64.sqrt(rr), std.f64.sqrt(ll))
+    let pan = 4.0 * theta / std.f64.PI - 1.0
+    let phase = tremolo_light_phase(v, 0.0, (skip + 64).to_f64() / 48000.0, 120.0)
+    let side = tremolo_light_side(v, phase)
+    assert std.f64.abs(side - pan) < 0.08
+    assert side > 0.7
+}
+
+test "above 8 Hz nothing flashes" {
+    let slow = tremolo_set(tremolo_defaults(), catalog.TRM_RATE, 4.0)
+    assert !tremolo_light_band(slow, 120.0)
+    let fast = tremolo_set(tremolo_defaults(), catalog.TRM_RATE, 12.0)
+    assert tremolo_light_band(fast, 120.0)
+    let synced = tremolo_set(tremolo_set(tremolo_defaults(), catalog.TRM_SYNC, 1.0), catalog.TRM_DIVISION, 0.0)
+    // 1/32T at 120 bpm is 1 / (0.5 * 1/12) = 24 turns a second.
+    assert tremolo_light_hz(synced, 120.0) > 8.0 && tremolo_light_band(synced, 120.0)
+    let r = effects_rig()
+    add_named(mut r, "Tremolo and pan")
+    let id = edited(r)
+    assert r.m.song.set_device_param(id, catalog.TRM_RATE, 12.0)
+    r.m.clock.playing = true
+    assert r.m.measured_effect(id, tremolo_report(-12.0, -14.0))
+    let .Some(found) = r.m.song.device(id) else { assert false; return }
+    let a = tremolo_light_now(r.m, found.to_owned())
+    r.m.clock.at = 0.04
+    let b = tremolo_light_now(r.m, found.to_owned())
+    assert a.band && b.band
+    assert a.glow == b.glow && a.side == 0.0 && b.side == 0.0
+}
+
+test "the tremolo picture stands right of the settings and redraws at the ends" {
+    let r = effects_rig()
+    add_named(mut r, "Tremolo and pan")
+    let id = edited(r)
+    r.m.w = 1440.0
+    r.m.h = 900.0
+    r.redraw()
+    let .Some(found) = r.m.song.device(id) else { assert false; return }
+    let x = found.to_owned()
+    assert has_drawing(x.kind)
+    let (columns, _) = r.m.columns(x)
+    assert r.m.beside_picture(x.kind, columns).is_some()
+    if r.m.picture_plot(x) is .Some(c) { assert c.w >= 100.0 && c.h > 80.0 }
+    for i in 0..catalog.param_count(catalog.TREMOLO) {
+        let .Some(p) = catalog.param(catalog.TREMOLO, i) else { continue }
+        for value in [p.max, p.min] {
+            assert r.m.song.set_device_param(id, i, value)
+            r.redraw()
+        }
+        let _ = r.m.song.set_device_param(id, i, p.default)
+    }
+}
