@@ -26,6 +26,7 @@ priv const NEIGHBOURS: u64 = 8
 
 /// One step of the interface: an event or a frame. After Escape or a button that closes, the focus returns.
 pub fn step_app(mut m: Model, mut s: ui.web.Surface<Msg>, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32) -> ui.web.FrameHeader {
+    m.prepare_room_response()
     let press = kind == ui.engine.EV_A11Y_ACTION && mods == ui.engine.A11Y_ACT_PRESS
     // Moves and frames, which come all the time, cost nothing here.
     if !press && kind != ui.engine.EV_KEY && kind != ui.engine.EV_DOWN && kind != ui.engine.EV_UP { return s.step_with(mut m, now_ns, kind, mods, a, b, draw_either, on) }

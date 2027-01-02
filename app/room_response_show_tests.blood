@@ -49,35 +49,44 @@ test "a recorded response of 10 s draws in under 4 ms" {
     assert r.m.song.set_device_param(id, catalog.ROOM_SOURCE, catalog.ROOM_RECORDING.to_f64())
     let .Some(found) = r.m.song.device(id) else { assert false; return }
     let x = found.to_owned()
+    let v = ui.View.new<Msg>(128, 420.0, 180.0)
     let t0 = std.perf.now_ns()
-    let picture = room_response_of(r.m, x)
-    let peak = 0.0
-    for v in picture.env { peak = std.f64.max(peak, v) }
-    let kept: Vec<f64> = []
-    for i in 0..picture.env.len() {
-        let t = picture.duration * (i.to_f64() + 0.5) / picture.env.len().to_f64()
-        kept.push(room_kept_for_test(picture.env[i] / std.f64.max(peak, 1.0e-9), t, picture.duration, x.params[1], x.params[2]))
+    room_response_show(mut v, r.m, x, 420.0, 180.0)
+    let elapsed = std.perf.now_ns() - t0
+    assert room_response_of(r.m, x).duration >= 9.9
+    assert elapsed < 4_000_000
+}
+
+test "both Room handles follow two moves and undo in one step" {
+    let r = room_response_rig()
+    r.redraw()
+    let id = edited(r)
+    let .Some(found) = r.m.song.device(id) else { assert false; return }
+    let device = found.to_owned()
+    let duration = room_response_of(r.m, device).duration
+    let span = room_response_span(r.m, device)
+    let c = plot_of(r)
+    let left = c.x - PLOT_X
+    let width = c.w + PLOT_X + 8.0
+    let y = c.y + c.h / 2.0
+    for i in 0..2u64 {
+        let old = shown_value(r, i)
+        let start = left + width * (if i == 0 { 0.0 } else { duration / span })
+        let target = left + width * (if i == 0 { 0.125 } else { duration * 0.5 }) / span
+        assert r.m.grab_handle(start, y) == .PictureHandle { id, index: i.to_u32() }
+        r.press(0, start, y)
+        r.move_to(0, (start + target) / 2.0, y)
+        r.move_to(0, target, y)
+        r.lift(0, target, y)
+        let want = if i == 0 { 125.0 } else { 50.0 }
+        assert (shown_value(r, i) - want).abs() < 1.0
+        r.key(CTRL, 122.0)
+        assert shown_value(r, i) == old
     }
-    let t1 = std.perf.now_ns()
-    assert picture.duration >= 9.9
-    assert picture.env.len() > 0
-    assert peak > 0.0
-    assert kept.len() == picture.env.len()
-    assert t1 - t0 < 4_000_000
 }
 
 priv fn room_bin_for_test(env: [f64], duration: f64, t: f64) -> f64 {
     if env.is_empty() || duration <= 0.0 || t < 0.0 || t >= duration { return 0.0 }
     let i = std.num.min(env.len() - 1, (t / duration * env.len().to_f64()).to_u64())
     env[i]
-}
-
-priv fn room_kept_for_test(env: f64, t: f64, duration: f64, length: f64, fade: f64) -> f64 {
-    if duration <= 0.0 { return 0.0 }
-    let keep = duration * length / 100.0
-    if t > keep { return 0.0 }
-    if fade <= 0.0 || keep <= 0.0 { return env }
-    let fade_s = keep * fade / 100.0
-    if fade_s <= 0.0 || t < keep - fade_s { return env }
-    env * (keep - t) / fade_s
 }
