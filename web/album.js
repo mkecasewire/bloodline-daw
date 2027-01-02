@@ -373,6 +373,8 @@ export const albumApp = (ui) => ({
 export function createAlbumPanel(host) {
   const files = new Map()
   let saved, album, job, nextId = 1
+  // Whether the panel has the kept list. Before that its own is empty and must not be kept. `opened` counts the times it was opened.
+  let handedOver = false, opened = 0
 
   const tell = (news) => host.app.tell(news)
 
@@ -392,7 +394,7 @@ export function createAlbumPanel(host) {
 
   async function persist() {
     const plan = host.app.plan()
-    if (!plan || !saved) return
+    if (!plan || !saved || !handedOver) return
     album = {
       name: plan.name, artist: plan.artist, year: plan.year, format: plan.format, long: plan.long, even: plan.even,
       picture: plan.cover ? album?.picture : undefined, cover: plan.cover ?? '',
@@ -424,6 +426,9 @@ export function createAlbumPanel(host) {
   }
 
   async function load() {
+    const turn = ++opened
+    handedOver = false
+    saved = undefined
     try { saved = await savedList('album') } catch { tell({ note: 'The list could not be kept. Check storage space before closing.' }) }
     album = saved?.list ?? { tracks: [], name: '', artist: '', year: '', format: 'wav', long: false, even: true }
     const songs = []
@@ -442,6 +447,8 @@ export function createAlbumPanel(host) {
     }
     const news = []
     for (const track of tracks) news.push(await songNews(track))
+    // Opened again meanwhile: the newer one reads the list.
+    if (turn !== opened) return
     tell({
       replace: true, songs, tracks: tracks.map((t, i) => ({ ...t, ...news[i] })),
       name: album.name ?? '', artist: album.artist ?? '', year: album.year ?? '',
@@ -449,6 +456,7 @@ export function createAlbumPanel(host) {
       cover: album.cover ?? '', cover_note: coverNote(album.picture),
       note: tracks.length ? '' : 'Add a saved song or a finished WAV.',
     })
+    handedOver = true
   }
 
   async function addSong() {

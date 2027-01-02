@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
-import { albumFiles, assemble, coverNote, readTrack } from './album.js'
+import { albumFiles, assemble, coverNote, createAlbumPanel, readTrack } from './album.js'
 import { Engine } from './engine.js'
 import { instantiate, lend, pull } from './wasm.js'
 import { convertChannels, tagsOf } from './wav.js'
@@ -205,4 +205,31 @@ test('a WAV, FLAC and MP3 hold the copyright line of Credits, or that of Details
 test('a cover that is not square is explained', () => {
   assert.match(coverNote({ width: 1000, height: 600 }), /square picture, usually 3000 × 3000/)
   assert.equal(coverNote({ width: 1000, height: 1000 }) + coverNote(), '')
+})
+
+test('a choice made while the kept album is read does not write an empty list over it', async (t) => {
+  const kept = { name: 'Mine', picture: { width: 9, height: 9 }, cover: 'mine.png', format: 'wav', tracks: [{ id: 4, title: 'One' }, { id: 5, title: 'Two' }] }
+  let list = kept
+  const request = (result) => { const r = { result }; queueMicrotask(() => r.onsuccess?.()); return r }
+  const db = { close() {}, transaction: () => ({ objectStore: () => ({ get: () => request(list), put: (next) => { list = next } }) }) }
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB')
+  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: { open: () => request(db) } })
+  t.after(() => before ? Object.defineProperty(globalThis, 'indexedDB', before) : delete globalThis.indexedDB)
+
+  // The list as the app has it: empty until it is handed over.
+  let shown = { name: '', format: 'flac', tracks: [] }
+  let go
+  const reading = new Promise((done) => { go = done })
+  const panel = createAlbumPanel({
+    store: { songs: async () => [], readSong: () => reading },
+    app: { plan: () => shown, tell(news) { if (news.replace) shown = { ...news, tracks: news.tracks.map((x) => ({ ...x })) } } },
+  })
+  const opened = panel.perform(0)
+  await new Promise((done) => setTimeout(done, 5))
+  await panel.perform(7)
+  assert.equal(list, kept)
+  go(null)
+  await opened
+  await panel.perform(7)
+  assert.deepEqual([list.name, list.cover, list.picture, list.tracks.map((x) => x.title)], ['Mine', 'mine.png', kept.picture, ['One', 'Two']])
 })

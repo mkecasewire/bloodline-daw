@@ -202,3 +202,39 @@ test "the compact album table opens the selected song without duplicating its ed
     r.redraw()
     assert !r.m.album_now().overview && !r.controls("Title · 12").is_empty()
 }
+
+test "the wheel over the song table reaches the last song" {
+    let r = album_rig([if i == 19 { "The very last" } else { "Song ${i + 1}" } for i in 0..20])
+    r.press_button("Song table")
+    let (x, y) = (r.m.w / 2.0, r.m.h / 2.0)
+    for _ in 0..40 {
+        // As the page does: the app first, and the table if the app leaves it.
+        if !r.m.wheel(x, y, 0.0, 120.0, 0) { r.move_to(0, x, y); r.send(6, 0, 0.0, -120.0) }
+    }
+    r.wait(60)
+    r.redraw()
+    assert album_text_x(r, "The very last") > 0.0 && r.m.album_now().top == 0
+}
+
+test "measuring leaves the line under a song, and news of a song does not end the work" {
+    let r = album_rig(["A", "B"])
+    assert r.m.album_news(std.bytes.of_str("{\"tracks\":[{\"id\":1,\"note\":\"ISRC DEA1B2600001\",\"can_include\":true}]}"))
+    assert r.m.album_news(std.bytes.of_str("{\"running\":true,\"tracks\":[{\"id\":1,\"loud\":-16,\"length\":180,\"missing\":false}]}"))
+    assert r.m.album_now().tracks[0].note == "ISRC DEA1B2600001" && r.m.album_now().tracks[0].loud == .Some(-16.0)
+    assert r.m.album_news(std.bytes.of_str("{\"tracks\":[{\"id\":3,\"title\":\"C\"}]}")) && r.m.album_now().running
+    assert r.m.album_news(std.bytes.of_str("{\"running\":false}")) && !r.m.album_now().running
+}
+
+test "nothing can be changed until the kept album is there" {
+    let r = album_rig(["A", "B"])
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    r.m.on_album(.Open, mut cmds)
+    r.m.effects = []
+    for msg in [AlbumMsg.Format { format: "flac" }, .Even { on: false }, .Long { on: true }, .Remove { index: 0 }, .AddSong, .Measure] { r.m.on_album(msg, mut cmds) }
+    r.m.type_album(.Name, ui.FieldChange { operation: .Type, selection: ui.doc.Selection { anchor: 0, caret: 0 }, text: "New" })
+    let s = r.m.album_now()
+    assert r.m.effects.is_empty() && s.format == "wav" && s.even && !s.long && s.tracks.len() == 2 && s.name.value.is_empty() && !s.running
+    assert r.m.album_news(std.bytes.of_str("{\"replace\":true,\"tracks\":[{\"id\":1,\"title\":\"A\"}]}"))
+    r.m.on_album(.Format { format: "flac" }, mut cmds)
+    assert r.m.album_now().format == "flac" && !r.m.effects.is_empty()
+}

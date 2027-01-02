@@ -52,7 +52,8 @@ pub fn draw_album(mut v: ui.View<Msg>, m: Model) {
     let s: view Album = m.album_now()
     let w = std.f64.min(ALBUM_W, std.f64.max(320.0, m.w - 16.0))
     let h = std.f64.min(640.0, std.f64.max(360.0, m.h - 16.0))
-    let running = s.running
+    // While the kept list is read, nothing can be changed either.
+    let running = s.running || s.loading
     let wide = w >= ALBUM_WIDE
     let room = album_list_room(m)
     let first = std.num.min(s.top, s.most_top(room))
@@ -103,7 +104,7 @@ pub fn draw_album(mut v: ui.View<Msg>, m: Model) {
             } else {
                 album_headings(mut v, wide)
                 v.col("rows", ui.Box { w: .Fill, h: px(room), gap: 0.0 }) { mut v =>
-                    if s.tracks.is_empty() { whole_line(mut v, "empty", "Add a saved song or a finished WAV.", 11.0, 0, DIM_TEXT) }
+                    if s.tracks.is_empty() && !s.loading { whole_line(mut v, "empty", "Add a saved song or a finished WAV.", 11.0, 0, DIM_TEXT) }
                     for i in first..last { album_song_row(mut v, m, i, running, wide) }
                 }
             }
@@ -115,7 +116,7 @@ pub fn draw_album(mut v: ui.View<Msg>, m: Model) {
                 button(mut v, "mp3", "MP3", if running { .Off } else if s.format == "mp3" { .On } else { .Plain }, 48.0, 24.0, false, album_msg(.Format { format: "mp3" }))
                 button(mut v, "long", "Include one long WAV and cue sheet", if running { .Off } else if s.long { .On } else { .Plain }, 230.0, 24.0, false, album_msg(.Long { on: !s.long }))
                 v.space()
-                if running { button(mut v, "stop", "Stop", .Record, 70.0, 24.0, false, album_msg(.Stop)) }
+                if s.running { button(mut v, "stop", "Stop", .Record, 70.0, 24.0, false, album_msg(.Stop)) }
                 button(mut v, "save", "Download ZIP", if running || s.tracks.is_empty() { .Off } else { .On }, 110.0, 24.0, false, album_msg(.Export))
             }
             album_length(mut v, m)
