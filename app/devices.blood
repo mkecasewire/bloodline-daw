@@ -912,6 +912,96 @@ priv fn draw_chain(mut v: ui.View<Msg>, m: Model, d: Dock, chain: [session.Devic
     }
 }
 
+// The same mark follows an effect from the menu and search to its place in the chain.
+priv fn effect_glyph(kind: u32) -> str {
+    match kind {
+        catalog.EQUALISER => "parametric-eq"
+        catalog.COMPRESSOR => "fx-compress"
+        catalog.DELAY => "fx-delay"
+        catalog.REVERB => "fx-reverb"
+        catalog.LIMITER => "fx-limit"
+        catalog.SATURATOR => "chart-s-curve"
+        catalog.CHORUS => "choir"
+        catalog.FLANGER => "fx-flange"
+        catalog.PHASER => "standing-wave"
+        catalog.BITCRUSHER => "fx-crush"
+        catalog.GATE => "sluice-gate"
+        catalog.DE_ESSER => "zipped-mouth"
+        catalog.STEREO_TOOL => "pan-knob"
+        catalog.TRANSIENT_SHAPER => "adsr-envelope"
+        catalog.GLITCH => "broken-record"
+        catalog.DYNAMIC_EQ => "tone-curve"
+        catalog.AMP => "amplifier"
+        catalog.MULTIBAND => "mixing-console"
+        catalog.ROOM => "fx-room"
+        catalog.DUCKER => "fx-duck"
+        catalog.VOCODER => "voice-id"
+        catalog.FILTER => "filter-curve"
+        catalog.ECHO => "audio-echo"
+        catalog.SPACE => "fx-space"
+        catalog.PITCHER => "pitch-shift"
+        catalog.SHIFTER => "arrow-wave"
+        catalog.RESONATORS => "tubular-bells"
+        catalog.TREMOLO => "sine-wave"
+        catalog.WORN => "cassette"
+        catalog.STEP_FX => "step-sequencer"
+        catalog.WARMTH => "flame"
+        catalog.DRUM_BUS => "drum"
+        catalog.GRAINS => "chart-scatter"
+        catalog.DISTORTION => "sawtooth-wave"
+        catalog.LIVE_TUNE => "tuning-fork"
+        catalog.ROTARY => "horn-speaker"
+        catalog.SPECTRAL => "snowflake"
+        catalog.LARGE_EQ => "equalizer"
+        catalog.BUS_GLUE => "clamp"
+        catalog.MAKE_ROOM => "shrink"
+        catalog.LIVE_CLEAN => "noise-cancelling"
+        catalog.DOUBLER => "layers"
+        catalog.VOWEL => "open-mouth"
+        catalog.CLIPPER => "fx-clip"
+        catalog.SOFTEN => "damped-wave"
+        catalog.SURROUND_WIDTH => "surround-sound"
+        catalog.VOLUME_SHAPE => "bezier-curve"
+        catalog.BODY => "violin"
+        catalog.LEVELLER => "volume-slider"
+        catalog.STRIP => "channel-fader"
+        catalog.AROUND => "headphones"
+        catalog.TAPS => "fx-taps"
+        catalog.PHASEFIT => "align-objects-center"
+        catalog.LOOPER => "ab-loop"
+        catalog.SPLIT => "arrow-split"
+        catalog.AMPCAP => "effects-pedal"
+        catalog.STOPPER => "record-player"
+        catalog.SINGBACK => "singing-bowl"
+        catalog.DEEP => "woofer"
+        catalog.BADLINE => "no-signal"
+        catalog.ENDLESS => "arrow-stairs"
+        catalog.CROWD => "crowd-wave"
+        catalog.THROW => "arrow-bounce"
+        catalog.TAPE_MACHINE => "reel-to-reel"
+        catalog.MICROPHONE => "microphone"
+        catalog.NOTE_ARPEGGIATOR => "arpeggio"
+        catalog.NOTE_CHORD => "chord"
+        catalog.NOTE_SCALE => "musical-scale"
+        catalog.NOTE_ECHO => "beamed-sixteenth-notes"
+        catalog.NOTE_VELOCITY => "accent-mark"
+        catalog.NOTE_LENGTH => "tied-notes"
+        catalog.NOTE_PITCH => "octave-up"
+        catalog.NOTE_RANDOM => "dice"
+        catalog.NOTE_PATTERN => "piano-roll"
+        catalog.NOTE_HUMAN => "hand-wave"
+        catalog.NOTE_PASS => "filter"
+        catalog.NOTE_RHYTHM => "metronome"
+        catalog.NOTE_FOLLOW_CHORDS => "circle-of-fifths"
+        catalog.NOTE_CANON => "repeat-sign"
+        catalog.NOTE_HOLD => "fermata"
+        catalog.NOTE_ORNAMENTS => "trill"
+        catalog.NOTE_SMOOTH => "slur"
+        catalog.NOTE_BASSPLAYER => "bass-guitar"
+        _ => "plug"
+    }
+}
+
 priv fn draw_device(mut v: ui.View<Msg>, m: Model, d: Dock, i: u64, x: session.Device) {
     let id = x.id
     let chosen = d.device == id
@@ -928,11 +1018,12 @@ priv fn draw_device(mut v: ui.View<Msg>, m: Model, d: Dock, i: u64, x: session.D
             block(mut v, left, DEVICE_H - 2.0, FILES_W - left, 2.0, rgb(SIGNAL))
         }
         if d.gap == .Some(i + 2) && i + 1 == m.chain(d.track).len() { block(mut v, 0.0, DEVICE_H - 2.0, FILES_W, 2.0, rgb(SIGNAL)) }
-        write(mut v, if i < 9 { "0${i + 1}" } else { "${i + 1}" }, 9.0, 6.0, 20.0, 14.0, ink, ui.Font.sized(11.0, 0))
         let label = if x.kind == catalog.MULTIBAND { name.replace(" compressor", "") } else { name.clone() }
         if x.branch != 0 { draw_branch_mark(mut v, x.branch, ink) }
         let left = if x.branch != 0 { 49.0 } else { 35.0 }
         write(mut v, label, left, 6.0, 147.0 - left, 14.0, ink, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+        // After the texts: one written behind a part is not painted.
+        icon_within(mut v, effect_glyph(x.kind), 32.0, DEVICE_H, 16.0, if x.on { ink } else if chosen { BASE } else { OFF_TEXT })
         let clear = invisible(mut v)
         v.button_box("press", name, .Fill, .Fill, clear, Msg.Device { msg: .Pick { id } })
         v.describe(if chosen || along { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Effect ${i + 1}${if x.branch != 0 { ", in branch ${x.branch} of the Split" } else { "" }}")

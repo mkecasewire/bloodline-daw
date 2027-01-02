@@ -44,6 +44,13 @@ pub fn Model.chosen_effect(m: Model) -> Option<Msg> {
     if found[at].why.is_empty() { .Some(found[at].msg.clone()) } else { .Some(Msg.Grouped { msg: .Why { text: found[at].why.clone() } }) }
 }
 
+// Identify the effect by its command, even when the menu line is disabled or translated.
+priv fn effect_entry_glyph(e: Entry) -> Option<str> {
+    if e.msg is .Device { msg } && msg is .Add { kind } { return .Some(effect_glyph(kind)) }
+    if e.msg is .Plugin { .. } { return .Some(effect_glyph(session.PLUGIN)) }
+    .None
+}
+
 /// Draws the field above the lines of the menu.
 pub fn find_effect_field(mut v: ui.View<Msg>, m: Model, w: f64) {
     v.col("find", ui.Box { w: px(w), h: px(FIND_EFFECT_H), pad: ui.Insets.all(2.0) }) { mut v =>

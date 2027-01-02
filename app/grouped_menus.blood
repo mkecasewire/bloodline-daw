@@ -701,13 +701,15 @@ priv fn draw_entry(mut v: ui.View<Msg>, m: Model, e: Entry, w: f64) {
     v.stack("line", ui.Box { w: px(w), h: px(ITEM_H) }) { mut v =>
         let dim = !e.why.is_empty()
         let keys = m.with_own_keys(e.keys)
+        let mark: Option<str> = if m.menu is .AddEffect { effect_entry_glyph(e) } else { .None }
         entry_button(mut v, e.label, w, e.on, dim, if dim { Msg.Grouped { msg: .Why { text: e.why.clone() } } } else { m.chain_entry(e) })
         if dim {
             v.describe(0, tr1(lang, "menu.not_now", e.why))
             let text = e.why.clone()
             v.on_input(|move i| { if i.kind is .Move && m.notice != text { .Send(Msg.Grouped { msg: .Why { text: text.clone() } }) } else { .Pass } })
         } else { v.describe(if e.on { ui.SELECTABLE | ui.SELECTED } else { 0 }, keys) }
-        command_icon(mut v, e.name, if e.on { WHITE } else if dim { FILL } else { TEXT })
+        let ink = if e.on { WHITE } else if dim { FILL } else { TEXT }
+        if mark is .Some(glyph) { icon_within(mut v, glyph, COMMAND_LEFT, ITEM_H, 16.0, ink) } else { command_icon(mut v, e.name, ink) }
         right_text(mut v, keys, e.on)
     }
 }

@@ -1,0 +1,26 @@
+/// The marks an effect keeps from the menu to the track.
+namespace app;
+
+test "every audio and note effect has a distinct icon of its own" {
+    let seen: Vec<str> = [effect_glyph(session.PLUGIN)]
+    let kinds = [k for k in catalog.EFFECTS]
+    for k in catalog.NOTE_EFFECTS { kinds.push(k) }
+    for k in kinds {
+        let glyph = effect_glyph(k)
+        assert !glyph.is_empty() && !seen.contains(glyph)
+        seen.push(glyph)
+    }
+}
+
+test "an effect has the same icon in the menu, the search and the chain" {
+    let r = effects_rig()
+    press_on(mut r, "+ Add", 0)
+    assert painted_text(r).contains("\u{4}fx-compress")
+    look_for_effect(mut r, "comp")
+    assert painted_text(r).contains("\u{4}fx-compress")
+    r.key(0, 13.0)
+    assert r.m.menu is .None && kinds(r) == [catalog.COMPRESSOR]
+    assert painted_text(r).contains("\u{4}fx-compress")
+    // Its name is painted too, before the icon and the name of the button.
+    assert painted_text(r).contains("Compressor\u{4}fx-compressCompressor")
+}
