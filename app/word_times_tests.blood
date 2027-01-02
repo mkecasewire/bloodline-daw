@@ -150,7 +150,7 @@ test "pulling a border of two words keeps the order, and each pull is one undo s
 }
 
 test "the chips go through all guessed words to the last, and a moved one is no guess" {
-    let r = word_rig([4.0, 12.0])
+    let r = word_rig([4.0, 8.0])
     r.press_button("Guess all lines")
     // The first word of a line has the time that somebody gave the line.
     assert r.m.guesses() == [(0, 1), (0, 2), (0, 3), (1, 1), (1, 2), (1, 3)]
