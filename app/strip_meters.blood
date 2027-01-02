@@ -15,13 +15,19 @@ pub struct MeterPace {
     /// Seconds since they last moved, and what they showed.
     pub waited: f64 = 0.0
     pub shown: Vec<Level> = []
+    /// What the bars show, and what they showed when they last moved.
+    pub marks: Vec<StripMark> = []
+    pub marked: Vec<StripMark> = []
     /// Counts how often that was, so that a strip knows whether it is due.
     pub turn: u64 = 0
 }
 
 /// Takes up the levels for the next picture, `passed` seconds after the last. A page that has fallen behind does so less often.
 pub fn Model.pace_meters(mut m: Model, passed: f64) {
-    if !m.clock.playing || !m.mixer { m.meter_pace = MeterPace {}; return }
+    if !m.mixer { m.meter_pace = MeterPace {}; return }
+    let marks = m.next_marks(passed)
+    if !m.clock.playing { m.meter_pace = MeterPace { marked: marks.clone(), marks: move marks }; return }
+    m.meter_pace.marks = move marks
     let each = m.meter_pace.each * 0.9 + passed * 0.1
     m.meter_pace.each = each
     m.meter_pace.behind = each > BEHIND_S || (m.meter_pace.behind && each > KEEPS_UP_S)
@@ -30,7 +36,17 @@ pub fn Model.pace_meters(mut m: Model, passed: f64) {
     m.meter_pace.waited = 0.0
     m.meter_pace.turn += 1
     m.meter_pace.shown = if m.meter_pace.behind { m.levels.clone() } else { [] }
+    m.meter_pace.marked = m.meter_pace.marks.clone()
 }
+
+// What the bars show `passed` seconds later. At rest without any sound they are empty at once, so that nothing has to be drawn.
+priv fn Model.next_marks(m: Model, passed: f64) -> Vec<StripMark> {
+    if !m.clock.playing && m.levels.view_of().all({ x => x.now <= 0.0 }) { return [] }
+    let old = m.meter_pace.marks.view_of()
+    [(if i < old.len() { old[i] } else { StripMark {} }).moved(m.levels[i].now, passed) for i in 0..m.levels.len()]
+}
+
+fn Model.strip_mark(m: Model, i: u64) -> StripMark { if i < m.meter_pace.marked.len() { m.meter_pace.marked[i] } else { StripMark {} } }
 
 fn Model.strip_level(m: Model, i: u64) -> Level {
     let all = if m.meter_pace.behind { m.meter_pace.shown.view_of() } else { m.levels.view_of() }
@@ -40,23 +56,13 @@ fn Model.strip_level(m: Model, i: u64) -> Level {
 /// The width at the right of a strip that its meters have.
 pub fn meters_room(narrow: bool) -> f64 { if narrow { 17.0 } else { 34.0 } }
 
-/// The meters beside the fader of a strip. `id` is 0 for the main track, and `first` the left channel's place in the levels.
-pub fn draw_meters(mut v: ui.View<Msg>, m: Model, id: u32, first: u64, w: f64, narrow: bool) {
+/// The meters beside the fader of a strip. `first` is the left channel's place in the levels.
+pub fn draw_meters(mut v: ui.View<Msg>, m: Model, first: u64, w: f64, narrow: bool) {
     let h = m.fader_h()
     let long = h - 2.0 * FADER_PAD
     v.stack("meters", ui.Box { w: px(w), h: px(m.fader_top() + h) }) { mut v =>
         let (left, top) = (w - meters_room(narrow), m.fader_top() + FADER_PAD)
-        for i in 0..2 {
-            let x = left + 8.0 * i.to_f64()
-            block(mut v, x, top, 6.0, long, rgb(METER))
-            let high = std.f64.round(long * fader_at(m.strip_level(first + i).now))
-            block(mut v, x, top + long - high, 6.0, high, rgb(METER_LEVEL))
-        }
-        // The highest level since the last reset.
-        let held = m.looks.held.get_cloned(id) ?? 0.0
-        let peak = std.f64.round(long * fader_at(held))
-        if peak >= 2.0 { for x in [0.0f64, 8.0] { peak_mark(mut v, left + x, top + long - peak, 6.0, 2.0, held > 1.0) } }
-        limit_line(mut v, left, top - FADER_PAD + fader_y(long, 1.0), 14.0)
+        draw_strip_bars(mut v, [m.strip_mark(first), m.strip_mark(first + 1)], left, top, long)
     }
 }
 
