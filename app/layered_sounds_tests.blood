@@ -1,0 +1,229 @@
+/// Tests for layered sounds: putting them in, changing to another, keeping one's own and moving where the keyboard divides.
+namespace app;
+
+// Every layered sound of the list, on a synth with four notes.
+priv fn layered_rig() -> Rig {
+    let r = synth_rig()
+    let track = r.m.song.project().tracks[0].id
+    r.m.song.add_note_clip(track, "Tune", 0.0, 4.0, [notes.Note { start: i.to_f64(), length: 0.5, pitch: 40 + 10 * i.to_i32() } for i in 0..4u64])
+    open_layered(mut r)
+    r
+}
+
+priv fn open_layered(mut r: Rig) {
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    r.m.on_browse(.Open, mut cmds)
+    r.redraw()
+    r.press_button("Group Layered sounds")
+}
+
+// One that may stand below the rows that show.
+priv fn pick_layered(mut r: Rig, name: str) {
+    search_for(mut r, name)
+    r.press_button(name)
+    search_for(mut r, "")
+}
+
+// The tracks with their instruments and what they take, such as "Slow strings:Slow curtain 0-127 -2".
+priv fn layered_text(m: Model) -> Vec<str> {
+    [if t.kind == session.GROUP { "[${t.name}]" } else {
+        let sound = if t.instrument is .Some(x) { m.sound_label(x) } else { "none" }
+        let takes = if t.layer is .Some(l) { " ${l.low}-${l.high} ${std.f64.round(20.0 * std.f64.log10(t.gain)).to_i32()}" } else { "" }
+        "${t.name}:$sound$takes"
+    } for t in m.song.project().tracks]
+}
+
+priv fn track_by_name(m: Model, name: str) -> u32 {
+    for t in m.song.project().tracks { if t.name == name { return t.id } }
+    0
+}
+
+test "a click makes the tracks of a layered sound, Escape takes them back, and one undo removes a kept one" {
+    let r = layered_rig()
+    let before = r.m.song.save()
+    let root = r.m.song.project().tracks[0].id
+    assert r.m.browse.counts[LAYERED_SOUNDS] == catalog.LAYERED_COUNT.to_u64() && shown_names(r.m).len() == catalog.LAYERED_COUNT.to_u64()
+    r.press_button("Piano with strings")
+    let made = ["[Piano with strings]", "Piano:Concert grand", "Slow strings:Slow curtain 0-127 -2"]
+    assert layered_text(r.m) == made && r.m.trying_sound() && r.m.live_track() == root
+    assert r.m.layer_words()[0] == track_by_name(r.m, "Slow strings").to_f64() && r.m.sound_phrase()[0] == root.to_f64()
+    // Trying another leaves nothing of the first.
+    pick_layered(mut r, "Bass guitar and tines")
+    assert layered_text(r.m)[1..] == ["Notes:none", "Bass guitar:Warm neck fingers 0-53 0", "Tines:Slow sway 54-127 0"]
+    assert r.m.live_track() == root && r.m.layer_words().len() == 12
+    r.key(0, 27.0)
+    assert r.m.song.save() == before
+    open_layered(mut r)
+    r.press_button("Piano with strings")
+    r.key(0, 13.0)
+    assert r.m.menu is .None && layered_text(r.m) == made && r.m.track == .Some(root)
+    let clips = r.m.song.project().clips
+    assert clips.len() == 1 && clips[0].track == root
+    let _ = r.m.song.undo()
+    assert r.m.song.save() == before
+}
+
+test "every ready layered sound goes in as it is written and is found again" {
+    let r = layered_rig()
+    for index in 0..catalog.LAYERED_COUNT {
+        let .Some(s) = catalog.layered_sound(index) else { assert false; return }
+        r.m.try_sound(index.to_u64())
+        let tracks = r.m.song.project().tracks
+        assert tracks.len() == s.parts.len() + if s.divided { 2 } else { 1 }
+        assert tracks[0].name == s.name && (tracks[0].gain - from_db(s.level)).abs() < 0.0001
+        for p in s.parts {
+            let .Some(t) = r.m.song.track(track_by_name(r.m, p.name)) else { assert false; return }
+            assert t.instrument is .Some(x) && r.m.sound_label(x) == p.sound && t.pan == p.pan
+        }
+        assert r.m.layered_now(tracks[1].id) == .Some(SoundOf.Factory { kind: LAYERED_KIND, index }) && !r.m.layers_lose(tracks[1].id)
+    }
+}
+
+test "the next layered sound replaces the layers of the last, but not one with clips or effects of its own" {
+    let r = layered_rig()
+    r.press_button("Small orchestra")
+    r.key(0, 13.0)
+    let notes_before = r.m.song.project().clips[0].clone()
+    open_layered(mut r)
+    assert r.m.browse.at == .Some(9)
+    pick_layered(mut r, "Cellos and piano")
+    r.key(0, 13.0)
+    assert layered_text(r.m) == ["[Cellos and piano]", "Notes:none", "Cellos:Cello song 0-59 -2", "Piano:Concert grand 60-127 0"]
+    assert r.m.song.project().clips[0].sample == notes_before.sample && r.m.song.project().clips.len() == 1
+    // Notes drawn on one layer, and an effect on the other one.
+    let (cellos, piano) = (track_by_name(r.m, "Cellos"), track_by_name(r.m, "Piano"))
+    r.m.song.add_note_clip(cellos, "Mine", 8.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 40 }])
+    r.m.song.add_effect(piano, catalog.REVERB, 0)
+    r.redraw()
+    open_layered(mut r)
+    r.press_button("Strings and choir")
+    assert r.m.notice.starts_with("“Cellos” and “Piano” have clips, effects or settings of your own and stayed.")
+    r.key(0, 13.0)
+    assert !r.m.browse.asking && layered_text(r.m).len() == 5 && r.m.song.track(cellos).is_some() && r.m.song.track(piano) is .Some(t) && t.effects.len() == 1
+    assert r.m.song.project().clips.len() == 2
+}
+
+test "a layer with a moved fader is replaced only after a question" {
+    let r = layered_rig()
+    r.press_button("Tines and a quiet choir")
+    r.key(0, 13.0)
+    r.m.song.set_track_gain(track_by_name(r.m, "Quiet choir"), 0.9)
+    r.redraw()
+    let before = r.m.song.save()
+    open_layered(mut r)
+    r.press_button("Harp and flutes")
+    r.key(0, 13.0)
+    assert r.m.browse.asking
+    r.key(0, 27.0)
+    assert r.m.song.save() == before
+    open_layered(mut r)
+    r.press_button("Harp and flutes")
+    r.key(0, 13.0)
+    r.key(0, 13.0)
+    assert layered_text(r.m) == ["[Harp and flutes]", "Harp:Harp", "Flutes:Flute choir 0-127 -5"]
+}
+
+test "a track with a name, a fader and a layer made by hand keeps all three" {
+    let r = layered_rig()
+    let root = r.m.song.project().tracks[0].id
+    r.key(0, 27.0)
+    r.m.song.rename_track(root, "My tune")
+    r.m.song.set_track_gain(root, 0.5)
+    let .Some(mine) = r.m.song.add_layer(root, "My second") else { assert false; return }
+    r.m.song.set_instrument(mine, catalog.FM)
+    r.redraw()
+    open_layered(mut r)
+    r.press_button("Piano with strings")
+    r.key(0, 13.0)
+    assert r.m.song.track(root) is .Some(t) && t.name == "My tune" && t.gain == 0.5
+    assert r.m.song.track(mine) is .Some(t) && t.instrument is .Some(x) && x.kind == catalog.FM
+    // The strings are as much quieter as the piano.
+    assert r.m.song.track(track_by_name(r.m, "Slow strings")) is .Some(t) && (t.gain - 0.5 * from_db(-2.0)).abs() < 0.0001
+}
+
+test "a layered sound comes on tracks of its own where no instrument is chosen" {
+    let r = Rig.empty()
+    let before = r.m.song.save()
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    r.m.search_sounds("upright bass and piano", mut cmds)
+    r.redraw()
+    r.press_button("Upright bass and piano")
+    r.key(0, 13.0)
+    assert layered_text(r.m) == ["[Upright bass and piano]", "Notes:none", "Upright bass:Upright bass 0-53 0", "Piano:Jazz club 54-127 0"]
+    let root = track_by_name(r.m, "Notes")
+    // Keys reach both sides, and notes are recorded on the track without an instrument.
+    assert r.m.track == .Some(root) && r.m.live_track() == root && r.m.layer_words().len() == 12
+    r.m.arm(root)
+    assert r.m.rec.keys == .Some(root)
+    r.m.disarm()
+    let _ = r.m.song.undo()
+    assert r.m.song.save() == before
+}
+
+test "one step moves the place where the keyboard divides for all sides" {
+    let r = layered_rig()
+    pick_layered(mut r, "Bass, piano and strings")
+    r.key(0, 13.0)
+    on_layers(mut r.m, .Divide { track: track_by_name(r.m, "Notes") })
+    r.redraw()
+    assert r.m.menu is .Layers
+    r.press_button("Divide at +12")
+    assert layered_text(r.m)[2..] == ["Upright bass:Upright bass 0-65 0", "Piano:Concert grand 66-127 0", "Slow strings:Slow curtain 66-127 -3"]
+    let _ = r.m.song.undo()
+    assert layered_text(r.m)[2] == "Upright bass:Upright bass 0-53 0"
+    for _ in 0..12 { r.press_button("Divide at −12") }
+    assert layered_text(r.m)[2..4] == ["Upright bass:Upright bass 0-0 0", "Piano:Concert grand 1-127 0"]
+    // It is still the same sound.
+    assert r.m.layered_now(track_by_name(r.m, "Notes")) == .Some(SoundOf.Factory { kind: LAYERED_KIND, index: 28 })
+}
+
+test "one's own layers are kept with their levels and keys, and replace others in another song" {
+    let r = layered_rig()
+    pick_layered(mut r, "Bass guitar and tines")
+    r.key(0, 13.0)
+    r.m.song.set_track_gain(track_by_name(r.m, "Tines"), 0.5)
+    r.redraw()
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    r.m.on_my_sound(.Save { chain: false }, mut cmds)
+    r.redraw()
+    r.press_button("Keep all 2 instruments on these notes")
+    r.m.own.name.set("Both of mine")
+    r.redraw()
+    press_on(mut r, "Save", 0)
+    assert r.m.notice == "Saved “Both of mine” with 2 instruments in your sounds."
+    let kept = std.json.encode(r.m.own.book)
+    let other = layered_rig()
+    other.press_button("Small orchestra")
+    other.key(0, 13.0)
+    assert other.m.load_sounds(std.bytes.of_str(kept))
+    let before = other.m.song.save()
+    open_layered(mut other)
+    pick_layered(mut other, "Both of mine")
+    other.key(0, 13.0)
+    assert layered_text(other.m) == ["[Both of mine]", "Notes:none", "Bass guitar:Warm neck fingers 0-53 0", "Tines:Slow sway 54-127 -6"]
+    let _ = other.m.song.undo()
+    assert other.m.song.save() == before
+    // A list with a part that fits nothing is not read.
+    assert !other.m.load_sounds(std.bytes.of_str(kept.replace("\"low\":54", "\"low\":540")))
+    assert !other.m.load_sounds(std.bytes.of_str(kept.replace("\"name\":\"Tines\"", "\"name\":\"\"")))
+}
+
+test "after one that divides the keyboard, Ctrl+K still replaces it, and a double click on the track with the notes writes notes" {
+    let r = Rig.empty()
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    r.m.search_sounds("upright bass and piano", mut cmds)
+    r.redraw()
+    r.press_button("Upright bass and piano")
+    r.key(0, 13.0)
+    // Row 0 is the group.
+    r.twice((at(1.0), LANES_Y + 66.0 + 30.0))
+    let clips = r.m.song.project().clips
+    assert clips.len() == 1 && clips[0].track == track_by_name(r.m, "Notes")
+    r.m.search_sounds("cellos and piano", mut cmds)
+    r.redraw()
+    // One after the other, each in place of the last.
+    pick_layered(mut r, "Small orchestra")
+    pick_layered(mut r, "Cellos and piano")
+    r.key(0, 13.0)
+    assert layered_text(r.m) == ["[Cellos and piano]", "Notes:none", "Cellos:Cello song 0-59 -2", "Piano:Concert grand 60-127 0"]
+}

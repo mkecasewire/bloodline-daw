@@ -1,0 +1,54 @@
+/// Tests for the box with the grains of Granular.
+namespace app
+
+// Granular with these settings, and a recording of two seconds in mind.
+priv fn granular_with(all: [(u32, f64)]) -> Option<session.Device> {
+    let m = Model.new(1280.0, 720.0)
+    let id = m.song.set_instrument(m.song.add_track("Keys") ?? 0, catalog.GRANULAR) ?? 0
+    for (index, value) in all { assert m.song.set_device_param(id, index, value) }
+    if m.song.device(id) is .Some(x) { .Some(x.to_owned()) } else { .None }
+}
+
+test "without spread every grain lies on the line through the middle of the box" {
+    let .Some(x) = granular_with([(GRANULAR_COUNT, 16.0), (GRANULAR_POSITION, 0.5)]) else { assert false; return }
+    for at in [0.0f64, 3.5, 100.25] {
+        let all = granular_cloud(x, 2.0, at, false)
+        assert all.len() == 16
+        for s in all { assert s.side == 0.0 && s.high == 0.0 && s.here >= 0.5 }
+    }
+}
+
+test "the full spread of side fills the width of the box, and that of pitch its height" {
+    let .Some(x) = granular_with([(GRANULAR_COUNT, 64.0), (GRANULAR_PAN_SPREAD, 1.0), (GRANULAR_PITCH_SPREAD, 1200.0)]) else { assert false; return }
+    let (left, right, low, high) = (0.0f64, 0.0f64, 0.0f64, 0.0f64)
+    for turn in 0..8u64 { for s in granular_cloud(x, 2.0, 64.0 * turn.to_f64(), false) {
+        left = std.f64.min(left, s.side)
+        right = std.f64.max(right, s.side)
+        low = std.f64.min(low, s.high)
+        high = std.f64.max(high, s.high)
+    } }
+    assert left < -0.9 && right > 0.9 && low < -0.9 && high > 0.9 && left >= -1.0 && right <= 1.0
+    // The corners of the box are inside the picture.
+    for a in [-1.0f32, 1.0] { for b in [-1.0f32, 1.0] { for c in [-1.0f32, 1.0] {
+        let (px, py, _) = granular_seen((a, b, c), 284.0, 462.0)
+        assert px > 8.0 && px < 276.0 && py > 8.0 && py < 454.0
+    } } }
+}
+
+test "a spark ends with its grain, dark at both ends" {
+    let .Some(x) = granular_with([(GRANULAR_COUNT, 4.0), (GRANULAR_LEVEL_SPREAD, 1.0)]) else { assert false; return }
+    // The newest grain at 10 is the oldest just before 14, and gone at 14.
+    let born = granular_cloud(x, 2.0, 10.0, false)
+    let old = granular_cloud(x, 2.0, 13.999, false)
+    let gone = granular_cloud(x, 2.0, 14.0, false)
+    let mine = born[born.len() - 1].strength
+    assert born.len() == 4 && mine > 0.0 && born[born.len() - 1].bright == 0.0
+    assert old[0].strength == mine && old[0].bright < 0.01
+    assert gone.all({ s => s.strength != mine })
+}
+
+test "with less motion a grain stays where it began" {
+    let .Some(x) = granular_with([(GRANULAR_COUNT, 8.0), (GRANULAR_LENGTH, 500.0)]) else { assert false; return }
+    assert granular_cloud(x, 2.0, 5.5, false).any({ s => s.here != s.place })
+    assert granular_cloud(x, 2.0, 5.5, true).all({ s => s.here == s.place })
+}
