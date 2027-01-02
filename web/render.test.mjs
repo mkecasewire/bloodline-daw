@@ -212,13 +212,14 @@ test('a filled triangle of a canvas is painted as one path', async (t) => {
   assert.deepEqual(back.calls.find(([name]) => name === 'moveTo'), ['moveTo', 10, 10])
 })
 
-test('a fan of one ink is filled once, so shared edges leave no seam', async (t) => {
+async function fanCalls(t, closed) {
   set(t, 'location', { search: '' })
   const { TRI, NO_CLIP } = await import('./blood-ui/abi.js')
   const back = trackingInk()
   const canvas = { getContext: () => back, cloneNode: () => canvas, replaceWith() {} }
   const [, draw] = await renderer(canvas, () => {})
-  const tris = new Uint8Array(2 * STRIDE.tri)
+  const triCount = closed ? 4 : 2
+  const tris = new Uint8Array(triCount * STRIDE.tri)
   const d = new DataView(tris.buffer)
   const put = (i, pts) => {
     const p = i * STRIDE.tri
@@ -230,9 +231,21 @@ test('a fan of one ink is filled once, so shared edges leave no seam', async (t)
   }
   put(0, [20, 20, 40, 10, 40, 30])
   put(1, [20, 20, 40, 30, 20, 40])
-  draw({ quads: new Uint8Array(0), count: 0, clips: new Uint8Array(0), clipCount: 0, strokes: new Uint8Array(0), strokeCount: 0, tris, triCount: 2, runs: [] }, 500, 500, 1)
+  if (closed) {
+    put(2, [20, 20, 20, 40, 0, 10])
+    put(3, [20, 20, 0, 10, 40, 10])
+  }
+  draw({ quads: new Uint8Array(0), count: 0, clips: new Uint8Array(0), clipCount: 0, strokes: new Uint8Array(0), strokeCount: 0, tris, triCount, runs: [] }, 500, 500, 1)
   assert.equal(back.calls.filter(([name]) => name === 'fill').length, 1)
-  assert.deepEqual(back.calls.filter(([name]) => name === 'lineTo'), [['lineTo', 40, 30], ['lineTo', 20, 40]])
+  return back.calls.filter(([name]) => name === 'moveTo' || name === 'lineTo')
+}
+
+test('an open fan includes the centre and both triangles in a single fill', async (t) => {
+  assert.deepEqual(await fanCalls(t, false), [['moveTo', 20, 20], ['lineTo', 40, 10], ['lineTo', 40, 30], ['lineTo', 20, 40]])
+})
+
+test('a closed fan draws only its rim in a single fill', async (t) => {
+  assert.deepEqual(await fanCalls(t, true), [['moveTo', 40, 10], ['lineTo', 40, 30], ['lineTo', 20, 40], ['lineTo', 0, 10], ['lineTo', 40, 10]])
 })
 
 test('consecutive plain line strokes reuse strokeStyle, lineWidth and lineCap', async (t) => {

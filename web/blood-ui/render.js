@@ -1071,7 +1071,8 @@ function createTriPainter(ctx, frame, data, fbClipCount) {
           rim = next.c
           n++
         }
-        if (n > 1) path = path.slice(1)
+        // Only a closed rim contains its centre. A partial repaint can split a fan.
+        if (n > 1 && samePt(rim, first.b)) path = path.slice(1)
       }
       paint(path, first.fill, first.clip)
       i += n

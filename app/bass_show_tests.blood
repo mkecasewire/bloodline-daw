@@ -47,3 +47,41 @@ test "resonance at zero leaves the bass show round" {
     let radii = bass_show_radii(now, 988.0, 128.0)
     for r in radii { assert r == radii[0] }
 }
+
+test "touching bass notes start a new sweep even when the pitch repeats" {
+    for key in [36i32, 40] {
+        let r = Rig.empty()
+        let track = r.m.song.add_track("Bass") ?? 0
+        r.m.face.device = r.m.song.set_instrument(track, catalog.ACID) ?? 0
+        assert r.m.song.add_note_clip(track, "Pair", 0.0, 4.0, [
+            notes.Note { start: 0.0, length: 0.5, pitch: 36 }
+            notes.Note { start: 0.5, length: 0.5, pitch: key }
+        ]).is_some()
+        r.m.place(0.0, true)
+        r.m.shake_bass_show(0.0)
+        r.m.place(session.beats_to_seconds(0.4, r.m.bpm()), true)
+        r.m.shake_bass_show(0.2)
+        assert r.m.bass_show.sweep < 1.0
+        r.m.place(session.beats_to_seconds(0.5, r.m.bpm()), true)
+        r.m.shake_bass_show(0.05)
+        assert r.m.bass_show.sweep == 1.0 && r.m.bass_show.slide == 0.0
+    }
+}
+
+test "a short bass slide survives a repaint after the overlap ends" {
+    let r = Rig.empty()
+    let track = r.m.song.add_track("Bass") ?? 0
+    r.m.face.device = r.m.song.set_instrument(track, catalog.ACID) ?? 0
+    assert r.m.song.add_note_clip(track, "Slide", 0.0, 4.0, [
+        notes.Note { start: 0.0, length: 0.5625, pitch: 36 }
+        notes.Note { start: 0.5, length: 0.5, pitch: 40 }
+    ]).is_some()
+    r.m.place(0.0, true)
+    r.m.shake_bass_show(0.0)
+    r.m.place(session.beats_to_seconds(0.45, r.m.bpm()), true)
+    r.m.shake_bass_show(0.225)
+    let before = r.m.bass_show.sweep
+    r.m.place(session.beats_to_seconds(0.57, r.m.bpm()), true)
+    r.m.shake_bass_show(0.06)
+    assert r.m.bass_show.sweep <= before && r.m.bass_show.pitch == 40
+}
