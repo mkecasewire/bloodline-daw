@@ -6,6 +6,8 @@ namespace app;
 @derive(Copy)
 pub enum SampledShowMsg {
     Row { event: poraui.ListEvent }
+    /// Writes what the table has in the bottom line.
+    Tell
     /// Shows only the zones of this choice of a filter, or all of them.
     Only { filter: u64, choice: Option<u64> }
     /// Goes to the next choices of a filter that has too many for one line.
@@ -53,20 +55,20 @@ pub struct SampledShow {
     priv turns: Vec<str> = []
     priv turn: str = ""
     priv table: poraui.Collection
-    /// The zone of each row of the table.
-    priv named: Vec<u64> = []
 }
 
 priv const SAMPLED_FILTERS: [str; 3] = ["Loudness", "Style", "Group"]
 // With more loudnesses than this they are put together in equal parts.
 priv const SAMPLED_LAYERS: u64 = 8
+priv const SAMPLED_NOTHING: str = "Play a key to see which recordings it uses."
 priv const SAMPLED_TURNS: u64 = 4
 
+// The space behind each word keeps its last letter whole: a browser draws some words a little wider than PoraUI makes their box.
 fn sampled_columns() -> [poraui.TableColumn; 5] {
     [
-        poraui.TableColumn { title: "Recording", sortable: false }, poraui.TableColumn { title: "Keys", width: px(92.0), sortable: false }
-        poraui.TableColumn { title: "Loudness", width: px(86.0), sortable: false }, poraui.TableColumn { title: "Loop", width: px(96.0), sortable: false }
-        poraui.TableColumn { title: "Release", width: px(88.0), sortable: false }
+        poraui.TableColumn { title: "Recording\u{A0}", sortable: false }, poraui.TableColumn { title: "Keys\u{A0}", width: px(92.0), sortable: false }
+        poraui.TableColumn { title: "Loudness\u{A0}", width: px(86.0), sortable: false }, poraui.TableColumn { title: "Loop\u{A0}", width: px(96.0), sortable: false }
+        poraui.TableColumn { title: "Release\u{A0}", width: px(88.0), sortable: false }
     ]
 }
 
@@ -107,7 +109,7 @@ priv fn sampled_show_of(x: session.Device, revision: u64) -> SampledShow {
     groups.sort_by { a, b => a.cmp(b) }
     SampledShow {
         device: x.id, revision, words: x.zones().to_vec(), samples: x.samples.clone(), ends: zone_ends(x) ?? (48, 72), rows: move rows, layers: move layers, styles: style_keys(x), groups: move groups
-        table: poraui.Collection.new([], .Single)
+        table: poraui.Collection.new([], .None)
     }
 }
 
@@ -155,7 +157,6 @@ fn Model.take_zones(mut m: Model, device: u32, values: [f32]) -> bool {
         let seen: Vec<u64> = []
         for v in voices { if !seen.contains(v.zone) { seen.push(v.zone); items.push(m.sampled_item(v.zone)) } }
         m.sampled_show[0].table.replace(move items)
-        m.sampled_show[0].named = move seen
     }
     if newest is .Some(n) {
         let names: Vec<str> = []
@@ -206,6 +207,7 @@ fn Model.on_sampled_show(mut m: Model, msg: SampledShowMsg, mut cmds: ui.Cmds<Ms
     if m.sampled_show.is_empty() { return }
     match msg {
         .Row { event } => { let _ = m.sampled_show[0].table.apply(event, mut cmds) }
+        .Tell => m.notice = m.sampled_told()
         .Only { filter, choice } => if filter < 3 { m.sampled_show[0].only[filter] = choice }
         .More { filter } => if filter < 3 {
             let count = m.sampled_show[0].choices(filter).len()
@@ -217,7 +219,7 @@ fn Model.on_sampled_show(mut m: Model, msg: SampledShowMsg, mut cmds: ui.Cmds<Ms
 
 // Drawing
 
-priv fn sampled_chip_w(text: str) -> f64 { text_width(text) + 20.0 }
+priv fn sampled_chip_w(text: str) -> f64 { text_width(text) + 24.0 }
 
 // The room of a filter in the line, and how many of its choices fit into it from the first one on.
 fn SampledShow.line(s: SampledShow, filter: u64) -> (f64, u64) {
@@ -259,10 +261,36 @@ fn draw_sampled_filters(mut v: ui.View<Msg>, m: Model) {
 
 priv fn sampled_chip(mut v: ui.View<Msg>, t: poraui.theme.Theme, key: u64, text: str, name: str, on: bool, msg: SampledShowMsg) {
     v.stack_ix(key, ui.Box { w: .Hug, h: px(20.0) }) { mut v =>
-        poraui.chip(mut v, "chip", text, t, poraui.Chip { color: if on { .Accent } else { .Default }, variant: if on { .Primary } else { .Secondary }, size: .Sm })
-        v.on_click(Msg.SampledShow { msg })
-        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, name)
+        v.stack("look", ui.Box { w: .Hug, h: px(20.0) }) { mut v =>
+            v.decorative()
+            poraui.chip(mut v, "chip", "\u{A0}$text\u{A0}", t, poraui.Chip { color: if on { .Accent } else { .Default }, variant: if on { .Primary } else { .Secondary }, size: .Sm })
+        }
+        // A chip is only a label. The browser's keyboard and a screen reader find a button.
+        v.button_box("press", name, .Fill, .Fill, sampled_press(mut v), Msg.SampledShow { msg })
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
     }
+}
+
+// A button that lies over what it belongs to.
+priv fn sampled_press(mut v: ui.View<Msg>) -> ui.StyleId {
+    let over: Option<ui.Color> = .Some(rgb(TEXT).with_alpha(0.08))
+    v.style(ui.Style { font: ui.Font.sized(0.0, 0), corners: .Capsule, bg: .Some(ui.Color.clear()), hover_bg: over, pressed_bg: over })
+}
+
+priv fn Model.sampled_title(m: Model) -> str {
+    let s: view SampledShow = m.sampled_show[0]
+    let count = s.table.total()
+    if count == 0 { return "What plays" }
+    let key = if s.key is .Some(k) { if k < 128 { ", ${m.pitch_text(k.to_i32())}" } else { ", started by a controller" } } else { "" }
+    "${if s.voices.is_empty() { "Played last" } else { "Playing now" }}$key${if count > 4 { ", $count zones" } else { "" }}"
+}
+
+// The whole table in words.
+priv fn Model.sampled_told(m: Model) -> str {
+    let s: view SampledShow = m.sampled_show[0]
+    if s.table.total() == 0 { return SAMPLED_NOTHING }
+    let rows = [if s.table.item(i) is .Some(x) { "${x.label}, keys ${x.cells[0]}, loudness ${x.cells[1]}, ${std.text.lower(x.cells[2])}, release ${x.cells[3]}" } else { "" } for i in 0..s.table.total()]
+    "${m.sampled_title()}: ${std.text.join(rows, "; ")}."
 }
 
 /// The table of what sounds or sounded last, 536 wide and 184 high.
@@ -270,11 +298,11 @@ fn draw_sampled_table(mut v: ui.View<Msg>, m: Model) {
     if m.sampled_show.is_empty() { return }
     let s: view SampledShow = m.sampled_show[0]
     v.stack("sounding", ui.Box { w: px(536.0), h: px(184.0) }) { mut v =>
-        let key = if s.key is .Some(k) { if k < 128 { ", ${m.pitch_text(k.to_i32())}" } else { ", started by a controller" } } else { "" }
-        let count = s.table.total()
-        let title = if count == 0 { "What plays" } else { "${if s.voices.is_empty() { "Played last" } else { "Playing now" }}$key${if count > 4 { ", $count zones" } else { "" }}" }
+        let title = m.sampled_title()
         write(mut v, title, 0.0, 0.0, 536.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-        if count == 0 { write(mut v, "Play a key to see which recordings it uses.", 0.0, 22.0, 536.0, 15.0, TEXT, ui.Font.sized(11.0, 0)); return }
+        v.button_box("read", title, px(536.0), px(17.0), sampled_press(mut v), Msg.SampledShow { msg: .Tell })
+        v.describe(0, m.sampled_told())
+        if s.table.total() == 0 { write(mut v, SAMPLED_NOTHING, 0.0, 22.0, 536.0, 15.0, TEXT, ui.Font.sized(11.0, 0)); return }
         placed(mut v, "zones", 0.0, 20.0) { mut v =>
             poraui.table(mut v, "table", s.table, sampled_columns(), pora_theme(m), poraui.ListBox { width: px(536.0), row_height: 28.0, rows: 4, checkmarks: false }, { event => Msg.SampledShow { msg: .Row { event } } })
         }
@@ -331,12 +359,6 @@ fn SampledShow.lit(s: SampledShow) -> Vec<SampledField> {
     let seen: Vec<u64> = []
     for v in s.voices { if !seen.contains(v.zone) { seen.push(v.zone) } }
     [field_of(s.rows[i], true) for i in seen]
-}
-
-// The field of the row that is chosen in the table.
-fn SampledShow.chosen(s: SampledShow) -> Option<SampledField> {
-    for i in 0..s.named.len() { if s.table.item(i) is .Some(item) && s.table.selected.contains(item.key) { return .Some(field_of(s.rows[s.named[i]], true)) } }
-    .None
 }
 
 // What the unlit picture depends on, besides the song.

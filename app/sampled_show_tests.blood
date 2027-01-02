@@ -40,6 +40,8 @@ test "a note lights exactly the zones that the instrument plays, and the table n
     let lit = m.sampled_show[0].lit()
     assert lit.len() == 1 && (lit[0].low, lit[0].high, lit[0].soft, lit[0].hard) == (0, 59, 64.0, 127.0)
     assert m.sampled_show[0].table.total() == 1 && m.sampled_show[0].table.item(0) is .Some(x) && x.cells[1] == "64 to 127"
+    sampled_show_press(mut m, .Tell)
+    assert m.notice == "Playing now, C3: tone, keys C-1 to B3, loudness 64 to 127, no loop, release 0 s."
     // A note that is held draws nothing new.
     m.stale = false
     assert m.measured_effect(id, [1.0f32, 48.0, 5.0]) && !m.stale
@@ -96,4 +98,15 @@ test "the window of a sampled instrument with 2,000 zones reads them once and dr
     m.face.device = 0
     m.sync_sampled_show()
     assert m.sampled_show.is_empty()
+}
+
+test "the filters and the table of a sampled instrument have names for the keyboard and a screen reader" {
+    let h = open_surface(1280.0, 720.0, false)
+    assert app_face_open(h, studio_add(h, catalog.SAMPLED), SAMPLED_FACE.0.to_f32(), SAMPLED_FACE.1.to_f32(), true) && app_face_front(h, 1)
+    let header = [0u32; 32]
+    for now in 1..4u64 { let _ = step_surface(h, now, 0, 0, 0, 0, mut header) }
+    let bytes = Vec.filled<u8>(60000, 0)
+    let said = std.text.from_utf8_lossy(bytes[..read_surface_names(h, mut bytes).to_u64()])
+    assert said.contains("What plays") && said.contains("Style: Long") && said.contains("Style: all zones")
+    assert close_surface(h)
 }
