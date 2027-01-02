@@ -839,6 +839,7 @@ const CALLS = {
     app_loop_found: ['h', 'id', 'map'],
     app_sample_wanted: ['h', 'out64'],
     app_sample_lent: ['h', 'id', 'frames', 'f32', 'same'],
+    app_sample_strip: ['h', 'id', 'bytes'],
     app_save: ['h', 'out8'],
     app_save_apart: ['h', 'out8'],
     app_save_layers: ['h', 'out8'],
