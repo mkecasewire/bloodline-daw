@@ -43,8 +43,8 @@ priv fn swap_mark(mut v: ui.View<Msg>, start: f64, dur: f64, width: f64, span: f
     block(mut v, left, 0.0, right - left, 4.0, rgb(LINK))
     let first = std.f64.clamp(shift / span * width, left, right)
     let last = std.f64.clamp((shift + length) / span * width, left, right)
-    if first > left { block(mut v, left, 0.0, first - left, 4.0, rgb(RED)) }
-    if last < right { block(mut v, last, 0.0, right - last, 4.0, rgb(RED)) }
+    if first > left { block(mut v, left, 0.0, first - left, 4.0, rgb(SIGNAL)) }
+    if last < right { block(mut v, last, 0.0, right - last, 4.0, rgb(SIGNAL)) }
 }
 
 priv fn swap_compare(mut v: ui.View<Msg>, m: Model) {

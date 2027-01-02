@@ -34,6 +34,10 @@ priv fn has_drawing(kind: u32) -> bool {
         || kind == catalog.NOTE_PASS || kind == catalog.NOTE_BASSPLAYER || kind == catalog.NOTE_HOLD
         || kind == catalog.DRUM_BUS || kind == catalog.DOUBLER || kind == catalog.TREMOLO || kind == catalog.ROOM || kind == catalog.CLIPPER
         || kind == catalog.MULTIBAND || kind == catalog.VOLUME_SHAPE || kind == catalog.VOWEL || kind == catalog.PITCHER
+        || kind == catalog.FILTER || kind == catalog.LIVE_CLEAN || kind == catalog.TAPE_MACHINE || kind == catalog.WORN
+        || kind == catalog.SOFTEN || kind == catalog.SHIFTER || kind == catalog.SPLIT || kind == catalog.NOTE_ECHO || kind == catalog.NOTE_CHORD
+        || kind == catalog.NOTE_HUMAN || kind == catalog.NOTE_RANDOM || kind == catalog.NOTE_LENGTH || kind == catalog.NOTE_SMOOTH
+        || kind == catalog.NOTE_ORNAMENTS
 }
 
 /// Whether the picture is the level in against the level out.
@@ -51,6 +55,7 @@ pub fn Model.beside_picture(m: Model, kind: u32, columns: u64) -> Option<f64> {
     if !has_drawing(kind) { return .None }
     let room = m.w - FILES_W - 24.0 - m.moving_meter_w()
     let n = columns.to_f64()
+    if kind == catalog.SPLIT { return if room >= 288.0 + n * (150.0 + CELL_GAP) { .Some(std.f64.clamp(std.f64.floor((room - 380.0) / n) - CELL_GAP, 150.0, CELL_W)) } else { .None } }
     // Three ranges need more width than one curve.
     let wish = if kind == catalog.DISTORTION { PICTURE_MOST } else if kind == catalog.NOTE_BASSPLAYER { PATH_WISH } else { PICTURE_WISH }
     let each = std.f64.clamp(std.f64.floor((room - wish) / n) - CELL_GAP, picture_cell(kind), CELL_W)
@@ -123,6 +128,7 @@ pub fn Model.grab_handle(m: Model, x: f64, y: f64) -> Grab {
     if found.kind == catalog.DELAY || found.kind == catalog.ECHO { return m.grab_delay(x, y) }
     if d.instrument { return .None }
     if found.kind == catalog.AROUND { return m.grab_around_head(x, y) }
+    if found.kind == catalog.SOFTEN { return m.grab_harsh(x, y) }
     if found.kind == catalog.NOTE_VELOCITY { return m.grab_velocity(x, y) }
     if found.kind == catalog.NOTE_HOLD { return m.grab_hold_keys(x, y) }
     if found.kind == catalog.ROOM { return m.grab_room_response(x, y) }
@@ -138,11 +144,16 @@ pub fn Model.grab_handle(m: Model, x: f64, y: f64) -> Grab {
     if found.kind == catalog.DISTORTION { return m.grab_border(m.heard(found.to_owned()), x, y) }
     if !(has_levels(found.kind) || found.kind == catalog.GATE || found.kind == catalog.LEVELLER || found.kind == catalog.TRANSIENT_SHAPER
         || found.kind == catalog.DE_ESSER || found.kind == catalog.THROW || found.kind == catalog.MICROPHONE
-        || found.kind == catalog.REVERB || found.kind == catalog.NOTE_PASS || found.kind == catalog.CLIPPER || found.kind == catalog.DUCKER) { return .None }
+        || found.kind == catalog.REVERB || found.kind == catalog.NOTE_PASS || found.kind == catalog.CLIPPER || found.kind == catalog.DUCKER
+        || found.kind == catalog.FILTER || found.kind == catalog.NOTE_ECHO || found.kind == catalog.NOTE_LENGTH || found.kind == catalog.NOTE_SMOOTH) { return .None }
     let device = m.heard(found.to_owned())
     let .Some(c) = m.picture_plot(device) else { return .None }
     if device.kind == catalog.CLIPPER { return clipper_grab(c, device, x, y) }
     if device.kind == catalog.DUCKER { return duck_grab(device, c, x, y) }
+    if device.kind == catalog.FILTER { return sweep_grab(c, device, x, y) }
+    if device.kind == catalog.NOTE_ECHO { return note_echo_grab(device, c, x, y) }
+    if device.kind == catalog.NOTE_LENGTH { return length_grab(m, device, c, x, y) }
+    if device.kind == catalog.NOTE_SMOOTH { return smooth_edge(device, c, y) }
     if device.kind == catalog.LEVELLER {
         let plot = ride_plot(c.x - PLOT_X, c.y - PLOT_Y, c.w + PLOT_X + 8.0, c.h + PLOT_Y + 20.0)
         if x < plot.x || x > plot.x + plot.w + 6.0 || y < plot.y - HANDLE_NEAR || y > plot.y + plot.h + HANDLE_NEAR { return .None }
@@ -198,6 +209,23 @@ pub fn Model.drag_picture(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) 
     if x.kind == catalog.CLIPPER {
         let want = clipper_drag(c, d, t, index, old)
         let _ = write_setting(mut m, id, index, std.f64.clamp(three_digits(want), p.min, p.max))
+        return
+    }
+    if x.kind == catalog.SOFTEN { m.drag_harsh(id, index, d, t, c); return }
+    if x.kind == catalog.NOTE_LENGTH { length_drag(mut m, id, c, old, d, t); return }
+    if x.kind == catalog.FILTER {
+        let next = sweep_drag(c, d, t, index, old, x.params[catalog.FLT_ENV_AMOUNT])
+        let _ = write_setting(mut m, id, index, std.f64.clamp(three_digits(next), p.min, p.max))
+        return
+    }
+    if x.kind == catalog.NOTE_ECHO {
+        let change = if index == notefx.ECHO_STEP { -std.f64.round((t.x - d.x) / 24.0) } else { (d.y - t.y) / c.h }
+        let _ = write_setting(mut m, id, index, std.f64.clamp(three_digits(old + change), p.min, p.max))
+        return
+    }
+    if x.kind == catalog.NOTE_SMOOTH {
+        let delta = (d.y - t.y) * (if d.shift { 0.05 } else { 0.25 })
+        let _ = write_setting(mut m, id, index, std.f64.clamp(std.f64.round(old + delta), p.min, p.max))
         return
     }
     if x.kind == catalog.DUCKER {
@@ -258,6 +286,8 @@ pub fn Model.picture_hint(m: Model, index: u32) -> str {
     if kind == catalog.NOTE_VELOCITY && (index == notefx.STRENGTH_OUT_FROM || index == notefx.STRENGTH_OUT_TO) {
         return "Drag sideways for how hard you play, up or down for how loud it comes out. Hold Shift first for fine changes."
     }
+    if kind == catalog.FILTER { return "Drag sideways for cutoff or the sweep ends. Drag up or down at the bottom for resonance." }
+    if kind == catalog.NOTE_ECHO { return if index == notefx.ECHO_STEP { "Drag sideways to change the delay." } else { "Drag up or down to change the fall." } }
     if kind == catalog.PHASEFIT { return "Drag the wave sideways to delay this track. Hold Shift first for fine changes." }
     if kind == catalog.NOTE_HOLD { return "Drag sideways: only keys left of the line hold, the others play freely. Hold Shift first for fine changes." }
     if kind == catalog.CLIPPER { return "Drag left for more knee, or move the flat part up or down for the ceiling." }
@@ -268,8 +298,8 @@ pub fn Model.picture_hint(m: Model, index: u32) -> str {
     }
     let sideways = if kind == catalog.DE_ESSER { index == catalog.DE_ESS_FREQ.to_u32() }
         else if kind == catalog.DUCKER { duck_sideways(index) }
-        else if kind == catalog.MULTIBAND || kind == catalog.LEVELLER || kind == catalog.TRANSIENT_SHAPER || kind == catalog.THROW { false }
-        else { index == threshold_of(kind) || kind == catalog.GATE || kind == catalog.MAKE_ROOM || kind == catalog.REVERB || kind == catalog.STEREO_TOOL || kind == catalog.ROOM }
+        else if kind == catalog.MULTIBAND || kind == catalog.LEVELLER || kind == catalog.TRANSIENT_SHAPER || kind == catalog.THROW || kind == catalog.NOTE_SMOOTH { false }
+        else { index == threshold_of(kind) || kind == catalog.GATE || kind == catalog.MAKE_ROOM || kind == catalog.REVERB || kind == catalog.STEREO_TOOL || kind == catalog.ROOM || kind == catalog.SOFTEN || kind == catalog.NOTE_LENGTH }
     "Drag ${if sideways { "sideways" } else { "up or down" }} for the $name. Hold Shift first for fine changes."
 }
 
@@ -339,6 +369,14 @@ priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Devic
             if x.kind == catalog.VOWEL { draw_vowel_field(mut v, m, stored, g.w, g.h); return }
             if x.kind == catalog.TREMOLO { tremolo_light_show(mut v, m, stored, g.w, g.h); return }
             if x.kind == catalog.ROOM { room_response_show(mut v, m, x, g.w, g.h); return }
+            if x.kind == catalog.LIVE_CLEAN { draw_noise_print_show(mut v, m, x, g.w, g.h); return }
+            if x.kind == catalog.TAPE_MACHINE || x.kind == catalog.WORN { tape_waver_show(mut v, m, stored, g.w, g.h); return }
+            if x.kind == catalog.SPLIT { draw_split_branches(mut v, m, x, g.w, g.h); return }
+            if x.kind == catalog.NOTE_ECHO { note_echo_steps_show(mut v, m, stored, g.w, g.h); return }
+            if x.kind == catalog.NOTE_CHORD { chord_notes_show(mut v, m, x, stored, g.w, g.h); return }
+            if x.kind == catalog.NOTE_RANDOM { random_dice_show(mut v, m, m.heard(stored), g.w, g.h); return }
+            if x.kind == catalog.NOTE_LENGTH { note_length_bars_show(mut v, m, stored, g.w, g.h); return }
+            if x.kind == catalog.NOTE_ORNAMENTS { draw_ornament_line(mut v, m, stored, g.w, g.h); return }
             if x.kind == catalog.NOTE_HOLD { hold_keys_show(mut v, m, x, g.w, g.h); return }
             if x.kind == catalog.MULTIBAND {
                 v.stack("lanes-place", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: g.x.to_f32(), top: g.y.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
@@ -364,8 +402,12 @@ priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Devic
             else if x.kind == catalog.SPECTRAL { freeze_field_show(mut v, m, m.heard(stored), g.w, g.h) }
             else if x.kind == catalog.AROUND { around_head_show(mut v, m, stored, g.w, g.h) }
             else if x.kind == catalog.SINGBACK { draw_sing_back(mut v, m, x, g.w, g.h) }
+            else if x.kind == catalog.FILTER { draw_filter_sweep_show(mut v, m, m.heard(stored), g.w, g.h) }
+            else if x.kind == catalog.SHIFTER { draw_shifter_beams(mut v, m, x, g.w, g.h) }
+            else if x.kind == catalog.NOTE_HUMAN { human_touch_spread_show(mut v, m, x, g.w, g.h) }
+            else if x.kind == catalog.NOTE_SMOOTH { draw_smooth_paths(mut v, m, stored, g.w, g.h) }
         }
-        if has_levels(x.kind) || x.kind == catalog.AROUND || x.kind == catalog.GATE || x.kind == catalog.LEVELLER || x.kind == catalog.MICROPHONE || x.kind == catalog.DYNAMIC_EQ || x.kind == catalog.REVERB || x.kind == catalog.ROOM || x.kind == catalog.MULTIBAND || x.kind == catalog.CLIPPER { v.on_input(|move e| { pointer(m, e, .Curve) }) }
+        if has_levels(x.kind) || x.kind == catalog.AROUND || x.kind == catalog.GATE || x.kind == catalog.LEVELLER || x.kind == catalog.MICROPHONE || x.kind == catalog.DYNAMIC_EQ || x.kind == catalog.REVERB || x.kind == catalog.ROOM || x.kind == catalog.MULTIBAND || x.kind == catalog.CLIPPER || x.kind == catalog.NOTE_ECHO || x.kind == catalog.NOTE_LENGTH || x.kind == catalog.NOTE_SMOOTH { v.on_input(|move e| { pointer(m, e, .Curve) }) }
     }
 }
 

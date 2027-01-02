@@ -6,6 +6,8 @@ pub const BASS_GUITAR_FACE: (f64, f64) = (940.0, 470.0)
 
 priv const BG_INK: u32 = 0xf7ecd8
 priv const BG_MINT: u32 = 0x83eed0
+priv const BG_MUTED: u32 = 0x999785
+priv const BG_HALF_MUTED: u32 = 0x99bdac
 priv const BG_CASE: u32 = 0x141d20
 priv const BG_BRIDGE: f64 = 103.0
 priv const BG_SCALE: f64 = 744.0

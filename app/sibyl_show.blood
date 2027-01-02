@@ -94,7 +94,7 @@ priv fn sibyl_wheel(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         let index = 12 + i.to_u32()
         let on = m.value_now(x, index) > 0.5
         at_place(mut v, 700 + i, 654.0 + i.to_f64() * 74.0, 288.0) { mut v =>
-            let style = v.style(ui.Style { bg: .Some(rgb(if on { SIB_MINT } else { 0x38314c })), font: ui.Font.sized(0.0, 0), corners: .Sharp, pad: ui.Insets.zero() })
+            let style = v.style(ui.Style { bg: .Some(rgb(if on { SIB_MINT } else { SIB_UNLIT })), font: ui.Font.sized(0.0, 0), corners: .Sharp, pad: ui.Insets.zero() })
             let ink = v.style(ui.Style { color: .Some(rgb(if on { SIB_DARK } else { SIB_INK })), font: ui.Font.aligned(11.0, 0, .Center), pad: ui.Insets.zero() })
             // The knobs below have names like those on the buttons, so these get the whole one.
             v.stack("wheel", ui.Box { w: px(70.0), h: px(32.0) }) { mut v =>

@@ -44,7 +44,7 @@ priv fn tine_warmth(strength: f64) -> f64 { std.f64.clamp((strength - 0.25) / 0.
 // Backlight's coloured halo follows a tine, with a narrower bright band in front.
 priv fn electric_backlight(mut v: ui.View<Msg>, index: u64, x: f64, y: f64, length: f64, intensity: f64) {
     let t = tine_warmth(intensity).to_f32()
-    let warm = ui.Color.mix_srgb(rgb(0x78caff), rgb(ELECTRIC_GLOW), t)
+    let warm = ui.Color.mix_srgb(rgb(ELECTRIC_COLD), rgb(ELECTRIC_GLOW), t)
     let sky_sid = v.style(ui.Style {
         bg: .Some(warm.with_alpha(0.18 + 0.28 * t)), corners: .Capsule
         shadow_blur: 7.0 + 6.0 * t, shadow_alpha: 0.35 + 0.45 * t, blocks_input: false

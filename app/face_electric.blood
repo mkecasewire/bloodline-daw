@@ -11,6 +11,7 @@ priv const ELECTRIC_IRON: u32 = 0x5a6068
 priv const ELECTRIC_COPPER: u32 = 0xb8703c
 priv const ELECTRIC_WOOD: u32 = 0x8a6038
 priv const ELECTRIC_GLOW: u32 = 0xffb45e
+priv const ELECTRIC_COLD: u32 = 0x78caff
 priv const ELECTRIC_VIEW: (f64, f64) = (500.0, 186.0)
 
 pub fn draw_electric_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {

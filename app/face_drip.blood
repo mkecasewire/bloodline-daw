@@ -10,6 +10,11 @@ pub const DRIP_FACE: (f64, f64) = (1080.0, 504.0)
 priv const DRIP_UNIT: f64 = 0.9
 priv const DRIP_LOOKS: [str; 3] = ["Plastic", "Drip", "Walnut"]
 priv const DRIP_GROUND: u32 = 0xE9ECEB
+priv const DRIP_NAVY: u32 = 0x21343a
+priv const DRIP_ORANGE: u32 = 0xbc4e24
+priv const DRIP_TEAL: u32 = 0x006f73
+priv const DRIP_PLAIN: u32 = 0xffffff
+priv const DRIP_SEGMENTS: u32 = 0xcbd6d4
 // Where the list of the sounds stands on the second page, and how many are below each other.
 priv const DRIP_LIST_AT: (f64, f64) = (24.0, 60.0)
 priv const DRIP_FACE_ROWS: u64 = 15

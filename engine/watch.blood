@@ -12,6 +12,8 @@ pub const RESON_RINGS: u64 = 6
 pub const MULTIBAND_HEARD: u64 = 8
 /// And for Tremolo and pan: where it is in its turn, and the turns a second.
 pub const TREMOLO_HEARD: u64 = 2
+/// And for a filter: the cutoff left and right, the one before LFO and envelope, and the sample rate, all in Hz.
+pub const FILTER_HEARD: u64 = 4
 /// How long the levels of the bands of Distortion take to follow, in seconds.
 priv const BANDS_HEARD_S: f64 = 0.15
 
@@ -59,6 +61,7 @@ priv struct Watch {
 pub fn Engine.set_watch(mut e: Engine, id: u64) {
     if !e.watch.is_empty() { e.watch_patch(false) }
     e.watch = []
+    e.arm_soften_watch()
     if id == 0 { return }
     let rate = e.rate.to_f32()
     let .Some(before) = move meter.Meter.new(rate) else { return }
@@ -73,6 +76,15 @@ pub fn Engine.set_watch(mut e: Engine, id: u64) {
         wide: [fx.WidthEar.new(e.rate), fx.WidthEar.new(e.rate)], sides: fx.StereoEar.new(), rate: e.rate
     })
     e.watch_patch(true)
+    e.arm_soften_watch()
+}
+
+/// Harshness reports its bars only while it is the open effect.
+fn Engine.arm_soften_watch(mut e: Engine) {
+    let id = if e.watch.is_empty() { 0u64 } else { e.watch[0].id }
+    for u in mut e.units {
+        if u.kind == catalog.SOFTEN { u.device.watch_soften(u.id == id) }
+    }
 }
 
 // The watch can arrive before the plan that adds the instrument.
@@ -204,8 +216,11 @@ priv fn numbers_behind(kind: u32) -> u64 {
         catalog.TREMOLO => TREMOLO_HEARD
         catalog.VOLUME_SHAPE => fx.VSHAPE_HEARD
         catalog.PITCHER => fx.HARMONY_HEARD
+        catalog.FILTER => FILTER_HEARD
+        catalog.LIVE_CLEAN => catalog.CLEAN_BANDS.to_u64()
+        catalog.SOFTEN => fx.SOFTEN_HEARD
         catalog.GATE | catalog.BUS_GLUE => 2
-        catalog.BADLINE | catalog.BODY | catalog.CHORUS | catalog.FLANGER | catalog.PHASER => 1
+        catalog.BADLINE | catalog.BODY | catalog.CHORUS | catalog.FLANGER | catalog.PHASER | catalog.SHIFTER => 1
         _ => 0
     }
 }
@@ -222,7 +237,9 @@ priv fn numbers_behind(kind: u32) -> u64 {
 /// `fx.WidthEar` heard, before and after it; for the stereo tool what `fx.StereoEar` heard; for Stop and start what
 /// `fx.Device.read_reel` says; for live tuning the sung pitch and the one that came out, as MIDI numbers, 0 in a pause;
 /// for a multiband compressor four cuts and then four levels; for Tremolo and pan the place in its turn and the turns a second;
-/// for Volume shape what `fx.Device.shape_hits` says; for Harmony what `fx.Device.read_harmony` says.
+/// for Volume shape what `fx.Device.shape_hits` says; for Harmony what `fx.Device.read_harmony` says;
+/// for a filter its cutoffs, see `FILTER_HEARD`; for the noise remover the noise that it takes away; for Harshness what
+/// `fx.Device.read_soften` says; for Shifter how much of its shift it has now, from -1 to 1, and 1 at rest.
 /// For a sampler or a granular instrument it writes where each voice or grain is in the recording, from 0 to 1. See `synth.Instrument.heads`.
 /// For an instrument from an SF2, SFZ or other file it writes the zones that sound, see `synth.Instrument.zones_now`.
 pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
@@ -303,6 +320,16 @@ pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
         // While everything rests nothing sounds.
         if e.units[i].device.sung() is .Some(now) { for k in 0..fx.SUNG { out[WATCHED + k] = if e.watch[0].rested { 0.0 } else { now[k].to_f32() } } }
         if e.units[i].device.turn() is .Some(at) { out[WATCHED] = at.to_f32() }
+        if kind == catalog.FILTER {
+            let (left, right, base) = e.units[i].device.filter_cutoffs()
+            out[WATCHED] = left.to_f32()
+            out[WATCHED + 1] = right.to_f32()
+            out[WATCHED + 2] = base.to_f32()
+            out[WATCHED + 3] = e.rate.to_f32()
+        }
+        if kind == catalog.LIVE_CLEAN { e.units[i].device.noise_in_use(mut out[WATCHED..need]) }
+        if kind == catalog.SOFTEN { let _ = e.units[i].device.read_soften(mut out[WATCHED..]) }
+        if kind == catalog.SHIFTER { out[WATCHED] = if e.watch[0].rested { 1.0 } else { e.units[i].device.shift_share().to_f32() } }
         if kind == catalog.BODY { out[WATCHED] = e.units[i].device.whistle() }
         if kind == catalog.GATE {
             let (openings, open) = e.units[i].device.gate_marks()

@@ -4,6 +4,9 @@ namespace app
 /// The front at its natural size.
 pub const JUNEBUG_FACE: (f64, f64) = (1060.0, 652.0)
 
+priv const JUNE_AMBER: u32 = 0xffce78
+priv const JUNE_CORAL: u32 = 0xff9880
+priv const JUNE_PLOT: u32 = 0x123135
 priv const JUNE_INK: u32 = 0x163336
 priv const JUNE_CASE: u32 = 0xeee9d9
 priv const JUNE_FACE: u32 = 0xfffcf0

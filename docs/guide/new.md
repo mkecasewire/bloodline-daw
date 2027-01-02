@@ -1077,29 +1077,21 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   with **Q**, equally loud and at the same place, or let a blind test tell which you like better. [Reference
   songs…](app) See [Finish a mix for release](finish.md).
 - **Compare your mix with a finished song.** Drop a song on the open reference panel, play your mix and press **Q** to switch at the same
-  loudness. [Reference songs…](app) See [Measure, check and compare a mix](check-mix.md).
+  loudness. The panel shows which side it turned down, the two spectra, loudness, dynamics (peak above average)
+  and stereo width (share of side energy). Drag either end of the loop or use Mark start and Mark end. [Reference songs…](app) See [Measure, check and compare a mix](check-mix.md).
 - **Match the sound of a song you like.** Compare your mix with a finished song, see both tone curves and how far they
   still differ, and get settings for an equaliser, a compressor and a [limiter](words.md#limiter) that bring it closer.
   [Match a song…](app) See [Measure, check and compare a mix](check-mix.md).
-  loudness. The panel shows which side it turned down, the two spectra, loudness, dynamics (peak above average)
-  and stereo width (share of side energy). Drag either end of the loop or use Mark start and Mark end. [Reference songs…](app) See [Measure, check and compare a mix](check-mix.md).
-- **Match the sound of a song you like.** Compare your mix with a finished song and get settings for an equaliser, a
-  compressor and a [limiter](words.md#limiter) that bring it closer. [Match a song…](app) See [Measure, check and compare a
-  mix](check-mix.md).
 - **Hear your mix on a phone or in a car.** **As on** in **Meters** plays it as on a phone, a laptop or a kitchen
   radio, in a car, a large room or a club, on earphones or with one ear. **Shift+Q** goes from one to the next, and a
   line says what to listen for. It is only for listening and never in an export. [Meters](app) See
   [Measure, check and compare a mix](check-mix.md).
-- **See the mix.** The new **Meters** show the [stereo](words.md#stereo) picture, a large spectrum and the loudness of the last minutes.
-  Put a second track beside it to see where the two fight. [Meters](app) See [Measure, check and compare a
-  mix](check-mix.md).
 - **Find clashes.** Choose **Finish and share › Find clashes…** to see pairs of tracks that compete, worst first, with both
   spectra and the places in the song. Hear two tracks that compete for the same
+  [frequencies](words.md#frequency). Then try a fix that one undo takes back. See [Measure, check and compare a mix](check-mix.md).
 - **See the mix.** The new **Meters** show one large view that can be read from two metres: the [stereo](words.md#stereo) picture, the
   spectrum, or the loudness of the last minutes. The other two stay small beside it. Put a second track beside it to see where
   the two fight. [Meters](app) See [Measure, check and compare a mix](check-mix.md).
-- **Find clashes.** Choose **Finish and share › Find clashes…** to hear two tracks that compete for the same
-  [frequencies](words.md#frequency). Then try a fix that one undo takes back. See [Measure, check and compare a mix](check-mix.md).
 - **Check the mix.** Bloodline listens to the song and lists what could be a problem. [Check the mix](app) See
   [Measure, check and compare a mix](check-mix.md).
 - **Mix with knobs and faders.** Connect a MIDI controller or a Mackie Control desk, then right-click a volume or pan
@@ -1450,10 +1442,6 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   you open one. The list is a table: sort by name, day, version of Live, tracks, missing files or plugins, and show only
   the complete sets, those with missing files, or those not yet imported. Tick several and import them one after the
   other. [Look through Ableton sets…](app) See [From Ableton Live](ableton.md).
-- **Open the list of an Ableton import again.** The song keeps what came in, what changed and what was left out. Click
-  a line to go to its track, or copy the list as text. [What the import changed…](app) See [From Ableton
-  Live](ableton.md).
-  you open one. [Look through Ableton sets…](app) See [From Ableton Live](ableton.md).
 - **Open the list of an Ableton import again.** The song keeps what came in, what changed and what was left out. The
   panel first says how many of each. Click a number to open that group; the same thing is one line with its number.
   Click a line to see its tracks, then a track to go there, or copy the list as text. [What the import changed…](app)

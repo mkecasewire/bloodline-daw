@@ -1,13 +1,10 @@
 /// Detail screen for the existing Drip controls. Pages two, three and four keep the front and the browser intact.
 namespace app;
 
-priv const DRIP_NAVY: u32 = 0x21343a
-priv const DRIP_ORANGE: u32 = 0xbc4e24
-priv const DRIP_TEAL: u32 = 0x006f73
 priv const DRIP_TAB_W: f64 = 144.0
 
 priv fn drip_screen_button(mut v: ui.View<Msg>, text: str, page: u64) {
-    let style = v.style(ui.Style { bg: .Some(rgb(DRIP_NAVY)), color: .Some(rgb(0xffffff)), radius: 5.0, font: ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center) })
+    let style = v.style(ui.Style { bg: .Some(rgb(DRIP_NAVY)), color: .Some(rgb(DRIP_PLAIN)), radius: 5.0, font: ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center) })
     v.button_box("curves", text, px(124.0), px(24.0), style, Msg.Instrument { msg: .Page { page } })
 }
 
@@ -105,8 +102,8 @@ priv fn drip_shape(mut v: ui.View<Msg>, m: Model, x: session.Device, p: [f64], n
 priv fn drip_show(mut v: ui.View<Msg>, m: Model, x: session.Device, page: u64) {
     let theme = poraui.theme.ThemeDocument {
         background: .Some(pora(DRIP_GROUND)), foreground: .Some(pora(DRIP_NAVY)), muted: .Some(pora(DRIP_NAVY))
-        accent: .Some(pora(DRIP_TEAL)), accent_foreground: .Some(pora(0xffffff)), segment: .Some(pora(0xffffff))
-        surface: .Some(pora(DRIP_GROUND)), surface_secondary: .Some(pora(0xcbd6d4))
+        accent: .Some(pora(DRIP_TEAL)), accent_foreground: .Some(pora(DRIP_PLAIN)), segment: .Some(pora(DRIP_PLAIN))
+        surface: .Some(pora(DRIP_GROUND)), surface_secondary: .Some(pora(DRIP_SEGMENTS))
     }.resolve()
     block(mut v, 0.0, 0.0, 1080.0, 504.0, rgb(DRIP_GROUND))
     let sound = catalog.DRIP_SOUNDS[m.drip_heard(x)]

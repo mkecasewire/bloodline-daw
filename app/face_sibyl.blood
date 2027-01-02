@@ -6,6 +6,7 @@ pub const SIBYL_FACE: (f64, f64) = (1040.0, 548.0)
 priv const SIB_INK: u32 = 0xefe9ff
 priv const SIB_VIOLET: u32 = 0xd2a5ff
 priv const SIB_MINT: u32 = 0x70f4cc
+priv const SIB_UNLIT: u32 = 0x38314c
 priv const SIB_DARK: u32 = 0x110f1c
 
 // Keep the source selected when a drag crosses another line.

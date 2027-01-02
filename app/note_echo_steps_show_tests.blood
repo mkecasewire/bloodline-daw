@@ -24,7 +24,7 @@ priv fn echo_rig(xs: [notes.Note]) -> Rig {
 }
 
 // The bars that are lit after each twentieth of a second.
-priv fn echo_lit(mut r: Rig, steps: u64) -> Vec<u32> {
+priv fn echo_step_lit(mut r: Rig, steps: u64) -> Vec<u32> {
     let out: Vec<u32> = []
     for _ in 0..steps { r.m.tick(r.m.clock.now + 50_000_000); out.push(r.m.live_play.echoes.lit) }
     out
@@ -32,28 +32,28 @@ priv fn echo_lit(mut r: Rig, steps: u64) -> Vec<u32> {
 
 test "the repeats of a note of the song light their bars while it plays" {
     let r = echo_rig([notes.Note { start: 0.0, length: 0.25, pitch: 60 }, notes.Note { start: 0.25, length: 0.25, pitch: 62, mute: true }])
-    assert echo_lit(mut r, 20).all({ x => x == 0 })
+    assert echo_step_lit(mut r, 20).all({ x => x == 0 })
     r.m.place(0.0, true)
     // Half a beat, a quarter of a second, lies between two of them.
-    let lit = echo_lit(mut r, 20)
+    let lit = echo_step_lit(mut r, 20)
     assert lit[3] == 0 && lit[5] == 1 && lit[8] == 0 && lit[10] == 2 && lit[13] == 0 && lit[15] == 4 && lit[18] == 0
     // A jump and a stop end them.
     r.m.place(0.0, true)
-    assert echo_lit(mut r, 6)[5] == 1
+    assert echo_step_lit(mut r, 6)[5] == 1
     r.m.place(0.0, false)
-    assert echo_lit(mut r, 20).all({ x => x == 0 })
+    assert echo_step_lit(mut r, 20).all({ x => x == 0 })
 }
 
 test "a soft note lights fewer bars, and a silent track none" {
     let r = echo_rig([notes.Note { start: 0.0, length: 1.0, pitch: 60, velocity: 0.02 }])
     assert r.m.song.set_device_param(edited(r), notefx.ECHO_FALL, 0.5)
     r.m.place(0.0, true)
-    let lit = echo_lit(mut r, 20)
+    let lit = echo_step_lit(mut r, 20)
     assert lit[5] == 1 && lit[10] == 0 && lit[15] == 0
     let track = if r.m.dock is .Some(d) { d.track } else { 0 }
     assert r.m.song.set_track_mute(track, true)
     r.m.place(0.0, true)
-    assert echo_lit(mut r, 20).all({ x => x == 0 })
+    assert echo_step_lit(mut r, 20).all({ x => x == 0 })
 }
 
 test "a key played by hand lights the bars after a rest, and the page wakes for them" {
@@ -62,7 +62,7 @@ test "a key played by hand lights the bars after a rest, and the page wakes for 
     // No frame was drawn for ten seconds.
     r.m.tick(r.m.clock.now + 10_000_000_000)
     assert r.m.echo_wake() == .Some(.At { deadline_ns: r.m.clock.now + 250_000_000 })
-    let lit = echo_lit(mut r, 20)
+    let lit = echo_step_lit(mut r, 20)
     assert lit[3] == 0 && lit[4] == 1 && lit[9] == 2 && lit[14] == 4 && lit[19] == 0
     assert r.m.echo_wake() is .None
 }

@@ -8,6 +8,9 @@ priv const PO_GOLD: u32 = 0xebbe7d
 priv const PO_WELL: u32 = 0x151211
 priv const PO_RAIL: u32 = 0x624432
 priv const PO_LIT: u32 = 0xffb047
+priv const PO_SHUT: u32 = 0x514640
+priv const PO_REED: u32 = 0xc99144
+priv const PO_TIN: u32 = 0xb9b8ad
 
 // Pedal, lower manual, upper manual. The same divisions as pipes_aim in synth/pipe_organ.blood.
 priv fn po_division(stop: u32) -> u64 {

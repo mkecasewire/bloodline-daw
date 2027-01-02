@@ -51,7 +51,7 @@ priv fn pipe_equaliser(mut v: ui.View<Msg>, stop: u32, amount: f64, notes: [bool
     let max_h = if amount > 0.0 { 78.0f64 } else { 63.0 }
     let bar_w = if pointed { 6.5f64 } else { 5.5 }
     let bottom = if amount > 0.0 { 86.0f64 } else { 79.0 }
-    let colour = if pointed { PO_LIT } else if amount <= 0.0 { 0x514640u32 } else if reed { 0xc99144 } else { 0xb9b8ad }
+    let colour = if pointed { PO_LIT } else if amount <= 0.0 { PO_SHUT } else if reed { PO_REED } else { PO_TIN }
     v.stack_at("rank", stop.to_u64(), ui.Box { w: px(88.0), h: px(92.0) }) { mut v =>
         v.canvas_static("pipes", size, |mut c| {
             for i in 0..12u64 {

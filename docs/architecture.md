@@ -1753,7 +1753,7 @@ dB; and 31 bands of the spectrum from 20 Hz to 20 kHz in dB. −120 is silence. 
 after it are measured, after the main fader and without the metronome. Playing from 0 s starts again, by a play, a seek or a count-in; loops and other seeks
 continue. `bl_measure` allocates, `bl_render` does not. Without a measurement there is only a check in each render step.
 
-`bl_watched` writes 70 numbers (937 for Phase fit, 82 for Dynamic EQ, 76 for Resonators, 134 for a Vocoder, 74 for Rotating speaker, 79 for Sing back, 72 for the gate, 71 for Bad line, 71 for Wooden body, 71 for Chorus, Flanger and Phaser, 101 for Bass and air, 263 for a Transient shaper, 118 for Make room, 72 for Glue, 73 for Distortion, 72 for Deep end, 74 for Throw, 94 for Width, 140 for the Stereo tool, 75 for Stop and start, 72 for Live tuning, 72 for Tremolo and pan, 73 for Volume shape, 78 for a Multiband compressor, 74 for Harmony, 71 for Shifter) about the effect that is open in the app: the most it turned down since the last call, in dB,
+`bl_watched` writes 70 numbers (937 for Phase fit, 82 for Dynamic EQ, 76 for Resonators, 134 for a Vocoder, 74 for Rotating speaker, 79 for Sing back, 72 for the gate, 71 for Bad line, 71 for Wooden body, 71 for Chorus, Flanger and Phaser, 101 for Bass and air, 263 for a Transient shaper, 118 for Make room, 72 for Glue, 73 for Distortion, 72 for Deep end, 74 for Throw, 94 for Width, 140 for the Stereo tool, 75 for Stop and start, 72 for Live tuning, 72 for Tremolo and pan, 73 for Volume shape, 78 for a Multiband compressor, 74 for Harmony, 71 for Shifter, 74 for Filter, 85 for the Noise remover, 214 for Harshness) about the effect that is open in the app: the most it turned down since the last call, in dB,
 and the peak of the sound it goes by, which is another track's if it follows one; the level before and after it over 300 ms, and the
 loudness before and after over three seconds, −120 until those have passed; then 31 bands from 20 Hz to 20 kHz before it
 and 31 after it, and the peaks before and after it since the last call. Levels are in dB, −120 for silence. Only one effect is watched; the app asks the host for it with request 227 when
@@ -1780,6 +1780,9 @@ Wild moves it; the multiple it climbs to; and the levels of its first five multi
 For the gate (11) two more follow: how often it opened since the last call, and for which part of that time it was open, from 0 to 1.
 `app/gate_marks_show.blood` draws the last four seconds from them.
 For Wooden body (48) one more follows: the frequency in Hz that its notch takes out now, also one that it found by itself, or 0.
+For Filter 4 more follow: the cutoff of the last frame on the left and on the right, the cutoff before LFO and envelope, and the sample rate, all in Hz.
+For the Noise remover (41) the noise that it takes away now follows, in dB for its 15 bands, −120 for none.
+For Harshness (45) 144 more follow, only while it is open: for 48 bars from 20 Hz to 20 kHz, how far the strongest tone of the bar stuck out and how far it was cut, both in dB, and that tone's frequency in Hz.
 For Shifter (26) one more follows: how much of its shift or ring it has now, after its LFO or Follow, from -1 to 1, and 1 at rest.
 `app/shifter_beam_show.blood` draws it. With an LFO above 8 rounds a second, or with less motion, it shows both ends and does not swing.
 For Chorus, Flanger and Phaser one more follows: where the left side is in its round, from 0 to 1. `app/moving_copies_show.blood` draws

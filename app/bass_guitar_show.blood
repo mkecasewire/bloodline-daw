@@ -1,7 +1,7 @@
 /// Give the playing technique and the fretting hand a common mark.
 namespace app;
 
-priv fn bass_light(mute: f64) -> u32 { if mute > 0.66 { 0x999785 } else if mute > 0.33 { 0x99bdac } else { BG_MINT } }
+priv fn bass_light(mute: f64) -> u32 { if mute > 0.66 { BG_MUTED } else if mute > 0.33 { BG_HALF_MUTED } else { BG_MINT } }
 
 priv fn bass_sign(mode: u64, velocity: f64, switched: u64) -> u64 {
     if mode == 5 { return switched }
