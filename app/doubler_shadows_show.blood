@@ -1,33 +1,75 @@
-/// The original and its copies, seen from the front. Later copies are smaller, and quieter ones fainter.
+/// The original and its copies, seen from the front. Later copies are smaller and behind, higher notes sit higher and quieter
+/// copies are fainter.
 namespace app;
 
+@derive(Copy)
 priv struct DoublerCard {
+    voice: u64
     x: f64
     y: f64
     width: f64
+    height: f64
     opacity: f32
+    delay: f64
 }
 
-// Hold the horizontal position. If two cards coincide, stack them vertically in the nearest clear space.
-priv fn doubler_cards(p: [f64], w: f64, h: f64, seconds: f64) -> Vec<DoublerCard> {
+priv const DOUBLED_W: f64 = 44.0
+priv const DOUBLED_H: f64 = 14.0
+/// The detuning and the bend of wandering at their most, together and with a little to spare.
+priv const DOUBLER_CENTS: f64 = 72.0
+/// Longest delay, spread and wandering, in ms.
+priv const DOUBLER_LATEST: f64 = 150.0
+
+// Small delays count more, so that the first few milliseconds can be told apart.
+priv fn doubler_depth(ms: f64) -> f64 { std.f64.ln(1.0 + ms / 10.0) / std.f64.ln(1.0 + DOUBLER_LATEST / 10.0) }
+
+// Where each copy stands, the latest first. A card only leaves the height of its pitch if it would cover the original or one
+// before it. That is settled without the wandering, which then moves it freely: there cards may pass in front of each other.
+priv fn doubler_cards(p: [f64], w: f64, h: f64, seconds: Option<f64>) -> Vec<DoublerCard> {
+    let calm = p.to_vec()
+    calm[catalog.DBL_WANDER] = 0.0
+    let cents_h = (h / 2.0 - 10.0) / DOUBLER_CENTS
     let cards: Vec<DoublerCard> = []
+    let taken: Vec<(f64, f64, f64, f64)> = [(w / 2.0, h / 2.0, DOUBLED_W, DOUBLED_H)]
     for i in 0..p[catalog.DBL_COPIES].to_u64() {
-        let (side, delay, cents, loss) = fx.picture_double(p, i, seconds)
-        let depth = delay / 150.0
-        let x = w / 2.0 + (w / 2.0 - 20.0) * side
-        let width = 36.0 - 14.0 * depth
-        let y = h / 2.0 - cents / 50.0 * (h / 2.0 - 28.0) - 14.0 * depth
-        let best = h
-        let place = y
-        for j in 0..9u64 {
-            let at = h / 2.0 + (j.to_f64() - 4.0) * (h - 36.0) / 8.0
-            if j == 4 && std.f64.abs(x - w / 2.0) < width / 2.0 + 24.0 { continue }
-            if cards.view_of().any({ c => c.y == at && std.f64.abs(c.x - x) < (c.width + width) / 2.0 + 2.0 }) { continue }
-            if std.f64.abs(at - y) < best { best = std.f64.abs(at - y); place = at }
+        let (side, rest_delay, rest_cents, rest_loss) = fx.picture_double(calm, i, 0.0)
+        let depth = doubler_depth(rest_delay)
+        let (width, height) = (42.0 - 24.0 * depth, 18.0 - 6.0 * depth)
+        let x = w / 2.0 + (w / 2.0 - 24.0) * side
+        let home = doubler_room(taken, x, h / 2.0 - rest_cents * cents_h, width, height, h)
+        taken.push((x, home, width, height))
+        let card = DoublerCard { voice: i, x, y: home, width, height, opacity: std.f64.pow(10.0, -rest_loss / 20.0).to_f32(), delay: rest_delay }
+        if seconds is .Some(at) {
+            let (_, delay, cents, loss) = fx.picture_double(p, i, at)
+            let now = doubler_depth(delay)
+            card.y = std.f64.clamp(home - (cents - rest_cents) * cents_h, height / 2.0 + 1.0, h - height / 2.0 - 1.0)
+            card.width = 42.0 - 24.0 * now
+            card.height = 18.0 - 6.0 * now
+            card.opacity = std.f64.pow(10.0, -loss / 20.0).to_f32()
+            card.delay = delay
         }
-        cards.push(DoublerCard { x, y: place, width, opacity: std.f64.pow(10.0, -loss / 20.0).to_f32() })
+        cards.push(card)
     }
+    cards.sort_by { a, b => b.delay.cmp(a.delay) }
     cards
+}
+
+// The height nearest to `y` at which a card covers none of the others, or `y` itself if there is no room.
+priv fn doubler_room(taken: [(f64, f64, f64, f64)], x: f64, y: f64, width: f64, height: f64, h: f64) -> f64 {
+    let tries: Vec<f64> = [y]
+    for (_, top, _, tall) in taken {
+        let off = (tall + height) / 2.0 + 1.0
+        tries.append_copy([top - off, top + off])
+    }
+    let best: Option<f64> = .None
+    for at in tries {
+        if at < height / 2.0 || at > h - height / 2.0 { continue }
+        if best is .Some(b) && std.f64.abs(b - y) <= std.f64.abs(at - y) { continue }
+        // A hair less than the gap, so that rounding never closes a place.
+        if taken.any({ t => std.f64.abs(t.0 - x) < (t.2 + width) / 2.0 + 1.0 && std.f64.abs(t.1 - at) < (t.3 + height) / 2.0 + 0.999 }) { continue }
+        best = .Some(at)
+    }
+    best ?? y
 }
 
 // From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
@@ -35,18 +77,17 @@ priv fn doubler_cards(p: [f64], w: f64, h: f64, seconds: f64) -> Vec<DoublerCard
 priv fn doubler_animated_list(mut v: ui.View<Msg>, cards: [DoublerCard], moving: bool, on: bool) {
     let dot_sid = v.style(ui.Style { bg: .Some(rgb(if on { LINK } else { RULE })), corners: .Capsule })
     let txt_sid = v.style(ui.Style { font: ui.Font.sized(10.0, ui.FACE_MEDIUM), color: .Some(rgb(TEXT)) })
-    for i in 0..cards.len() {
-        let c = cards[i]
+    for c in cards {
         let row_sid = v.style(ui.Style {
             bg: .Some(rgb(BUTTON)), border: .Some(rgb(if on { LINK } else { RULE }).with_alpha(c.opacity))
             border_w: 1.0, radius: 3.0, fade_enter: moving, animate: moving, opacity: c.opacity
         })
-        let pad = ui.Insets { left: (c.x - c.width / 2.0).to_f32(), top: (c.y - 7.0).to_f32() }
-        v.col_ix(i, ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
-            v.row("card", ui.Box { w: px(c.width), h: px(14.0), gap: 3.0, justify: .Center, align: .Center, style: row_sid }) { mut v =>
+        let pad = ui.Insets { left: (c.x - c.width / 2.0).to_f32(), top: (c.y - c.height / 2.0).to_f32() }
+        v.col_ix(c.voice, ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
+            v.row("card", ui.Box { w: px(c.width), h: px(c.height), gap: 3.0, justify: .Center, align: .Center, style: row_sid }) { mut v =>
                 v.rect("dot", ui.Box { w: px(4.0), h: px(4.0), style: dot_sid })
                 v.decorative()
-                v.text("item", "${i + 1}", txt_sid)
+                v.text_box("item", "${c.voice + 1}", px(8.0), px(12.0), txt_sid)
             }
         }
     }
@@ -55,12 +96,18 @@ priv fn doubler_animated_list(mut v: ui.View<Msg>, cards: [DoublerCard], moving:
 priv fn draw_doubler_shadows(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
     let p = m.heard(x).params
     let on = x.on && p[catalog.DBL_MIX] > 0.0
-    let moving = on && !m.prefs.calm && m.effect_meters.device == x.id && m.effect_meters.at(PEAK_IN) > SILENT
-    let cards = doubler_cards(p, w, h, if moving { m.position() } else { 0.0 })
+    // The level falls slowly, so the cards do not go home and back between two beats of a drum.
+    let moving = on && !m.prefs.calm && m.effect_meters.device == x.id && m.effect_meters.at(LEVEL_IN) > SILENT
+    let cards = doubler_cards(p, w, h, if moving { .Some(m.position()) } else { .None })
     let mid = w / 2.0
     block(mut v, 6.0, h / 2.0, w - 12.0, 1.0, rgb(SOFT_RULE))
     block(mut v, mid, 4.0, 1.0, h - 8.0, rgb(SOFT_RULE))
-    block(mut v, mid - 22.0, h / 2.0 - 7.0, 44.0, 14.0, rgb(ON))
-    write(mut v, "Original", mid - 22.0, h / 2.0 - 7.0, 44.0, 14.0, CHALK, ui.Font.aligned(10.0, ui.FACE_MEDIUM, .Center))
     doubler_animated_list(mut v, cards, moving, on)
+    // In front of them all, as it is never late.
+    v.stack("original", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.decorative()
+        let (left, top) = (mid - DOUBLED_W / 2.0, h / 2.0 - DOUBLED_H / 2.0)
+        block(mut v, left, top, DOUBLED_W, DOUBLED_H, rgb(ON))
+        write(mut v, "Original", left, top, DOUBLED_W, DOUBLED_H, CHALK, ui.Font.aligned(10.0, ui.FACE_MEDIUM, .Center))
+    }
 }

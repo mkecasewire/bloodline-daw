@@ -12,7 +12,8 @@ takes the marks away.
 ## January 2027
 
 - **See the copies in Doubler.** Wider voices stand farther apart, later ones look smaller, and higher notes sit higher.
-  **Uneven** makes the quieter copies fainter. Turn **Width** down to line them up in the middle.
+  While the song plays they drift as far as **Wander** bends their pitch. **Uneven** makes the quieter copies fainter. Turn
+  **Width** down to line them up in the middle.
 
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.

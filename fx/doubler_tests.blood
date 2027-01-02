@@ -213,3 +213,24 @@ test "doubler: ten seconds of full noise with every setting at both ends stay fi
         }
     }
 }
+
+test "the picture of Doubler has the delay of the effect, and its pitch is how fast that changes" {
+    let p = [a.default for a in catalog.params(catalog.DOUBLER)]
+    p[catalog.DBL_WANDER] = 100.0
+    for speed in [0.3f64, 2.0] {
+        p[catalog.DBL_SPEED] = speed
+        p[catalog.DBL_DETUNE] = 0.0
+        let u = new_doubler(48000.0)
+        for i in 0..p.len() { doubler_set(mut u, i, p[i], true) }
+        let most = 0.0
+        for k in 0..DBL_COPIES_MOST { for i in 0..40u64 {
+            let at = i.to_f64() * 0.37
+            let (_, delay, cents, _) = picture_double(p, k, at)
+            assert std.f64.abs(delay - doubler_delay(u, k, at * 48000.0, 1.0) / 48.0) < 0.000001
+            let fast = (doubler_delay(u, k, at * 48000.0 + 1.0, 1.0) - doubler_delay(u, k, at * 48000.0 - 1.0, 1.0)) / 2.0
+            assert std.f64.abs(std.f64.pow(2.0, cents / 1200.0) - (1.0 - fast)) < 0.00001
+            most = std.f64.max(most, std.f64.abs(cents))
+        } }
+        assert most > 10.0 && most < 22.0
+    }
+}
