@@ -910,6 +910,8 @@ pub struct Model {
     pub box_open: u32 = 0
     pub ears: EarGames = EarGames {}
     pub ear_best: EarBest = EarBest {}
+    /// Last ten finished rounds of each ear game, kept in this browser.
+    pub ear_rounds: EarRounds = EarRounds {}
     pub clashes: Clashes = Clashes {}
     pub web: WebPanel = WebPanel {}
     pub tool: ToolPanel = ToolPanel {}

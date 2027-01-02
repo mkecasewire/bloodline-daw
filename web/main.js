@@ -209,6 +209,7 @@ const EFFECT = {
   tidyJob: 296,
   songFilesJob: 304,
   keepEars: 385,
+  keepEarRounds: 386,
   watch: 227,
   lendSound: 280,
   viewMix: 232,
@@ -2123,6 +2124,8 @@ try {
   if (/\bFirefox\//.test(navigator.userAgent)) opened.exports.app_firefox(opened.handle)
   const ears = settings.get('ears')
   if (Number.isSafeInteger(ears)) opened.exports.app_ear_best(opened.handle, ears)
+  const earRounds = settings.get('earRounds')
+  if (typeof earRounds === 'string') lend(opened.exports, [new TextEncoder().encode(earRounds)], (ptr, length) => opened.exports.app_ear_rounds_load(opened.handle, ptr, length))
   const keys = settings.get('shortcuts')
   if (typeof keys === 'string') lend(opened.exports, [new TextEncoder().encode(keys)], (ptr, length) => opened.exports.app_set_key_changes(opened.handle, ptr, length))
   const marks = settings.get('sounds')
@@ -2733,6 +2736,7 @@ function perform(effect, argument) {
     case EFFECT.hearPhrase: return argument ? phrase.start() : phrase.stop()
     case EFFECT.keepSoundMarks: return settings.set('sounds', new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_sound_marks(ui.handle, ptr, length))))
     case EFFECT.keepEars: return settings.set('ears', argument)
+    case EFFECT.keepEarRounds: return settings.set('earRounds', new TextDecoder().decode(pull(ui.exports, Uint8Array, (ptr, length) => ui.exports.app_ear_rounds(ui.handle, ptr, length))))
     case EFFECT.hearChord:
       audio.resume()
       return playChord(argument)
