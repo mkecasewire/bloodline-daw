@@ -35,9 +35,8 @@ priv fn studio_kit(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, ch
     let left = 332.0 - 316.0 * scale
     let top = 223.0 - 207.0 * scale
     picture(mut v, "kit-room-1", 0, left, top, 632.0 * scale, 414.0 * scale)
-    let mics = [(catalog.AK_CLOSE, "Close", 134.0, 404.0), (catalog.AK_ABOVE, "Above", 422.0, 16.0), (catalog.AK_ROOM, "Room", 492.0, 404.0)]
-    for (index, name, x0, y0) in mics {
-        write(mut v, "$name mic", x0, y0 + 5.0, 108.0, 16.0, STUDIO_IVORY, ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center))
+    let mics: [(u32, str, f64, f64); 3] = [(catalog.AK_CLOSE, "Close", 134.0, 404.0), (catalog.AK_ABOVE, "Above", 422.0, 16.0), (catalog.AK_ROOM, "Room", 492.0, 404.0)]
+    for (index, _, x0, y0) in mics {
         let beam = kit_beam(m.travel_now(x, index))
         if beam > 0.0 {
             picture(mut v, "kit-lamp-1", 0, x0 + 44.0, if index == catalog.AK_ABOVE { y0 + 26.0 } else { y0 - beam }, 20.0, beam)

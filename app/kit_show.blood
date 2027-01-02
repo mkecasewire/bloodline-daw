@@ -28,13 +28,12 @@ fn kit_spotlight_card(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u
     let accent = rgb(STUDIO_GOLD)
     let border = ui.Color.mix_srgb(rgb(STUDIO_FAINT).with_alpha(0.22), accent, (0.55 * level).to_f32())
     let card_st = v.style(ui.Style { bg: .Some(rgb(STUDIO_PANEL)), border: .Some(border), border_w: 1.0, radius: 8.0 })
-    let glow_st = v.style(ui.Style { bg: .Some(accent), radius: 7.0, opacity: (0.45 * level).to_f32(), blocks_input: false })
     at_place(mut v, 200 + index.to_u64(), left, top) { mut v =>
         v.stack("mic", ui.Box { w: px(108.0), h: px(26.0), style: card_st }) { mut v =>
-            if level > 0.0 {
-                v.rect("spotlight", ui.Box { w: px(kit_beam(level)), h: .Fill, style: glow_st })
-                v.decorative()
-            }
+            let _ = v.paint_rect(ui.PaintRect {
+                at: ui.Rect.new(0.0, 0.0, kit_beam(level).to_f32(), 24.0), fill: accent.with_alpha((0.35 * level).to_f32()), radius: 7.0
+            })
+            write(mut v, "$name mic", 0.0, 4.0, 106.0, 16.0, STUDIO_IVORY, ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center))
             let style = invisible(mut v)
             v.button_box("level", "$name mic", px(106.0), px(24.0), style, Msg.Device { msg: .Nudge { index, up: true, fine: false } })
             v.describe(0, "Drag up for more, down for less. ${std.f64.round(level * 100.0).to_u32()} percent")
