@@ -1,0 +1,68 @@
+/// Canon. Isolate one following voice at a time to show where its notes go.
+namespace app;
+
+priv fn canon_voice_notes(song: session.Session, keys: [notes.Note], p: [f64], voice: u64, fit: bool) -> Vec<notes.Note> {
+    if keys.is_empty() || p[voice * 4 + 2] == 0.0 { return [] }
+    let settings = p.to_vec()
+    for i in 0..3u64 { if i != voice { settings[i * 4 + 2] = 0.0 } }
+    if !fit { settings[catalog.CANON_FIT.to_u64()] = 0.0 }
+    let to = keys[keys.len() - 1].start + notefx.Kind.Canon.tail(settings) + 4.0
+    let out = song.canon_notes(keys, settings, to)
+    // Each isolated pass also plays the source. A simultaneous unison only sounds once.
+    out.retain { x => !keys.any({ n => n.start == x.start && n.pitch == x.pitch }) }
+    out.sort_by { a, b => a.start.cmp(b.start) }
+    out
+}
+
+priv fn canon_voices_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let keys = note_picture_keys(m)
+    if some_held(m) { for n in mut keys { n.start = m.marker } }
+    let stamp = mix(note_picture_stamp(keys, x, w, h), m.song.revision())
+    let .Some(memo) = v.begin_memo("canon", stamp) else { return }
+    let rows: Vec<Vec<notes.Note>> = [keys.clone()]
+    let plain: Vec<Vec<notes.Note>> = [[]]
+    let from = if keys.is_empty() { 0.0 } else { keys[0].start }
+    let span = 4.0f64
+    for i in 0..3u64 {
+        let notes_of_voice: Vec<notes.Note> = if x.on { canon_voice_notes(m.song, keys, x.params, i, true) } else { [] }
+        if !notes_of_voice.is_empty() && x.params[catalog.CANON_FIT.to_u64()] == 1.0 && !m.song.chords().is_empty() {
+            plain.push(canon_voice_notes(m.song, keys, x.params, i, false))
+        } else { plain.push([]) }
+        rows.push(move notes_of_voice)
+    }
+    for row in rows { for n in row { span = std.f64.max(span, n.start + n.length - from) } }
+    canon_animated_list(mut v, m, rows, plain, from, span, w, h)
+    v.end_memo(move memo)
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+priv fn canon_animated_list(mut v: ui.View<Msg>, m: Model, rows: Vec<Vec<notes.Note>>, plain: Vec<Vec<notes.Note>>, from: f64, span: f64, w: f64, h: f64) {
+    let row_sid = v.style(ui.Style { bg: .Some(rgb(FIELD)), border: .Some(rgb(RULE)), border_w: 1.0, fade_enter: !m.prefs.calm, blocks_input: false })
+    let dot_sid = v.style(ui.Style { bg: .Some(rgb(LINK)), corners: .Capsule, blocks_input: false })
+    let txt_sid = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MEDIUM), color: .Some(rgb(TEXT)) })
+    let high = (h - 12.0) / 4.0
+    let scale = (w - 68.0) / span
+    v.col("voices", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+        for i in 0..rows.len() {
+            v.row_ix(i, ui.Box { w: .Fill, h: px(high), gap: 4.0, align: .Center, style: row_sid }) { mut v =>
+                v.rect("dot", ui.Box { w: px(6.0), h: px(6.0), style: dot_sid })
+                v.decorative()
+                v.text_box("item", if i == 0 { "Played" } else { "Voice $i" }, px(44.0), px(16.0), txt_sid)
+                v.stack("lane", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    block(mut v, 0.0, high / 2.0, w - 68.0, 1.0, rgb(RULE))
+                    let next_label = 0.0f64
+                    for n in rows[i] {
+                        let left = (n.start - from) * scale
+                        let y = 4.0 + (high - 22.0) * (1.0 - std.f64.clamp((n.pitch.to_f64() - 36.0) / 48.0, 0.0, 1.0))
+                        let thick = 2.0 + n.velocity * 5.0
+                        block(mut v, left, y, std.f64.max(1.0, n.length * scale), thick, rgb(if i == 0 { TEXT } else { LINK }))
+                        if left >= next_label && left + 36.0 < w - 68.0 && plain[i].find_index({ other => other.start == n.start && other.pitch != n.pitch }) is .Some(k) {
+                            write(mut v, "·${m.pitch_text(plain[i][k].pitch)}", left, high - 14.0, 36.0, 13.0, DIM_TEXT, ui.Font.sized(10.0, 0))
+                            next_label = left + 36.0
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

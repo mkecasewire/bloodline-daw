@@ -1,0 +1,12 @@
+namespace app;
+
+test "canon lanes wait for the voice delay and stay empty when silent or switched off" {
+    let r = Rig.new()
+    let keys = [notes.Note { start: 2.0, length: 0.5, pitch: 60 }]
+    let p = defaults(catalog.NOTE_CANON)
+    let first = canon_voice_notes(r.m.song, keys, p, 0, true)
+    assert first.len() == 1 && first[0].start == 4.0 && first[0].pitch == 64
+    assert std.f64.abs(first[0].velocity - 0.8) < 0.0001
+    assert canon_voice_notes(r.m.song, keys, p, 1, true).is_empty()
+    assert canon_voice_notes(r.m.song, [], p, 0, true).is_empty()
+}

@@ -294,3 +294,9 @@ priv fn play_through(kind: notefx.Kind, xs: [notes.Note], values: [f64], courses
     } }
     out
 }
+
+/// Play a short Canon preview with the same key and chord course as the track.
+pub fn Session.canon_notes(s: Session, xs: [notes.Note], values: [f64], to: f64) -> Vec<notes.Note> {
+    if xs.is_empty() { return [] }
+    play_through(.Canon, xs, values, [(notefx.SONG_HARMONY, harmonies(s.p, true))], 0.0, to, Tempo.steady(120.0))
+}
