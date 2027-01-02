@@ -1,0 +1,283 @@
+/// Shows a performance on the clip launcher: a picture of the song that is being made, and the card that asks before it is kept.
+namespace app;
+
+/// A stretch that a track played a cell, or nothing.
+@derive(Copy)
+pub struct CapturedBlock { pub track: u32, pub from: f64, pub to: f64, pub colour: u32, pub silent: bool }
+
+/// A performance as it is drawn.
+pub struct CapturedSong {
+    /// When this was made, and how many there were before it.
+    at: u64 = 0
+    n: u64 = 0
+    pub blocks: Vec<CapturedBlock> = []
+    /// Notes that a hand played: track, beat and pitch.
+    pub dots: Vec<(u32, f64, i32)> = []
+    /// Where it lies in the song, in beats, and how long it was heard, in seconds.
+    pub from: f64 = 0.0
+    pub to: f64 = 0.0
+    pub seconds: f64 = 0.0
+    /// Its tracks, in the order of the song, with their names and colours.
+    pub tracks: Vec<(u32, str, u32)> = []
+    /// Whether a hand moved the crossfader.
+    pub faded: bool = false
+    /// How much of the song is over, if it goes on here.
+    pub through: Option<f64> = .None
+}
+
+/// Two pictures a second do.
+priv const CAPTURED_EACH: u64 = 500000000
+priv const CAPTURED_H: f64 = 92.0
+// Only the line of words, where the picture would leave the grid fewer than two rows.
+priv const CAPTURED_LOW_H: f64 = 26.0
+priv const CAPTURED_RULER: f64 = 12.0
+priv const CAPTURED_NAMES: f64 = 84.0
+// A lower row has no name.
+priv const CAPTURED_NAME_H: f64 = 12.0
+priv const CAPTURED_BARS: f64 = 8.0
+priv const CAPTURE_CARD_W: f64 = 440.0
+
+/// Whether nothing was launched, played or moved.
+pub fn CapturedSong.is_empty(t: CapturedSong) -> bool { t.tracks.is_empty() && !t.faded }
+
+/// The height of the picture below the grid while a performance is captured.
+pub fn Model.captured_h(m: Model) -> f64 {
+    if !m.capture.on || !m.launch.open { return 0.0 }
+    let room = m.desk_end() - BAR_H - GRID_TOP - GRID_BOTTOM - 2.0 * m.launch.grid.row_h()
+    if room >= CAPTURED_H { CAPTURED_H } else if room >= CAPTURED_LOW_H { CAPTURED_LOW_H } else { 0.0 }
+}
+
+/// Makes the next picture of a performance that runs, if it is time.
+pub fn Model.list_captured(mut m: Model) {
+    if !m.capture.on || !m.launch.open { return }
+    let n = m.capture.look.n
+    if n > 0 && m.clock.now < m.capture.look.at + CAPTURED_EACH { return }
+    let next = m.captured()
+    next.at = m.clock.now
+    next.n = n + 1
+    m.capture.look = move next
+}
+
+/// What was heard of the performance that runs, or of the one that waits.
+pub fn Model.captured(m: Model) -> CapturedSong {
+    let c: view Capture = m.capture
+    let p = m.song.project()
+    let now = std.f64.min(m.playhead(), session.MAX_BEATS)
+    let out = CapturedSong { faded: !c.fades.is_empty() }
+    if c.on {
+        for (i, to) in stretches(c.turns, now) {
+            let t: view Turn = c.turns[i]
+            out.blocks.push(captured_block(p, t.track, t.beat, to, if t.to is .Cell { clip } { .Some(clip.colour) } else { .None }))
+        }
+    } else {
+        for x in c.played { out.blocks.push(captured_block(p, x.track, x.from, x.to, if x.clip is .Some(clip) { .Some(clip.colour) } else { .None })) }
+    }
+    let (from, to) = (session.MAX_BEATS, 0.0f64)
+    for b in out.blocks { from = std.f64.min(from, b.from); to = std.f64.max(to, b.to) }
+    for k in c.keys {
+        if k.from >= now && c.on { continue }
+        out.dots.push((k.track, k.from, k.pitch))
+        from = std.f64.min(from, k.from)
+        to = std.f64.max(to, k.to ?? now)
+    }
+    for run in c.fades { for x in run { from = std.f64.min(from, x.beat); to = std.f64.max(to, x.beat) } }
+    let paces = if c.on { paces_of(c.turns, now) } else { c.paces.clone() }
+    for x in paces { from = std.f64.min(from, x.from); to = std.f64.max(to, x.to) }
+    if to < from { return out }
+    out.from = from
+    out.to = to
+    out.seconds = p.bpm.between(from, to)
+    for x in paces { out.seconds += (x.to - x.from) * 60.0 / x.bpm - p.bpm.between(x.from, x.to) }
+    let seen = Set.new<u32>()
+    for b in out.blocks { let _ = seen.insert(b.track) }
+    for d in out.dots { let _ = seen.insert(d.0) }
+    out.tracks = [(t.id, t.name.clone(), t.colour) for t in p.tracks if seen.contains(t.id)]
+    let end = p.length()
+    if c.on && now < end { out.through = .Some(now / end) }
+    out
+}
+
+// The colour is that of the cell, if it has its own. `.None` is silence.
+priv fn captured_block(p: session.Project, track: u32, from: f64, to: f64, cell: Option<Option<u32>>) -> CapturedBlock {
+    let colour: u32 = 0
+    for t in p.tracks { if t.id == track { colour = t.colour } }
+    if cell is .Some(.Some(own)) { colour = own }
+    CapturedBlock { track, from, to, colour, silent: cell.is_none() }
+}
+
+// The bars that a performance reaches into, counted from 0: the first, and the one after the last.
+priv fn CapturedSong.bars(t: CapturedSong, meter: session.Meter) -> (f64, f64) {
+    let first = std.f64.floor(meter.bars(t.from) + 0.001)
+    (first, std.f64.max(first + 1.0, std.f64.ceil(meter.bars(t.to) - 0.001)))
+}
+
+/// How long a performance is, in bars and in minutes.
+pub fn CapturedSong.long_text(t: CapturedSong, meter: session.Meter) -> str {
+    let n = short_number(meter.bars(t.to) - meter.bars(t.from), 1)
+    "$n ${if n == "1" { "bar" } else { "bars" }}, ${clock_text(t.seconds, 0)}"
+}
+
+/// The bars of the song where it goes, as they are numbered there.
+pub fn CapturedSong.place_text(t: CapturedSong, meter: session.Meter) -> str {
+    let (first, end) = t.bars(meter)
+    let (a, b) = (meter.number(first.to_u64()), meter.number(end.to_u64() - 1))
+    if a == b { "bar $a" } else { "bars $a to $b" }
+}
+
+// The names of its tracks, and the crossfader.
+priv fn CapturedSong.names(t: CapturedSong) -> Vec<str> {
+    let out = [x.1.clone() for x in t.tracks]
+    if t.faded { out.push("Crossfader") }
+    out
+}
+
+/// Draws what is being kept, below the grid.
+pub fn draw_captured(mut v: ui.View<Msg>, m: Model) {
+    let h = m.captured_h()
+    if h == 0.0 { return }
+    let t: view CapturedSong = m.capture.look
+    let theme = pora_theme(m)
+    let bg = fill(mut v, PANEL)
+    v.col("captured", ui.Box { w: .Fill, h: px(h), style: bg }) { mut v =>
+        block(mut v, 0.0, 0.0, m.w, 1.0, rgb(RULE))
+        v.row("words", ui.Box { w: .Fill, h: px(CAPTURED_LOW_H), gap: 10.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
+            poraui.chip(mut v, "state", if m.clock.playing { "Capturing" } else { "Ready" }, theme, poraui.Chip { color: .Danger, variant: .Primary, size: .Sm })
+            let through = if m.w >= 900.0 { t.through } else { Option<f64>.None }
+            let room = m.w - 110.0 - if through.is_some() { 190.0 } else { 0.0 }
+            let text = captured_words(mut v, t, m.bars(), room)
+            let style = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(TEXT)) })
+            v.text_box("text", text, .Fill, px(16.0), style)
+            if through is .Some(x) {
+                poraui.progress_bar(mut v, "through", "Through the song", .Some(x.to_f32()), theme, poraui.Progress { width: 170.0, height: 4.0 })
+            }
+        }
+        if h < CAPTURED_H { return }
+        v.stack("picture", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 4.0 } }) { mut v =>
+            // The words above say the same.
+            v.decorative()
+            if v.begin_memo("song", mix(mix(t.n, m.w.to_bits()), h.to_bits())) is .Some(memo) {
+                let (first, end) = t.bars(m.bars())
+                // It gets narrower only now and then, so that the blocks do not slide all the time.
+                let shown = CAPTURED_BARS
+                while shown < end - first { shown *= 2.0 }
+                let back = fill(mut v, MAP)
+                v.stack("paint", ui.Box { w: .Fill, h: .Fill, style: back }) { mut v =>
+                    paint_captured(mut v, m, t, first, shown, m.w - 16.0, h - CAPTURED_LOW_H - 4.0)
+                }
+                v.end_memo(move memo)
+            }
+        }
+    }
+}
+
+// What is being kept, with as many names as there is room for.
+priv fn captured_words(mut v: ui.View<Msg>, t: CapturedSong, meter: session.Meter, room: f64) -> str {
+    if t.is_empty() { return "Nothing to keep yet. Launch a cell, or play the armed track." }
+    let start = "${t.long_text(meter)}, from bar ${meter.number(t.bars(meter).0.to_u64())} on"
+    let names = t.names()
+    let n = fitting(mut v, names, room - v.measure_text("$start:  and 999 more", ui.Font.sized(11.0, 0)).to_f64(), v.measure_text(", ", ui.Font.sized(11.0, 0)).to_f64(), 11.0)
+    if n == 0 { return start }
+    "$start: ${std.text.join(names[0..n].to_vec(), ", ")}${if n < names.len() { " and ${names.len() - n} more" } else { "" }}"
+}
+
+// How many names fit beside each other, where each takes `more` besides its letters.
+priv fn fitting(mut v: ui.View<Msg>, names: [str], room: f64, more: f64, size: f32) -> u64 {
+    let used: f64 = 0.0
+    for i in 0..names.len() {
+        used += v.measure_text(names[i], ui.Font.sized(size, ui.FACE_MEDIUM)).to_f64() + more
+        if used > room { return i }
+    }
+    names.len()
+}
+
+/// Where a beat lies in a picture that shows `shown` bars from `first` on, from 0 to 1.
+pub fn captured_place(meter: session.Meter, beat: f64, first: f64, shown: f64) -> f64 { std.f64.clamp((meter.bars(beat) - first) / shown, 0.0, 1.0) }
+
+// Each track is a line, with a block for each time it played a cell, a thin one where it was silent, and a dot for each note of a hand.
+priv fn paint_captured(mut v: ui.View<Msg>, m: Model, t: CapturedSong, first: f64, shown: f64, w: f64, h: f64) {
+    let meter = m.bars()
+    let tall = h - CAPTURED_RULER
+    let each = std.f64.min(CAPTURED_NAME_H + 4.0, tall / std.f64.max(1.0, t.tracks.len().to_f64()))
+    let named = each >= CAPTURED_NAME_H
+    let left = if named { CAPTURED_NAMES } else { 4.0 }
+    let wide = w - left - 4.0
+    let step = std.f64.max(1.0, std.f64.ceil(shown / 8.0))
+    block(mut v, 0.0, 0.0, w, CAPTURED_RULER, rgb(PANEL))
+    let lines = std.f64.ceil(shown / step).to_u64()
+    for i in 0..lines { block(mut v, left + std.f64.floor(i.to_f64() * step / shown * wide), CAPTURED_RULER - 4.0, 1.0, tall + 4.0, rgb(DARK)) }
+    let rows: Map<u32, u64> = Map.new()
+    for i in 0..t.tracks.len() { rows.insert(t.tracks[i].0, i) }
+    let thick = std.f64.max(1.0, std.f64.floor(each) - 2.0)
+    // What would lie on a pixel that is painted already is left out, so a long performance costs no more than the picture has room for.
+    let done = Vec.filled<f64>(t.tracks.len(), -1.0)
+    for b in t.blocks {
+        let .Some(row) = rows.get_cloned(b.track) else { continue }
+        let x = std.f64.floor(captured_place(meter, b.from, first, shown) * wide)
+        let end = std.f64.max(x + 1.0, std.f64.floor(captured_place(meter, b.to, first, shown) * wide) - 1.0)
+        if end <= done[row] { continue }
+        done[row] = end
+        let y = CAPTURED_RULER + std.f64.floor(row.to_f64() * each) + 1.0
+        if b.silent { block(mut v, left + x, y + std.f64.floor(thick / 2.0), end - x, 1.0, rgb(WAVE)) }
+        else { block(mut v, left + x, y, end - x, thick, TrackInks.of(track_colour(b.colour)).map) }
+    }
+    let size = std.f64.min(3.0, thick)
+    let last = Vec.filled<(f64, f64)>(t.tracks.len(), (-1.0, -1.0))
+    for d in t.dots {
+        let .Some(row) = rows.get_cloned(d.0) else { continue }
+        let x = std.f64.floor(captured_place(meter, d.1, first, shown) * wide)
+        // An octave from the bottom of its line to the top.
+        let up = std.f64.rem_euclid(d.2.to_f64(), 12.0) / 11.0
+        let y = CAPTURED_RULER + std.f64.floor(row.to_f64() * each) + 1.0 + std.f64.floor((thick - size) * (1.0 - up))
+        if last[row] == (x, y) { continue }
+        last[row] = (x, y)
+        block(mut v, left + x, y, size, size, rgb(TEXT))
+    }
+    for i in 0..lines {
+        let x = left + std.f64.floor(i.to_f64() * step / shown * wide)
+        write(mut v, "${meter.number((first + i.to_f64() * step).to_u64())}", x + 3.0, -1.0, 40.0, 12.0, DIM_TEXT, ui.Font.sized(9.0, 0))
+    }
+    if named { for i in 0..t.tracks.len() {
+        write(mut v, t.tracks[i].1, 4.0, CAPTURED_RULER + std.f64.floor(i.to_f64() * each) + (each - 12.0) / 2.0, CAPTURED_NAMES - 10.0, 12.0, TEXT, ui.Font.sized(10.0, 0))
+    } }
+}
+
+/// Says what a performance holds and where it goes, before it is put into the song.
+pub fn ask_capture(mut v: ui.View<Msg>, m: Model) {
+    let t = m.captured()
+    let theme = pora_theme(m)
+    let over = m.covered()
+    let some = std.text.join(over[0..std.num.min(3, over.len())].to_vec(), ", ")
+    let rest = if over.len() > 3 { " and ${over.len() - 3} more" } else { "" }
+    let w = std.f64.min(CAPTURE_CARD_W, m.w - 16.0)
+    let inner = w - 28.0
+    let picture = if t.tracks.is_empty() { 0.0 } else { CAPTURED_RULER + std.f64.min(72.0, t.tracks.len().to_f64() * (CAPTURED_NAME_H + 4.0)) + 2.0 }
+    let h = 146.0 + 28.0 + if picture > 0.0 { picture + 8.0 } else { 0.0 } + if over.is_empty() { 0.0 } else { 24.0 }
+    panel(mut v, m, (m.w - w) / 2.0, std.f64.max(8.0, (m.h - h) / 3.0), w, h) { mut v =>
+        poraui.card(mut v, "ask", theme, poraui.Card { padding: 14.0, gap: 8.0, bordered: false }) { mut v =>
+            v.col("title", ui.Box { h: px(18.0) }) { mut v => poraui.card_title(mut v, "Put this performance into the song?", theme) }
+            whole_line(mut v, "long", "${t.long_text(m.bars())} long. It goes to ${t.place_text(m.bars())} of the song.", 12.0, 0, TEXT)
+            v.row("tracks", ui.Box { h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
+                let names = t.names()
+                let n = fitting(mut v, names, inner - 70.0, 22.0, theme.font_xs)
+                for i in 0..n { poraui.chip(mut v, "track$i", names[i], theme, poraui.Chip {}) }
+                if n < names.len() { poraui.chip(mut v, "more", if n == 0 { "${names.len()} tracks" } else { "${names.len() - n} more" }, theme, poraui.Chip { variant: .Tertiary }) }
+            }
+            if picture > 0.0 {
+                let (first, end) = t.bars(m.bars())
+                let back = fill(mut v, MAP)
+                v.stack("picture", ui.Box { w: .Fill, h: px(picture), style: back }) { mut v =>
+                    v.decorative()
+                    paint_captured(mut v, m, t, first, end - first, inner, picture)
+                }
+            }
+            whole_line(mut v, "about", if over.is_empty() { "It replaces nothing. You can undo it." } else { "It replaces what is there while the cells played. You can undo it." }, 11.0, 0, DIM_TEXT)
+            if !over.is_empty() { whole_line(mut v, "over", "Replaced on: $some$rest", 11.0, 0, DIM_TEXT) }
+            v.row("buttons", ui.Box { w: .Fill, h: px(26.0), gap: 8.0 }) { mut v =>
+                button(mut v, "discard", "Discard", .Plain, 80.0, 26.0, false, Msg.Capture { act: .Discard })
+                v.space()
+                button(mut v, "no", "Not now", .Plain, 80.0, 26.0, false, Msg.Escape)
+                button(mut v, "yes", "Add to song", .On, 110.0, 26.0, false, Msg.Capture { act: .Add })
+            }
+        }
+    }
+}

@@ -1,0 +1,111 @@
+/// The picture of a performance that is being captured, and the card at its end.
+namespace app
+
+// The blocks of a track in the picture, as `start-end`, with `s` where it was silent.
+priv fn pictured(t: CapturedSong, track: u32) -> str {
+    std.text.join(["${short_number(b.from, 2)}-${short_number(b.to, 2)}${if b.silent { "s" } else { "" }}" for b in t.blocks if b.track == track], " ")
+}
+
+// Everything that is written on the screen.
+priv fn screen_words(r: Rig) -> str {
+    let bytes = Vec.filled<u8>(200000, 0)
+    let n = r.s.copy_text(mut bytes).to_u64()
+    std.text.from_utf8_slice(bytes[0..n]) ?? ""
+}
+
+// Draws at a beat of the song with a new picture.
+priv fn look_at(mut r: Rig, beat: f64) {
+    r.m.place(beat / 2.0, true)
+    r.m.capture.look.n = 0
+    r.redraw()
+}
+
+test "while a performance runs, its picture has a block from the bar where each cell began" {
+    let r = performer()
+    let (a, b) = (track_id(r, 0), track_id(r, 1))
+    let tall = r.m.launch.grid.h
+    r.click_on(0, "Capture")
+    r.redraw()
+    assert r.m.captured_h() > 0.0 && r.m.launch.grid.h == tall - r.m.captured_h() && r.m.capture.look.is_empty()
+    r.m.transport(1.0, true)
+    accept(mut r, 1, row_id(r, 0), 2.0, 4.0)
+    accept(mut r, 1, row_id(r, 1), 6.5, 8.0)
+    look_at(mut r, 7.0)
+    // What waits for its beat is not kept yet.
+    assert pictured(r.m.capture.look, a).starts_with("4-7") && !pictured(r.m.capture.look, a).contains(" ")
+    look_at(mut r, 10.0)
+    let t = r.m.capture.look.clone()
+    assert pictured(t, a).starts_with("4-8 8-10") && pictured(t, b).starts_with("4-8 8-10") && pictured(t, b).ends_with("s")
+    // Bar 2 is an eighth into a picture of eight bars that begins with bar 1.
+    assert captured_place(r.m.bars(), 4.0, 0.0, 8.0) == 0.125 && t.long_text(r.m.bars()).starts_with("1.5 bars, 0:03")
+    // Two pictures a second, not one with every frame.
+    let n = r.m.capture.look.n
+    for _ in 0..10 { r.redraw() }
+    assert r.m.capture.look.n == n
+    for _ in 0..30 { r.redraw() }
+    assert r.m.capture.look.n == n + 1
+}
+
+test "the card says how long a performance is, on which tracks and where it goes, and throwing it away leaves the song as it was" {
+    let r = performer()
+    let before = r.m.song.project().to_owned()
+    r.click_on(0, "Capture")
+    accept(mut r, 0, cell_id(r, 0, 0), 3.0, 4.0)
+    r.m.transport(2.0, true)
+    stop_at(mut r, 12.0)
+    // It is asked also where nothing is replaced, and the grid has its room again.
+    assert r.m.menu is .Capture && r.m.captured_h() == 0.0 && r.m.song.project() == before
+    let t = r.m.captured()
+    assert t.long_text(r.m.bars()) == "2 bars, 0:04" && t.place_text(r.m.bars()) == "bars 2 to 3"
+    assert screen_words(r).contains("2 bars, 0:04 long. It goes to bars 2 to 3 of the song.") && screen_words(r).contains("It replaces nothing. You can undo it.")
+    assert [x.1.clone() for x in t.tracks] == ["A"]
+    r.click_on(0, "Discard")
+    assert r.m.menu is .None && r.m.song.project() == before && r.m.captured().is_empty()
+}
+
+test "notes of a hand are dots, and a row with its own tempo counts as long as it was heard" {
+    let r = performer()
+    let keys = r.m.song.add_track("Keys") ?? 0
+    assert r.m.song.set_instrument(keys, catalog.SYNTH).is_some() && r.m.song.set_row_tempo(row_id(r, 1), 240.0)
+    r.m.rec.keys = .Some(keys)
+    r.click_on(0, "Capture")
+    r.m.transport(2.0, true)
+    assert r.m.capture_key(keys, 2.0, 0.5, 60, 0.8, true) && r.m.capture_key(keys, 2.0, 1.0, 60, 0.0, false)
+    accept(mut r, 1, row_id(r, 1), 7.0, 8.0)
+    stop_at(mut r, 16.0)
+    let t = r.m.captured()
+    assert t.dots.len() == 1 && t.dots[0] == (keys, 5.0, 60) && t.tracks.len() == 3
+    // 3 beats at 120 bpm and 8 at 240.
+    assert (t.seconds - 3.5).abs() < 0.001
+}
+
+test "a pad for Capture also answers the card if nothing is replaced, and another song does not lose the performance" {
+    for pads in [true, false] {
+        let r = performer()
+        r.click_on(0, "Capture")
+        accept(mut r, 0, cell_id(r, 0, 0), 5.0, 5.0)
+        r.m.transport(2.5, true)
+        r.m.place(4.0, true)
+        if pads {
+            assert pad(mut r, 5, 0, 0.0) && r.m.menu is .Capture && r.m.song.project().clips.len() == 4
+            assert pad(mut r, 5, 0, 0.0)
+        } else { r.m.stop_for_song() }
+        assert r.m.menu is .None && r.m.song.project().clips.len() == 5 && r.m.capture.played.is_empty()
+    }
+}
+
+test "the picture stays inside low and narrow windows, and many tracks share it" {
+    let r = performer()
+    for i in 0..20 { assert r.m.song.add_track("Track $i").is_some() }
+    r.click_on(0, "Capture")
+    accept(mut r, 4, 0, 0.0, 0.0)
+    for (w, h) in [(1440.0f64, 900.0f64), (800.0, 420.0), (800.0, 300.0), (800.0, 200.0)] {
+        r.m.w = w
+        r.m.h = h
+        look_at(mut r, 9.0)
+        assert r.m.launcher_h() + r.m.captured_h() <= std.f64.max(0.0, r.m.desk_end() - BAR_H) + 0.001
+    }
+    assert r.m.capture.look.tracks.len() == 22
+    stop_at(mut r, 10.0)
+    assert r.m.menu is .Capture
+}

@@ -480,6 +480,7 @@ async function captureCells() {
   await press(330, 136)
   await delay(4500)
   await click('Capture')
+  await click('Add to song')
   await stored('the bass of the launcher in the song', p => count(p, 'Bass') === 4)
   await click('Stop and return to the start marker')
   await key('g')
