@@ -65,10 +65,15 @@ pub fn key_chords(key: SongKey, beat: f64) -> Vec<SongChord> {
 /// Eight chords for a beat that suit the key, those that often come after the chord before it first.
 pub fn Session.suggest_chords(s: Session, beat: f64) -> Vec<SongChord> {
     let key = s.chord_key()
-    let minor = is_minor(key)
-    let triads = key_chords(key, beat)
     let last: Option<SongChord> = .None
     for c in s.p.chords { if c.beat < beat - TOUCH { last = .Some(c) } }
+    chords_after(key, beat, last)
+}
+
+/// Suggestions for a played chord, using the same order as the chord track.
+pub fn chords_after(key: SongKey, beat: f64, last: Option<SongChord>) -> Vec<SongChord> {
+    let minor = is_minor(key)
+    let triads = key_chords(key, beat)
     let fifth = (key.tonic + 7) % 12
     let pull = SongChord { beat, length: 1.0, root: fifth, kind: 8, bass: fifth }
     let out: Vec<SongChord> = []

@@ -248,7 +248,8 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
 - **Bend further with the pitch wheel.** Click **Bend 2 st** above an instrument and choose up to 24 [semitones](words.md#semitone) for its
   track. MIDI files with wide bends come in and go out whole. See [Play an instrument](playing.md).
 - **Play chords with one key.** Twelve pads have the chords of your song's key and a few borrowed ones. Play them with
-  the pointer, the number keys or a MIDI keyboard. [Chord pads](app) See [Play an instrument](playing.md).
+  the pointer, the number keys or a MIDI keyboard. Each pad shows the notes it plays. After you play a chord,
+  three pads have a frame to suggest what could come next. [Chord pads](app) See [Play an instrument](playing.md).
 - **Hold a pad and let it repeat.** Held keys and pads strike again in time with the song, from 1/4 to 1/64. Press
   harder for louder hits. [Repeat held keys](app) See [Play an instrument](playing.md).
 - **Play with your fingers or the mouse.** Slide on rows of keys to bend each note on its own, and record it. [Play on

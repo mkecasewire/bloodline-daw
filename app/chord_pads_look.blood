@@ -1,0 +1,67 @@
+/// The pad faces follow the notes sent to the host, including inversions and an added bass.
+namespace app;
+
+fn pad_followers(m: Model, chords: [session.SongChord]) -> [bool; 12] {
+    let next = [false; 12]
+    if !m.chord_pads.played { return next }
+    let order = session.chords_after(m.pads_key(), 0.0, .Some(chords[m.chord_pads.at]))
+    for i in 0..3u64 {
+        for j in 0..OWN_PADS { if chords[j].root == order[i].root { next[j] = true } }
+    }
+    next
+}
+
+fn pad_lights(c: session.SongChord, shape: PadShape) -> [bool; 12] {
+    let lit = [false; 12]
+    for pitch in pad_pitches(c, shape) { lit[(pitch % 12).to_u64()] = true }
+    lit
+}
+
+priv fn pad_keyboard(mut v: ui.View<Msg>, lit: [bool; 12], width: f64) {
+    let step = width / 7.0
+    block(mut v, 0.0, 0.0, width, 20.0, rgb(BUTTON_EDGE))
+    for dark in [false, true] {
+        let white = 0.0f64
+        for i in 0..12u64 {
+            let black = is_black(i.to_i32())
+            if black == dark {
+                let left = white * step
+                let ink = if lit[i] { LINK } else if black { TEXT } else { WHITE }
+                if black { block(mut v, left - step * 0.3, 0.0, step * 0.6, 12.0, rgb(ink)) }
+                else { block(mut v, left + 1.0, 1.0, step - 1.0, 18.0, rgb(ink)) }
+            }
+            if !black { white += 1.0 }
+        }
+    }
+}
+
+fn pad_card(mut v: ui.View<Msg>, m: Model, index: u64, name: str, key: str, width: f64, height: f64, chord: session.SongChord, held: bool, chosen: bool, next: bool) {
+    let t = pora_theme(m)
+    let borrowed = index >= OWN_PADS
+    let edge = if held || chosen { LINK } else if next { ON_EDGE } else { BUTTON_EDGE }
+    block(mut v, 0.0, 0.0, width, height, rgb(edge).with_alpha(if next { 0.55 } else { 1.0 }))
+    let inset = if held { 4.0f32 } else if next || chosen { 2.0f32 } else { 1.0f32 }
+    v.stack("inset", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(inset) }) { mut v =>
+        let level: poraui.Surface = if held { .Tertiary } else if borrowed { .Secondary } else { .Default }
+        poraui.card(mut v, "card", t, poraui.Card { level, padding: 0.0, gap: 0.0, bordered: false }) { mut v =>
+            let w = width - 2.0 * inset.to_f64()
+            v.stack("keys", ui.Box { w: .Fill, h: px(height - 2.0 * inset.to_f64()) }) { mut v =>
+                write(mut v, name, 1.0, 25.0, w - 2.0, 20.0, TEXT, ui.Font.aligned(if name.len() > 6 { 11.0 } else { 15.0 }, ui.FACE_SEMIBOLD, .Center))
+                v.col("piano", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+                    v.space()
+                    v.stack("notes", ui.Box { w: .Fill, h: px(24.0) }) { mut v =>
+                        pad_keyboard(mut v, pad_lights(chord, m.chord_pads.shapes[index]), w - 8.0)
+                    }
+                }
+                v.row("legend", ui.Box { w: .Fill, h: px(24.0), align: .Center }) { mut v =>
+                    poraui.kbd(mut v, "key", key, t)
+                    if borrowed {
+                        v.space()
+                        let word = if chord.kind == 1 { "sad" } else if w < 86.0 { "bold" } else { "surprising" }
+                        poraui.chip(mut v, "mood", word, t, poraui.Chip { size: .Sm, color: .Accent })
+                    }
+                }
+            }
+        }
+    }
+}

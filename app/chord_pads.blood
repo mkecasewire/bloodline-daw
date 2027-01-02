@@ -11,11 +11,10 @@ priv const USE_PADS: u32 = 294
 priv const PLAY_PAD: u32 = 295
 priv const TAP: f64 = 100.0
 
-priv const CHORD_PADS_W: f64 = 468.0
-priv const CHORD_PADS_H: f64 = 212.0
+priv fn pads_width(m: Model) -> f64 { std.f64.max(468.0, std.f64.min(724.0, m.w)) }
+priv const CHORD_PADS_H: f64 = 288.0
 priv const CHANGE_H: f64 = 100.0
-priv const CHORD_PAD_W: f64 = 60.0
-priv const CHORD_PAD_H: f64 = 44.0
+priv const CHORD_PAD_H: f64 = 82.0
 priv const PAD_GAP: f64 = 4.0
 priv const PADS_Y: f64 = 40.0
 priv const PAD_KEYS: [str; 12] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "="]
@@ -54,6 +53,7 @@ pub struct ChordPads {
     pub way: u32 = 0
     /// The pad that was played last, which the lower part of the panel changes.
     pub at: u64 = 0
+    pub played: bool = false
     pub changing: bool = false
     pub held: [bool; 12] = [false; 12]
     // The key of a song without one, as it was when the panel opened, so that playing does not move the pads.
@@ -81,6 +81,7 @@ pub fn Model.use_pads(mut m: Model, on: bool) {
     if on { m.use_gamepad(false) }
     if on { m.chord_pads.guess = m.song.chord_key() }
     m.chord_pads.on = on
+    m.chord_pads.played = false
     m.chord_pads.pressed = false
     m.ask(USE_PADS, if on { 1.0 } else { 0.0 })
 }
@@ -90,6 +91,7 @@ pub fn Model.on_pads(mut m: Model, msg: PadsMsg) {
     match msg {
         .Toggle => m.use_pads(!m.chord_pads.on)
         .Tap { index } => if m.chord_pads.on && index < PAD_COUNT {
+            m.chord_pads.played = true
             m.chord_pads.at = index
             m.ask(PLAY_PAD, TAP + index.to_f64() + 1.0)
         }
@@ -168,19 +170,20 @@ pub fn Model.pad_name(m: Model, index: u64) -> str {
 /// Whether a point lies on the panel.
 pub fn Model.over_pads(m: Model, x: f64, y: f64) -> bool {
     let (left, top) = m.pads_place()
-    m.chord_pads.on && x >= left && x < left + CHORD_PADS_W && y >= top && y < top + m.pads_h()
+    m.chord_pads.on && x >= left && x < left + pads_width(m) && y >= top && y < top + m.pads_h()
 }
 
 priv fn Model.pads_h(m: Model) -> f64 { CHORD_PADS_H + if m.chord_pads.changing { CHANGE_H } else { 0.0 } }
 
 priv fn Model.pads_place(m: Model) -> (f64, f64) {
-    (std.f64.max(0.0, (m.w - CHORD_PADS_W) / 2.0), std.f64.max(BAR_H, m.h - m.status_h() - m.detail_h() - m.pads_h() - 8.0))
+    (std.f64.max(0.0, (m.w - pads_width(m)) / 2.0), std.f64.max(BAR_H, m.h - m.status_h() - m.detail_h() - m.pads_h() - 8.0))
 }
 
 /// The pointer went down on a pad.
 pub fn Model.press_chord_pad(mut m: Model, index: u64) {
     if !m.chord_pads.on || index >= PAD_COUNT { return }
     m.chord_pads.at = index
+    m.chord_pads.played = true
     m.chord_pads.pressed = true
     m.ask(PLAY_PAD, index.to_f64() + 1.0)
 }
@@ -275,7 +278,7 @@ pub fn draw_chord_pads(mut v: ui.View<Msg>, m: Model) {
     let pad = ui.Insets { left: x.to_f32(), top: y.to_f32(), right: 0.0, bottom: 0.0 }
     v.stack("chord-pads", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
         let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DETAIL_RULE)), corners: .Sharp, overlay: true, blocks_input: true })
-        v.stack("box", ui.Box { w: px(CHORD_PADS_W), h: px(m.pads_h()), style: frame }) { mut v => draw_pads_panel(mut v, m) }
+        v.stack("box", ui.Box { w: px(pads_width(m)), h: px(m.pads_h()), style: frame }) { mut v => draw_pads_panel(mut v, m) }
     }
 }
 
@@ -285,19 +288,21 @@ priv fn draw_pads_panel(mut v: ui.View<Msg>, m: Model) {
     let small = ui.Font.sized(11.0, 0)
     let key = "Chords of ${m.key_words(m.pads_key())}"
     write(mut v, key, 12.0, 13.0, 190.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-    write(mut v, m.live_words(), 206.0, 14.0, CHORD_PADS_W - 218.0 - if silent { 90.0 } else { 0.0 }, 14.0, DIM_TEXT, small)
-    // Text painted after a control does not show.
-    write(mut v, "Borrowed from", 338.0, PADS_Y + CHORD_PAD_H + 12.0, 120.0, 14.0, DIM_TEXT, small)
-    write(mut v, "other keys", 338.0, PADS_Y + CHORD_PAD_H + 26.0, 120.0, 14.0, DIM_TEXT, small)
+    write(mut v, m.live_words(), 206.0, 14.0, pads_width(m) - 218.0 - if silent { 90.0 } else { 0.0 }, 14.0, DIM_TEXT, small)
     let chords = m.pad_chords()
-    for i in 0..chords.len() {
-        let own = i < OWN_PADS
-        let column = if own { i } else { i - OWN_PADS }
-        let left = 12.0 + column.to_f64() * (CHORD_PAD_W + PAD_GAP)
-        let top = PADS_Y + if own { 0.0 } else { CHORD_PAD_H + PAD_GAP }
-        draw_chord_pad(mut v, m, i, left, top)
+    let next = pad_followers(m, chords)
+    let cols = if pads_width(m) < 600.0 { 6u64 } else { OWN_PADS }
+    let width = (pads_width(m) - 24.0 + PAD_GAP) / cols.to_f64() - PAD_GAP
+    if cols == OWN_PADS {
+        let left = 12.0 + 5.0 * (width + PAD_GAP)
+        write(mut v, "Borrowed from other keys", left, PADS_Y + CHORD_PAD_H + 28.0, width * 2.0, 16.0, DIM_TEXT, small)
     }
-    draw_sound_button(mut v, m, CHORD_PADS_W)
+    for i in 0..chords.len() {
+        let left = 12.0 + (i % cols).to_f64() * (width + PAD_GAP)
+        let top = PADS_Y + if i < cols { 0.0 } else { CHORD_PAD_H + PAD_GAP }
+        draw_chord_pad(mut v, m, i, left, top, width, chords[i], next[i])
+    }
+    draw_sound_button(mut v, m, pads_width(m))
     let pad = ui.Insets { left: 12.0, top: (PADS_Y + 2.0 * CHORD_PAD_H + PAD_GAP + 10.0).to_f32(), right: 12.0, bottom: 0.0 }
     v.col("settings", ui.Box { w: .Fill, h: .Fill, gap: 4.0, pad }) { mut v =>
         v.row("ways", ui.Box { h: px(21.0), gap: 2.0 }) { mut v => for i in 0..PAD_WAYS.len { v.col_ix(i, ui.Box { w: .Hug }) { mut v =>
@@ -317,18 +322,14 @@ priv fn draw_pads_panel(mut v: ui.View<Msg>, m: Model) {
     }
 }
 
-priv fn draw_chord_pad(mut v: ui.View<Msg>, m: Model, index: u64, left: f64, top: f64) {
+priv fn draw_chord_pad(mut v: ui.View<Msg>, m: Model, index: u64, left: f64, top: f64, width: f64, chord: session.SongChord, next: bool) {
     let held = m.chord_pads.held[index]
     let chosen = m.chord_pads.at == index
     let name = m.pad_name(index)
     let pad = ui.Insets { left: left.to_f32(), top: top.to_f32(), right: 0.0, bottom: 0.0 }
     v.stack_at("pad", index, ui.Box { w: .Fill, h: .Fill, pad }) { mut v =>
-        v.stack("face", ui.Box { w: px(CHORD_PAD_W), h: px(CHORD_PAD_H) }) { mut v =>
-            block(mut v, 0.0, 0.0, CHORD_PAD_W, CHORD_PAD_H, rgb(if chosen { LINK } else { BUTTON_EDGE }))
-            let edge = if chosen { 2.0 } else { 1.0 }
-            block(mut v, edge, edge, CHORD_PAD_W - 2.0 * edge, CHORD_PAD_H - 2.0 * edge, rgb(if held { LINK } else { WHITE }))
-            write(mut v, PAD_KEYS[index], 5.0, 4.0, 14.0, 13.0, if held { ON_LINK } else { DIM_TEXT }, ui.Font.sized(10.5, 0))
-            write(mut v, name, 1.0, 19.0, CHORD_PAD_W - 2.0, 17.0, if held { ON_LINK } else { TEXT }, ui.Font.aligned(if name.len() > 6 { 11.0 } else { 13.0 }, ui.FACE_SEMIBOLD, .Center))
+        v.stack("face", ui.Box { w: px(width), h: px(CHORD_PAD_H) }) { mut v =>
+            pad_card(mut v, m, index, name, PAD_KEYS[index], width, CHORD_PAD_H, chord, held, chosen, next)
             let clear = invisible(mut v)
             v.button_box("press", "Pad ${index + 1}: $name", .Fill, .Fill, clear, Msg.ChordPads { msg: .Tap { index } })
             v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "${if index < OWN_PADS { "In the key" } else { "Borrowed" }}. Key ${PAD_KEYS[index]}")
@@ -389,6 +390,7 @@ pub fn app_chord_pad(handle: u64, pad: u32, on: bool) -> f64 {
     s.model.chord_pads.held[index] = on
     s.model.stale = true
     if !on { return 0.0 }
+    s.model.chord_pads.played = true
     s.model.chord_pads.at = index
     let (sum, place) = (s.model.chord_pads.way.to_f64() + 1.0, 128.0f64)
     for p in pad_pitches(s.model.pad_chords()[index], s.model.chord_pads.shapes[index]) { sum += p.to_f64() * place; place *= 128.0 }
