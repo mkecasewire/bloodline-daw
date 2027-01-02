@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { QUAD, QUAD_OVERLAY, STRIDE, STROKE, STROKE_KIND } from './blood-ui/abi.js'
+import { QUAD, QUAD_OVERLAY, STRIDE, STROKE, STROKE_KIND, TRI } from './blood-ui/abi.js'
 import { createChanges } from './blood-ui/changes.js'
 
 /** A frame of rectangles `[x, y, w, h, ink, shadow]`, texts `[x, y, w, h, text]` and strokes `[kind, numbers from the first point to half the width]`. */
@@ -41,6 +41,17 @@ test('an unchanged frame paints nothing', () => {
   assert.deepEqual(after(frame(wave), frame(wave)), [])
 })
 
+test('a moved triangle is painted where it was and where it is', () => {
+  const tri = (x) => {
+    const data = new DataView(new ArrayBuffer(STRIDE.tri))
+    ;[x, 10, x + 20, 10, x, 30].forEach((v, k) => data.setFloat32(4 * k, v, true))
+    return new Uint8Array(data.buffer)
+  }
+  const page = (x) => ({ ...frame(wave), tris: tri(x), triCount: 1 })
+  const rects = after(page(40), page(50))
+  assert.deepEqual(rects, [[39, 9, 71, 31]])
+})
+
 test('what comes or goes in the middle leaves the rest alone', () => {
   const more = [...wave.slice(0, 900), [10, 300, 5, 5], [20, 300, 5, 5], ...wave.slice(900)]
   assert.deepEqual(after(frame(wave), frame(more)), [[10, 300, 15, 305], [20, 300, 25, 305]])
@@ -75,6 +86,18 @@ test('a long waveform that moved is painted in its own place', () => {
   const rects = after(page(100), page(110))
   assert(rects.every((r) => r[0] >= 100 && r[1] === 200 && r[2] <= 460 && r[3] <= 250), JSON.stringify(rects))
   assert.equal(rects.reduce((sum, r) => sum + r[2] - r[0], 0), 360)
+})
+
+test('a changed triangle is painted in the box around it', () => {
+  const page = (x) => {
+    const whole = frame(wave)
+    const data = new DataView(new ArrayBuffer(STRIDE.tri))
+    ;[x, 20, x + 10, 20, x + 5, 30].forEach((v, k) => data.setFloat32(TRI.a + 4 * k, v, true))
+    whole.tris = new Uint8Array(data.buffer)
+    whole.triCount = 1
+    return whole
+  }
+  assert.deepEqual(after(page(10), page(14)), [[9, 19, 25, 31]])
 })
 
 test('a changed line, curve or arc is painted in the box around it', () => {

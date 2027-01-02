@@ -1,0 +1,98 @@
+/// The crystals of Harmonics have the heights of the settings and of the sound, and rest in silence.
+namespace app;
+
+priv fn harmonics_rig() -> Rig {
+    let r = instrument_rig(catalog.ADDITIVE)
+    let (w, h) = HARMONICS_FACE
+    r.m.face = FaceNow { front: true, device: edited(r) }
+    r.m.w = w
+    r.m.h = h
+    r.s = face_surface(w.to_f32(), h.to_f32(), false)
+    let id = edited(r)
+    for (index, value) in [(catalog.ADDITIVE_MIX, 0.0f64), (catalog.ADDITIVE_MOTION, 0.0), (catalog.ADDITIVE_DAMP, 0.5), (catalog.ADDITIVE_BRIGHT_A, 0.8), (catalog.ADDITIVE_BRIGHT_B, 0.5), (catalog.ADDITIVE_EVEN_A, 0.0), (catalog.ADDITIVE_EVEN_B, 0.5)] {
+        assert r.m.song.set_device_param(id, index, value)
+    }
+    r.redraw()
+    r
+}
+
+priv fn harmonics_device(r: Rig) -> session.Device {
+    let id = edited(r)
+    for t in r.m.song.project().tracks { if t.instrument is .Some(x) && x.id == id { return x.clone() } }
+    assert false
+    session.Device { id: 0, kind: 0, on: false, params: [] }
+}
+
+test "a crystal has the heights of both colours and none for an overtone that is off" {
+    let r = harmonics_rig()
+    let x = harmonics_device(r)
+    let all = r.m.harmonics_crystals(x, 0)
+    assert all.len() == HARMONICS_SHOWN
+    for i in 0..HARMONICS_SHOWN {
+        for side in 0..2u32 {
+            let level = harmonics_tone(x.params, side, i + 1).1
+            let bar = std.f64.round(192.0 * (1.0 + 20.0 * std.f64.log10(std.f64.max(1e-9, level)) / 72.0))
+            assert all[i].set[side.to_u64()] == std.f64.max(0.0, bar)
+        }
+        if i % 2 == 1 { assert all[i].set[0] == 0.0 } else { assert all[i].set[0] > 0.0 }
+        assert all[i].lit == 0.0
+    }
+}
+
+test "the crystals rise with the attack, lose brightness, fall with the release and then rest" {
+    let r = harmonics_rig()
+    let id = edited(r)
+    assert r.m.song.set_device_param(id, catalog.ADDITIVE_ATTACK, 0.1)
+    assert r.m.song.set_device_param(id, catalog.ADDITIVE_RELEASE, 0.2)
+    r.m.follow_harmonics(0.02)
+    r.m.rotor.turns = false
+    r.m.follow_harmonics(0.02)
+    assert !r.m.rotor.turns
+    r.m.live_play.held[60] = true
+    r.m.follow_harmonics(0.02)
+    assert r.m.rotor.turns
+    r.m.follow_harmonics(0.05)
+    assert (r.m.partials.level - 0.5).abs() < 0.000001
+    let half = r.m.harmonics_crystals(harmonics_device(r), 0)
+    // Half the level is 6 dB less, of 72 dB in 192 points.
+    assert half[0].lit == 176.0
+    r.m.follow_harmonics(0.05)
+    let full = r.m.harmonics_crystals(harmonics_device(r), 0)
+    assert full[0].lit == 192.0 && full[1].lit == 0.0 && full[8].lit > 0.0
+    r.m.follow_harmonics(1.0)
+    let later = r.m.harmonics_crystals(harmonics_device(r), 0)
+    assert later[0].lit == 192.0 && later[8].lit < full[8].lit
+    r.m.live_play.held[60] = false
+    for _ in 0..30 { r.m.follow_harmonics(0.02) }
+    assert r.m.partials.level == 0.0
+    r.m.rotor.turns = false
+    r.m.stale = false
+    r.m.follow_harmonics(0.02)
+    assert !r.m.rotor.turns && !r.m.stale
+}
+
+test "moved brightness goes from the low crystals to the high ones, and jumps with less motion" {
+    let r = harmonics_rig()
+    r.m.follow_harmonics(0.02)
+    let was = r.m.partials.shown.clone()
+    assert r.m.song.set_device_param(edited(r), catalog.ADDITIVE_BRIGHT_A, 0.4)
+    r.m.follow_harmonics(0.02)
+    let set = harmonics_set(harmonics_device(r).params)
+    let (low, high) = ((r.m.partials.shown[2] - was[2]) / (set[2] - was[2]), (r.m.partials.shown[10] - was[10]) / (set[10] - was[10]))
+    assert low > high && high > 0.0 && low < 1.0
+    r.m.rotor.still = true
+    r.m.follow_harmonics(0.02)
+    assert r.m.partials.shown == set
+}
+
+test "a stroke over the crystals fits brightness and balance in one undo step" {
+    let r = harmonics_rig()
+    let id = edited(r)
+    let before = r.m.song.save()
+    let (x, y) = (46.0f64, 68.0f64)
+    r.drag(0, (x + 28.0 * 4.0, y + 60.0), (x + 28.0 * 20.0, y + 180.0))
+    let now = harmonics_device(r).params
+    assert now[catalog.ADDITIVE_BRIGHT_A.to_u64()] != 0.8
+    assert now[catalog.ADDITIVE_BRIGHT_B.to_u64()] == 0.5 && now[catalog.ADDITIVE_EVEN_B.to_u64()] == 0.5
+    assert r.m.song.device(id).is_some() && r.m.song.undo() && r.m.song.save() == before
+}

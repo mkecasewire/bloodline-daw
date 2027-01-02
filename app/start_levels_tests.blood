@@ -152,3 +152,16 @@ test "correcting a first balance changes only that track and zero restores the o
     r.m.on_levels(.Amount { percent: 0.0 })
     assert r.m.song.save() == before
 }
+
+test "leaving a track makes the others fit to it, and closing and opening changes nothing" {
+    let r = balance_rig()
+    open_levels(mut r)
+    let before = track_db(r, 0)
+    r.press_button("Leave Guitar as it is")
+    let fitted = track_db(r, 0)
+    assert track_db(r, 1) == 0.0 && fitted > before
+    r.key(0, 27.0)
+    r.click_on(0, "Project menu")
+    r.click_on(0, "First balance…")
+    assert r.m.trying_levels() && track_db(r, 0) == fitted && track_db(r, 1) == 0.0
+}

@@ -118,7 +118,8 @@ pub fn Model.on_levels(mut m: Model, msg: LevelsMsg) {
         .Leave { id } => {
             let .Some(i) = m.levels_start.picks.find_index({ x => x.id == id }) else { return }
             m.levels_start.picks[i].leave = !m.levels_start.picks[i].leave
-            m.levels_start.changed = .Some(i)
+            // The others fit to what stays as it is, so all of them are worked out again.
+            m.levels_start.plan = []
         }
         .Amount { percent } => {
             if !percent.is_finite() { return }
@@ -303,7 +304,6 @@ pub fn Model.main_free(m: Model) -> bool {
     !moves_itself(p.main_lanes, p.main_motions, p.main_macros, session.VOLUME)
 }
 
-// Puts what is heard into the song, always from how it was. The louder one of before and after is turned down on Main.
 fn Model.pick_level_part(mut m: Model, i: u64, event: poraui.PickerEvent, mut cmds: ui.Cmds<Msg>) {
     if !m.trying_levels() || i >= m.levels_start.selectors.len() { return }
     if m.levels_start.selectors[i].apply(event, mut cmds) is .Some(k) && k < advice.PARTS.len() {
@@ -315,6 +315,7 @@ fn Model.pick_level_part(mut m: Model, i: u64, event: poraui.PickerEvent, mut cm
     m.stale = true
 }
 
+// Puts what is heard into the song, always from how it was. The louder one of before and after is turned down on Main.
 priv fn Model.try_levels(mut m: Model) {
     let _ = m.song.restart()
     let stands = m.stands()
