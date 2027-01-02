@@ -1,0 +1,49 @@
+/// The microphone mix and the strike positions in the acoustic drum window.
+namespace app;
+
+fn kit_room_scale(distance: f64, length: f64) -> f64 { 0.8 + 0.03 * distance + 0.03 * length }
+
+fn kit_beam(level: f64) -> f64 { 106.0 * std.f64.clamp(level, 0.0, 1.0) }
+
+// Key 35 is the second kick. Within a piece the strike thresholds are ordered from centre to edge.
+fn kit_strike(i: u64, lit: [bool; 128]) -> Option<f64> {
+    if i == 0 && lit[catalog.AK_LOWEST.to_u64()] { return .Some(0.0) }
+    let inner = 0.0
+    for (key, word, outer) in KIT_PIECES[i].strikes {
+        if key == 0 { continue }
+        if lit[key.to_u64()] {
+            if word == "Middle" || word == "Bell" { return .Some(0.0) }
+            return .Some(if outer > 0.0 { (inner + outer) / 2.0 } else { 0.85 })
+        }
+        inner = outer
+    }
+    .None
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+// spotlight_card: use the mix for the glow and its extent. The card is a second handle for the knob.
+fn kit_spotlight_card(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, name: str, left: f64, top: f64) {
+    let level = m.travel_now(x, index)
+    let id = x.id
+    let accent = rgb(STUDIO_GOLD)
+    let border = ui.Color.mix_srgb(rgb(STUDIO_FAINT).with_alpha(0.22), accent, (0.55 * level).to_f32())
+    let card_st = v.style(ui.Style { bg: .Some(rgb(STUDIO_PANEL)), border: .Some(border), border_w: 1.0, radius: 8.0 })
+    at_place(mut v, 200 + index.to_u64(), left, top) { mut v =>
+        v.stack("mic", ui.Box { w: px(108.0), h: px(26.0), style: card_st }) { mut v =>
+            let _ = v.paint_rect(ui.PaintRect {
+                at: ui.Rect.new(0.0, 0.0, kit_beam(level).to_f32(), 24.0), fill: accent.with_alpha((0.35 * level).to_f32()), radius: 7.0
+            })
+            write(mut v, "$name mic", 0.0, 4.0, 106.0, 16.0, STUDIO_IVORY, ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center))
+            let style = invisible(mut v)
+            v.button_box("level", "$name mic", px(106.0), px(24.0), style, Msg.Device { msg: .Nudge { index, up: true, fine: false } })
+            v.describe(0, "Drag up for more, down for less. ${std.f64.round(level * 100.0).to_u32()} percent")
+            for (key, up) in [(ui.KeyIn.Up, true), (.Down, false)] {
+                v.on_key(key, ui.Mods {}, Msg.Device { msg: .Nudge { index, up, fine: false } })
+            }
+            v.on_input(|move e| {
+                e.rect.h = 100.0
+                pointer(m, e, .Handle { id, across: .None, up: .Some(index) })
+            })
+        }
+    }
+}

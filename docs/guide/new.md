@@ -263,6 +263,9 @@ takes the marks away.
 
 - **See the air in Winds and brass.** A mist shows breath noise at the mouth. The groups of bars follow the strongest
   tone the track plays. Turn **Bore** to widen the pipe or **Vibrato** to hear and see the breath sway.
+- **Mix the microphones in the Acoustic drums window.** Drag Close, Above or Room up for more light and sound, down
+  for less. The flash on a drum shows where it was struck. [Instrument of the track](app) See [Drums](drums.md).
+
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on
