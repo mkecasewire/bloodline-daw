@@ -8,6 +8,7 @@ test "plugin browser keeps stars through a scan and offers hidden plugins again"
     r.click_on(0, "+ Add")
     r.click_on(0, "Plugin…")
     r.m.vst.filter.set("studio delay")
+    r.m.sync_plugin_look()
     r.redraw()
     assert r.controls("Star").len() == 1
     r.click_on(0, "Star")
@@ -17,6 +18,7 @@ test "plugin browser keeps stars through a scan and offers hidden plugins again"
     r.click_on(0, "Save tags")
     assert r.m.set_plugins(std.bytes.of_str(list.replace("Air", "Wind")))
     r.m.vst.filter.set("room")
+    r.m.sync_plugin_look()
     r.redraw()
     r.click_on(0, "Favourites")
     assert r.controls("Wind, Studio, Delay").len() == 1 && r.controls("Starred").len() == 1
@@ -47,12 +49,14 @@ test "a CLAP plugin stands beside its VST3 version, each with its kind, and the 
     r.click_on(0, "+ Add")
     r.click_on(0, "Plugin…")
     assert [x.1.clone() for x in spoken_controls(r) if x.0 == "Air, Studio"] == ["VST3", "CLAP"]
+    assert r.controls("Select Air, Studio, CLAP").len() == 1
     // Old VST2 settings go to the VST3 version only.
     assert r.m.vst.replacement("", "Air", "Studio", false) == vst
     // The arrows say which of the two it is.
     r.key(0, 63233.0)
     assert r.m.access.said == "Air, Studio, CLAP"
     r.m.vst.filter.set("clap")
+    r.m.sync_plugin_look()
     r.redraw()
     r.click_on(0, "Air, Studio")
     assert r.m.song.device(edited(r)) is .Some(d) && d.plugin is .Some(p) && p.id == clap

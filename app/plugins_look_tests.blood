@@ -1,0 +1,121 @@
+/// Finding a plugin among hundreds, and keeping a hidden one out of the usual list.
+namespace app;
+
+test "400 plugins answer to a letter in under 8 ms" {
+    let r = effects_rig()
+    let json = "["
+    for i in 0..400 {
+        if i > 0 { json = "$json," }
+        json = "$json{\"id\":\"p$i\",\"name\":\"Plugin $i\",\"vendor\":\"Maker ${i % 20}\",\"instrument\":false,\"kind\":\"Fx\"}"
+    }
+    json = "$json]"
+    assert r.m.set_plugins(std.bytes.of_str(json))
+    r.click_on(0, "+ Add")
+    r.click_on(0, "Plugin…")
+    let start = std.perf.now_ns()
+    r.m.vst.filter.set("a")
+    let found = r.m.matching()
+    r.m.sync_plugin_look()
+    let ms = (std.perf.now_ns() - start) / 1000000
+    assert found.len() == 400 && ms < 8
+    let rows = plugin_look_items(r.m)
+    let top = r.m.top
+    assert r.m.wheel(700.0, 450.0, 0.0, 32.0, 0)
+    r.redraw()
+    assert r.m.top == top && r.m.vst.look_scroll == 32.0
+    assert r.controls(rows[8].label).len() == 1
+    for _ in 0..10 { r.key(0, 63233.0) }
+    assert r.m.vst.browser.at == 10 && r.m.vst.look_scroll == 96.0
+    assert r.controls(rows[10].label).len() == 1
+}
+
+test "a hidden plugin is found only under Hidden" {
+    let r = effects_rig()
+    let list = "[{\"id\":\"H1\",\"name\":\"Secretverb\",\"vendor\":\"Quiet\",\"instrument\":false},{\"id\":\"H2\",\"name\":\"Openverb\",\"vendor\":\"Quiet\",\"instrument\":false}]"
+    assert r.m.set_plugins(std.bytes.of_str(list))
+    r.click_on(0, "+ Add")
+    r.click_on(0, "Plugin…")
+    r.m.vst.filter.set("Secretverb")
+    r.m.sync_plugin_look()
+    r.redraw()
+    r.click_on(0, "Hide")
+    r.m.vst.filter.set("Secretverb")
+    r.m.sync_plugin_look()
+    r.redraw()
+    assert r.m.matching().is_empty() && r.controls("Secretverb, Quiet").is_empty()
+    r.click_on(0, "Hidden")
+    r.redraw()
+    assert r.controls("Secretverb, Quiet").len() == 1
+}
+
+test "plugin Enter follows favourites and selection by pointer without adding the wrong row" {
+    let r = effects_rig()
+    assert r.m.set_plugins(std.bytes.of_str(r#"[{"id":"A1","name":"Air Delay","vendor":"A","instrument":false},{"id":"B2","name":"Studio Delay","vendor":"B","instrument":false}]"#))
+    r.click_on(0, "+ Add")
+    r.click_on(0, "Plugin…")
+    r.click_on(0, "Select Studio Delay, B")
+    assert r.m.menu is .Plugins && r.m.vst.browser.at == 1
+    r.click_on(0, "Star")
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    r.m.on_plugin(.Find { text: "delay" }, mut cmds)
+    assert plugin_look_items(r.m)[r.m.vst.browser.at].key == "B2"
+    r.m.browse_plugins(.Enter, mut cmds)
+    assert r.m.vst.browser.marks.recent == ["B2"]
+}
+
+test "a plugin skipped by maker folding is not selected and another file cannot mark Air as failed" {
+    let r = effects_rig()
+    assert r.m.set_plugins(std.bytes.of_str(r#"[{"id":"A1","name":"Air","vendor":"A","instrument":false},{"id":"B2","name":"Studio","vendor":"B","instrument":false}]"#))
+    r.m.prefs.failed = ["Airwindows: did not load: error 5"]
+    r.click_on(0, "+ Add")
+    r.click_on(0, "Plugin…")
+    let items = plugin_look_items(r.m)
+    assert items[0].key == "A1" && plugin_pickable(items[0]) && !plugin_pickable(items[2]) && items[0].detail.is_empty()
+    assert items[2].key == "fail:Airwindows" && items[2].detail == "did not load: error 5"
+    r.click_on(0, "By maker")
+    r.click_on(0, "▾ A")
+    assert plugin_look_items(r.m)[r.m.vst.browser.at].key == "B2"
+}
+
+test "a plugin stays chosen when its star moves it, so pressing again takes its own star off" {
+    let r = effects_rig()
+    assert r.m.set_plugins(std.bytes.of_str(r#"[{"id":"A1","name":"Air","vendor":"A","instrument":false},{"id":"B2","name":"Studio","vendor":"B","instrument":false}]"#))
+    r.click_on(0, "+ Add")
+    r.click_on(0, "Plugin…")
+    r.click_on(0, "Star")
+    r.click_on(0, "Select Studio, B")
+    r.click_on(0, "Star")
+    assert plugin_starred(r.m, "A1") && plugin_starred(r.m, "B2")
+    r.click_on(0, "Starred")
+    assert plugin_starred(r.m, "A1") && !plugin_starred(r.m, "B2")
+}
+
+test "Enter on a button of the plugin list presses that button, and in the search field adds the plugin" {
+    let r = effects_rig()
+    assert r.m.set_plugins(std.bytes.of_str(r#"[{"id":"A1","name":"Air","vendor":"A","instrument":false}]"#))
+    r.click_on(0, "+ Add")
+    r.click_on(0, "Plugin…")
+    r.tab_to("By maker")
+    r.key(0, 13.0)
+    assert r.m.menu is .Plugins && r.m.vst.browser.order is .Maker
+    r.tab_to("Cancel")
+    r.key(0, 13.0)
+    assert r.m.menu is .None && r.m.vst.browser.marks.recent.is_empty()
+    r.click_on(0, "+ Add")
+    r.click_on(0, "Plugin…")
+    r.key(0, 13.0)
+    assert r.m.menu is .None && r.m.vst.browser.marks.recent == ["A1"]
+}
+
+test "in a narrow window every button of the plugin list is inside it" {
+    let r = effects_rig()
+    assert r.m.set_plugins(std.bytes.of_str(r#"[{"id":"A1","name":"Air","vendor":"A","instrument":false}]"#))
+    r.click_on(0, "+ Add")
+    r.click_on(0, "Plugin…")
+    r.m.w = 390.0
+    r.redraw()
+    for name in ["All", "Hidden", "By name", "By maker", "By kind", "Select Air, A", "Hide", "Cancel"] {
+        let (x, _, w, _) = r.controls(name)[0]
+        assert x >= 0.0 && x + w <= 390.0
+    }
+}

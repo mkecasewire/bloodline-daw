@@ -15,6 +15,9 @@ takes the marks away.
   While the song plays they drift as far as **Wander** bends their pitch. **Uneven** makes the quieter copies fainter. Turn
   **Width** down to line them up in the middle.
 
+- **Find one plugin among hundreds.** Type a name, a maker or a tag and the list answers at once. Favourites and the
+  ones used last stand at the top, makers fold, and a badge says VST3 or CLAP, instrument or effect, and if one failed
+  to load. [Add effect: Plugin…](app) See [Plugins](plugins.md).
 - **Try real instruments while the song plays.** Choosing another bass, piano or brass section in the panel of a
   [blood-sound instrument](each-instrument.md) no longer interrupts the music.
 - **Play a piano with strings, or a bass on the left and a piano on the right.** Thirty ready sounds put two to four instruments on your
