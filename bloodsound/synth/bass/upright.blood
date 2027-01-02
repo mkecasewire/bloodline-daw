@@ -422,14 +422,20 @@ priv fn ub_bend(mut u: UprightBass, target: Option<NoteRef>, st: f32, over_ms: f
     }
 }
 
+// Makes one of the two tables of the body for `u.rate`. False when both are there.
+fn UprightBass.body_step(mut u: UprightBass) -> bool {
+    if u.body_lut.is_empty() { u.body_lut = ub4_build_body_curve(u.rate, UB4_NOM_BODY_MIX); return true }
+    if u.bode_ph.is_empty() { u.bode_ph = ub4_build_body_phase(); return true }
+    false
+}
+
 impl Playable for UprightBass {
     fn supports(_u: Self, _rate: SampleRate) -> bool { true }
 
     fn prepare(mut u: Self, spec: StreamSpec) {
+        if u.rate != spec.rate { u.body_lut.clear() }
         u.rate = spec.rate
-        let (blut, bph) = ub4_build_body_tables(u.rate, UB4_NOM_BODY_MIX)
-        u.body_lut = blut
-        u.bode_ph = bph
+        while u.body_step() {}
         u.voices.clear()
         for _ in 0..UB_VOICES {
             let v = SuVoice {}
@@ -437,7 +443,7 @@ impl Playable for UprightBass {
             u.voices.push(v)
         }
         ubs_body_prepare(mut u.body, u.rate, u.pitch)
-        ubs_noise_prepare(mut u.noise, u.rate)
+        if !u.noise.prepared || u.noise.rate.hz_u32() != u.rate.hz_u32() { ubs_noise_prepare(mut u.noise, u.rate) }
         u.dc_l.prepare(u.rate, 10.0)
         u.dc_r.prepare(u.rate, 10.0)
         u.table.prepare(u.rate)

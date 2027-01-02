@@ -4,7 +4,8 @@ import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { createAudio, loadEngine } from './audio.js'
 import { Engine } from './engine.js'
-import { withFamilies } from './families.js'
+import { heatFamilies, withFamilies } from './families.js'
+import { stepWork } from '../tools/family_steps.mjs'
 import { renderMix } from './wav.js'
 
 const RATE = 48000
@@ -79,6 +80,19 @@ test('a song that plays goes on while its first instrument of blood-sound loads,
   assert.ok(still.every((x) => Math.abs(x - level) < 1e-6), 'the other track has no gap')
 })
 
+// Counted in instructions, which are the same on every computer. Seven million take about half a millisecond, and a block lasts 2.7.
+test('no step that prepares one of the 64 instruments while a song plays is long, at any rate of the sound card', () => {
+  for (const rate of [44100, RATE, 96000]) {
+    const rows = stepWork(files['families.wasm'], rate)
+    assert.equal(rows.length, 64)
+    assert.deepEqual(rows.map(({ kind, index, steps }) => [kind, index, Math.max(...steps)]).filter(([, , most]) => most > 7e6), [], `at ${rate} Hz`)
+  }
+})
+
+test('all instruments run once beside the audio thread', () => {
+  assert.equal(heatFamilies(new WebAssembly.Module(files['families.wasm']), RATE), 64)
+})
+
 test('an ordinary export requires the instruments and is the same each time', async () => {
   const silent = new Engine(new WebAssembly.Module(files['engine.wasm']), RATE)
   assert.throws(() => silent.plan(song(ORGAN)), /not been loaded/)
@@ -132,7 +146,12 @@ test('an interrupted instrument download releases Play and resumes without an ed
   let interrupted = false
   let arrive
   let port
+  let heater
   const stubs = {
+    Worker: class {
+      constructor(url) { if (url.pathname.endsWith('/families-worker.js')) heater = this }
+      postMessage() {}
+    },
     addEventListener: events.addEventListener.bind(events),
     removeEventListener: events.removeEventListener.bind(events),
     document: { hidden: false },
@@ -201,7 +220,12 @@ test('an interrupted instrument download releases Play and resumes without an ed
   await new Promise((resolve) => setTimeout(resolve, 20))
   assert.equal(whole, undefined, 'an export waits')
   const plans = sent.filter((type) => type === 'plan').length
+  port.onmessage({ data: { type: 'state', seq: 0, position: 0, made: 0, playing: true, peaks: new Float32Array(2) } })
   arrive()
+  await settle(() => heater)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.ok(!sent.includes('families'), 'while a song plays the instruments run beside the audio thread first')
+  heater.onmessage({ data: 'done' })
   await settle(() => sent.includes('families'))
   assert.equal(named().length, 0, 'a retry does not block Play')
   port.onmessage({ data: { type: 'families' } })

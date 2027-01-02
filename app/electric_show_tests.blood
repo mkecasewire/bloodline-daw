@@ -15,3 +15,17 @@ test "electric tines show ten keys, keep a soft hit cool and stop on release" {
     r.m.live_play.held[60] = false
     assert r.m.tine_levels(x)[60] == 0.0 && r.m.tine_levels(x)[61] > 0.0
 }
+
+test "electric tines have the strength of the notes that play, and none of the arrangement while the launcher holds the track" {
+    let r = keys_face_rig(catalog.PIANO)
+    let .Some(found) = r.m.song.device(edited(r)) else { assert false; return }
+    let x = found.to_owned()
+    let .Some(d) = r.m.dock else { assert false; return }
+    let .Some(clip) = r.m.song.add_note_clip(d.track, "Notes", 0.0, 4.0, [notes.Note { start: 0.0, length: 3.0, pitch: 60, velocity: 0.3 }]) else { assert false; return }
+    r.m.picked = [clip]
+    r.m.track = .Some(d.track)
+    r.m.place(0.5, true)
+    assert r.m.tine_levels(x)[60] == 0.3 && r.m.tine_levels(x)[61] == 0.0
+    r.m.launch.playing = [Playing { track: d.track.to_f64(), now: -1.0, progress: 0.0, seq: 1.0, next: 0.0, beat: 0.0 }]
+    assert r.m.tine_levels(x)[60] == 0.0
+}

@@ -6,6 +6,9 @@ import { EDIT_OP, EV } from './blood-ui/abi.js'
 import { renderer } from './blood-ui/render.js'
 import { openWindow } from './blood-ui/window.js'
 
+// Only a browser has it; the icons are painted with it.
+globalThis.Path2D ??= class {}
+
 const [W, H] = [1440, 900]
 const DOWN = 63233
 // The height of a row. One that lies between two pixels reaches into one more.
@@ -28,8 +31,8 @@ function canvas() {
     canvas: { style: {} }, pixels, fillStyle: '',
     /** How many shapes and texts were painted since the last time. */
     painted() { const now = touched; touched = 0; return now },
-    save() { kept.push(clip) },
-    restore() { clip = kept.pop() },
+    save() { kept.push([clip, context.fillStyle]) },
+    restore() { [clip, context.fillStyle] = kept.pop() },
     beginPath() { shape = null },
     rect(...area) { shape = area },
     clip() { if (shape) clip = box(...shape) },

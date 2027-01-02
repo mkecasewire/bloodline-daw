@@ -1,0 +1,64 @@
+/// The glow of the Amp tubes against silence, Gain and the gate.
+namespace app;
+
+priv fn amp_defaults() -> Vec<f64> { [p.default for p in catalog.params(catalog.AMP)] }
+
+priv fn capture_defaults() -> Vec<f64> { [p.default for p in catalog.params(catalog.AMPCAP)] }
+
+priv fn amp_glow_names(r: Rig) -> str {
+    let names = Vec.filled<u8>(20000, 0)
+    let used = r.s.copy_names(mut names).to_u64()
+    std.text.from_utf8_slice(names[..used]) ?? ""
+}
+
+priv fn amp_glow_painted(r: Rig) -> str {
+    let bytes = Vec.filled<u8>(20000, 0)
+    let n = r.s.copy_text(mut bytes).to_u64()
+    std.text.from_utf8_slice(bytes[..n]) ?? ""
+}
+
+test "silence has the faint light of a heater" {
+    let v = amp_defaults()
+    let light = amp_glow_light(catalog.AMP, v, SILENT, SILENT)
+    assert light == AMP_GLOW_HEATER
+    let cap = amp_glow_light(catalog.AMPCAP, capture_defaults(), SILENT, SILENT)
+    assert cap == AMP_GLOW_HEATER
+}
+
+test "more gain glows brighter at the same input" {
+    let quiet = amp_defaults()
+    quiet[catalog.AMP_GAIN] = 20.0
+    let loud = amp_defaults()
+    loud[catalog.AMP_GAIN] = 80.0
+    let level = -18.0
+    let a = amp_glow_light(catalog.AMP, quiet, level, level + 3.0)
+    let b = amp_glow_light(catalog.AMP, loud, level, level + 3.0)
+    assert b > a && a > AMP_GLOW_HEATER
+}
+
+test "the gate closed is dark" {
+    let v = amp_defaults()
+    v[catalog.AMP_GATE] = 1.0
+    v[catalog.AMP_GATE_LEVEL] = -40.0
+    v[catalog.AMP_INPUT] = 0.0
+    assert amp_glow_light(catalog.AMP, v, -50.0, -48.0) == 0.0
+    let cap = capture_defaults()
+    cap[catalog.AMPCAP_GATE] = -40.0
+    cap[catalog.AMPCAP_INPUT] = 0.0
+    assert amp_glow_light(catalog.AMPCAP, cap, -50.0, -48.0) == 0.0
+}
+
+test "the amp picture has a name and leaves the settings reachable" {
+    let r = effects_rig()
+    add_named(mut r, "Amp")
+    r.redraw()
+    let names = amp_glow_names(r)
+    let painted = amp_glow_painted(r)
+    assert std.text.contains(names, "Amp tubes") || std.text.contains(painted, "Amp tubes")
+    assert r.controls("Gain").len() == 1
+    let id = edited(r)
+    assert r.m.song.set_device_param(id, catalog.AMP_GAIN.to_u32(), 90.0)
+    r.redraw()
+    let .Some(found) = r.m.song.device(id) else { assert false; return }
+    assert r.m.picture_plot(found.to_owned()).is_some()
+}

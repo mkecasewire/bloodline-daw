@@ -4,23 +4,38 @@ namespace app;
 priv const TINE_FIRST: u64 = 28
 priv const TINE_COUNT: u64 = 73
 
+// For a key that a layer strikes, whose own strength is not at hand.
+priv const TINE_MEDIUM: f64 = 0.7
+
+// How hard each key that sounds was hit, and 0 for the others.
 fn Model.tine_levels(m: Model, x: session.Device) -> [f64; 128] {
     let levels = [0.0f64; 128]
-    if !x.on { return levels }
     let .Some(track) = m.panel_track() else { return levels }
-    if m.live_track() == track.id {
-        for i in 0..128u64 { if m.live_play.held[i] { levels[i] = m.live_play.velocity } }
-    }
-    if !m.clock.playing || !m.song.project().audible(track) { return levels }
-    let beat = m.playhead()
-    for c in m.song.project().clips {
-        if c.track != track.id || c.mute.is_some() || beat < c.start || beat >= c.start + c.dur { continue }
-        let at = beat - c.start + c.offset
-        for n in m.song.clip_notes(c.id) ?? [] {
-            if !n.mute && n.start <= at && at < n.start + n.length && n.pitch >= 0 && n.pitch < 128 { levels[n.pitch.to_u64()] = n.velocity }
+    let down = m.grand_keys_down(x)
+    for i in 0..128u64 { if down[i] { levels[i] = if m.live_track() == track.id && m.live_play.held[i] { m.live_play.velocity } else { TINE_MEDIUM } } }
+    if !m.clock.playing { return levels }
+    let cell = m.playing(track.id)
+    if cell.now > 0.0 {
+        let id = cell.now.to_u32()
+        if m.song.cell_of(id) is .Some(c) && c.clip is .Some(clip) {
+            let beats = clip.beats(m.bpm())
+            m.tine_strengths(id, cell.progress * beats + clip.offset * beats / std.f64.max(1.0e-9, clip.dur), down, mut levels)
+        }
+    } else if cell.now == 0.0 {
+        let beat = m.playhead()
+        for c in m.song.project().clips {
+            if c.track == track.id && c.mute.is_none() && beat >= c.start && beat < c.start + c.dur { m.tine_strengths(c.id, beat - c.start + c.offset, down, mut levels) }
         }
     }
     levels
+}
+
+// Takes over the strength of the notes of a clip that sound at this beat of it.
+priv fn Model.tine_strengths(m: Model, clip: u32, at: f64, down: [bool; 128], mut levels: [f64; 128]) {
+    for n in m.song.clip_notes(clip) ?? [] {
+        if n.mute || n.start > at || at >= n.start + n.length || n.pitch < 0 || n.pitch >= 128 { continue }
+        if down[n.pitch.to_u64()] { levels[n.pitch.to_u64()] = n.velocity }
+    }
 }
 
 priv fn tine_warmth(strength: f64) -> f64 { std.f64.clamp((strength - 0.25) / 0.75, 0.0, 1.0) }

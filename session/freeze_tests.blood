@@ -243,6 +243,15 @@ test "a frozen track of an older song stays up to date when it follows one with 
     assert s.set_plugin_state(effect, two) && key_mark(old, 1) != key_mark(s.project(), 1)
 }
 
+test "a frozen track stays up to date when it follows one with a Bad line from before its output level" {
+    let s = ducked(false)
+    let effect = s.add_effect(2, catalog.BADLINE, 0) ?? 0
+    let old = s.project().to_owned()
+    for t in mut old.tracks { for d in mut t.effects { if d.id == effect { d.params.truncate(7) } } }
+    assert old != s.project() && key_mark(old, 1) == key_mark(s.project(), 1)
+    assert s.set_device_param(effect, 7, -6.0) && key_mark(old, 1) != key_mark(s.project(), 1)
+}
+
 test "a render is out of date once a followed track sounds different, and until it sounds as before" {
     for before in [false, true] {
         let s = ducked(before)
