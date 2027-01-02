@@ -2310,7 +2310,7 @@ SF2 and SFZ instruments use `177` to choose a file (0) or a folder (1) and `178`
 `app_zones_sfz` says as a ZIP: arg is twice the device, and one more for FLAC. `Session.set_zones` changes the zones of an instrument, which makes new material: the host then
 reads a whole plan and uploads the recordings.
 
-`188` chooses the Scala file of a tuning, with its keyboard map; `189` is kept for tunings.
+`188` chooses the Scala file of a tuning, with its keyboard map. `189` plays one or two keys of the tuning panel: arg is the first key, or the first plus 128 times one more than the second, or −1 to end them. The page plays them on the track that notes played by hand go to, so they follow the song's tuning.
 
 Browsers prepare each part of `engine.wasm` when it first runs, which takes longer than a block for the first notes of a sampled
 instrument. So the worklet plays a few on a second engine before there is sound (`web/warm.js`).

@@ -220,10 +220,19 @@ export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}
     if (pitch !== null) pressing('off', pitch, 0)
   }
 
+  // The keys the tuning panel is holding, at most two.
+  let tuned = []
+  function endTuned() {
+    const keys = tuned
+    tuned = []
+    const time = toAudioTime(context)
+    for (const pitch of keys) receive({ type: 'off', pitch, velocity: 0, time, channel: 0, source: 'tuning', deviceId: null })
+  }
+
   function losePressed() {
-    if (pointed === null || (this === document && !document.hidden)) return
-    endPressed()
-    lost = true
+    if (this === document && !document.hidden) return
+    if (pointed !== null) { endPressed(); lost = true }
+    if (tuned.length) endTuned()
   }
   const { window, document } = globalThis
   window?.addEventListener('blur', losePressed)
@@ -269,6 +278,7 @@ export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}
       input.releaseAll()
       endWritten()
       endPressed()
+      endTuned()
       if (track) rest()
       track = id
       separate = each
@@ -303,6 +313,18 @@ export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}
       if (pitch === null || lost || !track) return
       pointed = pitch
       pressing('on', pitch, velocity)
+    },
+
+    /**
+     * Plays one or two keys of the tuning panel, in place of those before. An empty list ends them.
+     * They follow the song's tuning, because they go to the track that notes played by hand go to.
+     */
+    hearTuning(keys, velocity = 0.8) {
+      endTuned()
+      if (!track || !keys.length) return
+      tuned = keys.filter((pitch) => pitch >= 0 && pitch <= 127)
+      const time = toAudioTime(context)
+      for (const pitch of tuned) receive({ type: 'on', pitch, velocity, time, channel: 0, source: 'tuning', deviceId: null })
     },
 
     /**
@@ -352,6 +374,7 @@ export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}
 
     releaseAll() {
       endPressed()
+      endTuned()
       pads.releaseAll()
       hands?.releaseAll()
       input.releaseAll()
@@ -359,6 +382,7 @@ export function createLivePlay({ context, play, repeat, wheels, pedal = () => {}
     },
     close() {
       endPressed()
+      endTuned()
       window?.removeEventListener('blur', losePressed)
       window?.removeEventListener('pagehide', losePressed)
       document?.removeEventListener('visibilitychange', losePressed)

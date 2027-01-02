@@ -11,6 +11,7 @@ takes the marks away.
 
 ## January 2027
 
+- **See a tuning as a circle.** **Tuning of the song…** draws the octave with each tone at its real place, and the usual twelve as thin marks. Click a tone to hear it, and a second to hear both. Point at two to read the step, and a ratio such as 3:2 when it is a simple one. See [Other tunings](tunings.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

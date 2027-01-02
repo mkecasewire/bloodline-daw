@@ -1,0 +1,299 @@
+/// The octave of the song's tuning as a circle: tones at their real places, the usual twelve as thin marks.
+namespace app;
+
+/// Request to the host: play one or two keys of the tuning, or end them. See docs/architecture.md.
+pub const HEAR_TUNING: u32 = 189
+
+/// How large the circle is in a wide window, and the smallest it becomes.
+pub const TUNING_CIRCLE: f64 = 352.0
+priv const TUNING_CIRCLE_MIN: f64 = 352.0
+/// Marks of a tone, in pixels. Small enough that 53 tones stay apart on the circle.
+pub const TUNING_MARK: f64 = 4.5
+/// The pressable square of a tone. Page checks ask for at least 18 pixels.
+priv const TUNING_HIT: f64 = 18.0
+priv const MARK_GAP: f64 = 1.0
+priv const MARK_INSET: f64 = 6.0
+/// Cents within which a step counts as a simple ratio.
+priv const RATIO_CENTS: f64 = 1.5
+
+/// One tone of the octave, with the key that plays it.
+@derive(Copy)
+pub struct TuningTone {
+    pub cents: f64
+    pub key: u32
+}
+
+/// What the circle remembers while the panel is open. None of it is in the song.
+pub struct TuningLook {
+    pub state: poraui.ChartState
+    /// The tones chosen by a click or the keyboard, at most two.
+    pub chosen: Vec<u64>
+    /// The tone under the pointer, if any.
+    pub over: Option<u64>
+    pub stamp: u64
+    /// What the host was last asked to play.
+    pub heard: f64 = -1.0
+}
+
+/// An empty circle, before the panel has drawn.
+pub fn TuningLook.new() -> TuningLook {
+    TuningLook { state: poraui.ChartState.new(), chosen: [], over: .None, stamp: 0 }
+}
+
+// The full ring that PoraUI draws as the octave.
+priv fn octave_chart() -> poraui.ChartData {
+    let categories: Vec<str> = [""]
+    let values: Vec<f64> = [1.0]
+    let series: Vec<poraui.ChartSeries> = [poraui.ChartSeries { label: "Octave", values }]
+    poraui.ChartData.new(move categories, move series, .Decimal).with_range(.Some(0.0), .Some(1.0))
+}
+
+/// The pitches of the 128 keys, equal temperament when the song has no tuning of its own.
+pub fn Model.tuning_places(m: Model) -> Vec<f64> {
+    if m.song.project().tuning is .Some(t) { t.keys.clone() } else { [i.to_f64() for i in 0..128i32] }
+}
+
+/// The note the scale begins on, 0 for C.
+pub fn Model.tuning_root_key(m: Model) -> u32 {
+    60 + if m.song.project().tuning is .Some(t) { t.root } else { 0 }
+}
+
+priv fn folded_cents(place: f64, base: f64) -> f64 {
+    let cents = (place - base) * 100.0
+    cents = cents - 1200.0 * std.f64.floor(cents / 1200.0)
+    if cents < 0.0 { cents += 1200.0 }
+    if cents >= 1199.5 { 0.0 } else { cents }
+}
+
+/// The tones of one octave, from the root, at their places in cents.
+pub fn octave_tones(places: [f64], root: u32) -> Vec<TuningTone> {
+    let start = if root < 128 { root } else { 60 }
+    let base = if start.to_u64() < places.len && places[start.to_u64()] >= 0.0 { places[start.to_u64()] } else { start.to_f64() }
+    let out: Vec<TuningTone> = []
+    for key in 0..128u32 {
+        if key.to_u64() >= places.len { break }
+        let place = places[key.to_u64()]
+        if place < 0.0 { continue }
+        let cents = folded_cents(place, base)
+        if out.view_of().find_index({ t => (t.cents - cents).abs() < 0.05 }) is .Some(i) {
+            if (key.to_i32() - start.to_i32()).abs() < (out[i].key.to_i32() - start.to_i32()).abs() {
+                out[i] = TuningTone { cents: out[i].cents, key }
+            }
+            continue
+        }
+        out.push(TuningTone { cents, key })
+    }
+    out.sort_by { a, b => if a.cents < b.cents { .Less } else if a.cents > b.cents { .Greater } else { .Equal } }
+    out
+}
+
+/// Where a place in cents lies on a circle of this diameter, 0 cents at the top, clockwise.
+pub fn tone_xy(cents: f64, size: f64) -> (f64, f64) {
+    let r = size * 0.5 - TUNING_HIT * 0.5 - MARK_INSET
+    let turn = cents / 1200.0 * std.f64.TAU - std.f64.TAU * 0.25
+    (size * 0.5 + r * std.f64.cos(turn), size * 0.5 + r * std.f64.sin(turn))
+}
+
+/// The twelve places of equal temperament, in cents.
+pub fn usual_marks() -> [f64; 12] { [0.0, 100.0, 200.0, 300.0, 400.0, 500.0, 600.0, 700.0, 800.0, 900.0, 1000.0, 1100.0] }
+
+/// How far two tones are, in cents, from the lower one up to the higher, within the octave.
+pub fn step_cents(a: f64, b: f64) -> f64 {
+    let lo = if a < b { a } else { b }
+    let hi = if a < b { b } else { a }
+    let d = hi - lo
+    d - 1200.0 * std.f64.floor(d / 1200.0)
+}
+
+priv fn gcd(a: u64, b: u64) -> u64 {
+    let (x, y) = (a, b)
+    while y != 0 { let t = x % y; x = y; y = t }
+    if x == 0 { 1 } else { x }
+}
+
+/// A simple ratio for a step, such as 3:2, when it is close enough to one.
+pub fn step_ratio(cents: f64) -> Option<str> {
+    if !(cents >= 0.0) || !cents.is_finite() { return .None }
+    let best: Option<(u64, u64, f64)> = .None
+    for d in 1..=16u64 {
+        for n in d..=(2 * d) {
+            let just = 1200.0 * std.f64.log2(n.to_f64() / d.to_f64())
+            let err = (just - cents).abs()
+            if err > RATIO_CENTS { continue }
+            let g = gcd(n, d)
+            let (nn, dd) = (n / g, d / g)
+            if best is .Some(b) && b.2 <= err { continue }
+            best = .Some((nn, dd, err))
+        }
+    }
+    if best is .Some(b) { .Some("${b.0}:${b.1}") } else { .None }
+}
+
+/// What pointing at two tones says: the size of the step, and a ratio when it is a simple one.
+pub fn step_words(a: f64, b: f64) -> str {
+    let cents = step_cents(a, b)
+    let n = std.f64.round(cents).to_u64()
+    if step_ratio(cents) is .Some(r) { "$n cents, $r" } else { "$n cents" }
+}
+
+/// True when neighbouring tones on a circle of this size leave a gap between their marks.
+pub fn tones_apart(tones: [TuningTone], size: f64) -> bool {
+    if tones.len() < 2 { return true }
+    let need = TUNING_MARK + MARK_GAP
+    for i in 0..tones.len() {
+        let a = tone_xy(tones[i].cents, size)
+        let b = tone_xy(tones[(i + 1) % tones.len()].cents, size)
+        let dx = a.0 - b.0
+        let dy = a.1 - b.1
+        if std.f64.sqrt(dx * dx + dy * dy) < need { return false }
+    }
+    true
+}
+
+/// True when every tone of equal temperament lies on one of the twelve marks.
+pub fn usual_on_marks(tones: [TuningTone]) -> bool {
+    if tones.len() != 12 { return false }
+    let marks = usual_marks()
+    for t in tones {
+        let hit = false
+        for m in marks { if (t.cents - m).abs() < 0.05 { hit = true } }
+        if !hit { return false }
+    }
+    true
+}
+
+/// The diameter of the circle in a window of this width.
+pub fn circle_size(window: f64) -> f64 {
+    std.f64.clamp(window - 48.0, TUNING_CIRCLE_MIN, TUNING_CIRCLE)
+}
+
+/// Packs one or two keys for request 189. −1 ends them.
+pub fn hear_pack(a: Option<u32>, b: Option<u32>) -> f64 {
+    let .Some(first) = a else { return -1.0 }
+    if first > 127 { return -1.0 }
+    if b is .Some(second) && second <= 127 && second != first { first.to_f64() + 128.0 * (second.to_f64() + 1.0) } else { first.to_f64() }
+}
+
+/// Rebuilds the ring when the song's tuning has changed, and drops choices that no longer exist.
+pub fn Model.sync_tuning_look(mut m: Model) {
+    let stamp = m.song.revision()
+    if m.tuning_look.stamp == stamp { return }
+    m.tuning_look.stamp = stamp
+    // A new tuning is a new set of tones: the places chosen on the last one no longer name the same pitches.
+    m.tuning_look.chosen = []
+    m.tuning_look.over = .None
+}
+
+/// Asks the host for the tones that are chosen, once for each change. The panel must be open.
+pub fn Model.sound_tuning(mut m: Model) {
+    m.sync_tuning_look()
+    let tones = octave_tones(m.tuning_places(), m.tuning_root_key())
+    let now = if m.menu is .Tuning && m.live_track() != 0 {
+        let a = if m.tuning_look.chosen.len() > 0 && m.tuning_look.chosen[0] < tones.len() { Option.Some(tones[m.tuning_look.chosen[0]].key) } else { Option<u32>.None }
+        let b = if m.tuning_look.chosen.len() > 1 && m.tuning_look.chosen[1] < tones.len() { Option.Some(tones[m.tuning_look.chosen[1]].key) } else { Option<u32>.None }
+        hear_pack(a, b)
+    } else { -1.0 }
+    if now == m.tuning_look.heard { return }
+    m.tuning_look.heard = now
+    m.ask(HEAR_TUNING, now)
+}
+
+/// Chooses a tone, plays it, and keeps a second one so the two sound together.
+pub fn Model.pick_tuning_tone(mut m: Model, index: u64) {
+    m.sync_tuning_look()
+    let tones = octave_tones(m.tuning_places(), m.tuning_root_key())
+    if index >= tones.len() { return }
+    if m.tuning_look.chosen.view_of().any({ i => i == index }) {
+        m.tuning_look.chosen = [i for i in m.tuning_look.chosen if i != index]
+    } else {
+        if m.tuning_look.chosen.len() >= 2 { let _ = m.tuning_look.chosen.try_remove(0) }
+        m.tuning_look.chosen.push(index)
+    }
+    m.tuning_look.over = .Some(index)
+    if m.live_track() == 0 { m.notice = "Select a track with an instrument to hear a tone." }
+    m.sound_tuning()
+}
+
+/// Draws the circle, the marks and the tones, with PoraUI's radial chart as the ring of the octave.
+pub fn draw_tuning_look(mut v: ui.View<Msg>, m: Model, size: f64) {
+    let tones = octave_tones(m.tuning_places(), m.tuning_root_key())
+    let t = pora_theme(m)
+    let spec = poraui.Radial { size: size.to_f32(), width: size.to_f32(), thickness: 10.0, legend: false, animate: false, ground: .Some(pora(FIELD)), disabled: true }
+    v.stack("circle", ui.Box { w: px(size), h: px(size) }) { mut v =>
+        v.stack("ring", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            poraui.radial_chart(mut v, "octave", "Octave", octave_chart(), m.tuning_look.state, t, spec) { event => Msg.Tuning { msg: .Chart { event } } }
+        }
+        let hole = (size * 0.5 - TUNING_HIT * 0.5 - MARK_INSET) * 0.42
+        v.stack("marks", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            v.canvas_static("ticks", ui.Size { w: size.to_f32(), h: size.to_f32() }) { mut c => paint_tuning_marks(mut c, tones.view_of(), size) }
+        }
+        v.stack("cover", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            block(mut v, size * 0.5 - hole, size * 0.5 - hole, hole * 2.0, hole * 2.0, rgb(FIELD))
+            let words = look_words(m, tones.view_of())
+            write(mut v, words, 36.0, size * 0.5 - 8.0, size - 72.0, 16.0, TEXT, ui.Font.aligned(11.0, 0, .Center))
+        }
+        for i in 0..tones.len() {
+            let tone = tones[i]
+            let (x, y) = tone_xy(tone.cents, size)
+            let on = m.tuning_look.chosen.view_of().any({ k => k == i })
+            let name = tuning_tone_name(m, tone)
+            placed(mut v, "tone$i", x - TUNING_HIT * 0.5, y - TUNING_HIT * 0.5) { mut v =>
+                let style = button_style(mut v, if on { .On } else { .Bare }, true, ui.Font.sized(0.0, 0))
+                v.button_box("press", name, px(TUNING_HIT), px(TUNING_HIT), style, Msg.Tuning { msg: .Tone { index: i } })
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "${std.f64.round(tone.cents).to_u64()} cents")
+                v.on_input(|move e| { match e.kind {
+                    .Move | .Focus => .Send(Msg.Tuning { msg: .Over { index: Option.Some(i) } })
+                    .Leave | .Blur => if m.tuning_look.over == Option.Some(i) { .Send(Msg.Tuning { msg: .Over { index: Option<u64>.None } }) } else { .Pass }
+                    _ => .Pass
+                } })
+            }
+        }
+    }
+}
+
+priv fn tuning_tone_name(m: Model, tone: TuningTone) -> str {
+    let cents = std.f64.round(tone.cents).to_u64()
+    let nearest = 100.0 * std.f64.round(tone.cents / 100.0)
+    if (tone.cents - nearest).abs() < 0.05 {
+        let step = std.f64.round(tone.cents / 100.0).to_i32()
+        "${m.tone(m.tuning_root_key().to_i32() + step)} $cents"
+    } else { "$cents" }
+}
+
+priv fn look_words(m: Model, tones: [TuningTone]) -> str {
+    if m.tuning_look.chosen.len() > 1 {
+        let (i, j) = (m.tuning_look.chosen[0], m.tuning_look.chosen[1])
+        if i < tones.len && j < tones.len { return step_words(tones[i].cents, tones[j].cents) }
+    }
+    if m.tuning_look.chosen.len() == 1 && m.tuning_look.over is .Some(j) && j != m.tuning_look.chosen[0] {
+        let i = m.tuning_look.chosen[0]
+        if i < tones.len && j < tones.len { return step_words(tones[i].cents, tones[j].cents) }
+    }
+    if m.tuning_look.over is .Some(i) && i < tones.len { return tuning_tone_name(m, tones[i]) }
+    if m.tuning_look.chosen.len() > 0 && m.tuning_look.chosen[0] < tones.len { return tuning_tone_name(m, tones[m.tuning_look.chosen[0]]) }
+    "Click a tone to hear it. Two play together."
+}
+
+priv fn paint_tuning_marks(mut c: ui.canvas.Ctx, tones: [TuningTone], size: f64) {
+    let hole = ((size * 0.5 - TUNING_HIT * 0.5 - MARK_INSET) * 0.42).to_f32()
+    let mid = (size * 0.5).to_f32()
+    let ink = rgb(FIELD)
+    let a = ui.canvas.Pt.new(mid - hole, mid - hole)
+    let b = ui.canvas.Pt.new(mid + hole, mid - hole)
+    let d = ui.canvas.Pt.new(mid + hole, mid + hole)
+    let e = ui.canvas.Pt.new(mid - hole, mid + hole)
+    c.tri_solid(a, b, d, ink, 0)
+    c.tri_solid(a, d, e, ink, 0)
+    for cents in usual_marks() {
+        let (x, y) = tone_xy(cents, size)
+        let inner = tone_xy(cents, size - 16.0)
+        c.line(ui.canvas.Pt.new(inner.0.to_f32(), inner.1.to_f32()), ui.canvas.Pt.new(x.to_f32(), y.to_f32()), ui.canvas.StrokeStyle { width: 1.0, ink: rgb(RULE) })
+    }
+    for t in tones {
+        let (x, y) = tone_xy(t.cents, size)
+        c.arc(ui.canvas.Pt.new(x.to_f32(), y.to_f32()), (TUNING_MARK * 0.45).to_f32(), 0.0, std.f32.TAU, ui.canvas.StrokeStyle { width: TUNING_MARK.to_f32() * 0.9, ink: rgb(LINK) })
+    }
+}

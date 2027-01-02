@@ -1065,6 +1065,8 @@ pub struct Model {
     pub late_names: LateNames = LateNames {}
     pub play_surface: PlaySurface = PlaySurface {}
     pub panel_keys: PanelKeys = PanelKeys {}
+    /// The circle of the tuning panel. Not saved.
+    pub tuning_look: TuningLook = TuningLook.new()
     pub rotor: Rotor = Rotor {}
     pub piano: PianoStrings = PianoStrings {}
     pub bass_hand: BassHand = BassHand {}
