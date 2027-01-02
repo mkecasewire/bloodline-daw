@@ -12,9 +12,9 @@ priv const THROW_HEAD_H: f64 = 44.0
 priv const THROW_FOOT_H: f64 = 20.0
 priv const THROW_CHART_TOP: f64 = 8.0
 priv const THROW_CHART_EDGE: f64 = 6.0
-/// What was thrown, and its echo behind it.
+/// What was thrown, and its echo behind it. The echo has no track's colour, because those get dark in the dark themes.
 priv const THROW_INK: u32 = KEY_DOWN
-priv const THROW_ECHO_INK: u32 = TRACK_COLOURS[0]
+priv const THROW_ECHO_INK: u32 = 0xC25A12
 
 /// One report: the peak of the sound and of its echo and room, in dB, and whether this sound was thrown.
 @derive(Copy)
@@ -140,6 +140,13 @@ pub fn draw_throw_moments(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f
             write(mut v, text, middle + at + 11.0, foot, 38.0, 13.0, DIM_TEXT, small)
         }
     }
+    // Below the chart, so that it does not cross out the values beside the pointer.
+    let y = std.f64.round(throw_level_y(h, threshold))
+    v.stack("threshold", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.decorative()
+        block(mut v, left, y, wide, 1.0, rgb(if auto { SIGNAL } else { RULE }))
+        block(mut v, left, y - 4.0, 6.0, 9.0, rgb(if auto { SIGNAL } else { RULE }))
+    }
     let seen = m.throwing.seen.view()
     if x.on && seen.device == x.id && seen.chart is .Some(data) {
         at_place(mut v, 2, left, THROW_HEAD_H) { mut v =>
@@ -164,12 +171,6 @@ pub fn draw_throw_moments(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f
             v.decorative()
             write(mut v, if x.on { "Play to see it" } else { "Switched off" }, left, throw_level_y(h, if threshold > -20.0 { -50.0 } else { -10.0 }) - 7.0, wide, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Center))
         }
-    }
-    let y = std.f64.round(throw_level_y(h, threshold))
-    v.stack("threshold", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        v.decorative()
-        block(mut v, left, y, wide, 1.0, rgb(if auto { SIGNAL } else { RULE }))
-        block(mut v, left, y - 4.0, 6.0, 9.0, rgb(if auto { SIGNAL } else { RULE }))
     }
     // Only the line takes the pointer, so that the chart can say what lies under it elsewhere. The keyboard has the slider beside it.
     at_place(mut v, 3, left, y - HANDLE_NEAR) { mut v =>

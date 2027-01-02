@@ -82,3 +82,20 @@ test "the threshold is a line to drag, as one step to undo, and the switch and t
     assert r.controls("Hold to throw").len() == 1 && r.controls("Hold to throw")[0].3 >= 32.0
     assert r.m.effect_meters.device == id
 }
+
+test "after the panel was closed, the picture of Throw begins anew" {
+    let (r, id) = metered("Throw")
+    hear_reports(mut r, id, throw_report(-12.0, -20.0, 1.0, 0.0, 0.0), 5)
+    let dock = r.m.dock.take()
+    r.m.check_watch()
+    r.m.dock = move dock
+    r.m.check_watch()
+    hear_reports(mut r, id, throw_report(-12.0, SILENT, 0.0, 0.0, 0.0), 2)
+    assert throw_drawn(r) == ("ss", 0)
+}
+
+test "the echo of Throw can be told from the ground in every theme" {
+    for theme in [Theme.Light, Theme.Dark, Theme.Contrast] {
+        assert wcag_contrast(theme_colour(theme, THROW_ECHO_INK), theme_colour(theme, FIELD)) >= 3.0
+    }
+}

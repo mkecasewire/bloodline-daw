@@ -51,6 +51,8 @@ pub fn Model.check_watch(mut m: Model) {
     m.effect_meters = EffectMeters { device: open }
     m.learning = NoiseLearning {}
     m.fitting = PhaseFitting {}
+    // What was heard before the panel was closed is older than the picture says.
+    m.throwing.seen.set(ThrowSeen {})
     m.ask(WATCH, open.to_f64())
 }
 
