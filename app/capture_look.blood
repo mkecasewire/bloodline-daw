@@ -141,14 +141,14 @@ pub fn draw_captured(mut v: ui.View<Msg>, m: Model) {
     v.col("captured", ui.Box { w: .Fill, h: px(h), style: bg }) { mut v =>
         block(mut v, 0.0, 0.0, m.w, 1.0, rgb(RULE))
         v.row("words", ui.Box { w: .Fill, h: px(CAPTURED_LOW_H), gap: 10.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v =>
-            poraui.chip(mut v, "state", if m.clock.playing { "Capturing" } else { "Ready" }, theme, poraui.Chip { color: .Danger, variant: .Primary, size: .Sm })
+            poraui.chip(mut v, "state", chip_text(if m.clock.playing { "Capturing" } else { "Ready" }), theme, poraui.Chip { color: .Danger, variant: .Primary, size: .Sm })
             let through = if m.w >= 900.0 { t.through } else { Option<f64>.None }
             let room = m.w - 110.0 - if through.is_some() { 190.0 } else { 0.0 }
             let text = captured_words(mut v, t, m.bars(), room)
             let style = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(TEXT)) })
             v.text_box("text", text, .Fill, px(16.0), style)
             if through is .Some(x) {
-                poraui.progress_bar(mut v, "through", "Through the song", .Some(x.to_f32()), theme, poraui.Progress { width: 170.0, height: 4.0 })
+                poraui.progress_bar(mut v, "through", "${std.f64.round(x * 100.0).to_u64()}% through the song", .Some(x.to_f32()), theme, poraui.Progress { width: 170.0, height: 4.0, show_value: false })
             }
         }
         if h < CAPTURED_H { return }
@@ -179,6 +179,9 @@ priv fn captured_words(mut v: ui.View<Msg>, t: CapturedSong, meter: session.Mete
     if n == 0 { return start }
     "$start: ${std.text.join(names[0..n].to_vec(), ", ")}${if n < names.len() { " and ${names.len() - n} more" } else { "" }}"
 }
+
+// A chip guesses the width of its text, and cuts words with wide letters at both ends. Two spaces that do not break give them room.
+priv fn chip_text(text: str) -> str { "\u{A0}$text\u{A0}" }
 
 // How many names fit beside each other, where each takes `more` besides its letters.
 priv fn fitting(mut v: ui.View<Msg>, names: [str], room: f64, more: f64, size: f32) -> u64 {
@@ -251,16 +254,16 @@ pub fn ask_capture(mut v: ui.View<Msg>, m: Model) {
     let w = std.f64.min(CAPTURE_CARD_W, m.w - 16.0)
     let inner = w - 28.0
     let picture = if t.tracks.is_empty() { 0.0 } else { CAPTURED_RULER + std.f64.min(72.0, t.tracks.len().to_f64() * (CAPTURED_NAME_H + 4.0)) + 2.0 }
-    let h = 146.0 + 28.0 + if picture > 0.0 { picture + 8.0 } else { 0.0 } + if over.is_empty() { 0.0 } else { 24.0 }
+    let h = 158.0 + if picture > 0.0 { picture + 8.0 } else { 0.0 } + if over.is_empty() { 0.0 } else { 24.0 }
     panel(mut v, m, (m.w - w) / 2.0, std.f64.max(8.0, (m.h - h) / 3.0), w, h) { mut v =>
         poraui.card(mut v, "ask", theme, poraui.Card { padding: 14.0, gap: 8.0, bordered: false }) { mut v =>
             v.col("title", ui.Box { h: px(18.0) }) { mut v => poraui.card_title(mut v, "Put this performance into the song?", theme) }
             whole_line(mut v, "long", "${t.long_text(m.bars())} long. It goes to ${t.place_text(m.bars())} of the song.", 12.0, 0, TEXT)
             v.row("tracks", ui.Box { h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
                 let names = t.names()
-                let n = fitting(mut v, names, inner - 70.0, 22.0, theme.font_xs)
-                for i in 0..n { poraui.chip(mut v, "track$i", names[i], theme, poraui.Chip {}) }
-                if n < names.len() { poraui.chip(mut v, "more", if n == 0 { "${names.len()} tracks" } else { "${names.len() - n} more" }, theme, poraui.Chip { variant: .Tertiary }) }
+                let n = fitting(mut v, names, inner - 76.0, 28.0, theme.font_xs)
+                for i in 0..n { poraui.chip(mut v, "track$i", chip_text(names[i]), theme, poraui.Chip {}) }
+                if n < names.len() { poraui.chip(mut v, "more", chip_text(if n == 0 { "${names.len()} tracks" } else { "${names.len() - n} more" }), theme, poraui.Chip { variant: .Tertiary }) }
             }
             if picture > 0.0 {
                 let (first, end) = t.bars(m.bars())

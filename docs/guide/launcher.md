@@ -348,7 +348,7 @@ played a cell, a thin line where you stopped it, and dots for the notes you play
 
 At the end a card says how long the performance is, which tracks are in it, where in the song it goes and what it would replace.
 Choose **Add to song**, **Discard**, or **Not now** to decide later with the **Capture** button. If it replaces nothing, pressing
-a [pad](#launch-with-pads-and-number-keys) for **Capture** once more adds it too. A performance that waits is not saved with the project.
+a pad for **Capture** once more adds it too. A performance that waits is not saved with the project.
 
 Moves of the crossfader go into its automation lane, without turning on **Write**.
 
