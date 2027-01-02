@@ -1,0 +1,101 @@
+/// The sentence of Bad line against damage, and a lost packet against the gap in the sound.
+namespace app;
+
+priv fn bad_line_words_report(before: f64, after: f64) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(70, -30.0)
+    out[0] = std.f64.max(0.0, before - after).to_f32()
+    out[68] = before.to_f32()
+    out[69] = after.to_f32()
+    out
+}
+
+priv fn peak_db(samples: [f32]) -> f64 {
+    let peak = 0.0f32
+    for x in samples { peak = std.f32.max(peak, x.abs()) }
+    if peak <= 1.0e-6 { SILENT } else { 20.0 * std.f64.log10(peak.to_f64()) }
+}
+
+test "damage 0 leaves the sentence whole" {
+    let line = "Can you hear me on this line?"
+    assert bad_line_words_heard(line, 0.0, true, 0.0, 80.0, 4, false) == line
+    assert bad_line_words_heard(line, 0.0, false, 1.0, 0.0, 9, true) == line
+    let r = effects_rig()
+    add_named(mut r, "Bad line")
+    let id = edited(r)
+    assert r.m.song.set_device_param(id, 1, 0.0)
+    r.redraw()
+    let .Some(found) = r.m.song.device(id) else { assert false; return }
+    let x = found.to_owned()
+    assert bad_line_words_line(r.m) == "Can you hear me on this line?"
+    assert bad_line_words_heard(bad_line_words_line(r.m), r.m.heard(x).params[1], true, 0.0, 40.0, 1, false) == bad_line_words_line(r.m)
+}
+
+test "a lost packet and the gap in the sound are at the same time" {
+    let .Some(d) = move fx.Device.new(catalog.BADLINE, 48000.0) else { assert false; return }
+    d.set_seed(7)
+    assert d.set(0, 1.0) && d.set(1, 40.0) && d.set(2, 100.0) && d.set(3, 5.0) && d.set(4, 80.0) && d.set(5, 0.0) && d.set(6, 0.0)
+    let block: u64 = 1600
+    let heard_gap = false
+    let seen_gap = false
+    for step in 0..90u64 {
+        let left = [(0.35 * std.f64.sin(std.f64.TAU * 220.0 * (step * block + i).to_f64() / 48000.0)).to_f32() for i in 0..block]
+        let right = left.clone()
+        let before = peak_db(left)
+        d.process(mut left, mut right)
+        let after = peak_db(left)
+        let gap = before > BAD_LINE_WORDS_HEARD && after < before - BAD_LINE_WORDS_DROP
+        let lost = bad_line_words_lost(before, after)
+        assert gap == lost
+        if gap { heard_gap = true }
+        if lost { seen_gap = true }
+    }
+    assert heard_gap && seen_gap
+}
+
+priv fn bad_line_words_painted(r: Rig) -> str {
+    let bytes = Vec.filled(65536, 0u8)
+    let n = r.s.copy_text(mut bytes).to_u64()
+    assert n <= bytes.len()
+    std.text.from_utf8_slice(bytes[..n]) ?? ""
+}
+
+test "the picture paints the sentence beside the settings" {
+    let r = effects_rig()
+    add_named(mut r, "Bad line")
+    r.redraw()
+    let text = bad_line_words_painted(r)
+    assert text.contains("Can you hear me on this line?")
+    assert text.contains("The line is quiet.")
+    assert text.contains("How bad the line is")
+}
+
+test "a filled packet repeats letters and keeps the sentence as long" {
+    let line = "Can you hear me on this line?"
+    let shown = bad_line_words_heard(line, 100.0, true, 1.0, 0.0, 0, true)
+    assert shown != line
+    assert bad_line_words_letters(shown).len() == bad_line_words_letters(line).len()
+    assert !shown.contains("  ")
+    let dropped = bad_line_words_heard(line, 100.0, true, 0.0, 0.0, 0, true)
+    assert dropped != shown
+}
+
+test "a filled gap holds the sound after while the sound in moved" {
+    assert bad_line_words_filled_report(1.0, -6.0, -8.0, -12.0, -8.2)
+    assert !bad_line_words_filled_report(0.0, -6.0, -8.0, -12.0, -8.2)
+    assert !bad_line_words_filled_report(1.0, -6.0, -20.0, -6.2, -8.0)
+}
+
+test "the line sung now is the sentence, and a lost packet drops letters" {
+    let r = effects_rig()
+    add_named(mut r, "Bad line")
+    let id = edited(r)
+    assert r.m.song.set_lyrics([session.LyricLine { text: "Paper boats on a copper sea", beat: .Some(0.0) }])
+    r.m.marker = 0.0
+    assert bad_line_words_line(r.m) == "Paper boats on a copper sea"
+    assert r.m.song.set_device_param(id, 1, 100.0) && r.m.song.set_device_param(id, 2, 100.0) && r.m.song.set_device_param(id, 5, 0.0)
+    r.m.check_watch()
+    assert r.m.measured_effect(id, bad_line_words_report(-6.0, -40.0))
+    let shown = bad_line_words_heard(bad_line_words_line(r.m), 100.0, true, 0.0, 0.0, 0, true)
+    assert shown != bad_line_words_line(r.m)
+    assert shown.contains(" ")
+}

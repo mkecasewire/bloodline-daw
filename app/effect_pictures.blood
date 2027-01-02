@@ -24,6 +24,7 @@ priv const HIT_BEFORE: f64 = 0.03
 priv fn has_drawing(kind: u32) -> bool {
     kind == catalog.DUCKER || has_levels(kind) || kind == catalog.DELAY || kind == catalog.REVERB || kind == catalog.SATURATOR
         || kind == catalog.BITCRUSHER || kind == catalog.TRANSIENT_SHAPER || kind == catalog.STEREO_TOOL || goes_round(kind)
+        || kind == catalog.BADLINE
 }
 
 /// Whether the picture is the level in against the level out.
@@ -199,13 +200,14 @@ priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Devic
     v.col("picture", ui.Box { w: px(g.w + 12.0), h: .Fill }) { mut v =>
         let bg = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(RULE)), corners: .Sharp, clip_children: true })
         v.stack("box", ui.Box { w: px(g.w), h: px(g.h), style: bg }) { mut v =>
-            v.decorative()
+            if x.kind != catalog.BADLINE { v.decorative() }
             if has_levels(x.kind) { draw_levels(mut v, m, g, x, stored) }
             else if x.kind == catalog.DELAY { draw_echoes(mut v, m, g, x.params) }
             else if x.kind == catalog.REVERB { draw_tail(mut v, m, g, x.params) }
             else if x.kind == catalog.SATURATOR || x.kind == catalog.BITCRUSHER { draw_wave(mut v, m, g, x) }
             else if x.kind == catalog.TRANSIENT_SHAPER { draw_hit(mut v, g, x.params) }
             else if x.kind == catalog.STEREO_TOOL { draw_width(mut v, g, x.params) }
+            else if x.kind == catalog.BADLINE { bad_line_words_show(mut v, m, m.heard(stored), g.w, g.h) }
             else { draw_rounds(mut v, m, g, x) }
         }
         if has_levels(x.kind) { v.on_input(|move e| { pointer(m, e, .Curve) }) }

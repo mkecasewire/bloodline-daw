@@ -1,0 +1,188 @@
+/// How bad the Bad line connection is: a sentence that loses, repeats or mixes letters where the call does, and the packets
+/// that came or were lost. The settings are those that sound now; the meters are what the open effect measured.
+namespace app;
+
+/// A sentence of our own, used when the song has no line sung now.
+priv const BAD_LINE_WORDS_OWN: str = "Can you hear me on this line?"
+/// How far the sound after the effect must fall below the sound before it, in dB, for a packet to count as lost.
+priv const BAD_LINE_WORDS_DROP: f64 = 12.0
+/// Quietest peak that still counts as sound coming in, in dB.
+priv const BAD_LINE_WORDS_HEARD: f64 = -60.0
+/// Packets in the row, at most. Three seconds of reports, as the moving meter keeps.
+priv const BAD_LINE_WORDS_PACKETS: u64 = 90
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+// Character-slice scramble from ascii_glitch_ripple: a deterministic glyph from the letter, the tick and the place.
+priv const BAD_LINE_WORDS_GLYPHS: str = "#%&@*=+:.?!"
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+priv fn bad_line_words_glyph(lead: u64, tick: u64, i: u64) -> str {
+    let glyphs = BAD_LINE_WORDS_GLYPHS
+    let glyph_idx = (lead + (tick % glyphs.len()) + (i % glyphs.len())) % glyphs.len()
+    glyphs[glyph_idx..glyph_idx + 1].clone()
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+// Walks the text as letters, not bytes, so a lyric in any script stays whole when damage is 0.
+priv fn bad_line_words_letters(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in text.chars() { out.push(std.text.from_scalar(c)) }
+    out
+}
+
+/// The line the picture shows: the lyric sung now, or a sentence of our own.
+priv fn bad_line_words_line(m: Model) -> str {
+    if m.lyric_now() is .Some(i) {
+        let text = m.lyric_text(i)
+        if !text.is_empty() { return text }
+    }
+    BAD_LINE_WORDS_OWN.clone()
+}
+
+/// True when a report is a lost packet: sound came in, and a gap came out.
+priv fn bad_line_words_lost(before: f64, after: f64) -> bool {
+    before > BAD_LINE_WORDS_HEARD && after < before - BAD_LINE_WORDS_DROP
+}
+
+/// True when nothing is coming in, so the picture rests.
+priv fn bad_line_words_rests(before: f64) -> bool { before <= BAD_LINE_WORDS_HEARD }
+
+// Which letters the damage hits. About `damage` percent of them, from a hash of the place.
+priv fn bad_line_words_hit(i: u64, damage: f64, tick: u64) -> bool {
+    if damage <= 0.0 { return false }
+    let n = (i.wrapping_mul(17) + tick.wrapping_mul(13) + 3) % 100
+    n.to_f64() < damage
+}
+
+/// The sentence as the line sounds: whole at damage 0; otherwise letters lost, repeated or mixed where the call does that.
+priv fn bad_line_words_heard(text: str, damage: f64, lost: bool, fill: f64, noise: f64, tick: u64, calm: bool) -> str {
+    if damage <= 0.0 || text.is_empty() { return text.clone() }
+    let letters = bad_line_words_letters(text)
+    let wave = if calm { 0 } else { tick }
+    let out = ""
+    for i in 0..letters.len() {
+        let ch = letters[i].clone()
+        if ch == " " || !bad_line_words_hit(i, damage, wave) { out.push(ch); continue }
+        if lost && fill < 0.5 { out.push(" "); continue }
+        if lost {
+            // Repeat the last sounded letter, not a space, so a filled gap still looks like a repeat.
+            let prev = i
+            for back in 1..i + 1 {
+                if letters[i - back] != " " { prev = i - back; break }
+            }
+            out.push(letters[prev].clone())
+            continue
+        }
+        if noise > 0.0 {
+            let lead = if ch.is_empty() { 0 } else { std.text.byte(ch, 0).to_u64() }
+            out.push(bad_line_words_glyph(lead, wave, i))
+            continue
+        }
+        // Tiny file and a call with no gap still wear the letters, by the damage.
+        let lead = if ch.is_empty() { 0 } else { std.text.byte(ch, 0).to_u64() }
+        out.push(bad_line_words_glyph(lead, wave, i))
+    }
+    out
+}
+
+// Peaks of the newest report, or silence when the host has not measured this effect.
+priv fn bad_line_words_peaks(m: Model, id: u32) -> (f64, f64) {
+    let e = m.effect_meters
+    if e.device != id || e.passed.is_empty() { return (SILENT, SILENT) }
+    let p = e.passed[e.passed.len() - 1]
+    (p.before, p.after)
+}
+
+// Whether a report is a filled gap: Repeat is on, sound came in, and the sound after stayed while the sound in moved,
+// or the sound after no longer follows the sound in.
+priv fn bad_line_words_filled_report(fill: f64, before: f64, after: f64, was_before: f64, was_after: f64) -> bool {
+    if fill < 0.5 || before <= BAD_LINE_WORDS_HEARD { return false }
+    let held = std.f64.abs(after - was_after) < 1.5 && std.f64.abs(before - was_before) > 1.0
+    let stale = std.f64.abs(after - before) > 3.0 && std.f64.abs(after - was_after) < 2.0
+    held || stale
+}
+
+// Whether a recent report is a filled gap.
+priv fn bad_line_words_filled(m: Model, id: u32, fill: f64) -> bool {
+    let e = m.effect_meters
+    if e.device != id || e.passed.len() < 2 { return false }
+    let last = e.passed.len() - 1
+    let from = if last > 3 { last - 3 } else { 1 }
+    for i in from..last + 1 {
+        let now = e.passed[i]
+        let was = e.passed[i - 1]
+        if bad_line_words_filled_report(fill, now.before, now.after, was.before, was.after) { return true }
+    }
+    false
+}
+
+// Whether a recent report is a lost packet.
+priv fn bad_line_words_lost_now(m: Model, id: u32) -> bool {
+    let e = m.effect_meters
+    if e.device != id || e.passed.is_empty() { return false }
+    let last = e.passed.len() - 1
+    let from = if last > 2 { last - 2 } else { 0 }
+    for i in from..last + 1 {
+        let p = e.passed[i]
+        if bad_line_words_lost(p.before, p.after) { return true }
+    }
+    false
+}
+
+// One packet as a triangle: up when it came, down when it was lost. Shared corners so Canvas 2D has no seam.
+priv fn bad_line_words_packet(mut ctx: ui.canvas.Ctx, x: f64, y: f64, s: f64, lost: bool, ink: ui.Color) {
+    let (ax, ay, bx, by, cx, cy) = if lost {
+        (x, y, x + s, y, x + s / 2.0, y + s)
+    } else {
+        (x, y + s, x + s, y + s, x + s / 2.0, y)
+    }
+    ctx.tri_solid(ui.canvas.Pt.new(ax.to_f32(), ay.to_f32()), ui.canvas.Pt.new(bx.to_f32(), by.to_f32()), ui.canvas.Pt.new(cx.to_f32(), cy.to_f32()), ink, 0)
+}
+
+/// Draws how bad the Bad line connection is, at this width and height.
+pub fn bad_line_words_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    if w < 8.0 || h < 8.0 { return }
+    let heard = m.heard(x)
+    let damage = heard.params[1] * heard.params[2] / 100.0
+    let fill = heard.params[5]
+    let noise = heard.params[6]
+    let mode = heard.params[0]
+    let (before, after) = bad_line_words_peaks(m, heard.id)
+    let rests = bad_line_words_rests(before) || !heard.on
+    let lost = !rests && (bad_line_words_lost(before, after) || bad_line_words_lost_now(m, heard.id))
+    let filled = !rests && bad_line_words_filled(m, heard.id, fill)
+    let mixing = !rests && noise > 0.0 && mode > 1.0
+    let tick = if m.prefs.calm || rests { 0 } else { m.effect_meters.passed.len() }
+    let line = bad_line_words_line(m)
+    let shown = if rests || damage <= 0.0 || !(lost || filled || mixing) { line.clone() } else { bad_line_words_heard(line, damage, lost || filled, fill, if mixing { noise } else { 0.0 }, tick, m.prefs.calm) }
+    let pad = 8.0
+    let row_h = std.f64.max(10.0, std.f64.min(18.0, h * 0.22))
+    // Text is painted on the open box only while that box is still the last node. The packet canvas adds a node, so the words go first.
+    let letters = std.num.max(1u64, bad_line_words_letters(shown).len())
+    let fit = (w - pad * 2.0) / (letters.to_f64() * 0.62)
+    let size = std.f64.max(9.0, std.f64.min(22.0, std.f64.min((h - row_h - pad * 2.0) * 0.45, fit)))
+    let ink = if rests || damage <= 0.0 { TEXT } else if lost { RED } else { TEXT }
+    let state = if rests { "The line is quiet." } else if lost && fill < 0.5 { "A packet was lost." } else if filled || lost { "A packet was filled." } else if mixing { "The line adds noise." } else { "The packets came through." }
+    // describe_label names the last closed node, so the words sit in a box of their own and the name follows that box.
+    v.stack("bad line words", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        write(mut v, shown, pad, row_h + pad, w - pad * 2.0, size + 6.0, ink, ui.Font.sized(size.to_f32(), ui.FACE_TABULAR_MONO))
+        write(mut v, state, pad, h - 18.0, w - pad * 2.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        let packets = if rests || m.effect_meters.device != heard.id { [] } else { m.effect_meters.passed.clone() }
+        let n = std.num.min(BAD_LINE_WORDS_PACKETS, packets.len())
+        let from = packets.len() - n
+        if n > 0 && w > pad * 2.0 {
+            let each = (w - pad * 2.0) / n.to_f64()
+            let packet_s = std.f64.max(4.0, std.f64.min(row_h - 2.0, each - 1.0))
+            v.canvas("packets", ui.Size { w: w.to_f32(), h: row_h.to_f32() }) { mut ctx, _ =>
+                for i in 0..n {
+                    let p = packets[from + i]
+                    let was = if from + i > 0 { packets[from + i - 1] } else { p }
+                    let gone = bad_line_words_lost(p.before, p.after) || bad_line_words_filled_report(fill, p.before, p.after, was.before, was.after)
+                    let ink = rgb(if gone { RED } else { LINK })
+                    bad_line_words_packet(mut ctx, pad + i.to_f64() * each, 2.0, packet_s, gone, ink)
+                }
+            }
+        }
+    }
+    v.describe_label("How bad the line is: $shown")
+}

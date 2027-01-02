@@ -252,8 +252,11 @@ export function createChanges(now = () => performance.now()) {
       const { strokeCount = 0 } = frame
       const strokes = new Uint32Array(strokeCount * STROKE_WORDS)
       bytes(strokes).set(bytes(frame.strokes).subarray(0, 4 * strokes.length))
+      const triCount = frame.triCount ?? 0
+      const tris = new Uint8Array(triCount * STRIDE.tri)
+      if (frame.tris) tris.set(bytes(frame.tris).subarray(0, tris.length))
       last = {
-        keys, quads, clips, strokes, runs, cells: [null, null], boxes: [null, null],
+        keys, quads, clips, strokes, tris, runs, cells: [null, null], boxes: [null, null],
         quadsOf: sorted(count, (i) => quads[i * WORDS + QUAD.flags / 4] & QUAD_OVERLAY),
         strokesOf: sorted(strokeCount, (i) => strokes[i * STROKE_WORDS + STROKE.meta / 4 + 2] & QUAD_OVERLAY),
         runsOf: sorted(runs.length, (i) => runs[i].overlay),
@@ -261,7 +264,7 @@ export function createChanges(now = () => performance.now()) {
       // Never the array that `last` holds now: after `forget` it would be written over, and the next change would not be seen.
       spare = before?.quads ?? new Uint32Array(0)
       if (!before) return [null, null]
-      if (!sameList(before.clips, clips)) return [null, null]
+      if (!sameList(before.clips, clips) || !sameList(before.tris, tris)) return [null, null]
       return [0, 1].map((layer) => {
         if (before.keys[layer] !== keys[layer]) return null
         const region = createRegion(width, height)
