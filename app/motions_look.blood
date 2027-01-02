@@ -160,7 +160,9 @@ priv fn draw_amount(mut v: ui.View<Msg>, m: Model, of: session.Control, now: ses
     let signed = catalog.has_direction(now.shape)
     let value = (now.depth * 100.0).to_f32()
     v.col("amount-look", ui.Box { w: px(w) }) { mut v =>
-        write(mut v, "Amount  ${short_number(now.depth * 100.0, 0)}%", 0.0, 0.0, w, 14.0, TEXT, ui.Font.sized(11.0, 0))
+        v.stack("amount-name", ui.Box { w: px(w), h: px(16.0) }) { mut v =>
+            write(mut v, "Amount  ${short_number(now.depth * 100.0, 0)}%", 0.0, 0.0, w, 14.0, TEXT, ui.Font.sized(11.0, 0))
+        }
         v.stack("amount", ui.Box { w: px(w), h: px(28.0) }) { mut v =>
             poraui.slider(mut v, "amount", "Amount", value, theme, poraui.Slider {
                 min: if signed { -100.0 } else { 0.0 }, max: 100.0, step: 1.0, width: w.to_f32(), show_label: false, disabled: true
