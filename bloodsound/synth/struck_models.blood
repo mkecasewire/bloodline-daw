@@ -83,138 +83,144 @@ pub fn StruckModel.fixed_body_hit(m: StruckModel) -> bool {
     }
 }
 
-/// Tables of all measured pitches of `m`, lowest first.
-pub fn struck_tables(m: StruckModel) -> Vec<StruckTable> {
+/// Adds the table of the next measured pitch of `m` to `into`, lowest first. False when it has all.
+priv fn struck_tables_step(m: StruckModel, mut into: Vec<StruckTable>) -> bool {
     match m {
-        .UprightBass => [
-            StruckTable.decode(UB_24), StruckTable.decode(UB_31), StruckTable.decode(UB_34), StruckTable.decode(UB_38),
-            StruckTable.decode(UB_41), StruckTable.decode(UB_45), StruckTable.decode(UB_48), StruckTable.decode(UB_55),
-            StruckTable.decode(UB_57),
-        ]
-        .ElectricBass => [
-            StruckTable.decode(EB_28), StruckTable.decode(EB_31), StruckTable.decode(EB_34), StruckTable.decode(EB_40),
-            StruckTable.decode(EB_46), StruckTable.decode(EB_49), StruckTable.decode(EB_52), StruckTable.decode(EB_55),
-            StruckTable.decode(EB_61), StruckTable.decode(EB_64),
-        ]
-        .Archtop => [
-            StruckTable.decode(JG_42), StruckTable.decode(JG_45), StruckTable.decode(JG_48), StruckTable.decode(JG_51),
-            StruckTable.decode(JG_57), StruckTable.decode(JG_63), StruckTable.decode(JG_66), StruckTable.decode(JG_69),
-            StruckTable.decode(JG_72), StruckTable.decode(JG_75), StruckTable.decode(JG_81),
-        ]
-        .Vibraphone => [
-            StruckTable.decode(VB_51), StruckTable.decode(VB_54), StruckTable.decode(VB_57), StruckTable.decode(VB_60),
-            StruckTable.decode(VB_63), StruckTable.decode(VB_65), StruckTable.decode(VB_68), StruckTable.decode(VB_71),
-            StruckTable.decode(VB_73), StruckTable.decode(VB_79), StruckTable.decode(VB_84), StruckTable.decode(VB_89),
-        ]
-        .Marimba => [
-            StruckTable.decode(MB_36), StruckTable.decode(MB_39), StruckTable.decode(MB_43), StruckTable.decode(MB_46),
-            StruckTable.decode(MB_48), StruckTable.decode(MB_52), StruckTable.decode(MB_54), StruckTable.decode(MB_59),
-            StruckTable.decode(MB_62), StruckTable.decode(MB_64), StruckTable.decode(MB_68), StruckTable.decode(MB_73),
-            StruckTable.decode(MB_76), StruckTable.decode(MB_81), StruckTable.decode(MB_85), StruckTable.decode(MB_90),
-            StruckTable.decode(MB_96),
-        ]
-        .Kalimba => [
-            StruckTable.decode(KAL_51), StruckTable.decode(KAL_53), StruckTable.decode(KAL_55), StruckTable.decode(KAL_58),
-            StruckTable.decode(KAL_61), StruckTable.decode(KAL_63), StruckTable.decode(KAL_65), StruckTable.decode(KAL_67),
-            StruckTable.decode(KAL_70), StruckTable.decode(KAL_73), StruckTable.decode(KAL_75), StruckTable.decode(KAL_77),
-            StruckTable.decode(KAL_79), StruckTable.decode(KAL_82), StruckTable.decode(KAL_85), StruckTable.decode(KAL_88),
-            StruckTable.decode(KAL_90), StruckTable.decode(KAL_92),
-        ]
-        .SoftGrand => [
-            StruckTable.decode(FG_28), StruckTable.decode(FG_32), StruckTable.decode(FG_36), StruckTable.decode(FG_40),
-            StruckTable.decode(FG_44), StruckTable.decode(FG_48), StruckTable.decode(FG_52), StruckTable.decode(FG_56),
-            StruckTable.decode(FG_60), StruckTable.decode(FG_64), StruckTable.decode(FG_68), StruckTable.decode(FG_72),
-            StruckTable.decode(FG_76), StruckTable.decode(FG_80), StruckTable.decode(FG_84), StruckTable.decode(FG_88),
-            StruckTable.decode(FG_92), StruckTable.decode(FG_96),
-        ]
-        .Acoustic => [
-            StruckTable.decode(AG_41), StruckTable.decode(AG_43), StruckTable.decode(AG_45), StruckTable.decode(AG_48),
-            StruckTable.decode(AG_50), StruckTable.decode(AG_54), StruckTable.decode(AG_57), StruckTable.decode(AG_59),
-            StruckTable.decode(AG_62), StruckTable.decode(AG_64), StruckTable.decode(AG_68), StruckTable.decode(AG_72),
-            StruckTable.decode(AG_75), StruckTable.decode(AG_78), StruckTable.decode(AG_81), StruckTable.decode(AG_84),
-        ]
-        .Nylon => [
-            StruckTable.decode(NG_40), StruckTable.decode(NG_44), StruckTable.decode(NG_46), StruckTable.decode(NG_49),
-            StruckTable.decode(NG_51), StruckTable.decode(NG_53), StruckTable.decode(NG_56), StruckTable.decode(NG_59),
-            StruckTable.decode(NG_61), StruckTable.decode(NG_64), StruckTable.decode(NG_67), StruckTable.decode(NG_70),
-            StruckTable.decode(NG_73), StruckTable.decode(NG_76), StruckTable.decode(NG_80), StruckTable.decode(NG_82),
-        ]
-        .Mandolin => [
-            StruckTable.decode(MN_60), StruckTable.decode(MN_62), StruckTable.decode(MN_67), StruckTable.decode(MN_69),
-            StruckTable.decode(MN_74), StruckTable.decode(MN_86), StruckTable.decode(MN_88),
-        ]
-        .Celesta => [
-            StruckTable.decode(BLD_CL_62), StruckTable.decode(BLD_CL_64), StruckTable.decode(BLD_CL_68), StruckTable.decode(BLD_CL_70),
-            StruckTable.decode(BLD_CL_74), StruckTable.decode(BLD_CL_76), StruckTable.decode(BLD_CL_78), StruckTable.decode(BLD_CL_82),
-            StruckTable.decode(BLD_CL_86), StruckTable.decode(BLD_CL_88), StruckTable.decode(BLD_CL_92), StruckTable.decode(BLD_CL_94),
-            StruckTable.decode(BLD_CL_98), StruckTable.decode(BLD_CL_100), StruckTable.decode(BLD_CL_102), StruckTable.decode(BLD_CL_106),
-            StruckTable.decode(BLD_CL_108),
-        ]
-        .Glockenspiel => [
-            StruckTable.decode(BLD_GL_79), StruckTable.decode(BLD_GL_84), StruckTable.decode(BLD_GL_91),
-            StruckTable.decode(BLD_GL_96), StruckTable.decode(BLD_GL_108),
-        ]
-        .Xylophone => [
-            StruckTable.decode(BLD_XY_67), StruckTable.decode(BLD_XY_72), StruckTable.decode(BLD_XY_79), StruckTable.decode(BLD_XY_84),
-            StruckTable.decode(BLD_XY_91), StruckTable.decode(BLD_XY_96), StruckTable.decode(BLD_XY_103), StruckTable.decode(BLD_XY_108),
-        ]
-        .HandChimes => [
-            StruckTable.decode(BLD_HC_62), StruckTable.decode(BLD_HC_64), StruckTable.decode(BLD_HC_68), StruckTable.decode(BLD_HC_70),
-            StruckTable.decode(BLD_HC_72), StruckTable.decode(BLD_HC_74), StruckTable.decode(BLD_HC_78), StruckTable.decode(BLD_HC_80),
-            StruckTable.decode(BLD_HC_84), StruckTable.decode(BLD_HC_86), StruckTable.decode(BLD_HC_92), StruckTable.decode(BLD_HC_94),
-            StruckTable.decode(BLD_HC_96),
-        ]
-        .TubularBells => [
-            StruckTable.decode(BLD_TB_60), StruckTable.decode(BLD_TB_64), StruckTable.decode(BLD_TB_66), StruckTable.decode(BLD_TB_67),
-            StruckTable.decode(BLD_TB_68), StruckTable.decode(BLD_TB_72), StruckTable.decode(BLD_TB_76), StruckTable.decode(BLD_TB_77),
-        ]
-        .Timpani => [
-            StruckTable.decode(BLD_TP_41), StruckTable.decode(BLD_TP_47), StruckTable.decode(BLD_TP_49),
-            StruckTable.decode(BLD_TP_52), StruckTable.decode(BLD_TP_55),
-        ]
-        .ConcertHarp => [
-            StruckTable.decode(PLD_CH_31), StruckTable.decode(PLD_CH_35), StruckTable.decode(PLD_CH_38),
-            StruckTable.decode(PLD_CH_41), StruckTable.decode(PLD_CH_45), StruckTable.decode(PLD_CH_48),
-            StruckTable.decode(PLD_CH_55), StruckTable.decode(PLD_CH_59), StruckTable.decode(PLD_CH_62),
-            StruckTable.decode(PLD_CH_65), StruckTable.decode(PLD_CH_69), StruckTable.decode(PLD_CH_72),
-            StruckTable.decode(PLD_CH_76), StruckTable.decode(PLD_CH_83), StruckTable.decode(PLD_CH_86),
-            StruckTable.decode(PLD_CH_89), StruckTable.decode(PLD_CH_93), StruckTable.decode(PLD_CH_95),
-            StruckTable.decode(PLD_CH_98),
-        ]
-        .FolkHarp => [
-            StruckTable.decode(PLD_FH_38), StruckTable.decode(PLD_FH_40), StruckTable.decode(PLD_FH_42),
-            StruckTable.decode(PLD_FH_44), StruckTable.decode(PLD_FH_46), StruckTable.decode(PLD_FH_48),
-            StruckTable.decode(PLD_FH_50), StruckTable.decode(PLD_FH_52), StruckTable.decode(PLD_FH_54),
-            StruckTable.decode(PLD_FH_56), StruckTable.decode(PLD_FH_58), StruckTable.decode(PLD_FH_60),
-            StruckTable.decode(PLD_FH_62), StruckTable.decode(PLD_FH_64), StruckTable.decode(PLD_FH_66),
-            StruckTable.decode(PLD_FH_68), StruckTable.decode(PLD_FH_70), StruckTable.decode(PLD_FH_72),
-            StruckTable.decode(PLD_FH_74), StruckTable.decode(PLD_FH_76), StruckTable.decode(PLD_FH_78),
-            StruckTable.decode(PLD_FH_80), StruckTable.decode(PLD_FH_82), StruckTable.decode(PLD_FH_84),
-            StruckTable.decode(PLD_FH_88), StruckTable.decode(PLD_FH_90), StruckTable.decode(PLD_FH_92),
-        ]
-        .Harpsichord => [
-            StruckTable.decode(PLD_HS_38), StruckTable.decode(PLD_HS_42), StruckTable.decode(PLD_HS_46),
-            StruckTable.decode(PLD_HS_50), StruckTable.decode(PLD_HS_52), StruckTable.decode(PLD_HS_58),
-            StruckTable.decode(PLD_HS_62), StruckTable.decode(PLD_HS_64), StruckTable.decode(PLD_HS_66),
-            StruckTable.decode(PLD_HS_68), StruckTable.decode(PLD_HS_70), StruckTable.decode(PLD_HS_72),
-            StruckTable.decode(PLD_HS_74), StruckTable.decode(PLD_HS_76), StruckTable.decode(PLD_HS_78),
-            StruckTable.decode(PLD_HS_80), StruckTable.decode(PLD_HS_84), StruckTable.decode(PLD_HS_86),
-            StruckTable.decode(PLD_HS_90), StruckTable.decode(PLD_HS_94), StruckTable.decode(PLD_HS_96),
-        ]
-        .Psaltery => [
-            StruckTable.decode(PLD_PS_70), StruckTable.decode(PLD_PS_74), StruckTable.decode(PLD_PS_78),
-            StruckTable.decode(PLD_PS_80), StruckTable.decode(PLD_PS_84), StruckTable.decode(PLD_PS_86),
-            StruckTable.decode(PLD_PS_88), StruckTable.decode(PLD_PS_90),
-        ]
+        .UprightBass => struck_next([
+            UB_24[..], UB_31[..], UB_34[..], UB_38[..],
+            UB_41[..], UB_45[..], UB_48[..], UB_55[..],
+            UB_57[..],
+        ], mut into)
+        .ElectricBass => struck_next([
+            EB_28[..], EB_31[..], EB_34[..], EB_40[..],
+            EB_46[..], EB_49[..], EB_52[..], EB_55[..],
+            EB_61[..], EB_64[..],
+        ], mut into)
+        .Archtop => struck_next([
+            JG_42[..], JG_45[..], JG_48[..], JG_51[..],
+            JG_57[..], JG_63[..], JG_66[..], JG_69[..],
+            JG_72[..], JG_75[..], JG_81[..],
+        ], mut into)
+        .Vibraphone => struck_next([
+            VB_51[..], VB_54[..], VB_57[..], VB_60[..],
+            VB_63[..], VB_65[..], VB_68[..], VB_71[..],
+            VB_73[..], VB_79[..], VB_84[..], VB_89[..],
+        ], mut into)
+        .Marimba => struck_next([
+            MB_36[..], MB_39[..], MB_43[..], MB_46[..],
+            MB_48[..], MB_52[..], MB_54[..], MB_59[..],
+            MB_62[..], MB_64[..], MB_68[..], MB_73[..],
+            MB_76[..], MB_81[..], MB_85[..], MB_90[..],
+            MB_96[..],
+        ], mut into)
+        .Kalimba => struck_next([
+            KAL_51[..], KAL_53[..], KAL_55[..], KAL_58[..],
+            KAL_61[..], KAL_63[..], KAL_65[..], KAL_67[..],
+            KAL_70[..], KAL_73[..], KAL_75[..], KAL_77[..],
+            KAL_79[..], KAL_82[..], KAL_85[..], KAL_88[..],
+            KAL_90[..], KAL_92[..],
+        ], mut into)
+        .SoftGrand => struck_next([
+            FG_28[..], FG_32[..], FG_36[..], FG_40[..],
+            FG_44[..], FG_48[..], FG_52[..], FG_56[..],
+            FG_60[..], FG_64[..], FG_68[..], FG_72[..],
+            FG_76[..], FG_80[..], FG_84[..], FG_88[..],
+            FG_92[..], FG_96[..],
+        ], mut into)
+        .Acoustic => struck_next([
+            AG_41[..], AG_43[..], AG_45[..], AG_48[..],
+            AG_50[..], AG_54[..], AG_57[..], AG_59[..],
+            AG_62[..], AG_64[..], AG_68[..], AG_72[..],
+            AG_75[..], AG_78[..], AG_81[..], AG_84[..],
+        ], mut into)
+        .Nylon => struck_next([
+            NG_40[..], NG_44[..], NG_46[..], NG_49[..],
+            NG_51[..], NG_53[..], NG_56[..], NG_59[..],
+            NG_61[..], NG_64[..], NG_67[..], NG_70[..],
+            NG_73[..], NG_76[..], NG_80[..], NG_82[..],
+        ], mut into)
+        .Mandolin => struck_next([
+            MN_60[..], MN_62[..], MN_67[..], MN_69[..],
+            MN_74[..], MN_86[..], MN_88[..],
+        ], mut into)
+        .Celesta => struck_next([
+            BLD_CL_62[..], BLD_CL_64[..], BLD_CL_68[..], BLD_CL_70[..],
+            BLD_CL_74[..], BLD_CL_76[..], BLD_CL_78[..], BLD_CL_82[..],
+            BLD_CL_86[..], BLD_CL_88[..], BLD_CL_92[..], BLD_CL_94[..],
+            BLD_CL_98[..], BLD_CL_100[..], BLD_CL_102[..], BLD_CL_106[..],
+            BLD_CL_108[..],
+        ], mut into)
+        .Glockenspiel => struck_next([
+            BLD_GL_79[..], BLD_GL_84[..], BLD_GL_91[..],
+            BLD_GL_96[..], BLD_GL_108[..],
+        ], mut into)
+        .Xylophone => struck_next([
+            BLD_XY_67[..], BLD_XY_72[..], BLD_XY_79[..], BLD_XY_84[..],
+            BLD_XY_91[..], BLD_XY_96[..], BLD_XY_103[..], BLD_XY_108[..],
+        ], mut into)
+        .HandChimes => struck_next([
+            BLD_HC_62[..], BLD_HC_64[..], BLD_HC_68[..], BLD_HC_70[..],
+            BLD_HC_72[..], BLD_HC_74[..], BLD_HC_78[..], BLD_HC_80[..],
+            BLD_HC_84[..], BLD_HC_86[..], BLD_HC_92[..], BLD_HC_94[..],
+            BLD_HC_96[..],
+        ], mut into)
+        .TubularBells => struck_next([
+            BLD_TB_60[..], BLD_TB_64[..], BLD_TB_66[..], BLD_TB_67[..],
+            BLD_TB_68[..], BLD_TB_72[..], BLD_TB_76[..], BLD_TB_77[..],
+        ], mut into)
+        .Timpani => struck_next([
+            BLD_TP_41[..], BLD_TP_47[..], BLD_TP_49[..],
+            BLD_TP_52[..], BLD_TP_55[..],
+        ], mut into)
+        .ConcertHarp => struck_next([
+            PLD_CH_31[..], PLD_CH_35[..], PLD_CH_38[..],
+            PLD_CH_41[..], PLD_CH_45[..], PLD_CH_48[..],
+            PLD_CH_55[..], PLD_CH_59[..], PLD_CH_62[..],
+            PLD_CH_65[..], PLD_CH_69[..], PLD_CH_72[..],
+            PLD_CH_76[..], PLD_CH_83[..], PLD_CH_86[..],
+            PLD_CH_89[..], PLD_CH_93[..], PLD_CH_95[..],
+            PLD_CH_98[..],
+        ], mut into)
+        .FolkHarp => struck_next([
+            PLD_FH_38[..], PLD_FH_40[..], PLD_FH_42[..],
+            PLD_FH_44[..], PLD_FH_46[..], PLD_FH_48[..],
+            PLD_FH_50[..], PLD_FH_52[..], PLD_FH_54[..],
+            PLD_FH_56[..], PLD_FH_58[..], PLD_FH_60[..],
+            PLD_FH_62[..], PLD_FH_64[..], PLD_FH_66[..],
+            PLD_FH_68[..], PLD_FH_70[..], PLD_FH_72[..],
+            PLD_FH_74[..], PLD_FH_76[..], PLD_FH_78[..],
+            PLD_FH_80[..], PLD_FH_82[..], PLD_FH_84[..],
+            PLD_FH_88[..], PLD_FH_90[..], PLD_FH_92[..],
+        ], mut into)
+        .Harpsichord => struck_next([
+            PLD_HS_38[..], PLD_HS_42[..], PLD_HS_46[..],
+            PLD_HS_50[..], PLD_HS_52[..], PLD_HS_58[..],
+            PLD_HS_62[..], PLD_HS_64[..], PLD_HS_66[..],
+            PLD_HS_68[..], PLD_HS_70[..], PLD_HS_72[..],
+            PLD_HS_74[..], PLD_HS_76[..], PLD_HS_78[..],
+            PLD_HS_80[..], PLD_HS_84[..], PLD_HS_86[..],
+            PLD_HS_90[..], PLD_HS_94[..], PLD_HS_96[..],
+        ], mut into)
+        .Psaltery => struck_next([
+            PLD_PS_70[..], PLD_PS_74[..], PLD_PS_78[..],
+            PLD_PS_80[..], PLD_PS_84[..], PLD_PS_86[..],
+            PLD_PS_88[..], PLD_PS_90[..],
+        ], mut into)
         // Cello C2-C4 plus C5 (MIDI 72), solo violin E4-A6.
-        .Pizzicato => [
-            StruckTable.decode(PLD_PZ_36), StruckTable.decode(PLD_PZ_42), StruckTable.decode(PLD_PZ_45),
-            StruckTable.decode(PLD_PZ_48), StruckTable.decode(PLD_PZ_51), StruckTable.decode(PLD_PZ_57),
-            StruckTable.decode(PLD_PZ_60), StruckTable.decode(PLD_PZ_64), StruckTable.decode(PLD_PZ_67),
-            StruckTable.decode(PLD_PZ_69), StruckTable.decode(PLD_PZ_72), StruckTable.decode(PLD_PZ_76),
-            StruckTable.decode(PLD_PZ_79), StruckTable.decode(PLD_PZ_81), StruckTable.decode(PLD_PZ_93),
-        ]
+        .Pizzicato => struck_next([
+            PLD_PZ_36[..], PLD_PZ_42[..], PLD_PZ_45[..],
+            PLD_PZ_48[..], PLD_PZ_51[..], PLD_PZ_57[..],
+            PLD_PZ_60[..], PLD_PZ_64[..], PLD_PZ_67[..],
+            PLD_PZ_69[..], PLD_PZ_72[..], PLD_PZ_76[..],
+            PLD_PZ_79[..], PLD_PZ_81[..], PLD_PZ_93[..],
+        ], mut into)
     }
+}
+
+priv fn struck_next(all: [[u16]], mut into: Vec<StruckTable>) -> bool {
+    if into.len() >= all.len() { return false }
+    into.push(StruckTable.decode(all[into.len()]))
+    true
 }
 
 test "synth.struck_models: unique stable ordinals 0..=20" {

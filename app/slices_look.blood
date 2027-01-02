@@ -5,7 +5,7 @@ priv const SLICE_PLAY: u32 = 976
 
 priv fn slice_change(msg: SliceMsg) -> Msg { Msg.Slices { msg } }
 
-priv fn Model.hear_piece(mut m: Model, index: u64) {
+fn Model.hear_slice(mut m: Model, index: u64) {
     let .Some(c) = m.slicing.source else { return }
     let cuts = slices_of_clip(m)
     if index >= cuts.len() { return }
@@ -25,7 +25,7 @@ pub fn app_slice_preview(handle: u64, mut out: [f64]) -> u32 {
     info.len().to_u32()
 }
 
-priv fn Model.edit_cut(mut m: Model, at: f64, near: f64, action: u32) {
+fn Model.edit_cut(mut m: Model, at: f64, near: f64, action: u32) {
     let .Some(c) = m.slicing.source else { return }
     let cuts = slices_of_clip(m)
     if cuts.is_empty() { return }
@@ -43,10 +43,10 @@ priv fn Model.edit_cut(mut m: Model, at: f64, near: f64, action: u32) {
     }
     if action == 0 {
         m.slicing.holding = closest
-        if closest.is_none() { m.hear_piece(piece) }
+        if closest.is_none() { m.hear_slice(piece) }
         return
     }
-    let replaced = if action == 2 { from } else if action == 4 { closest } else { .None }
+    let replaced: Option<f64> = if action == 2 { from } else if action == 4 { closest } else { .None }
     let gap = SLICE_GAP_S * c.speed(m.bpm())
     if action != 4 {
         if inside < std.f64.max(gap, std.f64.max(c.fade_in, c.cross_in * c.speed(m.bpm())))

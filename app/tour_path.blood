@@ -1,0 +1,119 @@
+/// The path of a tour with its steps done, now and to come, and the light around the thing that the step is about.
+namespace app;
+
+/// The height that the path takes in the box of a tour.
+const TOUR_PATH_H: f64 = 44.0
+priv const TOUR_DOT: f64 = 20.0
+priv const TOUR_FLIGHT_S: f64 = 0.25
+
+/// Where the light comes from while it is on its way to `FirstSteps.place`.
+pub struct TourLight {
+    /// Left, top, width and height where it set off, or nothing while it rests. A list, because the model has hardly any room left.
+    priv from: Vec<f64> = []
+    priv since: u64 = 0
+    /// The thing that it lies around. Another one makes it fly; the same one somewhere else takes it along.
+    priv name: str = ""
+    /// The thing is in the open menu, so the light lies above that.
+    priv in_menu: bool = false
+}
+
+@derive(Copy, Eq)
+enum TourStep { Done, Now, ToCome }
+
+fn tour_step_state(step: u64, at: u64) -> TourStep { if step < at { .Done } else if step == at { .Now } else { .ToCome } }
+
+/// Sends the light to a thing that was found. With less movement it is there at once.
+fn Model.aim_light(mut m: Model, place: Option<(f64, f64, f64, f64)>, name: str, in_menu: bool) {
+    if place.is_some() {
+        if name != m.tours.light.name {
+            m.tours.light.from = if !m.prefs.calm && m.tour_light() is .Some((x, y, w, h)) { [x, y, w, h] } else { [] }
+            m.tours.light.since = m.clock.now
+            m.tours.light.name = name.clone()
+        }
+        m.tours.light.in_menu = in_menu
+    } else { m.tours.light.from = [] }
+    m.tours.place = place
+}
+
+/// Where the light is now: left, top, width and height.
+fn Model.tour_light(m: Model) -> Option<(f64, f64, f64, f64)> {
+    let (x, y, w, h) = m.tours.place?
+    let from = m.tours.light.from.view_of()
+    if from.is_empty() { return m.tours.place }
+    let left = 1.0 - std.f64.min(1.0, (m.clock.now - m.tours.light.since).to_f64() / 1000000000.0 / TOUR_FLIGHT_S)
+    // Fast at first, then slower, until it rests on the thing.
+    let back = left * left * left
+    .Some((x + (from[0] - x) * back, y + (from[1] - y) * back, w + (from[2] - w) * back, h + (from[3] - h) * back))
+}
+
+/// Asks for frames only while the light is on its way. Runs before each frame.
+pub fn Model.fly_light(mut m: Model) {
+    if m.tours.light.from.is_empty() { return }
+    m.ticked = true
+    if m.prefs.calm || (m.clock.now - m.tours.light.since).to_f64() / 1000000000.0 >= TOUR_FLIGHT_S { m.tours.light.from = [] } else { m.rotor.turns = true }
+}
+
+/// Draws the light. It is called below the menus and again above them, and only one of the two draws it.
+fn draw_tour_light(mut v: ui.View<Msg>, m: Model, above: bool) {
+    if m.tours.tour.is_none() || m.tours.light.in_menu != above { return }
+    let .Some((x, y, w, h)) = m.tour_light() else { return }
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.stack(if above { "tour-light-above" } else { "tour-light" }, ui.Box { w: .Fill, h: .Fill, style: over }) { mut v =>
+        v.decorative()
+        tour_glow(mut v, x, y, w, h, m.w, m.h)
+    }
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi: the edge with a light on its top line of its `glow_border`. Here it lies
+// around a place of the page, keeps inside the window and fades outwards.
+priv fn tour_glow(mut v: ui.View<Msg>, x: f64, y: f64, w: f64, h: f64, window_w: f64, window_h: f64) {
+    let clear = ui.Color.clear()
+    let rings = [(8.0f64, 2.0f64, rgb(ON).with_alpha(0.12)), (6.0, 2.0, rgb(ON).with_alpha(0.28)), (4.0, 1.0, rgb(WHITE)), (3.0, 3.0, rgb(LINK))]
+    for (out, thick, ink) in rings {
+        let (left, top) = (std.f64.max(0.0, x - out), std.f64.max(0.0, y - out))
+        let (right, bottom) = (std.f64.min(window_w, x + w + out), std.f64.min(window_h, y + h + out))
+        if right <= left || bottom <= top { continue }
+        let _ = v.paint_rect(ui.PaintRect {
+            at: ui.Rect.new(left.to_f32(), top.to_f32(), (right - left).to_f32(), (bottom - top).to_f32())
+            fill: clear, radius: out.to_f32(), border_w: thick.to_f32(), border_color: ink
+        })
+    }
+    let light = std.f64.min(w * 0.6, std.f64.clamp(w * 0.5, 48.0, 180.0))
+    let _ = v.paint_rect(ui.PaintRect {
+        at: ui.Rect.new((x + (w - light) / 2.0).to_f32(), (std.f64.max(0.0, y - 3.0) + 0.5).to_f32(), light.to_f32(), 2.0), fill: rgb(CHALK).with_alpha(0.92), radius: 1.0
+    })
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi: the circles, lines and labels of its `stepper`. Here only the steps done are
+// filled, and each step is a button that shows its text, except those to come.
+fn tour_path(mut v: ui.View<Msg>, labels: [str], at: u64, shown: u64, w: f64) {
+    let count = labels.len()
+    if count == 0 { return }
+    let cell = w / count.to_f64()
+    let gap = (cell - TOUR_DOT) / 2.0
+    v.row("path", ui.Box { w: px(w), h: px(TOUR_PATH_H) }) { mut v =>
+        for i in 0..count {
+            let state = tour_step_state(i, at)
+            v.stack_ix(i, ui.Box { w: px(cell), h: px(TOUR_PATH_H) }) { mut v =>
+                let press = button_style(mut v, .Bare, true, ui.Font.sized(0.0, 0))
+                v.button_box("step", tour_words2("path.step", "${i + 1}", labels[i]), .Fill, .Fill, press, Msg.FirstSteps { msg: .Read { step: i } })
+                let flags = if state is .ToCome { ui.DISABLED } else if i == shown { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }
+                v.describe(flags, tour_words(match state { .Done => "path.done", .Now => "path.now", .ToCome => "path.later" }))
+                v.stack("picture", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    v.decorative()
+                    let middle = 2.0 + TOUR_DOT / 2.0
+                    if i > 0 { block(mut v, 0.0, middle - 0.5, gap - 4.0, 1.0, if i <= at { rgb(ON) } else { rgb(SOFT_RULE) }) }
+                    if i + 1 < count { block(mut v, cell - gap + 4.0, middle - 0.5, gap - 4.0, 1.0, if i < at { rgb(ON) } else { rgb(SOFT_RULE) }) }
+                    let (fill, edge, ink): (u32, u32, u32) = match state { .Done => (ON, ON, WHITE), .Now => (FIELD, ON, TEXT), .ToCome => (PANEL, SOFT_RULE, DIM_TEXT) }
+                    let _ = v.paint_rect(ui.PaintRect {
+                        at: ui.Rect.new(gap.to_f32(), 2.0, TOUR_DOT.to_f32(), TOUR_DOT.to_f32()), fill: rgb(fill), radius: (TOUR_DOT / 2.0).to_f32()
+                        border_w: if state is .Now { 2.0 } else { 1.0 }, border_color: rgb(edge)
+                    })
+                    write(mut v, "${i + 1}", gap, 4.5, TOUR_DOT, 15.0, ink, ui.Font.aligned(11.0, FACE_DIGITS, .Center))
+                    write(mut v, labels[i], 0.0, 24.0, cell, 15.0, if state is .ToCome { DIM_TEXT } else { TEXT }, ui.Font.aligned(11.0, if i == shown { ui.FACE_SEMIBOLD } else { 0 }, .Center))
+                    if i == shown { block(mut v, cell / 2.0 - 12.0, 40.0, 24.0, 2.0, rgb(LINK)) }
+                }
+            }
+        }
+    }
+}
