@@ -10,6 +10,8 @@ priv const TAIL_CHART_EDGE: f64 = 6.0
 /// Pixels to each point of an area.
 priv const TAIL_STEP: f64 = 2.0
 priv const TAIL_GRIP: f64 = 11.0
+/// So many reports, about a tenth of a second, tell how loud the room rings.
+priv const TAIL_REPORTS: u64 = 6
 // The areas, lighter than their edges.
 priv const TAIL_FILL: u32 = 0xA9BAD6
 priv const LOWS_FILL: u32 = 0xB0B4BA
@@ -80,17 +82,19 @@ priv fn dragged_tail(p: [f64], index: u32, old: f64, by: f64, total: f64) -> f64
     old + by * total / std.f64.max(0.05, tail_shown(db_of(p[catalog.REVERB_MIX] / 100.0)))
 }
 
-/// How loud the room rings now, in dB: what comes out without the part of the sound that goes past the reverb. None while that part
-/// covers it, and in silence.
+/// How loud the room rings now, in dB: the peak that comes out, unless the part of the sound that goes past the reverb can cover it. None
+/// then, and in silence. The levels over 300 ms would not do: after a stop they fall more slowly than most rooms.
 pub fn Model.tail_now(m: Model, x: session.Device) -> Option<f64> {
     let e = m.effect_meters
-    if e.device != x.id || !x.on { return .None }
-    let out = std.f64.pow(10.0, e.at(LEVEL_OUT) / 10.0)
-    let dry = 1.0 - x.params[catalog.REVERB_MIX] / 100.0
-    let rings = out - dry * dry * std.f64.pow(10.0, e.at(LEVEL_IN) / 10.0)
-    if rings < 0.1 * out { return .None }
-    let db = 10.0 * std.f64.log10(rings)
-    if db > TAIL_LOW { .Some(db) } else { .None }
+    if e.device != x.id || !x.on || e.values.is_empty() { return .None }
+    // The highest of a few reports, because one is so short that the peak jumps.
+    let (before, after) = (SILENT, SILENT)
+    for s in e.passed[std.u64.saturating_sub(e.passed.len(), TAIL_REPORTS)..] {
+        before = std.f64.max(before, s.before)
+        after = std.f64.max(after, s.after)
+    }
+    if after <= TAIL_LOW || before + db_of(1.0 - x.params[catalog.REVERB_MIX] / 100.0) > after - 10.0 { return .None }
+    .Some(std.f64.min(0.0, after))
 }
 
 /// One area, as pixels above the floor. Nothing stands before the tail begins and after it ended.

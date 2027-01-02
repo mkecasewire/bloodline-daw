@@ -62,13 +62,26 @@ test "the ends of a reverb's tail set the decay and the pre-delay, each in one u
     }
 }
 
+// The reports after which the picture knows a new level. After a stop the levels over 300 ms go down slowly, on both sides alike,
+// so only the peaks say what really rings.
+priv fn tail_hears(mut r: Rig, id: u32, level: f64, before: f64, after: f64) {
+    let report = report_of(0.0, level, level, level - 2.5)
+    report[WATCHED - 2] = before.to_f32()
+    report[WATCHED - 1] = after.to_f32()
+    hear_reports(mut r, id, report, TAIL_REPORTS)
+}
+
 test "the point in the picture of a reverb is what rings beside the sound that goes past it" {
     let (r, x, _) = tail_rig()
     assert r.m.tail_now(x).is_none()
     // While a sound goes in, 75% of it comes out as it was.
-    assert r.m.measured_effect(x.id, report_of(0.0, -12.0, -12.0, -14.5)) && r.m.tail_now(x).is_none()
-    assert r.m.measured_effect(x.id, report_of(0.0, -120.0, -120.0, -30.0))
-    assert r.m.tail_now(x) is .Some(db) && std.f64.abs(db + 30.0) < 0.01
-    r.redraw()
-    assert r.m.measured_effect(x.id, report_of(0.0, -120.0, -120.0, -120.0)) && r.m.tail_now(x).is_none()
+    tail_hears(mut r, x.id, -12.0, -9.0, -11.5)
+    assert r.m.tail_now(x).is_none()
+    for peak in [-30.0f64, -40.0, -50.0] {
+        tail_hears(mut r, x.id, -16.0, -120.0, peak)
+        assert r.m.tail_now(x) is .Some(db) && std.f64.abs(db - peak) < 0.01
+        r.redraw()
+    }
+    tail_hears(mut r, x.id, -30.0, -120.0, -70.0)
+    assert r.m.tail_now(x).is_none()
 }
