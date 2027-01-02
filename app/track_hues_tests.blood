@@ -30,7 +30,8 @@ test "the whole song is coloured by kind in one step, and own colours stay" {
     r.m.on_hues(.Open)
     r.redraw()
     r.click_on(0, "Also change tracks with a colour of their own")
-    r.click_on(0, "Another colour for Drums")
+    r.click_on(0, "Colour of Drums")
+    r.m.on_hues(.Give { at: r.m.hues.picked, colour: 1 })
     r.press_button("Colour 3 tracks")
     assert [t.colour for t in r.m.song.project().tracks] == [10, 1, 7]
     // Two tracks both given the same colour by hand keep that colour when the override is off.
@@ -94,7 +95,7 @@ test "new tracks take the colour of their kind if that is wanted, until somebody
 test "the number for the browser gives back the colours of the kinds, and others change nothing" {
     let r = Rig.empty()
     r.m.on_hues(.ToggleNew)
-    r.m.on_hues(.Next { at: 9 })
+    r.m.on_hues(.Give { at: 9, colour: 10 })
     let code = r.m.hues.code()
     let other = Rig.empty()
     assert other.m.set_hues(code) && other.m.hues.colours == r.m.hues.colours && other.m.hues.new_tracks && other.m.hues.drawings

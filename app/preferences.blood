@@ -82,6 +82,8 @@ pub struct Prefs {
     pub notes: NoteNames = NoteNames {}
     /// Active custom theme key or share text (empty for standard themes), and any readability note.
     pub own_key: str = ""
+    /// The theme that is on, or what an own one is based on.
+    pub shown: Theme = .Light
     pub own_note: str = ""
 }
 
@@ -241,6 +243,7 @@ priv fn appearance_page(mut v: ui.View<Msg>, p: Prefs) {
             choice(mut v, "theme", tr(lang, THEME_KEYS[i]), W - PAGES_W - 20.0, p.own_key.is_empty() && p.theme.to_u64() == i, FIELD, Msg.UseTheme { theme: i.to_u32() })
         } }
     }
+    placed(mut v, "pick_colours", W - 258.0, 134.0) { mut v => button(mut v, "press", "Choose…", .Plain, 98.0, 24.0, false, Msg.Colours { msg: .Open }) }
     placed(mut v, "edit_theme", W - 152.0, 134.0) { mut v =>
         button(mut v, "edit", "Edit and share…", .Plain, 136.0, 24.0, false, Msg.UseTheme { theme: 8 })
     }

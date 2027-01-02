@@ -15,7 +15,7 @@ test "selected clips get a colour from the menu, and look like their track again
     r.redraw()
     r.press_button("Colour…")
     assert r.m.menu is .ClipColour
-    r.press_button("Colour 5")
+    r.press_swatch(TRACK_COLOURS[4])
     assert own_colours(r) == "0:4 4:- 8:4"
     r.key(CTRL, 122.0)
     assert own_colours(r) == "0:- 4:- 8:-"
@@ -33,7 +33,7 @@ test "a cell of the launcher gets a colour from its menu" {
     r.redraw()
     r.key(SHIFT_KEY, 63245.0)
     r.press_button("Colour…")
-    r.press_button("Colour 3")
+    r.press_swatch(TRACK_COLOURS[2])
     assert r.m.song.cell_of(cell) is .Some(c) && c.clip is .Some(x) && x.colour == .Some(2)
     assert r.m.launch.open
 }

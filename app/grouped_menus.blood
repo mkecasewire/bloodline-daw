@@ -594,7 +594,7 @@ priv fn menu_place(m: Model, kind: MenuKind) -> (f64, f64, f64, f64) {
         .Lane { x, y } => (x, y, 200.0, 0.0)
         .Track { id } => {
             let (x, y) = track_menu_at(m, id)
-            (x, y, 170.0, 66.0)
+            (x, y, 184.0, 140.0)
         }
         .Cell => {
             let g = m.launch.grid
@@ -635,7 +635,9 @@ pub fn draw_grouped(mut v: ui.View<Msg>, m: Model) {
                 .Entry { at } => draw_entry(mut v, m, all[at], w)
                 .Group { name } => draw_group_line(mut v, m, name, w, after)
             } } }
-            if m.menu is .Track { id } && m.song.track(id) is .Some(t) { swatches(mut v, t.colour, |colour| Msg.Colour { id, colour }) }
+            if m.menu is .Track { id } && m.song.track(id) is .Some(t) {
+                v.col("swatches", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.all(8.0) }) { mut v => colour_swatches(mut v, m, TRACK_COLOURS, .Some(TRACK_COLOURS[(t.colour % 12).to_u64()]), 4, .Track { id }) }
+            }
         }
         if !inner.is_empty() {
             let row = lines.find_index({ l => l is .Group { name } && name == m.grouped.open }) ?? 0

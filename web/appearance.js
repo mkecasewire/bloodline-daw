@@ -23,6 +23,10 @@ function fields(text) {
 /** Whether a text stands for own colours: a ready set, or one to share. */
 export const isOwnTheme = (text) => typeof text === 'string' && (READY_OWN_KEYS.includes(text) || !!fields(text))
 
+/** The last eight colours that a person made for a theme, the newest first. */
+export const ownColours = (settings) => [settings.get('ownColours') ?? []].flat()
+  .filter((c) => Number.isInteger(c) && c >= 0 && c <= 0xffffff).slice(0, 8)
+
 /** Puts the saved choice on the page at once. `onChange` runs after every later change of it, or of the computer's theme. */
 export function createAppearance({ settings, root, media, onChange }) {
   const dark = media('(prefers-color-scheme: dark)')

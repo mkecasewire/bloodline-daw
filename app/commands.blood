@@ -385,6 +385,7 @@ priv fn song_commands() -> Vec<Command> {
         Command { name: "Second output…", msg: .Preferences { page: .Second } },
         Command { name: "Talk to the band…", msg: .Second { msg: .Talk } },
         Command { name: "Preferences: Appearance", msg: .Preferences { page: .Appearance } },
+        Command { name: "Your own colours…", msg: .Colours { msg: .Open }, words: "theme background accent grid" },
         Command { name: "Track colours: Usual", msg: .UseTheme { theme: 9 } },
         Command { name: "Track colours: Easy to tell apart", msg: .UseTheme { theme: 10 } },
         Command { name: "Preferences: Keyboard", msg: .Preferences { page: .Keyboard } },

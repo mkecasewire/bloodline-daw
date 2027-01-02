@@ -280,6 +280,7 @@ export const PANELS = [
   panel('convert files to MP3', 'Convert files…', { click: 'MP3' }),
   panel('undo steps', 'Undo steps…'),
   panel('colour tracks by kind', 'Colour tracks by kind…'),
+  panel('own colours', 'Your own colours…', { click: 'Other…' }),
   panel('tidy up', 'Tidy up…'),
   { name: 'tracks of one song', open: [{ recordings: ['Night Kick.wav', 'Night Bass.wav', 'Night Pad L.wav', 'Night Pad R.wav', 'Night Voice.wav'] }, { run: 'new Promise((done) => setTimeout(done, 3000))' }, 'Open files as the tracks of one song…'], after: [] },
   { name: 'check the notes', open: [notes, 'Edit notes', { press: 'n' }, ...Array(15).fill({ press: 'ArrowDown', modifiers: 2 }), 'Check the notes…'], after: Array(16).fill(undo) },

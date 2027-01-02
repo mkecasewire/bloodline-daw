@@ -1,0 +1,140 @@
+/// Drives the swatches of the track colours and the panel for a theme of one's own.
+namespace app;
+
+/// Presses the swatch of a colour. It has no name of its own but its value, which the page reads out as one.
+pub fn Rig.press_swatch(mut r: Rig, c: u32) {
+    let nodes = Vec.filled<ui.engine.A11yNode>(500, ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 })
+    let names = Vec.filled<u8>(20000, 0)
+    let count = r.s.copy_controls(mut nodes).to_u64()
+    assert count <= nodes.len() && r.s.copy_names(mut names).to_u64() <= names.len()
+    let text = pora_colour(c).to_hex()
+    for n in nodes[0..count] {
+        let at = n.value_at.to_u64()
+        if n.label_len == 0 && names[at..at + n.value_len.to_u64()] == std.bytes.of_str(text) {
+            r.click(0, (n.x + n.w / 2.0).to_f64(), (n.y + n.h / 2.0).to_f64())
+            return
+        }
+    }
+    assert false
+}
+
+priv fn choosing(key: str) -> Rig {
+    let r = Rig.new()
+    r.m.prefs.own_key = key.clone()
+    r.run("Your own colours")
+    assert r.m.menu is .OwnColours && r.m.own_colour_frames().len() == 5
+    r.press_button("Other…")
+    assert r.m.own_colour_frames().len() == 8
+    r
+}
+
+priv fn colour_tell(mut r: Rig, move msg: ColourMsg) {
+    on(mut r.m, .Colours { msg }, ui.Cmds.new())
+    r.redraw()
+}
+
+test "the number in the field is the colour that the theme keeps" {
+    for text in ["#4a90d9", "#000000", "#FFFFFF", "#010203", "#7f8081"] {
+        let r = choosing("warm-dark")
+        r.press_button("Accent")
+        colour_tell(mut r, .Pick { event: .Edit { raw: text.clone() } })
+        let shown = r.m.colours.picker.value.to_hex()
+        colour_tell(mut r, .Pick { event: .Commit })
+        r.press_button("Apply")
+        assert r.m.menu is .None && r.m.effects.contains((USE_THEME, 11.0))
+        let .Some(kept) = decode_own_theme(r.m.prefs.own_key) else { assert false; return }
+        assert std.text.lower(shown) == std.text.lower(text) && pora_colour(kept.accent).to_hex() == shown
+        // The rest stays as it was.
+        assert kept.background == 0x221E1B && kept.grid == 0x3A332E && kept.tracks == 85
+    }
+}
+
+test "every number of a colour comes back from PoraUI as it was" {
+    for c in 0..256u32 { for x in [c, c << 8, c << 16, c * 0x010101, (c << 16) | ((255 - c) << 8) | (c / 2)] { assert colour_number(pora_colour(x)) == x } }
+}
+
+test "the text on a colour can be read, also on ten hard ones" {
+    for c in [0x777777u32, 0x767676, 0x808080, 0xFF0000, 0x00FF00, 0x0000FF, 0xFFFF00, 0x757500, 0xBC5A00, 0xB04FB0] { assert wcag_contrast(text_on(c), c) >= 4.5 }
+}
+
+test "a pair of colours that lies too close says so at once, and what the app draws can be read" {
+    let r = choosing("cool-light")
+    assert colour_warning(r.m.colours.trial ?? READY_OWN[0].theme).is_empty()
+    r.press_button("Accent")
+    colour_tell(mut r, .Pick { event: .Edit { raw: "#dde3ea" } })
+    let .Some(o) = r.m.colours.trial else { assert false; return }
+    assert colour_warning(o).contains("hard to read")
+    let p = derive_palette(o)
+    assert wcag_contrast(p.link, p.base_col) >= 4.5 && wcag_contrast(p.text, p.base_col) >= 4.5
+}
+
+test "a theme is seen while its colours are chosen, and Cancel leaves everything as it was" {
+    let r = choosing("warm-dark")
+    let (key, revision, steps) = (r.m.prefs.own_key.clone(), r.m.song.revision(), r.m.song.step_counts().0)
+    for raw in ["#102030", "#f0e0d0"] {
+        colour_tell(mut r, .Pick { event: .Edit { raw: raw.clone() } })
+        assert r.m.colours.fresh && r.m.colours.trial is .Some(o) && o.base == (if raw == "#102030" { Theme.Dark } else { Theme.Light })
+    }
+    // The page follows with the text of its fields.
+    assert r.m.effects.contains((USE_THEME, 13.0))
+    r.press_button("Cancel")
+    r.m.check_colours()
+    assert r.m.menu is .None && r.m.colours.trial.is_none() && !r.m.colours.fresh
+    assert r.m.prefs.own_key == key && r.m.colours.last.is_empty() && r.m.song.revision() == revision && r.m.song.step_counts().0 == steps
+    // The host sends the look that it kept.
+    assert r.m.effects.contains((USE_THEME, 12.0)) && !r.m.effects.contains((USE_THEME, 11.0))
+}
+
+test "the last eight own colours are offered again, the newest first, and ready ones are not among them" {
+    let r = Rig.new()
+    for c in 1..11u32 { assert r.m.offer_colour(c) }
+    assert r.m.offer_colour(5) && !r.m.offer_colour(0x1000000)
+    assert r.m.colours.last == [5, 10, 9, 8, 7, 6, 4, 3]
+    r.run("Your own colours")
+    colour_tell(mut r, .Pick { event: .Edit { raw: "#123456" } })
+    r.press_button("Apply")
+    assert r.m.colours.last[0] == 0x123456 && r.m.effects.contains((KEEP_OWN_COLOUR, 1193046.0))
+    r.run("Your own colours")
+    r.press_swatch(0x1F242C)
+    r.press_button("Apply")
+    assert r.m.colours.last[0] == 0x123456 && decode_own_theme(r.m.prefs.own_key) is .Some(o) && o.background == 0x1F242C
+}
+
+test "a track takes the colour of a swatch in one undo step, and the arrow keys only go to the next one" {
+    let r = Rig.new()
+    let t = r.m.song.project().tracks[0].clone()
+    let steps = r.m.song.step_counts().0
+    r.m.menu = .Track { id: t.id }
+    r.redraw()
+    let value = pora_colour(TRACK_COLOURS[7])
+    colour_tell(mut r, .Swatch { to: .Track { id: t.id }, event: .Choose { value, target: ui.Id.none(), from_key: true } })
+    assert r.m.menu is .Track && r.m.song.step_counts().0 == steps
+    r.press_swatch(TRACK_COLOURS[7])
+    assert r.m.song.track(t.id) is .Some(now) && now.colour == 7 && r.m.song.step_counts().0 == steps + 1
+    r.key(CTRL, 122.0)
+    assert r.m.song.track(t.id) is .Some(back) && back.colour == t.colour
+}
+
+test "a dark theme leaves the colours in the open panel as they are, and repaints the rest" {
+    let r = choosing("warm-dark")
+    colour_tell(mut r, .Pick { event: .Edit { raw: "#cfd8e3" } })
+    let plain = r.m.own_colour_frames()
+    let was = r.s.shell.core.fb.quads.clone()
+    let (kept, turned) = (was.clone(), was.clone())
+    let p = Repaint.of_own(READY_OWN[0].theme, false)
+    p.quads_but(mut kept, plain)
+    p.quads(mut turned)
+    let found = false
+    for i in 0..was.len() {
+        let at = std.simd.f32x4.to_array(was[i].rect)
+        // The block of the background, behind its name.
+        if at[0].to_f64() != plain[0].x || at[1].to_f64() != plain[0].y || at[2].to_f64() != plain[0].w { continue }
+        let (a, b, c) = (std.simd.f16x4.to_array(was[i].fill), std.simd.f16x4.to_array(kept[i].fill), std.simd.f16x4.to_array(turned[i].fill))
+        if a[3].to_f32() == 0.0 { continue }
+        assert a[0].to_f32() == b[0].to_f32() && std.f32.abs(a[0].to_f32() - c[0].to_f32()) > 0.1
+        found = true
+    }
+    assert found
+    // Everything outside is as it always is.
+    assert [i for i in 0..was.len() if std.simd.f16x4.to_array(kept[i].fill)[0].to_f32() == std.simd.f16x4.to_array(turned[i].fill)[0].to_f32()].len() > was.len() / 2
+}

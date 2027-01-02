@@ -317,12 +317,28 @@ priv fn Repaint.half(p: Repaint, c: simd<f16, 4>) -> simd<f16, 4> {
 
 priv fn unmixed(x: f16, a: f32) -> f32 { std.f32.clamp(x.to_f32() / a, 0.0, 1.0) }
 
-/// Repaints rectangles. A waveform is thousands of them in one colour, so the last answer is kept.
-pub fn Repaint.quads(p: Repaint, mut out: [ui.engine.QuadInst]) {
+// Whether a place lies in one of the frames that show colours as they are.
+priv fn in_plain(plain: [Frame], x: f32, y: f32, w: f32, h: f32) -> bool {
+    for f in plain {
+        if x.to_f64() >= f.x - 1.0 && y.to_f64() >= f.y - 1.0 && (x + w).to_f64() <= f.x + f.w + 1.0 && (y + h).to_f64() <= f.y + f.h + 1.0 { return true }
+    }
+    false
+}
+
+/// Repaints rectangles.
+pub fn Repaint.quads(p: Repaint, mut out: [ui.engine.QuadInst]) { p.quads_but(mut out, []) }
+
+/// Repaints rectangles, but not those inside the frames of `plain`. A waveform is thousands of them in one colour, so the last answer
+/// is kept.
+pub fn Repaint.quads_but(p: Repaint, mut out: [ui.engine.QuadInst], plain: [Frame]) {
     let last: [u16; 4] = [0, 0, 0, 0]
     let to = std.simd.f16x4.from_array([0.0, 0.0, 0.0, 0.0])
     for i in 0..out.len() {
         let q = out[i]
+        if !plain.is_empty() {
+            let at = std.simd.f32x4.to_array(q.rect)
+            if in_plain(plain, at[0], at[1], at[2], at[3]) { continue }
+        }
         let c = std.simd.f16x4.to_array(q.fill)
         let now = [c[0].to_bits(), c[1].to_bits(), c[2].to_bits(), c[3].to_bits()]
         if now != last { last = now; to = p.half(q.fill) }
@@ -331,8 +347,17 @@ pub fn Repaint.quads(p: Repaint, mut out: [ui.engine.QuadInst]) {
 }
 
 /// Repaints lines.
-pub fn Repaint.strokes(p: Repaint, mut out: [ui.engine.StrokeInst]) {
-    for i in 0..out.len() { out[i] = ui.engine.StrokeInst { ink: p.half(out[i].ink), ..out[i] } }
+pub fn Repaint.strokes(p: Repaint, mut out: [ui.engine.StrokeInst]) { p.strokes_but(mut out, []) }
+
+/// Repaints lines, but not those that begin inside the frames of `plain`.
+pub fn Repaint.strokes_but(p: Repaint, mut out: [ui.engine.StrokeInst], plain: [Frame]) {
+    for i in 0..out.len() {
+        if !plain.is_empty() {
+            let at = std.simd.f32x4.to_array(out[i].ctrl)
+            if in_plain(plain, at[0], at[1], 0.0, 0.0) { continue }
+        }
+        out[i] = ui.engine.StrokeInst { ink: p.half(out[i].ink), ..out[i] }
+    }
 }
 
 /// Repaints text.

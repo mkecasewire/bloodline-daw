@@ -389,8 +389,9 @@ export function controlRole(value) {
   return { kind, now, value: text, ...(about && { about }) }
 }
 // Bloodline: areas that only take the pointer, such as the edge that is dragged to make a panel higher, have no name. The
-// keyboard and screen readers would stop at them for nothing.
-export const forKeys = controls => controls.filter(c => c.name || c.role === ROLE.textField)
+// keyboard and screen readers would stop at them for nothing. What can be chosen and has only a value, such as a colour of PoraUI, stays.
+export const forKeys = controls => controls.filter(c => c.name || c.role === ROLE.textField ||
+  (c.flags & A11Y_FLAG.selectable && c.value && !c.value.startsWith('\u0001')))
 // Bloodline: the title of a panel that lies over the page: its first text of 13 pixels or more. Menus have none.
 export const panelTitle = runs => runs.find(r => r.overlay && r.size >= 13 && r.text.trim())?.text ?? ''
 const setAttr = (node, name, value) => {
@@ -849,7 +850,9 @@ export function semantics(
           if (b.readOnly !== readOnly) b.readOnly = readOnly
           // Bloodline: no label as a placeholder. The app draws its own hints.
         }
-        if (b.ariaLabel !== c.name) b.ariaLabel = c.name
+        // Bloodline: which is then called by its value.
+        const name = c.name || (input ? '' : c.value ?? '')
+        if (b.ariaLabel !== name) b.ariaLabel = name
         b.hasList = fieldHasList(c)
         if (input) b.syncEditor(c, frame)
         const isPlainButton = !input && c.role !== ROLE.switch
@@ -884,7 +887,7 @@ export function semantics(
           setAttr(b, 'tabindex', aClip && !(c.flags & A11Y_FLAG.selected) && c.id !== nextFocus ? '-1' : undefined)
         }
         const value = special.kind ? special.about : c.value
-        const desc = !input && value && value !== c.name && !isMixedSwitch ? value : ''
+        const desc = !input && value && value !== name && !isMixedSwitch ? value : ''
         setAttr(b, 'aria-description', desc || undefined)
         const ref = host.children[idx] ?? null
         if (b.parentNode === host && (ref === b || b.nextSibling === ref)) {

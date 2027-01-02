@@ -6,7 +6,7 @@ namespace app;
 priv const KEEP_HUES: u32 = 1031
 priv const HUES_W: f64 = 440.0
 priv const HUES_ROW: f64 = 28.0
-priv const HUES_H: f64 = 332.0
+priv const HUES_H: f64 = 424.0
 
 /// What a track is to the eye.
 @derive(Copy, Eq, Show)
@@ -40,8 +40,9 @@ priv const HUE_EFFECTS: [(u32, u32, u32, u32); 6] = [(5, 0, 2, 12), (0, 5, 12, 2
 @derive(Copy)
 pub enum HueMsg {
     Open
-    /// The next colour for a kind, by its place.
-    Next { at: u64 }
+    /// The kind that the swatches colour, by its place.
+    Pick { at: u64 }
+    Give { at: u64, colour: u32 }
     /// New tracks get the colour of their kind.
     ToggleNew
     /// The heads of the tracks show what they are.
@@ -59,6 +60,8 @@ pub struct TrackHues {
     pub new_tracks: bool = false
     pub drawings: bool = true
     pub also_own: bool = false
+    /// The kind that the swatches colour.
+    pub picked: u64 = 0
     /// The tracks that were there before; `.None` for a song that just came.
     priv known: Option<Vec<u32>> = .None
     /// New tracks with the colour that they had last, which follows what they become until somebody chooses one.
@@ -182,7 +185,8 @@ pub fn Model.on_hues(mut m: Model, msg: HueMsg) {
     m.stale = true
     match msg {
         .Open => { m.finish_edit(); m.hues.also_own = false; m.menu = .Hues; return }
-        .Next { at } => if at < 10 { m.hues.colours[at] = (m.hues.colours[at] + 1) % session.PALETTE_SIZE }
+        .Pick { at } => { if at < 10 { m.hues.picked = at }; return }
+        .Give { at, colour } => if at < 10 && colour < session.PALETTE_SIZE { m.hues.colours[at] = colour }
         .ToggleNew => m.hues.new_tracks = !m.hues.new_tracks
         .ToggleDrawings => m.hues.drawings = !m.hues.drawings
         .ToggleApart => { m.ask(USE_THEME, if m.prefs.apart { 9.0 } else { 10.0 }); return }
@@ -288,7 +292,7 @@ pub fn draw_hues(mut v: ui.View<Msg>, m: Model) {
     panel(mut v, m, (m.w - HUES_W) / 2.0, (m.h - HUES_H) / 2.0, HUES_W, HUES_H) { mut v =>
         v.col("hues", ui.Box { h: .Fill, pad: ui.Insets.all(14.0), gap: 4.0 }) { mut v =>
             whole_line(mut v, "title", "Colour by kind", 14.0, ui.FACE_SEMIBOLD, TEXT)
-            whole_line(mut v, "about", "Press a kind for its next colour. This browser keeps them for all songs.", 11.0, 0, DIM_TEXT)
+            whole_line(mut v, "about", "Choose a kind, then its colour. This browser keeps them for all songs.", 11.0, 0, DIM_TEXT)
             for r in 0..5u64 { v.row_ix(r, ui.Box { h: px(HUES_ROW - 4.0), gap: 8.0 }) { mut v =>
                 for c in 0..2u64 {
                     let at = r + c * 5
@@ -298,10 +302,14 @@ pub fn draw_hues(mut v: ui.View<Msg>, m: Model) {
                             block(mut v, 0.0, 0.0, 14.0, 24.0, track_colour(m.hues.colours[at]))
                             draw_hue(mut v, HUE_KINDS[at], 21.0, 6.0, TEXT)
                         }
-                        value_button(mut v, "next", "Another colour for ${HUE_NAMES[at]}", HUE_NAMES[at], .Plain, 150.0, 24.0, ui.Font.sized(11.0, 0), Msg.Hues { msg: .Next { at } })
+                        value_button(mut v, "next", "Colour of ${HUE_NAMES[at]}", HUE_NAMES[at], if m.hues.picked == at { .On } else { .Plain }, 150.0, 24.0, ui.Font.sized(11.0, 0), Msg.Hues { msg: .Pick { at } })
+                        v.describe(if m.hues.picked == at { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
                     }
                 }
             } }
+            v.col("swatches", ui.Box { h: px(88.0), pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 4.0 } }) { mut v =>
+                colour_swatches(mut v, m, TRACK_COLOURS, .Some(TRACK_COLOURS[m.hues.colours[m.hues.picked].to_u64()]), 8, .Kind { at: m.hues.picked })
+            }
             v.col("ticks", ui.Box { h: px(96.0) }) { mut v =>
                 v.col("new", ui.Box { h: px(24.0) }) { mut v => hue_tick(mut v, "New tracks get the colour of their kind", "In every song, until you choose another colour", m.hues.new_tracks, .ToggleNew) }
                 v.col("drawings", ui.Box { h: px(24.0) }) { mut v => hue_tick(mut v, "Show a drawing of the kind beside the name of a track", "Where the name leaves room for it", m.hues.drawings, .ToggleDrawings) }
