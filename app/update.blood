@@ -475,6 +475,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.check_waiting()
     check_builtin(mut m)
     m.check_watch()
+    m.check_hold()
     m.check_mix_view()
     m.hush_finish()
     m.check_template()
@@ -772,6 +773,8 @@ priv fn command(mut m: Model, move msg: Msg) {
         .SayLimited => m.say_limited()
         .LearnNoise => m.learn_noise()
         .Looper { msg: asked } => m.on_looper(asked)
+        .LetHeldGo { key } => m.let_held_go(key)
+        .HoldPage { page } => m.show_hold_page(page)
         .FitPhase { track } => m.fit_phase(track)
         .RideChart { event } => {
             let seen = m.ride_seen.take()

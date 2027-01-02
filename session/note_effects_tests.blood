@@ -164,3 +164,14 @@ test "an arpeggiator of an older file gets the settings that are new" {
     t.load(std.bytes.of_str(old))?
     assert t.project() == s.project() && id != 0
 }
+
+test "the notes around an effect are those before and after it alone" {
+    let (s, scale) = scaled()
+    let hold = s.add_effect(1, catalog.NOTE_HOLD, 1) ?? 0
+    let .Some((before, after)) = s.notes_around(1, hold) else { assert false; return }
+    // The scale comes first. Each new key ends the one that was held.
+    assert [x.2 for x in before] == [60, 60, 65] && [x.2 for x in after] == [60, 60, 65]
+    assert after[2].1 > before[2].1
+    assert s.notes_around(1, scale) is .Some((plain, _)) && [x.2 for x in plain] == [60, 61, 66]
+    assert s.set_device_on(hold, false) && s.notes_around(1, hold).is_none() && s.notes_around(2, scale).is_none()
+}

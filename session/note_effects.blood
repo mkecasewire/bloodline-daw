@@ -294,3 +294,18 @@ priv fn play_through(kind: notefx.Kind, xs: [notes.Note], values: [f64], courses
     } }
     out
 }
+
+/// What the clips of a track give to an effect on its notes, and what comes out of it, each as start and end in seconds and pitch.
+/// It is what the plan has, so a note made by hand is not in it. Nothing if the effect is off or not on this track.
+pub fn Session.notes_around(s: Session, track: u32, id: u32) -> Option<(Vec<(f64, f64, u32)>, Vec<(f64, f64, u32)>)> {
+    let .Some(t) = track_index(s.p, track) else { return .None }
+    let chain = s.p.tracks[t].effects.clone()
+    let .Some(k) = chain.find_index({ d => d.id == id && d.on && catalog.is_note_effect(d.kind) }) else { return .None }
+    let p = s.p.clone()
+    let ends = p.heard_ends()
+    p.tracks[t].effects = chain[..k].to_vec()
+    let before = note_rows(s.lists, p, Take {}, ends)
+    p.tracks[t].effects = chain[..k + 1].to_vec()
+    let after = note_rows(s.lists, p, Take {}, ends)
+    .Some(([(r[0], r[1], r[2].to_u32()) for r in before[t]], [(r[0], r[1], r[2].to_u32()) for r in after[t]]))
+}

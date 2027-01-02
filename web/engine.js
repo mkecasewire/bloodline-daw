@@ -5,6 +5,8 @@ import { CHUNK, alloc, instantiate, lend } from './wasm.js'
 const MAX_BLOCK = 4096
 // `HAND_WORDS` in engine/hand.blood.
 const HAND_WORDS = 2048
+// The same there.
+const HELD_WORDS = 129
 const MAX_METERS = 2 + 2 * 256
 
 const NO_KEYS = []
@@ -154,6 +156,11 @@ export class Engine {
     if (!count) return NO_KEYS
     const words = new Float64Array(this.x.memory.buffer, this.keysPtr, 2 * count)
     return Array.from({ length: count }, (_, i) => [words[2 * i], words[2 * i + 1]])
+  }
+
+  /** What the Hold at this place among those effects plays now, as `bl_held_notes` writes it, or null if none is there. */
+  held(place) {
+    return this.x.bl_held_notes(this.handle, place, this.keysPtr, HELD_WORDS) ? new Float64Array(this.x.memory.buffer, this.keysPtr, HELD_WORDS) : null
   }
 
   /** What keys that repeat do in the next `frames`, as `[frame, key, velocity]`, with velocity 0 for one that ends. See `bl_repeat_hits`. */

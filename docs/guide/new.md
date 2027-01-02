@@ -211,6 +211,8 @@ takes the marks away.
   original and both voices. Turn on **In key** to see the lighter lanes of the scale. A gap means there was
   no clear note to name or that the voice was off.
 
+- **See which notes Hold still holds, and let go of one or all.** Each has a button beside the settings, above a keyboard where you
+  drag the border of **Only below**. See [Effects on notes](note-effects.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

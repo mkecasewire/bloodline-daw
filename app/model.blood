@@ -613,6 +613,10 @@ pub enum Msg {
     LearnNoise
     /// For the pedals of a looper; see `on_looper`.
     Looper { msg: LooperMsg }
+    /// Ends a note that the open Hold plays, by the number of `bl_let_held_go`.
+    LetHeldGo { key: u32 }
+    /// Goes on to another page of the notes that Hold keeps.
+    HoldPage { page: u64 }
     /// Fits the open Phase fit to this track. For 0 it asks which one, or stops listening.
     FitPhase { track: u32 }
     /// A key or the pointer on the picture of Steady level.
@@ -1142,6 +1146,7 @@ pub struct Model {
     pub mic_chart: poraui.ChartState = poraui.ChartState.new()
     /// The tape of the open Glitch.
     pub glitch_tape: GlitchTape = GlitchTape {}
+    pub hold_shown: HoldShown = HoldShown {}
     pub learning: NoiseLearning = NoiseLearning {}
     /// The loopers that have memory in the engine.
     pub loops: Vec<LoopNow> = []
