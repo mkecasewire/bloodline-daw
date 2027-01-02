@@ -31,6 +31,11 @@ test "without the other track playing there is no gap" {
     // While it plays, the gap is what was taken away.
     assert r.m.measured_effect(id, room_report(6.0, -18.0, -20.0))
     assert r.m.make_room_areas_gap(y) == 6.0
+    // Mix at half takes less away than the band itself.
+    assert r.m.song.set_device_param(id, catalog.MAKE_MIX.to_u32(), 50.0)
+    let .Some(half) = r.m.song.device(id) else { assert false; return }
+    let gap = r.m.make_room_areas_gap(half.to_owned())
+    assert gap > 0.0 && gap < 6.0
 }
 
 test "the borders write their settings" {

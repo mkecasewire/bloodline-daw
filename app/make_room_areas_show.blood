@@ -1,5 +1,5 @@
 /// Two areas over frequency for Make room: the other track, and this one. Where they meet is coloured, and what was
-/// taken away is a gap in the front one. From and To are borders that can be dragged.
+/// taken away is a gap in the front one, marked up to the level before. From and To are borders that can be dragged.
 namespace app;
 
 /// How near a press must be to take a border.
@@ -46,7 +46,7 @@ pub fn Model.make_room_areas_gap(m: Model, x: session.Device) -> f64 {
     if room.len() != fx.MAKE_ROOM_HEARD { return 0.0 }
     let most: f64 = 0.0
     for i in 0..fx.MAKE_ROOM_BANDS { most = std.f64.max(most, room[fx.MAKE_ROOM_BANDS + i].to_f64()) }
-    most
+    room_heard_cut(m, x, most)
 }
 
 /// The level of this track at `hz`, from the spectrum in front of the effect.
@@ -69,7 +69,7 @@ priv fn room_this_at(m: Model, hz: f64) -> f64 {
     SILENT
 }
 
-/// How far the band nearest `hz` is turned down.
+/// How far the band nearest `hz` is turned down, before Mix.
 priv fn room_cut_at(m: Model, hz: f64) -> f64 {
     let room = m.effect_meters.room
     if room.len() != fx.MAKE_ROOM_HEARD { return 0.0 }
@@ -82,10 +82,22 @@ priv fn room_cut_at(m: Model, hz: f64) -> f64 {
     std.f64.max(0.0, room[fx.MAKE_ROOM_BANDS + best].to_f64())
 }
 
-/// The two areas, one value for each of Make room's bands.
+/// How far a cut of `wish` dB is heard, after Mix. Same as the effect: dry and wet are mixed.
+priv fn room_heard_cut(m: Model, x: session.Device, wish: f64) -> f64 {
+    if wish <= 0.0 { return 0.0 }
+    let mix = std.f64.clamp(m.heard(x).params[catalog.MAKE_MIX] / 100.0, 0.0, 1.0)
+    if mix <= 0.0 { return 0.0 }
+    if mix >= 1.0 { return wish }
+    let left = 1.0 - mix * (1.0 - std.f64.pow(10.0, -wish / 20.0))
+    if left <= 0.0 { return 120.0 }
+    -20.0 * std.f64.log10(left)
+}
+
+/// The two areas, one value for each of Make room's bands. Between them, where this track was before the cut.
 priv fn room_chart(m: Model, x: session.Device) -> poraui.ChartData {
     let labels: Vec<str> = []
     let other: Vec<f64> = []
+    let before: Vec<f64> = []
     let front: Vec<f64> = []
     let heard = m.effect_meters.room
     for i in 0..fx.MAKE_ROOM_BANDS {
@@ -93,12 +105,15 @@ priv fn room_chart(m: Model, x: session.Device) -> poraui.ChartData {
         labels.push(if hz >= 1000.0 { "${std.f64.round(hz / 100.0) / 10.0}k" } else { "${std.f64.round(hz).to_u32()}" })
         let key = if heard.len() == fx.MAKE_ROOM_HEARD { heard[i].to_f64() } else { SILENT }
         other.push(room_height(key))
-        // What was taken away is a gap in this track.
-        front.push(room_height(room_this_at(m, hz) - room_cut_at(m, hz)))
+        let level = room_this_at(m, hz)
+        before.push(room_height(level))
+        // What was taken away is a gap in this track: the front sits below where it was.
+        front.push(room_height(level - room_heard_cut(m, x, room_cut_at(m, hz))))
     }
     let other_name = if m.song.track(x.key) is .Some(t) { t.name.clone() } else { "Other track" }
     let series: Vec<poraui.ChartSeries> = [
         poraui.ChartSeries { label: other_name, values: move other, color: .Some(pora(FILL)) }
+        poraui.ChartSeries { label: "Taken away", values: move before, color: .Some(pora(MUTE)) }
         poraui.ChartSeries { label: "This track", values: move front, color: .Some(pora(LINK)) }
     ]
     poraui.ChartData.new(move labels, move series, poraui.core.ChartFormat.Decimal).with_range(.Some(0.0), .Some(120.0)).with_titles("Level", "Hz")
