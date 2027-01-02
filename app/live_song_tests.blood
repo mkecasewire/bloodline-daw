@@ -282,10 +282,6 @@ test "the report of an import can be read to its end, long sentences too" {
     let long = std.text.join(["word$i" for i in 0..60u32], " ")
     let report = LiveReport { came: ["Line $i" for i in 0..80u32], changed: [], left_out: [long.clone()] }
     r.m.keep_import("Song", report.lines([]))
-    let lines = report_lines(r.m)
-    assert lines[2].title && lines[2].text == "Imported" && lines[84].title && lines[84].text == "Left out"
-    let told = std.text.join([x.text.trim().clone() for x in lines[85..]], " ")
-    assert told == long && !lines.view_of().any({ x => x.text.len() > 104 })
     r.m.open_imported()
     r.redraw()
     assert r.controls("Close").len() == 1
@@ -293,6 +289,11 @@ test "the report of an import can be read to its end, long sentences too" {
     r.press_button("Left out 1")
     r.redraw()
     let shown = import_look_rows(r.m)
+    let lines = [x.text.clone() for x in shown if x.part == .Some(2) && x.bunch.is_some()]
+    assert lines.len() > 1 && std.text.join(lines, " ") == long
+    assert lines.view_of().all({ text => text_width(text) <= import_width(r.m) - 40.0 })
+    let narrow = import_wrap(long, 272.0)
+    assert narrow.len() > lines.len() && std.text.join(narrow, " ") == long
     assert r.controls("More").len() == 1 && import_look_fit(r.m) < 60
     for _ in 0..12 { if r.m.report_top + import_look_fit(r.m) < shown.len() { r.press_button("More") } }
     assert r.m.report_top + import_look_fit(r.m) == shown.len() && r.m.wheel(500.0, 300.0, 0.0, -1.0e9, 0) && r.m.report_top < shown.len() - import_look_fit(r.m)

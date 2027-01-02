@@ -67,6 +67,7 @@ priv fn import_part_colour(part: session.ImportPart) -> poraui.core.Color {
 priv struct LookRow {
     title: bool = false
     text: str
+    label: str = ""
     list: Option<u64> = .None
     part: Option<u64> = .None
     bunch: Option<u64> = .None
@@ -74,6 +75,25 @@ priv struct LookRow {
     head: Option<u64> = .None
     chips: bool = false
     group: bool = false
+}
+
+fn import_width(m: Model) -> f64 { std.f64.min(IMPORTED_W, std.f64.max(320.0, m.w - 24.0)) }
+
+// Wrap sentences between words. A long recording path may have no spaces.
+fn import_wrap(text: str, width: f64) -> Vec<str> {
+    let lines: Vec<str> = []
+    for line in in_lines(text, width) {
+        if text_width(line) <= width { lines.push(line); continue }
+        let piece = ""
+        for c in line.chars() {
+            let letter = ""
+            letter.push_char(c)
+            if text_width(piece) + text_width(letter) > width { lines.push(std.mem.replace(mut piece, "")) }
+            piece.push_char(c)
+        }
+        lines.push(piece)
+    }
+    lines
 }
 
 fn import_look_rows(m: Model) -> Vec<LookRow> {
@@ -88,7 +108,8 @@ fn import_look_rows(m: Model) -> Vec<LookRow> {
 
 priv fn add_look_list(mut rows: Vec<LookRow>, m: Model, list: u64, x: session.ImportList) {
     rows.push(LookRow { title: true, text: head_text(x), head: .Some(list) })
-    rows.push(LookRow { text: import_short_answer(x) })
+    let width = import_width(m) - 48.0
+    for text in import_wrap(import_short_answer(x), width) { rows.push(LookRow { text }) }
     rows.push(LookRow { text: "" })
     rows.push(LookRow { chips: true, list: .Some(list), text: "" })
     rows.push(LookRow { text: "" })
@@ -96,7 +117,7 @@ priv fn add_look_list(mut rows: Vec<LookRow>, m: Model, list: u64, x: session.Im
     let lost = lost_text(m, x)
     if !lost.is_empty() {
         rows.push(LookRow { title: true, text: "Silent until found" })
-        rows.push(LookRow { text: lost })
+        for text in import_wrap(lost, width) { rows.push(LookRow { text }) }
     }
     for part_n in 0..3u64 {
         let part = import_part_of(part_n)
@@ -110,7 +131,10 @@ priv fn add_look_list(mut rows: Vec<LookRow>, m: Model, list: u64, x: session.Im
         }
         let bunches = import_bunches(x, part)
         for i in 0..bunches.len() {
-            rows.push(LookRow { text: import_bunch_label(bunches[i]), list: .Some(list), part: .Some(part_n), bunch: .Some(i) })
+            let label = import_bunch_label(bunches[i])
+            for text in import_wrap(label, width) {
+                rows.push(LookRow { text, label: label.clone(), list: .Some(list), part: .Some(part_n), bunch: .Some(i) })
+            }
             if m.import_bunch == import_bunch_key(list, part_n, i) {
                 for id in bunches[i].tracks { if m.song.track(id).is_some() {
                     rows.push(LookRow { text: bunches[i].text.clone(), list: .Some(list), part: .Some(part_n), bunch: .Some(i), track: .Some(id) })
@@ -166,7 +190,7 @@ priv fn draw_import_chip(mut v: ui.View<Msg>, m: Model, list: u64, part_n: u64, 
 
 /// Draws the short answer, the three numbers and the groups.
 pub fn draw_imported_look(mut v: ui.View<Msg>, m: Model) {
-    let w = std.f64.min(IMPORTED_W, std.f64.max(320.0, m.w - 24.0))
+    let w = import_width(m)
     let lists = m.song.imports()
     let rows = import_look_rows(m)
     let fit = import_look_fit(m)
@@ -227,14 +251,21 @@ pub fn draw_imported_look(mut v: ui.View<Msg>, m: Model) {
                 if row.bunch is .Some(at) && row.track is .None {
                     let .Some(list) = row.list else { continue }
                     let .Some(part_n) = row.part else { continue }
+                    // Keep the visible portion one focusable button, even across a page break.
+                    let first = top + i
+                    if i > 0 && same_import_bunch(rows[first - 1], row) { continue }
+                    let end = first + 1
+                    while end < top + shown && same_import_bunch(rows[end], row) { end += 1 }
                     let pad = ui.Insets { left: 16.0, top: y.to_f32(), right: 16.0, bottom: 0.0 }
-                    v.col_ix(top + i, ui.Box { w: .Fill, h: .Hug, pad }) { mut v =>
-                        v.stack("bunch", ui.Box { w: px(w - 32.0), h: px(REPORT_LINE) }) { mut v =>
+                    v.col_ix(first, ui.Box { w: .Fill, h: .Hug, pad }) { mut v =>
+                        v.stack("bunch", ui.Box { w: px(w - 32.0), h: px(REPORT_LINE * (end - first).to_f64()) }) { mut v =>
                             let style = button_style(mut v, .Bare, true, ui.Font.sized(0.0, 0))
-                            v.button_box("line", row.text.clone(), .Fill, .Fill, style, Msg.Imported { msg: .ShowBunch { list, part: part_n, at } })
+                            v.button_box("line", row.label.clone(), .Fill, .Fill, style, Msg.Imported { msg: .ShowBunch { list, part: part_n, at } })
                             v.stack("words", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                                 v.decorative()
-                                write(mut v, row.text.clone(), 0.0, 2.0, w - 40.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+                                for k in first..end {
+                                    write(mut v, rows[k].text.clone(), 0.0, 2.0 + REPORT_LINE * (k - first).to_f64(), w - 40.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
+                                }
                             }
                         }
                     }
@@ -286,4 +317,8 @@ pub fn draw_imported_look(mut v: ui.View<Msg>, m: Model) {
             }
         }
     }
+}
+
+priv fn same_import_bunch(a: LookRow, b: LookRow) -> bool {
+    a.track.is_none() && a.list == b.list && a.part == b.part && a.bunch == b.bunch
 }

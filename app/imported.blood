@@ -10,14 +10,8 @@ priv const COPY_IMPORT: u32 = 228
 // Asks for a folder with audio, with 2 for that of the lists; see `CHOOSE_AUDIO_FOLDER`.
 priv const FIND_LOST: u32 = 12
 priv const IMPORTED_W: f64 = 780.0
-// Letters that surely fit in a line, the room of the track beside it, and the height of everything but the lines.
-priv const LINE_LETTERS: u64 = 100
-priv const GO_W: f64 = 140.0
 priv const REPORT_FRAME: f64 = 82.0
 priv const REPORT_LINE: f64 = 18.0
-
-/// A line of the window. `of` is the sentence that it is a part of, by its list and its place there. `head` is the list that begins here.
-priv struct ReportRow { title: bool = false, text: str, of: Option<(u64, u64)> = .None, head: Option<u64> = .None }
 
 // The JSON of `app_lost_needs`, with the same words as that of `app_live_needs`.
 @derive(std.Json)
@@ -124,47 +118,6 @@ priv fn list_text(m: Model, x: session.ImportList) -> str {
     if x.cut > 0 { out.push("\n${cut_text(x)}\n") }
     out
 }
-
-/// The lists in lines, long sentences cut between words. A title and a gap stand in for each part.
-fn report_lines(m: Model) -> Vec<ReportRow> {
-    let rows: Vec<ReportRow> = []
-    let lists = m.song.imports()
-    for k in 0..lists.len() {
-        if k > 0 { rows.push(ReportRow { text: "" }) }
-        add_list_lines(mut rows, m, k, lists[k])
-    }
-    rows
-}
-
-priv fn add_list_lines(mut rows: Vec<ReportRow>, m: Model, list: u64, x: session.ImportList) {
-    rows.push(ReportRow { title: true, text: head_text(x), head: .Some(list) })
-    let lost = lost_text(m, x)
-    if !lost.is_empty() {
-        rows.push(ReportRow { text: "" })
-        rows.push(ReportRow { title: true, text: "Silent until found" })
-        rows.push(ReportRow { text: lost })
-    }
-    let last: Option<session.ImportPart> = .None
-    for i in 0..x.lines.len() {
-        let part = x.lines[i].part
-        if last != .Some(part) {
-            rows.push(ReportRow { text: "" })
-            rows.push(ReportRow { title: true, text: part_title(part) })
-        }
-        last = .Some(part)
-        let line = ""
-        for word in x.lines[i].text.split(" ") {
-            if !line.is_empty() && line.len() + word.len() >= LINE_LETTERS {
-                rows.push(ReportRow { text: std.mem.replace(mut line, "    "), of: .Some((list, i)) })
-            } else if !line.is_empty() { line.push(" ") }
-            line.push(word)
-        }
-        rows.push(ReportRow { text: line, of: .Some((list, i)) })
-    }
-    if x.cut > 0 { rows.push(ReportRow { text: "" }); rows.push(ReportRow { text: cut_text(x) }) }
-}
-
-fn report_fit(m: Model) -> u64 { std.f64.max(4.0, std.f64.floor((m.h - 80.0 - REPORT_FRAME) / REPORT_LINE)).to_u64() }
 
 /// Scrolls the list by lines.
 pub fn Model.scroll_report(mut m: Model, by: i64) {
