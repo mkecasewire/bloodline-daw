@@ -72,8 +72,8 @@ test "a filter's turn is drawn on the slider, so a short swing still fills the c
     assert r.m.song.set_motion(of, session.Motion { param: 0, shape: 0, beats: 4.0, depth: 0.35 })
     let drawn = r.m.motion_drawn(of)
     assert drawn.len() == 33
-    let mut low = drawn[0]
-    let mut high = drawn[0]
+    let low = drawn[0]
+    let high = drawn[0]
     for v in drawn { low = std.f64.min(low, v); high = std.f64.max(high, v) }
     assert high - low > 0.15 && low >= 0.0 && high <= 1.0
 }

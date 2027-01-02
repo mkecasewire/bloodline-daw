@@ -99,7 +99,7 @@ pub fn motion_look(mut v: ui.View<Msg>, m: Model, of: session.Control, now: sess
     v.col("look", ui.Box { w: px(w), pad: ui.Insets.xy(8.0, 4.0) }) { mut v =>
         draw_shape_pics(mut v, m, of, now, w - 16.0)
         draw_turn(mut v, m, of, now, w - 16.0, theme)
-        draw_amount(mut v, of, now, w - 16.0, theme)
+        draw_amount(mut v, m, of, now, w - 16.0, theme)
         draw_selects(mut v, m, of, now, w - 16.0, theme)
         if source_of(m, of, now) is .Some((name, level)) {
             v.stack("source", ui.Box { w: px(w - 16.0), h: px(SOURCE_H) }) { mut v =>
@@ -156,7 +156,7 @@ priv fn draw_turn(mut v: ui.View<Msg>, m: Model, of: session.Control, now: sessi
     }
 }
 
-priv fn draw_amount(mut v: ui.View<Msg>, of: session.Control, now: session.Motion, w: f64, theme: poraui.theme.Theme) {
+priv fn draw_amount(mut v: ui.View<Msg>, m: Model, of: session.Control, now: session.Motion, w: f64, theme: poraui.theme.Theme) {
     let signed = catalog.has_direction(now.shape)
     let value = (now.depth * 100.0).to_f32()
     v.col("amount-look", ui.Box { w: px(w) }) { mut v =>
@@ -189,14 +189,14 @@ priv fn draw_selects(mut v: ui.View<Msg>, m: Model, of: session.Control, now: se
 pub fn Model.motion_drawn(m: Model, of: session.Control) -> Vec<f64> {
     let .Some(now) = m.song.motion(of) else { return [] }
     let lines = turn_lines(m, of, now.to_owned())
-    if lines.is_empty() { [] } else { travel_of(m, of, lines[lines.len() - 1].1.clone()) }
+    if lines.is_empty() { [] } else { motion_travel(m, of, lines[lines.len() - 1].1.clone()) }
 }
 
 priv fn turn_data(m: Model, of: session.Control, now: session.Motion) -> poraui.ChartData {
     let labels: Vec<str> = ["$i" for i in 0..TURN_N]
     let series: Vec<poraui.ChartSeries> = []
     for (label, values) in turn_lines(m, of, now) {
-        series.push(poraui.ChartSeries { label, values: travel_of(m, of, values) })
+        series.push(poraui.ChartSeries { label: label.clone(), values: motion_travel(m, of, values) })
     }
     poraui.ChartData.new(move labels, move series, poraui.core.ChartFormat.Fixed { places: 2 }).with_range(.Some(0.0), .Some(1.0))
 }
@@ -229,7 +229,7 @@ priv fn turn_lines(m: Model, of: session.Control, now: session.Motion) -> Vec<(s
     lines
 }
 
-priv fn travel_of(m: Model, of: session.Control, values: Vec<f64>) -> Vec<f64> {
+priv fn motion_travel(m: Model, of: session.Control, values: Vec<f64>) -> Vec<f64> {
     let base = if values.is_empty() { 0.0 } else { values[0] }
     if slider_of(m, of, base) is .Some(s) { [s.travel(v) for v in values] } else { values }
 }
