@@ -1178,11 +1178,47 @@ pub fn draw_find(mut v: ui.View<Msg>, m: Model) {
     }
 }
 
+// A single left edge for all command labels, even when the command has no icon.
+priv const COMMAND_LEFT: f64 = 28.0
+
+// Use the command name from the table, never a translated or shortened menu label.
+priv fn command_icon(mut v: ui.View<Msg>, name: str, ink: u32) {
+    let action = try { std.text.strip_prefix(name, "Launcher: ")? } catch { NotFound { .. } => name }
+    if action.is_empty() { return }
+    let first = action.split(" ")
+    match first[0] {
+        "Cut" => if !name.starts_with("Cut below") { command_mark(mut v, "scissors", ink) }
+        "Copy" => command_mark(mut v, "copy", ink)
+        "Paste" => command_mark(mut v, "paste", ink)
+        "Duplicate" => command_mark(mut v, "duplicate", ink)
+        "Delete" | "Remove" | "Clear" => command_mark(mut v, "trash", ink)
+        "Split" => command_mark(mut v, "split-clip", ink)
+        "Join" => command_mark(mut v, "merge-files", ink)
+        "Export" => command_mark(mut v, "export", ink)
+        "Import" => command_mark(mut v, "import", ink)
+        "Save" => command_mark(mut v, "save", ink)
+        "Open" => if name.starts_with("Open file") { command_mark(mut v, "folder-open", ink) }
+        "New" => command_mark(mut v, "file-plus", ink)
+        "Undo" => command_mark(mut v, "undo", ink)
+        "Redo" => command_mark(mut v, "redo", ink)
+        "Rename" => command_mark(mut v, "rename", ink)
+        "Colour" => command_mark(mut v, "palette", ink)
+        "Loop" => command_mark(mut v, "repeat", ink)
+        "Mute" => command_mark(mut v, "volume-off", ink)
+        "Freeze" | "Unfreeze" => command_mark(mut v, "snowflake", ink)
+        _ => if name == "Look through Ableton sets…" || name == "Add tracks from a file…" { command_mark(mut v, "import", ink) }
+    }
+}
+
+priv fn command_mark(mut v: ui.View<Msg>, glyph: str, ink: u32) {
+    icon_within(mut v, glyph, COMMAND_LEFT, ITEM_H, 16.0, ink)
+}
+
 priv fn found_row(mut v: ui.View<Msg>, f: Found, at: u64, on: bool) {
     let side = if f.place.is_empty() { f.side.clone() } else if f.side.is_empty() { f.place.clone() } else { "${f.place} · ${f.side}" }
     v.stack_ix(at, ui.Box { w: .Fill, h: px(ITEM_H) }) { mut v =>
         let ink = if on { WHITE } else if f.why.is_empty() { TEXT } else { FILL }
-        let pad = ui.Insets { left: 10.0, top: 0.0, right: SIDE_W.to_f32(), bottom: 0.0 }
+        let pad = ui.Insets { left: COMMAND_LEFT.to_f32(), top: 0.0, right: SIDE_W.to_f32(), bottom: 0.0 }
         let style = v.style(ui.Style {
             bg: .Some(rgb(if on { ON } else { FIELD })), hover_bg: .Some(rgb(if on { ON } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { PANEL }))
             border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE))
@@ -1190,6 +1226,7 @@ priv fn found_row(mut v: ui.View<Msg>, f: Found, at: u64, on: bool) {
         })
         v.button_box("run", f.name, .Fill, .Fill, style, Msg.Find { msg: .Run { at } })
         v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if f.why.is_empty() { side } else { f.why })
+        if f.target is .Command { name } { command_icon(mut v, name, ink) }
         let place = ui.Insets { left: (FIND_W - SIDE_W).to_f32(), top: 0.0, right: 10.0, bottom: 0.0 }
         let dim = v.style(ui.Style { font: ui.Font.aligned(11.0, 0, .Right), color: .Some(rgb(if on { WHITE } else { DIM_TEXT })), pad: place })
         v.text_box("side", side, .Fill, .Fill, dim)

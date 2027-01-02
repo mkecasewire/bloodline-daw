@@ -470,14 +470,14 @@ pub fn effect_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
         shortcut_item(mut v, "Copy", m.with_own_keys("Ctrl+C"), w, Msg.Chain { msg: .Copy { cut: false } })
         if held {
             shortcut_item(mut v, "Paste", m.with_own_keys("Ctrl+V"), w, Msg.Chain { msg: .Paste { bare: false } })
-            item(mut v, "bare", "Paste settings only", w, false, Msg.Chain { msg: .Paste { bare: true } })
+            device_item(mut v, "bare", "Paste settings only", w, Msg.Chain { msg: .Paste { bare: true } })
         }
-        item(mut v, "sound", "Copy all of the track", w, false, Msg.Chain { msg: .Take { track: d.track, what: .Sound, cut: false } })
+        device_item(mut v, "sound", "Copy all of the track", w, Msg.Chain { msg: .Take { track: d.track, what: .Sound, cut: false } })
         shortcut_item(mut v, "Duplicate", m.with_own_keys("Ctrl+D"), w, Msg.Chain { msg: .Duplicate })
-        item(mut v, "reset", "Reset settings", w, false, Msg.Chain { msg: .Reset })
+        device_item(mut v, "reset", "Reset settings", w, Msg.Chain { msg: .Reset })
         if can_set_start(kind) {
-            item(mut v, "start", "Start with these settings from now on", w, false, Msg.MySound { msg: .KeepStart })
-            if m.has_start(kind) { item(mut v, "factory", "Start as at first again", w, false, Msg.MySound { msg: .FactoryStart { kind } }) }
+            device_item(mut v, "start", "Start with these settings from now on", w, Msg.MySound { msg: .KeepStart })
+            if m.has_start(kind) { device_item(mut v, "factory", "Start as at first again", w, Msg.MySound { msg: .FactoryStart { kind } }) }
         }
         draw_branch_choices(mut v, branches, w)
         shortcut_item(mut v, "Remove", "Delete", w, Msg.Device { msg: .Remove })
