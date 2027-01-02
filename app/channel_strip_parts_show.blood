@@ -227,10 +227,8 @@ priv fn paint_strip_needle(mut ctx: ui.canvas.Ctx, value: f64, range: f64, w: f6
     let part = std.f64.clamp(value / std.f64.max(1.0, range), 0.0, 1.0)
     let ang = 3.34 + part * 2.74
     let tip = ui.canvas.Pt.new((cx + r * std.f64.cos(ang)).to_f32(), (cy + r * std.f64.sin(ang)).to_f32())
-    let left = ui.canvas.Pt.new((cx - 2.0).to_f32(), cy.to_f32())
-    let right = ui.canvas.Pt.new((cx + 2.0).to_f32(), cy.to_f32())
-    // Two triangles make the needle, without a seam down the middle.
-    ctx.tri_solid(left, right, tip, rgb(ink), 0)
+    ctx.line(ui.canvas.Pt.new(cx.to_f32(), cy.to_f32()), tip, ui.canvas.StrokeStyle { width: 2.0, ink: rgb(ink) })
+    if part > 0.0 { ctx.arc(tip, 1.0, 0.0, 6.28, ui.canvas.StrokeStyle { width: 2.0, ink: rgb(ink) }) }
 }
 
 priv fn paint_strip_lamp(mut ctx: ui.canvas.Ctx, amount: f64, lit: bool, w: f64, h: f64) {
@@ -241,11 +239,18 @@ priv fn paint_strip_lamp(mut ctx: ui.canvas.Ctx, amount: f64, lit: bool, w: f64,
     ctx.arc(ui.canvas.Pt.new(cx.to_f32(), cy.to_f32()), r.to_f32(), 0.0, 6.28, ui.canvas.StrokeStyle { width: 1.5, ink: rgb(if glow > 0.0 { METER_LEVEL } else { BUTTON_EDGE }) })
     if glow > 0.0 {
         let inner = r * (0.35 + 0.5 * glow)
-        let top = ui.canvas.Pt.new(cx.to_f32(), (cy - inner).to_f32())
-        let bot = ui.canvas.Pt.new(cx.to_f32(), (cy + inner).to_f32())
-        let left = ui.canvas.Pt.new((cx - inner).to_f32(), cy.to_f32())
-        let right = ui.canvas.Pt.new((cx + inner).to_f32(), cy.to_f32())
-        ctx.tri_solid(top, right, bot, rgb(METER_LEVEL), 0)
-        ctx.tri_solid(top, bot, left, rgb(METER_LEVEL), 0)
+        ctx.arc(ui.canvas.Pt.new(cx.to_f32(), cy.to_f32()), (inner / 2.0).to_f32(), 0.0, 6.28, ui.canvas.StrokeStyle { width: inner.to_f32(), ink: rgb(METER_LEVEL) })
     }
+}
+
+/// Six personal expansion switches. A negative value reads the mask without changing it.
+@export("app_strip_parts_open")
+pub fn app_strip_parts_open(handle: u64, set: f64) -> f64 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return -1.0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if set >= 0.0 && set <= 63.0 && set == std.f64.floor(set) {
+        s.model.strip_parts_open = set.to_u32()
+        s.model.stale = true
+    }
+    s.model.strip_parts_open.to_f64()
 }
