@@ -183,6 +183,11 @@ test "the pointer over the spectrum leaves a menu and a message alone" {
     r.m.notice = "Saved."
     on(mut r.m, .MixView { msg: .Chart { event: .Inspect { index: 15 } } }, ui.Cmds.new())
     assert r.m.menu is .Groove && r.m.notice == "Saved."
+    // Any other message ends a groove that is tried, and gives the song back as it was.
+    let clip = put_notes(mut r, 100.0, 4.0, [0.0, 0.5, 1.0])
+    open_on(mut r, [clip])
+    on(mut r.m, .MixView { msg: .Chart { event: .Inspect { index: 16 } } }, ui.Cmds.new())
+    assert r.m.trying_groove()
 }
 
 test "the numbers stay the same when a large view is chosen" {
