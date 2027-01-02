@@ -1,0 +1,48 @@
+/// What the picture of the bitcrusher shows for its settings.
+namespace app;
+
+priv fn crusher_heights(p: [f64], peak: f64) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for d in crusher_dots(p, 48000.0, peak) { if !out.contains(d.height) { out.push(d.height) } }
+    out
+}
+
+test "4 bits leave the bitcrusher's picture 16 heights at most, and each bit less leaves fewer" {
+    let most: u64 = 1000
+    for (bits, limit) in [(8.0f64, 256u64), (4.0, 16), (3.0, 8), (2.0, 4)] {
+        let n = crusher_heights([bits, 48000.0, 100.0], fx.PICTURE_PEAK).len()
+        assert n > 1 && n <= limit && n < most
+        most = n
+        // The effect has a height in the middle and as many above it as below, so the loudest sound reaches one more.
+        assert crusher_heights([bits, 48000.0, 100.0], 1.0).len() <= limit + 1
+    }
+}
+
+test "half the rate has dots twice as wide in the bitcrusher's picture, and together they fill it" {
+    for rate in [48000.0f64, 24000.0, 11025.0, 2000.0] {
+        let (a, b) = (crusher_dots([24.0, rate, 100.0], 48000.0, 0.6), crusher_dots([24.0, rate / 2.0, 100.0], 48000.0, 0.6))
+        assert std.f64.abs(b[0].wide / a[0].wide - 2.0) < 1.0e-9
+        for dots in [a, b] { assert std.f64.abs(dots[dots.len() - 1].at + dots[dots.len() - 1].wide - 1.0) < 1.0e-9 }
+    }
+    // Each dot is a value that the effect gives out for that time.
+    let wave = fx.picture_crushed([5.0, 7000.0, 100.0], 48000.0, 0.6)
+    for d in crusher_dots([5.0, 7000.0, 100.0], 48000.0, 0.6) { assert d.height == wave[std.num.min(191, std.f64.ceil((d.at + d.wide / 2.0) * 192.0).to_u64())] }
+}
+
+test "the bitcrusher's picture is smooth with Mix at 0" {
+    assert crusher_dots([2.0, 1000.0, 0.0], 48000.0, 0.6).is_empty()
+    let wave = fx.picture_crushed([2.0, 1000.0, 0.0], 48000.0, 0.6)
+    for i in 0..wave.len() { assert std.f64.abs(wave[i] - 0.6 * std.f64.sin(std.f64.TAU * i.to_f64() / 96.0)) < 1.0e-6 }
+}
+
+test "the bitcrusher's wave is as loud as the sound that goes in, and a sine at rest in silence" {
+    let r = effects_rig()
+    add_named(mut r, "Bitcrusher")
+    let id = edited(r)
+    assert r.m.crusher_peak(id) == fx.PICTURE_PEAK
+    assert r.m.measured_effect(id, report_of(0.0, -23.0, -23.0, -23.0))
+    assert std.f64.abs(r.m.crusher_peak(id) - 0.1) < 0.001
+    assert r.m.measured_effect(id, report_of(0.0, 6.0, 6.0, 6.0)) && r.m.crusher_peak(id) == 1.0
+    r.redraw()
+    assert r.m.measured_effect(id, report_of(0.0, -120.0, -120.0, -120.0)) && r.m.crusher_peak(id) == fx.PICTURE_PEAK
+}

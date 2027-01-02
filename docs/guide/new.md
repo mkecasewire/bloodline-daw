@@ -11,6 +11,8 @@ takes the marks away.
 
 ## January 2027
 
+- **See what Bits and Sample rate do in the Bitcrusher.** Its picture is a wave of dots: fewer **Bits** leave fewer heights, and a lower
+  **Sample rate** makes the dots wider. While the song plays, the wave is as loud as the sound. See [Effects](effects.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

@@ -62,9 +62,9 @@ priv fn picture_run(kind: u32, v: [f64], rate: f64, mut left: [f32], mut right: 
     }
 }
 
-/// Two periods of the wave of `picture_wave` after a bitcrusher in a song at `rate`, one value for each frame.
-pub fn picture_crushed(v: [f64], rate: f64) -> Vec<f64> {
-    let left = [picture_wave(i.to_f64() * PICTURE_HZ / rate).to_f32() for i in 0..frames_in(2.0 / PICTURE_HZ, rate)]
+/// Two periods of a sine that is `peak` high after a bitcrusher in a song at `rate`, one value for each frame.
+pub fn picture_crushed(v: [f64], rate: f64, peak: f64) -> Vec<f64> {
+    let left = [(peak * std.f64.sin(TAU_F64 * (i.to_f64() * PICTURE_HZ / rate))).to_f32() for i in 0..frames_in(2.0 / PICTURE_HZ, rate)]
     let right = left.clone()
     picture_run(catalog.BITCRUSHER, v, rate, mut left, mut right)
     [x.to_f64() for x in left]
