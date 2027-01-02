@@ -624,6 +624,8 @@ pub enum Msg {
     LetHeldGo { key: u32 }
     /// Goes on to another page of the notes that Hold keeps.
     HoldPage { page: u64 }
+    /// Shows the learned levels of the open Noise remover as settings, or its picture again.
+    NoiseLevels
     /// Fits the open Phase fit to this track. For 0 it asks which one, or stops listening.
     FitPhase { track: u32 }
     /// A key or the pointer on the picture of Steady level.
@@ -639,6 +641,8 @@ pub enum Msg {
     VolumeShapeLine { event: poraui.ChartEvent }
     /// For the picture of the open Saturator; see `on_saturator_bend`.
     SaturatorBend { msg: SaturatorBendMsg }
+    /// A band of the noise print; see `draw_noise_print_show`.
+    NoisePrint { event: poraui.ChartEvent }
     /// For the panel that finishes a mix; see `on_finish`.
     Finish { action: FinishAction }
     /// For the panel that matches a song; see `on_match`.
@@ -1189,6 +1193,8 @@ pub struct Model {
     pub volume_shape_line: std.Box<VolumeShapeLineSeen> = std.Box.new(VolumeShapeLineSeen.new())
     /// The place that is read on the curve of the open Saturator. In a box: the browser's compiler refuses a much larger `State`.
     pub saturator_chart: std.Box<poraui.ChartState> = std.Box.new(poraui.ChartState.new())
+    // In a box: the compiler for the browser refuses a `State` that is much larger.
+    pub noise_print: std.Box<NoisePrintSeen> = std.Box.new(NoisePrintSeen.new())
     /// The picture of the open Sampler or Granular.
     pub sample_view: SampleView = SampleView {}
     /// One while the window of a sampled instrument is open, else none. In a list, because the whole state must stay small.

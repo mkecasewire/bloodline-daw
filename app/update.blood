@@ -55,6 +55,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.note_step(msg)
     if !(msg is .Hover { .. }) { m.face.done = m.face.done.wrapping_add(1) }
     // Looking at a control closes, ends and clears nothing.
+    if msg is .NoisePrint { .. } { command(mut m, move msg); return cmds }
     if msg is .Explain { msg: asked } {
         if asked is .Over { .. } | .Focus { .. } | .Rest { .. } | .Cool { .. } | .Card { .. } {
             m.on_explain(asked)
@@ -831,6 +832,24 @@ priv fn command(mut m: Model, move msg: Msg) {
             let seen = m.volume_shape_line.take()
             seen.state.apply(event)
             m.volume_shape_line.set(move seen)
+        }
+        .NoiseLevels => {
+            let seen = m.noise_print.take()
+            seen.levels = !seen.levels
+            m.noise_print.set(move seen)
+        }
+        .NoisePrint { event } => {
+            let seen = m.noise_print.take()
+            match event {
+                .Inspect { .. } => { m.explain.over = .Some(.NoisePicture); m.explain.focus = .Some(.NoisePicture) }
+                .Leave => {
+                    if m.explain.over == .Some(.NoisePicture) { m.explain.over = .None }
+                    if m.explain.focus == .Some(.NoisePicture) { m.explain.focus = .None }
+                }
+                _ => ()
+            }
+            seen.state.apply(event)
+            m.noise_print.set(move seen)
         }
         .Finish { action } => m.on_finish(action)
         .Match { action } => m.on_match(action)

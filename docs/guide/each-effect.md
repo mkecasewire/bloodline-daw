@@ -159,6 +159,7 @@ level. **Boom** adds to it. Lower **Mix** to put the result under the original d
 Put a **Noise remover** first on the track. With **Follow** on it finds the noise by itself in the pauses between words,
 which takes a moment after you press Play. That suits a voice. For music with long notes, teach it instead: press
 **Learn noise** and let one second of the noise alone be heard. It saves the noise with the song and turns **Follow** off.
+In a small window, **Learned levels** shows the fifteen levels of that noise in place of the picture, to change them by hand.
 
 - **Amount** is how far down the noise goes. **Care** keeps quiet parts of the voice, and with less of it more noise goes.
 - **Floor** is the level below which nothing is taken away, so that the pauses do not sound dead.

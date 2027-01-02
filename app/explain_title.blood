@@ -10,7 +10,7 @@ pub enum TitleButton {
     MidiOutput, Program, Controllers, EndNotes
     // Of effects.
     Chains, EffectSound, Sidechain, BeforeOrAfter, NotesFrom, HoldNotes, SongKey, EightBands, ResetBand
-    KeepLevel, Recording, Capture, LearnNoise, KeepLoop, RedoLayer, KeepLayers, TuneBoom, SpreadNotes, HoldThrow
+    KeepLevel, Recording, Capture, LearnNoise, LearnedLevels, KeepLoop, RedoLayer, KeepLayers, TuneBoom, SpreadNotes, HoldThrow
 }
 
 // What a button does, and the name of the command that does the same, or nothing.
@@ -49,6 +49,7 @@ priv fn title_words(button: TitleButton) -> (str, str) {
         .Recording => ("Chooses a recording of a room, such as a hand clap in a church, and lets the track sound as if it were there.", "")
         .Capture => ("Opens a file with the sound of a real amplifier. Many are free to download; the files end in .nam.", "")
         .LearnNoise => ("Listens for a second to learn what the noise is. Play a place where nobody speaks or plays, then press it.", "Learn the noise with the open Noise remover")
+        .LearnedLevels => ("Shows the learned noise as fifteen levels from low to high, to change each by hand. Press it again for the picture.", "")
         .KeepLoop => ("Puts what the looper plays on a track of its own. Until then the loop is not part of the song.", "Looper: keep as a clip")
         .RedoLayer => ("Brings back the layer that Undo took away last. Use both to hear the loop with and without it.", "Looper: redo the last layer")
         .KeepLayers => ("Puts the recording and every layer on tracks of their own, below each other, to change one without the rest.", "Looper: keep the layers")

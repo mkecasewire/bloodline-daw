@@ -31,7 +31,7 @@ pub enum Topic {
     // What is on a panel without being a setting.
     Pad, KitPiece, KitPlace, Layer, Operator, Mover, Shape, Band, Source, Registration, Hear
     ChooseFile, OwnTable, SaveTable, EchoShape, AddEcho, NoteSteps, FitPhase, AddToBranch
-    LayerBorder, SoftBlend, ByLoudness, Evenly, LayerMix, EvenOut, WideBlend, KickCurve, TailKey, KeepKick, Credit, FootSwitch, PatchBox, PatchStart
+    LayerBorder, SoftBlend, ByLoudness, Evenly, LayerMix, EvenOut, WideBlend, KickCurve, TailKey, KeepKick, Credit, FootSwitch, PatchBox, PatchStart, NoisePicture
 }
 
 pub struct Explain {
@@ -332,6 +332,7 @@ priv fn control_text(topic: Topic) -> str {
         .Credit => "Opens a page about who made this instrument, or about what you may do with it."
         .PatchBox => "A part of the sound. Click it for its knobs. Drag from the socket on its right to the left side of another box to draw a cable."
         .PatchStart => "Puts a small patch here that shows one idea. Press it, hold a note, and try what stands below."
+        .NoisePicture => "Shows the sound that comes in, the noise, and what goes out, from low to high. The gap between in and out is what was taken away."
         .Setting { .. } | .Pair { .. } | .Title { .. } | .Bar { .. } | .Field { .. } | .SendBy { .. } | .SendTo { .. } => ""
     }
 }

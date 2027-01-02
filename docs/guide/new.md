@@ -294,6 +294,8 @@ takes the marks away.
   hit to another card if it is in the wrong one, and see where each hit goes. See [Beatbox a rhythm](ideas.md).
 - **See the Filter sweep.** The band shows the range of the moving cutoff. Drag its top ends for the LFO and envelope,
   drag across the curve for cutoff, or drag up and down at the bottom for resonance.
+- **See the noise that Noise remover learned.** Its picture shows what comes in, the noise, and what goes out, over frequency.
+  While it learns, the noise grows and the time left is named. If much of a voice is taken away, a sentence says which setting to turn back.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

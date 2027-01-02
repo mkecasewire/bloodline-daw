@@ -78,9 +78,9 @@ test "the levels that the engine measures teach the noise remover its noise" {
         let _ = e.hear_on(0, 1)
         e.set_watch(CLEANER.to_u64())
         let noise = clean_hiss(rate.to_u64(), 0.02, 3)
-        let out = Vec.filled<f32>(WATCHED, 0.0)
+        let out = Vec.filled<f32>(WATCHED + catalog.CLEAN_BANDS.to_u64(), 0.0)
         assert (clean_level_of(clean_through(mut e, noise, 128)[rate.to_u64() / 2..]) - clean_level_of(noise)).abs() < 0.1
-        assert e.read_watch(mut out) == WATCHED
+        assert e.read_watch(mut out) == out.len()
         for b in 0..catalog.CLEAN_BANDS {
             clean_put(mut words, catalog.CLEAN_NOISE + b, std.f64.clamp(out[7 + 2 * b.to_u64()].to_f64(), catalog.CLEAN_NONE, 0.0))
         }
@@ -101,4 +101,19 @@ test "the noise remover sounds the same whatever the block, and still knows the 
     let _ = clean_through(mut one, Vec.filled<f32>(56_000, 0.0), 128)
     assert one.current.strips[0].chain.asleep
     assert clean_level_of(noise) - clean_level_of(clean_through(mut one, noise, 128)[1000..]) > 15.0
+}
+
+test "the watch tells the noise that the remover uses, also after the noise got louder" {
+    let words = with_devices(plan([1.0], []), [(CLEANER, 0.0, catalog.LIVE_CLEAN)])
+    let e = hearing(words)
+    e.set_watch(CLEANER.to_u64())
+    let out = Vec.filled<f32>(WATCHED + catalog.CLEAN_BANDS.to_u64(), 0.0)
+    assert e.read_watch(mut out) == out.len() && out[WATCHED + 8] == -120.0
+    let _ = clean_through(mut e, clean_hiss(8000 * 4, 0.02, 3), 128)
+    let _ = e.read_watch(mut out)
+    let quiet = out[WATCHED + 8]
+    assert (quiet - out[6 + 17]).abs() < 4.0
+    let _ = clean_through(mut e, clean_hiss(8000 * 8, 0.08, 3), 128)
+    let _ = e.read_watch(mut out)
+    assert (out[WATCHED + 8] - quiet - 12.0).abs() < 2.0
 }

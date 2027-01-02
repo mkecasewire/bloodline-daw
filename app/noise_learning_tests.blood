@@ -58,6 +58,7 @@ test "the levels of the noise are shown only when it is not followed, and the qu
     let _ = r.m.song.set_device_param(id, catalog.CLEAN_FOLLOW, 0.0)
     let _ = r.m.song.set_device_param(id, catalog.CLEAN_QUICK, 1.0)
     r.redraw()
+    press_on(mut r, "Learned levels", 0)
     assert !r.controls("6.3 kHz").is_empty() && late_effects(r.m).is_empty()
     let track = r.m.song.project().tracks[0].id
     assert r.m.song.control_range(session.Control { track, target: id, param: catalog.CLEAN_QUICK }).is_none()

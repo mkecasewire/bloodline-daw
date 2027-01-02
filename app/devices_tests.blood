@@ -101,8 +101,8 @@ test "every setting of every effect reaches both ends" {
             press_on(mut r, "Bands", 0)
             press_on(mut r, "4", 0)
         }
-        // The levels of the noise are shown once it is not followed.
-        if kind == catalog.LIVE_CLEAN { let _ = r.m.song.set_device_param(id, catalog.CLEAN_FOLLOW, 0.0); r.redraw() }
+        // The levels of the noise are shown once it is not followed, and here in place of the picture.
+        if kind == catalog.LIVE_CLEAN { let _ = r.m.song.set_device_param(id, catalog.CLEAN_FOLLOW, 0.0); r.redraw(); press_on(mut r, "Learned levels", 0) }
         // The speed counts once the sound turns freely.
         if kind == catalog.AROUND { let _ = r.m.song.set_device_param(id, catalog.AROUND_TURN, 1.0); let _ = r.m.song.set_device_param(id, catalog.AROUND_SYNC, 0.0); r.redraw() }
         if kind == catalog.DISTORTION {
