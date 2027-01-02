@@ -167,6 +167,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Cover { msg: act } => on_cover(mut m, act)
         .Throw { msg: act } => m.on_throw(act)
         .Click { msg: x } => m.on_click(x)
+        .ClickWhen { event: e } => m.on_click_when(move e, mut cmds)
         .EditSound { edit } => if m.drag.is_none() { edit_sound(mut m, edit) }
         .Tune { edit } => if m.drag.is_none() { edit_tune(mut m, edit) }
         .Escape => {

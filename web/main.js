@@ -323,6 +323,7 @@ const EFFECT = {
   takeSound: 212,
   leaveLate: 191,
   clicks: 194,
+  hearClick: 198,
   soundNote: 193,
   playKey: 234,
   hearPhrase: 236,
@@ -2411,6 +2412,8 @@ function perform(effect, argument) {
         : [])
     case EFFECT.clicks:
       return useClicks()
+    case EFFECT.hearClick:
+      return hearClickSound(argument)
     case EFFECT.leaveLate:
       audio.skipLate(argument > 0)
       forceWhole = true
@@ -4061,6 +4064,34 @@ function useClicks() {
   const [level, sound, parts, time, song] = pull(ui.exports, Float64Array, (ptr, length) => ui.exports.app_clicks(ui.handle, ptr, length))
   settings.set('clicks', { level, sound, parts, time })
   audio.clicks({ level, sound, parts, song })
+}
+
+/** One click of the sound under the pointer, without changing the metronome. */
+function hearClickSound(sound) {
+  const context = audio.context()
+  if (!context) return
+  const from = context.currentTime
+  const osc = context.createOscillator()
+  const gain = context.createGain()
+  const wood = sound === 1
+  const beep = sound === 2
+  osc.frequency.value = wood ? 1150 : beep ? 1318.5 : 1600
+  gain.gain.setValueAtTime(0.0001, from)
+  gain.gain.exponentialRampToValueAtTime(0.2, from + 0.004)
+  gain.gain.exponentialRampToValueAtTime(0.0001, from + (beep ? 0.08 : 0.05))
+  osc.connect(gain).connect(context.destination)
+  osc.start(from)
+  osc.stop(from + 0.1)
+  if (wood) {
+    const over = context.createOscillator()
+    const overGain = context.createGain()
+    over.frequency.value = 1150 * 2.57
+    overGain.gain.setValueAtTime(0.08, from)
+    overGain.gain.exponentialRampToValueAtTime(0.0001, from + 0.04)
+    over.connect(overGain).connect(context.destination)
+    over.start(from)
+    over.stop(from + 0.05)
+  }
 }
 
 /** Opens the input again that went away by itself, once it is back. */

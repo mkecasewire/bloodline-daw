@@ -1289,8 +1289,8 @@ what it plays in that time before the song begins is cut from an export.
 
 `engine/clicks.blood` makes the metronome's three sounds: 0 click, 1 wood, 2 beep. `level` of `bl_click` is linear beside the
 usual one, `parts` counts the clicks in a beat, and without `song` only a count-in has them. The app keeps the choices
-(`app/metronome.blood`), sends `194` when they or the start or end of a take change what the engine should do, and the page then
-reads `app_clicks`, keeps it as the setting `clicks` and tells the engine. None of it is in the project or a plan.
+(`app/metronome.blood`, drawn in `app/metronome_look.blood`), sends `194` when they or the start or end of a take change what the engine should do, and the page then
+reads `app_clicks`, keeps it as the setting `clicks` and tells the engine. Pointing at a sound sends `198` with 0, 1 or 2, and the page plays one click of it. None of it is in the project or a plan.
 
 During a count-in `bl_playing` is true, `bl_position` stays at the requested time, and the beat clicks even with the
 metronome off. Its bars are those of the place where the song will start, so `beats` can be 3.5; the page takes quarters of a beat.

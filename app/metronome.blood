@@ -2,13 +2,12 @@
 namespace app;
 
 // A request to the host; see docs/architecture.md.
-priv const CLICKS: u32 = 194
-priv const CLICK_W: f64 = 260.0
-priv const CLICK_H: f64 = 198.0
+pub const CLICKS: u32 = 194
+/// Pointing at a sound plays one click of it.
+priv const HEAR_CLICK: u32 = 198
 // The range of the level, in dB beside the usual one.
 priv const LOW_DB: f64 = -24.0
 priv const HIGH_DB: f64 = 12.0
-priv const SLIDE_W: f64 = 184.0
 
 /// When the metronome clicks, if it is on. A count-in always does.
 @derive(Copy, Eq)
@@ -22,41 +21,72 @@ pub struct Clicks {
     /// Clicks in a beat.
     pub parts: u32 = 1
     pub time: ClickWhen = .Always
-    /// While the slider is held.
-    pub held: bool = false
     /// Whether the host was told of the choices as they are, and whether the song had clicks then.
     pub told: bool = true
     pub in_song: bool = true
+    /// The sound last heard by pointing, or 3 for none.
+    pub heard: u32 = 3
 }
 
 @derive(Copy)
 pub enum ClickMsg {
     /// Opens or closes the menu.
     Open
-    /// Sets the level where the slider is, from 0 to 1.
-    Slide { at: f64 }
-    Nudge { up: bool }
-    LetGo
+    /// Sets the level in dB.
+    Level { db: f64 }
     Plain
     Sound { sound: u32 }
     Parts { parts: u32 }
+    PartsPick { event: poraui.ToggleGroupEvent }
     Time { time: ClickWhen }
+    /// Plays the sound under the pointer, without changing the choice.
+    Hear { sound: u32 }
 }
 
 pub fn Model.on_click(mut m: Model, msg: ClickMsg) {
     let c = m.clicks
     match msg {
-        .Open => { m.menu = if m.menu is .Clicks { .None } else { .Clicks }; return }
-        .LetGo => { m.clicks.held = false; return }
-        .Slide { at } => { c.held = true; if at.is_finite() { c.level = std.f64.round(LOW_DB + std.f64.clamp(at, 0.0, 1.0) * (HIGH_DB - LOW_DB)) } }
-        .Nudge { up } => c.level = std.f64.clamp(c.level + if up { 1.0 } else { -1.0 }, LOW_DB, HIGH_DB)
+        .Open => {
+            m.menu = if m.menu is .Clicks { .None } else { .Clicks }
+            m.clicks.heard = 3
+            m.click_when.set(click_when_picker(m.clicks.time))
+            return
+        }
+        .Level { db } => { if db.is_finite() { c.level = std.f64.round(std.f64.clamp(db, LOW_DB, HIGH_DB)) } }
         .Plain => c.level = 0.0
-        .Sound { sound } => c.sound = sound
-        .Parts { parts } => c.parts = parts
-        .Time { time } => c.time = time
+        .Sound { sound } => { if sound <= 2 { c.sound = sound } }
+        .Parts { parts } => { if parts >= 1 && parts <= 4 { c.parts = parts } }
+        .PartsPick { event } => {
+            match event {
+                .Toggle { index } => {
+                    let parts = match index { 0 => 1u32, 1 => 2, 2 => 3, _ => 4 }
+                    c.parts = parts
+                }
+                .Focus { .. } => return
+            }
+        }
+        .Time { time } => { c.time = time; m.click_when.set(click_when_picker(time)) }
+        .Hear { sound } => {
+            if sound > 2 || c.heard == sound { return }
+            c.heard = sound
+            m.clicks = c
+            m.ask(HEAR_CLICK, sound.to_f64())
+            return
+        }
     }
     c.told = false
     m.clicks = c
+}
+
+/// Takes an event of the select for when the metronome is on.
+pub fn Model.on_click_when(mut m: Model, move event: poraui.PickerEvent, mut cmds: ui.Cmds<Msg>) {
+    let s = m.click_when.take()
+    let picked = s.apply(event, mut cmds)
+    m.click_when.set(move s)
+    if picked is .Some(i) {
+        let time: ClickWhen = match i { 0 => .Always, 1 => .Recording, _ => .CountIn }
+        m.on_click(.Time { time })
+    }
 }
 
 /// Turns the metronome on or off, and says so if it stays silent all the same.
@@ -90,72 +120,6 @@ pub fn metronome_button(mut v: ui.View<Msg>, m: Model, on: bool) {
     }
 }
 
-/// The small window of the metronome.
-pub fn clicks_menu(mut v: ui.View<Msg>, m: Model) {
-    let c = m.clicks
-    panel(mut v, m, signature_x(mut v, m) + 43.0, BAR_H, CLICK_W, CLICK_H) { mut v =>
-        v.col("clicks", ui.Box { h: .Fill, gap: 4.0, pad: ui.Insets.all(10.0) }) { mut v =>
-            level_row(mut v, c)
-            click_caption(mut v, "sound-label", "Sound")
-            click_row(mut v, "sound") { mut v =>
-                for (sound, name) in [(0u32, "Click"), (1, "Wood"), (2, "Beep")] { click_choice(mut v, sound, name, 78.0, c.sound == sound, .Sound { sound }) }
-            }
-            click_caption(mut v, "parts-label", "Between the beats, softer")
-            click_row(mut v, "parts") { mut v =>
-                for (parts, name) in [(1u32, "Off"), (2, "Eighths"), (3, "Triplets"), (4, "Sixteenths")] { click_choice(mut v, parts, name, if parts == 4 { 70.0 } else { 55.0 }, c.parts == parts, .Parts { parts }) }
-            }
-            click_caption(mut v, "time-label", "When it is on")
-            click_row(mut v, "time") { mut v =>
-                for (i, name, time) in [(0u32, "Always", ClickWhen.Always), (1, "Recording", ClickWhen.Recording), (2, "Count-in only", ClickWhen.CountIn)] { click_choice(mut v, i, name, if i == 2 { 88.0 } else { 74.0 }, c.time == time, .Time { time }) }
-            }
-        }
-    }
-}
-
-priv fn click_caption(mut v: ui.View<Msg>, key: str, text: str) {
-    v.stack(key, ui.Box { w: .Fill, h: px(17.0) }) { mut v => write(mut v, text, 0.0, 3.0, 220.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
-}
-
-priv fn click_row(mut v: ui.View<Msg>, key: str, body: |mut ui.View<Msg>| -> ()) {
-    v.row(key, ui.Box { h: px(26.0) }) { mut v => group(mut v, "box", body) }
-}
-
-priv fn click_choice(mut v: ui.View<Msg>, ix: u32, name: str, w: f64, on: bool, msg: ClickMsg) {
-    v.col_ix(ix.to_u64(), ui.Box { w: .Hug, h: .Hug }) { mut v =>
-        button(mut v, "choice", name, if on { .On } else { .Plain }, w, 24.0, true, Msg.Click { msg })
-        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-    }
-}
-
-priv fn level_row(mut v: ui.View<Msg>, c: Clicks) {
-    let at = (c.level - LOW_DB) / (HIGH_DB - LOW_DB)
-    let text = "${if c.level > 0.0 { "+" } else if c.level < 0.0 { "\u{2212}" } else { "" }}${c.level.abs().to_u32()} dB"
-    let held = c.held
-    v.row("level", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
-        v.stack("slider", ui.Box { w: px(SLIDE_W), h: px(22.0) }) { mut v =>
-            block(mut v, 0.0, 8.0, SLIDE_W, 6.0, rgb(TROUGH))
-            block(mut v, 0.0, 8.0, SLIDE_W * at, 6.0, rgb(FILL))
-            block(mut v, (SLIDE_W - 3.0) * at, 5.0, 3.0, 12.0, rgb(TEXT))
-            let clear = invisible(mut v)
-            v.button_box("press", "Metronome level", .Fill, .Fill, clear, Msg.Click { msg: .LetGo })
-            describe_placed(mut v, at, text, "")
-            for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] { v.on_key(key, ui.Mods {}, Msg.Click { msg: .Nudge { up } }) }
-            v.on_input(|move x| {
-                let slide = Msg.Click { msg: .Slide { at: (x.x / std.f32.max(1.0, x.rect.w)).to_f64() } }
-                match x.kind {
-                    .Down { button: .Left, clicks: 2 } => .Send(Msg.Click { msg: .Plain })
-                    .Down { button: .Left, .. } => .Send(move slide)
-                    .Move if held => .Send(move slide)
-                    .Up { .. } | .Cancel if held => .Send(Msg.Click { msg: .LetGo })
-                    _ => .Pass
-                }
-            })
-        }
-        let style = v.style(ui.Style { font: mono(11.0, ui.FACE_MONO), color: .Some(rgb(TEXT)) })
-        v.text_box("db", text, px(46.0), px(15.0), style)
-    }
-}
-
 /// Writes the choices: the level in dB, the sound, the clicks in a beat, when (0 always, 1 while recording, 2 count-in), and
 /// whether the song has them now. Returns 5, or 0 for a bad handle.
 @export("app_clicks")
@@ -181,6 +145,7 @@ pub fn app_use_clicks(handle: u64, level: f64, sound: u32, parts: u32, time: u32
     if !(level >= LOW_DB && level <= HIGH_DB) || sound > 2 || parts == 0 || parts > 4 || time > 2 { return false }
     let when: ClickWhen = match time { 0 => .Always, 1 => .Recording, _ => .CountIn }
     s.model.clicks = Clicks { level: std.f64.round(level), sound, parts, time: when, told: false }
+    s.model.click_when.set(click_when_picker(when))
     s.model.tell_clicks()
     true
 }

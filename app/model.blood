@@ -245,6 +245,7 @@ pub enum Msg {
     /// Throws anew for the notes that play by chance.
     NewThrow
     Click { msg: ClickMsg }
+    ClickWhen { event: poraui.PickerEvent }
     Tap
     View { action: ViewCommand }
     FitSong
@@ -842,6 +843,8 @@ pub struct Model {
     pub tracks_picked: Vec<u32> = []
     pub clock: Clock
     pub clicks: Clicks
+    /// The select of when the metronome is on. In a box: `State` must stay under 128 KB for the browser.
+    pub click_when: std.Box<poraui.PickerState>
     pub taps: Taps
     pub second: SecondOutput = SecondOutput {}
     pub driver: SoundDriver = SoundDriver {}
@@ -1113,7 +1116,7 @@ pub fn Model.new(w: f64, h: f64) -> Model {
         song: session.Session.new(), w, h, zoom: START_ZOOM, left: 0.0, top: 0.0, heights: Map.new(), autos: Autos.new(), wheel_y: 0.0
         files: [], files_of: .None, files_top: 0, filter: ui.TextField {}
         grid: .Adaptive, snapping: true, marker: 0.0, picked: [], range: .None, track: .None, on_track: false
-        clock: Clock {}, clicks: Clicks {}, taps: Taps {}, follow: true, follow_paused: false, levels: [], overs: [], mixer: false, desk_first: 0, sends_first: 0, drag: .None, hover: .None
+        clock: Clock {}, clicks: Clicks {}, click_when: std.Box.new(click_when_picker(.Always)), taps: Taps {}, follow: true, follow_paused: false, levels: [], overs: [], mixer: false, desk_first: 0, sends_first: 0, drag: .None, hover: .None
         menu: .None, edit: .None, host: Host {}, prefs: Prefs {}, notice: "", live: .None, export_ui: ExportState.new(), dropped: .None, stale: true, effects: []
     }
     m.bind_keys()

@@ -637,7 +637,8 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
 - **Play a song with many stretched clips almost at once.** Bloodline stretches what plays next first, several clips
   together, and only the parts you use. The bottom line counts what is left. See [Time and tempo](time.md).
 - **Hear the metronome over loud drums.** Right-click it for its level, three sounds, clicks between the beats, and
-  clicks only while you record. [Metronome sound and level…](app) See [Time and tempo](time.md).
+  clicks only while you record. The dots of the bar light with the click. Point at a sound to hear it. These choices
+  hold while the song plays. [Metronome sound and level…](app) See [Time and tempo](time.md).
 - **See minutes and seconds.** Right-click the ruler and choose **Ruler: Time** or **Both**. Click the position at the
   top and type a time such as 2:14 or a bar to go there. See [Time and tempo](time.md).
 - **Write music for a video.** Drop a video on the page. It plays in a small window, in step with the song, and its
