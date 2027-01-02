@@ -161,9 +161,9 @@ pub fn hold_keys_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, 
         }
         if to - from < notes.len() {
             // The last place goes on to the other notes, and from the end back to the first.
-            let (x, y) = hold_slot(fits - 1, across)
+            let (right, down) = hold_slot(fits - 1, across)
             let left = notes.len() - to
-            at_place(mut v, 3, x, y) { mut v =>
+            at_place(mut v, 3, right, down) { mut v =>
                 button(mut v, "more", if left > 0 { "+ $left more" } else { "First" }, .Plain, HOLD_CHIP_W - 4.0, 24.0, false, Msg.HoldPage { page: if left > 0 { from / (to - from) + 1 } else { 0 } })
                 v.describe(0, if left > 0 { "Show more of the held notes" } else { "Show the lowest held notes again" })
             }
