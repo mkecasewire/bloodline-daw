@@ -1,0 +1,51 @@
+/// The tape picture against the wow, flutter and stop of the two effects.
+namespace app;
+
+priv fn tape_defaults() -> Vec<f64> { [p.default for p in catalog.params(catalog.TAPE_MACHINE)] }
+priv fn worn_defaults() -> Vec<f64> { [p.default for p in catalog.params(catalog.WORN)] }
+
+test "wow and flutter at 0 draw a straight line" {
+    let tape = tape_defaults()
+    tape[6] = 0.0
+    tape[7] = 0.0
+    for i in 0..40 {
+        let t = i.to_f64() * 0.1
+        assert fx.tape_waver_cents(catalog.TAPE_MACHINE, tape, 64, t) == 0.0
+        assert fx.tape_waver_reel(catalog.TAPE_MACHINE, tape, 64, t, true) == 1.0
+    }
+    let worn = worn_defaults()
+    worn[catalog.WORN_WOW] = 0.0
+    worn[catalog.WORN_FLUTTER] = 0.0
+    worn[catalog.WORN_STOP] = 0.0
+    for i in 0..40 {
+        let t = i.to_f64() * 0.1
+        assert fx.tape_waver_cents(catalog.WORN, worn, 7, t) == 0.0
+    }
+}
+
+test "during a stop the reels stand still" {
+    let worn = worn_defaults()
+    worn[catalog.WORN_STOP] = 1.0
+    for i in 0..20 {
+        let t = i.to_f64() * 0.2
+        assert fx.tape_waver_reel(catalog.WORN, worn, 3, t, true) == 0.0
+        assert fx.tape_waver_speed(catalog.WORN, worn, 3, t) == 0.0
+    }
+    // Silence holds them too.
+    worn[catalog.WORN_STOP] = 0.0
+    assert fx.tape_waver_reel(catalog.WORN, worn, 3, 1.0, false) == 0.0
+}
+
+test "the tape picture opens beside Tape machine and Worn tape and vinyl" {
+    for kind in [catalog.TAPE_MACHINE, catalog.WORN] {
+        let r = effects_rig()
+        let id = r.m.song.add_effect(r.m.song.project().tracks[0].id, kind, 0) ?? 0
+        r.m.check_dock()
+        r.m.w = 1440.0
+        r.m.h = 900.0
+        r.redraw()
+        let .Some(found) = r.m.song.device(id) else { assert false; return }
+        assert r.m.picture_plot(found.to_owned()).is_some()
+        assert r.m.beside_picture(kind, r.m.columns(found.to_owned()).0).is_some()
+    }
+}

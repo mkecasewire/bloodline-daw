@@ -1,0 +1,109 @@
+/// Two turning reels and the speed of Tape machine or Worn tape and vinyl over the last four seconds.
+/// The line is the wow and flutter of the effect, in hundredths of a semitone. Dropouts break it; a stop brings it down.
+namespace app;
+
+/// How long the line is, in seconds.
+priv const WAVER_S: f64 = 4.0
+/// Points on that line. Flutter is fastest near 13 Hz, so this still shows the tremble.
+priv const WAVER_N: u64 = 80
+
+/// The picture of the open tape effect, at the size the panel or a later window gives it.
+pub fn tape_waver_show(mut v: ui.View<Msg>, m: Model, stored: session.Device, w: f64, h: f64) {
+    let x = m.heard(stored)
+    if x.kind != catalog.TAPE_MACHINE && x.kind != catalog.WORN { return }
+    let heard = tape_waver_heard(m, x)
+    let t = m.position()
+    let seed = if x.kind == catalog.WORN { x.id.to_u64() } else { 64u64 }
+    let reel_h = std.f64.max(48.0, h * 0.48)
+    let line_h = std.f64.max(32.0, h - reel_h - 18.0)
+    v.col("tape-waver", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        v.describe(ui.READ_ONLY, tape_waver_name(x, heard, t, seed))
+        tape_reels(mut v, m, x, seed, t, heard, w, reel_h)
+        tape_line(mut v, m, x, seed, t, heard, w, line_h)
+        let now = fx.tape_waver_cents(x.kind, x.params, seed, t)
+        let drop = fx.tape_waver_drop(x.kind, x.params, seed, t)
+        let words = if !heard { "At rest" }
+            else if x.kind == catalog.WORN && x.params[catalog.WORN_STOP] >= 0.5 { "Stopped" }
+            else if drop > 0.2 { "Dropout, ${short_number(now, 0)} / 100 semitone" }
+            else { "${short_number(now, 0)} / 100 semitone" }
+        write(mut v, words, 4.0, h - 16.0, w - 8.0, 14.0, DIM_TEXT, ui.Font.sized(10.0, 0))
+    }
+}
+
+priv fn tape_waver_heard(m: Model, x: session.Device) -> bool {
+    if !x.on || !m.clock.playing { return false }
+    m.effect_meters.device == x.id && m.effect_meters.at(LEVEL_IN) > SILENT
+}
+
+priv fn tape_waver_name(x: session.Device, heard: bool, t: f64, seed: u64) -> str {
+    let now = fx.tape_waver_cents(x.kind, x.params, seed, t)
+    if !heard { "Tape speed, at rest" }
+    else if x.kind == catalog.WORN && x.params[catalog.WORN_STOP] >= 0.5 { "Tape speed, stopped" }
+    else { "Tape speed of the last four seconds, now ${short_number(now, 0)} hundredths of a semitone" }
+}
+
+priv fn tape_reels(mut v: ui.View<Msg>, m: Model, x: session.Device, seed: u64, t: f64, heard: bool, w: f64, h: f64) {
+    let rate = fx.tape_waver_reel(x.kind, x.params, seed, t, heard)
+    let drop = fx.tape_waver_drop(x.kind, x.params, seed, t)
+    // Angle follows time and speed. Less motion still shows the place, without asking for extra frames.
+    let turn = t * rate * 0.7
+    let ink = rgb(if x.on && heard { LINK } else { RULE })
+    let hub = rgb(if drop > 0.2 { MUTE } else { TEXT })
+    v.stack("reels", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        v.canvas_static("reels", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
+            let r = std.f64.min(h * 0.42, w * 0.22)
+            let cy = h * 0.52
+            let left = w * 0.28
+            let right = w * 0.72
+            reel(mut c, left, cy, r, turn, ink, hub)
+            reel(mut c, right, cy, r, turn + 0.5, ink, hub)
+            let y = cy - r * 0.15
+            c.line(ui.canvas.Pt.new((left + r).to_f32(), y.to_f32()), ui.canvas.Pt.new((right - r).to_f32(), y.to_f32()), ui.canvas.StrokeStyle { width: 2.0, ink })
+        })
+    }
+}
+
+priv fn reel(mut c: ui.canvas.Ctx, cx: f64, cy: f64, r: f64, turn: f64, ink: ui.Color, hub: ui.Color) {
+    let mid = ui.canvas.Pt.new(cx.to_f32(), cy.to_f32())
+    let sharp = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA
+    let n = 16u64
+    for i in 0..n {
+        let a0 = turn + i.to_f64() / n.to_f64()
+        let a1 = turn + (i + 1).to_f64() / n.to_f64()
+        c.tri_solid(mid, reel_pt(cx, cy, r, a0), reel_pt(cx, cy, r, a1), ink, sharp)
+    }
+    for i in 0..8u64 {
+        let a0 = turn + i.to_f64() / 8.0
+        let a1 = turn + (i + 1).to_f64() / 8.0
+        c.tri_solid(mid, reel_pt(cx, cy, r * 0.28, a0), reel_pt(cx, cy, r * 0.28, a1), hub, sharp)
+    }
+    for k in 0..3u64 {
+        let a = turn + k.to_f64() / 3.0
+        c.line(reel_pt(cx, cy, r * 0.22, a), reel_pt(cx, cy, r * 0.88, a), ui.canvas.StrokeStyle { width: 2.0, ink: hub })
+    }
+}
+
+priv fn reel_pt(cx: f64, cy: f64, r: f64, turn: f64) -> ui.canvas.Pt {
+    let a = std.f64.TAU * turn
+    ui.canvas.Pt.new((cx + r * std.f64.cos(a)).to_f32(), (cy + r * std.f64.sin(a)).to_f32())
+}
+
+priv fn tape_line(mut v: ui.View<Msg>, m: Model, x: session.Device, seed: u64, t: f64, heard: bool, w: f64, h: f64) {
+    let values: Vec<f64> = []
+    let labels: Vec<str> = []
+    for i in 0..WAVER_N {
+        let at = t - WAVER_S + WAVER_S * i.to_f64() / (WAVER_N - 1).to_f64()
+        labels.push("")
+        if !heard { values.push(0.0) }
+        else {
+            let drop = fx.tape_waver_drop(x.kind, x.params, seed, at)
+            if drop > 0.25 { values.push(std.f64.NAN) }
+            else { values.push(fx.tape_waver_cents(x.kind, x.params, seed, at)) }
+        }
+    }
+    let data = poraui.ChartData.new(move labels, [poraui.ChartSeries { label: "Speed", values: move values }], poraui.core.ChartFormat.Fixed { places: 0 })
+    poraui.sparkline(mut v, "speed", "Speed of the last four seconds, in hundredths of a semitone", data, pora_theme(m), poraui.Sparkline {
+        width: w.to_f32(), stretch: true, height: h.to_f32(), fill: true, endpoint: heard, animate: heard && !m.rotor.still
+        color: .Some(poraui.core.Color.Accent)
+    })
+}

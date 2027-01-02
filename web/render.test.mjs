@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { QUAD, QUAD_OVERLAY, STRIDE } from './blood-ui/abi.js'
+import { QUAD, QUAD_OVERLAY, STRIDE, TRI, TRI_SHARP_AB, TRI_SHARP_BC, TRI_SHARP_CA } from './blood-ui/abi.js'
 import { labels, renderer } from './blood-ui/render.js'
 
 /** Replaces a global for one test. Node 20 has no `navigator`, and no Node has a `location`. */
@@ -252,4 +252,24 @@ test('font cache distinguishes closely spaced sizes in both orders', () => {
     `400 ${slightlyLarger}px system-ui,sans-serif`,
     '400 12px system-ui,sans-serif',
   ])
+})
+
+test('Canvas 2D fills a triangle and covers its sharp edges', async (t) => {
+  set(t, 'location', { search: '' })
+  const target = trackingInk()
+  const canvas = (context) => ({ getContext: () => context, cloneNode: () => canvas(context), replaceWith() {} })
+  const [, draw] = await renderer(canvas(target), () => {})
+  const data = new DataView(new ArrayBuffer(STRIDE.tri))
+  ;[10, 10, 40, 10, 25, 40].forEach((v, k) => data.setFloat32(TRI.a + 4 * k, v, true))
+  for (const at of [TRI.inkA, TRI.inkB, TRI.inkC]) {
+    ;[1, 0, 0, 1].forEach((v, k) => data.setUint16(at + 2 * k, encodeHalf(v), true))
+  }
+  data.setUint32(TRI.meta, 0xffffffff, true)
+  data.setUint32(TRI.meta + 4, TRI_SHARP_AB | TRI_SHARP_BC | TRI_SHARP_CA, true)
+  draw({
+    quads: new Uint8Array(0), count: 0, tris: new Uint8Array(data.buffer), triCount: 1,
+    clips: new Uint8Array(0), clipCount: 0, strokes: new Uint8Array(0), strokeCount: 0, runs: [],
+  }, 100, 100, 1)
+  assert.equal(target.calls.some(([name]) => name === 'fill'), true, 'the triangle is filled')
+  assert.equal(target.calls.some(([name]) => name === 'stroke'), true, 'sharp edges are covered')
 })

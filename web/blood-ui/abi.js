@@ -136,6 +136,20 @@ export const STROKE = Object.freeze({
   meta: 48,
 })
 
+export const TRI = Object.freeze({
+  a: 0,
+  b: 8,
+  c: 16,
+  inkA: 24,
+  inkB: 32,
+  inkC: 40,
+  meta: 48,
+})
+
+export const TRI_SHARP_AB = 8
+export const TRI_SHARP_BC = 16
+export const TRI_SHARP_CA = 32
+
 export const CLIP = Object.freeze({
   rect: 0,
   radii: 16,

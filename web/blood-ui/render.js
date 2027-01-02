@@ -1,5 +1,5 @@
 import {
-  STRIDE, QUAD, QUAD_KIND, STROKE, STROKE_KIND, CAP_ROUND, CAP_DASH, RUN, CLIP, BINDING, FACE, ROLE,
+  STRIDE, QUAD, QUAD_KIND, STROKE, STROKE_KIND, TRI, TRI_SHARP_AB, TRI_SHARP_BC, TRI_SHARP_CA, CAP_ROUND, CAP_DASH, RUN, CLIP, BINDING, FACE, ROLE,
   CTRL_OVERLAY, QUAD_OVERLAY, QUAD_CLIP_INDEX, QUAD_FIELD_MARK, QUAD_OVERLAY_BAND_SHIFT, QUAD_OVERLAY_BAND_MASK, RUN_BANDED, RUN_CLIP_INDEX, RUN_OVERLAY, NO_CLIP,
 } from './abi.js'
 import { createChanges } from './changes.js' // Bloodline
@@ -330,6 +330,69 @@ function scanQuads(quads, count, clipCount, field = null, pointerFocus = null) {
 
 function scanStrokes(strokes, count, clipCount) {
   return scanBanded(strokes, count, STRIDE.stroke, (data, off) => readStrokeCaps(data, off, clipCount))
+}
+
+function readTriFlags(data, off, clipCount) {
+  const clipIx = data.getUint32(off + TRI.meta, true)
+  if (clipIx !== NO_CLIP && clipIx >= clipCount) return -1
+  return data.getUint32(off + TRI.meta + 4, true)
+}
+
+function scanTris(tris, count, clipCount) {
+  return scanBanded(tris, count, STRIDE.tri, (data, off) => readTriFlags(data, off, clipCount))
+}
+
+function sameRgba(a, b) {
+  return a && b && a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3]
+}
+
+function triInk(data, p) {
+  const a = decodePremulRgba(data, p + TRI.inkA)
+  const b = decodePremulRgba(data, p + TRI.inkB)
+  const c = decodePremulRgba(data, p + TRI.inkC)
+  if (!a && !b && !c) return null
+  if (sameRgba(a, b) && sameRgba(b, c)) return a
+  const n = (a ? 1 : 0) + (b ? 1 : 0) + (c ? 1 : 0)
+  return [0, 1, 2, 3].map((k) => ((a?.[k] ?? 0) + (b?.[k] ?? 0) + (c?.[k] ?? 0)) / n)
+}
+
+// Bloodline: Canvas 2D draws the triangles that WebGPU would, including the fills of a sparkline and of the tape reels.
+function createTriPainter(ctx, frame, data, clipCount, scale) {
+  return (p) => {
+    const ax = data.getFloat32(p + TRI.a, true), ay = data.getFloat32(p + TRI.a + 4, true)
+    const bx = data.getFloat32(p + TRI.b, true), by = data.getFloat32(p + TRI.b + 4, true)
+    const cx = data.getFloat32(p + TRI.c, true), cy = data.getFloat32(p + TRI.c + 4, true)
+    if (![ax, ay, bx, by, cx, cy].every(Number.isFinite)) return
+    const rgba = triInk(data, p)
+    if (!rgba) return
+    const ink = formatRgba(rgba)
+    const clipIx = data.getUint32(p + TRI.meta, true)
+    const flags = data.getUint32(p + TRI.meta + 4, true)
+    ctx.save()
+    try {
+      reset2dPaintState(ctx)
+      if (clipIx !== NO_CLIP) {
+        const slot = readClipSlot(frame.clips, clipCount, clipIx)
+        clip(ctx, slot.rect, slot.radii)
+      }
+      ctx.beginPath()
+      ctx.moveTo(ax, ay)
+      ctx.lineTo(bx, by)
+      ctx.lineTo(cx, cy)
+      ctx.closePath()
+      ctx.fillStyle = ink
+      ctx.fill()
+      // Opaque neighbours can take a hairline of the same ink. A translucent stroke would darken the shared edge.
+      if (rgba[3] >= 0.99 && (flags & (TRI_SHARP_AB | TRI_SHARP_BC | TRI_SHARP_CA))) {
+        ctx.strokeStyle = ink
+        ctx.lineWidth = 1 / Math.max(scale, 1)
+        ctx.lineJoin = 'miter'
+        ctx.stroke()
+      }
+    } finally {
+      ctx.restore()
+    }
+  }
 }
 
 function hasRunBox(r) {
@@ -990,6 +1053,19 @@ function buildStrokeBuckets(data, count, clipCount, part) {
   return { order, baseFirst, ovFirst }
 }
 
+function scatterTrisByBand(data, count, clipCount, part, baseFirst, ovFirst, emit) {
+  scatterByBand(data, count, STRIDE.tri, (d, off) => readTriFlags(d, off, clipCount), part, baseFirst, ovFirst, emit)
+}
+
+function buildTriBuckets(data, count, clipCount, part) {
+  const { baseFirst, ovFirst } = buildLayerOffsets(part)
+  const order = new Uint32Array(part.baseCount + part.overlayCount)
+  scatterTrisByBand(data, count, clipCount, part, baseFirst, ovFirst, (slot, off) => {
+    order[slot] = off
+  })
+  return { order, baseFirst, ovFirst }
+}
+
 // Bloodline: text lies between the shapes on this page. With WebGPU that means uploading every shape and copying the
 // whole page to the text canvas for each layer of text, up to eight times a frame, even when only the playhead moved.
 // `?gpu=1` in the address turns it on, to compare the two on a real graphics card.
@@ -1212,17 +1288,20 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
     const showShapes = targets?.showShapes !== false
     const showLabels = targets?.showLabels !== false
     const count = validCount(frame.quads, frame.count, STRIDE.quad)
+    const triCount = validCount(frame.tris, frame.triCount, STRIDE.tri)
     const strokeCount = validCount(frame.strokes, frame.strokeCount, STRIDE.stroke)
     const fbClipCount = validCount(frame.clips, frame.clipCount, STRIDE.clip)
     const [field, pointerFocus] = suppressionTargets(frame)
     const part = scanQuads(frame.quads, count, fbClipCount, field, pointerFocus)
+    const triPart = scanTris(frame.tris, triCount, fbClipCount)
     const strokePart = scanStrokes(frame.strokes, strokeCount, fbClipCount)
     const data = count > 0 ? new DataView(frame.quads.buffer, frame.quads.byteOffset, count * STRIDE.quad) : null
+    const triData = triCount > 0 ? new DataView(frame.tris.buffer, frame.tris.byteOffset, triCount * STRIDE.tri) : null
     const strokeData = strokeCount > 0 ? new DataView(frame.strokes.buffer, frame.strokes.byteOffset, strokeCount * STRIDE.stroke) : null
-    const baseShapeCount = part.baseCount + strokePart.baseCount
-    const ovShapeCount = part.overlayCount + strokePart.overlayCount
-    const baseBandMax = Math.max(part.baseMaxBand, strokePart.baseMaxBand)
-    const ovBandMax = Math.max(part.ovMaxBand, strokePart.ovMaxBand)
+    const baseShapeCount = part.baseCount + triPart.baseCount + strokePart.baseCount
+    const ovShapeCount = part.overlayCount + triPart.overlayCount + strokePart.overlayCount
+    const baseBandMax = Math.max(part.baseMaxBand, triPart.baseMaxBand, strokePart.baseMaxBand)
+    const ovBandMax = Math.max(part.ovMaxBand, triPart.ovMaxBand, strokePart.ovMaxBand)
     let quadBuckets = null
     const ensureQuadBuckets = () => {
       if (!quadBuckets && data) {
@@ -1241,14 +1320,26 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
       }
       return strokeBuckets
     }
+    let triBuckets = null
+    const ensureTriBuckets = () => {
+      if (!triBuckets && triData) {
+        triBuckets = triPart.direct
+          ? { order: null, ...buildLayerOffsets(triPart) }
+          : buildTriBuckets(triData, triCount, fbClipCount, triPart)
+      }
+      return triBuckets
+    }
     const composite2dLayer = (target, wantOverlay, runsInfo = null, runBuckets = null) => {
       const qTotal = wantOverlay ? part.overlayCount : part.baseCount
+      const tTotal = wantOverlay ? triPart.overlayCount : triPart.baseCount
       const sTotal = wantOverlay ? strokePart.overlayCount : strokePart.baseCount
       const hasRuns = !!(runsInfo && runsInfo.count > 0)
-      if (!qTotal && !sTotal && !hasRuns) return
+      if (!qTotal && !tTotal && !sTotal && !hasRuns) return
       const qBase = wantOverlay ? part.baseCount : 0
+      const tBase = wantOverlay ? triPart.baseCount : 0
       const sBase = wantOverlay ? strokePart.baseCount : 0
       const drawQuad = qTotal ? createQuadPainter(target, frame, data, fbClipCount, field, pointerFocus, scale) : null
+      const drawTri = tTotal ? createTriPainter(target, frame, triData, fbClipCount, scale) : null
       const drawStroke = sTotal ? createStrokePainter(target, frame, strokeData, fbClipCount, scale) : null
       const emitQuads = (qOrder, start, n) => {
         for (let k = 0; k < n; k++) {
@@ -1256,33 +1347,49 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
           drawQuad(p, data.getUint32(p + QUAD.flags, true), k > 0)
         }
       }
+      const emitTris = (tOrder, start, n) => {
+        for (let k = 0; k < n; k++) {
+          drawTri(tOrder ? tOrder[start + k] : (start + k) * STRIDE.tri)
+        }
+      }
       const emitStrokes = (sOrder, start, n) => {
         for (let k = 0; k < n; k++) {
           drawStroke(sOrder ? sOrder[start + k] : (start + k) * STRIDE.stroke, k > 0)
         }
       }
-      if (!sTotal && !hasRuns) {
+      if (!tTotal && !sTotal && !hasRuns) {
         emitQuads(part.direct ? null : ensureQuadBuckets().order, qBase, qTotal)
         return
       }
-      if (!qTotal && !hasRuns) {
+      if (!qTotal && !sTotal && !hasRuns) {
+        emitTris(triPart.direct ? null : ensureTriBuckets().order, tBase, tTotal)
+        return
+      }
+      if (!qTotal && !tTotal && !hasRuns) {
         emitStrokes(strokePart.direct ? null : ensureStrokeBuckets().order, sBase, sTotal)
         return
       }
       const qb = qTotal ? ensureQuadBuckets() : null
+      const tb = tTotal ? ensureTriBuckets() : null
       const sb = sTotal ? ensureStrokeBuckets() : null
       const qCounts = wantOverlay ? part.ovCounts : part.baseCounts
+      const tCounts = wantOverlay ? triPart.ovCounts : triPart.baseCounts
       const sCounts = wantOverlay ? strokePart.ovCounts : strokePart.baseCounts
       const qFirst = qb ? (wantOverlay ? qb.ovFirst : qb.baseFirst) : null
+      const tFirst = tb ? (wantOverlay ? tb.ovFirst : tb.baseFirst) : null
       const sFirst = sb ? (wantOverlay ? sb.ovFirst : sb.baseFirst) : null
       const qOrder = qb?.order ?? null
+      const tOrder = tb?.order ?? null
       const sOrder = sb?.order ?? null
       const qMax = qTotal ? (wantOverlay ? part.ovMaxBand : part.baseMaxBand) : 0
+      const tMax = tTotal ? (wantOverlay ? triPart.ovMaxBand : triPart.baseMaxBand) : 0
       const sMax = sTotal ? (wantOverlay ? strokePart.ovMaxBand : strokePart.baseMaxBand) : 0
-      const top = Math.max(qMax, sMax, hasRuns ? runsInfo.maxBand : 0)
+      const top = Math.max(qMax, tMax, sMax, hasRuns ? runsInfo.maxBand : 0)
       for (let b = 0; b <= top; b++) {
         const qn = bandCount(qCounts, qTotal, b)
         if (qn > 0) emitQuads(qOrder, qFirst ? qFirst[b] : qBase, qn)
+        const tn = bandCount(tCounts, tTotal, b)
+        if (tn > 0) emitTris(tOrder, tFirst ? tFirst[b] : tBase, tn)
         const sn = bandCount(sCounts, sTotal, b)
         if (sn > 0) emitStrokes(sOrder, sFirst ? sFirst[b] : sBase, sn)
         if (hasRuns && hasRunBand(runsInfo, b)) paintRunBand(target, runBuckets?.[b], scale)
@@ -1374,11 +1481,12 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
     const clips = validCount(frame.clips, frame.clipCount, STRIDE.clip)
     const [field, pointerFocus] = suppressionTargets(frame)
     const quads = scanQuads(frame.quads, validCount(frame.quads, frame.count, STRIDE.quad), clips, field, pointerFocus)
+    const tris = scanTris(frame.tris, validCount(frame.tris, frame.triCount, STRIDE.tri), clips)
     const strokes = scanStrokes(frame.strokes, validCount(frame.strokes, frame.strokeCount, STRIDE.stroke), clips)
-    const hasBase = quads.baseCount + strokes.baseCount > 0
-    const hasOv = quads.overlayCount + strokes.overlayCount > 0
+    const hasBase = quads.baseCount + tris.baseCount + strokes.baseCount > 0
+    const hasOv = quads.overlayCount + tris.overlayCount + strokes.overlayCount > 0
     const crosses = (ink, shapes, name, overlay) =>
-      !!ink && needsInterleave(+shapes, Math.max(quads[name], strokes[name]), scanRuns(frame.runs, overlay))
+      !!ink && needsInterleave(+shapes, Math.max(quads[name], tris[name], strokes[name]), scanRuns(frame.runs, overlay))
     const whole = {
       hasBase, hasOv,
       baseInterleave: crosses(targets?.baseInk, hasBase, 'baseMaxBand', false),

@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { QUAD, QUAD_OVERLAY, STRIDE, STROKE, STROKE_KIND } from './blood-ui/abi.js'
+import { QUAD, QUAD_OVERLAY, STRIDE, STROKE, STROKE_KIND, TRI } from './blood-ui/abi.js'
 import { createChanges } from './blood-ui/changes.js'
 
 /** A frame of rectangles `[x, y, w, h, ink, shadow]`, texts `[x, y, w, h, text]` and strokes `[kind, numbers from the first point to half the width]`. */
-function frame(quads, texts = [], strokes = []) {
+function frame(quads, texts = [], strokes = [], tris = []) {
   const data = new DataView(new ArrayBuffer(quads.length * STRIDE.quad))
   quads.forEach(([x, y, w, h, ink = 1, shadow = 0], i) => {
     const at = i * STRIDE.quad
@@ -17,9 +17,15 @@ function frame(quads, texts = [], strokes = []) {
     numbers.forEach((v, k) => lines.setFloat32(i * STRIDE.stroke + STROKE.ctrl + 4 * k, v, true))
     lines.setUint32(i * STRIDE.stroke + STROKE.meta + 12, kind, true)
   })
+  const corners = new DataView(new ArrayBuffer(tris.length * STRIDE.tri))
+  tris.forEach((points, i) => {
+    points.forEach((v, k) => corners.setFloat32(i * STRIDE.tri + TRI.a + 4 * k, v, true))
+    corners.setUint32(i * STRIDE.tri + TRI.meta, 0xffffffff, true)
+  })
   const bounds = new Float32Array(4)
   return {
     quads: new Uint8Array(data.buffer), count: quads.length, clips: new Uint8Array(0), strokes: new Uint8Array(lines.buffer), strokeCount: strokes.length,
+    tris: new Uint8Array(corners.buffer), triCount: tris.length,
     runs: texts.map(([x, y, w, h, text]) => ({ x, y, w, h, text, bounds, radii: null, ink: 'black' })),
   }
 }
@@ -75,6 +81,12 @@ test('a long waveform that moved is painted in its own place', () => {
   const rects = after(page(100), page(110))
   assert(rects.every((r) => r[0] >= 100 && r[1] === 200 && r[2] <= 460 && r[3] <= 250), JSON.stringify(rects))
   assert.equal(rects.reduce((sum, r) => sum + r[2] - r[0], 0), 360)
+})
+
+test('a changed triangle is painted in the box around it', () => {
+  const still = [10, 10, 20, 10, 15, 20]
+  const moved = [40, 40, 50, 40, 45, 50]
+  assert.deepEqual(after(frame(wave, [], [], [still]), frame(wave, [], [], [moved])), [[9, 9, 21, 21], [39, 39, 51, 51]])
 })
 
 test('a changed line, curve or arc is painted in the box around it', () => {
