@@ -623,7 +623,7 @@ pub fn Model.place_sound(mut m: Model, s: OwnSound, goal: SoundGoal, pairs: [(u3
     if placed.show {
         if trying {
             m.browse.dock = Dock { track: placed.track, device, instrument: true }
-            m.dock = .Some(m.browse.dock)
+            m.sounds_dock(.Some(m.browse.dock))
         } else { m.show_new_track(placed.track) }
     }
     let instrument = catalog.is_instrument(s.devices[0].kind) || (!s.chain && m.plugin_instrument_sound(s.devices[0]))

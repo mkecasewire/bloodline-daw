@@ -3223,6 +3223,9 @@ changed trim is heard in songs that have the sound already.
 - A chosen sound is in the song at once, in an open gesture as with [Groove](#groove). Each try starts again from the song as
   it was, `Model.saved` leaves it out, and whatever is not a control of the panel or of playing takes it back. **Enter** makes
   all tries one undo step. It asks first if it would discard settings or files.
+- The page and the window of an instrument have a `menu` and a `dock` each, and share `Model.browse`, which knows in which of them
+  the list is open. A message of the other one takes back what is tried, as a controller does, but the list stays open at its row.
+  `settle_sounds` gives each its panel back when it comes to the front, and removes a list that was closed meanwhile.
 - An own sound with recordings goes through effect `175` as always. `place_sound` puts it into the open gesture. Recordings
   that came for a try and are not used leave the song again. If the person keeps the sound before they have come, it is
   placed later by itself.

@@ -276,6 +276,8 @@ fn State.in_front(mut s: State, on: bool) -> bool {
     std.mem.swap(mut s.model.openings, mut f.openings)
     s.face = .Some(std.Box.new(move f))
     s.model.face.front = on
+    s.model.settle_sounds()
+    s.model.settle_similar()
     true
 }
 
