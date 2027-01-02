@@ -35,8 +35,8 @@ priv fn studio_kit(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, ch
     let left = 332.0 - 316.0 * scale
     let top = 223.0 - 207.0 * scale
     picture(mut v, "kit-room-1", 0, left, top, 632.0 * scale, 414.0 * scale)
-    for (index, name, x0, y0) in [(catalog.AK_CLOSE, "Close", 134.0, 404.0), (catalog.AK_ABOVE, "Above", 422.0, 16.0), (catalog.AK_ROOM, "Room", 492.0, 404.0)] {
-        kit_spotlight_card(mut v, m, x, index, name, x0, y0)
+    let mics = [(catalog.AK_CLOSE, "Close", 134.0, 404.0), (catalog.AK_ABOVE, "Above", 422.0, 16.0), (catalog.AK_ROOM, "Room", 492.0, 404.0)]
+    for (index, name, x0, y0) in mics {
         write(mut v, "$name mic", x0, y0 + 5.0, 108.0, 16.0, STUDIO_IVORY, ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center))
         let beam = kit_beam(m.travel_now(x, index))
         if beam > 0.0 {
@@ -58,6 +58,7 @@ priv fn studio_kit(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, ch
     let id = x.id
     let y = 76.0 - 54.0 * m.travel_now(x, catalog.AK_DISTANCE)
     picture(mut v, "kit-mics-1", 0, 262.0, y, 140.0, 32.0)
+    for (index, name, x0, y0) in mics { kit_spotlight_card(mut v, m, x, index, name, x0, y0) }
     for i in 0..KIT_PIECES.len() {
         let p = KIT_PIECES[i]
         let (cx, cy, w, h) = STUDIO_HITS[i]
