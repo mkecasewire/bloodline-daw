@@ -26,11 +26,18 @@ priv fn beatboxing() -> (Rig, u32) {
 priv fn choose_beatbox(mut r: Rig, group: u64, drum: str) {
     let (left, top) = beatbox_card(beatbox_plan(r.m), group)
     r.click(0, left + 30.0, top + 84.0)
-    r.redraw()
-    let found = [p for p in r.controls(drum) if p.1 > top + 90.0]
-    assert !found.is_empty()
-    let (x, y, w, h) = found[found.len() - 1]
-    r.click(0, x + w / 2.0, y + h / 2.0)
+    // The list slides into its place.
+    for _ in 0..30 { r.redraw() }
+    // PoraUI says an option in the value of its row.
+    let bytes = Vec.filled<u8>(30000, 0)
+    let _ = r.s.copy_names(mut bytes)
+    let found: Option<(f64, f64)> = .None
+    for n in r.s.controls {
+        let below = n.y.to_f64() > top + 100.0 && n.x.to_f64() >= left && n.x.to_f64() < left + 60.0
+        if below && spoken_part(bytes, n.value_at, n.value_len) == drum { found = .Some((n.x.to_f64() + n.w.to_f64() / 2.0, n.y.to_f64() + n.h.to_f64() / 2.0)) }
+    }
+    let .Some((x, y)) = found else { assert false; return }
+    r.click(0, x, y)
     r.redraw()
 }
 
@@ -139,13 +146,14 @@ test "two groups can be the same drum" {
     r.redraw()
     choose_beatbox(mut r, 1, "Kick")
     r.press_button("Add drums")
-    assert [n.1 for n in beatbox_made(r)] == [36, 36, 38, 36, 46]
+    assert std.text.join(["${n.0}:${n.1}" for n in beatbox_made(r)], " ") == "0.0:36 0.5:36 1.0:38 1.5:36 2.0:46"
 }
 
 test "the cards stand where a dropped hit looks for them, and every group has its number, also in a narrow window" {
     for (w, h) in [(1440.0f64, 900.0f64), (800.0, 500.0), (390.0, 844.0)] {
         let (r, id) = beatboxing()
-        (r.m.w, r.m.h) = (w, h)
+        r.m.w = w
+        r.m.h = h
         r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
         assert take_beatbox(mut r.m, id, BEATBOX_WORDS)
         r.redraw()
