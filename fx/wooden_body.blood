@@ -159,6 +159,8 @@ priv fn WoodenBody.find_whistle(mut u: WoodenBody) {
     u.heard = 0
 }
 
+priv fn wooden_body_whistle(u: WoodenBody) -> f32 { if u.cut.target > 0.0 { u.pitch.target.to_f32() } else { 0.0 } }
+
 @inline
 priv fn BodySide.colour_body(mut side: BodySide, x: f64, at: u64, near: u64, amount: f64, air: f64, tame: f64, cut: f64) -> f64 {
     let (_, hard, _) = svf64_step(mut side.pickup, x)

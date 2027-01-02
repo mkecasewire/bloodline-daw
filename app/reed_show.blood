@@ -3,7 +3,8 @@ namespace app;
 
 priv fn reed_advance(turn: f64, dt: f64, pressure: f64, down: bool) -> f64 {
     if !down { return turn }
-    std.f64.fract(turn + dt * pressure / 6.0)
+    // From five seconds for opening and closing at the strongest to fourteen at the weakest, as a player turns around.
+    std.f64.fract(turn + dt * (0.06 + 0.12 * pressure))
 }
 
 fn Model.tick_reeds(mut m: Model, elapsed: f64) {
@@ -50,7 +51,8 @@ priv fn draw_reed_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64,
     let keys = m.grand_keys_down(x)
     let down = [i for i in 0..128u64 if keys[i]]
     let live = !m.rotor.still && !down.is_empty()
-    let turn = if live { m.clock.reed_turn } else { 0.0 }
+    // The bellows stay where the last key left them, as the release still sounds.
+    let turn = if m.rotor.still { 0.0 } else { m.clock.reed_turn }
     let swing = 0.5 - 0.5 * std.f64.cos(std.f64.TAU * turn)
     let shake = if live { m.value_now(x, catalog.REEDBOX_SHAKE) } else { 0.0 }
     let beats = m.canon_beat() * m.value_now(x, catalog.REEDBOX_SPEED)

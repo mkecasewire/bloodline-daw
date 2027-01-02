@@ -37,8 +37,8 @@ pub fn Model.shake_mallets(mut m: Model, seconds: f64) {
         let old = m.mallets.ring[i]
         let next = if down[i] { 1.0 } else { old * fall }
         m.mallets.ring[i] = if next < 0.025 { 0.0 } else { next }
-        if old != m.mallets.ring[i] { m.stale = true }
-        if m.mallets.ring[i] > 0.0 && !m.rotor.still { m.rotor.turns = true; m.stale = true }
+        if old != m.mallets.ring[i] { m.face.moved = true }
+        if m.mallets.ring[i] > 0.0 && !m.rotor.still { m.rotor.turns = true; m.face.moved = true }
     }
 }
 
