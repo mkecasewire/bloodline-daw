@@ -30,7 +30,8 @@ priv fn wait_look(mut r: Rig) {
 priv fn look_painted(r: Rig) -> str {
     let bytes = Vec.filled<u8>(200000, 0)
     let n = r.s.copy_text(mut bytes).to_u64()
-    std.text.from_utf8_slice(bytes[..n]) ?? ""
+    // The sentence stands in lines.
+    (std.text.from_utf8_slice(bytes[..n]) ?? "").replace("\n", " ")
 }
 
 priv fn first_of(kind: u32, index: u32) -> str { first_sentence(catalog.explain(kind, index) ?? "") }
