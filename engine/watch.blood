@@ -125,7 +125,7 @@ priv fn numbers_behind(kind: u32) -> u64 {
 /// see `vocoder.Device.watch`; for the rotating speaker `Device.rotors`; for Sing back `Device.sung`; for a gate how often it
 /// opened since then and for which part of that time it was open; for Bad line 1 when a packet was missing since then, else 0;
 /// for a chorus, flanger or phaser the place in its round, from 0 to 1; for Wooden body the frequency that it takes out now.
-/// For a sampler or a granular instrument it writes where each voice or grain is in the recording, from 0 to 1.
+/// For a sampler or a granular instrument it writes where each voice or grain is in the recording, from 0 to 1. See `synth.Instrument.heads`.
 pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
     if e.watch.is_empty() { return 0 }
     for p in mut e.players {

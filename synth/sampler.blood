@@ -252,15 +252,19 @@ fn Sampler.tick(mut s: Sampler, notes: Notes, mut v: Values) {
     }
 }
 
-/// Where each voice is in a recording of `frames`, from 0 to 1. Writes them if `out` holds them and returns how many there are.
+/// Two numbers for each voice: where it is in a recording of `frames`, and how loud its note is now, both from 0 to 1. Writes them
+/// if `out` holds them and returns how many numbers there are.
 fn Sampler.heads(s: Sampler, notes: Notes, frames: u64, mut out: [f32]) -> u64 {
     let count: u64 = 0
     for i in 0..s.readers.len() {
         if !notes.slots[i].used { continue }
         let .Some(at) = s.readers[i].at else { continue }
         let place = std.f64.clamp(at / frames.to_f64(), 0.0, 1.0)
-        if count < out.len() { out[count] = (if s.readers[i].part.backwards { 1.0 - place } else { place }).to_f32() }
-        count += 1
+        if count + 1 < out.len() {
+            out[count] = (if s.readers[i].part.backwards { 1.0 - place } else { place }).to_f32()
+            out[count + 1] = std.f64.clamp(notes.slots[i].envelope.level * notes.slots[i].fade * notes.slots[i].gain, 0.0, 1.0).to_f32()
+        }
+        count += 2
     }
     count
 }

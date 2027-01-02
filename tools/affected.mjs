@@ -28,7 +28,7 @@ export function readPackages(root) {
       throw Error(`cannot read ${folder}/package.blood`)
     }
     // What comes from elsewhere has its exact version in package.lock.
-    const own = deps.filter((dep) => !/source: \.(Blood|Git)\b/.test(dep) && !/source: \.Git|Git)\b/.test(dep)).map((dep) => dep.match(/name: "([^"]+)"/)?.[1])
+    const own = deps.filter((dep) => !/source: \.(Blood|Git)\b/.test(dep) && !/source: \.Git|Git)|Git)\b/.test(dep)).map((dep) => dep.match(/name: "([^"]+)"/)?.[1])
     packages.set(name, { folder, deps: own })
   }
   for (const [name, { deps }] of packages) {

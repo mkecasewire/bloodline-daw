@@ -68,8 +68,12 @@ pub struct SampleView {
     span: f64 = 1.0
     /// The handle used last. The buttons zoom around it.
     point: Option<u32> = .None
-    /// Where the voices or grains are in the recording, from 0 to 1.
+    /// Where the voices or grains are in the recording, from 0 to 1. Behind each of a sampler stands how loud its note is.
     heads: Vec<f32> = []
+    /// Reports since the lines moved last, with less motion.
+    waited: u32 = 0
+    /// What the person looks at on the cutoff of a note.
+    chart: poraui.ChartState = poraui.ChartState.new()
     /// What the host was asked for last, and what it lent.
     wanted: LentPart = LentPart {}
     lent: LentPart = LentPart {}
@@ -275,8 +279,12 @@ pub fn Model.take_lent(mut m: Model, sample: u32, from: u64, left: [f32], right:
 fn Model.take_heads(mut m: Model, device: u32, values: [f32]) -> bool {
     let open = m.effect_meters.device
     if open == 0 || device != 0 && device != open || !(m.song.device(open) is .Some(x) && has_sample_view(x.kind)) { return false }
+    if values.len() % 2 != 0 && m.song.device(open) is .Some(x) && x.kind == catalog.SAMPLER { return false }
     for x in values { if !(x >= 0.0 && x <= 1.0) { return false } }
     if values.is_empty() && m.sample_view.heads.is_empty() { return true }
+    // With less motion the lines move four times a second, and at once only when one comes or goes.
+    if m.prefs.calm && values.len() == m.sample_view.heads.len() && m.sample_view.waited < 7 { m.sample_view.waited += 1; return true }
+    m.sample_view.waited = 0
     m.sample_view.heads = values.to_vec()
     m.stale = true
     true
@@ -317,7 +325,7 @@ priv fn SampleView.edges(x: SampleView, back: bool) -> (f64, f64) { if back { (s
 fn Model.sample_picture(m: Model) -> Option<Frame> {
     let .Some(d) = m.dock else { return .None }
     if !d.instrument || m.notes_h() > 0.0 || !(m.song.device(d.device) is .Some(x) && has_sample_view(x.kind)) { return .None }
-    if m.face.front { return .Some(Frame { x: SAMPLE_FACE_X, y: SAMPLE_FACE_Y + SAMPLE_CAPTION_H, w: m.sample_block_w(), h: m.sample_block_h() - SAMPLE_CAPTION_H - SAMPLE_PLACES_H }) }
+    if m.face.front { return .Some(Frame { x: SAMPLE_FACE_X, y: SAMPLE_FACE_Y + SAMPLE_CAPTION_H, w: m.sample_block_w(), h: m.sample_block_h() - SAMPLE_CAPTION_H - SAMPLE_PLACES_H - m.sample_ranges_h() }) }
     if !m.tall_sample() && d.page > 0 { return .None }
     .Some(Frame { x: FILES_W + 12.0, y: m.dock_top() + 1.0 + TABS_H + TITLE_H + SAMPLE_CAPTION_H, w: m.sample_block_w(), h: m.sample_block_h() - SAMPLE_CAPTION_H - SAMPLE_PLACES_H })
 }
@@ -326,7 +334,7 @@ fn Model.sample_picture(m: Model) -> Option<Frame> {
 priv fn Model.tall_sample(m: Model) -> bool { m.face.front || m.section_room() + SECTION_TITLE_H + 6.0 >= SAMPLE_BELOW_H + SECTION_GAP + SAMPLE_CAPTION_H + SAMPLE_PLACES_H + SAMPLE_LOW_H }
 // The envelope of the level stands beside the picture.
 fn Model.sample_block_w(m: Model) -> f64 { if m.face.front { SAMPLER_FACE.0 - 2.0 * SAMPLE_FACE_X } else { m.w - FILES_W - 24.0 - section_w(SAMPLE_ENVELOPE_W) - SECTION_GAP } }
-fn Model.sample_block_h(m: Model) -> f64 { if m.face.front { return SAMPLE_FACE_H }; m.section_room() + SECTION_TITLE_H + 6.0 - if m.tall_sample() { SAMPLE_BELOW_H + SECTION_GAP } else { 0.0 } }
+fn Model.sample_block_h(m: Model) -> f64 { if m.face.front { return SAMPLE_FACE_H + if m.sampler_in_front() { SAMPLER_MORE_H } else { 0.0 } }; m.section_room() + SECTION_TITLE_H + 6.0 - if m.tall_sample() { SAMPLE_BELOW_H + SECTION_GAP } else { 0.0 } }
 
 /// Whether a file or clip dropped here goes into the recording of the open instrument.
 fn Model.on_sample_picture(m: Model, x: f64, y: f64) -> bool {
@@ -561,13 +569,15 @@ priv fn sample_switch(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u
 priv fn draw_sample_block(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let w = m.sample_block_w()
     let height = m.sample_block_h()
-    let h = height - SAMPLE_CAPTION_H - SAMPLE_PLACES_H
+    let ranges = m.sample_ranges_h()
+    let h = height - SAMPLE_CAPTION_H - SAMPLE_PLACES_H - ranges
     let sampler = x.kind == catalog.SAMPLER
     v.col("recording", ui.Box { w: px(w), h: px(height) }) { mut v =>
         // The numbers have the fields for typing, also for the handles.
         let numbers = v.scope_id().child("places")
         draw_sample_caption(mut v, m, x, w)
         v.stack("picture", ui.Box { w: px(w), h: px(h) }) { mut v => draw_sample_picture(mut v, m, x, numbers, w, h) }
+        if ranges > 0.0 { v.stack("ranges", ui.Box { w: px(w), h: px(ranges) }) { _ => } }
         v.row("places", ui.Box { w: px(w), h: px(SAMPLE_PLACES_H), pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             let each = std.f64.floor(std.f64.min(110.0, w / 10.0))
             let numbered: Vec<(u32, str)> = if sampler {
@@ -665,6 +675,8 @@ priv fn draw_sample_picture(mut v: ui.View<Msg>, m: Model, x: session.Device, nu
             v.canvas_static("slope", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
                 c.set_clip(ui.Rect.new(1.0, 1.0, (w - 2.0).to_f32(), (h - 2.0).to_f32()))
                 join(mut c, [(fade, SAMPLE_SLOPE_Y + SAMPLE_GRIP_W / 2.0), (end, h - 4.0)], LINK)
+                // While the end goes, the next round comes.
+                join(mut c, [(fade, h - 4.0), (end, SAMPLE_SLOPE_Y + SAMPLE_GRIP_W / 2.0)], LINK)
             })
         }
     }
@@ -691,16 +703,18 @@ priv fn draw_sample_picture(mut v: ui.View<Msg>, m: Model, x: session.Device, nu
     }
 }
 
-// Where the voices are: a line through the picture for each, and a short stroke for a grain.
+// Where the voices are: a line for each, as high as its note is loud, and a short stroke for a grain.
 priv fn draw_sample_heads(mut v: ui.View<Msg>, m: Model, id: u32, sampler: bool, back: bool, w: f64, h: f64) {
     if m.effect_meters.device != id || m.sample_view.heads.is_empty() { return }
     v.stack("heads", ui.Box { w: px(w), h: px(h) }) { mut v =>
         v.decorative()
-        for head in m.sample_view.heads {
+        let each: u64 = if sampler { 2 } else { 1 }
+        for i in 0..m.sample_view.heads.len() / each {
+            let head = m.sample_view.heads[i * each]
             let u = if back { 1.0 - head.to_f64() } else { head.to_f64() }
             let x = m.sample_view.x(w, u)
             if x < 1.0 || x > w - 3.0 { continue }
-            let tall = if sampler { h - 2.0 } else { std.f64.round(h * 0.3) }
+            let tall = if sampler { std.f64.round(std.f64.max(3.0, (h - 2.0) * m.sample_view.heads[i * 2 + 1].to_f64())) } else { std.f64.round(h * 0.3) }
             block(mut v, x, std.f64.round((h - tall) / 2.0), 2.0, tall, rgb(SIGNAL))
         }
     }

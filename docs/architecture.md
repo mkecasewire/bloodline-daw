@@ -1770,7 +1770,8 @@ For Wooden body (48) one more follows: the frequency in Hz that its notch takes 
 For Chorus, Flanger and Phaser one more follows: where the left side is in its round, from 0 to 1. `app/moving_copies_show.blood` draws
 the picture at that place, goes on by the rate for at most a tenth of a second until the next report, and rests in silence. Above 8 rounds
 a second it shows both ends and does not move.
-For a Sampler or Granular whose panel is open, `bl_watched` writes instead where each voice or grain is in the recording, from 0 to 1.
+For a Sampler or Granular whose panel is open, `bl_watched` writes instead where each voice or grain is in the recording, from 0 to 1. Behind each
+voice of a Sampler stands how loud its note is now, by its envelope, velocity and **Level**, also from 0 to 1.
 Nothing is written while it is silent.
 For an open Patchwork it returns 16 linear levels in box order, or nothing at rest. Each audio box gives its largest absolute
 sample across voices since the previous full read, including unconnected outputs. Envelopes, slow waves, steps and chance

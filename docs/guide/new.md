@@ -95,6 +95,9 @@ takes the marks away.
 
 - **See a tuning as a circle.** **Tuning of the song…** draws the octave with each tone at its real place, and the usual twelve as thin marks. Click a tone to hear it, and a second to hear both. Point at two to read the step, and a ratio such as 3:2 when it is a simple one. See [Other tunings](tunings.md).
 - **Tick off notes to yourself.** Open **To do: notes to yourself**. A tick marks what is done, the note goes down, and its flag turns pale. The number on the list is how many are still open. Click the words to go to that place. See [Notes to yourself](lyrics.md).
+- **See where each note of the Sampler is playing.** In its [window](each-instrument.md), a red line for every note runs
+  over the recording, as high as the note is loud. Below it, pull the start, the end and the loop on two sliders, and
+  see how the filter moves during a note.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

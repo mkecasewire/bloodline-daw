@@ -3,7 +3,7 @@
 `abi.js`, `editor.js`, `host.js`, `render.js`, `trap.js` and `window.js` are copies of `pkg/ui/web/js` from Blood 0.0.30,
 and `ui.wgsl` is its `pkg/ui/linux/shaders.wgsl.inc`. They are under Blood's MIT license, in `LICENSE`.
 
-`changes.js`, `from-here.js`, `icons.js`, `pictures.js` and `settle.js` are Bloodline's own. `tools/icons.mjs` makes `icon-shapes.js`.
+`changes.js`, `from-here.js`, `icons.js`, `pictures.js`, `settle.js` and `triangles.js` are Bloodline's own. `tools/icons.mjs` makes `icon-shapes.js`.
 
 Every change is marked with a `Bloodline:` comment. To update, copy the new files and apply these again:
 
@@ -35,6 +35,7 @@ Every change is marked with a `Bloodline:` comment. To update, copy the new file
 | `render.js` | text sits on the baseline CSS would give it | canvas's 'middle' is 1 to 2 pixels higher in system-ui |
 | `render.js` | a system font wider than the usual ones is drawn narrower | Blood guesses the width of a text, and DejaVu Sans lost its last letters |
 | `render.js` | of a text with U+0002 only what stands before it is drawn, in its place in the whole (`paintPart`) | the words that were sung have another colour, and Blood cannot know where they end |
+| `render.js` | triangles are painted on Canvas 2D too, between the rectangles and the strokes of their band (`triangles.js`) | Blood paints them only with WebGPU, and the areas of a chart are made of them |
 | `render.js` | the tabular mono face is semibold | the position display |
 | `render.js` | plain rectangles take a short path on Canvas 2D | a waveform is thousands of them |
 | `render.js` | dots that lie wholly in their clip take a short path on Canvas 2D | the sphere of Voices is up to 384 of them in each picture |
