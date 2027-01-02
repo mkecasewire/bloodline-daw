@@ -63,6 +63,7 @@ takes the marks away.
 - **Compare notes before and after Note length.** The pale bars show the notes you play. Drag the end of a dark bar
   to change the length of every note. The line counts the notes sounding on each beat. See [Effects](effects.md).
 
+- **Choose notation by sight in Sheet music settings.** Compare two bars, choose a clef, and see how an instrument writes the notes without changing their sound.
 - **Try real instruments while the song plays.** Choosing another bass, piano or brass section in the panel of a
   [blood-sound instrument](each-instrument.md) no longer interrupts the music.
 - **Play a piano with strings, or a bass on the left and a piano on the right.** Thirty ready sounds put two to four instruments on your

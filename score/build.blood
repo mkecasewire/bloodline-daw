@@ -345,7 +345,8 @@ priv fn make(song: midi.Song, options: Options) -> Score fails { Error } {
         let staves: Vec<Vec<Raw>> = []
         let wide = raws[p][0].pitch
         let keyboard = false
-        if parts[p].program is .Some(n) { keyboard = is_keyboard(n) } else {
+        let chosen: Option<Clef> = if p < options.clefs.len() && !parts[p].drums { options.clefs[p] } else { .None }
+        if chosen.is_some() { } else if parts[p].program is .Some(n) { keyboard = is_keyboard(n) } else {
             let low = wide
             let high = wide
             for r in raws[p] {
@@ -366,7 +367,7 @@ priv fn make(song: midi.Song, options: Options) -> Score fails { Error } {
         for i in 0..staves.len() {
             let notes = tidy(place(staves[i], beats, score.swing, mut moves), mut report)
             let mean = mean_pitch(notes) - parts[p].transpose.chromatic.to_f64()
-            let clef: Clef = if parts[p].drums { .Percussion } else if keyboard {
+            let clef: Clef = if chosen is .Some(c) { c } else if parts[p].drums { .Percussion } else if keyboard {
                 if i == 0 { .Treble } else { .Bass }
             } else { clef_for(parts[p].program, mean) }
             parts[p].staves.push(Staff { clef })

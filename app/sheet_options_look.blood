@@ -1,0 +1,107 @@
+/// Two-bar notation examples and a live preview of the beginning of this track.
+namespace app;
+
+// The usual instruments for each of SHEET_PITCHES.
+priv const SHEET_PLAYERS: [str; 6] = ["Violin / piano", "Clarinet / trumpet", "Alto sax", "French horn", "Bass / guitar", "Piccolo"]
+
+priv fn sheet_instruments() -> poraui.PickerState {
+    poraui.PickerState.new([poraui.Item { key: "$i", label: SHEET_PLAYERS[i].clone() } for i in 0..SHEET_PLAYERS.len])
+}
+
+priv fn sheet_relation(pitch: session.SheetPitch) -> str {
+    match pitch {
+        .Written => "Sounds as written"
+        .BFlat => "Written a tone higher than it sounds"
+        .EFlat => "Written a major sixth higher"
+        .F => "Written a fifth higher"
+        .Lower => "Written an octave higher"
+        .Higher => "Written an octave lower"
+    }
+}
+
+priv fn sheet_bars(mut v: ui.View<Msg>, key: str, p: session.SheetStaff, bass: bool, notes_in: [i32], strings: [u8], width: f64, height: f64, ink: u32) {
+    let tab = p == .Tab
+    let drum = p == .Drums
+    let rows = if tab { strings.len } else if drum { 1 } else { 5 }
+    let gap = height / 8.0
+    let top = height / 2.0 - gap * (rows - 1).to_f64() / 2.0
+    v.stack(key, ui.Box { w: px(width), h: px(height) }) { mut v =>
+        for j in 0..rows { block(mut v, 12.0, top + gap * j.to_f64(), width - 12.0, 1.0, rgb(RULE)) }
+        for x in [12.0f64, 8.0 + (width - 12.0) * 0.5, width - 1.0] { block(mut v, x, gap, 1.0, 6.0 * gap, rgb(RULE)) }
+        // Beside the lines, which would cross it out.
+        let clef = if bass { "F" } else if tab { "T" } else if drum { "Ⅱ" } else { "G" }
+        write(mut v, clef, 0.0, 0.0, 11.0, height, ink, ui.Font.aligned(10.0, ui.FACE_BOLD, .Center))
+        for i in 0..std.num.min(notes_in.len, 8) {
+            let x = 16.0 + (width - 16.0) * i.to_f64() / std.num.min(notes_in.len, 8).to_f64()
+            let pitch = notes_in[i]
+            let centre = if bass { 50 } else { 71 }
+            let y = height / 2.0 - if drum { 0.0 } else { gap * std.f64.clamp((pitch - centre).to_f64() / 3.0, -3.5, 3.5) }
+            if tab {
+                let string = strings.len
+                for j in 0..strings.len { if strings[j].to_i32() <= pitch { string = j } }
+                if string == strings.len { continue }
+                let fret = pitch - strings[string].to_i32()
+                if fret > 24 { continue }
+                let row = top + gap * (strings.len - string - 1).to_f64()
+                write(mut v, "$fret", x - 3.0, row - 5.0, 11.0, 10.0, ink, ui.Font.aligned(9.0, 0, .Center))
+            } else {
+                block(mut v, x, y - 1.5, 4.0, 3.0, rgb(ink))
+                block(mut v, x + 3.0, y - gap, 1.0, gap, rgb(ink))
+                if p == .Both { block(mut v, x, height - 2.0, 4.0, 1.0, rgb(ink)) }
+            }
+        }
+    }
+}
+
+priv fn sheet_choices_card(mut v: ui.View<Msg>, m: Model, p: session.SheetPart, concert: bool) {
+    let t = pora_theme(m)
+    let items = [poraui.Item { key: "$i", label: STAFF_KINDS[i].0 } for i in 0..STAFF_KINDS.len]
+    let selected = STAFF_KINDS.find_index({ kind => kind.1 == p.staff }) ?? 0
+    let pitch = if concert { session.SheetPitch.Written } else { sheet_pitch(p, sheet_program(m, p.track)) }
+    let line_in: Vec<notes.Note> = []
+    for c in m.song.project().clips {
+        if c.track == p.track && c.mute.is_none() {
+            for n in m.song.placed_notes(c) { if !n.mute { line_in.push(n) } }
+        }
+    }
+    line_in.sort_by { a, b => a.start.cmp(b.start) }
+    let printed = [if p.staff == .Tab { n.pitch } else { n.pitch - sheet_interval(pitch).chromatic.to_i32() } for n in line_in[0..std.num.min(8u64, line_in.len())]]
+    // The clef that the sheet gives a part by itself: by the middle of its notes, but never a bass clef for a guitar.
+    let sum = 0.0
+    for n in printed { sum += n.to_f64() }
+    let mean = sum / std.num.max(1u64, printed.len()).to_f64()
+    let bass = p.staff == .Bass || p.staff is .Notes | .Both && mean < 59.0 && !printed.is_empty() && sheet_program(m, p.track) != .Some(25)
+    v.row("parts", ui.Box { w: .Fill, h: px(204.0), gap: 6.0 }) { mut v =>
+        v.col("staff", ui.Box { w: px(104.0) }) { mut v =>
+            poraui.radio_group(mut v, "choices", items, selected, t, poraui.Choice { size: .Sm }) { nav => .SheetStaffPick { nav } }
+        }
+        // As high and as far apart as the radio buttons beside them.
+        v.col("examples", ui.Box { w: px(74.0), gap: 12.0 }) { mut v =>
+            for i in 0..STAFF_KINDS.len {
+                let staff = STAFF_KINDS[i].1
+                let low = if staff == .Bass { 48i32 } else { 67i32 }
+                sheet_bars(mut v, "bars-$i", staff, staff == .Bass, [low, low + 4, low + 7, low + 2], p.open, 74.0, 24.0, if selected == i { LINK } else { DIM_TEXT })
+            }
+        }
+        poraui.card(mut v, "track", t, poraui.Card { width: px(230.0), padding: 9.0, gap: 5.0 }) { mut v =>
+            if m.song.track(p.track) is .Some(track) {
+                let instrument = if track.instrument is .Some(x) { catalog.kind_name(x.kind) ?? track.name } else { track.name.clone() }
+                whole_line(mut v, "name", instrument, 12.0, ui.FACE_SEMIBOLD, TEXT)
+            }
+            sheet_bars(mut v, "first", p.staff, bass, printed, p.open, 208.0, 53.0, LINK)
+            if p.staff != .Drums {
+                whole_line(mut v, "written", sheet_relation(pitch), 10.5, 0, DIM_TEXT)
+                // Room for `sheet_players_list`.
+                v.stack("players", ui.Box { h: px(36.0) }) { mut _v => }
+            }
+        }
+    }
+}
+
+/// The usual instruments to pick from. They lie over the whole panel, whose top left corner is `x`, `y`, so that the open list covers what is below it.
+priv fn sheet_players_list(mut v: ui.View<Msg>, m: Model, p: session.SheetPart, x: f64, y: f64) {
+    if p.staff == .Drums { return }
+    let now = SHEET_PITCHES.find_index({ kind => kind.1 == sheet_pitch(p, sheet_program(m, p.track)) }) ?? 0
+    let anchor = ui.Rect.new((x + 215.0).to_f32(), (y + 147.0).to_f32(), 210.0, 36.0)
+    poraui.select(mut v, "instrument", "Written for: ${SHEET_PLAYERS[now]}", m.sheet_instruments.view(), pora_theme(m), poraui.Picker { anchor: .Some(anchor), width: 210.0, rows: 6, row_height: 28.0 }) { move event => .SheetInstrument { event: move event } }
+}

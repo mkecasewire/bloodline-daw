@@ -335,7 +335,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
 - Deleting takes: `take_cut` says which parts of the recording stay, `web/takes-worker.js` writes them one after the other through the clip tools, and
   `drop_takes` moves the clips there. The old recording stays while the history uses it. On tracks edited together `takes_together` names a clip of
   each recording. The worker makes one after the other, and `drop_takes_together` moves all clips after the last, as one undo step.
-- Saved files have version 149, and versions 1 to 148 still open. The number must rise with every new stored field, because
+- Saved files have version 150, and versions 1 to 149 still open. The number must rise with every new stored field, because
   unknown fields are skipped without an error. A file may have 112 MiB, and an import whose waveform would not fit is refused.
 - Since version 131 a sample may have `covers`: the recording it was made from, where it begins in that one, and the places that are covered; see
   `session/covers.blood`. They belong to the audio, so undo leaves them alone and brings back the recording that has none. An original stays while a
@@ -416,7 +416,7 @@ Songs from before have 4 settings, or 13 with eight sliders; the count is what t
   a deleted macro wait until a new macro takes its place, which then forgets them. `Macro.locked` is only for `chance_position`.
   `app/positions.blood` has the panel. On its way to a position a macro is held with `hold` while the project has the new value
   already, so undo, saving and stopping need nothing special; `tick_positions` lets go if anything else changes that value.
-- The choices for printed notes (`session/sheet.blood`, since version 125) are the staff and strings of each track, the track with the
+- The choices for printed notes (`session/sheet.blood`, since version 125, and a violin or a bass clef since 148) are the staff and strings of each track, the track with the
   lyrics, chord names and the paper. `finish` forgets those of a deleted track, and the usual ones are not in the file.
 - The crossfader (`session/crossfader.blood`, since version 68) is a control of the main track, `crossfader()`, from 0 for A to 1 for B, so
   lanes, writing, macros and undo treat it like a volume. It has no motions. `Track.side` says where a track belongs, `Project.crossfader`

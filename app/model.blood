@@ -563,6 +563,8 @@ pub enum Msg {
     ImportGuitarPro
     ExportMidi { scope: MidiScope }
     ShowSheet
+    SheetStaffPick { nav: poraui.Navigation }
+    SheetInstrument { event: poraui.PickerEvent }
     Sheet { msg: SheetMsg }
     ExportSheet { scope: MidiScope }
     FindAudio
@@ -1133,6 +1135,8 @@ pub struct Model {
     pub zones: Zoning = Zoning {}
     /// The MIDI file made last, for the host to save.
     pub midi_file: Vec<u8> = []
+    /// The list of instruments in the sheet music settings. In a box: the compiler for the browser limits the size of `State`.
+    sheet_instruments: std.Box<poraui.PickerState> = std.Box.new(sheet_instruments())
     /// The MusicXML file made last, for the host to save.
     pub sheet_file: str = ""
     pub swap: Swap = Swap {}
