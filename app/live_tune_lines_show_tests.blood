@@ -119,3 +119,51 @@ test "a lane of own notes can be left out, and another scale leaves the click ou
     press_on(mut r, "C#, used", 0)
     assert r.m.song.device(id) is .Some(d) && d.params[catalog.TUNE_NOTES.to_u64() + 1] == 0.0
 }
+
+// How many whole grey lanes are painted, with this many tones in view.
+priv fn tune_lanes_painted(r: Rig, id: u32, tones: f64) -> u64 {
+    let .Some(x) = r.m.song.device(id) else { return 0 }
+    let .Some(g) = r.m.picture_plot(x.to_owned()) else { return 0 }
+    let tall = (std.f64.max(40.0, g.h + PLOT_Y + 20.0 - TUNE_LINE_LEGEND - TUNE_LINE_FOOT) / tones).to_f32()
+    let ink = rgb(SOFT_RULE)
+    let n: u64 = 0
+    for q in r.s.shell.core.fb.quads {
+        let rect = std.simd.f32x4.to_array(q.rect)
+        let colour = std.simd.f16x4.to_array(q.fill)
+        if std.f32.abs(rect[3] - tall) < 0.1 && rect[2] > 60.0 && colour[0] == ink.r.to_f16() && colour[1] == ink.g.to_f16() && colour[2] == ink.b.to_f16() { n += 1 }
+    }
+    n
+}
+
+test "the grey lanes of live tuning stay behind the lines while somebody sings" {
+    let r = effects_rig()
+    add_named(mut r, "Live tuning")
+    let id = edited(r)
+    // C major.
+    assert r.m.song.set_device_param(id, catalog.TUNE_SCALE, 0.0)
+    assert r.m.song.set_device_param(id, catalog.TUNE_KEY, 0.0)
+    r.redraw()
+    assert tune_lanes_painted(r, id, 12.0) == 5
+    for _ in 0..8u64 { assert r.m.measured_effect(id, tune_report(59.7, 60.0)) }
+    r.redraw()
+    // An octave around the two lines, from F# to F#, which are only half in view.
+    assert tune_line_range(r.m.live_tune_lines.sung, r.m.live_tune_lines.came) == (54.0, 66.0)
+    assert tune_lanes_painted(r, id, 12.0) == 4
+}
+
+test "with own notes every tone of live tuning has a button beside its lane" {
+    let r = effects_rig()
+    add_named(mut r, "Live tuning")
+    let id = edited(r)
+    assert r.m.song.set_device_param(id, catalog.TUNE_SCALE, catalog.TUNE_OWN.to_f64())
+    for _ in 0..8u64 { assert r.m.measured_effect(id, tune_report(59.7, 60.0)) }
+    r.redraw()
+    for class in 0..12i32 { assert r.controls("${r.m.tone(class)}, used").len() == 1 }
+    // The button of C stands where the line of a C is, and that of B is one lane lower.
+    let c = r.control("C, used").1
+    let b = r.control("B, used").1
+    let .Some(x) = r.m.song.device(id) else { assert false; return }
+    let .Some(g) = r.m.picture_plot(x.to_owned()) else { assert false; return }
+    let lane = (g.h + PLOT_Y + 20.0 - TUNE_LINE_LEGEND - TUNE_LINE_FOOT) / 12.0
+    assert std.f64.abs(b - c - lane) < 1.0
+}

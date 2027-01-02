@@ -6,6 +6,7 @@ priv const TUNE_LINE_KEPT: u64 = 120
 priv const TUNE_LINE_NAMES: f64 = 56.0
 priv const TUNE_LINE_LEGEND: f64 = 32.0
 priv const TUNE_LINE_FOOT: f64 = 16.0
+priv const TUNE_NAME_H: f64 = 11.0
 /// PoraUI keeps this much above and below the plot when the axes are off.
 priv const TUNE_CHART_TOP: f64 = 8.0
 priv const TUNE_CHART_BOTTOM: f64 = 6.0
@@ -32,19 +33,20 @@ priv fn tune_line_notes(x: session.Device) -> u32 {
 
 priv fn tune_line_gap(x: f32) -> f64 { if x > 0.0 { x.to_f64() } else { std.f64.NAN } }
 
-priv fn tune_line_chart(sung: Vec<f64>, came: Vec<f64>) -> poraui.ChartData {
-    let n = TUNE_LINE_KEPT
-    let start = if sung.len() > n { sung.len() - n } else { 0 }
-    let have = sung.len() - start
-    let pad = n - have
-    let labels: Vec<str> = ["" for _ in 0..n]
-    let thin: Vec<f64> = [if i < pad { std.f64.NAN } else { sung[start + i - pad] } for i in 0..n]
-    let strong: Vec<f64> = [if i < pad { std.f64.NAN } else if start + i - pad < came.len() { came[start + i - pad] } else { std.f64.NAN } for i in 0..n]
-    let series: Vec<poraui.ChartSeries> = [
-        poraui.ChartSeries { label: "Sung", values: thin, color: .Some(pora(DIM_TEXT)) },
-        poraui.ChartSeries { label: "Came out", values: strong, color: .Some(pora(LINK)) },
-    ]
-    poraui.ChartData.new(move labels, move series, .Fixed { places: 2 })
+// One line of the last four seconds, on the same scale as the lanes.
+priv fn tune_line(mut v: ui.View<Msg>, m: Model, key: str, label: str, heard: Vec<f64>, color: u32, width: f32, low: f64, high: f64, top: f64, w: f64, h: f64) {
+    let pad = TUNE_LINE_KEPT - std.num.min(heard.len(), TUNE_LINE_KEPT)
+    let labels: Vec<str> = ["" for _ in 0..TUNE_LINE_KEPT]
+    let values: Vec<f64> = [if i < pad { std.f64.NAN } else { heard[i - pad] } for i in 0..TUNE_LINE_KEPT]
+    let data = poraui.ChartData.new(move labels, [poraui.ChartSeries { label: label.clone(), values, color: .Some(pora(color)) }], .Fixed { places: 2 })
+    data.set_range(.Some(low), .Some(high))
+    placed(mut v, key, 0.0, top - TUNE_CHART_TOP) { mut v =>
+        poraui.line_chart(mut v, "chart", label, data, m.live_tune_lines.state, pora_theme(m), poraui.Chart {
+            width: w.to_f32(), height: (h + TUNE_CHART_TOP + TUNE_CHART_BOTTOM).to_f32(), stretch: true, curve: .Linear, grid: false, axes: false
+            legend: false, tooltip: false, from_zero: false, line_width: width, animate: false
+            ground: .Some(poraui.core.with_alpha(pora(FIELD), 0.0))
+        }, { event => Msg.Device { msg: .TuneChart { event } } })
+    }
 }
 
 priv fn tune_line_text(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, ink: u32, w: f64) {
@@ -85,7 +87,10 @@ priv fn tune_line_range(sung: Vec<f64>, came: Vec<f64>) -> (f64, f64) {
     for x in sung { if x.is_finite() { low = std.f64.min(low, x); high = std.f64.max(high, x) } }
     for x in came { if x.is_finite() { low = std.f64.min(low, x); high = std.f64.max(high, x) } }
     if high < low { return (55.0, 67.0) }
-    (std.f64.floor(low) - 2.0, std.f64.ceil(high) + 2.0)
+    let (from, to) = (std.f64.floor(low) - 2.0, std.f64.ceil(high) + 2.0)
+    // At least an octave, so that every tone has its lane.
+    let more = std.f64.max(0.0, 12.0 - (to - from))
+    (from - std.f64.floor(more / 2.0), to + std.f64.ceil(more / 2.0))
 }
 
 /// Where a pitch lies in the plot. The same height is used for the lanes and the lines.
@@ -121,20 +126,7 @@ pub fn live_tune_lines_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w:
     let moving = m.live_tune_lines.sung.view_of().any({ p => p.is_finite() })
     v.row("tune-lines", ui.Box { w: px(w), h: px(h) }) { mut v =>
         v.stack("tune-plot", ui.Box { w: px(plot_w), h: px(h) }) { mut v =>
-            if moving {
-                let data = tune_line_chart(m.live_tune_lines.sung.clone(), m.live_tune_lines.came.clone())
-                data.set_range(.Some(low), .Some(high))
-                let state = m.live_tune_lines.state
-                let chart_h = plot_h + TUNE_CHART_TOP + TUNE_CHART_BOTTOM
-                placed(mut v, "tune-chart-box", 0.0, plot_top - TUNE_CHART_TOP) { mut v =>
-                    poraui.line_chart(mut v, "tune-chart", "Sung and came out", data, state, pora_theme(m), poraui.Chart {
-                        width: plot_w.to_f32(), height: chart_h.to_f32(), stretch: true, curve: .Linear, grid: false, axes: false
-                        legend: false, tooltip: true, from_zero: false, line_width: 2.5, animate: !m.prefs.calm
-                        ground: .Some(poraui.core.with_alpha(pora(FIELD), 0.0))
-                    }, { event => Msg.Device { msg: .TuneChart { event } } })
-                }
-            }
-            // Grey lanes around tones the scale leaves out, and a faint line on those it keeps.
+            // Grey lanes around tones the scale leaves out, and a faint line on those it keeps. They come first: nothing can be painted after the chart.
             let midi = std.f64.ceil(low - 0.5).to_i32()
             while midi.to_f64() - 0.5 <= high {
                 let class = ((midi % 12) + 12) % 12
@@ -144,14 +136,21 @@ pub fn live_tune_lines_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w:
                     block(mut v, 0.0, y, plot_w, 1.0, rgb(SOFT_RULE))
                 } else {
                     let (y, lane_h) = tune_line_lane(midi.to_f64(), low, high, plot_top, plot_h)
-                    block(mut v, 0.0, y, plot_w, lane_h, rgb(RULE))
+                    // The lanes at the edges end with the plot.
+                    let (from, to) = (std.f64.max(y, plot_top), std.f64.min(y + lane_h, plot_top + plot_h))
+                    if to > from { block(mut v, 0.0, from, plot_w, to - from, rgb(SOFT_RULE)) }
                 }
                 midi += 1
             }
+            if moving {
+                // PoraUI draws all lines of a chart equally wide, so each has a chart of its own. The thin one lies in front.
+                tune_line(mut v, m, "came", "Came out", m.live_tune_lines.came, LINK, 3.0, low, high, plot_top, plot_w, plot_h)
+                tune_line(mut v, m, "sung", "Sung", m.live_tune_lines.sung, TEXT, 1.25, low, high, plot_top, plot_w, plot_h)
+            }
             placed(mut v, "tune-legend", 4.0, 2.0) { mut v =>
                 v.row("keys", ui.Box { w: px(plot_w - 8.0), h: px(14.0), gap: 10.0, align: .Center }) { mut v =>
-                    tune_line_text(mut v, "sung", "Sung", 11.0, 0, DIM_TEXT, 36.0)
-                    tune_line_text(mut v, "came", "Came out", 11.0, 0, TEXT, 64.0)
+                    tune_line_text(mut v, "sung", "Sung", 11.0, 0, TEXT, 36.0)
+                    tune_line_text(mut v, "came", "Came out", 11.0, ui.FACE_SEMIBOLD, LINK, 64.0)
                 }
             }
             if !own { placed(mut v, "tune-scale", 4.0, h - 16.0) { mut v => tune_line_text(mut v, "scale", "The scale chooses the notes.", 10.0, 0, DIM_TEXT, plot_w - 8.0) } }
@@ -164,19 +163,33 @@ pub fn live_tune_lines_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w:
                 "${m.pitch_text(near.to_i32())} ${if cents > 0.0 { "+" } else { "" }}${cents.to_i32()}"
             } else { "\u{2013}" }
             placed(mut v, "tune-now", 2.0, 2.0) { mut v => tune_line_text(mut v, "now", said, 11.0, ui.FACE_SEMIBOLD, TEXT, names_w - 4.0) }
-            // Lanes a person can reach: named, and switched only for own notes.
-            let row = (h - 18.0) / 12.0
-            for class in 0..12u32 {
+            // Each tone beside its lane. The twelve in the middle can be switched with own notes; one further out is the same tone again.
+            let lane_h = plot_h / (high - low)
+            let first = low.to_i32() + ((high - low).to_i32() - 11) / 2
+            let written = -TUNE_NAME_H
+            let midi = high.to_i32()
+            while midi >= low.to_i32() {
+                let y = tune_line_y(midi.to_f64(), low, high, plot_top, plot_h)
+                let class = (((midi % 12) + 12) % 12).to_u32()
                 let name = m.tone(class.to_i32())
                 let inn = (notes >> class) & 1 == 1
-                let y = 16.0 + class.to_f64() * row
-                placed(mut v, "tune-lane$class", 2.0, y) { mut v =>
-                    if own {
-                        value_button(mut v, "go", if inn { "$name, used" } else { "$name, left out" }, name, if inn { .On } else { .Plain }, names_w - 4.0, std.f64.max(1.0, row - 1.0), ui.Font.sized(10.0, 0), Msg.Device { msg: .TuneNote { note: class } })
-                    } else {
-                        tune_line_text(mut v, "name", name, 10.0, 0, if inn { TEXT } else { OFF_TEXT }, names_w - 4.0)
+                // Where the lanes are low, only some have room for a name.
+                let text = if y - written >= TUNE_NAME_H { name.clone() } else { "" }
+                if !text.is_empty() { written = y }
+                let button = own && midi >= first && midi < first + 12
+                // A low lane has its name beside the button, where it is whole.
+                let inside = button && lane_h >= TUNE_NAME_H + 2.0
+                if button {
+                    let tall = std.f64.min(18.0, lane_h - 1.0)
+                    let left = if inside { 2.0 } else { 24.0 }
+                    placed(mut v, "tune-lane$class", left, y - tall / 2.0) { mut v =>
+                        value_button(mut v, "go", if inn { "$name, used" } else { "$name, left out" }, if inside { name } else { "" }, if inn { .On } else { .Plain }, names_w - 2.0 - left, tall, ui.Font.sized(10.0, 0), Msg.Device { msg: .TuneNote { note: class } })
                     }
                 }
+                if !inside && !text.is_empty() {
+                    placed(mut v, "tune-name$midi", 2.0, y - 6.0) { mut v => tune_line_text(mut v, "name", text, 10.0, 0, if inn { TEXT } else { OFF_TEXT }, if button { 22.0 } else { names_w - 4.0 }) }
+                }
+                midi -= 1
             }
         }
     }
