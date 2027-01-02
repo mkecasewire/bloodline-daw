@@ -12,9 +12,13 @@ test "a pattern can be heard before it is chosen, and choosing it is one undo st
     press_on(mut r, "Listen to Offbeat bass", 0)
     assert host_asked(mut r, SOUND_FILE) == [HEAR_PATTERN] && !r.m.starts.plan.is_empty()
     let first = r.m.starts.plan.clone()
-    press_on(mut r, "Listen to Late answers", 0)
+    // A click of the rig takes longer than a beat, so the next one is asked for without it.
+    let x = shown(r)
+    let next = r.m.start_places(x, 0)[r.m.start_places(x, 0).find_index({ i => r.m.sound_at(x, i).0 == "Late answers" }) ?? 0]
+    let _ = on(mut r.m, ask_starts(.Hear { place: next }), ui.Cmds.new())
     assert r.m.starts.queued.is_some() && r.m.starts.plan == first
-    r.m.tick(r.m.clock.now + 2000000000)
+    r.t += 2000000000
+    r.redraw()
     assert host_asked(mut r, SOUND_FILE) == [HEAR_PATTERN] && r.m.starts.plan != first
     press_on(mut r, "Stop Late answers", 0)
     assert host_asked(mut r, SOUND_FILE) == [HUSH_PATTERN] && r.m.starts.plan.is_empty()
@@ -67,9 +71,26 @@ test "the cards show every packed step and walking wraps across pages" {
             let step = catalog.pattern_step(values[catalog.PATTERN_STEP.to_u64() + i])
             assert blocks[i].note == step.note && blocks[i].velocity == step.velocity && blocks[i].tie == step.tie
         }
-        let _ = on(mut r.m, ask_starts(.Walk { down: true }), ui.Cmds.new())
+        let _ = on(mut r.m, ask_starts(.Walk { from: r.m.starts.cursor, down: true }), ui.Cmds.new())
         assert r.m.starts.cursor == .Some(p)
     }
-    let _ = on(mut r.m, ask_starts(.Walk { down: true }), ui.Cmds.new())
+    let _ = on(mut r.m, ask_starts(.Walk { from: r.m.starts.cursor, down: true }), ui.Cmds.new())
     assert r.m.starts.cursor == .Some(places[0])
+}
+
+test "Space plays the card that has the focus, and the arrows go on from there" {
+    let r = pattern_rig()
+    press_on(mut r, "Effect sound", 0)
+    press_on(mut r, "Bass lines", 0)
+    let places = r.m.start_places(shown(r), 0)
+    for _ in 0..START_ROWS + 2 { r.key(0, 63233.0) }
+    r.key(0, 32.0)
+    assert r.m.starts.heard == .Some(places[START_ROWS.to_u64() + 1])
+    r.key(0, 32.0)
+    assert r.m.starts.heard.is_none()
+    // Tab goes to the button beside it, and Tab again to the next card, where the marker of the arrows is not.
+    r.key(0, 9.0)
+    r.key(0, 9.0)
+    r.key(0, 32.0)
+    assert r.m.starts.heard == .Some(places[START_ROWS.to_u64() + 2])
 }

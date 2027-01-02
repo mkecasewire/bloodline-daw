@@ -27,8 +27,8 @@ pub struct PatternStarts {
 pub enum StartMsg {
     Open
     Kind { kind: u64 }
-    Tab { nav: poraui.Navigation }
-    Walk { down: bool }
+    /// Goes to the card after or before the one at `from`.
+    Walk { from: Option<u32>, down: bool }
     /// Plays the pattern at this place of the list of `Model.sound_at`, or stops it.
     Hear { place: u32 }
 }
@@ -54,21 +54,22 @@ pub fn Model.on_starts(mut m: Model, msg: StartMsg, mut cmds: ui.Cmds<Msg>) {
                 m.menu = starts_menu(m.start_page(x, place))
             }
         }
-        .Tab { nav } => m.on_starts(.Kind { kind: nav.focus(mut cmds) }, mut cmds)
         .Kind { kind } => {
             if kind > KEPT_KIND { return }
             m.starts.kind = .Some(kind)
             m.starts.cursor = .None
             m.hush_start()
+            cmds.focus(start_tab_id(kind))
         }
-        .Walk { down } => {
+        .Walk { from, down } => {
             let places = m.start_places(x, m.start_kind(x))
             if places.is_empty() { return }
-            let at = places.find_index({ i => m.starts.cursor == .Some(i) })
+            let at = places.find_index({ i => from == .Some(i) })
             let i = if at is .Some(k) { (k + if down { 1 } else { places.len() - 1 }) % places.len() } else if down { 0 } else { places.len() - 1 }
             let place = places[i]
             m.starts.cursor = .Some(place)
             m.menu = starts_menu(m.start_page(x, place))
+            cmds.focus(start_card_id(i, place))
             if m.starts.heard.is_some() || m.starts.queued.is_some() { m.queue_start(x, place) }
         }
         .Hear { place } => {

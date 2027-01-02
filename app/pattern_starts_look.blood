@@ -18,6 +18,40 @@ priv fn start_lit(m: Model, p: [f64]) -> u64 {
     notefx.pattern_index(p[catalog.PATTERN_COUNT], p[catalog.PATTERN_DIRECTION], p[catalog.PATTERN_SEED], step)
 }
 
+// The box that holds the cards.
+priv fn starts_id() -> ui.Id { ui.Id.root().child("root").child("menu").child("place").child("box").child("starts") }
+
+/// The button that chooses the card at this place among those of its kind.
+fn start_card_id(at: u64, place: u32) -> ui.Id { starts_id().index(at % START_ROWS.to_u64() / 2).child("pattern-$place").child("choose").child("sound").child("press") }
+
+fn start_tab_id(kind: u64) -> ui.Id { starts_id().child("kinds").child("hits").index(kind).child("press") }
+
+// The arrows go on from the card that has the focus.
+priv fn walk_from(mut v: ui.View<Msg>, place: u32) {
+    v.on_key(.Down, ui.Mods {}, ask_starts(.Walk { from: .Some(place), down: true }))
+    v.on_key(.Up, ui.Mods {}, ask_starts(.Walk { from: .Some(place), down: false }))
+}
+
+// The tabs show, and named buttons over them take the input: a tab of PoraUI has no name for screen readers.
+priv fn start_tabs(mut v: ui.View<Msg>, m: Model, names: [str], shown: u64, w: f64) {
+    let each = w / names.len().to_f64()
+    // The space keeps the last letter whole, as Blood guesses the width of a name.
+    let items = [poraui.Item { key: name.clone(), label: "$name\u{a0}" } for name in names]
+    v.stack("kinds", ui.Box { w: px(w + 8.0), h: px(36.0) }) { mut v =>
+        v.stack("look", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            poraui.tabs(mut v, "tabs", items, shown, pora_theme(m), poraui.Tabs { size: .Sm, item_width: each.to_f32() }, |_| ask_starts(.Kind { kind: shown }))
+        }
+        v.decorative()
+        v.row("hits", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(4.0, 0.0) }) { mut v => for i in 0..names.len() { v.stack_ix(i, ui.Box { w: px(each), h: .Fill }) { mut v =>
+            let clear = invisible(mut v)
+            v.button_box("press", names[i], .Fill, .Fill, clear, ask_starts(.Kind { kind: i }))
+            v.describe(if i == shown { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            v.on_key(.Left, ui.Mods {}, ask_starts(.Kind { kind: (i + names.len() - 1) % names.len() }))
+            v.on_key(.Right, ui.Mods {}, ask_starts(.Kind { kind: (i + 1) % names.len() }))
+        } } }
+    }
+}
+
 priv fn start_card(mut v: ui.View<Msg>, m: Model, x: session.Device, place: u32, selected: Option<u32>, w: f64) {
     let (name, chosen) = m.sound_at(x, place)
     let params = m.start_values(x, place)
@@ -30,11 +64,14 @@ priv fn start_card(mut v: ui.View<Msg>, m: Model, x: session.Device, place: u32,
     let active = m.starts.cursor == .Some(place)
     poraui.card(mut v, "pattern-$place", pora_theme(m), poraui.Card { width: px(w), padding: 6.0, gap: 3.0, bordered: current }) { mut v =>
         v.row("choose", ui.Box { h: px(25.0), gap: 5.0 }) { mut v =>
-            value_button(mut v, "sound", name, name, if current { .On } else if active { .Field } else { .Plain }, w - 87.0, 24.0,
-                ui.Font.sized(11.0, ui.FACE_SEMIBOLD), move chosen)
-            v.describe(if current { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if changed { "Changed" } else { "" })
-            value_button(mut v, "hear", if on || waiting { "Stop $name" } else { "Listen to $name" }, if waiting { "Queued" } else if on { "Stop" } else { "Listen" },
-                if on || waiting { .On } else { .Plain }, 64.0, 24.0, ui.Font.aligned(11.0, 0, .Center), ask_starts(.Hear { place }))
+            value_button_with(mut v, "sound", name, name, if current { .On } else if active { .Field } else { .Plain }, w - 87.0, 24.0,
+                ui.Font.sized(11.0, ui.FACE_SEMIBOLD), chosen.clone()) { mut v =>
+                v.describe(if current { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if changed { "Changed" } else { "" })
+                v.on_key(.Space, ui.Mods {}, ask_starts(.Hear { place }))
+                walk_from(mut v, place)
+            }
+            value_button_with(mut v, "hear", if on || waiting { "Stop $name" } else { "Listen to $name" }, if waiting { "Queued" } else if on { "Stop" } else { "Listen" },
+                if on || waiting { .On } else { .Plain }, 64.0, 24.0, ui.Font.aligned(11.0, 0, .Center), ask_starts(.Hear { place })) { mut v => walk_from(mut v, place) }
         }
         v.stack("steps", ui.Box { h: px(22.0), w: .Fill }) { mut v =>
             let length = w - if changed { 76.0 } else { 16.0 }
@@ -61,17 +98,13 @@ pub fn draw_pattern_starts(mut v: ui.View<Msg>, m: Model, x: session.Device, y: 
     let h = 414.0
     let from = std.num.min(first.to_u64(), std.u64.saturating_sub(places.len(), 1) / START_ROWS.to_u64() * START_ROWS.to_u64())
     let end = std.num.min(from + START_ROWS.to_u64(), places.len())
-    let tabs: Vec<poraui.Item> = [poraui.Item { key: name.clone(), label: name.clone() } for name in catalog.PATTERN_GROUPS]
-    if !m.own_for(x).is_empty() { tabs.push(poraui.Item { key: "kept", label: "My patterns" }) }
+    let kinds = catalog.PATTERN_GROUPS[..].to_vec()
+    if !m.own_for(x).is_empty() { kinds.push("My patterns") }
     panel(mut v, m, m.w - w - 12.0, std.f64.clamp(y, 0.0, std.f64.max(0.0, m.h - h)), w, h) { mut v =>
         v.col("starts", ui.Box { w: .Fill, h: .Fill, gap: 6.0, pad: ui.Insets.all(10.0) }) { mut v =>
-            poraui.tabs(mut v, "kinds", tabs, shown, pora_theme(m), poraui.Tabs { size: .Sm, item_width: ((w - 32.0) / tabs.len().to_f64()).to_f32() }, |nav| ask_starts(.Tab { nav }))
-            v.key(.Down, ui.Mods {}, ask_starts(.Walk { down: true }))
-            v.key(.Up, ui.Mods {}, ask_starts(.Walk { down: false }))
-            if m.starts.cursor is .Some(p) && places.contains(p) {
-                v.key(.Enter, ui.Mods {}, m.sound_at(x, p).1)
-                v.key(.Space, ui.Mods {}, ask_starts(.Hear { place: p }))
-            }
+            start_tabs(mut v, m, kinds, shown, w - 28.0)
+            v.key(.Down, ui.Mods {}, ask_starts(.Walk { from: m.starts.cursor, down: true }))
+            v.key(.Up, ui.Mods {}, ask_starts(.Walk { from: m.starts.cursor, down: false }))
             for i in 0..4u64 {
                 let left = from + i * 2
                 if left >= end { break }
