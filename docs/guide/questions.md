@@ -174,7 +174,7 @@ If the browser's data was cleared, only such a file can bring the song back. Mak
 
 ## A clip is there but its recording is missing
 
-The clip still shows its wave but plays nothing. When you open the song, a line at the top says that an audio file is missing from storage. The
+The clip still shows its wave and says **Recording is missing**, and plays nothing. When you open the song, a line at the top says that an audio file is missing from storage. The
 browser may have cleared it, or the page closed before it was stored.
 
 - Import the same file again with [Import audio](app) and put it in the place of the clip.

@@ -94,6 +94,7 @@ test('instruments are ready before everything else, and missing or damaged sampl
   assert.equal(s.log.length, 2)
   assert(ready)
   assert.deepEqual(errors, ['it is missing from storage, so its clips are silent', 'it is damaged'])
+  assert.deepEqual(s.uploads.lost(), [9, 8])
 })
 
 test('without room it drops what nothing plays and sends the sample again from its start', async () => {

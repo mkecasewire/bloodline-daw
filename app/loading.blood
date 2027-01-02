@@ -1,8 +1,5 @@
-/// What the song still loads, and Play waiting for it.
+/// What the song still loads, and Play waiting for it. What is drawn of it is in `loading_look.blood`.
 namespace app;
-
-priv const LOADING_W: f64 = 330.0
-priv const LOADING_H: f64 = 44.0
 
 /// Where a song that waits will start.
 @derive(Copy, Eq)
@@ -18,6 +15,9 @@ pub struct SongLoading {
     pub name: str = ""
     /// Play was pressed meanwhile.
     pub waits: Option<StartAt> = .None
+    /// The recordings of which the engine does not have everything yet, and those that it cannot get.
+    pub coming: Vec<u32> = []
+    pub gone: Vec<u32> = []
 }
 
 priv fn Model.start_s(m: Model, from: StartAt) -> f64 {
@@ -62,35 +62,21 @@ pub fn Model.shows_loading(m: Model) -> bool { m.loading.left > 0 && m.loading.s
 /// What is loading, for the bar and screen readers.
 pub fn Model.loading_text(m: Model) -> str { "Loading, ${m.loading.total - m.loading.left} of ${m.loading.total} ready" }
 
-/// A line that grows along the bottom of a button.
-pub fn draw_loaded(mut v: ui.View<Msg>, m: Model, w: f64, h: f64) {
-    if !m.shows_loading() { return }
-    let done = (m.loading.total - m.loading.left).to_f64() / m.loading.total.to_f64()
-    // On its own, because nothing is painted after a button in the same box.
-    v.stack("loaded", ui.Box { w: px(w), h: px(h) }) { mut v =>
-        v.decorative()
-        block(mut v, 1.0, h - 4.0, w - 2.0, 3.0, rgb(BUTTON))
-        block(mut v, 1.0, h - 4.0, std.f64.max(3.0, (w - 2.0) * done), 3.0, rgb(LINK))
-    }
+/// Takes the samples that are still on their way to the engine and those that it cannot get; see `app_loading_recordings`.
+pub fn Model.set_coming(mut m: Model, coming: [u32], gone: [u32]) {
+    m.loading.coming = m.recordings_of(coming)
+    m.loading.gone = m.recordings_of(gone)
+    m.stale = true
 }
 
-/// Draws what Play waits for, below the bar.
-pub fn draw_waiting(mut v: ui.View<Msg>, m: Model) {
-    if m.loading.waits.is_none() || !m.shows_loading() { return }
-    let over = v.style(ui.Style { overlay: true, blocks_input: false })
-    let w = std.f64.min(LOADING_W, m.w)
-    let pad = ui.Insets { left: ((m.w - w) / 2.0).to_f32(), top: (BAR_H + 4.0).to_f32(), right: 0.0, bottom: 0.0 }
-    v.stack("waiting", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
-        let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DETAIL_RULE)), corners: .Sharp, overlay: true, blocks_input: true })
-        v.stack("box", ui.Box { w: px(w), h: px(LOADING_H), style: frame }) { mut v =>
-            let what = if m.loading.name.is_empty() { "recordings" } else { m.loading.name.clone() }
-            write(mut v, "Loading $what", 12.0, 5.0, w - 112.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-            write(mut v, "${m.loading.total - m.loading.left} of ${m.loading.total} ready. Then it plays.", 12.0, 21.0, w - 112.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
-            draw_loaded(mut v, m, w - 2.0, LOADING_H - 1.0)
-            let place = ui.Insets { left: (w - 94.0).to_f32(), top: 7.0, right: 0.0, bottom: 0.0 }
-            v.row("buttons", ui.Box { w: .Fill, h: .Fill, pad: place }) { mut v => button(mut v, "now", "Play now", .On, 82.0, 26.0, false, Msg.PlayStop) }
-        }
+// Stretched audio has an id of its own, and a clip names only the recording that it was made from.
+priv fn Model.recordings_of(m: Model, ids: [u32]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for id in ids {
+        let from = if m.song.stretches().find_index({ x => x.id == id }) is .Some(k) { m.song.stretches()[k].sample } else { id }
+        if !out.contains(from) { out.push(from) }
     }
+    out
 }
 
 /// Says how many things the song still loads, of how many, whether that takes long enough to show it, and the name of a
@@ -102,4 +88,12 @@ pub fn app_loading(handle: u64, left: u32, total: u32, slow: u32, name: [u8]) ->
     let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return 0.0 }
     s.model.set_loading(left, total, slow != 0, text)
     s.model.start_s(.Marker)
+}
+
+/// Says which samples of the song the engine does not have yet, and which it cannot get. Their clips show it.
+@export("app_loading_recordings")
+pub fn app_loading_recordings(handle: u64, coming: [u32], gone: [u32]) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.set_coming(coming, gone)
 }

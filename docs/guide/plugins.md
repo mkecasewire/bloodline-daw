@@ -90,9 +90,10 @@ knobs in the window of a CLAP plugin move a little ahead of what you hear.
 
 ## Open a song with plugins
 
-When you open a song, its plugins have to load first. A line on the Play button and the time display show how much is ready.
+When you open a song, its plugins have to load first. If that takes longer than half a second, a box below the bar names what is loading
+and shows how much is ready and left. The time display counts too.
 
-- Press Play meanwhile, and the song starts by itself as soon as all is there. The box below the bar names the plugin that is loading.
+- Press Play meanwhile, and the song starts by itself as soon as all is there. The box below the bar says so.
 - A long song starts once the next part of every track is ready. The rest is made while you listen, first what you hear next. If you
   jump far ahead during this time, some tracks may be silent there for a moment.
 - **Play now**, or Play once more, starts at once. Tracks whose plugins are not ready play without them until they are.
