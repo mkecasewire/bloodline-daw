@@ -15,6 +15,7 @@ pub enum DrumMsg {
     /// Moves the border below a layer of the chosen pad.
     Border { layer: u32, by: i32 }
     Blend { on: bool }
+    AsRecorded { on: bool }
     /// All layers of the chosen pad share the strengths evenly, or play by how loud their recordings are.
     Evenly
     ByLoudness
@@ -221,6 +222,7 @@ pub fn Model.on_drum(mut m: Model, msg: DrumMsg) {
         .Swap { a, b } => { let ok = m.song.swap_pads(x.id, a, b); if ok { select_pad(mut m, b) }; ok }
         .Clear { pad } => m.song.clear_pad(x.id, pad)
         .Border { layer, by } => { m.move_border(x.id, d.pad, layer, by); true }
+        .AsRecorded { on } => m.song.set_as_recorded(x.id, d.pad, on)
         .Blend { on } => { let _ = m.song.set_pad_borders(x.id, d.pad, session.pad_borders(x, d.pad), on); true }
         .Evenly => { let _ = m.song.set_pad_borders(x.id, d.pad, [], session.pad_blends(x, d.pad)); true }
         .ByLoudness => { m.layers_by_loudness(d, x); true }
@@ -537,11 +539,19 @@ priv fn draw_drums(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devic
         if page == PAGE_MIXER { drum_mixer(mut v, m, d, x, m.pad_names(stored)); return }
         if page == 0 {
             section(mut v, 0, sound_title(m, d, x), section_w(picture_w(m)), h) { mut v => drum_sound_box(mut v, m, d, x) }
-            section(mut v, 1, "Tone", section_w(TONE_W), h) { mut v =>
-                let first = d.pad * catalog.PAD_PARAMS
-                for row in [[(DRUM_PAD_PITCH, "Pitch"), (DRUM_PAD_DECAY, "Decay"), (DRUM_PAD_LOW_PASS, "Low pass")], [(DRUM_PAD_PAN, "Pan"), (DRUM_PAD_LEVEL, "Level"), (DRUM_PAD_VELOCITY, "Velocity")]] {
-                    v.row_at("knobs", row[0].0.to_u64(), ui.Box { h: px(KNOB_H) }) { mut v =>
-                        for k in 0..3 { knob(mut v, m, x, first + row[k].0, row[k].1, if k == 0 { PITCH_W } else { TONE_KNOB_W }) }
+            v.stack("tone", ui.Box { w: px(section_w(TONE_W)), h: px(h) }) { mut v =>
+                section(mut v, 1, "Tone", section_w(TONE_W), h) { mut v =>
+                    let first = d.pad * catalog.PAD_PARAMS
+                    for row in [[(DRUM_PAD_PITCH, "Pitch"), (DRUM_PAD_DECAY, "Decay"), (DRUM_PAD_LOW_PASS, "Low pass")], [(DRUM_PAD_PAN, "Pan"), (DRUM_PAD_LEVEL, "Level"), (DRUM_PAD_VELOCITY, "Velocity")]] {
+                        v.row_at("knobs", row[0].0.to_u64(), ui.Box { h: px(KNOB_H) }) { mut v =>
+                            for k in 0..3 { knob(mut v, m, x, first + row[k].0, row[k].1, if k == 0 { PITCH_W } else { TONE_KNOB_W }) }
+                        }
+                    }
+                }
+                if x.params[(d.pad * catalog.PAD_PARAMS).to_u64()] == catalog.PAD_SAMPLE.to_f64() {
+                    v.row("title", ui.Box { w: .Fill, h: px(SECTION_TITLE_H), justify: .End, pad: ui.Insets.xy(SECTION_PAD.to_f32(), 3.0) }) { mut v =>
+                        let on = x.as_recorded(d.pad)
+                        named_switch(mut v, "recorded", "Pad ${d.pad + 1}, as recorded", "As recorded", on, 104.0, 19.0, Msg.Drum { msg: .AsRecorded { on: !on } })
                     }
                 }
             }
@@ -634,7 +644,7 @@ priv fn drum_picture(mut v: ui.View<Msg>, m: Model, x: session.Device, d: Dock, 
         }
         block(mut v, b, 1.0, 1.0, h - 2.0, rgb(LINK))
         block(mut v, a, 1.0, 1.0, h - 2.0, rgb(LINK))
-        if taped && x.on {
+        if taped && x.on && !x.as_recorded(d.pad) {
             let line = [(a + (b - a) * k.to_f64() / 40.0, middle - half * std.f64.exp(-fall * (b - a) * k.to_f64() / 40.0 / inside * seconds)) for k in 0..41]
             v.canvas_static("line", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| { join(mut c, line, LINK) })
         }

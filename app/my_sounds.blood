@@ -466,6 +466,7 @@ fn fill_device(mut m: Model, track: u32, id: u32, from: session.Device, pairs: [
             if !m.song.set_pad_borders(id, pad, session.pad_borders(from, pad), session.pad_blends(from, pad)) { return false }
             if session.pad_blends(from, pad) && !m.song.set_wide_blend(id, pad, session.wide_blend(from, pad)) { return false }
             if !m.song.set_layer_mixes(id, pad, session.layer_mixes(from, pad)) { return false }
+            if old.as_recorded(pad) != from.as_recorded(pad) && !m.song.set_as_recorded(id, pad, from.as_recorded(pad)) { return false }
         }
     }
     if from.plugin is .Some(p) { return m.song.set_plugin_state(id, p.state) }

@@ -404,3 +404,17 @@ test "own sounds and starting settings with a Bad line from before its output le
     let starts = read_starts([std.json.encode(DeviceStart { version: 1, kind: catalog.BADLINE, values: all[..7].to_vec() })])
     assert starts.len() == 1 && starts[0].values == all
 }
+
+test "recalling a kit restores As recorded and older kits clear it" {
+    let r = Rig.empty()
+    let track = r.m.song.add_track("Drums") ?? 0
+    let id = r.m.song.set_instrument(track, catalog.DRUMS) ?? 0
+    let assert .Some(d) = r.m.song.device(id)
+    let old = d.to_owned()
+    let saved = old.clone()
+    saved.set_as_recorded(3, true)
+    assert fill_device(mut r.m, track, id, saved, [])
+    assert r.m.song.device(id) is .Some(a) && a.as_recorded(3) && !a.as_recorded(2)
+    assert fill_device(mut r.m, track, id, old, [])
+    assert r.m.song.device(id) is .Some(b) && !b.as_recorded(3)
+}
