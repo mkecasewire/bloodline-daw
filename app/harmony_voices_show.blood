@@ -11,7 +11,7 @@ priv struct HarmonyStaff {
 }
 
 // One column per 50 ms of engine time, regardless of sample rate or extra host reports.
-fn HarmonyStaff.listen(mut s: HarmonyStaff, heard: [f32], quiet: bool) {
+priv fn harmony_listen(mut s: HarmonyStaff, heard: [f32], quiet: bool) {
     let time = std.f64.floor(heard[0].to_f64() * 20.0)
     if time < s.time || time - s.time >= STAFF_POINTS.to_f64() { s.notes.clear() }
     if s.notes.is_empty() { s.notes = Vec.filled(STAFF_POINTS, STAFF_GAP) }

@@ -98,7 +98,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
         let notes = values[WATCHED..]
         if notes[0] < 0.0 || !notes[1..].all({ y => y == -1.0 || (y >= 0.0 && y <= 150.0) }) { return false }
         if quiet && m.effect_meters.values == values[..WATCHED].to_vec() && m.effect_meters.settings == settings { return true }
-        m.effect_meters.harmony.listen(notes, quiet)
+        harmony_listen(mut m.effect_meters.harmony, notes, quiet)
     }
     m.effect_meters.steady = if quiet || settings != m.effect_meters.settings { 0 } else { std.num.min(1000, m.effect_meters.steady + 1) }
     m.effect_meters.settings = move settings
