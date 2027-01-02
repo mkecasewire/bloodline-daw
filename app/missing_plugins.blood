@@ -42,6 +42,11 @@ pub struct Stands {
     pub all: bool = true
     /// Whether the question came from the list, which then comes back.
     pub listed: bool = false
+    pub row: u32 = 0
+    pub options: Vec<StandChoice> = []
+    pub picker: poraui.PickerState = poraui.PickerState.new([])
+    pub pending: Option<StandChoice> = .None
+    pub hearing: bool = false
 }
 
 /// A plugin of the song that is missing or has a stand-in.
@@ -63,6 +68,11 @@ pub struct Lost {
 
 /// What the list of missing plugins asks for.
 pub enum StandMsg {
+    Row { event: poraui.ListEvent }
+    Offer { event: poraui.PickerEvent }
+    Suggestions
+    Hear
+    Accept
     Dismiss
     List
     Turn { forward: bool }
@@ -160,23 +170,74 @@ priv fn Model.can_stand(m: Model, by: StandChoice, plays: bool) -> bool {
     m.vst.known.view_of().any { k => k.id == by.id && k.instrument == plays }
 }
 
-priv fn Model.remembered_for(m: Model, x: Lost) -> Option<StandChoice> {
+fn Model.remembered_for(m: Model, x: Lost) -> Option<StandChoice> {
     for r in m.vst.stands.remembered { if r.plugin == x.key && m.can_stand(r.by, x.plays) { return .Some(r.by.clone()) } }
     .None
 }
 
 /// Handles a message of the list.
 pub fn Model.on_stand(mut m: Model, move msg: StandMsg, mut cmds: ui.Cmds<Msg>) {
+    let hear = msg is .Hear
     match move msg {
+        .Row { event } => {
+            let all = m.stand_order()
+            let rows = stand_rows(m)
+            let start = m.vst.stands.page * rows
+            if event is .Navigate { target, .. } { cmds.focus(target) }
+            if event is .Pick { index } | .Navigate { index, .. } {
+                if start + index < all.len() { m.offer_stand(all[start + index]) }
+            }
+        }
+        .Offer { event } => {
+            if m.vst.stands.picker.apply(event, mut cmds) is .Some(i) && i < m.vst.stands.options.len() {
+                m.vst.stands.pending = .Some(m.vst.stands.options[i].clone())
+            }
+        }
+        .Suggestions => {
+            if m.taking() || m.song.in_gesture() { return }
+            m.song.begin()
+            for x in m.lost_plugins() {
+                if x.open.is_empty() || x.back { continue }
+                if m.stand_suggestion(x) is .Some(by) && !m.place_stands(x.open.clone(), by) {
+                    m.song.cancel()
+                    return
+                }
+            }
+            m.song.commit()
+            m.after_stands()
+        }
+        .Hear | .Accept => {
+            let .Some(x) = m.lost_of(m.vst.stands.row) else { return }
+            let .Some(by) = m.vst.stands.pending else { return }
+            if !m.can_stand(by, x.plays) || m.taking() || m.song.in_gesture() { return }
+            let places = if x.open.is_empty() { x.places.clone() } else { x.open.clone() }
+            if hear { m.song.begin_trial() }
+            if !m.place_stands(places, by) {
+                if hear { m.song.cancel() }
+                return
+            }
+            if hear {
+                m.vst.stands.hearing = true
+                play(mut m, session.beats_to_seconds(m.marker, m.bpm()))
+            } else {
+                if by.kind == 0 { m.used_plugin(by.id) }
+                m.remember(x, by)
+                m.after_stands()
+            }
+        }
         .Dismiss => m.vst.stands.missing = 0
         .List => {
             m.vst.stands.checking = false
             m.vst.stands.missing = 0
             m.menu = .StandIns
             m.vst.stands.page = 0
+            m.offer_first_stand()
             m.ask(FIND_COMPANION, 0.0)
         }
-        .Turn { forward } => m.vst.stands.page = if forward { m.vst.stands.page + 1 } else { std.u64.saturating_sub(m.vst.stands.page, 1) }
+        .Turn { forward } => {
+            m.vst.stands.page = if forward { m.vst.stands.page + 1 } else { std.u64.saturating_sub(m.vst.stands.page, 1) }
+            if m.menu is .StandIns { m.offer_first_stand() }
+        }
         .Choose { device, all } => {
             if m.lost_of(device).is_none() { return }
             m.vst.stands.listed = m.menu is .StandIns
@@ -232,6 +293,7 @@ priv fn Model.place_stands(mut m: Model, places: Vec<u32>, by: StandChoice) -> b
 // Back to the list if it was open; from the panel of a device, back to that.
 priv fn Model.after_stands(mut m: Model) {
     m.menu = if m.menu is .StandIns || (m.menu is .StandIn { .. } && m.vst.stands.listed) { .StandIns } else { .None }
+    if m.menu is .StandIns { m.offer_first_stand() }
     m.check_dock()
     m.stale = true
 }
@@ -356,38 +418,9 @@ priv fn list_panel(mut v: ui.View<Msg>, m: Model, title: str, note: str, rows: |
     }
 }
 
-/// Draws the list of missing plugins.
-pub fn draw_stand_ins(mut v: ui.View<Msg>, m: Model) {
-    let all = m.lost_plugins()
-    let pages = std.num.max(1, (all.len() + LOST_ROWS - 1) / LOST_ROWS)
-    let page = std.num.min(m.vst.stands.page, pages - 1)
-    let connected = m.companion_here()
-    let note = if all.is_empty() { "Every plugin of this song is on this computer." }
-        else if !connected { "The companion is not connected, so these are all plugins of the song. Our own effects can stand in already." }
-        else { "The original stays in the song with its settings and automation. A stand-in starts with its usual settings." }
-    let earlier = all.view_of().any { x => !x.open.is_empty() && m.remembered_for(x).is_some() }
-    list_panel(mut v, m, "Plugins that this computer does not have", note, { mut v =>
-        for i in page * LOST_ROWS..std.num.min(all.len(), (page + 1) * LOST_ROWS) { draw_lost(mut v, m, i, all[i]) }
-    }) { mut v =>
-        list_foot(mut v, page, pages)
-        if !connected { button(mut v, "connect", "Connect", .Plain, 74.0, 24.0, false, Msg.Preferences { page: .Plugins }) }
-        if !m.vst.stands.remembered.is_empty() { button(mut v, "memory", "Earlier choices…", .Plain, 110.0, 24.0, false, Msg.Plugin { msg: .Stand { msg: .Remembered } }) }
-        if earlier { button(mut v, "use", "Use all earlier choices", .On, 150.0, 24.0, false, Msg.Plugin { msg: .Stand { msg: .Earlier { device: 0 } } }) }
-        button(mut v, "close", "Close", .Plain, 64.0, 24.0, false, Msg.Escape)
-    }
-}
-
 priv fn draw_lost(mut v: ui.View<Msg>, m: Model, i: u64, x: Lost) {
     let device = x.places[0]
-    let places = "${ableton.count(x.places.len(), "place")}${if x.off > 0 { ", ${x.off} off" } else { "" }}"
-    let state = if x.stands.is_empty() { places } else {
-        let who = if x.stands.len() == 1 { x.stands[0].clone() } else { "${x.stands.len()} stand-ins" }
-        "$places: $who${if x.open.is_empty() { "" } else { ", ${x.open.len()} without" }}${if x.back { ". Now on this computer" } else { "" }}"
-    }
-    let name = if x.vendor.is_empty() { x.name.clone() } else { "${x.name}, ${x.vendor}" }
-    v.row_at("lost", i, ui.Box { h: px(LOST_ROW), align: .Center, justify: .End, gap: 6.0 }) { mut v =>
-        write(mut v, name, 0.0, 0.0, 330.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
-        write(mut v, state, 0.0, 13.0, 330.0, 13.0, DIM_TEXT, ui.Font.sized(10.5, 0))
+    v.row_at("lost", i, ui.Box { h: px(36.0), align: .Center, justify: .End, gap: 6.0 }) { mut v =>
         if !x.stands.is_empty() {
             button(mut v, "original", "Use the original again", if x.back { .On } else { .Plain }, 140.0, 22.0, false, Msg.Plugin { msg: .Stand { msg: .Original { device, all: true } } })
             v.describe(0, x.name)

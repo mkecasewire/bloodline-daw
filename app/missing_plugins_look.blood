@@ -1,0 +1,166 @@
+/// Missing plugins in order of use, with a stand-in to hear before changing the song.
+namespace app;
+
+fn Model.stand_order(m: Model) -> Vec<Lost> {
+    let all = m.lost_plugins()
+    all.sort_by { a, b => if a.places.len() != b.places.len() { b.places.len().cmp(a.places.len()) } else { std.text.lower(a.name).cmp(std.text.lower(b.name)) } }
+    all
+}
+
+fn stand_rows(m: Model) -> u64 { std.f64.clamp((m.h - 300.0) / 36.0, 1.0, 9.0).to_u64() }
+
+fn Model.stand_suggestion(m: Model, x: Lost) -> Option<StandChoice> {
+    if m.remembered_for(x) is .Some(by) { return .Some(by.clone()) }
+    let options = m.stand_choices(x)
+    if !options.is_empty() && options[0].0.ends_with("(likely)") { return .Some(options[0].1.clone()) }
+    .None
+}
+
+fn Model.offer_first_stand(mut m: Model) {
+    let all = m.stand_order()
+    let rows = stand_rows(m)
+    if all.is_empty() { m.vst.stands.row = 0; return }
+    m.vst.stands.page = std.num.min(m.vst.stands.page, (all.len() - 1) / rows)
+    m.offer_stand(all[m.vst.stands.page * rows])
+}
+
+fn Model.offer_stand(mut m: Model, x: Lost) {
+    let items: Vec<poraui.Item> = []
+    let choices: Vec<StandChoice> = []
+    let pick = m.stand_suggestion(x)
+    for (label, by) in m.stand_choices(x) {
+        items.push(poraui.Item { key: "${choices.len()}", label: label.clone() })
+        choices.push(by.clone())
+    }
+    let state = poraui.PickerState.new(move items)
+    if pick is .Some(by) && choices.find_index({ y => y == by }) is .Some(i) {
+        let _ = state.data.selected.activate("$i", poraui.core.SelectionMode.Single, poraui.core.SelectionBehavior.Replace, true)
+    }
+    m.vst.stands.picker = move state
+    m.vst.stands.options = move choices
+    m.vst.stands.pending = move pick
+    m.vst.stands.row = x.places[0]
+}
+
+fn Model.quiet_stand(mut m: Model) {
+    if !m.vst.stands.hearing { return }
+    m.vst.stands.hearing = false
+    if m.song.in_trial() { m.song.cancel() }
+    if m.clock.playing { stop(mut m, session.beats_to_seconds(m.marker, m.bpm())) }
+    m.stale = true
+}
+
+fn Model.end_stand(mut m: Model, msg: Msg) -> bool {
+    if !m.vst.stands.hearing || msg is .Hover { .. } { return false }
+    m.quiet_stand()
+    msg is .PlayStop | .Continue | .Stop | .Plugin { msg: .Stand { msg: .Hear } }
+}
+
+fn stand_summary(m: Model, all: [Lost]) -> str {
+    if all.is_empty() { return "Every plugin of this song is on this computer." }
+    let open = 0u64
+    let silent = 0u64
+    for x in all {
+        if x.open.is_empty() || x.back { continue }
+        open += 1
+        if !x.plays { continue }
+        for t in m.song.project().tracks {
+            if !t.mute && t.instrument is .Some(d) && d.on && x.open.contains(d.id) { silent += 1 }
+        }
+    }
+    let missing = if open == 1 { "has" } else { "have" }
+    let quiet = if silent == 1 { "1 track is" } else { "$silent tracks are" }
+    "$open of ${all.len()} still $missing no stand-in, and $quiet silent because of them."
+}
+
+priv fn stand_tracks(m: Model, x: Lost) -> str {
+    let names: Vec<str> = []
+    for t in m.song.project().tracks {
+        if t.instrument is .Some(d) && x.places.contains(d.id) || t.effects.view_of().any({ e => x.places.contains(e.id) }) { names.push(t.name.clone()) }
+    }
+    if m.song.project().main_effects.view_of().any({ e => x.places.contains(e.id) }) { names.push("Main") }
+    std.text.join(names, ", ")
+}
+
+priv fn stand_table(mut v: ui.View<Msg>, m: Model, all: [Lost], start: u64, end: u64, width: f64) {
+    let items: Vec<poraui.Item> = []
+    let picked: Option<u64> = .None
+    for i in start..end {
+        let x = all[i]
+        let name = if x.vendor.is_empty() { x.name.clone() } else { "${x.name}, ${x.vendor}" }
+        let uses = if x.off > 0 { "${x.places.len()} (${x.off} off)" } else { "${x.places.len()}" }
+        let status = if x.stands.is_empty() { "Open" } else { std.text.join(x.stands, ", ") }
+        let tracks = stand_tracks(m, x)
+        items.push(poraui.Item { key: x.key.clone(), label: name, cells: [uses, tracks, status], hint: if x.back { "Now on this computer" } else { "" } })
+        if x.places[0] == m.vst.stands.row { picked = .Some(i - start) }
+    }
+    let table = poraui.Collection.new(move items, .Single)
+    if picked is .Some(i) {
+        table.current = .Some(i)
+        let _ = table.selected.activate(all[start + i].key, poraui.core.SelectionMode.Single, poraui.core.SelectionBehavior.Replace, true)
+    }
+    let cols = [
+        poraui.TableColumn { title: "Plugin", sortable: false }, poraui.TableColumn { title: "Uses", width: px(66.0), sortable: false }
+        poraui.TableColumn { title: "Tracks", sortable: false }, poraui.TableColumn { title: "Stand-in", sortable: false }
+    ]
+    v.row("grid", ui.Box { h: px(48.0 + 36.0 * (end - start).to_f64()), gap: 6.0 }) { mut v =>
+        poraui.table(mut v, "plugins", table, cols, pora_theme(m), poraui.ListBox {
+            width: px(width - 228.0), rows: end - start, row_height: 36.0, checkmarks: false, follow_focus: true
+        }) { event => Msg.Plugin { msg: .Stand { msg: .Row { event } } } }
+        v.col("buttons", ui.Box { w: px(222.0), pad: ui.Insets { top: 40.0, left: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            for i in start..end { draw_lost(mut v, m, i, all[i]) }
+        }
+    }
+}
+
+priv fn stand_detail(mut v: ui.View<Msg>, m: Model, x: Lost, width: f64) {
+    let s = m.vst.stands
+    let theme = pora_theme(m)
+    let tag = if m.remembered_for(x).is_some() { "Remembered" } else if s.pending.is_some() { "Suggested" } else { "Open" }
+    let on: Look = if s.pending.is_some() { .On } else { .Off }
+    v.row("selection", ui.Box { h: px(34.0), gap: 8.0, align: .Center }) { mut v =>
+        poraui.badge(mut v, "status", tag, theme, .Accent) { mut v =>
+            v.spacer("anchor", px(94.0), px(22.0))
+        }
+        whole_line(mut v, "which", "${x.name} · ${stand_tracks(m, x)}", 12.0, ui.FACE_SEMIBOLD, TEXT)
+    }
+    v.row("decision", ui.Box { h: px(44.0), gap: 8.0, align: .Center }) { mut v =>
+        poraui.select(mut v, "stand", "Stand-in for ${x.name}", s.picker, theme, poraui.Picker { width: (width - 170.0).to_f32(), rows: 4, row_height: 34.0 }) { move event =>
+            Msg.Plugin { msg: .Stand { msg: .Offer { event: move event } } }
+        }
+        button(mut v, "hear", if s.hearing { "Stop" } else { "Hear" }, on, 66.0, 26.0, false, Msg.Plugin { msg: .Stand { msg: .Hear } })
+        button(mut v, "take", "Take", on, 66.0, 26.0, false, Msg.Plugin { msg: .Stand { msg: .Accept } })
+    }
+}
+
+/// The list retains the old searchable chooser and offers the likely choices above it.
+pub fn draw_stand_ins(mut v: ui.View<Msg>, m: Model) {
+    let all = m.stand_order()
+    let rows = stand_rows(m)
+    let pages = std.num.max(1, (all.len() + rows - 1) / rows)
+    let page = std.num.min(m.vst.stands.page, pages - 1)
+    let first = page * rows
+    let end = std.num.min(first + rows, all.len())
+    let w = std.f64.clamp(m.w - 24.0, 460.0, 900.0)
+    let h = 274.0 + 36.0 * (end - first).to_f64()
+    let earlier = all.view_of().any { x => !x.open.is_empty() && m.remembered_for(x).is_some() }
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
+        v.col("list", ui.Box { w: .Fill, h: .Fill, gap: 6.0, pad: ui.Insets.all(12.0) }) { mut v =>
+            whole_line(mut v, "title", "Plugins that this computer does not have", 15.0, ui.FACE_SEMIBOLD, TEXT)
+            whole_line(mut v, "note", stand_summary(m, all), 12.0, 0, TEXT)
+            if !m.companion_here() { whole_line(mut v, "offline", "Companion disconnected. All plugins are listed.", 11.0, 0, DIM_TEXT) }
+            for i in first..end { if all[i].places[0] == m.vst.stands.row { stand_detail(mut v, m, all[i], w - 24.0) } }
+            if first < end { stand_table(mut v, m, all, first, end, w - 24.0) }
+            v.row("actions", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
+                if !all.is_empty() { button(mut v, "take-all", "Take all suggestions", .On, 148.0, 24.0, false, Msg.Plugin { msg: .Stand { msg: .Suggestions } }) }
+                if earlier { button(mut v, "use", "Use all earlier choices", .Plain, 150.0, 24.0, false, Msg.Plugin { msg: .Stand { msg: .Earlier { device: 0 } } }) }
+                if !m.vst.stands.remembered.is_empty() { button(mut v, "memory", "Earlier choices…", .Plain, 110.0, 24.0, false, Msg.Plugin { msg: .Stand { msg: .Remembered } }) }
+            }
+            v.row("foot", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
+                list_foot(mut v, page, pages)
+                if !m.companion_here() { button(mut v, "connect", "Connect", .Plain, 74.0, 24.0, false, Msg.Preferences { page: .Plugins }) }
+                button(mut v, "close", "Close", .Plain, 64.0, 24.0, false, Msg.Escape)
+            }
+        }
+    }
+}
