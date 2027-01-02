@@ -500,6 +500,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     check_builtin(mut m)
     m.check_watch()
     m.check_hold()
+    m.plan_smooth()
     m.check_mix_view()
     m.hush_finish()
     m.check_template()

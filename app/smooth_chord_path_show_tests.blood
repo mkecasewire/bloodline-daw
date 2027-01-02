@@ -1,0 +1,65 @@
+namespace app;
+
+priv const SMOOTH_TEST_KEYS: [f64; 5] = [48.0, 80.0, 0.0, 0.0, 0.0]
+
+// C, F, G and C over and over, one chord every `step` beats, each half as long.
+priv fn smooth_test_notes(count: u64, step: f64) -> Vec<notes.Note> {
+    let grips: [[i32; 3]; 4] = [[60, 64, 67], [65, 69, 72], [67, 71, 74], [60, 64, 67]]
+    let out: Vec<notes.Note> = []
+    for i in 0..count { for pitch in grips[i % 4] { out.push(notes.Note { start: i.to_f64() * step, length: step / 2.0, pitch }) } }
+    out
+}
+
+// Smooth chords on a track with these notes, with the picture open.
+priv fn smooth_rig(xs: [notes.Note], beats: f64) -> (Rig, u32, u32) {
+    let r = Rig.new()
+    let track = r.m.song.add_track("Chords") ?? 0
+    assert r.m.song.add_note_clip(track, "Chords", 0.0, beats, xs).is_some()
+    let id = r.m.song.add_effect(track, catalog.NOTE_SMOOTH, 0) ?? 0
+    assert id != 0
+    r.m.dock = .Some(Dock { track, device: id })
+    r.redraw()
+    (move r, track, id)
+}
+
+test "smooth paths show small steps through C F G C and keep the range" {
+    let xs = smooth_test_notes(12, 1.0)
+    let rows = smooth_rows(xs, SMOOTH_TEST_KEYS, true)
+    assert rows.len() == 12
+    assert smooth_travel([r.out.clone() for r in rows]) < smooth_travel([r.played.clone() for r in rows])
+    for i in 1..rows.len() {
+        assert rows[i].out.len() == 3
+        for j in 0..3u64 { assert (rows[i].out[j] - rows[i - 1].out[j]).abs() <= 3 }
+    }
+    for r in smooth_rows(xs, [53.0, 68.0, 0.0, 0.0, 0.0], true) { for key in r.out { assert key >= 53 && key <= 68 } }
+    for r in smooth_rows(xs, SMOOTH_TEST_KEYS, false) { assert r.out == r.played }
+}
+
+test "a slow song has the same eight chords before and after, laid as the whole song has them" {
+    // Longer than 64 beats and without a pause of four, which begins afresh.
+    let xs = [notes.Note { length: 15.0, ..n } for n in smooth_test_notes(12, 16.0)]
+    let (r, _, id) = smooth_rig(xs, 192.0)
+    r.m.marker = 191.0
+    r.redraw()
+    let shown = r.m.smooth_shown(id)
+    assert shown.len() == 8 && shown[0].at == 64.0 && shown[7].at == 176.0
+    let whole = smooth_rows(xs, r.m.live_play.smooth.plan.values, true)
+    for i in 0..8u64 { assert shown[i].played.len() == 3 && shown[i].out.len() == 3 && shown[i].out == whole[i + 4].out }
+    // Only what has been reached.
+    r.m.marker = 20.0
+    r.redraw()
+    assert r.m.smooth_shown(id).len() == 2
+}
+
+test "the picture of Smooth chords follows a changed note and shows no song while a cell plays" {
+    let (r, track, id) = smooth_rig(smooth_test_notes(4, 1.0), 8.0)
+    r.m.marker = 8.0
+    r.redraw()
+    assert r.m.smooth_shown(id).len() == 4
+    assert r.m.song.add_note_clip(track, "More", 8.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }]).is_some()
+    r.redraw()
+    assert r.m.smooth_shown(id).len() == 5
+    r.m.clock.playing = true
+    r.m.launch.playing = [Playing { track: track.to_f64(), now: 99.0, progress: 0.0, seq: 0.0, next: 0.0, beat: 0.0 }]
+    assert r.m.smooth_shown(id).is_empty()
+}

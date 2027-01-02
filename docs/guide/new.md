@@ -34,6 +34,8 @@ takes the marks away.
   A cross marks a note that fell outside the keyboard. Random keeps strength and timing. See [Effects](effects.md).
 - **Draw a chord rhythm.** Choose a style and a pattern or drag across its steps. Click a step to cycle through off, hit, hold and accent.
   Holds lengthen a block and accents make it taller. A new pattern waits for the next beat during playback.
+- **See how far the hands move in Smooth chords.** Follow the last eight chords. Dotted lines show the original
+  notes and solid lines show the result. Drag the top or bottom rail to set the highest or lowest key.
 
 - **Try real instruments while the song plays.** Choosing another bass, piano or brass section in the panel of a
   [blood-sound instrument](each-instrument.md) no longer interrupts the music.
