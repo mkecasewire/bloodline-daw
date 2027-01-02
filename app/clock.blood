@@ -63,6 +63,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     // The UI clock never runs backwards.
     let before = m.clock.now
     m.clock.now = std.num.max(now, before)
+    m.stamp_drum_hits()
     // No further than a tenth of a second at once, should a frame take longer.
     let passed = std.f64.min(0.1, (m.clock.now - before).to_f64() / 1000000000.0)
     m.scroll_drag(passed)
@@ -111,6 +112,8 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.tick_chain()
     if m.clashes.listening.is_some() && (!(m.menu is .Clashes) || !m.clock.playing || m.clock.now >= m.clashes.until) { m.quiet_clash() }
     m.pace_meters(passed)
+    // Rings of the Drum machine still run after a hit, also when the song is stopped.
+    if m.face.device != 0 && m.song.device(m.face.device) is .Some(kit) && kit.kind == catalog.DRUMS && m.drums_show_live() { m.ticked = true }
     if !m.clock.playing { return }
     m.ticked = true
     let reached = m.position()

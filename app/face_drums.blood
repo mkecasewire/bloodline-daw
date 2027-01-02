@@ -3,7 +3,7 @@
 namespace app;
 
 /// The width and height that it is drawn for.
-pub const DRUMS_FACE: (f64, f64) = (980.0, 498.0)
+pub const DRUMS_FACE: (f64, f64) = (1048.0, 580.0)
 
 /// The number of `at_place` for the first pad of a face.
 priv const HIT_PAD_PLACE: u64 = 40
@@ -14,22 +14,25 @@ priv const HIT_EDGE: u32 = 0x3b3f46
 priv const HIT_INK: u32 = 0xeceef1
 priv const HIT_DIM: u32 = 0xb0b5bd
 
-priv const HIT_PAD: f64 = 110.0
-priv const HIT_SIDE: f64 = 472.0
+priv const HIT_PAD: f64 = 96.0
+priv const HIT_CELL: f64 = 128.0
+priv const HIT_SIDE: f64 = 532.0
 priv const HIT_SIDE_W: f64 = 488.0
+priv const HIT_IN: f64 = 540.0
 
 pub fn draw_drums_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let .Some(d) = m.dock else { return }
     let (w, h) = DRUMS_FACE
     let names = m.pad_names(x)
     let lit = m.lit_pads(d.track)
+    let shown = m.drums_shown()
     let page = std.num.min(d.page, 2)
     block(mut v, 0.0, 0.0, w, h, rgb(HIT_GROUND))
     write(mut v, "Drum machine", 22.0, 13.0, 160.0, 18.0, HIT_INK, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
     hit_button(mut v, 1, "Own track", false, 296.0, 9.0, 78.0, Msg.SplitDrums { track: d.track, only: .Some(d.pad) }, "Give this drum its own track")
     hit_button(mut v, 2, "Edit…", false, 380.0, 9.0, 70.0, Msg.Open { menu: .Drum { menu: .Pad { pad: d.pad, x: 380.0, y: 38.0 } } }, "Rename, copy, swap or clear this pad")
     let tabs = ["Pad", "Layers", "All pads"]
-    for i in 0..3u64 { hit_button(mut v, 3 + i, tabs[i], page.to_u64() == i, 700.0 + 88.0 * i.to_f64(), 9.0, 84.0, Msg.Instrument { msg: .Page { page: i } }, "") }
+    for i in 0..3u64 { hit_button(mut v, 3 + i, tabs[i], page.to_u64() == i, 768.0 + 88.0 * i.to_f64(), 9.0, 84.0, Msg.Instrument { msg: .Page { page: i } }, "") }
     at_place(mut v, 8, HIT_SIDE, 12.0) { mut v => v.row("kit", ui.Box { w: px(210.0), h: px(21.0), gap: 6.0 }) { mut v =>
         let paper = m.kit_waits(x)
         if paper.0 > 0 { write(mut v, "Making ${counted(paper.0, "sound")}…", 0.0, 3.0, 200.0, 15.0, HIT_INK, ui.Font.sized(11.0, 0)) }
@@ -37,12 +40,15 @@ pub fn draw_drums_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         else if !draw_kit_line(mut v, m, x, 100.0) { let _ = draw_folder_kit(mut v, m, x.id, 100.0) }
     } }
     for pad in 0..catalog.DRUM_PADS {
-        let (left, top) = (20.0 + HIT_PAD * (pad % 4).to_f64(), 44.0 + HIT_PAD * (pad / 4).to_f64())
-        at_place(mut v, HIT_PAD_PLACE + pad.to_u64(), left, top) { mut v =>
-            let group = x.params[(pad * catalog.PAD_PARAMS + DRUM_PAD_CHOKE).to_u64()].to_u32()
+        let (left, top) = (12.0 + HIT_CELL * (pad % 4).to_f64(), 44.0 + HIT_CELL * (pad / 4).to_f64())
+        let group = x.params[(pad * catalog.PAD_PARAMS + DRUM_PAD_CHOKE).to_u64()].to_u32()
+        at_place(mut v, 200 + pad.to_u64(), left + 2.0, top + 2.0) { mut v =>
+            draw_drums_ring(mut v, m, "pad$pad", "${names[pad.to_u64()]}, pad ${pad + 1}", shown[pad.to_u64()], (HIT_CELL - 4.0).to_f32())
+        }
+        at_place(mut v, HIT_PAD_PLACE + pad.to_u64(), left + (HIT_CELL - HIT_PAD) / 2.0, top + (HIT_CELL - HIT_PAD) / 2.0) { mut v =>
             hit_pad(mut v, m, d, x, pad, names[pad.to_u64()], lit[pad.to_u64()], HIT_PAD, group) { mut v =>
-                write(mut v, "${catalog.DRUM_FIRST + pad}", 18.0, 16.0, 30.0, 15.0, HIT_INK, ui.Font.sized(11.0, 0))
-                if group > 0 { write(mut v, "Choke $group", 46.0, 16.0, 48.0, 15.0, HIT_INK, ui.Font.aligned(11.0, 0, .Right)) }
+                write(mut v, "${catalog.DRUM_FIRST + pad}", 14.0, 12.0, 28.0, 15.0, HIT_INK, ui.Font.sized(11.0, 0))
+                if group > 0 { write(mut v, "Choke $group", 40.0, 12.0, 44.0, 15.0, HIT_INK, ui.Font.aligned(11.0, 0, .Right)) }
             }
         }
     }
@@ -53,14 +59,19 @@ pub fn draw_drums_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
 priv fn drums_sound(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, name: str) {
     let first = d.pad * catalog.PAD_PARAMS
     let id = x.samples[layer_slot(d)]
-    hit_panel(mut v, HIT_SIDE, 44.0, HIT_SIDE_W, 224.0, "$name \u{b7} ${sound_title(m, d, x)}")
-    hit_choice(mut v, m, x, first, [choice_text(m.prefs.notes, x.kind, first, i.to_f64()) for i in 0..7], 480.0, 68.0, 472.0)
-    at_place(mut v, 9, 480.0, 100.0) { mut v => drum_picture(mut v, m, x, d, 472.0, 130.0) }
-    hit_button(mut v, 10, if id == 0 { "Choose file" } else { "Replace" }, false, 480.0, 236.0, 100.0, Msg.Open { menu: .Instrument { menu: .Samples { page: 0 } } }, "Recording of layer ${d.layer + 1}")
-    if id != 0 { hit_button(mut v, 11, "Reveal file", false, 586.0, 236.0, 100.0, Msg.Instrument { msg: .Reveal }, "") }
-    hit_panel(mut v, HIT_SIDE, 276.0, HIT_SIDE_W, 208.0, "Pad ${d.pad + 1}")
-    hit_knobs(mut v, m, x, first, "", [(DRUM_PAD_PITCH, "Pitch"), (DRUM_PAD_DECAY, "Decay"), (DRUM_PAD_LOW_PASS, "Low pass"), (DRUM_PAD_LEVEL, "Level")], 480.0, 298.0, 118.0, 66.0)
-    hit_knobs(mut v, m, x, first, "", [(DRUM_PAD_START, "Start"), (DRUM_PAD_LENGTH, "Length"), (DRUM_PAD_PAN, "Pan"), (DRUM_PAD_VELOCITY, "Velocity")], 480.0, 403.0, 118.0, 42.0)
+    let shown = m.drums_shown()
+    hit_panel(mut v, HIT_SIDE, 44.0, HIT_SIDE_W, 292.0, "$name \u{b7} ${sound_title(m, d, x)}")
+    hit_choice(mut v, m, x, first, [choice_text(m.prefs.notes, x.kind, first, i.to_f64()) for i in 0..7], HIT_IN, 68.0, 472.0)
+    at_place(mut v, 26, HIT_IN, 98.0) { mut v => drum_picture(mut v, m, x, d, 250.0, 196.0) }
+    at_place(mut v, 27, HIT_IN + 262.0, 96.0) { mut v =>
+        draw_drums_ring(mut v, m, "chosen", "$name, how far it has played", shown[d.pad.to_u64()], 200.0)
+    }
+    at_place(mut v, 9, HIT_IN + 318.0, 152.0) { mut v => drum_picture(mut v, m, x, d, 88.0, 88.0) }
+    hit_button(mut v, 10, if id == 0 { "Choose file" } else { "Replace" }, false, HIT_IN, 304.0, 100.0, Msg.Open { menu: .Instrument { menu: .Samples { page: 0 } } }, "Recording of layer ${d.layer + 1}")
+    if id != 0 { hit_button(mut v, 11, "Reveal file", false, HIT_IN + 106.0, 304.0, 100.0, Msg.Instrument { msg: .Reveal }, "") }
+    hit_panel(mut v, HIT_SIDE, 344.0, HIT_SIDE_W, 220.0, "Pad ${d.pad + 1}")
+    hit_knobs(mut v, m, x, first, "", [(DRUM_PAD_PITCH, "Pitch"), (DRUM_PAD_DECAY, "Decay"), (DRUM_PAD_LOW_PASS, "Low pass"), (DRUM_PAD_LEVEL, "Level")], HIT_IN, 366.0, 118.0, 66.0)
+    hit_knobs(mut v, m, x, first, "", [(DRUM_PAD_START, "Start"), (DRUM_PAD_LENGTH, "Length"), (DRUM_PAD_PAN, "Pan"), (DRUM_PAD_VELOCITY, "Velocity")], HIT_IN, 471.0, 118.0, 42.0)
 }
 
 // The eight layers of the chosen pad with the strengths that play them, and what it cuts off.
@@ -73,37 +84,37 @@ priv fn drums_layers(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, 
         let (low, high) = velocity_range(x, d.pad, layer)
         let empty = x.samples[(d.pad * catalog.PAD_LAYERS + layer).to_u64()] == 0
         let plays = if layer >= used { "not in use" } else if turns { "in turn" } else { "velocity $low to $high" }
-        let left = 480.0 + 59.0 * layer.to_f64()
+        let left = HIT_IN + 59.0 * layer.to_f64()
         hit_button(mut v, 12 + layer.to_u64(), "Layer ${layer + 1}", d.layer == layer, left, 70.0, 56.0, Msg.Instrument { msg: .Layer { layer } }, "$plays${if empty { ", no recording" } else { "" }}")
         hit_say(mut v, if layer >= used { "\u{2013}" } else if turns { "in turn" } else { "$low\u{2013}$high" }, left, 100.0, 56.0, if layer < used { HIT_INK } else { HIT_DIM }, ui.Font.aligned(11.0, 0, .Center))
     }
     // It has its own room for the layers above the strengths.
-    at_place(mut v, 21, 480.0, 122.0 - LAYERS_H) { mut v => v.stack("strengths", ui.Box { w: px(472.0), h: px(LAYERS_H + BORDERS_H) }) { mut v => layer_borders(mut v, m, d, x, 472.0) } }
+    at_place(mut v, 21, HIT_IN, 122.0 - LAYERS_H) { mut v => v.stack("strengths", ui.Box { w: px(472.0), h: px(LAYERS_H + BORDERS_H) }) { mut v => layer_borders(mut v, m, d, x, 472.0) } }
     let blend = session.pad_blends(x, d.pad)
-    hit_button(mut v, 22, "Soft blend", blend, 480.0, 152.0, 110.0, Msg.Drum { msg: .Blend { on: !blend } }, "Layers sound together where they meet")
-    hit_button(mut v, 23, "From loudness", false, 596.0, 152.0, 110.0, Msg.Drum { msg: .ByLoudness }, "")
-    hit_button(mut v, 24, "Evenly", false, 712.0, 152.0, 110.0, Msg.Drum { msg: .Evenly }, "")
-    hit_say(mut v, "Layers in use", 482.0, 200.0, 90.0, HIT_INK, ui.Font.sized(11.0, 0))
-    hit_choice(mut v, m, x, first + DRUM_PAD_LAYERS_USED, ["${i + 1}" for i in 0..8], 584.0, 194.0, 368.0)
-    hit_say(mut v, "Round robin", 482.0, 238.0, 90.0, HIT_INK, ui.Font.sized(11.0, 0))
-    hit_choice(mut v, m, x, first + DRUM_PAD_TURNS, ["Off", "On"], 584.0, 232.0, 120.0)
-    hit_button(mut v, 25, "Choose file", false, 584.0, 270.0, 120.0, Msg.Open { menu: .Instrument { menu: .Samples { page: 0 } } }, "Recording of layer ${d.layer + 1}")
+    hit_button(mut v, 22, "Soft blend", blend, HIT_IN, 152.0, 110.0, Msg.Drum { msg: .Blend { on: !blend } }, "Layers sound together where they meet")
+    hit_button(mut v, 23, "From loudness", false, HIT_IN + 116.0, 152.0, 110.0, Msg.Drum { msg: .ByLoudness }, "")
+    hit_button(mut v, 24, "Evenly", false, HIT_IN + 232.0, 152.0, 110.0, Msg.Drum { msg: .Evenly }, "")
+    hit_say(mut v, "Layers in use", HIT_IN + 2.0, 200.0, 90.0, HIT_INK, ui.Font.sized(11.0, 0))
+    hit_choice(mut v, m, x, first + DRUM_PAD_LAYERS_USED, ["${i + 1}" for i in 0..8], HIT_IN + 104.0, 194.0, 368.0)
+    hit_say(mut v, "Round robin", HIT_IN + 2.0, 238.0, 90.0, HIT_INK, ui.Font.sized(11.0, 0))
+    hit_choice(mut v, m, x, first + DRUM_PAD_TURNS, ["Off", "On"], HIT_IN + 104.0, 232.0, 120.0)
+    hit_button(mut v, 25, "Choose file", false, HIT_IN + 104.0, 270.0, 120.0, Msg.Open { menu: .Instrument { menu: .Samples { page: 0 } } }, "Recording of layer ${d.layer + 1}")
     hit_panel(mut v, HIT_SIDE, 320.0, HIT_SIDE_W, 164.0, "Cutting off")
-    hit_knobs(mut v, m, x, first, "", [(DRUM_PAD_CHOKE, "Choke group")], 482.0, 344.0, 90.0, 56.0)
-    at_place(mut v, 1000 + catalog.pad_release_index(d.pad).to_u64(), 574.0, 344.0) { mut v =>
+    hit_knobs(mut v, m, x, first, "", [(DRUM_PAD_CHOKE, "Choke group")], HIT_IN + 2.0, 344.0, 90.0, 56.0)
+    at_place(mut v, 1000 + catalog.pad_release_index(d.pad).to_u64(), HIT_IN + 94.0, 344.0) { mut v =>
         picture_knob(mut v, m, x, catalog.pad_release_index(d.pad), "Release", "knob-black-64", 56.0, 90.0, HIT_INK)
     }
-    hit_say(mut v, "Pads with the same number cut each other off.", 674.0, 348.0, 276.0, HIT_DIM, ui.Font.sized(11.0, 0))
-    hit_say(mut v, "Cut previous", 674.0, 386.0, 86.0, HIT_INK, ui.Font.sized(11.0, 0))
-    hit_choice(mut v, m, x, first + DRUM_PAD_CUT, ["Off", "On"], 760.0, 380.0, 120.0)
-    hit_choice(mut v, m, x, catalog.pad_stop_index(d.pad), ["Plays to the end", "Stops with the key"], 674.0, 424.0, 268.0)
+    hit_say(mut v, "Pads with the same number cut each other off.", HIT_IN + 194.0, 348.0, 276.0, HIT_DIM, ui.Font.sized(11.0, 0))
+    hit_say(mut v, "Cut previous", HIT_IN + 194.0, 386.0, 86.0, HIT_INK, ui.Font.sized(11.0, 0))
+    hit_choice(mut v, m, x, first + DRUM_PAD_CUT, ["Off", "On"], HIT_IN + 280.0, 380.0, 120.0)
+    hit_choice(mut v, m, x, catalog.pad_stop_index(d.pad), ["Plays to the end", "Stops with the key"], HIT_IN + 194.0, 424.0, 268.0)
 }
 
 // Level and pan of every pad, in the order of the pads.
 priv fn drums_mixer(mut v: ui.View<Msg>, m: Model, x: session.Device, names: Vec<str>) {
     hit_panel(mut v, HIT_SIDE, 44.0, HIT_SIDE_W, 440.0, "")
     for pad in 0..catalog.DRUM_PADS {
-        let (left, top) = (480.0 + 118.0 * (pad % 4).to_f64(), 52.0 + 106.0 * (pad / 4).to_f64())
+        let (left, top) = (HIT_IN + 118.0 * (pad % 4).to_f64(), 52.0 + 106.0 * (pad / 4).to_f64())
         let name = names[pad.to_u64()]
         hit_say(mut v, name, left, top, 118.0, HIT_INK, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
         hit_knobs(mut v, m, x, pad * catalog.PAD_PARAMS, " of $name, pad ${pad + 1}", [(DRUM_PAD_LEVEL, "Level"), (DRUM_PAD_PAN, "Pan")], left, top + 18.0, 59.0, 42.0)

@@ -1,0 +1,39 @@
+/// The rings of the Drum machine window.
+namespace app;
+
+test "a pad with half the decay has a ring that ends after half the time" {
+    let full = drums_ring_seconds(0.4, 0.0, 0.0, 1.0, 0.0, false)
+    let half = drums_ring_seconds(0.2, 0.0, 0.0, 1.0, 0.0, false)
+    assert full == 0.4 && half == 0.2
+    assert drums_ring_loud(0.19, 0.4, full) > 0.0
+    assert drums_ring_loud(0.21, 0.2, half) == 0.0
+    let r = hit_rig(catalog.DRUMS)
+    let id = edited(r)
+    assert r.m.song.set_device_param(id, DRUM_PAD_DECAY, 0.4)
+    r.m.clock.now = 1_000_000_000
+    r.m.on_drum(.Hit { pad: 0, velocity: 1.0 })
+    r.m.tick(1_000_000_000 + 190_000_000)
+    assert r.m.drums_shown()[0].live
+    r.m.tick(1_000_000_000 + 210_000_000)
+    assert r.m.drums_shown()[0].live
+    assert r.m.song.set_device_param(id, DRUM_PAD_DECAY, 0.2)
+    r.m.clock.now = 2_000_000_000
+    r.m.on_drum(.Hit { pad: 0, velocity: 1.0 })
+    r.m.tick(2_000_000_000 + 190_000_000)
+    assert r.m.drums_shown()[0].live
+    r.m.tick(2_000_000_000 + 210_000_000)
+    assert !r.m.drums_shown()[0].live
+}
+
+test "a closed hi-hat ends the ring of the open one" {
+    let r = hit_rig(catalog.DRUMS)
+    r.m.clock.now = 1_000_000_000
+    // Pads 6, 8 and 10 are the hats of the starting kit, in choke group 1.
+    r.m.on_drum(.Hit { pad: 10, velocity: 1.0 })
+    r.m.tick(1_050_000_000)
+    assert r.m.drums_shown()[10].live && r.m.drums_shown()[10].group == 1
+    r.m.on_drum(.Hit { pad: 6, velocity: 1.0 })
+    r.m.tick(1_060_000_000)
+    assert !r.m.drums_shown()[10].live && r.m.drums_shown()[10].cut
+    assert r.m.drums_shown()[6].live
+}

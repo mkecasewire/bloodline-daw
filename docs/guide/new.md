@@ -11,6 +11,7 @@ takes the marks away.
 
 ## January 2027
 
+- **See how far each drum pad has played.** In the window of the [Drum machine](each-instrument.md), a ring around each pad runs from the hit to the end of its sound, as bright as it is loud now. Pads that cut each other off share a small mark, and a ring that is cut off ends.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

@@ -38,6 +38,17 @@ pub struct DrumView {
     last: Option<(f64, f64, u32, u32, bool)> = .None
 }
 
+/// Hits of the pads, kept off `Model` so that the browser compiler can still swap it.
+pub struct DrumHitLog {
+    pub struck: [bool; 16] = [false; 16]
+    pub struck_at: [u64; 16] = [0; 16]
+    pub struck_vel: [f64; 16] = [0.0; 16]
+    pub struck_seq: [u64; 16] = [0; 16]
+    /// A key hit whose time is stamped on the next page tick, because the clock rests with the song.
+    pub struck_wait: [bool; 16] = [false; 16]
+    pub hit_seq: u64 = 0
+}
+
 // The pages in `Dock.page`. Where the window has room, the first one has the layers too.
 priv const PAGE_LAYERS: u32 = 1
 priv const PAGE_MIXER: u32 = 2
@@ -305,6 +316,7 @@ priv fn Model.strike(mut m: Model, pad: u32, velocity: f64) {
     }
     if pad >= catalog.DRUM_PADS { return }
     if d.pad != pad { select_pad(mut m, pad) }
+    m.note_drum_hit(pad, velocity)
     m.sound_pad(pad, velocity)
 }
 
