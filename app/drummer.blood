@@ -55,8 +55,11 @@ pub struct Drummer {
     held: bool = false
     /// A change waits for the next bar, so it is not heard in the middle of a beat.
     waiting: Vec<u32> = []
+    /// The clips that were written, each with its list of notes, also those that undo took away and may bring back.
     written: Vec<(u32, u32)> = []
     hear_at: f64 = 0.0
+    /// Where the playhead was last seen while a change waits. It goes back at the end of a loop.
+    seen: f64 = 0.0
 }
 
 // A part of the song with its bars, which count from 0, up to the one after the last.
@@ -73,6 +76,8 @@ priv const HUMAN: [str; 5] = ["Exact", "Tight", "Natural", "Loose", "Very loose"
 priv const MOST_DRUM_BARS: u64 = 4000
 priv const EMPTY_SONG_BARS: u64 = 16
 priv const OPEN_END_BARS: u64 = 8
+// How many written clips are remembered: more than all undo steps of a song with forty parts hold.
+priv const MOST_WRITTEN: u64 = 4096
 
 // The named parts, on the bar lines nearest to their markers, and what comes before the first of them.
 priv fn drum_rows(m: Model) -> Vec<DrumRow> {
@@ -121,7 +126,7 @@ priv fn drum_track(m: Model) -> Option<view session.Track> {
 /// Handles one command.
 pub fn Model.on_drummer(mut m: Model, msg: DrummerMsg) {
     if msg is .Toggle {
-        if m.drummer.open { m.drummer.open = false; m.drummer.waiting.clear(); return }
+        if m.drummer.open { m.drummer.open = false; return }
         close_ideas(mut m)
         m.mixer = false
         m.launch.open = false
@@ -147,6 +152,8 @@ pub fn Model.on_drummer(mut m: Model, msg: DrummerMsg) {
         .Place { colour } => {
             let id = chosen_part(m)
             let (loud, busy) = drummer_from_place(colour)
+            let now = chosen_row(m).manner
+            if m.drummer.held && now.loud == loud && now.busy == busy { return }
             change_part(mut m, id, |mut x| { x.manner.loud = loud; x.manner.busy = busy })
             hold_drummer(mut m)
             hear_drummer(mut m, id)
@@ -161,6 +168,7 @@ pub fn Model.on_drummer(mut m: Model, msg: DrummerMsg) {
         }
         .Fill { amount } => {
             let id = chosen_part(m)
+            if m.drummer.held && chosen_row(m).fill == .Some(drummer_fill_of(amount)) { return }
             change_part(mut m, id, |mut x| x.fill = .Some(drummer_fill_of(amount)))
             hold_drummer(mut m)
             hear_drummer(mut m, id)
@@ -222,29 +230,48 @@ pub fn Model.end_drummer_hold(mut m: Model) {
     if m.song.in_gesture() { m.song.commit() }
 }
 
+/// Ends the drag after an event: when the pointer is lifted or lost, or when a key made the change. `before` says if it was held before.
+pub fn Model.let_go_of_drummer(mut m: Model, kind: u32, before: bool) {
+    if kind is ui.engine.EV_UP | ui.engine.EV_BLUR || !before && kind is ui.engine.EV_KEY | ui.engine.EV_A11Y_ACTION { m.end_drummer_hold() }
+}
+
 /// True when this message is still the same drag.
 pub fn Model.drummer_holds(m: Model, msg: Msg) -> bool {
     m.drummer.held && msg is .Drummer { msg: .Place { .. } | .Fill { .. } } | .Hover { .. }
 }
 
-/// Writes a waiting change once the next bar has begun.
+/// Writes a waiting change once the next bar has begun, or a loop begins again.
 pub fn Model.check_drummer(mut m: Model) {
-    if !m.drummer.open || m.drummer.waiting.is_empty() || m.drag.is_some() || m.edit.is_some() { return }
-    if m.clock.playing && m.playhead() + 0.0001 < m.drummer.hear_at { return }
+    if m.drummer.waiting.is_empty() { return }
+    // Whoever holds something finishes first. What waited for that is heard at the bar after it.
+    if m.drummer.held || m.drag.is_some() || m.edit.is_some() { wait_for_bar(mut m); return }
+    if m.clock.playing {
+        let now = m.playhead()
+        // The clock itself corrects the playhead by less.
+        let again = now + 0.5 < m.drummer.seen
+        m.drummer.seen = now
+        if !again && now + 0.0001 < m.drummer.hear_at { return }
+    }
     rewrite_drums(mut m)
+}
+
+priv fn wait_for_bar(mut m: Model) {
+    let bars = m.bars()
+    let now = m.playhead()
+    let n = bars.bars(now)
+    let line = std.f64.floor(n + 0.0001)
+    let next = if n - line < 0.001 { now } else { bars.beat_of(line + 1.0) }
+    m.drummer.seen = now
+    m.drummer.hear_at = next
 }
 
 priv fn hear_drummer(mut m: Model, part: u32) {
     if drum_track(m).is_none() { return }
     if !m.drummer.waiting.contains(part) { m.drummer.waiting.push(part) }
+    wait_for_bar(mut m)
     if m.drag.is_some() || m.edit.is_some() { return }
-    if m.clock.playing {
-        let bars = m.bars()
-        let n = bars.bars(m.playhead())
-        let line = std.f64.floor(n + 0.0001)
-        m.drummer.hear_at = if n - line < 0.001 { m.playhead() } else { bars.beat_of(line + 1.0) }
-        if m.playhead() + 0.0001 < m.drummer.hear_at { return }
-    }
+    // A drag is heard as it goes only while the song stands still, so that it stays one undo step.
+    if m.clock.playing && (m.drummer.held || m.playhead() + 0.0001 < m.drummer.hear_at) { return }
     rewrite_drums(mut m)
 }
 
@@ -317,7 +344,15 @@ priv fn write_drums(mut m: Model, only: Option<u32>, automatic: bool = false) {
         made.push(id)
     }
     if own { m.song.commit() }
-    m.drummer.written = [(c.id, c.sample) for c in m.song.project().clips if c.track == track && (made.contains(c.id) || m.drummer.written.contains((c.id, c.sample)))]
+    for c in m.song.project().clips { if made.contains(c.id) { m.drummer.written.push((c.id, c.sample)) } }
+    // An edited clip has another list, so older pairs can stay. Beyond the limit go the oldest that are not in the song.
+    if m.drummer.written.len() > MOST_WRITTEN {
+        let spare = m.drummer.written.len() - MOST_WRITTEN
+        let here = [(c.id, c.sample) for c in m.song.project().clips]
+        let kept: Vec<(u32, u32)> = []
+        for x in m.drummer.written { if spare > 0 && !here.contains(x) { spare -= 1 } else { kept.push(x) } }
+        m.drummer.written = kept
+    }
     m.drummer.track = track
     m.stale = true
     if m.drummer.held { return }
