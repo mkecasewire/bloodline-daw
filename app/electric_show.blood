@@ -13,28 +13,28 @@ fn Model.tine_levels(m: Model, x: session.Device) -> [f64; 128] {
     let .Some(track) = m.panel_track() else { return levels }
     let down = m.grand_keys_down(x)
     for i in 0..128u64 { if down[i] { levels[i] = if m.live_track() == track.id && m.live_play.held[i] { m.live_play.velocity } else { TINE_MEDIUM } } }
-    if !m.clock.playing { return levels }
+    if !m.clock.playing || !x.on || !m.song.project().audible(track) { return levels }
     let cell = m.playing(track.id)
     if cell.now > 0.0 {
         let id = cell.now.to_u32()
         if m.song.cell_of(id) is .Some(c) && c.clip is .Some(clip) {
             let beats = clip.beats(m.bpm())
-            m.tine_strengths(id, cell.progress * beats + clip.offset * beats / std.f64.max(1.0e-9, clip.dur), down, mut levels)
+            m.tine_strengths(id, cell.progress * beats + clip.offset * beats / std.f64.max(1.0e-9, clip.dur), mut levels)
         }
     } else if cell.now == 0.0 {
         let beat = m.playhead()
         for c in m.song.project().clips {
-            if c.track == track.id && c.mute.is_none() && beat >= c.start && beat < c.start + c.dur { m.tine_strengths(c.id, beat - c.start + c.offset, down, mut levels) }
+            if c.track == track.id && c.mute.is_none() && beat >= c.start && beat < c.start + c.dur { m.tine_strengths(c.id, beat - c.start + c.offset, mut levels) }
         }
     }
     levels
 }
 
-// Takes over the strength of the notes of a clip that sound at this beat of it.
-priv fn Model.tine_strengths(m: Model, clip: u32, at: f64, down: [bool; 128], mut levels: [f64; 128]) {
+// Takes over the strength of the notes of a clip that sound at this beat of it, for as long as they do. `grand_keys_down` shows those of a cell only when they begin.
+priv fn Model.tine_strengths(m: Model, clip: u32, at: f64, mut levels: [f64; 128]) {
     for n in m.song.clip_notes(clip) ?? [] {
         if n.mute || n.start > at || at >= n.start + n.length || n.pitch < 0 || n.pitch >= 128 { continue }
-        if down[n.pitch.to_u64()] { levels[n.pitch.to_u64()] = n.velocity }
+        levels[n.pitch.to_u64()] = n.velocity
     }
 }
 
