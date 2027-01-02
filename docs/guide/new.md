@@ -110,7 +110,8 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   while the song plays. **By itself** catches the end of each phrase. [Mix and master](mixing.md)
 
 - **Learn Bloodline with short tours.** A small box says one thing to do in the real app and goes on once you've done
-  it. [First steps…](app) See [Your first song](README.md).
+  it. The path in the box shows what is done and what is still to come; click a done step
+  to read it again. [First steps…](app) See [Your first song](README.md).
 - **Start in a style.** Begin with a [beat](words.md#beat), a whole song, a voice track, empty [loops](words.md#loop) or one of eight styles, from house
   and lo-fi to a band to play along to and a podcast. Click **Listen** to hear one first. [New from template…](app)
   See [Start from a template](templates.md).

@@ -3395,7 +3395,7 @@ not touched.
 frame. It reads from the song which steps are done, so an undone step comes back; only steps such as playing are remembered. Values
 are compared with those that the tour first saw for the same id. After a frame, `Model.point_tour` looks for the next thing to use
 among the controls by its name, so renaming a control needs its name changed in `Model.tour_step` too. A step can name several controls:
-the first one on the screen gets the frame, and the project menu comes last. The page keeps `app_tours` in the setting `tours`.
+the first one on the screen gets the light (`app/tour_path.blood`), and the project menu comes last. The page keeps `app_tours` in the setting `tours`.
 
 A person's own templates are whole `.bloodline` files. `web/own-templates.js` keeps them in the database `bloodline-templates`,
 apart from the songs, so that no change to a song or its audio can reach one. `app/own_templates.blood` shows them.

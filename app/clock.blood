@@ -117,6 +117,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.check_heavy()
     m.check_led()
     m.check_tour()
+    m.fly_light()
     m.check_fill()
     m.tick_chain()
     if m.clashes.listening.is_some() && (!(m.menu is .Clashes) || !m.clock.playing || m.clock.now >= m.clashes.until) { m.quiet_clash() }
