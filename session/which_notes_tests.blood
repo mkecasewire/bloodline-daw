@@ -1,0 +1,38 @@
+/// What Which notes lets through, for its picture, against the notes of the plan.
+namespace session
+
+priv fn which_rig(xs: [(f64, i32, f64)], changes: [(u32, f64)]) -> (Session, u32) {
+    let s = Session.new()
+    let track = s.add_track("Keys") ?? 0
+    s.set_instrument(track, catalog.SYNTH)
+    assert s.add_note_clip(track, "Notes", 4.0, 8.0, [notes.Note { start: x.0, length: 0.5, pitch: x.1, velocity: x.2 } for x in xs]).is_some()
+    let id = s.add_effect(track, catalog.NOTE_PASS, 0) ?? 0
+    for (index, value) in changes { assert s.set_device_param(id, index, value) }
+    (move s, id)
+}
+
+test "the notes of the picture of Which notes that play are those in the plan, also on a border" {
+    let cases: Vec<Vec<(u32, f64)>> = [
+        [(catalog.PASS_LOW, 60.0f64), (catalog.PASS_HIGH, 64.0), (catalog.PASS_SOFTEST, 0.5), (catalog.PASS_LOUDEST, 0.75)],
+        [(catalog.PASS_EVERY, 2.0)], [(catalog.PASS_MOST, 1.0)], [(catalog.PASS_ONLY, 1.0)], [(catalog.PASS_ONLY, 2.0), (catalog.PASS_LOW, 60.0)],
+    ]
+    for changes in cases {
+        let (s, id) = which_rig([(0.0, 59, 0.6), (0.0, 60, 0.5), (0.0, 64, 0.75), (1.0, 65, 0.6), (1.0, 62, 0.25), (1.25, 72, 0.75), (2.0, 61, 1.0)], changes)
+        let all = s.which_notes(id, .None)
+        let p = s.project()
+        let plan = [(r[5], r[2].to_u32()) for r in note_rows(s.lists, p, Take {}, p.heard_ends())[0]]
+        plan.sort_by { a, b => if a.0 != b.0 { a.0.cmp(b.0) } else { a.1.cmp(b.1) } }
+        assert all.len() == 7 && all[0].start == 4.0
+        assert [(n.start, n.pitch) for n in all if n.plays] == plan
+        assert all.view_of().all({ n => n.counted || !n.plays })
+    }
+}
+
+test "a later effect and the strength of the other notes do not change what the picture of Which notes shows" {
+    let (s, id) = which_rig([(0.0, 60, 0.5), (1.0, 62, 0.5), (2.0, 64, 0.5)], [(catalog.PASS_EVERY, 2.0), (catalog.PASS_OTHERS, 50.0)])
+    let before = s.which_notes(id, .None)
+    assert [n.plays for n in before] == [true, false, true] && [n.counted for n in before] == [true, false, true]
+    assert s.add_effect(s.project().tracks[0].id, catalog.NOTE_ECHO, 1).is_some()
+    assert s.which_notes(id, .None) == before
+    assert s.set_device_on(id, false) && s.which_notes(id, .None).view_of().all({ n => n.plays })
+}

@@ -356,5 +356,6 @@ pub fn app_step_note(handle: u64, pitch: u32, velocity: f64, on: bool) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     if on { s.model.light_struck(pitch, velocity) }
+    s.model.which_key(pitch, velocity, on)
     s.model.step_note(pitch, velocity, on)
 }

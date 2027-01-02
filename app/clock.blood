@@ -42,6 +42,7 @@ pub fn Model.place(mut m: Model, at: f64, playing: bool) {
         m.strip.paused_from = .Some(m.marker)
     } else if !m.clock.playing && playing { m.forget_cells() }
     m.clock = Clock { playing, at, since: m.clock.now, now: m.clock.now }
+    m.pass_which()
 }
 
 /// A report from the engine; see `app_transport`.
@@ -80,6 +81,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.list_map_line()
     m.sync_cell_lane()
     m.sync_notes()
+    m.sync_which()
     m.tick_fade()
     m.tick_moves()
     m.sound_written()

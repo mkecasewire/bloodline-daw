@@ -1,0 +1,125 @@
+/// The picture of Which notes: its points against the effect, and its field driven with real events.
+namespace app;
+
+// A track with these notes, in beats, and the effect open on it.
+priv fn which_rig(xs: [(f64, i32, f64)], changes: [(u32, f64)]) -> (Rig, u32) {
+    let r = Rig.new()
+    let track = r.m.song.project().tracks[1].id
+    r.m.song.set_instrument(track, catalog.SYNTH)
+    assert r.m.song.add_note_clip(track, "Notes", 16.0, 8.0, [notes.Note { start: x.0, length: 0.5, pitch: x.1, velocity: x.2 } for x in xs]).is_some()
+    let id = r.m.song.add_effect(track, catalog.NOTE_PASS, 0) ?? 0
+    for (index, value) in changes { assert r.m.song.set_device_param(id, index, value) }
+    r.m.track = .Some(track)
+    r.m.dock = .Some(Dock { track, device: id })
+    r.redraw()
+    (move r, id)
+}
+
+priv fn which_at(mut r: Rig, beat: f64) {
+    r.m.place(session.beats_to_seconds(beat, r.m.bpm()), false)
+    r.redraw()
+}
+
+priv fn which_shown(r: Rig, id: u32) -> Vec<WhichPoint> { if r.m.song.device(id) is .Some(x) { r.m.which_points(x.to_owned()) } else { [] } }
+
+priv fn which_limits(r: Rig, id: u32) -> Vec<f64> { if r.m.song.device(id) is .Some(x) { x.params[0..4].to_vec() } else { [] } }
+
+priv fn which_over(a: Frame, b: Frame) -> Frame { Frame { x: a.x + b.x, y: a.y + b.y, ..a } }
+
+// The box, its field and its sliders, and the part that plays, on the surface.
+priv fn which_boxes(r: Rig, id: u32) -> (Frame, Frame, Frame, Frame) {
+    let none = Frame { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    let .Some(x) = r.m.song.device(id) else { assert false; return (none, none, none, none) }
+    let .Some(b) = r.m.which_frame(x.to_owned()) else { assert false; return (none, none, none, none) }
+    let (f, keys, strength) = which_places(b.w, b.h)
+    (which_over(f, b), which_over(keys, b), which_over(strength, b), which_over(which_part(f, x.params), b))
+}
+
+test "a note on the border of the field of Which notes lights up as the effect decides, and one beside it says why not" {
+    let (r, id) = which_rig([(0.0, 48, 0.5), (1.0, 47, 0.5), (2.0, 72, 0.9), (3.0, 72, 0.95), (4.0, 73, 0.9)],
+        [(catalog.PASS_LOW, 48.0), (catalog.PASS_HIGH, 72.0), (catalog.PASS_SOFTEST, 0.5), (catalog.PASS_LOUDEST, 0.9)])
+    for (beat, plays, word) in [(16.0f64, true, "C3 plays"), (17.0, false, "below the lowest key"), (18.0, true, "C5 plays"), (19.0, false, "louder than the loudest"), (20.0, false, "above the highest key")] {
+        which_at(mut r, beat)
+        let all = which_shown(r, id)
+        assert !all.is_empty() && all[all.len() - 1].plays == plays
+        assert r.m.song.device(id) is .Some(x) && which_word(r.m.prefs.notes, x.params, all[all.len() - 1]).contains(word)
+        // The point of a note that plays lies on the field, borders included.
+        let (f, _, _, p) = which_boxes(r, id)
+        let (a, b) = which_spot(f, all[all.len() - 1].pitch, all[all.len() - 1].velocity)
+        assert plays == (a >= p.x && a <= p.x + p.w && b >= p.y - 0.001 && b <= p.y + p.h + 0.001)
+    }
+}
+
+test "Only, Every and At once say why the last note was left out" {
+    for (changes, word) in [
+        ([(catalog.PASS_EVERY, 2.0f64)], "left out, because only every 2nd note plays"), ([(catalog.PASS_MOST, 1.0)], "left out, because only 1 note can play at once")
+        ([(catalog.PASS_ONLY, 2.0)], "left out, because only the lowest note plays"),
+    ] {
+        let (r, id) = which_rig([(0.0, 60, 0.5), (0.0, 64, 0.5)], changes)
+        which_at(mut r, 16.1)
+        let all = which_shown(r, id)
+        assert all.len() == 2 && all[0].plays && !all[1].plays
+        assert r.m.song.device(id) is .Some(x) && which_word(r.m.prefs.notes, x.params, all[1]).contains(word)
+    }
+}
+
+test "a drag of a corner of the field is one undo step, and so are a side, the whole field and a slider" {
+    let changes = [(catalog.PASS_LOW, 36.0f64), (catalog.PASS_HIGH, 84.0), (catalog.PASS_SOFTEST, 0.2), (catalog.PASS_LOUDEST, 0.8)]
+    let (r, id) = which_rig([(0.0, 60, 0.5)], changes)
+    let old = which_limits(r, id)
+    let (f, keys, _, p) = which_boxes(r, id)
+    let (key, tenth) = (f.w / 128.0, f.h / 10.0)
+    let steps = r.m.song.step_counts().0
+    let middle = (p.x + p.w / 2.0, p.y + p.h / 2.0)
+    let thumb = (keys.x + WHICH_THUMB + (keys.w - 2.0 * WHICH_THUMB) * 36.0 / 127.0, keys.y + 12.0)
+    for (from, to, want) in [
+        ((p.x, p.y), (p.x + 12.0 * key, p.y + tenth), [48.0f64, 84.0, 0.2, 0.7]),
+        ((p.x + p.w, middle.1), (p.x + p.w + 12.0 * key, middle.1 + tenth), [36.0, 96.0, 0.2, 0.8]),
+        (middle, (middle.0 - 12.0 * key, middle.1 - tenth), [24.0, 72.0, 0.3, 0.9]),
+        // It stays whole at the edge.
+        (middle, (middle.0 - 90.0 * key, middle.1), [0.0, 48.0, 0.2, 0.8]),
+        // A side stops at the one across.
+        ((p.x, middle.1), (p.x + 90.0 * key, middle.1), [84.0, 84.0, 0.2, 0.8]),
+        (thumb, (thumb.0 - 500.0, thumb.1), [0.0, 84.0, 0.2, 0.8]),
+    ] {
+        r.drag(0, from, to)
+        let now = which_limits(r, id)
+        for i in 0..4 { assert std.f64.abs(now[i] - want[i]) < 0.011 }
+        assert r.m.song.step_counts().0 == steps + 1
+        assert r.m.song.undo() && which_limits(r, id) == old
+        r.redraw()
+    }
+}
+
+test "what the hand plays goes the same way, counted from its first key, and a start of the song counts again" {
+    let (r, id) = which_rig([(0.0, 60, 0.5)], [(catalog.PASS_EVERY, 2.0)])
+    assert r.m.live_track() == r.m.song.project().tracks[1].id
+    for (key, plays) in [(50u32, true), (52, false), (53, true)] {
+        r.m.live_play.held[key.to_u64()] = true
+        r.m.which_key(key, 0.6, true)
+        let all = which_shown(r, id)
+        assert all[all.len() - 1].pitch == key && all[all.len() - 1].plays == plays && all[all.len() - 1].down
+        r.m.live_play.held[key.to_u64()] = false
+        r.m.which_key(key, 0.0, false)
+        assert !which_shown(r, id)[all.len() - 1].down
+    }
+    r.m.place(0.0, true)
+    r.m.which_key(55, 0.6, true)
+    let all = which_shown(r, id)
+    assert all.len() == 1 && all[0].pitch == 55 && all[0].plays
+    // Another effect before it changes the keys, so the picture does not claim anything.
+    assert r.m.song.add_effect(r.m.song.project().tracks[1].id, catalog.NOTE_ECHO, 0).is_some()
+    r.m.which_key(56, 0.6, true)
+    assert which_shown(r, id).is_empty()
+}
+
+test "the limits and the others of Which notes can be reached by name, and a stopped song draws no frames" {
+    let (r, id) = which_rig([(0.0, 60, 0.5)], [])
+    assert r.controls("Minimum").len() == 2 && r.controls("Maximum").len() == 2
+    press_on(mut r, "Play the others softly", 0)
+    assert r.m.song.device(id) is .Some(x) && x.params[catalog.PASS_OTHERS.to_u64()] == WHICH_SOFT
+    r.m.stale = false
+    r.m.ticked = false
+    r.m.tick(r.m.clock.now + 16000000)
+    assert !r.m.stale && !r.m.ticked
+}
