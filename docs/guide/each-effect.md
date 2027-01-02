@@ -325,6 +325,10 @@ It follows the phase of the sound to reinforce the lows. They can dip briefly as
 2. Turn up **Deep tone** and compare with the effect off. **Fall** is how long the tone rings on when the sound has died away.
 3. For a kick, choose the note under **Kick ends on**, or press the button with the key of the song in the title bar of the effect.
 
+The picture beside the settings shows the lows of the sound in grey and the added tone in colour, from 20 to 200 Hz, with the note and the frequency of
+the tone. While a tone falls, a line shows its way. Large speakers play from about 50 Hz and small ones from about 90 Hz. A sentence says when small
+speakers leave out the whole tone.
+
 - **From** and **To** are the lowest and highest tone it may add. A note outside of them gets none. In **Bass, octave** a low E on a bass (41 Hz) would
   need 21 Hz, so nothing is added there; use **Bass, same** for such notes.
 - A kick that rings on by itself keeps its own note while it is loud. Choose an ending note inside the range or the tail will
