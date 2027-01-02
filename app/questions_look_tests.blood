@@ -69,3 +69,25 @@ test "each question of today still asks, or is named here" {
     r.redraw()
     assert !r.controls("Cancel").is_empty() && !r.controls("Replace").is_empty()
 }
+
+test "a host question puts the focus on Not now even without a message" {
+    let r = Rig.new()
+    r.m.menu = .KeepPlayed
+    r.redraw()
+    assert question_focus_name(r) == "Not now"
+    r.key(0, 13.0)
+    assert r.m.menu is .None
+}
+
+test "the confirmation names the song or version chosen on the second page" {
+    let songs = Rig.new()
+    songs.songs()
+    songs.press_button("Older")
+    songs.press_button("Delete…")
+    assert song_delete_title(songs.m.songs) == "Delete “Song 6”?"
+    let versions = Rig.new()
+    versions.versions(true)
+    versions.press_button("Older")
+    versions.press_button("Delete…")
+    assert version_delete_title(versions.m.versions) == "Delete “Mix 6”?"
+}

@@ -267,6 +267,17 @@ pub fn draw_versions(mut v: ui.View<Msg>, m: Model) {
         }
     }
     if state.deleting.is_some() {
-        draw_question_as(mut v, m, "Delete this version?", "You cannot undo this.", "Cancel", "Delete version", Msg.Version { action: .Cancel }, Msg.Version { action: .Delete }, true)
+        draw_question_as(mut v, m, version_delete_title(state), "You cannot undo this.", "Cancel", "Delete version", Msg.Version { action: .Cancel }, Msg.Version { action: .Delete }, true)
     }
+}
+
+priv fn version_delete_title(state: Versions) -> str {
+    if state.deleting is .Some(id) && state.history is .Some(history) {
+        for row in history.rows {
+            if row.id == id {
+                return if row.name.is_empty() { "Delete the version from ${row.time}?" } else { "Delete “${row.name}”?" }
+            }
+        }
+    }
+    "Delete this version?"
 }

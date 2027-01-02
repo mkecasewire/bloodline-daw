@@ -180,7 +180,7 @@ priv fn ask_ready(mut v: ui.View<Msg>, m: Model, index: u32) {
         else if there == 1 { "One effect is there already. The ${c.effects.len()} new ones can go behind it." }
         else { "$there effects are there already. The ${c.effects.len()} new ones can go behind them." }
     if room {
-        draw_question_also(mut v, m, "Put “${c.name}” on ${dock_name(m, d)}", text, "Cancel", Msg.Escape, "Put behind", ready_msg(.Put { index, replace: false }), if there == 1 { "Replace it" } else { "Replace them" }, ready_msg(.Put { index, replace: true }), false)
+        draw_question_also(mut v, m, "Put “${c.name}” on ${dock_name(m, d)}", text, "Cancel", Msg.Escape, if there == 1 { "Replace it" } else { "Replace them" }, ready_msg(.Put { index, replace: true }), "Put behind", ready_msg(.Put { index, replace: false }), false)
     } else {
         draw_question_as(mut v, m, "Put “${c.name}” on ${dock_name(m, d)}", text, "Cancel", if there == 1 { "Replace it" } else { "Replace them" }, Msg.Escape, ready_msg(.Put { index, replace: true }), false)
     }

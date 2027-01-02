@@ -28,6 +28,8 @@ priv const NEIGHBOURS: u64 = 8
 pub fn step_app(mut m: Model, mut s: ui.web.Surface<Msg>, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32) -> ui.web.FrameHeader {
     let press = kind == ui.engine.EV_A11Y_ACTION && mods == ui.engine.A11Y_ACT_PRESS
     let waiting = question_waiting(m)
+    // Host callbacks can open or dismiss a question between messages.
+    if waiting != m.ask_safe { m.hold_question() }
     let focused = s.win.focused().bits
     if !waiting && focused != 0 { m.ask_from = focused }
     // Moves and frames, which come all the time, cost nothing here. A question of PoraUI can appear on the next frame.

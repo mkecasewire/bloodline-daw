@@ -275,8 +275,15 @@ pub fn draw_songs(mut v: ui.View<Msg>, m: Model) {
         }
     }
     if state.asking is .Delete { .. } {
-        draw_question_as(mut v, m, "Delete this song?", "Its earlier versions go with it. You cannot undo this.", "Cancel", "Delete song", Msg.Song { action: .Cancel }, Msg.Song { action: .Delete }, true)
-    } else if state.view.asking is .Remove {
-        draw_question_as(mut v, m, "Take this folder away?", "Its songs stay, in no folder.", "Cancel", "Take away", Msg.Song { action: .Folders { action: .Cancel } }, Msg.Song { action: .Folders { action: .Remove } }, false)
+        draw_question_as(mut v, m, song_delete_title(state), "Its earlier versions go with it. You cannot undo this.", "Cancel", "Delete song", Msg.Song { action: .Cancel }, Msg.Song { action: .Delete }, true)
+    } else if state.view.asking is .Remove && state.view.inside is .Only { name } {
+        draw_question_as(mut v, m, "Take “$name” away?", "Its songs stay, in no folder.", "Cancel", "Take away", Msg.Song { action: .Folders { action: .Cancel } }, Msg.Song { action: .Folders { action: .Remove } }, false)
     }
+}
+
+priv fn song_delete_title(state: Songs) -> str {
+    if state.asking is .Delete { id } && state.list is .Some(list) {
+        for row in list.rows { if row.id == id { return "Delete “${row.name}”?" } }
+    }
+    "Delete this song?"
 }
