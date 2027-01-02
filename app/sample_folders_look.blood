@@ -16,6 +16,7 @@ priv fn sample_disclosure(mut v: ui.View<Msg>, m: Model, at: u64, indent: f64, r
     if open { let _ = expanded.activate("$at", .Single, .Replace, true) }
     let items: Vec<poraui.Item> = [poraui.Item { key: "$at", label: f.name.clone() }]
     let width = std.f64.max(48.0, room - 4.0)
+    write(mut v, "${f.count}", indent + width, 5.0, 37.0, 14.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
     placed(mut v, "nested", indent, 0.0) { mut v =>
         v.col("name", ui.Box { w: px(width), h: px(FILE_H) }) { mut v =>
             poraui.disclosure_group(mut v, "toggle", items, expanded, pora_theme(m),
@@ -25,7 +26,6 @@ priv fn sample_disclosure(mut v: ui.View<Msg>, m: Model, at: u64, indent: f64, r
             }
         }
     }
-    write(mut v, "${f.count}", indent + width, 5.0, 37.0, 14.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
 }
 
 priv fn sample_path(m: Model) -> Vec<u64> {
