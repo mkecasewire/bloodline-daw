@@ -1428,6 +1428,9 @@ pub fn Device.latency(d: Device) -> u32 {
     }
 }
 
+/// The frequency that Wooden body takes out now, in Hz; 0 while it takes none out, and for other kinds.
+pub fn Device.whistle(d: Device) -> f32 { match d.unit { .WoodenBody(u) => wooden_body_whistle(u), _ => 0.0 } }
+
 /// How far the dynamics device is turning the sound down right now, in dB, 0 or more; 0 for other kinds.
 /// For Width it is how much would be lost in mono.
 pub fn Device.reduction(d: Device) -> f32 {

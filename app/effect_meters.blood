@@ -39,6 +39,8 @@ pub struct EffectMeters {
     /// Its settings, and the reports since they changed.
     pub settings: Vec<f64> = []
     pub steady: u64 = 0
+    /// The frequency that Wooden body takes out now, 0 for none.
+    pub whistle: f64 = 0.0
 }
 
 priv fn watch_instrument(kind: u32) -> bool { kind == catalog.PATCHWORK || has_sample_view(kind) }
@@ -85,8 +87,9 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     }
     if values.len() < WATCHED { return false }
     let x = found.to_owned()
-    // What Phase fit heard comes behind the others.
-    if values.len() != WATCHED && !(x.kind == catalog.PHASEFIT && values.len() == WATCHED + fx.PHASE_HEARD) { return false }
+    // What Phase fit heard comes behind the others, and so does the frequency that Wooden body takes out.
+    if values.len() != WATCHED && !(x.kind == catalog.PHASEFIT && values.len() == WATCHED + fx.PHASE_HEARD)
+        && !(x.kind == catalog.BODY && values.len() == WATCHED + 1 && values[WATCHED] >= 0.0) { return false }
     for y in values[..WATCHED] { if !(y.abs() <= 1000.0) { return false } }
     for y in values[WATCHED..] { if !y.is_finite() { return false } }
     let settings = x.params.clone()
@@ -99,6 +102,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     if !quiet { recent.push(values[CUT]) }
     m.effect_meters.recent = move recent
     m.effect_meters.values = values[..WATCHED].to_vec()
+    m.effect_meters.whistle = if x.kind == catalog.BODY && values.len() > WATCHED { values[WATCHED].to_f64() } else { 0.0 }
     m.hear_noise(device, values)
     m.measured_ears(device)
     m.hear_phase(x, values[WATCHED..])

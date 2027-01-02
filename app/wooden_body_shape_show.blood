@@ -1,0 +1,235 @@
+/// The picture of Wooden body: the chosen instrument as large as Size says, seen from the front. Its grain lights up where the sound
+/// is, from the lows in the wide part to the highs at the top. The hole breathes with the level as far as Air says, and a mark
+/// stands at the frequency that Notch takes out. Everything follows the reports of the effect, so it rests in silence.
+namespace app;
+
+/// The bands of the engine's spectrum that lie in the wood, from 40 Hz at the bottom to 10 kHz at the top.
+priv const WOOD_LOW_BAND: u64 = 3
+priv const WOOD_ROWS: u64 = 25
+priv const WOOD_RIBS: u64 = 16
+/// The level of a band in dB at which its row begins to light up, and how far it is from there to the brightest.
+priv const WOOD_DARK_DB: f64 = -62.0
+priv const WOOD_RANGE_DB: f64 = 38.0
+/// What stays free above the wood for words, below it, and right of it for the number of the notch.
+priv const WOOD_TOP: f64 = 20.0
+priv const WOOD_BELOW: f64 = 10.0
+priv const WOOD_SIDE: f64 = 56.0
+/// Half of the widest body, as a part of the height.
+priv const WOOD_HALF: f64 = 0.4
+
+/// The front of a body of height 1, each width being half of it: the upper bow, the waist and the lower bow with their places from
+/// the top, and how square the two ends are.
+@derive(Copy)
+pub struct WoodShape {
+    upper: f64, upper_y: f64, waist: f64, waist_y: f64, lower: f64, lower_y: f64, top: f64, bottom: f64
+    /// The corners of a violin, half the height of the bay between them. 0 for none.
+    bay: f64 = 0.0
+    /// The middle of the sound hole and its radius, 0 for two f-holes.
+    hole_y: f64, hole: f64 = 0.0
+    /// The length of the pin that it stands on.
+    pin: f64 = 0.0
+}
+
+// In the order of catalog.BODY_NAMES. Drawn for Bloodline.
+priv const WOOD_SHAPES: [WoodShape; 9] = [
+    WoodShape { upper: 0.30, upper_y: 0.22, waist: 0.265, waist_y: 0.42, lower: 0.40, lower_y: 0.72, top: 2.7, bottom: 2.7, hole_y: 0.34, hole: 0.095 }
+    WoodShape { upper: 0.265, upper_y: 0.20, waist: 0.195, waist_y: 0.42, lower: 0.36, lower_y: 0.73, top: 2.1, bottom: 2.1, hole_y: 0.36, hole: 0.085 }
+    WoodShape { upper: 0.29, upper_y: 0.21, waist: 0.235, waist_y: 0.41, lower: 0.375, lower_y: 0.74, top: 2.4, bottom: 2.1, hole_y: 0.35, hole: 0.09 }
+    WoodShape { upper: 0.31, upper_y: 0.24, waist: 0.25, waist_y: 0.44, lower: 0.355, lower_y: 0.72, top: 2.0, bottom: 2.2, hole_y: 0.39, hole: 0.10 }
+    WoodShape { upper: 0.07, upper_y: 0.02, waist: 0.08, waist_y: 0.05, lower: 0.38, lower_y: 0.66, top: 2.0, bottom: 2.0, hole_y: 0.47, hole: 0.085 }
+    WoodShape { upper: 0.24, upper_y: 0.18, waist: 0.155, waist_y: 0.46, lower: 0.30, lower_y: 0.78, top: 2.1, bottom: 2.1, bay: 0.13, hole_y: 0.52 }
+    WoodShape { upper: 0.225, upper_y: 0.16, waist: 0.145, waist_y: 0.46, lower: 0.29, lower_y: 0.80, top: 2.5, bottom: 2.5, bay: 0.12, hole_y: 0.53, pin: 0.05 }
+    WoodShape { upper: 0.23, upper_y: 0.30, waist: 0.17, waist_y: 0.50, lower: 0.32, lower_y: 0.79, top: 1.45, bottom: 2.4, bay: 0.11, hole_y: 0.56, pin: 0.03 }
+    WoodShape { upper: 0.31, upper_y: 0.04, waist: 0.31, waist_y: 0.50, lower: 0.31, lower_y: 0.96, top: 3.0, bottom: 3.0, hole_y: 0.30, hole: 0.10 }
+]
+
+priv fn wood_shape(v: [f64]) -> WoodShape { WOOD_SHAPES[std.num.min(WOOD_SHAPES.len() - 1, v[catalog.BODY_MODEL.to_u64()].to_u64())] }
+
+// From one width to another without a corner at either end.
+priv fn wood_bend(from: f64, to: f64, part: f64) -> f64 { from + (to - from) * (0.5 - 0.5 * std.f64.cos(std.f64.PI * part)) }
+
+priv fn wood_end(width: f64, part: f64, square: f64) -> f64 { width * std.f64.pow(std.f64.max(0.0, 1.0 - std.f64.pow(part, square)), 1.0 / square) }
+
+/// Half the width of a body at a place from its top, 0, to its bottom, 1.
+pub fn WoodShape.half(s: WoodShape, y: f64) -> f64 {
+    if y <= 0.0 || y >= 1.0 { return 0.0 }
+    if y < s.upper_y { return wood_end(s.upper, 1.0 - y / s.upper_y, s.top) }
+    if y > s.lower_y { return wood_end(s.lower, (y - s.lower_y) / (1.0 - s.lower_y), s.bottom) }
+    // With corners, both bows end at them and the bay lies between.
+    let (from, to) = (s.waist_y - s.bay, s.waist_y + s.bay)
+    let (above, below) = if s.bay > 0.0 { (s.waist + 0.85 * (s.upper - s.waist), s.waist + 0.75 * (s.lower - s.waist)) } else { (s.waist, s.waist) }
+    if y < from { return wood_bend(s.upper, above, (y - s.upper_y) / (from - s.upper_y)) }
+    if y > to { return wood_bend(below, s.lower, (y - to) / (s.lower_y - to)) }
+    if s.bay == 0.0 { return s.waist }
+    let part = (y - s.waist_y) / s.bay
+    s.waist + ((if part < 0.0 { above } else { below }) - s.waist) * part * part
+}
+
+/// Where a frequency lies in the wood: 0 at the top, 1 at the bottom, by the same scale as the rows.
+pub fn wood_place(hz: f64) -> f64 {
+    let band = 10.0 * std.f64.log10(std.f64.max(1.0, hz) / 20.0)
+    std.f64.clamp(1.0 - (band - WOOD_LOW_BAND.to_f64() + 0.5) / WOOD_ROWS.to_f64(), 0.0, 1.0)
+}
+
+/// What the effect told about its sound.
+pub struct WoodNow {
+    /// How bright each row is, from the top, 0 to 1. All 0 in silence.
+    pub rows: Vec<f64>
+    /// How far the hole is open beyond its usual size, 0 to 1.
+    pub breath: f64
+    /// The frequency that is taken out now.
+    pub notch: Option<f64>
+}
+
+priv fn wood_glow(db: f64) -> f64 { std.f64.clamp((db - WOOD_DARK_DB) / WOOD_RANGE_DB, 0.0, 1.0) }
+
+/// The newest report for this effect, whose settings are as they sound now.
+pub fn Model.wood_now(m: Model, x: session.Device) -> WoodNow {
+    let e = m.effect_meters
+    let p = x.params
+    let heard = x.on && e.device == x.id && e.at(LEVEL_IN) > SILENT
+    let rows = [if heard { wood_glow(e.at(BANDS_OUT + WOOD_LOW_BAND + WOOD_ROWS - 1 - r)) } else { 0.0 } for r in 0..WOOD_ROWS]
+    let by = p[catalog.BODY_NOTCH.to_u64()]
+    let notch: Option<f64> = if by == 1.0 { .Some(p[catalog.BODY_HZ.to_u64()]) } else if by == 2.0 && heard && e.whistle > 0.0 { .Some(e.whistle) } else { .None }
+    WoodNow { rows, breath: if heard { wood_glow(e.at(LEVEL_OUT)) * p[catalog.BODY_AIR.to_u64()] / 100.0 } else { 0.0 }, notch }
+}
+
+/// What a screen reader says of a chosen setting: for a notch that looks for the whistle also what it found, which the picture shows.
+pub fn Model.wood_said(m: Model, x: session.Device, index: u32, chosen: str) -> str {
+    if x.kind != catalog.BODY || index != catalog.BODY_NOTCH || x.params[index.to_u64()] != 2.0 { return chosen.clone() }
+    if m.wood_now(x).notch is .Some(hz) { "$chosen, cuts ${short_number(hz, 0)} Hz" } else { "$chosen, no whistle" }
+}
+
+// Where a body lies in its picture.
+@derive(Copy)
+priv struct WoodFrame { shape: WoodShape, x: f64, top: f64, tall: f64 }
+
+priv fn wood_frame(v: [f64], w: f64, h: f64) -> WoodFrame {
+    let most = std.f64.max(20.0, std.f64.min(h - WOOD_TOP - WOOD_BELOW, (w - WOOD_SIDE - 6.0) / (2.0 * WOOD_HALF)))
+    let tall = most * v[catalog.BODY_SIZE.to_u64()] / 150.0
+    WoodFrame { shape: wood_shape(v), x: (w - WOOD_SIDE + 6.0) / 2.0, top: WOOD_TOP + (most - tall) / 2.0, tall }
+}
+
+priv fn WoodFrame.half(f: WoodFrame, part: f64) -> f64 { f.tall * f.shape.half(part) }
+priv fn WoodFrame.y(f: WoodFrame, part: f64) -> f64 { f.top + f.tall * part }
+// A place on the f-hole of one side, from its upper end, -1, to its lower one, 1.
+priv fn WoodFrame.slit(f: WoodFrame, side: f64, t: f64) -> (f64, f64) {
+    (f.x + side * f.tall * (0.095 + 0.022 * t - 0.018 * std.f64.sin(std.f64.PI * t)), f.y(f.shape.hole_y + 0.085 * t))
+}
+/// The distance between two lines of the grain, which fill the widest part of every body.
+priv fn WoodFrame.rib(f: WoodFrame) -> f64 { 2.0 * f.tall * std.f64.max(f.shape.lower, f.shape.upper) / WOOD_RIBS.to_f64() }
+
+priv fn wood_line(mut c: ui.canvas.Ctx, ax: f64, ay: f64, bx: f64, by: f64, width: f64, colour: u32, alpha: f64) {
+    c.line(ui.canvas.Pt.new(ax.to_f32(), ay.to_f32()), ui.canvas.Pt.new(bx.to_f32(), by.to_f32()), ui.canvas.StrokeStyle { width: width.to_f32(), ink: rgb(colour).with_alpha(alpha.to_f32()) })
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+
+// The ribs of `fluted_glass`, cut off at the edge of the body: their broad crests, or the bright line and the seam of each.
+priv fn wood_paint_ribs(mut c: ui.canvas.Ctx, f: WoodFrame, crests: bool) {
+    let wide = f.rib()
+    let steps: u64 = 100
+    for i in 0..WOOD_RIBS {
+        let x = f.x + (i.to_f64() - WOOD_RIBS.to_f64() / 2.0) * wide
+        let far = std.f64.max(std.f64.abs(x - f.x), std.f64.abs(x + wide - f.x))
+        let from: Option<f64> = .None
+        for k in 0..steps + 1 {
+            let part = k.to_f64() / steps.to_f64()
+            let inside = f.half(part) >= far
+            if inside && from.is_none() { from = .Some(part) }
+            if !inside && from is .Some(start) {
+                let (a, b) = (f.y(start) + 0.3 * wide, f.y(part) - 0.3 * wide)
+                from = .None
+                if b <= a { continue }
+                if crests { wood_line(mut c, x + wide * 0.31, a, x + wide * 0.31, b, wide * 0.62, SOFT_RULE, 0.45); continue }
+                wood_line(mut c, x + wide * 0.42, a, x + wide * 0.42, b, 1.0, WHITE, 0.6)
+                wood_line(mut c, x + wide - 0.5, a, x + wide - 0.5, b, 1.0, RULE, 0.55)
+            }
+        }
+    }
+}
+
+// Until here from SerumUI.
+
+// The light under the lines of the grain, as rows from edge to edge. Each band has two, so that the light goes over from one to the next.
+priv fn wood_paint_light(mut c: ui.canvas.Ctx, f: WoodFrame, rows: [f64]) {
+    let n = 2 * WOOD_ROWS
+    for i in 0..n {
+        let r = i / 2
+        let beside = if i % 2 == 0 { std.u64.saturating_sub(r, 1) } else { std.num.min(WOOD_ROWS - 1, r + 1) }
+        let glow = 0.75 * rows[r] + 0.25 * rows[beside]
+        let (from, to) = (i.to_f64() / n.to_f64(), (i + 1).to_f64() / n.to_f64())
+        // On whole points, or a seam shows between two rows.
+        let (a, b) = (std.f64.round(f.y(from)), std.f64.round(f.y(to)))
+        let room = std.f64.min(f.half(from), f.half(to))
+        if glow <= 0.0 || a >= b || room <= 0.0 { continue }
+        let (y, width) = (((a + b) / 2.0).to_f32(), (b - a).to_f32())
+        c.line(ui.canvas.Pt.new((f.x - room).to_f32(), y), ui.canvas.Pt.new((f.x + room).to_f32(), y), ui.canvas.StrokeStyle { width, ink: rgb(METER_OTHER).with_alpha(glow.to_f32()), caps: 0 })
+    }
+}
+
+priv fn wood_paint_edge(mut c: ui.canvas.Ctx, f: WoodFrame, colour: u32) {
+    let steps: u64 = 72
+    // Closer together at the ends, which are round.
+    let places = [0.5 - 0.5 * std.f64.cos(std.f64.PI * i.to_f64() / steps.to_f64()) for i in 0..steps + 1]
+    for side in [-1.0f64, 1.0] {
+        for i in 1..places.len() {
+            wood_line(mut c, f.x + side * f.half(places[i - 1]), f.y(places[i - 1]), f.x + side * f.half(places[i]), f.y(places[i]), 2.0, colour, 1.0)
+        }
+    }
+    if f.shape.pin > 0.0 { wood_line(mut c, f.x, f.y(1.0), f.x, f.y(1.0 + f.shape.pin), 2.0, colour, 1.0) }
+}
+
+// One round hole or two f-holes. Breathing makes them wider with a bright edge; with less motion only the edge changes.
+priv fn wood_paint_hole(mut c: ui.canvas.Ctx, f: WoodFrame, breath: f64, still: bool, colour: u32) {
+    let open = if still { 1.0 } else { 1.0 + 0.35 * breath }
+    let edge = if still { 1.35 } else { 1.0 + 0.7 * breath }
+    if f.shape.hole > 0.0 {
+        let (y, size) = (f.y(f.shape.hole_y), 2.0 * f.shape.hole * f.tall)
+        if breath > 0.0 { wood_line(mut c, f.x, y, f.x, y, size * edge, METER_OTHER, std.f64.sqrt(breath)) }
+        wood_line(mut c, f.x, y, f.x, y, size * open, colour, 1.0)
+        return
+    }
+    for (wide, ink, alpha) in [(0.022 * edge * edge, METER_OTHER, if breath > 0.0 { std.f64.sqrt(breath) } else { 0.0 }), (0.016 * open * open, colour, 1.0)] {
+        if alpha == 0.0 { continue }
+        for side in [-1.0f64, 1.0] {
+            for i in 0..10u64 {
+                let ((ax, ay), (bx, by)) = (f.slit(side, i.to_f64() / 5.0 - 1.0), f.slit(side, (i + 1).to_f64() / 5.0 - 1.0))
+                wood_line(mut c, ax, ay, bx, by, wide * f.tall, ink, alpha)
+            }
+            for end in [-1.0f64, 1.0] {
+                let (x, y) = f.slit(side, end)
+                wood_line(mut c, x, y, x, y, 2.0 * wide * f.tall, ink, alpha)
+            }
+        }
+    }
+}
+
+/// Draws the body of a device in a place of this size. `x` has the settings as they sound now.
+pub fn draw_wooden_body(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let p = x.params
+    let now = m.wood_now(x)
+    let f = wood_frame(p, w, h)
+    let size = ui.Size { w: w.to_f32(), h: h.to_f32() }
+    let ink = if x.on { TEXT } else { BUTTON_EDGE }
+    let still = m.rotor.still || m.prefs.calm
+    v.stack("body", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        let small = ui.Font.sized(10.0, 0)
+        write(mut v, catalog.BODY_NAMES[std.num.min(catalog.BODY_NAMES.len() - 1, p[catalog.BODY_MODEL.to_u64()].to_u64())], 6.0, 3.0, 90.0, 13.0, DIM_TEXT, small)
+        if now.notch is .Some(hz) {
+            let at = wood_place(hz)
+            let (edge, y) = (f.x + f.half(at), std.f64.round(f.y(at)))
+            block(mut v, edge + 3.0, y - 1.0, w - WOOD_SIDE + 4.0 - edge, 2.0, rgb(if x.on { RED } else { BUTTON_EDGE }))
+            write(mut v, "${short_number(hz, 0)} Hz", w - WOOD_SIDE + 10.0, y - 7.0, WOOD_SIDE - 12.0, 13.0, TEXT, ui.Font.sized(10.0, ui.FACE_SEMIBOLD))
+        } else if p[catalog.BODY_NOTCH.to_u64()] == 2.0 {
+            write(mut v, "No whistle", w - 66.0, 3.0, 60.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
+        }
+        v.canvas_static("crests", size, |mut c| { wood_paint_ribs(mut c, f, true) })
+        if now.rows.view_of().any({ g => g > 0.0 }) { v.canvas_static("light", size, |mut c| { wood_paint_light(mut c, f, now.rows) }) }
+        v.canvas_static("grain", size, |mut c| { wood_paint_ribs(mut c, f, false) })
+        v.canvas_static("edge", size, |mut c| {
+            wood_paint_edge(mut c, f, ink)
+            wood_paint_hole(mut c, f, now.breath, still, ink)
+        })
+    }
+}

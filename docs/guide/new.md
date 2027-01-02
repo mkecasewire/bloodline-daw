@@ -11,6 +11,9 @@ takes the marks away.
 
 ## January 2027
 
+- **See your sound in the wood.** The effect **Wooden body** now shows the instrument that you chose, as large as **Size** says. Lows
+  light up its wide part and highs its top, and a mark shows the frequency that **Notch** cuts, also when **Auto** found it. See
+  [Effects](effects.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
