@@ -37,7 +37,6 @@ priv fn draw_stop_reel(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64,
     write(mut v, r.caption(), 0.0, size + 26.0, w, 16.0, TEXT, font)
     v.col("machine", ui.Box { w: px(w), h: px(h), pad }) { mut v =>
         v.stack("reel", ui.Box { w: px(size), h: px(size) }) { mut v =>
-            poraui.progress_circle(mut v, "time", r.caption(), r.left, pora_theme(m), poraui.ProgressCircle { size: size.to_f32(), thickness: 4.0 })
             let radius = mid - 7.0
             let turn = if m.prefs.calm { 0.0 } else { r.turn }
             disc(mut v, mid, mid, radius, rgb(if curve == 1 { DARK } else { BUTTON }), 1.0, rgb(TEXT))
@@ -52,6 +51,7 @@ priv fn draw_stop_reel(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64,
             }
             let angle = turn * std.f64.TAU
             disc(mut v, mid + radius * 0.88 * std.f64.sin(angle), mid - radius * 0.88 * std.f64.cos(angle), 3.5, rgb(MUTE), 1.0, rgb(TEXT))
+            poraui.progress_circle(mut v, "time", r.caption(), r.left, pora_theme(m), poraui.ProgressCircle { size: size.to_f32(), thickness: 4.0, show_value: false })
             let on = x.params[catalog.STOPPER_STOP.to_u64()] != 0.0
             v.col("switch", ui.Box { pad: ui.Insets { left: (mid - 24.0).to_f32(), top: (mid - 15.0).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
                 value_button(mut v, "stop", if on { "Start the reel" } else { "Stop the reel" }, if on { "Start" } else { "Stop" },
