@@ -152,3 +152,21 @@ fn ElectricKeys.render(mut e: ElectricKeys, mut notes: Notes, at: u64, mut left:
         right[k] += (y * (1.0 + side)).to_f32()
     }
 }
+
+/// One cycle straight from the pickup at full envelope, before the amp, speaker and tremolo.
+/// Sample A4 at 128 samples per period so a picture can close the line without interpolation.
+pub fn electric_pickup_period(model: u32, hammer: f64, gap: f64, height: f64, velocity: f64) -> Vec<f64> {
+    let rate = 440.0 * 128.0
+    let v = Values.new(EKEYS, rate / TICK.to_f64())
+    v.move_to(catalog.EK_MODEL, model.to_f64())
+    v.move_to(catalog.EK_HAMMER, hammer)
+    v.move_to(catalog.EK_GAP, gap)
+    v.move_to(catalog.EK_HEIGHT, height)
+    v.move_to(catalog.EK_WEAR, 0.0)
+    v.settle()
+    let keys = ElectricKeys.new(rate)
+    keys.start(0, Note { pitch: 69, place: 69.0, velocity }, v)
+    let wave: Vec<f64> = []
+    for _ in 0..129u64 { wave.push(keys.voices[0].tone(1.0)) }
+    wave
+}

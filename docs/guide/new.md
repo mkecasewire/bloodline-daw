@@ -38,6 +38,7 @@ takes the marks away.
   notes and solid lines show the result. Drag the top or bottom rail to set the highest or lowest key.
 
 - **See a trill in Ornaments.** Point at a shape or focus it to hear it on A while stopped. Choose one and play a key to compare its length and strength with the thresholds.
+- **See one cycle at the pickup in Electric keys.** Drag the copper pickup in its window to hear and see how Distance and Height change the shape of A before the amp.
 - **Try real instruments while the song plays.** Choosing another bass, piano or brass section in the panel of a
   [blood-sound instrument](each-instrument.md) no longer interrupts the music.
 - **Play a piano with strings, or a bass on the left and a piano on the right.** Thirty ready sounds put two to four instruments on your

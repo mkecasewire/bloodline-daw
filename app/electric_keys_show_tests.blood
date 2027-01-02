@@ -1,0 +1,39 @@
+namespace app;
+
+test "electric pickup drag changes gap and height in one undo step" {
+    let r = keys_face_rig(catalog.EKEYS)
+    let before = r.m.song.save()
+    let gap = turned_to(r, catalog.EK_GAP)
+    let height = turned_to(r, catalog.EK_HEIGHT)
+    r.drag(0, (430.0, 162.0), (455.0, 138.0))
+    assert turned_to(r, catalog.EK_GAP) > gap && turned_to(r, catalog.EK_HEIGHT) > height
+    assert r.m.song.undo() && r.m.song.save() == before
+}
+
+test "electric pickup period has the expected first five partials" {
+    // At minimum hammer with a reed, the pickup adds the octave and third to the strike.
+    let wave = synth.electric_pickup_period(1, 0.0, 0.0, 1.0, 1.0)
+    assert wave.len() == 129
+    let expected = [1.0f64, 1.4 * 0.54 + 0.18 * 0.56, 1.4 * 1.4 * 0.15 + 0.18 * 0.37, 0.0, 0.0, 0.0]
+    for i in 0..6u64 {
+        let a = 0.0f64
+        let b = 0.0f64
+        for k in 0..128u64 {
+            let turn = std.f64.TAU * k.to_f64() * (i + 1).to_f64() / 128.0
+            a += wave[k] * std.f64.cos(turn)
+            b += wave[k] * std.f64.sin(turn)
+        }
+        let strength = std.f64.sqrt(a * a + b * b) / 64.0
+        if expected[i] == 0.0 { assert strength < 0.001 }
+        else { assert std.f64.abs(20.0 * std.f64.log10(strength / expected[i])) < 1.0 }
+    }
+}
+
+test "the electric window keeps its labels beside the picture of the pickup" {
+    let r = keys_face_rig(catalog.EKEYS)
+    r.redraw()
+    let bytes = Vec.filled(65536, 0u8)
+    let n = r.s.copy_text(mut bytes).to_u64()
+    let seen = std.text.from_utf8_slice(bytes[..n]) ?? ""
+    for name in ["Drag the pickup", "Hammer", "Pickup"] { assert seen.contains(name) }
+}
