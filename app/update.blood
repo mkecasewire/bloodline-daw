@@ -471,6 +471,7 @@ priv fn command(mut m: Model, move msg: Msg) {
     }
     if m.cell_taking() && cell_refusal(msg) is .Some(why) { m.notice = why; return }
     match move msg {
+        .HearOrnament { kind } => { m.live_play.ornament.preview = kind; if kind.is_some() { m.hear_phrase() } }
         .Spectrum { on } => m.spectrum = on
         .Edit { what } => m.start_edit(what)
         .Open { menu } => {

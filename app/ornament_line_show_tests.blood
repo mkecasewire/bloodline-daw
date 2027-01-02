@@ -1,0 +1,20 @@
+namespace app;
+
+test "ornament line alternates pitches every sixteenth in a trill" {
+    let s = session.Session.new()
+    let out = s.ornament_output(ornament_a(), [3.0, 0.0, 2.0, 0.0, 0.0, 1.0, 0.8, 36.0, 3.0, 100.0, 0.0], 120.0)
+    assert out.len() == 8
+    for i in 1..out.len() {
+        assert (out[i].pitch - out[i - 1].pitch).abs() == 2
+        assert (out[i].start - i.to_f64() * 0.25).abs() < 0.001
+    }
+}
+
+test "ornament line leaves a soft short note alone" {
+    let s = session.Session.new()
+    let n = notes.Note { start: 0.0, length: 0.5, pitch: 67, velocity: 0.2 }
+    for gate in [1.0f64, 2.0] {
+        let out = s.ornament_output(n, [3.0, 0.0, 2.0, 0.0, gate, 1.0, 0.8, 36.0, 3.0, 100.0, 0.0], 120.0)
+        assert out.len() == 1 && out[0].pitch == 67
+    }
+}

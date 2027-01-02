@@ -653,6 +653,7 @@ priv fn Model.phrase_clip(m: Model, track: u32) -> Option<session.Clip> {
 /// and velocity by their start. Empty if nothing is tried.
 pub fn Model.sound_phrase(m: Model) -> Vec<f64> {
     if m.trying_blend() { return m.phrase_on(m.blend.track, READY_S, trial_phrase(m.blend.group)) }
+    if !m.trying_sound() && m.live_play.ornament.preview.is_some() { return m.ornament_phrase() }
     if !m.trying_sound() { return m.bloodsynth_note() }
     let group = if m.browse.picked is .Some(.Factory { kind, index }) { catalog.sound_group(kind, index) } else { "Keys" }
     let phrase = trial_phrase(group)

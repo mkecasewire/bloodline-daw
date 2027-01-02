@@ -1,0 +1,126 @@
+/// What Ornaments plays on the last key or the last note at the playhead.
+namespace app;
+
+priv struct OrnamentHand {
+    device: u32 = 0
+    note: Option<notes.Note> = .None
+    preview: Option<u64> = .None
+}
+
+priv fn Model.ornament_key(mut m: Model, pitch: u32, on: bool) {
+    let .Some(d) = m.dock else { return }
+    if d.track != m.live_track() || !(m.song.device(d.device) is .Some(x) && x.kind == catalog.NOTE_ORNAMENTS) { return }
+    if on {
+        m.live_play.ornament = OrnamentHand { device: d.device, note: .Some(notes.Note { start: m.canon_beat(), length: 0.0, pitch: pitch.to_i32(), velocity: m.live_play.velocity }) }
+    } else if m.live_play.ornament.note is .Some(n) && n.pitch == pitch.to_i32() && n.length == 0.0 {
+        m.live_play.ornament.note = .Some(notes.Note { length: std.f64.max(notes.MIN_LENGTH, m.canon_beat() - n.start), ..n })
+    }
+    m.stale = true
+}
+
+priv fn ornament_input(m: Model, id: u32) -> Option<notes.Note> {
+    let .Some(d) = m.dock else { return .None }
+    let hand = m.live_play.ornament
+    if hand.device == id && hand.note is .Some(n) && (!m.clock.playing || some_held(m)) {
+        if n.length == 0.0 { return .Some(notes.Note { length: std.f64.max(notes.MIN_LENGTH, m.canon_beat() - n.start), ..n }) }
+        return .Some(n)
+    }
+    let at = m.key_beat()
+    let last: Option<notes.Note> = .None
+    for c in m.song.project().clips {
+        if c.track != d.track || c.start > at || c.mute.is_some() { continue }
+        for n in m.song.placed_notes(c) {
+            if n.start <= at && !(last is .Some(prev) && prev.start > n.start) { last = .Some(n) }
+        }
+    }
+    last
+}
+
+priv fn ornament_a() -> notes.Note { notes.Note { start: 0.0, length: 2.0, pitch: 69, velocity: 0.85 } }
+
+priv fn ornament_sample(m: Model, p: [f64], kind: u64) -> Vec<notes.Note> {
+    let sample = p.to_vec()
+    sample[0] = kind.to_f64()
+    sample[4] = 0.0
+    m.song.ornament_output(ornament_a(), sample, m.bpm().at(m.key_beat()))
+}
+
+priv fn Model.ornament_phrase(m: Model) -> Vec<f64> {
+    let .Some(d) = m.dock else { return [] }
+    let .Some(kind) = m.live_play.ornament.preview else { return [] }
+    let .Some(x) = m.song.device(d.device) else { return [] }
+    if x.kind != catalog.NOTE_ORNAMENTS { return [] }
+    let scale = 60.0 / m.bpm().at(m.key_beat())
+    let out = [d.track.to_f64(), 0.0f64]
+    for n in ornament_sample(m, m.heard(x).params, kind) {
+        for a in [n.start * scale, n.length * scale, n.pitch.to_f64(), n.velocity] { out.push(a) }
+    }
+    out
+}
+
+priv fn ornament_choices(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64) {
+    let names = ["Grace", "Turn", "Mordent", "Trill", "Roll"]
+    let short = ["Gr", "Tu", "Mo", "Tr", "Ro"]
+    let width = w / 5.0
+    for i in 0..5u64 {
+        let left = i.to_f64() * width
+        let selected = x.params[0].to_u64() == i
+        let playing = m.live_play.ornament.preview == .Some(i)
+        let name = names[i]
+        placed(mut v, "choice-$i", left, 0.0) { mut v =>
+            value_button_with(mut v, "pick", "Play $name on A and choose it", if width >= 52.0 { name } else { short[i] },
+                if selected { .On } else { .Plain }, width - 1.0, 21.0, ui.Font.aligned(10.0, 0, .Center), Msg.Device { msg: .Set { index: catalog.ORNAMENT_KIND, value: i.to_f64() } }) { mut v =>
+                v.on_input { move e =>
+                    if !playing && e.kind is .Move | .Focus { .Send(Msg.HearOrnament { kind: .Some(i) }) }
+                    else if playing && e.kind is .Blur | .Leave { .Send(Msg.HearOrnament { kind: .None }) }
+                    else { .Pass }
+                }
+            }
+        }
+        let sample = ornament_sample(m, x.params, i)
+        let count = std.num.min(sample.len(), 8)
+        let last = 0.0f64
+        for j in 0..count {
+            let step = (width - 6.0) / count.to_f64()
+            let y = if sample[j].pitch == 69 { 32.0 } else if sample[j].pitch > 69 { 26.0 } else { 38.0 }
+            let a = left + 3.0 + j.to_f64() * step
+            let ink = rgb(if selected { LINK } else { TEXT })
+            if j > 0 { block(mut v, a, std.f64.min(y, last), 1.0, std.f64.abs(y - last), ink) }
+            block(mut v, a, y, step, 1.5, ink)
+            last = y
+        }
+    }
+}
+
+priv fn draw_ornament_line(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    ornament_choices(mut v, m, x, w)
+    let last = ornament_input(m, x.id)
+    let n = last ?? ornament_a()
+    let note = notes.Note { start: 0.0, length: std.f64.min(n.length, 16.0), ..n }
+    let out = if x.on { m.song.ornament_output(note, x.params, m.bpm().at(m.key_beat())) } else { [note] }
+    let values: Vec<f64> = []
+    let labels: Vec<str> = []
+    let at = 0u64
+    if !out.is_empty() {
+        for i in 0..129u64 {
+            let beat = note.length * i.to_f64() / 128.0
+            while at + 1 < out.len() && out[at + 1].start <= beat { at += 1 }
+            values.push(out[at].pitch.to_f64())
+            labels.push(short_number(beat, 2))
+        }
+    }
+    let range = std.f64.max(3.0, x.params[2] + 1.0)
+    let data = poraui.ChartData.new(move labels, [poraui.ChartSeries { label: "Pitch", values: move values, color: .Some(pora(LINK)) }], .Decimal)
+        .with_range(.Some(n.pitch.to_f64() - range), .Some(n.pitch.to_f64() + range))
+    placed(mut v, "played", 0.0, 41.0) { mut v =>
+        poraui.line_chart(mut v, "steps", "Ornaments over beats", data, poraui.ChartState.new(), pora_theme(m), poraui.Chart {
+            width: w.to_f32(), height: (h - 93.0).to_f32(), axes: false, legend: false, curve: .Step, animate: false, disabled: true, from_zero: false
+        }) { _ => .Hover { grab: .None } }
+    }
+    let font = ui.Font.aligned(10.0, 0, .Center)
+    let info = if last.is_none() { "Example A" } else { m.pitch_text(n.pitch) }
+    write(mut v, "0   ·   ${out.len()} notes   ·   ${short_number(note.length, 2)} beats", 0.0, h - 49.0, w, 15.0, DIM_TEXT, font)
+    write(mut v, "$info   ${short_number(n.length, 2)} beats   ${(n.velocity * 100.0).to_u32()}%", 0.0, h - 33.0, w, 15.0, TEXT, font)
+    write(mut v, "Long from ${short_number(x.params[5], 2)}", 0.0, h - 17.0, w / 2.0, 15.0, if x.params[4] == 1.0 { LINK } else { DIM_TEXT }, font)
+    write(mut v, "Hard from ${(x.params[6] * 100.0).to_u32()}%", w / 2.0, h - 17.0, w / 2.0, 15.0, if x.params[4] == 2.0 { LINK } else { DIM_TEXT }, font)
+}
