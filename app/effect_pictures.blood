@@ -16,9 +16,6 @@ priv const ECHO_LOW: f64 = -48.0
 priv const TAIL_LOW: f64 = -60.0
 /// How near a press must be to take a handle.
 priv const HANDLE_NEAR: f64 = 10.0
-/// The time that the picture of the transient shaper shows, and what of it lies before the hit, in seconds.
-priv const HIT_S: f64 = 0.25
-priv const HIT_BEFORE: f64 = 0.03
 
 /// Whether a drawing stands right of the settings.
 priv fn has_drawing(kind: u32) -> bool {
@@ -112,8 +109,9 @@ priv fn strength_spot(kind: u32, v: [f64]) -> (f64, f64) {
 pub fn Model.grab_handle(m: Model, x: f64, y: f64) -> Grab {
     let .Some(d) = m.dock else { return .None }
     let .Some(found) = m.song.device(d.device) else { return .None }
-    if d.instrument || !has_levels(found.kind) { return .None }
+    if d.instrument || !has_levels(found.kind) && found.kind != catalog.TRANSIENT_SHAPER { return .None }
     let device = m.heard(found.to_owned())
+    if device.kind == catalog.TRANSIENT_SHAPER { return m.grab_hit(device, x, y) }
     let .Some(c) = m.picture_plot(device) else { return .None }
     if x < c.x - HANDLE_NEAR || x > c.x + c.w + HANDLE_NEAR || y < c.y - HANDLE_NEAR || y > c.y + c.h + HANDLE_NEAR { return .None }
     if strength_of(device.kind) is .Some(index) {
@@ -130,6 +128,7 @@ pub fn Model.grab_handle(m: Model, x: f64, y: f64) -> Grab {
 pub fn Model.drag_picture(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) {
     let .Some(found) = m.song.device(id) else { return }
     let x = found.to_owned()
+    if x.kind == catalog.TRANSIENT_SHAPER { m.drag_hit(x, index, d, t); return }
     let .Some(c) = m.picture_plot(x) else { return }
     let .Some((p, stored)) = m.setting(id, index) else { return }
     let old = m.held_from(m.setting_control(id, index)) ?? stored
@@ -170,7 +169,7 @@ pub fn Model.drag_picture(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) 
 pub fn Model.picture_hint(m: Model, index: u32) -> str {
     let kind = if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) { x.kind } else { 0 }
     let name = if catalog.param(kind, index) is .Some(p) { std.text.lower(p.name) } else { "" }
-    "Drag ${if index == threshold_of(kind) || kind == catalog.GATE { "sideways" } else { "up or down" }} for the $name. Hold Shift first for fine changes."
+    "Drag ${if kind != catalog.TRANSIENT_SHAPER && index == threshold_of(kind) || kind == catalog.GATE { "sideways" } else { "up or down" }} for the $name. Hold Shift first for fine changes."
 }
 
 // Drawing
@@ -198,13 +197,16 @@ priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Devic
     let g = Plot { w: c.w + PLOT_X + 8.0, h: c.h + PLOT_Y + 20.0, x: PLOT_X, y: PLOT_Y, wide: c.w, high: c.h, on: x.on }
     v.col("picture", ui.Box { w: px(g.w + 12.0), h: .Fill }) { mut v =>
         let bg = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(RULE)), corners: .Sharp, clip_children: true })
+        if x.kind == catalog.TRANSIENT_SHAPER {
+            v.stack("box", ui.Box { w: px(g.w), h: px(g.h), style: bg }) { mut v => draw_transient_hits(mut v, m, x, g.w, g.h) }
+            return
+        }
         v.stack("box", ui.Box { w: px(g.w), h: px(g.h), style: bg }) { mut v =>
             v.decorative()
             if has_levels(x.kind) { draw_levels(mut v, m, g, x, stored) }
             else if x.kind == catalog.DELAY { draw_echoes(mut v, m, g, x.params) }
             else if x.kind == catalog.REVERB { draw_tail(mut v, m, g, x.params) }
             else if x.kind == catalog.SATURATOR || x.kind == catalog.BITCRUSHER { draw_wave(mut v, m, g, x) }
-            else if x.kind == catalog.TRANSIENT_SHAPER { draw_hit(mut v, g, x.params) }
             else if x.kind == catalog.STEREO_TOOL { draw_width(mut v, g, x.params) }
             else { draw_rounds(mut v, m, g, x) }
         }
@@ -405,25 +407,6 @@ priv fn draw_wave(mut v: ui.View<Msg>, m: Model, g: Plot, x: session.Device) {
             }
         }
     } else { effect_line(mut v, "after", g, [(g.across(i.to_f64() / last.to_f64()), g.down(wave_part(wave[i]))) for i in 0..n], g.ink(LINK), 2.0) }
-    legend(mut v, g, "Before", "After")
-}
-
-// From this many decibels over the peak of the hit, 60 down.
-priv const HIT_HIGH: f64 = 15.0
-priv fn hit_part(level: f64) -> f64 { (HIT_HIGH - db_of(level / fx.PICTURE_PEAK)) / 60.0 }
-
-/// The level of a hit before and after the transient shaper, in dB.
-priv fn draw_hit(mut v: ui.View<Msg>, g: Plot, p: [f64]) {
-    for db in [HIT_HIGH, 0.0, -15.0, -30.0, -45.0] { rung(mut v, g, (HIT_HIGH - db) / 60.0, level_name(db)) }
-    for i in 0..5 {
-        let ms = i.to_f64() * 50.0
-        post(mut v, g, (HIT_BEFORE + ms / 1000.0) / HIT_S, if i == 4 { "200 ms" } else if g.wide < 220.0 && i % 2 == 1 { "" } else { short_number(ms, 0) })
-    }
-    let frames = (HIT_S * fx.HIT_RATE).to_u64()
-    let after = fx.picture_shaped_hit(p, HIT_BEFORE, frames)
-    let at = [i * (frames - 1) / STROKES for i in 0..STROKES + 1]
-    effect_line(mut v, "before", g, [(g.across(i.to_f64() / frames.to_f64()), g.down(hit_part(fx.picture_hit(i.to_f64() / fx.HIT_RATE - HIT_BEFORE)))) for i in at], FILL, 1.5)
-    effect_line(mut v, "after", g, [(g.across(i.to_f64() / frames.to_f64()), g.down(hit_part(after[i]))) for i in at], g.ink(LINK), 2.0)
     legend(mut v, g, "Before", "After")
 }
 

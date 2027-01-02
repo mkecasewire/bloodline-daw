@@ -1715,7 +1715,7 @@ dB; and 31 bands of the spectrum from 20 Hz to 20 kHz in dB. −120 is silence. 
 after it are measured, after the main fader and without the metronome. Playing from 0 s starts again, by a play, a seek or a count-in; loops and other seeks
 continue. `bl_measure` allocates, `bl_render` does not. Without a measurement there is only a check in each render step.
 
-`bl_watched` writes 70 numbers (456 for Phase fit) about the effect that is open in the app: the most it turned down since the last call, in dB,
+`bl_watched` writes 70 numbers (456 for Phase fit, 263 for a Transient shaper) about the effect that is open in the app: the most it turned down since the last call, in dB,
 and the peak of the sound it goes by, which is another track's if it follows one; the level before and after it over 300 ms, and the
 loudness before and after over three seconds, −120 until those have passed; then 31 bands from 20 Hz to 20 kHz before it
 and 31 after it, and the peaks before and after it since the last call. Levels are in dB, −120 for silence. Only one effect is watched; the app asks the host for it with request 227 when
@@ -1725,6 +1725,8 @@ For Phase fit (53) 386 more follow, added up since the last call and only while 
 the distance between two frequencies in Hz, then for 96 frequencies from the fourth on the energy of its sound, that of the other
 track, and the real and imaginary part of the two together. `app/phase_fit.blood` adds them up over eight seconds, and `fx.best_phase_fit`
 finds the settings with the most low end from them, without any audio in the app.
+For a Transient shaper (14) 193 more follow (`fx.HitEar`): how many steps of 2 ms passed since the last call, then for the newest 64 of them, the
+oldest first, the level before and after it in dB and the share of Attack in the change, from 0 to 1. `app/transient_hits_show.blood` finds the hits in them.
 For a Sampler or Granular whose panel is open, `bl_watched` writes instead where each voice or grain is in the recording, from 0 to 1.
 Nothing is written while it is silent.
 For an open Patchwork it returns 16 linear levels in box order, or nothing at rest. Each audio box gives its largest absolute

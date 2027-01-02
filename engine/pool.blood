@@ -292,8 +292,11 @@ priv fn run_chain(
                     if units[slot].kind == catalog.PHASEFIT { watch[0].pair.feed(left[at..to], right[at..to], keys[key_of[i]].now.left[at..to], keys[key_of[i]].now.right[at..to]) }
                 }
             }
+            let shapes = watched && units[slot].kind == catalog.TRANSIENT_SHAPER
+            if shapes { watch[0].hits.before(left[at..to], right[at..to]) }
             if !enter_unit(mut units[slot], mut dry, mut left[at..to], mut right[at..to]) {
                 if watched { leave_watch(mut watch[0], left[at..to], right[at..to], 0.0) }
+                if shapes { watch[0].hits.after(left[at..to], right[at..to], (0.0, 0.0)) }
                 continue
             }
             if key_of[i] != NO_UNIT {
@@ -317,6 +320,7 @@ priv fn run_chain(
             leave_unit(mut units[slot], dry, mut left[at..to], mut right[at..to])
             units[slot].cut = std.num.max(units[slot].cut, units[slot].device.reduction())
             if watched { leave_watch(mut watch[0], left[at..to], right[at..to], units[slot].device.reduction()) }
+            if shapes { watch[0].hits.after(left[at..to], right[at..to], units[slot].device.shaped()) }
         }
         if !forks.is_empty() { end_fork(mut forks, c.limit, slots, mut units, mut watch, mut left[at..to], mut right[at..to]) }
         last = std.num.max(last, sound_end(left[at..to], right[at..to], QUIET))

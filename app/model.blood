@@ -1037,6 +1037,8 @@ pub struct Model {
     /// The person's foot switch stays down until the next press; see `by_foot`.
     pub loop_stays: bool = false
     pub fitting: PhaseFitting = PhaseFitting {}
+    /// What the open transient shaper has heard.
+    pub heard_hits: HeardHits = HeardHits {}
     /// The picture of the open Sampler or Granular.
     pub sample_view: SampleView = SampleView {}
     pub ideas: Ideas = Ideas {}

@@ -208,7 +208,10 @@ Beside the settings, a picture shows what they do. It changes while you drag:
   white square for the **Ratio**, or the **Range** of the de-esser: up or down, and for the gate sideways. Hold Shift for fine
   changes, double-click to type a value and right-click for [automation](words.md#automation), as on the sliders.
 - **Delay** shows the echoes over the beats of the song and how loud they are, **Reverb** how fast the lows and the highs die away.
-- **Saturator** and **Bitcrusher** show a wave before and after, **Transient shaper** the level of a drum hit.
+- **Saturator** and **Bitcrusher** show a wave before and after.
+- **Transient shaper** shows the newest hit while the song plays, pale as it came in and dark as it comes out. Blue is what **Attack**
+  changed, yellow what **Sustain** changed. Drag the start of the hit up or down for **Attack** and its end for **Sustain**. The five
+  hits before it are small beside it. Until there is a hit it shows an example.
 - **Chorus** and **Flanger** show how late each side is over time, **Phaser** the frequencies it takes away.
 - **Stereo tool** shows sound from all sides as a circle, and what becomes of it: a line up is mono, a wide shape is wide.
 
