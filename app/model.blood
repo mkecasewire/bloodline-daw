@@ -1069,6 +1069,8 @@ pub struct Model {
     pub piano: PianoStrings = PianoStrings {}
     pub bass_hand: BassHand = BassHand {}
     pub mallets: MalletMotion = MalletMotion {}
+    // In a box: State is already at the 1 MiB swap limit of the browser compiler.
+    pub struck_tones: std.Box<StruckTones> = std.Box.new(StruckTones {})
     pub chord_pads: ChordPads = ChordPads {}
     pub gamepad: Gamepad = Gamepad {}
     /// The keyboards and controllers that are connected.

@@ -1,0 +1,41 @@
+namespace app;
+
+fn struck_show_defaults() -> StruckShowBody { StruckShowBody {} }
+
+test "a hit in the middle silences the even partials as the instrument does" {
+    let body = StruckShowBody { position: 0.5, ..struck_show_defaults() }
+    let (amps, _) = struck_show_modes(body)
+    // Mode 0 is the first partial, mode 1 the second: a hit in the middle leaves only the floor of the even ones.
+    assert amps[0] > 0.0
+    assert amps[1] < 0.25 * amps[0]
+    assert amps[3] < 0.25 * amps[2]
+    assert amps[5] < 0.25 * amps[4]
+    let off = StruckShowBody { position: 0.22, ..struck_show_defaults() }
+    let (open, _) = struck_show_modes(off)
+    assert open[1] > amps[1]
+}
+
+test "more damping shortens the high ones" {
+    let low = StruckShowBody { high_damp: 0.1, ..struck_show_defaults() }
+    let high = StruckShowBody { high_damp: 0.9, ..struck_show_defaults() }
+    let (_, t_low) = struck_show_modes(low)
+    let (_, t_high) = struck_show_modes(high)
+    // The first partial keeps its ring: damping acts through the frequency ratio.
+    assert t_high[0] == t_low[0]
+    assert t_high[7] < t_low[7]
+    // The high partial loses more of its ring than the first.
+    assert t_high[7] / t_low[7] < t_high[0] / t_low[0]
+}
+
+test "the eight strongest partials stand from low to high" {
+    let eight = struck_show_strongest(struck_show_defaults())
+    for i in 1..eight.len() { assert eight[i].mode > eight[i - 1].mode }
+    let (amps, _) = struck_show_modes(struck_show_defaults())
+    let weakest = eight[0].start
+    for p in eight { if p.start < weakest { weakest = p.start } }
+    for m in 0..48u64 {
+        let chosen = false
+        for p in eight { if p.mode == m { chosen = true } }
+        if !chosen { assert amps[m] <= weakest + 1.0e-12 }
+    }
+}

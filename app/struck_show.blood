@@ -1,0 +1,329 @@
+/// The tones of a struck body: how loud each partial starts, and how long it rings.
+/// The strike and decay follow `synth/struck.blood`. The sparkline is from SerumUI.
+namespace app;
+
+/// How many modes the instrument keeps.
+priv const STRUCK_SHOW_MODES: u64 = 48
+/// How many of the strongest partials the window draws.
+pub const STRUCK_SHOW_LINES: u64 = 8
+/// Samples along each decay line.
+priv const STRUCK_SHOW_STEPS: u64 = 16
+priv const STRUCK_SHOW_PI: f64 = 3.141592653589793
+/// Amplitude falls by 60 dB in one `t60`.
+priv const STRUCK_SHOW_T60: f64 = 6.907755278982137
+priv const STRUCK_SHOW_REST: f64 = 0.02
+
+/// Carillon / church bell published partial ratios (prime = 1.0), as in the instrument.
+priv const STRUCK_SHOW_BELL: [f64; 12] = [
+    1.0, 1.189, 1.500, 2.000, 2.520, 2.756, 3.000, 3.364, 4.000, 4.757, 5.404, 6.267,
+]
+
+/// Settings of one body, in the units the instrument uses (0 to 1, except ring in seconds and size as a factor).
+pub struct StruckShowBody {
+    pub shape: u32 = 0
+    pub shape_b: u32 = 4
+    pub morph: f64 = 0.0
+    pub size: f64 = 1.0
+    pub hardness: f64 = 0.55
+    pub position: f64 = 0.22
+    pub material: f64 = 0.50
+    pub ring: f64 = 3.2
+    pub high_damp: f64 = 0.40
+    pub bow: f64 = 0.0
+    pub pitch: u32 = 69
+    pub velocity: f64 = 0.8
+}
+
+/// One partial: which mode, how loud it starts, and how long it rings.
+@derive(Copy)
+pub struct StruckShowPartial {
+    pub mode: u64 = 0
+    pub start: f64 = 0.0
+    pub t60: f64 = 0.015
+}
+
+/// What the window of Struck knows of its ringing tones.
+/// Kept in a box on `Model`: `State` is already at the 1 MiB swap limit of the browser compiler.
+@derive(Copy)
+pub struct StruckTones {
+    pub device: u32 = 0
+    pub down: [u64; 2] = [0; 2]
+    pub age: f64 = 0.0
+    pub ringing: bool = false
+    pub held: bool = false
+    pub live: [f64; 48] = [0.0; 48]
+}
+
+fn struck_key_down(down: [u64; 2], k: u64) -> bool {
+    let word = down[k / 64]
+    (word & (1u64 << (k % 64))) != 0
+}
+
+fn struck_set_key(mut down: [u64; 2], k: u64, on: bool) -> [u64; 2] {
+    let bit = 1u64 << (k % 64)
+    if on { down[k / 64] = down[k / 64] | bit } else { down[k / 64] = down[k / 64] & ~bit }
+    down
+}
+
+/// Frequency ratio of one mode of a body shape, as the instrument computes it.
+fn struck_show_shape_ratio(shape: u32, m: u64) -> f64 {
+    if m == 0 { return 1.0 }
+    let mf = m.to_f64()
+    match shape {
+        0 => {
+            let n = 2.0 * mf + 3.0
+            (n * n) / 9.0
+        }
+        1 => (mf + 1.0) * std.f64.sqrt(1.0 + 0.002 * (mf + 1.0) * (mf + 1.0))
+        2 => std.f64.pow(1.0 + 0.62 * mf, 1.12)
+        3 => {
+            let base = std.f64.pow(1.0 + 1.15 * mf, 1.25)
+            let beat = if m % 2 == 1 { 1.004 } else { 0.996 }
+            base * beat
+        }
+        4 => {
+            if m < 12 { STRUCK_SHOW_BELL[m] } else { 6.267 + 0.95 * (mf - 11.0) }
+        }
+        5 => std.f64.pow(1.0 + 1.28 * mf, 1.18)
+        _ => {
+            if m == 1 { 6.267 }
+            else if m == 2 { 17.55 }
+            else { 17.55 + 7.5 * (mf - 2.0) }
+        }
+    }
+}
+
+fn struck_show_mode_ratio(body: StruckShowBody, m: u64) -> f64 {
+    if m == 0 { return 1.0 }
+    let ra = struck_show_shape_ratio(body.shape, m)
+    let rb = struck_show_shape_ratio(body.shape_b, m)
+    let r = if body.morph <= 0.0 {
+        ra
+    } else if body.morph >= 1.0 {
+        rb
+    } else {
+        std.f64.exp(std.f64.ln(ra) * (1.0 - body.morph) + std.f64.ln(rb) * body.morph)
+    }
+    let size_scale = 1.0 / std.f64.sqrt(std.num.clamp(body.size, 0.25, 4.0))
+    1.0 + (r - 1.0) * size_scale
+}
+
+/// Start amplitude and t60 of every mode, from the same strike as the instrument.
+pub fn struck_show_modes(body: StruckShowBody) -> ([f64; 48], [f64; 48]) {
+    let hard = std.f64.clamp(body.hardness, 0.0, 1.0)
+    let vel = std.num.clamp(body.velocity, 0.02, 1.0)
+    let material = std.f64.clamp(body.material, 0.0, 1.0)
+    let high_damp = std.f64.clamp(body.high_damp, 0.0, 1.0)
+    let position = std.f64.clamp(body.position, 0.0, 1.0)
+    let bright_cut = 1.15 + hard * hard * 18.0 + vel * vel * 12.0 + material * 4.0
+    let ring_base = body.ring * (0.45 + 1.1 * material)
+    let damp_exp = 0.35 + high_damp * 2.1 + (1.0 - material) * 1.1
+    let f0 = 440.0 * std.f64.pow(2.0, (body.pitch.to_f64() - 69.0) / 12.0)
+    let nyq = 0.46 * 48_000.0
+    let amps: [f64; 48] = [0.0; 48]
+    let t60s: [f64; 48] = [0.015; 48]
+    let norm_sum = 0.0
+    for m in 0..STRUCK_SHOW_MODES {
+        let ratio = struck_show_mode_ratio(body, m)
+        let fm = f0 * ratio
+        if fm >= nyq || fm < 15.0 { continue }
+        let t60 = std.num.max(0.015, ring_base / std.f64.pow(ratio, damp_exp * 0.55))
+        t60s[m] = t60
+        let pos_w = 0.14 + 0.86 * std.f64.abs(std.f64.sin((m + 1).to_f64() * STRUCK_SHOW_PI * position))
+        let x = (ratio - 1.0) / bright_cut
+        let spec_w = 1.0 / (1.0 + x * x)
+        let m_amp = pos_w * spec_w / std.f64.sqrt(ratio)
+        amps[m] = m_amp
+        norm_sum += m_amp
+    }
+    let vel_gain = std.f64.pow(vel, 0.85)
+    let scale = if norm_sum > 0.0 { (0.65 * vel_gain) / std.f64.sqrt(norm_sum) } else { 0.0 }
+    let bow = std.f64.clamp(body.bow, 0.0, 1.0)
+    if bow > 0.0 && hard < 0.3 { scale *= 1.0 - 0.5 * bow }
+    for m in 0..STRUCK_SHOW_MODES { amps[m] *= scale }
+    (amps, t60s)
+}
+
+/// The strongest eight partials, from low to high.
+pub fn struck_show_strongest(body: StruckShowBody) -> [StruckShowPartial; 8] {
+    let (amps, t60s) = struck_show_modes(body)
+    let chosen: [u64; 8] = [0; 8]
+    let taken: [bool; 48] = [false; 48]
+    for n in 0..STRUCK_SHOW_LINES {
+        let best = 0u64
+        let best_amp = -1.0
+        for m in 0..STRUCK_SHOW_MODES {
+            if taken[m] { continue }
+            if amps[m] > best_amp { best = m; best_amp = amps[m] }
+        }
+        chosen[n] = best
+        taken[best] = true
+    }
+    for i in 0..STRUCK_SHOW_LINES {
+        for j in i + 1..STRUCK_SHOW_LINES {
+            if chosen[j] < chosen[i] {
+                let swap = chosen[i]
+                chosen[i] = chosen[j]
+                chosen[j] = swap
+            }
+        }
+    }
+    let eight: [StruckShowPartial; 8] = [StruckShowPartial {}; 8]
+    for i in 0..STRUCK_SHOW_LINES {
+        eight[i] = StruckShowPartial { mode: chosen[i], start: amps[chosen[i]], t60: t60s[chosen[i]] }
+    }
+    eight
+}
+
+/// The body of the open Struck, from its settings now.
+fn Model.struck_show_body(m: Model, x: session.Device) -> StruckShowBody {
+    let pitch = 69u32
+    if m.face.device == x.id {
+        let down = m.struck_tones.get().down
+        for k in 0..128u64 { if struck_key_down(down, k) { pitch = k.to_u32() } }
+    }
+    StruckShowBody {
+        shape: std.f64.clamp(m.value_now(x, catalog.STRK_SHAPE), 0.0, 6.0).to_u32()
+        shape_b: std.f64.clamp(m.value_now(x, catalog.STRK_SHAPE_B), 0.0, 6.0).to_u32()
+        morph: m.value_now(x, catalog.STRK_MORPH) / 100.0
+        size: m.value_now(x, catalog.STRK_SIZE) / 100.0
+        hardness: m.value_now(x, catalog.STRK_HARDNESS) / 100.0
+        position: m.value_now(x, catalog.STRK_POSITION) / 100.0
+        material: m.value_now(x, catalog.STRK_MATERIAL) / 100.0
+        ring: m.value_now(x, catalog.STRK_RING)
+        high_damp: m.value_now(x, catalog.STRK_HIGH_DAMP) / 100.0
+        bow: m.value_now(x, catalog.STRK_BOW) / 100.0
+        pitch
+        velocity: 0.8
+    }
+}
+
+/// Moves the ringing tones on. In silence they rest and ask for no frame.
+pub fn Model.shake_struck(mut m: Model, seconds: f64) {
+    let id = m.face.device
+    let tones = m.struck_tones.get()
+    if id != tones.device { tones = StruckTones { device: id } }
+    if id == 0 {
+        m.struck_tones.set(tones)
+        return
+    }
+    let .Some(d) = m.song.device(id) else {
+        m.struck_tones.set(tones)
+        return
+    }
+    if d.kind != catalog.STRUCK {
+        m.struck_tones.set(tones)
+        return
+    }
+    let x = m.heard(d.to_owned())
+    let track = 0u32
+    for t in m.song.project().tracks { if t.instrument is .Some(inst) && inst.id == id { track = t.id } }
+    let keys = if x.on { m.sounding_on(track) } else { [false; 128] }
+    if x.on && m.playing(track).now > 0.0 { m.light_from(session.Layer { of: track }, mut keys) }
+    let body = m.struck_show_body(x)
+    let (amps, t60s) = struck_show_modes(body)
+    let hit = false
+    let held = false
+    for k in 0..128u64 {
+        if keys[k] { held = true }
+        if keys[k] && !struck_key_down(tones.down, k) { hit = true }
+        tones.down = struck_set_key(mut tones.down, k, keys[k])
+    }
+    tones.held = held
+    if hit {
+        tones.age = 0.0
+        tones.live = amps
+        tones.ringing = true
+        m.stale = true
+    } else if tones.ringing {
+        tones.age += seconds
+        let bow_hold = held && body.bow > 0.0
+        let any = false
+        for mode in 0..STRUCK_SHOW_MODES {
+            let was = tones.live[mode]
+            let next = if bow_hold {
+                amps[mode]
+            } else if m.rotor.still {
+                // Less motion: the hit is seen, then the tones rest without flying.
+                0.0
+            } else {
+                amps[mode] * std.f64.exp(-STRUCK_SHOW_T60 * tones.age / std.num.max(t60s[mode], 0.015))
+            }
+            tones.live[mode] = if next < STRUCK_SHOW_REST * 0.01 { 0.0 } else { next }
+            if tones.live[mode] > 0.0 { any = true }
+            if tones.live[mode] != was { m.stale = true }
+        }
+        if !any { tones.ringing = false }
+    }
+    if tones.ringing && !m.rotor.still {
+        m.rotor.turns = true
+        m.stale = true
+    }
+    m.struck_tones.set(tones)
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+/// A sparkline of `values` in a box of `w` by `h`, in the colours of the window.
+/// Drawn as a line: the bars of the stock sparkline stay at least 2 pt high, which hides how a tone dies away.
+pub fn struck_sparkline<Msg>(mut v: ui.View<Msg>, key: str, values: [f32], w: f32, h: f32, faint: ui.Color, accent: ui.Color) {
+    let req_w = if std.f32.is_finite(w) && w > 4.0 { w } else { 64.0 }
+    let safe_w = req_w
+    let safe_h = if std.f32.is_finite(h) && h > 4.0 { h } else { 28.0 }
+    let count = std.num.min(values.len(), 48u64)
+    let usable_h = std.num.max(safe_h - 2.0, 1.0)
+
+    let lo: f32 = 0.0
+    let hi: f32 = 0.0
+    let seen: bool = false
+    for i in 0..count {
+        let sample = values[i]
+        if std.f32.is_finite(sample) {
+            if !seen {
+                lo = sample
+                hi = sample
+                seen = true
+            } else {
+                if sample < lo { lo = sample }
+                if sample > hi { hi = sample }
+            }
+        }
+    }
+    // Values already share one scale, so a quiet partial stays lower than a loud one.
+    let span = if hi > 1.0 { hi } else { 1.0 }
+
+    v.stack(key, ui.Box { w: px(safe_w.to_f64()), h: px(safe_h.to_f64()) }) { mut v =>
+        v.decorative()
+        v.canvas_static("line", ui.Size { w: safe_w, h: safe_h }, |mut c| {
+            if !seen || hi <= 0.000001 {
+                let y = safe_h - 2.0
+                c.line(ui.canvas.Pt.new(0.0, y), ui.canvas.Pt.new(safe_w, y), ui.canvas.StrokeStyle { width: 1.5, ink: faint.with_alpha(0.45) })
+            } else {
+                let last = if count > 1 { count - 1 } else { 1 }
+                for i in 0..last {
+                    let a = values[i]
+                    let b = if i + 1 < count { values[i + 1] } else { a }
+                    let na = if std.f32.is_finite(a) { std.f32.max(a, 0.0) / span } else { 0.0 }
+                    let nb = if std.f32.is_finite(b) { std.f32.max(b, 0.0) / span } else { 0.0 }
+                    let x0 = safe_w * i.to_f32() / last.to_f32()
+                    let x1 = safe_w * (i + 1).to_f32() / last.to_f32()
+                    let y0 = 1.0 + (1.0 - na) * usable_h
+                    let y1 = 1.0 + (1.0 - nb) * usable_h
+                    c.line(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y1), ui.canvas.StrokeStyle { width: 1.8, ink: accent })
+                }
+            }
+        })
+    }
+}
+
+/// Decay samples of one partial, scaled by how loud it is now against the loudest start.
+pub fn struck_show_curve(part: StruckShowPartial, now: f64, peak: f64, span: f64) -> [f32; 16] {
+    let scale = if peak > 0.0 { now / peak } else { 0.0 }
+    let out: [f32; 16] = [0.0; 16]
+    let last = STRUCK_SHOW_STEPS - 1
+    for k in 0..STRUCK_SHOW_STEPS {
+        let t = span * k.to_f64() / last.to_f64()
+        let env = part.start * std.f64.exp(-STRUCK_SHOW_T60 * t / std.num.max(part.t60, 0.015))
+        out[k] = (scale * env / std.num.max(part.start, 1.0e-12)).to_f32()
+    }
+    out
+}

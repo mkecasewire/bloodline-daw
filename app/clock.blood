@@ -98,6 +98,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.shake_strings(passed)
     m.shake_bass_guitar(passed)
     m.shake_mallets(passed)
+    m.shake_struck(passed)
     m.advance_juniper(passed)
     tick_practice(mut m)
     m.check_ears()
