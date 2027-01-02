@@ -1,0 +1,113 @@
+/// The Velocity picture against the mapping the effect uses.
+namespace app;
+
+priv fn velocity_defaults() -> Vec<f64> { [p.default for p in catalog.params(catalog.NOTE_VELOCITY)] }
+
+test "without a change the Velocity line is the diagonal" {
+    let p = velocity_defaults()
+    for i in 0..=20u64 {
+        let inn = i.to_f64() / 20.0
+        assert std.f64.abs(velocity_curve_out(p, inn) - inn) < 1.0e-9
+        let (low, high) = velocity_curve_band(p, inn)
+        assert std.f64.abs(low - inn) < 1.0e-9 && std.f64.abs(high - inn) < 1.0e-9
+    }
+}
+
+// A note track with Velocity open, and the plot of its picture.
+priv fn velocity_rig() -> (Rig, u32) {
+    let (r, track) = keyed(120.0)
+    r.m.use_keys(false)
+    let id = r.m.song.add_effect(track, catalog.NOTE_VELOCITY, 0) ?? 0
+    r.m.show_effects(track)
+    r.redraw()
+    assert edited(r) == id
+    (r, track)
+}
+
+priv fn velocity_at(r: Rig, inn: f64, out: f64) -> (f64, f64) {
+    let .Some(x) = r.m.song.device(edited(r)) else { assert false; return (0.0, 0.0) }
+    let .Some(plot) = r.m.velocity_frame(x.to_owned()) else { assert false; return (0.0, 0.0) }
+    velocity_spot(plot, inn, out)
+}
+
+test "each Velocity dot lies on the line, and dropped notes have none" {
+    let (r, track) = velocity_rig()
+    let id = edited(r)
+    for (index, value) in [(notefx.STRENGTH_CURVE, 0.4f64), (notefx.STRENGTH_RANDOM, 0.15), (notefx.STRENGTH_OUT_TO, 0.9)] { assert r.m.song.set_device_param(id, index, value) }
+    for key in [10.0f64, 40.0, 127.0] { r.m.hear_velocity(track, key / 127.0) }
+    let .Some(x) = r.m.song.device(id) else { assert false; return }
+    let device = x.to_owned()
+    let dots = r.m.velocity_dots(device)
+    assert [inn for (inn, _) in dots] == [10.0 / 127.0, 40.0 / 127.0, 1.0]
+    for (inn, out) in dots {
+        let (low, high) = velocity_curve_band(device.params, inn)
+        assert velocity_curve_out(device.params, inn) == out && out >= low && out <= high
+    }
+    assert r.m.song.set_device_param(id, notefx.STRENGTH_IN_FROM, 0.2) && r.m.song.set_device_param(id, notefx.STRENGTH_DROP, 1.0)
+    if r.m.song.device(id) is .Some(now) { assert r.m.velocity_dots(now.to_owned()).len() == 2 }
+    // Another track begins anew.
+    r.m.hear_velocity(track + 1, 0.5)
+    assert r.m.velocity_dots(device).is_empty()
+}
+
+test "the handles of Velocity are dragged on the page, and one undo takes a drag back" {
+    let (r, _) = velocity_rig()
+    let before = r.m.song.save()
+    r.drag(0, velocity_at(r, 1.0, 1.0), velocity_at(r, 0.8, 0.7))
+    assert std.f64.abs(shown_value(r, notefx.STRENGTH_IN_TO.to_u64()) - 0.8) < 0.01
+    assert std.f64.abs(shown_value(r, notefx.STRENGTH_OUT_TO.to_u64()) - 0.7) < 0.01
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+    r.drag(0, velocity_at(r, 0.0, 0.0), velocity_at(r, 0.1, 0.3))
+    assert std.f64.abs(shown_value(r, notefx.STRENGTH_IN_FROM.to_u64()) - 0.1) < 0.01
+    assert std.f64.abs(shown_value(r, notefx.STRENGTH_OUT_FROM.to_u64()) - 0.3) < 0.01
+    r.key(CTRL, 122.0)
+    // The line comes along with the hand in the middle.
+    r.drag(0, velocity_at(r, 0.5, 0.5), velocity_at(r, 0.5, 0.7))
+    if r.m.song.device(edited(r)) is .Some(x) { assert std.f64.abs(velocity_curve_out(x.params, 0.5) - 0.7) < 0.01 }
+    r.key(CTRL, 122.0)
+    assert r.m.song.set_device_param(edited(r), notefx.STRENGTH_FIXED, 1.0)
+    r.redraw()
+    r.drag(0, velocity_at(r, 0.5, 0.8), velocity_at(r, 0.5, 0.4))
+    assert std.f64.abs(shown_value(r, notefx.STRENGTH_VALUE.to_u64()) - 0.4) < 0.01 && shown_value(r, notefx.STRENGTH_CURVE.to_u64()) == 0.0
+}
+
+test "the Velocity picture hears the clips as they pass and the keys between them" {
+    let (r, track) = velocity_rig()
+    let played = [notes.Note { start: at, length: 0.5, pitch: 60, velocity } for (at, velocity) in [(0.0f64, 0.1f64), (1.0, 0.2), (2.0, 0.3), (3.0, 0.4)]]
+    assert r.m.song.add_note_clip(track, "Notes", 0.0, 4.0, played).is_some()
+    r.m.transport(0.0, true)
+    // Two beats in a second.
+    for _ in 0..8 { pass(mut r, 0.1) }
+    r.m.hear_velocity(track, 0.9)
+    for _ in 0..4 { pass(mut r, 0.1) }
+    assert r.m.velocity_heard.notes == [0.1, 0.2, 0.9, 0.3]
+    // They stay when the song stops, and a jump past notes does not play them.
+    r.m.transport(0.0, false)
+    pass(mut r, 0.1)
+    assert r.m.velocity_heard.notes.len() == 4
+    r.m.transport(1.75, true)
+    pass(mut r, 0.1)
+    assert r.m.velocity_heard.notes.len() == 4
+    for _ in 0..30 { r.m.hear_velocity(track, 0.6) }
+    assert r.m.velocity_heard.notes.len() == VELOCITY_DOTS
+}
+
+// How many dots are painted with their middle there.
+priv fn velocity_painted(r: Rig, x: f64, y: f64) -> u64 {
+    let found: u64 = 0
+    for q in r.s.shell.core.fb.quads {
+        let rect = std.simd.f32x4.to_array(q.rect)
+        if rect[2] == 7.0 && rect[3] == 7.0 && std.f64.abs(rect[0].to_f64() + 3.5 - x) < 1.6 && std.f64.abs(rect[1].to_f64() + 3.5 - y) < 1.6 { found += 1 }
+    }
+    found
+}
+
+test "a played key is painted as a dot on the line of Velocity" {
+    let (r, track) = velocity_rig()
+    let (x, y) = velocity_at(r, 0.3, 0.3)
+    assert velocity_painted(r, x, y) == 0
+    r.m.hear_velocity(track, 0.3)
+    r.redraw()
+    assert velocity_painted(r, x, y) == 1
+}

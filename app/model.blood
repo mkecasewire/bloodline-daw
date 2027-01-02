@@ -1069,6 +1069,7 @@ pub struct Model {
     pub delay_scale: f64 = 4.0
     /// The panel of the chosen equaliser point.
     pub eq_points: EqPoints = EqPoints {}
+    pub velocity_heard: VelocityHeard = VelocityHeard {}
     pub learning: NoiseLearning = NoiseLearning {}
     /// The loopers that have memory in the engine.
     pub loops: Vec<LoopNow> = []

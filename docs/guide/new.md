@@ -108,6 +108,7 @@ takes the marks away.
 - **See the Channel strip as the sound runs.** Cut, gate, compressor, tone, warmth and level open and close, each with its switch. A closed part still shows a small curve, needle or lamp. **Tone first** puts the tone before the compressor. Which parts are open stays with you, not with the song. See [Each effect in detail](each-effect.md).
 - **See what Bass and air adds.** A bar for each octave shows your sound in grey and what came in addition in colour:
   the octave below, the overtones and the air. A line marks where the small loudspeaker of a phone begins to play.
+- **See how Velocity turns what you play into what the instrument gets.** The picture beside its settings is the line from in to out, with the last notes as dots. Drag the ends or the middle. See [Effects on notes](note-effects.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

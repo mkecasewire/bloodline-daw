@@ -1734,7 +1734,7 @@ const livePlay = createLivePlay({
   },
   express: audio.express,
   onNote(note) {
-    ui.exports.app_live_note(ui.handle, note.pitch, note.type === 'on')
+    ui.exports.app_live_note(ui.handle, note.pitch, note.velocity ?? 0, note.type === 'on')
     ui.exports.app_step_note?.(ui.handle, note.pitch, note.velocity ?? 0, note.type === 'on')
     ui.wake()
   },
