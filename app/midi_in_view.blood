@@ -35,6 +35,16 @@ pub enum MidiInMsg {
     EndTest
     /// Takes over what the test found.
     Use
+    /// The plain list of messages, or the glance of each key and knob.
+    Plain { on: bool }
+    /// Filter by a device that has been seen, or −1 for all.
+    FilterDevice { at: i32 }
+    /// Filter by a channel from 0, or −1 for all.
+    FilterChannel { channel: i32 }
+    /// A pointer, keyboard or sort action of the glance table.
+    Table { event: poraui.ListEvent }
+    /// Gives the chosen knob to the volume of the chosen track, if the app can already do that.
+    Give
 }
 
 /// A device and what it was told to do differently.
@@ -68,6 +78,17 @@ priv struct MidiInTest {
     modulation: bool = false
 }
 
+/// One key, knob, pedal or other control, with the value it has now.
+priv struct MidiInThing {
+    device: str
+    channel: i32
+    kind: i32
+    id: i32
+    value: i32
+    time: f64
+    words: str
+}
+
 /// What the view holds. All but the devices is gone when it closes.
 pub struct MidiInView {
     open: bool = false
@@ -82,6 +103,22 @@ pub struct MidiInView {
     /// Whether a test runs, and what it found.
     trying: bool = false
     trial: MidiInTest = MidiInTest {}
+    /// One line for each thing that has moved.
+    things: Vec<MidiInThing> = []
+    /// Names of devices that have been seen, including any that were unplugged.
+    seen: Vec<str> = []
+    /// Names of devices that were seen and are not connected now.
+    gone: Vec<str> = []
+    /// The plain list of messages, behind a switch.
+    plain: bool = false
+    /// Filter by a seen device, or −1 for all.
+    filter_device: i32 = -1
+    /// Filter by a channel from 0, or −1 for all.
+    filter_channel: i32 = -1
+    /// Time of the latest message, in milliseconds.
+    now: f64 = 0.0
+    /// The chosen line of the glance, if any.
+    picked: Option<str> = .None
 }
 
 priv fn on_midi_in(mut m: Model, msg: MidiInMsg) {
@@ -113,6 +150,11 @@ priv fn on_midi_in(mut m: Model, msg: MidiInMsg) {
         }
         .EndTest => m.midi_in.trying = false
         .Use => use_midi_in_test(mut m)
+        .Plain { on } => { m.midi_in.plain = on }
+        .FilterDevice { at } => { m.midi_in.filter_device = at }
+        .FilterChannel { channel } => { m.midi_in.filter_channel = channel }
+        .Table { event } => midi_in_table_event(mut m, event)
+        .Give => give_midi_in_knob(mut m)
     }
     m.stale = true
 }
@@ -167,11 +209,15 @@ priv fn take_midi_in_devices(mut m: Model, text: str) -> bool {
         if curve > 2 { return false }
         devices.push(MidiInDevice { name: parts[3].clone(), curve, turned: parts[1] == "1", without })
     }
-    let before = std.text.join([d.name.clone() for d in m.midi_in.devices], "\n")
-    if before != std.text.join([d.name.clone() for d in devices], "\n") {
-        // The places of the devices are others now.
-        m.midi_in = MidiInView { open: true }
+    let names = [d.name.clone() for d in devices]
+    for name in names {
+        if !m.midi_in.seen.contains(name) { m.midi_in.seen.push(name.clone()) }
+        m.midi_in.gone.retain({ n => n != name })
     }
+    for old in m.midi_in.devices {
+        if !names.contains(old.name) && !m.midi_in.gone.contains(old.name) { m.midi_in.gone.push(old.name.clone()) }
+    }
+    if m.midi_in.at >= devices.len() { m.midi_in.at = 0 }
     m.midi_in.devices = move devices
     m.stale = true
     true
@@ -195,12 +241,90 @@ priv fn take_midi_in(mut m: Model, words: [f64]) -> bool {
 
 priv fn hear_midi_in(mut x: MidiInView, names: NoteNames, device: u64, time: f64, status: i32, a: i32, b: i32) {
     if status < 128 { return }
-    if status == 248 { tick_midi_in(mut x, device, time); return }
+    if time > x.now { x.now = time }
+    if status == 248 { tick_midi_in(mut x, device, time); note_midi_in_thing(mut x, names, device, time, status, a, b); return }
     say_midi_in(mut x, device, midi_in_words(names, status, a, b), false)
+    note_midi_in_thing(mut x, names, device, time, status, a, b)
     let kind = status / 16
     if kind == 9 && b > 0 { if !x.keys.contains(a) { x.keys.push(a) } }
     else if kind == 8 || kind == 9 { x.keys.retain({ k => k != a }) }
     if x.trying { try_midi_in(mut x.trial, device, status, a, b) }
+}
+
+// One line for each thing: this key, this knob, this pedal.
+priv fn note_midi_in_thing(mut x: MidiInView, names: NoteNames, device: u64, time: f64, status: i32, a: i32, b: i32) {
+    if device >= x.devices.len() { return }
+    let name = x.devices[device].name.clone()
+    if !x.seen.contains(name) { x.seen.push(name.clone()) }
+    let (kind, id, channel, value) = midi_in_thing_of(status, a, b)
+    let words = midi_in_thing_words(names, status, a, b)
+    if x.things.view_of().find_index({ t => t.device == name && t.channel == channel && t.kind == kind && t.id == id }) is .Some(i) {
+        x.things[i].value = value
+        x.things[i].time = time
+        x.things[i].words = move words
+        return
+    }
+    x.things.push(MidiInThing { device: name, channel, kind, id, value, time, words })
+}
+
+priv fn midi_in_thing_of(status: i32, a: i32, b: i32) -> (i32, i32, i32, i32) {
+    if status >= 240 { return (status, 0, -1, 0) }
+    let kind = status / 16
+    let channel = status % 16
+    if kind == 8 || kind == 9 { return (9, a, channel, if kind == 9 { b } else { 0 }) }
+    if kind == 10 { return (10, a, channel, b) }
+    if kind == 11 { return (11, a, channel, b) }
+    if kind == 12 { return (12, a, channel, a) }
+    if kind == 13 { return (13, 0, channel, a) }
+    let bend = b * 128 + a
+    (14, 0, channel, (bend / 128))
+}
+
+priv fn midi_in_thing_words(names: NoteNames, status: i32, a: i32, b: i32) -> str {
+    if status == 248 { return "Clock" }
+    if status >= 240 {
+        return match status { 250 => "Start", 251 => "Go on", 252 => "Stop", 242 => "Place in the song", 255 => "Reset", _ => "Another message" }
+    }
+    match status / 16 {
+        8 | 9 | 10 => names.pitch(a)
+        11 => match a { 64 => "Pedal", 1 => "Modulation wheel", 120 | 123 => "All notes off", _ => "Knob $a" }
+        12 => "Sound"
+        13 => "Pressure"
+        _ => "Pitch wheel"
+    }
+}
+
+priv fn midi_in_device_here(x: MidiInView, name: str) -> bool {
+    x.devices.any({ d => d.name == name })
+}
+
+priv fn midi_in_table_event(mut m: Model, event: poraui.ListEvent) {
+    if event is .Pick(index) {
+        let shown = midi_in_shown_things(m.midi_in)
+        if index < shown.len() { m.midi_in.picked = .Some(midi_in_thing_key(shown[index])) }
+    }
+}
+
+priv fn midi_in_shown_things(x: MidiInView) -> Vec<MidiInThing> {
+    [t.clone() for t in x.things if midi_in_thing_shown(x, t)]
+}
+
+priv fn give_midi_in_knob(mut m: Model) {
+    let .Some(key) = m.midi_in.picked else { return }
+    let .Some(i) = m.midi_in.things.view_of().find_index({ t => midi_in_thing_key(t) == key }) else { return }
+    let thing = m.midi_in.things[i]
+    if thing.kind != 11 { return }
+    let track = m.track ?? 0
+    let of = session.Control { track, target: 0, param: session.VOLUME }
+    if can_assign_controller(of) || m.is_link(of) {
+        m.on_controllers(.Learn { of })
+        m.menu = .MidiIn
+        m.notice = "Move that knob to assign ${m.controllers.learning}. Esc cancels."
+    }
+}
+
+priv fn midi_in_thing_key(t: MidiInThing) -> str {
+    "${t.device}:${t.channel}:${t.kind}:${t.id}"
 }
 
 priv fn say_midi_in(mut x: MidiInView, device: u64, move text: str, clock: bool) {
@@ -286,24 +410,7 @@ priv fn try_midi_in(mut t: MidiInTest, device: u64, status: i32, a: i32, b: i32)
 // Drawing
 
 priv fn midi_in_panel(mut v: ui.View<Msg>, m: Model) {
-    let x: view MidiInView = m.midi_in
-    panel(mut v, m, (m.w - MIDI_IN_W) / 2.0, std.f64.max(0.0, (m.h - MIDI_IN_H) / 2.0), MIDI_IN_W, MIDI_IN_H) { mut v =>
-        v.col("midi-in", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
-            whole_line(mut v, "title", "What comes in", 13.0, ui.FACE_SEMIBOLD, TEXT)
-            let about = if x.devices.is_empty() { "No MIDI device is connected. Plug one in, and allow MIDI if asked." } else { "Press a key, a pedal or a knob. The newest message is first. What you play sounds and is recorded as always." }
-            whole_line(mut v, "about", about, 11.0, 0, DIM_TEXT)
-            v.stack("keys", ui.Box { w: .Fill, h: px(46.0) }) { mut v => paint_midi_in_keys(mut v, x.keys, MIDI_IN_W - 28.0, 46.0) }
-            v.stack("said", ui.Box { w: .Fill, h: px(210.0) }) { mut v => if x.trying { midi_in_test(mut v, x, x.trial) } else { midi_in_said(mut v, x) } }
-            if x.at < x.devices.len() { midi_in_settings(mut v, x, x.devices[x.at]) }
-            v.space()
-            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
-                if x.trying { button(mut v, "list", "Back to the messages", .Plain, 150.0, 26.0, false, Msg.MidiIn { msg: .EndTest }) }
-                else if !x.devices.is_empty() { button(mut v, "test", "Test my keyboard", .On, 130.0, 26.0, false, Msg.MidiIn { msg: .Test }) }
-                v.space()
-                button(mut v, "close", "Close", .Plain, 80.0, 26.0, false, Msg.Escape)
-            }
-        }
-    }
+    midi_in_look_panel(mut v, m)
 }
 
 priv fn paint_midi_in_keys(mut v: ui.View<Msg>, keys: [i32], w: f64, h: f64) {

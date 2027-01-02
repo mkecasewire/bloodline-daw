@@ -91,6 +91,47 @@ test "the settings of each device can be set by hand" {
     assert asked(mut r) == "332:1002 332:1011 332:1036 332:2000 332:2010 332:2031"
 }
 
+test "fifty messages of a wheel are one line" {
+    let r = midi_in_rig()
+    for i in 0..50 { midi_in_send(mut r, 0.0, [176.0, 21.0, (20.0 + i.to_f64())]) }
+    assert r.m.midi_in.things.len() == 1
+    assert r.m.midi_in.things[0].words == "Knob 21" && r.m.midi_in.things[0].value == 69
+    assert r.m.midi_in.said.len() == 40
+}
+
+test "a device that is unplugged stays, pale" {
+    let r = midi_in_rig()
+    midi_in_send(mut r, 1.0, [176.0, 21.0, 64.0])
+    assert r.m.midi_in.things.len() == 1 && midi_in_device_here(r.m.midi_in, "Pads")
+    assert take_midi_in_devices(mut r.m, "1\t0\t-1\tKeys")
+    r.redraw()
+    assert r.m.midi_in.devices.len() == 1 && r.m.midi_in.things.len() == 1
+    assert !midi_in_device_here(r.m.midi_in, "Pads") && r.m.midi_in.gone.contains("Pads")
+    assert r.m.midi_in.seen.contains("Pads")
+}
+
+test "closing stops listening" {
+    let r = midi_in_rig()
+    midi_in_send(mut r, 0.0, [144.0, 48.0, 84.0])
+    r.press_button("Close")
+    assert asked(mut r) == "332:0" && !r.m.midi_in.open
+    assert !take_midi_in(mut r.m, [0.0, 1.0, 144.0, 48.0, 84.0])
+}
+
+test "the plain list stays behind a switch, and chips filter by device" {
+    let r = midi_in_rig()
+    midi_in_send(mut r, 0.0, [144.0, 48.0, 84.0])
+    midi_in_send(mut r, 1.0, [176.0, 21.0, 64.0])
+    assert r.controls("Plain list").len() == 1
+    r.press_button("Plain list")
+    assert r.m.midi_in.plain
+    r.press_button("Plain list")
+    assert !r.m.midi_in.plain
+    r.press_button("Pads")
+    assert r.m.midi_in.filter_device == 1
+    assert midi_in_shown_things(r.m.midi_in).len() == 1
+}
+
 test "damaged MIDI reports change nothing" {
     let r = midi_in_rig()
     let nan = 0.0f64 / 0.0

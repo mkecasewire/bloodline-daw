@@ -263,8 +263,9 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
 - **Turn what is open with the knobs of your controller.** Turn eight knobs once, and from then on they move the main
   settings of the instrument or effect in front of you. Numbers in the panel show which knob does what. [Knobs of a
   controller follow the open panel…](app) See [Play an instrument](playing.md).
-- **See what your keyboard sends.** Every key, pedal and knob in plain words, and a short test that offers a better
-  answer to your touch or turns the pedal round. [What comes in from MIDI…](app) See [Play an instrument](playing.md).
+- **See what your keyboard sends.** One line for each key, pedal and knob, with its value now as a bar and when it last
+  moved. Chips filter by device and channel. The plain list of messages stays behind a switch. A short test still offers a
+  better answer to your touch or turns the pedal round. [What comes in from MIDI…](app) See [Play an instrument](playing.md).
 - **Bend one note of a chord on almost every instrument.** Strings, winds, voices, electric piano, grains and more
   follow each finger of an MPE keyboard and each pitch line that you draw. Press harder for more breath, another vowel
   or a brighter tone. [Draw the pitch of single notes, on or off](app) See [Play an instrument](playing.md).
