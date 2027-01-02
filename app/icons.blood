@@ -1,0 +1,44 @@
+/// The icons of Bloodline, by their names in the lists of `art/icons/`. The page paints them, see `web/blood-ui/icons.js`.
+namespace app;
+
+/// An icon `size` high and wide in a colour. `glyph` is a name of a list in `art/icons/`, and with " on" behind it the filled icon.
+/// `tools/icons.test.mjs` reads the names in the calls: write them out there, or in a function whose name ends in `_glyph`.
+pub fn icon(mut v: ui.View<Msg>, key: str, glyph: str, size: f64, ink: u32) {
+    v.stack(key, ui.Box { w: px(size), h: px(size) }) { mut v =>
+        v.decorative()
+        write(mut v, "\u{4}$glyph", 0.0, 0.0, size, size, if ink == WHITE { CHALK } else { ink }, ui.Font.sized(1.0, 0))
+    }
+}
+
+/// The same in the middle of a box, from a whole pixel on.
+pub fn icon_within(mut v: ui.View<Msg>, glyph: str, w: f64, h: f64, size: f64, ink: u32) {
+    let pad = ui.Insets { left: std.f64.floor((w - size) / 2.0).to_f32(), top: std.f64.floor((h - size) / 2.0).to_f32(), right: 0.0, bottom: 0.0 }
+    v.col("icon", ui.Box { w: px(w), h: px(h), pad }) { mut v => v.decorative(); icon(mut v, "glyph", glyph, size, ink) }
+}
+
+/// The icon on a button: an outline, and filled while the button is on.
+pub fn icon_on_button(mut v: ui.View<Msg>, glyph: str, w: f64, h: f64, size: f64, look: Look) {
+    icon_within(mut v, if look is .On | .Record { "$glyph on" } else { glyph }, w, h, size, colours(look).2)
+}
+
+// Where the playhead is between two beats that the time signature counts, from 0 to 2. `.None` while nothing may move.
+priv fn Model.beat_pair(m: Model) -> Option<f64> {
+    if !m.clock.playing || m.prefs.calm { return .None }
+    let beat = m.playhead()
+    .Some(std.f64.rem_euclid(beat / m.bars().change(beat).note(), 2.0))
+}
+
+/// The metronome, whose arm is at one side on each beat while it clicks.
+pub fn Model.metronome_glyph(m: Model) -> str {
+    let .Some(at) = m.beat_pair() else { return "metronome" }
+    if !m.song.project().metronome || !m.clicks.in_song { return "metronome" }
+    let side = std.f64.cos(std.f64.PI * at)
+    if side > 0.5 { "metronome-left" } else if side < -0.5 { "metronome-right" } else { "metronome" }
+}
+
+/// The mark for recording, which grows on each beat of a recording.
+pub fn Model.record_glyph(m: Model, on: bool) -> str {
+    let .Some(at) = m.beat_pair() else { return "record" }
+    let part = std.f64.rem_euclid(at, 1.0)
+    if !on { "record" } else if part < 0.25 { "record-high" } else if part < 0.5 { "record" } else { "record-low" }
+}

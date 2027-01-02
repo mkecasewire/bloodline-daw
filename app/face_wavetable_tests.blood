@@ -24,3 +24,31 @@ test "wavetable face shows every setting and a position dial edits the song" {
     assert turned_to(r, catalog.WT_POSITION_A) > before
     assert r.m.song.undo() && turned_to(r, catalog.WT_POSITION_A) == before
 }
+
+test "wavetable face after turning position and cutoff matches a freshly opened face" {
+    let (w, h) = WAVETABLE_FACE
+    for (index, name, delta) in [(catalog.WT_POSITION_A, "Osc A position", -32.0f64), (catalog.WT_CUTOFF, "Low-pass cutoff", 32.0)] {
+        let r = table_rig(w, h)
+        r.m.face.device = edited(r)
+        r.m.face.front = true
+        r.redraw()
+        let before = turned_to(r, index)
+        let initial = face_stroke_words(r.s.shell.core.fb.strokes.view_of())
+        let (x, y, cw, ch) = r.control(name)
+        let centre = (x + cw / 2.0, y + ch / 2.0)
+        r.drag(0, centre, (centre.0, centre.1 + delta))
+        r.redraw()
+        let value = turned_to(r, index)
+        assert value != before
+        let after = face_stroke_words(r.s.shell.core.fb.strokes.view_of())
+        assert after != initial
+
+        let fresh = table_rig(w, h)
+        let id = edited(fresh)
+        assert fresh.m.song.set_device_param(id, index, value)
+        fresh.m.face.device = id
+        fresh.m.face.front = true
+        fresh.redraw()
+        assert after == face_stroke_words(fresh.s.shell.core.fb.strokes.view_of())
+    }
+}

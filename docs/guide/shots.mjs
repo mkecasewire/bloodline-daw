@@ -90,7 +90,7 @@ try {
   await shot('launcher', 'Launch', tools)
   await shot('playing', 'Keyboard: play an instrument', tools)
   await shot('sound', 'Open preferences', tools)
-  await shot('shortcuts', '?', tools)
+  await shot('shortcuts', 'Keyboard shortcuts', tools)
   await click('Open preferences')
   const plugins = await button('Plugins').boundingBox()
   await shot('plugins', plugins, { x: plugins.x - 12, y: plugins.y - 144, width: 154, height: 230 })
