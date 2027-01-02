@@ -1,0 +1,98 @@
+/// Four suggestions of Ideas, side by side: each card shows its notes, what it was made for, and a pin.
+namespace app;
+
+priv const CARD_GAP: f64 = 8.0
+
+/// Draws the four cards under the parts. While one is being made, a skeleton stands in its place.
+pub fn draw_idea_cards(mut v: ui.View<Msg>, m: Model) {
+    let w = ideas_w(m)
+    let inner = w - 32.0
+    let across = if inner >= 640.0 { 4u64 } else { 2u64 }
+    let card_w = (inner - CARD_GAP * (across - 1).to_f64()) / across.to_f64()
+    let rows = (IDEA_CARDS + across - 1) / across
+    let band = cards_h(m)
+    let card_h = (band - 8.0 - CARD_GAP * (rows - 1).to_f64()) / rows.to_f64()
+    placed(mut v, "cards", 16.0, 352.0) { mut v =>
+        v.col("grid", ui.Box { w: px(inner), h: px(band - 8.0), gap: CARD_GAP.to_f32() }) { mut v =>
+            for row in 0..rows {
+                v.row_ix(row, ui.Box { w: .Fill, h: px(card_h), gap: CARD_GAP.to_f32() }) { mut v =>
+                    for col in 0..across {
+                        let i = row * across + col
+                        if i >= IDEA_CARDS { return }
+                        v.stack_ix(i, ui.Box { w: px(card_w), h: px(card_h) }) { mut v => draw_idea_card(mut v, m, i, card_w, card_h) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_idea_card(mut v: ui.View<Msg>, m: Model, i: u64, card_w: f64, card_h: f64) {
+    let t = pora_theme(m)
+    if i >= m.ideas.cards.len() { return }
+    let c = m.ideas.cards[i]
+    let n = i + 1
+    let chosen = m.ideas.chosen.to_u64() == i
+    let making = m.ideas.stage is .Making && m.ideas.heard is .Some(h) && h.to_u64() == i
+    let pad = 6.0
+    let short = card_h < 140.0
+    let pic_h = if short { 22.0 } else { 36.0 }
+    let pic_w = card_w - pad * 2.0
+    let pic_w32 = pic_w.to_f32()
+    let pic_h32 = pic_h.to_f32()
+    poraui.card(mut v, "card", t, poraui.Card { width: px(card_w), padding: 6.0, gap: 4.0, bordered: true }, |mut v| {
+        if !short {
+            poraui.card_header(mut v) { mut v =>
+                poraui.card_title(mut v, "Idea $n", t)
+            }
+        }
+        poraui.card_content(mut v) { mut v =>
+            if making {
+                poraui.skeleton(mut v, "wait", t, pic_w32, pic_h32)
+            } else {
+                draw_idea_notes_picture(mut v, m, i, pic_w, pic_h)
+            }
+            v.row("chips", ui.Box { w: .Fill, h: .Hug, gap: 4.0 }) { mut v =>
+                // A chip is a few pixels narrower than its text, so without the space the last letter would be cut off.
+                poraui.chip(mut v, "key", "${m.tone(c.tonic.to_i32())} ${MODES[c.mode.to_u64()]} ", t, poraui.Chip { size: .Sm })
+                poraui.chip(mut v, "tempo", "${tempo_text(m.tempo_here().bpm)} ", t, poraui.Chip { size: .Md })
+            }
+            poraui.chip(mut v, "kind", "${style_text(c.style)} ", t, poraui.Chip { size: .Sm })
+        }
+        poraui.card_footer(mut v) { mut v =>
+            button(mut v, "pick", "Idea $n", if chosen { .On } else { .Plain }, 48.0, 22.0, false, Msg.Idea { action: .Pick { index: i.to_u32() } })
+            value_button(mut v, "hear", "Listen to idea $n", "▶", .Plain, 22.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.Idea { action: .Hear { index: i.to_u32() } })
+            value_button(mut v, "pin", if c.pin { "Unpin idea $n" } else { "Pin idea $n" }, if c.pin { "Unpin" } else { "Pin" }, if c.pin { .On } else { .Plain }, 44.0, 22.0, ui.Font.aligned(11.0, 0, .Center), Msg.Idea { action: .Pin { index: i.to_u32() } })
+        }
+    })
+}
+
+// A small picture of the notes of every part that is on.
+priv fn draw_idea_notes_picture(mut v: ui.View<Msg>, m: Model, card: u64, w: f64, h: f64) {
+    v.stack("notes", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        block(mut v, 0.0, 0.0, w, h, rgb(LANE))
+        let beats = std.f64.max(m.idea_beats_of(card), 0.25)
+        let lo = 127i32
+        let hi = 0i32
+        let drawn: Vec<(u64, Vec<notes.Note>)> = []
+        for part in 0..PARTS.len() {
+            if !m.ideas.parts[part] { continue }
+            let xs = m.idea_notes_of(card, part) ?? []
+            for n in xs { lo = std.num.min(lo, n.pitch); hi = std.num.max(hi, n.pitch) }
+            drawn.push((part, xs))
+        }
+        if hi < lo { lo = 60; hi = 72 }
+        let span = std.num.max(hi - lo, 1).to_f64()
+        for (part, xs) in drawn {
+            let colour = track_colour(PART_COLOURS[part])
+            for n in xs {
+                let x = n.start / beats * w
+                let nw = std.f64.max(1.0, n.length / beats * w)
+                let y = (hi - n.pitch).to_f64() / span * (h - 3.0)
+                block(mut v, x, y, nw, 2.0, colour)
+            }
+        }
+        let pick = invisible(mut v)
+        v.button_box("see", "Notes of idea ${card + 1}", .Fill, .Fill, pick, Msg.Idea { action: .Pick { index: card.to_u32() } })
+    }
+}

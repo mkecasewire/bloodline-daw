@@ -1,0 +1,118 @@
+/// Four suggestions side by side: a pin, what is added, and the time to make them.
+namespace app;
+
+test "a pinned idea stays when new ones are made" {
+    let r = idea_rig()
+    r.press_button("Pin idea 1")
+    assert r.m.ideas.cards[0].pin
+    let kept = r.m.ideas.cards[0]
+    let others = [r.m.ideas.cards[i].seed for i in 1..4u64]
+    r.press_button("Another idea")
+    assert r.m.ideas.cards[0].pin && r.m.ideas.cards[0].seed == kept.seed && r.m.ideas.cards[0].seeds == kept.seeds
+    for i in 1..4u64 { assert r.m.ideas.cards[i].seed != others[i - 1] && !r.m.ideas.cards[i].pin }
+}
+
+test "what is added is exactly what was heard" {
+    let r = idea_rig()
+    r.press_button("Idea 2")
+    assert r.m.ideas.chosen == 1
+    r.press_button("Listen")
+    r.m.idea_progress(1.0)
+    r.redraw()
+    let heard = [r.m.idea_notes(i) ?? [] for i in 0..4u64]
+    r.press_button("Add to song")
+    assert r.m.picked.len() == 4
+    for i in 0..4u64 {
+        assert (r.m.song.clip_notes(r.m.picked[i]) ?? []).to_vec() == heard[i]
+    }
+}
+
+test "four ideas take no more than four times the time of one" {
+    let r = idea_rig()
+    r.m.ideas.bars = 16
+    for part in 0..4u64 { let _ = r.m.idea_notes_of(0, part) }
+    let t0 = std.perf.now_ns()
+    for part in 0..4u64 { let _ = r.m.idea_notes_of(0, part) }
+    let one = std.perf.now_ns() - t0
+    let t1 = std.perf.now_ns()
+    for card in 0..4u64 { for part in 0..4u64 { let _ = r.m.idea_notes_of(card, part) } }
+    let four = std.perf.now_ns() - t1
+    // A little slack for the clock; four of the same work must not cost more than four times one.
+    assert four <= one * 4 + one / 2 + 2000000
+}
+
+test "playing one idea makes the other at once and keeps the first until the host starts it" {
+    let r = idea_rig()
+    r.press_button("Listen to idea 1")
+    r.m.idea_progress(1.0)
+    r.redraw()
+    assert r.m.ideas.stage is .Playing && r.m.ideas.heard is .Some(0)
+    let first = r.m.ideas.asked.clone()
+    r.press_button("Listen to idea 2")
+    // The next idea is asked for at once; the card that plays stays chosen until the host reports it.
+    assert r.m.ideas.pending is .Some(1) && r.m.ideas.asked != first && r.m.ideas.chosen == 0 && r.m.ideas.heard is .Some(0)
+    assert r.m.idea_request().contains("\"atBar\":true")
+    r.m.idea_progress(1.0)
+    assert r.m.ideas.pending is .None && r.m.ideas.chosen == 1 && r.m.ideas.heard is .Some(1)
+    // The card that has just begun plays on: it is not asked for a second time.
+    r.m.effects.clear()
+    r.redraw()
+    assert r.m.ideas.stage is .Playing
+    assert !r.m.effects.view_of().any({ e => e.0 == HEAR_IDEA })
+}
+
+test "adding as audio while a card waits for the bar adds the one that is heard" {
+    let r = idea_rig()
+    r.press_button("Add as audio")
+    r.press_button("Listen to idea 1")
+    r.m.idea_progress(1.0)
+    r.redraw()
+    let heard = r.m.idea_request()
+    r.press_button("Listen to idea 2")
+    assert r.m.idea_request() != heard
+    r.press_button("Add to song")
+    assert r.m.ideas.stage is .Adding && r.m.idea_request() == heard
+}
+
+test "choosing a card while another plays waits for the bar" {
+    let r = idea_rig()
+    r.press_button("Listen to idea 1")
+    r.m.idea_progress(1.0)
+    r.redraw()
+    let first = r.m.ideas.asked.clone()
+    r.press_button("Idea 2")
+    assert r.m.ideas.chosen == 0 && r.m.ideas.pending is .Some(1) && r.m.ideas.asked != first
+}
+
+test "a pinned waltz keeps its metre, bars and feel" {
+    let r = idea_rig()
+    r.press_button("Style of the idea")
+    r.press_button("Waltz (3/4)")
+    r.press_button("8 bars")
+    r.press_button("Busy")
+    r.press_button("Pin idea 1")
+    let kept = [r.m.idea_notes_of(0, i) ?? [] for i in 0..4u64]
+    let beats = r.m.idea_beats_of(0)
+    r.press_button("Style of the idea")
+    r.press_button("Backbeat")
+    r.press_button("4 bars")
+    r.press_button("Calm")
+    r.redraw()
+    assert r.m.ideas.cards[0].pin && r.m.ideas.cards[0].style == 10 && r.m.ideas.cards[0].bars == 8
+    assert r.m.idea_beats_of(0) == beats
+    for i in 0..4u64 { assert (r.m.idea_notes_of(0, i) ?? []) == kept[i] }
+}
+
+test "a pinned card is heard and added at the tempo of the song" {
+    let r = idea_rig()
+    r.press_button("Pin idea 1")
+    let (x, y, w, h) = r.control("Tempo, beats per minute")
+    r.drag(0, (x + w / 2.0, y + h / 2.0), (x + w / 2.0, y + h / 2.0 - 20.0))
+    let bpm = r.m.bpm().start()
+    assert bpm != 120.0
+    assert r.m.idea_request().contains("\"bpm\":${std.json.encode(bpm)}")
+    r.press_button("Listen")
+    r.m.idea_progress(1.0)
+    r.redraw()
+    assert r.m.idea_request().contains("\"bpm\":${std.json.encode(bpm)}")
+}
