@@ -1,0 +1,381 @@
+/// The picture of Which notes: the field of keys and strengths that plays, and the notes of the last beats as points in it.
+namespace app;
+
+/// The place behind the settings, which a drag inside the field takes: it moves all four of its limits.
+pub const WHICH_FIELD: u32 = 9
+/// A note stays in the picture for so many beats after it began.
+priv const WHICH_BEATS: f64 = 4.0
+/// Most notes of the hand that stay in the picture.
+priv const WHICH_HAND: u64 = 8
+/// Play the others softly begins with this strength, in percent.
+priv const WHICH_SOFT: f64 = 30.0
+priv const WHICH_KEYS: f64 = 128.0
+priv const WHICH_HEAD_H: f64 = 26.0
+// Under the field: the names of the keys, the two sliders and what became of the last note.
+priv const WHICH_NAMES_H: f64 = 15.0
+priv const WHICH_SLIDER_H: f64 = 24.0
+priv const WHICH_LAST_H: f64 = 20.0
+// The middle of a thumb of a slider at its end.
+priv const WHICH_THUMB: f64 = 12.0
+// The rate of the effects that follow the hand. They only count and compare, so the lowest will do.
+priv const WHICH_RATE: f64 = 8000.0
+
+/// A note in the picture.
+@derive(Copy, Eq, Show)
+pub struct WhichPoint {
+    pub pitch: u32
+    pub velocity: f64
+    /// See `session.WhichNote`.
+    pub plays: bool
+    pub counted: bool
+    /// It sounds now, or would if it had come through.
+    pub down: bool
+}
+
+/// What the picture knows of the open effect.
+pub struct WhichNow {
+    priv device: u32 = 0
+    priv cell: u32 = 0
+    priv rev: u64 = 0
+    /// What is in the clips, in order of start.
+    priv notes: Vec<session.WhichNote> = []
+    /// What the hand played last, each with its beat.
+    priv hand: Vec<(f64, WhichPoint)> = []
+    priv pass: Option<WhichHand> = .None
+}
+
+// The effect as the engine has it for the hand, and once more without its limit for how many sound, which tells why a note is missing.
+priv struct WhichHand {
+    device: u32
+    real: notefx.Effect
+    counts: notefx.Effect
+    beat: f64
+    now: u64
+    playing: bool
+}
+
+// Notes
+
+/// Finds the notes of the clips anew after a change. Called before each frame.
+pub fn Model.sync_which(mut m: Model) {
+    let (device, track) = if m.dock is .Some(d) && !d.instrument && m.song.device(d.device) is .Some(x) && x.kind == catalog.NOTE_PASS { (x.id, d.track) } else { (0u32, 0u32) }
+    if device == 0 {
+        if m.which.device != 0 { m.which.device = 0; m.which.notes = [] }
+        return
+    }
+    let now = m.playing(track).now
+    let cell = if now >= 1.0 { now.to_u32() } else { 0 }
+    if m.which.device == device && m.which.cell == cell && m.which.rev == m.song.revision() { return }
+    m.which.device = device
+    m.which.cell = cell
+    m.which.rev = m.song.revision()
+    m.which.notes = m.song.which_notes(device, if cell == 0 { .None } else { .Some(cell) })
+}
+
+// Which notes of a track, if keys by hand reach it as they are. Effects before it change them, and then nothing is shown of the hand.
+priv fn Model.which_by_hand(m: Model) -> Option<session.Device> {
+    let .Some(t) = m.song.track(m.live_track()) else { return .None }
+    for d in t.effects {
+        if !catalog.is_note_effect(d.kind) { return .None }
+        if d.on { return if d.kind == catalog.NOTE_PASS { .Some(m.heard(d)) } else { .None } }
+    }
+    .None
+}
+
+priv fn WhichHand.turn(mut h: WhichHand, input: [notefx.Event], bpm: f64, frames: u64) {
+    let time = notefx.Time { beat: h.beat, bpm, playing: h.playing }
+    let _ = h.real.process(input, time, frames)
+    let _ = h.counts.process(input, time, frames)
+    h.beat += frames.to_f64() * bpm / 60.0 / WHICH_RATE
+}
+
+/// Brings the effects that follow the hand to this moment. A start, a stop and a jump begin their count again, as in the engine.
+pub fn Model.pass_which(mut m: Model) {
+    let (now, playing, bpm, at) = (m.clock.now, m.clock.playing, m.bpm().at(m.playhead()), m.playhead())
+    if playing && !(m.which.pass is .Some(h) && h.playing) { m.which.hand.clear() }
+    let held = std.mem.replace(mut m.which.pass, .None)
+    let .Some(h) = move held else { return }
+    let passed = (now - std.num.min(now, h.now)).to_f64() / 1000000000.0 * bpm / 60.0
+    let left = if playing { at - h.beat } else { std.f64.min(8.0, passed) }
+    h.now = now
+    if playing != h.playing || (playing && std.f64.abs(left - passed) > 0.25) {
+        h.playing = playing
+        if playing { h.beat = at }
+        h.turn([], 120.0, 1)
+        left = 0.0
+    }
+    while left > 0.00001 {
+        let part = std.f64.min(8.0, left)
+        // As few frames as the highest tempo that the effects take allows.
+        let frames = std.f64.clamp(std.f64.ceil(part * 60.0 * WHICH_RATE / 1000.0), 1.0, notefx.MAX_BLOCK.to_f64())
+        h.turn([], part * 60.0 * WHICH_RATE / frames, frames.to_u64())
+        left -= part
+    }
+    m.which.pass = .Some(move h)
+}
+
+/// A key of the hand went down or up.
+pub fn Model.which_key(mut m: Model, pitch: u32, velocity: f64, on: bool) {
+    if pitch > 127 || !(velocity >= 0.0 && velocity <= 1.0) { return }
+    let .Some(d) = m.which_by_hand() else { m.which.pass = .None; return }
+    if !(m.which.pass is .Some(h) && h.device == d.id) {
+        let .Some(real) = move notefx.Effect.new(.Pass, WHICH_RATE) else { return }
+        let .Some(counts) = move notefx.Effect.new(.Pass, WHICH_RATE) else { return }
+        m.which.hand.clear()
+        m.which.pass = .Some(WhichHand { device: d.id, real: move real, counts: move counts, beat: m.playhead(), now: m.clock.now, playing: m.clock.playing })
+    }
+    m.pass_which()
+    let held = std.mem.replace(mut m.which.pass, .None)
+    let .Some(h) = move held else { return }
+    for i in 0..d.params.len() {
+        let index = i.to_u32()
+        let value = if index == catalog.PASS_OTHERS { 0.0 } else { d.params[i] }
+        h.real.set(index, value)
+        h.counts.set(index, if index == catalog.PASS_ONLY || index == catalog.PASS_MOST { 0.0 } else { value })
+    }
+    h.turn([notefx.Event { frame: 0, pitch, velocity: if on { velocity } else { 0.0 }, on }], 120.0, 1)
+    if on {
+        let plays = h.real.events().any({ e => e.on && e.pitch == pitch })
+        let counted = h.counts.events().any({ e => e.on && e.pitch == pitch })
+        if m.which.hand.len() >= WHICH_HAND { let _ = m.which.hand.remove(0) catch { std.NotFound { .. } => return } }
+        m.which.hand.push((m.playhead(), WhichPoint { pitch, velocity, plays, counted, down: true }))
+    }
+    m.which.pass = .Some(move h)
+    if m.which.device == d.id { m.stale = true }
+}
+
+/// The notes in the picture of an effect, the last one at the end: those of the last beats before the playhead, and those of the hand.
+pub fn Model.which_points(m: Model, x: session.Device) -> Vec<WhichPoint> {
+    let out: Vec<WhichPoint> = []
+    if m.which.device != x.id { return out }
+    let now = if m.dock is .Some(d) { m.playing(d.track) } else { return out }
+    let beat = m.playhead()
+    if now.now >= 1.0 {
+        beat = if m.song.cell_of(now.now.to_u32()) is .Some(c) && c.clip is .Some(clip) { now.progress * clip.dur } else { return out }
+    }
+    let last = -1.0f64
+    if now.now == 0.0 || now.now >= 1.0 {
+        let xs = m.which.notes.view_of()
+        let (lo, hi) = (0u64, xs.len)
+        while lo < hi {
+            let middle = (lo + hi) / 2
+            if xs[middle].start <= beat - WHICH_BEATS { lo = middle + 1 } else { hi = middle }
+        }
+        while lo < xs.len && xs[lo].start <= beat + 0.000001 {
+            let n = xs[lo]
+            out.push(WhichPoint { pitch: n.pitch, velocity: n.velocity, plays: n.plays, counted: n.counted, down: m.clock.playing && n.end > beat })
+            last = n.start
+            lo += 1
+        }
+    }
+    if !(m.which.pass is .Some(h) && h.device == x.id) { return out }
+    let played: Vec<WhichPoint> = []
+    let (song, newest) = (m.playhead(), 0.0f64)
+    for i in 0..m.which.hand.len() {
+        let (at, p) = m.which.hand[i]
+        if m.clock.playing && (at > song + 0.01 || at <= song - WHICH_BEATS) { continue }
+        // Only the last press of a key is the one that is down.
+        let again = m.which.hand[i + 1..].any({ y => y.1.pitch == p.pitch })
+        played.push(WhichPoint { down: !again && m.live_play.held[p.pitch.to_u64()], ..p })
+        newest = at
+    }
+    if played.is_empty() { return out }
+    // What the hand plays while the song plays too is the last note only if it came later.
+    if m.clock.playing && now.now == 0.0 && last > newest { played.append_move(move out); played } else { out.append_move(move played); out }
+}
+
+// Words
+
+priv fn which_every(n: f64) -> str { if n == 2.0 { "every 2nd note" } else if n == 3.0 { "every 3rd note" } else { "every ${n.to_u32()}th note" } }
+
+/// What the settings do with the notes in the field.
+pub fn which_rule(v: [f64]) -> str {
+    let (only, every, most) = (v[catalog.PASS_ONLY.to_u64()], v[catalog.PASS_EVERY.to_u64()], v[catalog.PASS_MOST.to_u64()])
+    let first = if every == 1.0 { "All notes in the field play" } else { "In the field ${which_every(every)} plays" }
+    if only > 0.0 { "$first, only the ${if only == 1.0 { "highest" } else if only == 2.0 { "lowest" } else { "newest" }} at a time" }
+        else if most > 0.0 { "$first, at most ${most.to_u32()} at once" } else { first }
+}
+
+/// What became of a note, and why.
+pub fn which_word(names: NoteNames, v: [f64], p: WhichPoint) -> str {
+    let name = names.pitch(p.pitch.to_i32())
+    if p.plays { return "$name plays" }
+    let key = p.pitch.to_f64()
+    let only = v[catalog.PASS_ONLY.to_u64()]
+    let why = if p.counted {
+        if only == 1.0 { "only the highest note plays" } else if only == 2.0 { "only the lowest note plays" } else if only == 3.0 { "only one note plays at a time" }
+            else { "only ${counted(v[catalog.PASS_MOST.to_u64()].to_u64(), "note")} can play at once" }
+    } else if key < v[catalog.PASS_LOW.to_u64()] { "it is below the lowest key" }
+        else if key > v[catalog.PASS_HIGH.to_u64()] { "it is above the highest key" }
+        else if p.velocity < v[catalog.PASS_SOFTEST.to_u64()] { "it is softer than the softest" }
+        else if p.velocity > v[catalog.PASS_LOUDEST.to_u64()] { "it is louder than the loudest" }
+        else { "only ${which_every(v[catalog.PASS_EVERY.to_u64()])} plays" }
+    "$name ${if v[catalog.PASS_OTHERS.to_u64()] > 0.0 { "plays softly" } else { "left out" }}, because $why"
+}
+
+// The field
+
+// Where the field and its two sliders lie in a picture of this size.
+priv fn which_places(w: f64, h: f64) -> (Frame, Frame, Frame) {
+    let wide = std.f64.floor(w - PLOT_X - 8.0)
+    let high = std.f64.max(24.0, h - WHICH_HEAD_H - WHICH_NAMES_H - WHICH_SLIDER_H - WHICH_LAST_H)
+    let field = Frame { x: PLOT_X, y: WHICH_HEAD_H, w: wide, h: high }
+    let half = std.f64.floor((wide - 12.0) / 2.0)
+    let y = field.y + field.h + WHICH_NAMES_H
+    let word = if wide < 300.0 { 0.0 } else { 46.0 }
+    (field, Frame { x: PLOT_X + word, y, w: half - word, h: WHICH_SLIDER_H }, Frame { x: PLOT_X + half + 12.0 + word, y, w: half - word, h: WHICH_SLIDER_H })
+}
+
+/// The part of the field that plays, with its four borders. A key is as wide as its place, and both limits still play.
+priv fn which_part(f: Frame, v: [f64]) -> Frame {
+    let left = f.x + f.w * v[catalog.PASS_LOW.to_u64()] / WHICH_KEYS
+    let right = f.x + f.w * (v[catalog.PASS_HIGH.to_u64()] + 1.0) / WHICH_KEYS
+    let top = f.y + f.h * (1.0 - v[catalog.PASS_LOUDEST.to_u64()])
+    let bottom = f.y + f.h * (1.0 - v[catalog.PASS_SOFTEST.to_u64()])
+    Frame { x: left, y: top, w: right - left, h: bottom - top }
+}
+
+priv fn which_spot(f: Frame, pitch: u32, velocity: f64) -> (f64, f64) { (f.x + f.w * (pitch.to_f64() + 0.5) / WHICH_KEYS, f.y + f.h * (1.0 - velocity)) }
+
+// Where the whole picture lies on the surface.
+fn Model.which_frame(m: Model, x: session.Device) -> Option<Frame> {
+    let .Some(c) = m.picture_plot(x) else { return .None }
+    .Some(Frame { x: c.x - PLOT_X, y: c.y - PLOT_Y, w: c.w + PLOT_X + 8.0, h: c.h + PLOT_Y + 20.0 })
+}
+
+// The border near a place, of two: the nearer one if it is near enough.
+priv fn which_side(at: f64, low: f64, high: f64, ids: (u32, u32)) -> Option<u32> {
+    // In a narrow field there is still a middle to move it by.
+    let near = std.f64.min(HANDLE_NEAR, std.f64.max(3.0, (high - low) / 3.0))
+    let (a, b) = (std.f64.abs(at - low), std.f64.abs(at - high))
+    if at < low - HANDLE_NEAR || at > high + HANDLE_NEAR { .None }
+        else if (a <= near || at < low) && (a < b || at < low) { .Some(ids.0) } else if b <= near || at > high { .Some(ids.1) } else { .None }
+}
+
+/// What a press takes: a border of the field, a corner with two of them, the whole field, or a thumb of a slider.
+fn Model.grab_which(m: Model, x: session.Device, at_x: f64, at_y: f64) -> Grab {
+    let .Some(b) = m.which_frame(x) else { return .None }
+    let (f, keys, strength) = which_places(b.w, b.h)
+    let (across, down) = (at_x - b.x, at_y - b.y)
+    let v = x.params.view_of()
+    for (s, low, high, most) in [(keys, catalog.PASS_LOW, catalog.PASS_HIGH, WHICH_KEYS - 1.0), (strength, catalog.PASS_SOFTEST, catalog.PASS_LOUDEST, 1.0)] {
+        if down < s.y || down > s.y + s.h || across < s.x || across > s.x + s.w { continue }
+        let at = (across - s.x - WHICH_THUMB) / (s.w - 2.0 * WHICH_THUMB) * most
+        let (a, z) = (v[low.to_u64()], v[high.to_u64()])
+        return .PictureHandle { id: x.id, index: if a == z { if at < a || a == most { low } else { high } } else if at < (a + z) / 2.0 { low } else { high } }
+    }
+    let p = which_part(f, v)
+    let (right, bottom) = (p.x + p.w, p.y + p.h)
+    if across < p.x - HANDLE_NEAR || across > right + HANDLE_NEAR || down < p.y - HANDLE_NEAR || down > bottom + HANDLE_NEAR { return .None }
+    let side = which_side(across, p.x, right, (catalog.PASS_LOW, catalog.PASS_HIGH))
+    // The screen counts downwards.
+    let level = which_side(down, p.y, bottom, (catalog.PASS_LOUDEST, catalog.PASS_SOFTEST))
+    if side.is_some() && level.is_some() { return .Handle { id: x.id, across: side, up: level } }
+    .PictureHandle { id: x.id, index: side ?? level ?? WHICH_FIELD }
+}
+
+/// Moves one border, or those of a corner, or with `WHICH_FIELD` the whole field. A border stops at the one across.
+fn Model.drag_which(mut m: Model, x: session.Device, across: Option<u32>, up: Option<u32>, d: Drag, t: Touch) {
+    let .Some(b) = m.which_frame(x) else { return }
+    let (f, keys, strength) = which_places(b.w, b.h)
+    let slow = if d.shift { 0.1 } else { 1.0 }
+    let old = [m.held_from(m.setting_control(x.id, i)) ?? x.params[i.to_u64()] for i in 0..4u32]
+    let right = std.f64.round((t.x - d.x) / f.w * WHICH_KEYS * slow)
+    let higher = std.f64.round((d.y - t.y) / f.h * slow * 100.0) / 100.0
+    let (low, high, soft, loud) = (old[0], old[1], old[2], old[3])
+    if across == .Some(WHICH_FIELD) {
+        let by = std.f64.clamp(right, -low, WHICH_KEYS - 1.0 - high)
+        let more = std.f64.clamp(higher, -soft, 1.0 - loud)
+        if t.x != d.x { for (i, value) in [(catalog.PASS_LOW, low + by), (catalog.PASS_HIGH, high + by)] { let _ = write_setting(mut m, x.id, i, value) } }
+        if t.y != d.y { for (i, value) in [(catalog.PASS_SOFTEST, soft + more), (catalog.PASS_LOUDEST, loud + more)] { let _ = write_setting(mut m, x.id, i, value) } }
+        return
+    }
+    let in_slider = d.y - b.y >= keys.y
+    for side in [across, up] {
+        let .Some(i) = side else { continue }
+        let key = i == catalog.PASS_LOW || i == catalog.PASS_HIGH
+        let (from, other, most) = (old[i.to_u64()], old[(i ^ 1).to_u64()], if key { WHICH_KEYS - 1.0 } else { 1.0 })
+        let want = from + if key { right } else { higher }
+        if in_slider {
+            let s = if key { keys } else { strength }
+            let wide = s.w - 2.0 * WHICH_THUMB
+            let held = d.shift || std.f64.abs(d.x - b.x - s.x - WHICH_THUMB - wide * from / most) <= WHICH_THUMB
+            if held && t.x == d.x { continue }
+            want = if held { from + (t.x - d.x) / wide * most * slow } else { (t.x - b.x - s.x - WHICH_THUMB) / wide * most }
+            want = if key { std.f64.round(want) } else { std.f64.round(want * 100.0) / 100.0 }
+        } else if t.x == d.x && t.y == d.y { continue }
+        let _ = write_setting(mut m, x.id, i, if i % 2 == 0 { std.f64.clamp(want, 0.0, other) } else { std.f64.clamp(want, other, most) })
+    }
+}
+
+// Drawing
+
+/// Draws the picture `w` wide and `h` high. `x` has the settings as they sound now, `stored` those that the handles move.
+pub fn draw_which_notes(mut v: ui.View<Msg>, m: Model, x: session.Device, stored: session.Device, w: f64, h: f64) {
+    let (f, keys, strength) = which_places(w, h)
+    let points = m.which_points(x)
+    v.stack("drawn", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        v.decorative()
+        draw_which_field(mut v, m, x, points, f)
+        if keys.x > PLOT_X {
+            write(mut v, "Keys", PLOT_X, keys.y + 5.0, 46.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+            write(mut v, "Strength", strength.x - 46.0, keys.y + 5.0, 46.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        }
+    }
+    which_slider(mut v, m, stored, "keys", "Keys that play", keys, catalog.PASS_LOW, poraui.RangeSlider { min: 0.0, max: 127.0, step: 1.0, width: keys.w.to_f32(), show_label: false })
+    which_slider(mut v, m, stored, "strength", "Strengths that play", strength, catalog.PASS_SOFTEST, poraui.RangeSlider { min: 0.0, max: 1.0, step: 0.01, width: strength.w.to_f32(), show_label: false })
+    // Over the sliders too, so that a drag of them is one undo step. The keyboard reaches them below it.
+    v.col("hands", ui.Box { w: px(w), h: px(h), pad: ui.Insets { left: 0.0, top: WHICH_HEAD_H.to_f32(), right: 0.0, bottom: WHICH_LAST_H.to_f32() } }) { mut v =>
+        v.stack("area", ui.Box { w: .Fill, h: .Fill }) { mut v => v.decorative() }
+        v.on_input(|move e| { pointer(m, e, .Curve) })
+    }
+    v.row("head", ui.Box { w: px(w), h: px(WHICH_HEAD_H), align: .Center, pad: ui.Insets.xy(4.0, 0.0) }) { mut v =>
+        line(mut v, "rule", which_rule(x.params), 11.0, 0, TEXT)
+        v.space()
+        let index = catalog.PASS_OTHERS
+        let soft = stored.params[index.to_u64()] > 0.0
+        poraui.switch(mut v, "others", "Play the others softly", soft, pora_theme(m), poraui.Choice { size: .Sm, compact: w < 420.0 }, Msg.Device { msg: .Set { index, value: if soft { 0.0 } else { WHICH_SOFT } } })
+    }
+    v.col("foot", ui.Box { w: px(w), h: px(h), justify: .End, pad: ui.Insets { left: PLOT_X.to_f32(), top: 0.0, right: 0.0, bottom: 4.0 } }) { mut v =>
+        let last = if !x.on { "Switched off, so every note plays" } else if points.is_empty() { "Play to see your notes" } else { which_word(m.prefs.notes, x.params, points[points.len() - 1]) }
+        line(mut v, "last", last, 11.0, 0, TEXT)
+    }
+}
+
+priv fn which_slider(mut v: ui.View<Msg>, m: Model, stored: session.Device, key: str, label: str, f: Frame, low: u32, spec: poraui.RangeSlider) {
+    let value = poraui.RangeValue { start: stored.params[low.to_u64()].to_f32(), end: stored.params[low.to_u64() + 1].to_f32() }
+    v.stack(key, ui.Box { pad: ui.Insets { left: f.x.to_f32(), top: f.y.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+        poraui.range_slider(mut v, "range", label, value, pora_theme(m), spec) { to =>
+            let (index, next) = if to.start != value.start { (low, to.start) } else { (low + 1, to.end) }
+            Msg.Device { msg: .Set { index, value: std.f64.round(next.to_f64() * 100.0) / 100.0 } }
+        }
+    }
+}
+
+priv fn draw_which_field(mut v: ui.View<Msg>, m: Model, x: session.Device, points: [WhichPoint], f: Frame) {
+    for part in [0.0f64, 0.5, 1.0] {
+        let y = std.f64.round(f.y + f.h * (1.0 - part))
+        block(mut v, f.x, y, f.w, 1.0, rgb(MAP_VIEW))
+        write(mut v, short_number(part, 1), 0.0, y - 7.0, f.x - 4.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
+    }
+    let each = if f.w < 300.0 { 24 } else { 12 }
+    for i in 0..11 {
+        let at = std.f64.round(f.x + f.w * (i * 12).to_f64() / WHICH_KEYS)
+        block(mut v, at, f.y, 1.0, f.h, rgb(MAP_VIEW))
+        if i * 12 % each == 0 { write(mut v, m.prefs.notes.pitch((i * 12).to_i32()), at, f.y + f.h + 1.0, 30.0, 13.0, DIM_TEXT, ui.Font.sized(10.0, 0)) }
+    }
+    let ink = if x.on { LINK } else { BUTTON_EDGE }
+    let p = which_part(f, x.params)
+    let (left, top, right, bottom) = (std.f64.round(p.x), std.f64.round(p.y), std.f64.round(p.x + p.w), std.f64.round(p.y + p.h))
+    block(mut v, left, top, right - left, bottom - top, rgb(ink).with_alpha(0.18))
+    for y in [top, bottom - 1.0] { block(mut v, left, y, right - left, 1.0, rgb(ink)) }
+    for at in [left, right - 1.0] { block(mut v, at, top, 1.0, bottom - top, rgb(ink)) }
+    for at in [left, right - 1.0] { for y in [top, bottom - 1.0] { block(mut v, at - 3.0, y - 3.0, 7.0, 7.0, rgb(ink)) } }
+    for n in points {
+        let (a, b) = which_spot(f, n.pitch, n.velocity)
+        let size = if n.down { 11.0 } else { 5.0 }
+        let (a, b) = (std.f64.round(a - size / 2.0), std.f64.round(b - size / 2.0))
+        block(mut v, a - 1.0, b - 1.0, size + 2.0, size + 2.0, rgb(FIELD))
+        block(mut v, a, b, size, size, rgb(if n.plays { ink } else { FILL }))
+    }
+}

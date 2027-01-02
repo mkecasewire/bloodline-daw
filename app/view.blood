@@ -262,6 +262,7 @@ priv fn status_words(m: Model) -> str {
         .Head { .. } => "Drag to reorder tracks. Shift or Ctrl+click selects more. Double-click for effects and clip, F2 to rename."
         .HeadEdge { .. } => "Drag to change the height of the track. Alt+wheel changes all of them."
         .InstrumentEdge => "Drag up or down to change the height of the instrument. Double-click to switch between tall and normal."
+        .Handle { across, up, .. } if across.is_some() && up.is_some() => "Drag to change both, sideways and up or down; hold Shift first for fine changes. Double-click to reset."
         .Handle { up, .. } if up.is_some() => "Drag up or down to change, or turn the wheel; hold Shift first for fine changes. Double-click to reset. Click a number to type it."
         .Handle { .. } => "Drag sideways to change, or turn the wheel; hold Shift first for fine changes. Double-click to reset."
         .Drawbar { .. } => "Pull down for more, push up for less; hold Shift first for fine changes. Double-click to reset. Click the number to type it."

@@ -353,5 +353,6 @@ pub fn hear_step_keys(mut v: ui.View<Msg>) {
 pub fn app_step_note(handle: u64, pitch: u32, velocity: f64, on: bool) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
+    s.model.which_key(pitch, velocity, on)
     s.model.step_note(pitch, velocity, on)
 }

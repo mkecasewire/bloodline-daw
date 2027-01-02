@@ -23,7 +23,7 @@ priv const HIT_BEFORE: f64 = 0.03
 /// Whether a drawing stands right of the settings.
 priv fn has_drawing(kind: u32) -> bool {
     kind == catalog.DUCKER || has_levels(kind) || kind == catalog.DELAY || kind == catalog.REVERB || kind == catalog.SATURATOR
-        || kind == catalog.BITCRUSHER || kind == catalog.TRANSIENT_SHAPER || kind == catalog.STEREO_TOOL || goes_round(kind)
+        || kind == catalog.BITCRUSHER || kind == catalog.TRANSIENT_SHAPER || kind == catalog.STEREO_TOOL || kind == catalog.NOTE_PASS || goes_round(kind)
 }
 
 /// Whether the picture is the level in against the level out.
@@ -112,8 +112,9 @@ priv fn strength_spot(kind: u32, v: [f64]) -> (f64, f64) {
 pub fn Model.grab_handle(m: Model, x: f64, y: f64) -> Grab {
     let .Some(d) = m.dock else { return .None }
     let .Some(found) = m.song.device(d.device) else { return .None }
-    if d.instrument || !has_levels(found.kind) { return .None }
+    if d.instrument || !has_levels(found.kind) && found.kind != catalog.NOTE_PASS { return .None }
     let device = m.heard(found.to_owned())
+    if device.kind == catalog.NOTE_PASS { return m.grab_which(device, x, y) }
     let .Some(c) = m.picture_plot(device) else { return .None }
     if x < c.x - HANDLE_NEAR || x > c.x + c.w + HANDLE_NEAR || y < c.y - HANDLE_NEAR || y > c.y + c.h + HANDLE_NEAR { return .None }
     if strength_of(device.kind) is .Some(index) {
@@ -130,6 +131,7 @@ pub fn Model.grab_handle(m: Model, x: f64, y: f64) -> Grab {
 pub fn Model.drag_picture(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) {
     let .Some(found) = m.song.device(id) else { return }
     let x = found.to_owned()
+    if x.kind == catalog.NOTE_PASS { m.drag_which(x, .Some(index), .None, d, t); return }
     let .Some(c) = m.picture_plot(x) else { return }
     let .Some((p, stored)) = m.setting(id, index) else { return }
     let old = m.held_from(m.setting_control(id, index)) ?? stored
@@ -170,6 +172,10 @@ pub fn Model.drag_picture(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) 
 pub fn Model.picture_hint(m: Model, index: u32) -> str {
     let kind = if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) { x.kind } else { 0 }
     let name = if catalog.param(kind, index) is .Some(p) { std.text.lower(p.name) } else { "" }
+    if kind == catalog.NOTE_PASS {
+        return if index == WHICH_FIELD { "Drag to move the field. What lies in it plays. Hold Shift first for fine changes." }
+            else { "Drag for the $name. Hold Shift first for fine changes. Double-click to type it." }
+    }
     "Drag ${if index == threshold_of(kind) || kind == catalog.GATE { "sideways" } else { "up or down" }} for the $name. Hold Shift first for fine changes."
 }
 
@@ -198,6 +204,10 @@ priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Devic
     let g = Plot { w: c.w + PLOT_X + 8.0, h: c.h + PLOT_Y + 20.0, x: PLOT_X, y: PLOT_Y, wide: c.w, high: c.h, on: x.on }
     v.col("picture", ui.Box { w: px(g.w + 12.0), h: .Fill }) { mut v =>
         let bg = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(RULE)), corners: .Sharp, clip_children: true })
+        if x.kind == catalog.NOTE_PASS {
+            v.stack("box", ui.Box { w: px(g.w), h: px(g.h), style: bg }) { mut v => draw_which_notes(mut v, m, x, stored, g.w, g.h) }
+            return
+        }
         v.stack("box", ui.Box { w: px(g.w), h: px(g.h), style: bg }) { mut v =>
             v.decorative()
             if has_levels(x.kind) { draw_levels(mut v, m, g, x, stored) }
