@@ -11,6 +11,7 @@ takes the marks away.
 
 ## January 2027
 
+- **Watch both layers of Synth-80.** Each frame follows the balance and level. Pressure in a clip widens the frame. The two lines inside show the wave and the filter envelope.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

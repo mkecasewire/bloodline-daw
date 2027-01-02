@@ -1,0 +1,11 @@
+namespace app;
+
+test "Synth-80 balance extinguishes the other layer at each end" {
+    assert eighty_weight(0, 0.0) == 1.0 && eighty_weight(27, 0.0) == 0.0
+    assert eighty_weight(0, 1.0) == 0.0 && eighty_weight(27, 1.0) == 1.0
+    assert eighty_weight(0, 0.5) == 1.0 && eighty_weight(27, 0.5) == 1.0
+}
+
+test "Synth-80 borders are one pixel wide without pressure" {
+    assert eighty_border_width(0.0) == 1.0 && eighty_border_width(1.0) == 4.0
+}

@@ -57,7 +57,7 @@ priv fn eighty_key(m: Model, level: f64) -> EightyKey {
     }
     // The host reports held keys and level for live playing, without per-key pressure or onset time.
     if !key.sounding && level > 0.0 {
-        key = EightyKey { sounding: true, pressure: level, velocity: m.live_play.velocity, age: level }
+        key = EightyKey { sounding: true, velocity: m.live_play.velocity, age: level }
         if m.live_track() == d.track {
             for i in 0..128u64 { if m.live_play.held[i] { key.pitch = i.to_f64() } }
         }
@@ -77,15 +77,7 @@ priv fn eighty_open(m: Model, x: session.Device, first: u32, key: EightyKey) -> 
     let sweep = if key.age < attack {
         -start + (peak + start) * 1.25 * (1.0 - std.f64.exp(-key.age / (0.62 * attack)))
     } else { peak * std.f64.exp(-(key.age - attack) / (0.33 * decay)) }
-    let cycles = m.air_time() * m.value_now(x, 60)
-    let phase = std.f64.fract(cycles)
-    let wave = match m.value_now(x, 59).to_u32() {
-        0 => std.f64.sin(std.f64.TAU * phase)
-        1 => 1.0 - 2.0 * phase
-        2 => 2.0 * phase - 1.0
-        3 => if phase < 0.5 { 1.0 } else { -1.0 }
-        _ => std.f64.sin(std.f64.floor(cycles) * 43.7)
-    }
+    let wave = eighty_slow_wave(m, x)
     let place = (key.pitch - 60.0) / 36.0
     let tracking = place.abs() * m.value_now(x, if place < 0.0 { 70 } else { 71 })
     let touch = key.pressure * m.value_now(x, first + 25)
@@ -102,7 +94,7 @@ priv fn eighty_glass(mut v: ui.View<Msg>, m: Model, x: session.Device, first: u3
     let top = std.f64.log2(m.value_now(x, first + 9) / 20.0) + open
     let ring = std.f64.clamp(m.value_now(x, first + 10) + m.value_now(x, 57), 0.0, 1.0)
     let mix = m.value_now(x, EIGHTY_MIX)
-    let weight = std.f64.min(1.0, 2.0 * if first == 0 { 1.0 - mix } else { mix })
+    let weight = eighty_weight(first, mix)
     let strength = weight * m.value_now(x, first + 22)
     let size = ui.Size { w: 274.0, h: 130.0 }
     face_screen(mut v, 1, 274.0, 130.0, EIGHTY_LOOK.edge, 0x080e15, 0x617083) { mut v =>
@@ -168,6 +160,11 @@ priv fn eighty_section(mut v: ui.View<Msg>, title: str, x: f64, y: f64, w: f64, 
 priv fn eighty_layer(mut v: ui.View<Msg>, m: Model, x: session.Device, first: u32, y: f64, ink: u32, key: EightyKey, level: f64) {
     air_sheet(mut v, 18.0, y, 1104.0, 154.0) { mut v =>
         air_box(mut v, 0.0, 0.0, 1104.0, 154.0, 6.0, rgb(EIGHTY_LOOK.panel))
+        let strength = eighty_weight(first, m.value_now(x, EIGHTY_MIX)) * m.value_now(x, first + 22) * level
+        let moving = m.value_now(x, 61) + m.value_now(x, 62) + m.value_now(x, 63) + key.pressure * m.value_now(x, 64)
+        let sway = if moving > 0.0 && !m.prefs.calm { eighty_slow_wave(m, x) } else { 0.0 }
+        eighty_glow_border(mut v, 1104.0, 154.0, ink, strength, eighty_border_width(key.pressure), sway)
+        eighty_layer_trace(mut v, m, x, first, key, ink)
         for (title, start) in [("FILTERS", 310.0f64), ("FILTER CURVE", 629.0), ("PRESSURE", 923.0)] {
             write(mut v, title, start, 10.0, 140.0, 15.0, ink, ui.Font.sized(11.0, ui.FACE_BOLD))
         }
@@ -215,6 +212,7 @@ priv fn eighty_balance(mut v: ui.View<Msg>, m: Model, x: session.Device) {
 priv fn eighty_play(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let level = if x.on { m.air_level() } else { 0.0f64 }
     let key = eighty_key(m, level)
+    eighty_ring_border(mut v, m, x, key, level)
     eighty_layer(mut v, m, x, 0, 50.0, EIGHTY_UPPER, key, level)
     eighty_balance(mut v, m, x)
     eighty_layer(mut v, m, x, 27, 264.0, EIGHTY_LOWER, key, level)
@@ -260,4 +258,16 @@ pub fn draw_synth_eighty_face(mut v: ui.View<Msg>, m: Model, x: session.Device) 
     write(mut v, "Synthin by binpas    /    https://github.com/binpas/synthin", 194.0, 14.0, 492.0, 18.0, look.dim, ui.Font.sized(12.0, 0))
     air_tabs(mut v, look, page, ["Play", "Details"], 922.0)
     if page == 0 { eighty_play(mut v, m, x) } else { eighty_details(mut v, m, x) }
+}
+
+priv fn eighty_slow_wave(m: Model, x: session.Device) -> f64 {
+    let cycles = m.air_time() * m.value_now(x, 60)
+    let phase = std.f64.fract(cycles)
+    match m.value_now(x, 59).to_u32() {
+        0 => std.f64.sin(std.f64.TAU * phase)
+        1 => 1.0 - 2.0 * phase
+        2 => 2.0 * phase - 1.0
+        3 => if phase < 0.5 { 1.0 } else { -1.0 }
+        _ => std.f64.sin(std.f64.floor(cycles) * 43.7)
+    }
 }
