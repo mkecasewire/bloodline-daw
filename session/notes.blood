@@ -304,6 +304,33 @@ pub fn Session.placed_notes(s: Session, c: Clip) -> Vec<notes.Note> {
     out
 }
 
+/// The notes of a clip as the first effect on notes of its track gets them: those that play by chance are thrown. In beats of the song.
+pub fn Session.thrown_notes(s: Session, c: Clip) -> Vec<notes.Note> {
+    let .Some(k) = list_index(s.lists, c.sample) else { return [] }
+    [{ let (start, end) = heard_from_to(c, n, s.p.bpm); notes.Note { start, length: end - start, ..n } } for n in thrown(s.p, c.id, s.lists[k].notes, c.offset, c.dur)]
+}
+
+/// The same for the clip of a cell, in beats from its beginning.
+pub fn Session.thrown_cell_notes(s: Session, c: CellClip) -> Vec<notes.Note> {
+    let .Some(k) = list_index(s.lists, c.sample) else { return [] }
+    [notes.Note { start: std.f64.max(0.0, n.start - c.offset), length: std.f64.min(c.dur, n.start + n.length - c.offset) - std.f64.max(0.0, n.start - c.offset), ..n } for n in thrown(s.p, c.id, s.lists[k].notes, c.offset, c.dur)]
+}
+
+// The notes that are heard of a part of a list, still in its beats.
+priv fn thrown(p: Project, id: u32, xs: Vec<notes.Note>, offset: f64, dur: f64) -> Vec<notes.Note> {
+    let (from, to) = part(xs, offset, dur)
+    let words = odds_of(p, id, xs[from..to])
+    let out = Vec.with_capacity<notes.Note>(to - from)
+    for j in from..to {
+        let n = xs[j]
+        if n.mute { continue }
+        if words.is_empty() { out.push(n); continue }
+        let word = words[j - from].to_u64()
+        if notes.plays(word, 0) { out.push(notes.Note { velocity: notes.strength_in(word, n.velocity, 0), ..n }) }
+    }
+    out
+}
+
 /// Throws anew for every note that plays by chance, as one undo step. False if nothing in the song does.
 pub fn Session.new_throw(mut s: Session) -> bool {
     let used = Vec.filled(s.lists.len(), false)
