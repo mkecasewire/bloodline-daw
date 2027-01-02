@@ -1,0 +1,92 @@
+/// One tine for each of the 73 keys from E1 to E7. The keyboard reports which keys are down and its current velocity.
+namespace app;
+
+priv const TINE_FIRST: u64 = 28
+priv const TINE_COUNT: u64 = 73
+
+// For a key that a layer strikes, whose own strength is not at hand.
+priv const TINE_MEDIUM: f64 = 0.7
+
+// How hard each key that sounds was hit, and 0 for the others.
+fn Model.tine_levels(m: Model, x: session.Device) -> [f64; 128] {
+    let levels = [0.0f64; 128]
+    let .Some(track) = m.panel_track() else { return levels }
+    let down = m.grand_keys_down(x)
+    for i in 0..128u64 { if down[i] { levels[i] = if m.live_track() == track.id && m.live_play.held[i] { m.live_play.velocity } else { TINE_MEDIUM } } }
+    if !m.clock.playing || !x.on || !m.song.project().audible(track) { return levels }
+    let cell = m.playing(track.id)
+    if cell.now > 0.0 {
+        let id = cell.now.to_u32()
+        if m.song.cell_of(id) is .Some(c) && c.clip is .Some(clip) {
+            let beats = clip.beats(m.bpm())
+            m.tine_strengths(id, cell.progress * beats + clip.offset * beats / std.f64.max(1.0e-9, clip.dur), mut levels)
+        }
+    } else if cell.now == 0.0 {
+        let beat = m.playhead()
+        for c in m.song.project().clips {
+            if c.track == track.id && c.mute.is_none() && beat >= c.start && beat < c.start + c.dur { m.tine_strengths(c.id, beat - c.start + c.offset, mut levels) }
+        }
+    }
+    levels
+}
+
+// Takes over the strength of the notes of a clip that sound at this beat of it, for as long as they do. `grand_keys_down` shows those of a cell only when they begin.
+priv fn Model.tine_strengths(m: Model, clip: u32, at: f64, mut levels: [f64; 128]) {
+    for n in m.song.clip_notes(clip) ?? [] {
+        if n.mute || n.start > at || at >= n.start + n.length || n.pitch < 0 || n.pitch >= 128 { continue }
+        levels[n.pitch.to_u64()] = n.velocity
+    }
+}
+
+priv fn tine_warmth(strength: f64) -> f64 { std.f64.clamp((strength - 0.25) / 0.75, 0.0, 1.0) }
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+// Backlight's coloured halo follows a tine, with a narrower bright band in front.
+priv fn electric_backlight(mut v: ui.View<Msg>, index: u64, x: f64, y: f64, length: f64, intensity: f64) {
+    let t = tine_warmth(intensity).to_f32()
+    let warm = ui.Color.mix_srgb(rgb(0x78caff), rgb(ELECTRIC_GLOW), t)
+    let sky_sid = v.style(ui.Style {
+        bg: .Some(warm.with_alpha(0.18 + 0.28 * t)), corners: .Capsule
+        shadow_blur: 7.0 + 6.0 * t, shadow_alpha: 0.35 + 0.45 * t, blocks_input: false
+    })
+    v.col_ix(index, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: (x - 4.0).to_f32(), top: y.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.decorative()
+        v.rect("light", ui.Box { w: px(8.0), h: px(length), style: sky_sid })
+    }
+}
+
+priv fn electric_show(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let (w, h) = ELECTRIC_VIEW
+    let levels = m.tine_levels(x)
+    let moving = m.rotor.turns && m.rotor.device == x.id && !m.rotor.still && !m.prefs.calm
+    let left = 14.0f64
+    let step = (w - 2.0 * left) / (TINE_COUNT - 1).to_f64()
+    let across = if moving { 3.0 * m.value_now(x, 2) * std.f64.sin(std.f64.TAU * m.value_now(x, 3) * m.clock.now.to_f64() / 1.0e9) } else { 0.0 }
+    let pickup = h - 18.0 - 30.0 * m.value_now(x, 1)
+    v.stack("inside", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        block(mut v, 0.0, 0.0, w, h, rgb(WALNUT_GLASS))
+        block(mut v, 6.0, h - 12.0, w - 12.0, 8.0, rgb(ELECTRIC_WOOD))
+        block(mut v, 6.0, pickup, w - 12.0, 2.0, rgb(ELECTRIC_COPPER))
+        write(mut v, "Tines", 10.0, 4.0, 80.0, 16.0, WALNUT_INK, ui.Font.sized(11.0, 0))
+        write(mut v, "Pickup ↕", w - 82.0, 4.0, 76.0, 16.0, WALNUT_INK, ui.Font.sized(11.0, 0))
+        for i in 0..TINE_COUNT {
+            let strength = levels[TINE_FIRST + i]
+            if strength > 0.0 {
+                let top = 26.0 + 1.4 * i.to_f64()
+                electric_backlight(mut v, i, left + i.to_f64() * step + across, top, h - 12.0 - top, strength)
+            }
+        }
+        v.canvas_static("tines", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
+            for i in 0..TINE_COUNT {
+                let strength = levels[TINE_FIRST + i]
+                let at = left + i.to_f64() * step
+                let top = 26.0 + 1.4 * i.to_f64()
+                let bend = if moving { 2.6 * strength * std.f64.sin(std.f64.TAU * m.rotor.at + i.to_f64()) } else { 0.0 }
+                let ink = if strength > 0.0 { ui.Color.mix_srgb(rgb(ELECTRIC_STEEL), rgb(ELECTRIC_GLOW), tine_warmth(strength).to_f32()) } else { rgb(ELECTRIC_IRON) }
+                c.quad_bezier(ui.canvas.Pt.new(at.to_f32(), (h - 10.0).to_f32()), ui.canvas.Pt.new(at.to_f32(), ((h + top) / 2.0).to_f32()),
+                    ui.canvas.Pt.new((at + bend).to_f32(), top.to_f32()), ui.canvas.StrokeStyle { width: if strength > 0.0 { 3.0 } else { 1.5 }, ink })
+            }
+        })
+        picture_handle(mut v, m, x.id, 0, w - 16.0, pickup, .None, .Some(1), 1.0, 30.0)
+    }
+}

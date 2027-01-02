@@ -17,7 +17,7 @@ pub fn draw_electric_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let (w, h) = ELECTRIC_FACE
     walnut_case(mut v, w, h, ELECTRIC_GROUND)
     picture(mut v, "keys-chrome-1", 0, WALNUT_SIDE, 48.0, w - 2.0 * WALNUT_SIDE, 26.0)
-    at_place(mut v, 1, 44.0, 84.0) { mut v => electric_inside(mut v, m, x) }
+    at_place(mut v, 1, 44.0, 84.0) { mut v => electric_show(mut v, m, x) }
     let glow = if x.on { ELECTRIC_GLOW } else { ELECTRIC_IRON }
     at_place(mut v, 2, 556.0, 84.0) { mut v => electric_curve(mut v, "wave", "Sound of the tine", tine_wave(m.value_now(x, 0), m.value_now(x, 1)), glow) }
     at_place(mut v, 3, 556.0, 180.0) { mut v => electric_curve(mut v, "tremolo", "Tremolo in one second", tremolo_line(m.value_now(x, 2), m.value_now(x, 3)), glow) }
@@ -35,36 +35,5 @@ priv fn electric_curve(mut v: ui.View<Msg>, key: str, name: str, values: Vec<f64
         block(mut v, 0.0, 0.0, 260.0, 90.0, rgb(WALNUT_GLASS))
         write(mut v, name, 8.0, 5.0, 244.0, 15.0, WALNUT_INK, ui.Font.sized(11.0, 0))
         v.stack("curve", ui.Box { w: px(260.0), h: px(90.0), pad: ui.Insets { left: 0.0, top: 22.0, right: 0.0, bottom: 0.0 } }) { mut v => wave_line(mut v, values, 260.0, 66.0, ink) }
-    }
-}
-
-// One key from the side: the hammer, wide and soft or narrow and hard, the tine that it strikes, the bar above it, and the pickup at
-// its end, in line with it or beside it.
-priv fn electric_inside(mut v: ui.View<Msg>, m: Model, x: session.Device) {
-    let (w, h) = ELECTRIC_VIEW
-    let sounds = m.rotor.turns && m.rotor.device == x.id
-    let bend = if sounds { 13.0 * std.f64.sin(2.0 * std.f64.PI * m.rotor.at) } else { 0.0 }
-    let head = std.f64.round(64.0 - 46.0 * m.value_now(x, 0))
-    let coil = 96.0 - std.f64.round(46.0 * m.value_now(x, 1))
-    let strike = if sounds { 0.0f64 } else { 16.0 }
-    v.stack("inside", ui.Box { w: px(w), h: px(h) }) { mut v =>
-        v.decorative()
-        block(mut v, 0.0, 0.0, w, h, rgb(WALNUT_GLASS))
-        // What holds the tine and the bar, with its two screws, and the pickup with its winding of copper.
-        block(mut v, 24.0, 28.0, 34.0, 86.0, rgb(ELECTRIC_IRON))
-        for y in [40.0f64, 90.0] { block(mut v, 36.0, y, 10.0, 10.0, rgb(ELECTRIC_STEEL)) }
-        block(mut v, w - 80.0, coil - 22.0, 56.0, 44.0, rgb(ELECTRIC_IRON))
-        for i in 0..11u64 { block(mut v, w - 74.0 + 4.0 * i.to_f64(), coil - 18.0, 3.0, 36.0, rgb(ELECTRIC_COPPER)) }
-        block(mut v, w - 88.0, coil - 6.0, 16.0, 12.0, rgb(ELECTRIC_STEEL))
-        // The hammer: a tip of felt on its head and stem.
-        block(mut v, 170.0 - head / 2.0 - 3.0, 120.0 + strike, head + 6.0, 10.0, rgb(ELECTRIC_WOOD))
-        block(mut v, 165.0, 130.0 + strike, 10.0, h - 130.0 - strike, rgb(ELECTRIC_WOOD))
-        picture(mut v, "keys-felt-1", 0, 170.0 - head / 2.0, 104.0 + strike, head, 16.0)
-        picture(mut v, "keys-chrome-1", 0, 40.0, 36.0, 330.0, 26.0)
-        for (name, left, top) in [("Hammer", 210.0f64, 156.0f64), ("Tine", 290.0, 112.0), ("Pickup", w - 72.0, coil + 26.0)] { write(mut v, name, left, top, 60.0, 15.0, WALNUT_INK, ui.Font.sized(11.0, 0)) }
-        v.canvas_static("tine", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
-            // Bent like a rod that is held at one end: flat there, and further off with the square of the way.
-            c.quad_bezier(ui.canvas.Pt.new(58.0, 96.0), ui.canvas.Pt.new(231.0, 96.0), ui.canvas.Pt.new(404.0, (96.0 + bend).to_f32()), ui.canvas.StrokeStyle { width: 4.0, ink: rgb(ELECTRIC_STEEL) })
-        })
     }
 }

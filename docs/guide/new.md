@@ -39,6 +39,9 @@ takes the marks away.
 
 - **See a trill in Ornaments.** Point at a shape or focus it to hear it on A while stopped. Choose one and play a key to compare its length and strength with the thresholds.
 - **See one cycle at the pickup in Electric keys.** Drag the copper pickup in its window to hear and see how Distance and Height change the shape of A before the amp.
+- **Watch the tines of the Electric piano.** A stronger note glows warmer. Turn up **Tremolo depth** to see the light
+  sway, or drag the point on the copper line to change **Pickup colour**.
+
 - **Try real instruments while the song plays.** Choosing another bass, piano or brass section in the panel of a
   [blood-sound instrument](each-instrument.md) no longer interrupts the music.
 - **Play a piano with strings, or a bass on the left and a piano on the right.** Thirty ready sounds put two to four instruments on your
