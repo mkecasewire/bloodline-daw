@@ -3,6 +3,10 @@ namespace app;
 test "note length bars show the held key and undo an end drag in one step" {
     let r = effects_rig()
     let _ = on(mut r.m, .Device { msg: .Add { kind: catalog.NOTE_LENGTH } }, ui.Cmds.new())
+    // Keys reach the track that is chosen, if it has an instrument.
+    let track = if r.m.dock is .Some(d) { d.track } else { 0u32 }
+    r.m.song.set_instrument(track, catalog.SYNTH)
+    r.m.track = .Some(track)
     r.m.live_play.held[60] = true
     r.redraw()
     let keys = note_picture_keys(r.m)
@@ -19,4 +23,48 @@ test "note length bars show the held key and undo an end drag in one step" {
     assert std.f64.abs(shown_value(r, 0) - 1.5) < 0.01
     r.key(CTRL, 122.0)
     assert shown_value(r, 0) == 0.5
+}
+
+// The effect on an instrument track, with a clip of one note at beat 8.
+priv fn note_picture_rig() -> (Rig, u32) {
+    let r = Rig.new()
+    let track = r.m.song.project().tracks[1].id
+    r.m.song.set_instrument(track, catalog.SYNTH)
+    assert r.m.song.add_note_clip(track, "Notes", 8.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60, velocity: 0.5 }]).is_some()
+    let id = r.m.song.add_effect(track, catalog.NOTE_LENGTH, 0) ?? 0
+    r.m.track = .Some(track)
+    r.m.dock = .Some(Dock { track, device: id })
+    r.m.place(session.beats_to_seconds(9.0, r.m.bpm()), true)
+    (move r, track)
+}
+
+priv fn note_picture_pitches(r: Rig) -> Vec<i32> { [n.pitch for n in note_picture_keys(r.m)] }
+
+test "the notes in the picture of a note effect are not the keys of another track, nor those of a muted one" {
+    let (r, track) = note_picture_rig()
+    let other = r.m.song.project().tracks[0].id
+    r.m.song.set_instrument(other, catalog.SYNTH)
+    assert note_picture_pitches(r) == [60]
+    r.m.live_play.held[72] = true
+    assert r.m.live_track() == track && note_picture_pitches(r) == [72]
+    r.m.track = .Some(other)
+    assert r.m.live_track() == other && note_picture_pitches(r) == [60]
+    assert r.m.song.set_track_mute(track, true)
+    assert note_picture_pitches(r).is_empty()
+}
+
+test "while a cell plays, its notes are in the picture of a note effect and not those of the clips" {
+    let (r, track) = note_picture_rig()
+    let row = r.m.song.add_row("Row") ?? 0
+    let xs = [notes.Note { start: 1.0, length: 0.5, pitch: 65, velocity: 0.5 }, notes.Note { start: 3.5, length: 4.0, pitch: 67, velocity: 0.5 }]
+    let cell = r.m.song.set_cell_notes(row, track, "Cell", 4.0, xs) ?? 0
+    assert cell != 0 && r.m.set_playing([track.to_f64(), cell.to_f64(), 0.5, 0.0, 0.0, 0.0])
+    assert note_picture_pitches(r) == [65]
+    // The cell cuts the last one at its end.
+    assert r.m.set_playing([track.to_f64(), cell.to_f64(), 0.9, 0.0, 0.0, 0.0])
+    let keys = note_picture_keys(r.m)
+    assert keys.len() == 2 && keys[1].start == 3.5 && keys[1].length == 0.5
+    // A track that was stopped in the launcher plays nothing.
+    assert r.m.set_playing([track.to_f64(), -1.0, 0.0, 0.0, 0.0, 0.0])
+    assert note_picture_pitches(r).is_empty()
 }
