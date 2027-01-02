@@ -6,6 +6,8 @@ const FIRST = 142
 const LAST = 149
 const TRACK_WORDS = 6
 const DEVICE_WORDS = 6
+// The numbers of bloodsound/ask.blood that are used here.
+const PRESS = 1, CLOSE = 101, RENDER = 102, TABLES = 104, DROP_TABLES = 105, WAIT = 106, CANCEL = 107, STEP = 108, FINISH = 109
 
 /** Whether an instrument of a whole plan is one of them. */
 export function usesFamilies(plan) {
@@ -78,4 +80,40 @@ export function joinFamilies(x, families) {
   other.__wasm_call_ctors()
   // The last place is the one that `synth/family.blood` calls; see `openDoor` in tools/build.mjs.
   x.families.set(x.families.length - 1, other.family_ask)
+}
+
+// Handles cross the border as the bits of a double.
+const box = new DataView(new ArrayBuffer(8))
+const bits = (x) => (box.setFloat64(0, x), box.getBigUint64(0))
+const double = (x) => (box.setBigUint64(0, x), box.getFloat64(0))
+
+/** A player of families.wasm, apart from any engine. `each(step)` is called for every step that prepares it and does it. 0n if there is no such instrument. */
+export function preparePlayer(ask, kind, index, rate, each = (step) => step()) {
+  const tables = bits(ask(0n, TABLES, kind, index, rate)), waiting = bits(ask(0n, WAIT, 0, 0, 0))
+  let more = true
+  while (more) each(() => (more = ask(waiting, STEP, double(tables), 0, 0) === 1))
+  const player = bits(ask(waiting, FINISH, 0, 0, 0))
+  if (!player) ask(waiting, CANCEL, 0, 0, 0)
+  ask(tables, DROP_TABLES, 0, 0, 0)
+  return player
+}
+
+/** Lets go of a player. */
+export const closePlayer = (ask, player) => ask(player, CLOSE, 0, 0, 0)
+
+/** Runs what every instrument runs while it is prepared and when it plays. Answers how many there are. */
+export function heatFamilies(module, rate) {
+  const { exports } = new WebAssembly.Instance(module, {})
+  exports.__wasm_call_ctors()
+  const ask = exports.family_ask
+  let count = 0
+  for (let kind = FIRST; kind < LAST; kind++) {
+    for (let index = 0, player; (player = preparePlayer(ask, kind, index, rate)); index++) {
+      ask(player, PRESS, 60, 60, 0.8)
+      for (let block = 0; block < 8; block++) ask(player, RENDER, 128, 0, 0)
+      closePlayer(ask, player)
+      count++
+    }
+  }
+  return count
 }

@@ -208,6 +208,10 @@ A **Vocoder** gives a [synth](words.md#synthesiser) or any other sound the shape
 4. Pick a starting point with **Choose sound**. More **Bands** make the words clearer, and **Sibilance** brings out
    s, f and t. **Shift** makes the voice sound smaller or larger.
 
+The picture beside the settings has a bar for each band, from low to high. Upwards it shows the voice, downwards the synth. It is
+bright where both meet, which is what you hear. If the Vocoder stays silent, the picture names the track that is missing. Click it
+to choose another track for the voice.
+
 No synth yet? Turn on **Built-in synth**, or choose **Bright wire**, **Long vowels** or **Small robot**. The effect then
 plays a chord of its own on **Root** and **Chord**, even on an empty track. **Hold** keeps the present vowel until you
 turn it off. Turn it on while the voice sounds: it starts every playback empty.
@@ -269,6 +273,9 @@ does the same with headphones. Put it before **Amp** or **Distortion**, play one
 - By itself, a note ends when you stop the string, and takes the time of **Fade out** for it.
 - With **Only with pedal** on, notes are held only while **Pedal down** is on, even after the string is silent. Right-click
   **Pedal down**, choose **Move with a macro…** and assign the macro to your MIDI pedal, or draw the pedal as automation.
+
+The picture beside the settings shows what it holds. The large drop is the note, and the small ones are its overtones, each as large as
+it sounds now. The one that the note climbs to has its name. Below them it says when it waits for the pedal.
 
 It holds one note. From a chord it takes the strongest. Very short notes and noise start nothing. What you play always stays, and the
 sum is never more than 3 dB louder than what you played.
@@ -547,6 +554,10 @@ The decay times below are approximate. **Length** lets you shorten them further.
 - **Pre-delay** waits before the space starts. **Delay in** gives that time in notes instead, in time with the song.
 - **Duck** turns the space down while the sound plays, so words stay clear.
 - **Early sound** adds the first single echoes, **Density** smears the echoes together and **Movement** keeps them changing.
+
+The sphere beside the settings is the space. It grows with **Size** and gets denser with **Density**. Blue dots stand for lows in
+the tail and amber ones for highs. What goes in lights it, and the light fades as fast as the tail. Sparks show the **Shimmer**, and
+**Movement** turns the sphere. Below it a line shows the tail in seconds, with a mark where it is now.
 
 After you stop, the last of a long tail fades out within 30 seconds.
 

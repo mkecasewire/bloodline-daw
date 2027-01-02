@@ -1,12 +1,96 @@
 namespace app;
 
-test "canon lanes wait for the voice delay and stay empty when silent or switched off" {
+// A rig with a canon that is open on a track, whose first voice plays upside down if `way` is 1.
+priv fn canon_rig(way: f64, xs: [notes.Note]) -> (Rig, [f64; 13]) {
     let r = Rig.new()
-    let keys = [notes.Note { start: 2.0, length: 0.5, pitch: 60 }]
-    let p = defaults(catalog.NOTE_CANON)
-    let first = canon_voice_notes(r.m.song, keys, p, 0, true)
+    let track = r.m.song.project().tracks[0].id
+    r.m.song.set_instrument(track, catalog.SYNTH)
+    let id = r.m.song.add_effect(track, catalog.NOTE_CANON, 0) ?? 0
+    assert r.m.song.set_device_param(id, catalog.CANON_WAY, way)
+    if !xs.is_empty() { assert r.m.song.add_note_clip(track, "Line", 0.0, 400.0, xs).is_some() }
+    r.m.dock = .Some(Dock { track, device: id })
+    let p = [0.0f64; 13]
+    if r.m.song.device(id) is .Some(d) { for i in 0..13u64 { p[i] = d.params[i] } }
+    (r, p)
+}
+
+priv fn canon_scale_up(count: u64) -> Vec<notes.Note> {
+    [notes.Note { start: i.to_f64(), length: 0.9, pitch: 48 + (i / 7 % 3).to_i32() * 12 + [0i32, 2, 4, 5, 7, 9, 11][i % 7] } for i in 0..count]
+}
+
+test "canon lanes wait for the voice delay and stay empty when silent or switched off" {
+    let (r, p) = canon_rig(0.0, [])
+    let line = CanonKeys { keys: [notes.Note { start: 2.0, length: 0.5, pitch: 60 }], shown: 2.0, now: 2.0 }
+    let first = canon_voice_notes(r.m.song, line, p, 0, true, 10.0)
     assert first.len() == 1 && first[0].start == 4.0 && first[0].pitch == 64
     assert std.f64.abs(first[0].velocity - 0.8) < 0.0001
-    assert canon_voice_notes(r.m.song, keys, p, 1, true).is_empty()
-    assert canon_voice_notes(r.m.song, [], p, 0, true).is_empty()
+    assert canon_voice_notes(r.m.song, line, p, 1, true, 10.0).is_empty()
+    assert canon_voice_notes(r.m.song, CanonKeys {}, p, 0, true, 10.0).is_empty()
+}
+
+test "a canon voice upside down or of half speed is drawn as the song plays it, wherever the playhead is" {
+    for way in [1.0f64, 2.0] {
+        let xs = canon_scale_up(12)
+        let (r, p) = canon_rig(way, xs)
+        let truth = [n for n in session.play_notes(.Canon, xs, p, 0.0, 40.0) if !xs.view_of().any({ x => x.start == n.start && x.pitch == n.pitch })]
+        for beat in [3.1f64, 7.1, 11.1] {
+            r.m.place(session.beats_to_seconds(beat, r.m.bpm()), true)
+            let line = canon_line_now(r.m)
+            let (from, to) = canon_window(line, p)
+            assert from <= beat && to > beat && to - from < 16.0
+            let seen = canon_voice_notes(r.m.song, line, p, 0, true, to)
+            assert seen.len() >= 3
+            for n in seen {
+                if n.start >= beat { continue }
+                assert truth.view_of().any({ t => t.start == n.start && t.pitch == n.pitch })
+            }
+        }
+    }
+}
+
+test "a canon line begins anew after a pause, and its picture is empty when all is through" {
+    let xs = [notes.Note { start: 0.0, length: 1.0, pitch: 60 }, notes.Note { start: 2.5, length: 1.0, pitch: 64 }, notes.Note { start: 5.5, length: 1.0, pitch: 67 }]
+    let (r, p) = canon_rig(1.0, xs)
+    r.m.place(session.beats_to_seconds(3.0, r.m.bpm()), true)
+    assert canon_line_now(r.m).keys.len() == 2
+    r.m.place(session.beats_to_seconds(6.0, r.m.bpm()), true)
+    assert canon_line_now(r.m).keys.len() == 1
+    r.m.place(session.beats_to_seconds(30.0, r.m.bpm()), true)
+    let line = canon_line_now(r.m)
+    let (from, to) = canon_window(line, p)
+    assert !canon_voice_notes(r.m.song, line, p, 0, true, to).view_of().any({ n => n.start + n.length > from })
+}
+
+test "keys held by hand turn around the key that the line began with" {
+    let (r, p) = canon_rig(1.0, [])
+    r.m.live_play.held[60] = true
+    r.m.canon_key(true)
+    r.m.clock.now += 500_000_000
+    r.m.live_play.held[60] = false
+    r.m.canon_key(false)
+    r.m.live_play.held[64] = true
+    r.m.canon_key(true)
+    let line = canon_line_now(r.m)
+    let seen = canon_voice_notes(r.m.song, line, p, 0, true, line.shown + 10.0)
+    let truth = session.play_notes(.Canon, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }, notes.Note { start: 1.0, length: 1.0, pitch: 64 }], p, 0.0, 10.0)
+    assert seen.len() == 1 && truth.view_of().any({ n => n.start == 1.0 + p[0] && n.pitch == seen[0].pitch })
+}
+
+test "the picture of a canon takes the notes of the cell that plays, and none while the track is silent" {
+    let (r, _) = canon_rig(0.0, canon_scale_up(8))
+    let track = r.m.song.project().tracks[0].id
+    r.m.place(session.beats_to_seconds(5.1, r.m.bpm()), true)
+    assert note_picture_song(r.m).keys.len() == 6
+    assert r.m.set_playing([track.to_f64(), -1.0, 0.0, 0.0, 0.0, 0.0])
+    assert note_picture_song(r.m).keys.is_empty()
+    assert r.m.set_playing([])
+    assert r.m.song.set_track_mute(track, true)
+    assert note_picture_song(r.m).keys.is_empty()
+}
+
+test "the mark of a fitted canon note names its own key, not that of another in the chord" {
+    let plain = [notes.Note { start: 1.0, length: 1.0, pitch } for pitch in [60i32, 65]]
+    let fitted = [notes.Note { start: 1.0, length: 1.0, pitch } for pitch in [60i32, 64]]
+    assert canon_was(fitted[0], plain, fitted).is_none()
+    assert canon_was(fitted[1], plain, fitted) == .Some(65)
 }

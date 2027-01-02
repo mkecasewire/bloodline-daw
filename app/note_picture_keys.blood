@@ -1,24 +1,40 @@
-/// Notes for the open note effect. A held key has no end yet. Give it a bar in the picture.
+/// Notes for the picture of the open note effect.
 namespace app;
 
+/// The notes that an effect has had up to now, in order, and the beat that is now. They are all of them, from the first one of the track,
+/// because an effect may count them: the plan, too, runs a track through its effects from there, wherever playback begins. A picture
+/// plays them all through the effect and draws the last ones.
+struct PictureNotes { keys: Vec<notes.Note> = [], now: f64 = 0.0, cell: bool = false }
+
+/// The notes of the song, or of the cell that the track plays. None while the track is stopped or silent.
+priv fn note_picture_song(m: Model) -> PictureNotes {
+    let out = PictureNotes { now: m.key_beat() }
+    let .Some(d) = m.dock else { return out }
+    let .Some(t) = m.song.track(d.track) else { return out }
+    let state = m.playing(d.track)
+    if m.clock.playing && (state.now < 0.0 || !m.song.project().audible(t)) { return out }
+    if m.clock.playing && state.now > 0.0 {
+        out.cell = true
+        if m.song.cell_of(state.now.to_u32()) is .Some(c) && c.clip is .Some(x) {
+            out.now = state.progress * x.dur
+            out.keys = m.song.thrown_cell_notes(x)
+        }
+    } else {
+        for c in m.song.project().clips {
+            if c.track == d.track && c.mute.is_none() && c.start <= out.now { out.keys.append_move(m.song.thrown_notes(c)) }
+        }
+    }
+    let now = out.now
+    out.keys.retain({ n => n.start <= now })
+    out.keys.sort_by { a, b => if a.start == b.start { a.pitch.cmp(b.pitch) } else { a.start.cmp(b.start) } }
+    out
+}
+
+/// The keys that are held, which have no end yet and get a bar, or else the notes of `note_picture_song`.
 priv fn note_picture_keys(m: Model) -> Vec<notes.Note> {
     let held = [notes.Note { start: 0.0, length: 4.0, pitch: i.to_i32(), velocity: m.live_play.velocity } for i in 0..128u64 if m.live_play.held[i]]
     if !held.is_empty() { return held }
-    let .Some(d) = m.dock else { return [] }
-    let now = m.key_beat()
-    let keys: Vec<notes.Note> = []
-    for c in m.song.project().clips {
-        if c.track != d.track || c.mute.is_some() || c.start > now || c.start + c.dur < now - 4.0 { continue }
-        let origin = c.start - c.offset
-        for n in m.song.clip_notes(c.id) ?? [] {
-            let at = origin + n.start
-            if n.mute || at < c.start || at >= c.start + c.dur || at > now || at < now - 4.0 { continue }
-            keys.push(notes.Note { start: at, length: std.f64.min(n.length, c.start + c.dur - at), ..n })
-        }
-    }
-    keys.sort_by { a, b => if a.start == b.start { a.pitch.cmp(b.pitch) } else { a.start.cmp(b.start) } }
-    if keys.len() > 64 { keys = keys[keys.len() - 64..].to_vec() }
-    keys
+    note_picture_song(m).keys
 }
 
 priv fn note_picture_stamp(keys: [notes.Note], x: session.Device, w: f64, h: f64) -> u64 {

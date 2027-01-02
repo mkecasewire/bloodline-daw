@@ -1,0 +1,85 @@
+/// The picture of the rotating speaker against the effect itself.
+namespace app;
+
+// The effect, heard for some seconds with a report after every thirtieth, as the worklet sends them.
+priv fn rotary_hears(mut r: Rig, mut d: fx.Device, seconds: f64) {
+    let id = edited(r)
+    for _ in 0..std.f64.round(seconds * 30.0).to_u64() {
+        let left: Vec<f32> = Vec.filled(1600, 0.25)
+        let right = left.clone()
+        d.process(mut left, mut right)
+        let report = report_of(0.0, -12.0, -12.0, -12.0)
+        for x in d.rotors() ?? [0.0, 0.0, 0.0, 0.0] { report.push(x.to_f32()) }
+        r.m.turn_rotary(1.0 / 30.0)
+        assert r.m.measured_effect(id, report)
+    }
+}
+
+priv fn rotary_shown(r: Rig) -> [f64; 2] { if r.m.song.device(edited(r)) is .Some(x) { r.m.rotary_speed(x.to_owned()) } else { [-1.0, -1.0] } }
+
+priv fn rotary_about(r: Rig, horn: f64, drum: f64) -> bool {
+    let now = rotary_shown(r)
+    std.f64.abs(now[0] - horn) < 0.02 && std.f64.abs(now[1] - drum) < 0.02
+}
+
+test "each disc of the speaker takes its own time from slow to fast, and a stopped one stands" {
+    let r = effects_rig()
+    add_named(mut r, "Rotating speaker")
+    let .Some(d) = move fx.Device.new(catalog.ROTARY, 48000.0) else { assert false; return }
+    assert rotary_shown(r) == [0.0, 0.0]
+    rotary_hears(mut r, mut d, 0.5)
+    assert rotary_about(r, 0.8, 0.65) && r.m.rotary_flies()
+    // The horn needs one second from 0.8 to 6.7 turns, the drum 2.8 from 0.65 to 5.7.
+    assert d.set(0, 1.0)
+    rotary_hears(mut r, mut d, 0.5)
+    assert rotary_about(r, 3.75, 1.552)
+    rotary_hears(mut r, mut d, 0.9)
+    assert rotary_about(r, 6.7, 3.175)
+    rotary_hears(mut r, mut d, 1.5)
+    assert rotary_about(r, 6.7, 5.7)
+    // The picture points where the effect does, also between two reports.
+    let now = d.rotors() ?? [9.0, 9.0, 9.0, 9.0]
+    for i in 0..2u64 { assert std.f64.abs(std.f64.rem_euclid(r.m.rotary.at[i] - now[i] + 0.5, 1.0) - 0.5) < 0.005 }
+    r.m.turn_rotary(0.01)
+    assert std.f64.abs(std.f64.rem_euclid(r.m.rotary.at[0] - now[0], 1.0) - 0.067) < 0.005
+    assert d.set(0, 2.0)
+    rotary_hears(mut r, mut d, 3.3)
+    let place = r.m.rotary.at
+    assert rotary_shown(r) == [0.0, 0.0] && !r.m.rotary_flies()
+    r.m.stale = false
+    r.m.turn_rotary(0.1)
+    assert r.m.rotary.at == place && !r.m.stale
+}
+
+test "the speaker rests when nothing is measured, and with less motion it draws no frames of its own" {
+    let r = effects_rig()
+    add_named(mut r, "Rotating speaker")
+    let .Some(d) = move fx.Device.new(catalog.ROTARY, 48000.0) else { assert false; return }
+    rotary_hears(mut r, mut d, 0.2)
+    r.redraw()
+    r.m.prefs.calm = true
+    assert !r.m.rotary_flies() && rotary_about(r, 0.8, 0.65)
+    r.redraw()
+    r.m.prefs.calm = false
+    assert r.m.measured_effect(0, [])
+    r.m.turn_rotary(0.01)
+    assert !r.m.rotary_flies() && rotary_shown(r) == [0.0, 0.0]
+    // Numbers that no speaker has change nothing.
+    let report = report_of(0.0, -12.0, -12.0, -12.0)
+    for x in [0.5f32, 0.5, 99.0, 1.0] { report.push(x) }
+    assert !r.m.measured_effect(edited(r), report)
+}
+
+test "above five turns a second nothing of the pattern is left to seem to turn backwards" {
+    assert rotary_blur(0.8) == 0.0 && rotary_blur(4.0) == 0.5 && rotary_blur(5.0) == 1.0 && rotary_blur(10.0) == 1.0
+}
+
+test "the last report after a stop brings the speaker to rest without a further frame" {
+    let r = effects_rig()
+    add_named(mut r, "Rotating speaker")
+    for (place, speed) in [(0.1f32, 0.8f32), (0.2, 0.8), (0.21, 0.0)] {
+        let report = report_of(0.0, -120.0, -120.0, -120.0)
+        for x in [place, place, speed, speed] { report.push(x) }
+        assert r.m.measured_effect(edited(r), report) && r.m.rotary.turns == (place == 0.2)
+    }
+}
