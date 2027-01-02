@@ -1,0 +1,123 @@
+/// The tones of the resonators as rings: each named, as long as it rings, as bright as it rings now.
+namespace app;
+
+/// Asks the host to play a note of the live track; see `notes_panel.blood`.
+priv const RING_NOTE: u32 = 193
+/// Decay of a new Resonators, in seconds: a full ring on the scale of lengths.
+priv const RING_DECAY_MOST: f64 = 10.0
+
+/// The six notes that ring with these settings, lowest first. Fine tuning is in the pitch.
+pub fn resonator_ring_notes(x: session.Device) -> [f64; 6] {
+    let notes = [0.0f64; 6]
+    let chord = x.params[catalog.RESON_CHORD].to_u64()
+    for i in 0..catalog.RESON_COUNT {
+        let own = x.params[catalog.RESON_FIRST + i * catalog.RESON_EACH + catalog.RESON_NOTE]
+        let fine = x.params[catalog.RESON_FIRST + i * catalog.RESON_EACH + catalog.RESON_FINE]
+        let note = if chord == 0 { own } else { catalog.resonator_note(x.params[catalog.RESON_ROOT], chord, x.params[catalog.RESON_SPREAD].to_u64(), i) }
+        notes[i] = note + fine / 100.0
+    }
+    notes
+}
+
+/// How long a ring is on the picture: the decay, so twice the decay is twice the length.
+pub fn resonator_ring_length(decay: f64) -> f64 { std.f64.clamp(decay, 0.0, RING_DECAY_MOST) }
+
+/// The name of a ringing tone, spelled as the key of the song wants it.
+pub fn resonator_ring_name(m: Model, note: f64) -> str {
+    let pitch = std.f64.round(note).to_i32()
+    let octave = (pitch + 120) / 12 - 15 + m.prefs.notes.middle
+    let pc = (((pitch % 12) + 12) % 12).to_u32()
+    if m.prefs.notes.way is .Letters { "${spelled_in(pc, m.song.song_key())}$octave" } else { m.prefs.notes.pitch(pitch) }
+}
+
+/// Whether a click can move this tone: only notes of their own, and only while nothing else plays the effect.
+pub fn resonator_ring_holds(x: session.Device) -> bool { x.params[catalog.RESON_CHORD] == 0.0 && x.key == 0 }
+
+/// The next tone of the scale of the song, or the next semitone without a key.
+pub fn resonator_ring_next(note: f64, key: Option<session.SongKey>) -> f64 {
+    let pitch = std.f64.round(note).to_i32()
+    let next = if key is .Some(k) {
+        let scale = session.SONG_SCALES[k.scale.to_u64()]
+        let moved = try { notes.move_steps([notes.Note { start: 0.0, length: 1.0, pitch }], k.tonic.to_i32(), scale, 1)? } catch { notes.Invalid.BadNote | notes.Invalid.BadSetting | notes.Invalid.TooLarge => [] }
+        if moved.is_empty() { pitch + 1 } else { moved[0].pitch }
+    } else { pitch + 1 }
+    let wrapped = if next > catalog.RESON_TOP.to_i32() { 24 } else { next }
+    wrapped.to_f64()
+}
+
+/// How loud resonator `i` is ringing now, or 0 without a report.
+fn Model.resonator_ring_heard(m: Model, i: u64) -> f64 {
+    let at = WATCHED + i
+    if m.effect_meters.values.len() > at { m.effect_meters.values[at].to_f64() } else { 0.0 }
+}
+
+/// Moves a tone to the next of the scale, if the effect can hold that; otherwise plays it.
+pub fn Model.ring_tone(mut m: Model, id: u32, index: u32) {
+    let .Some(found) = m.song.device(id) else { return }
+    if found.kind != catalog.RESONATORS || index.to_u64() >= catalog.RESON_COUNT { return }
+    let x = m.heard(found.to_owned())
+    let notes = resonator_ring_notes(x)
+    let i = index.to_u64()
+    if resonator_ring_holds(x) {
+        let to = resonator_ring_next(notes[i], m.song.song_key())
+        let setting = (catalog.RESON_FIRST + i * catalog.RESON_EACH + catalog.RESON_NOTE).to_u32()
+        let _ = write_setting(mut m, id, setting, to)
+        return
+    }
+    m.ask(RING_NOTE, std.f64.round(notes[i]) * 128.0 + 100.0)
+}
+
+/// Takes what the radial chart asks for. Inspecting a ring is a click on that tone.
+pub fn Model.ring_chart(mut m: Model, id: u32, event: poraui.ChartEvent) {
+    m.resonator_rings.apply(event)
+    if event is .Inspect { index } {
+        let .Some(found) = m.song.device(id) else { return }
+        let order = ring_order(resonator_ring_notes(m.heard(found.to_owned())))
+        if index < order.len() { m.ring_tone(id, order[index].to_u32()) }
+    }
+}
+
+// Highest tone first, so the lowest sits inside.
+fn ring_order(notes: [f64; 6]) -> Vec<u64> {
+    let order: Vec<u64> = [0, 1, 2, 3, 4, 5]
+    order.sort_by { a, b => notes[b].cmp(notes[a]) }
+    order
+}
+
+fn ring_light(heard: f64) -> f32 { std.f64.clamp(0.22 + 0.78 * std.f64.min(1.0, heard * 4.0), 0.22, 1.0).to_f32() }
+
+/// A ring for each tone of the resonators, right of the settings. `x` is the device as it is stored.
+pub fn resonator_rings_show(mut v: ui.View<Msg>, m: Model, stored: session.Device, w: f64, h: f64) {
+    let x = m.heard(stored)
+    if x.kind != catalog.RESONATORS || w < 80.0 || h < 80.0 { return }
+    let notes = resonator_ring_notes(x)
+    let order = ring_order(notes)
+    let decay = resonator_ring_length(x.params[catalog.RESON_DECAY])
+    let names: Vec<str> = [resonator_ring_name(m, notes[order[i]]) for i in 0..order.len()]
+    let values: Vec<f64> = [decay for _ in 0..order.len()]
+    let theme = pora_theme(m)
+    let ground = theme.surface
+    let lit = pora(ON)
+    let colors: Vec<Option<poraui.core.RgbaColor>> = [
+        .Some(poraui.core.mix_oklab(ground, lit, ring_light(m.resonator_ring_heard(order[i])))) for i in 0..order.len()
+    ]
+    let data = poraui.ChartData.new(names.clone(), [poraui.ChartSeries { label: "Decay", values }], .Decimal)
+        .with_unit("", " s").with_range(.Some(0.0), .Some(RING_DECAY_MOST)).with_colors(colors)
+    let size = std.f64.min(w - 8.0, h - 8.0 - 22.0 * 2.0).to_f32()
+    let ringing = false
+    for i in 0..catalog.RESON_COUNT { if m.resonator_ring_heard(i) > 0.001 { ringing = true } }
+    v.col("rings", ui.Box { w: px(w), h: px(h), gap: 4.0, align: .Center }) { mut v =>
+        poraui.radial_chart(mut v, "dial", "Tones that ring", data, m.resonator_rings, theme, poraui.Radial {
+            size: std.f32.max(48.0, size), thickness: 10.0, gap: 3.0, width: w.to_f32(), legend: false
+            animate: ringing && !m.prefs.calm, ground: .Some(ground)
+        }, |event| { Msg.Device { msg: .Rings { event } } })
+        v.row("names", ui.Box { w: .Fill, gap: 4.0, align: .Center }) { mut v =>
+            for i in 0..catalog.RESON_COUNT {
+                let name = resonator_ring_name(m, notes[i])
+                let hold = resonator_ring_holds(x)
+                button(mut v, "tone$i", name, .Plain, 36.0, 20.0, false, Msg.Device { msg: .Ring { index: i.to_u32() } })
+                v.describe(0, if hold { "$name, next of the scale" } else { "$name, play this tone" })
+            }
+        }
+    }
+}

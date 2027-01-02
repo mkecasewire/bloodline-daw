@@ -62,5 +62,5 @@ test "every effect has a moving meter in a usual window, and drawings keep their
         r.redraw()
     }
     // Six columns of settings need the whole of the smallest window.
-    assert std.text.join(tight, ", ") == "Dynamic EQ at 1024.0, Resonators at 1024.0"
+    assert std.text.join(tight, ", ") == "Dynamic EQ at 1024.0"
 }

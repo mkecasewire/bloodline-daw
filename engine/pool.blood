@@ -317,6 +317,11 @@ priv fn run_chain(
             leave_unit(mut units[slot], dry, mut left[at..to], mut right[at..to])
             units[slot].cut = std.num.max(units[slot].cut, units[slot].device.reduction())
             if watched { leave_watch(mut watch[0], left[at..to], right[at..to], units[slot].device.reduction()) }
+            if watched && units[slot].kind == catalog.RESONATORS {
+                if units[slot].device.resonator_rings() is .Some(now) {
+                    for i in 0..6u64 { watch[0].rings[i] = std.num.max(watch[0].rings[i], now[i]) }
+                }
+            }
         }
         if !forks.is_empty() { end_fork(mut forks, c.limit, slots, mut units, mut watch, mut left[at..to], mut right[at..to]) }
         last = std.num.max(last, sound_end(left[at..to], right[at..to], QUIET))

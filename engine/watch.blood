@@ -20,7 +20,12 @@ priv struct Watch {
     fed: u64 = 0
     /// Nothing came since everything was cleared.
     rested: bool = true
+    /// How loud each resonator rang since the last read, for Resonators only.
+    rings: [f32; 6] = [0.0; 6]
 }
+
+/// Extra values `read_watch` writes behind the others while Resonators is open.
+pub const RESON_RINGS: u64 = 6
 
 /// Watches the effect with this id, from nothing if it already did, or none for 0. Frees or takes the memory at once.
 pub fn Engine.set_watch(mut e: Engine, id: u64) {
@@ -87,6 +92,7 @@ priv fn rest_watch(mut w: Watch) {
     w.peak = 0.0
     w.peak_in = 0.0
     w.peak_out = 0.0
+    w.rings = [0.0; 6]
     w.rested = true
 }
 
@@ -113,9 +119,13 @@ pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
     }
     let id = e.watch[0].id
     let fits = e.units.find_index({ u => u.id == id && u.kind == catalog.PHASEFIT }).is_some()
-    let need = if fits { WATCHED + fx.PHASE_HEARD } else { WATCHED }
+    let rings = e.units.find_index({ u => u.id == id && u.kind == catalog.RESONATORS }).is_some()
+    let need = if fits { WATCHED + fx.PHASE_HEARD } else if rings { WATCHED + RESON_RINGS } else { WATCHED }
     if out.len() < need { return need }
     if fits { e.watch[0].pair.read(mut out[WATCHED..]) }
+    if rings {
+        for i in 0..RESON_RINGS { out[WATCHED + i] = std.mem.replace(mut e.watch[0].rings[i], 0.0) }
+    }
     let before = e.watch[0].before.read()
     let after = e.watch[0].after.read()
     let cut = std.mem.replace(mut e.watch[0].cut, 0.0)
