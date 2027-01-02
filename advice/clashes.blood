@@ -19,6 +19,10 @@ pub struct Clash {
     pub len_s: f64
     pub score: f32
     pub pan_gap: f32
+    /// Mean third-octave spectrum of the first track over the clash, in dB.
+    pub spec_a: [f32; 31]
+    /// Mean third-octave spectrum of the second track over the clash, in dB.
+    pub spec_b: [f32; 31]
 }
 
 /// One audible time window of third-octave band levels (dB) and stereo pan (-1..1).
@@ -145,6 +149,8 @@ priv fn pair_clash(a: ClashTrack, b: ClashTrack) -> Option<Clash> {
 
     let (first, second) = if a.id < b.id { (a.id, b.id) } else { (b.id, a.id) }
     let avg_pan = std.num.clamp(total_pan_w / total_score, 0.0, 2.0)
+    let spec_first = mean_spectrum(if a.id < b.id { a } else { b }, at_s, len_s)
+    let spec_second = mean_spectrum(if a.id < b.id { b } else { a }, at_s, len_s)
     .Some(Clash {
         first
         second
@@ -154,7 +160,27 @@ priv fn pair_clash(a: ClashTrack, b: ClashTrack) -> Option<Clash> {
         len_s
         score: (total_score / 10.0).to_f32()
         pan_gap: avg_pan.to_f32()
+        spec_a: spec_first
+        spec_b: spec_second
     })
+}
+
+priv fn mean_spectrum(t: ClashTrack, at_s: f64, len_s: f64) -> [f32; 31] {
+    let sum = [0.0f64; 31]
+    let n: f64 = 0.0
+    let end = at_s + std.f64.max(0.0, len_s)
+    for w in t.windows {
+        let ov_start = std.num.max(w.at_s, at_s)
+        let ov_end = std.num.min(w.at_s + w.len_s, end)
+        if ov_end > ov_start {
+            for k in 0..meter.SPECTRUM_BANDS { sum[k] += w.spectrum[k].to_f64() }
+            n += 1.0
+        }
+    }
+    if !(n > 0.0) { return [meter.FLOOR_DB; 31] }
+    let out = [meter.FLOOR_DB; 31]
+    for k in 0..meter.SPECTRUM_BANDS { out[k] = (sum[k] / n).to_f32() }
+    out
 }
 
 priv fn clash_before(a: Clash, b: Clash) -> bool {
@@ -192,25 +218,33 @@ pub fn find_clashes(tracks: [ClashTrack], limit: u64) -> Vec<Clash> {
 }
 
 priv fn clash_decimal(value: f64, places: u32) -> str {
-    let safe = if value.is_finite() { std.num.max(0.0, value) } else { 0.0 }
+    let safe = if value.is_finite() { value } else { 0.0 }
+    let sign = if safe < 0.0 { "-" } else { "" }
+    let mag = std.num.max(0.0, if safe < 0.0 { -safe } else { safe })
     if places == 2 {
-        let scaled = std.f64.round(safe * 100.0).to_u64()
+        let scaled = std.f64.round(mag * 100.0).to_u64()
         let whole = scaled / 100
         let frac = scaled % 100
-        if frac < 10 { "$whole.0$frac" } else { "$whole.$frac" }
+        if frac < 10 { "$sign$whole.0$frac" } else { "$sign$whole.$frac" }
     } else {
-        let scaled = std.f64.round(safe * 10.0).to_u64()
+        let scaled = std.f64.round(mag * 10.0).to_u64()
         let whole = scaled / 10
         let frac = scaled % 10
-        "$whole.$frac"
+        "$sign$whole.$frac"
     }
+}
+
+priv fn clash_spectrum_json(spec: [f32; 31]) -> str {
+    let parts: Vec<str> = []
+    for v in spec { parts.push(clash_decimal(v.to_f64(), 1)) }
+    "[${std.text.join(parts, ",")}]"
 }
 
 /// Encodes detected clashes as a compact JSON array.
 pub fn clashes_json(list: [Clash]) -> str {
     let parts: Vec<str> = []
     for c in list {
-        parts.push("{\"a\":${c.first},\"b\":${c.second},\"low\":${c.low_hz},\"high\":${c.high_hz},\"at\":${clash_decimal(c.at_s, 1)},\"len\":${clash_decimal(c.len_s, 1)},\"score\":${clash_decimal(c.score.to_f64(), 1)},\"pan\":${clash_decimal(c.pan_gap.to_f64(), 2)}}")
+        parts.push("{\"a\":${c.first},\"b\":${c.second},\"low\":${c.low_hz},\"high\":${c.high_hz},\"at\":${clash_decimal(c.at_s, 1)},\"len\":${clash_decimal(c.len_s, 1)},\"score\":${clash_decimal(c.score.to_f64(), 1)},\"pan\":${clash_decimal(c.pan_gap.to_f64(), 2)},\"sa\":${clash_spectrum_json(c.spec_a)},\"sb\":${clash_spectrum_json(c.spec_b)}}")
     }
     "[${std.text.join(parts, ",")}]"
 }

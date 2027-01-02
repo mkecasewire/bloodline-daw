@@ -389,6 +389,8 @@ pub enum Msg {
     Practice { action: PracticeAction }
     Ears { action: EarAction }
     Clashes { action: ClashAction }
+    ClashList { event: poraui.ListEvent }
+    ClashChart { event: poraui.ChartEvent }
     ClipEffect { msg: ClipEffectMsg }
     /// Plays a clip as an instrument; see `on_clip_sound`.
     ClipSound { msg: ClipSoundMsg }

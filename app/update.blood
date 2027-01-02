@@ -128,6 +128,8 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             m.launch.focus = m.launch.open && m.menu is .None
         }
         .Listen { action } => listen_action(mut m, action)
+        .ClashList { event } => on_clash_list(mut m, event, mut cmds)
+        .ClashChart { event } => on_clash_chart(mut m, event)
         .Web { action } => web_action(mut m, move action)
         .OpenTempoPitch { fit } => if m.drag.is_none() { open_tempo_pitch(mut m, fit) }
         .TempoPitch { index, change } => type_tempo_pitch(mut m, index, change)
