@@ -95,7 +95,7 @@ pub fn Model.on_explain(mut m: Model, msg: ExplainMsg) {
         }
         .Inside { kind } => {
             if kind is .Some(k) {
-                if m.hover is .None && (m.explain.over.is_none() || m.explain.over is .Some(.Drawing { .. })) {
+                if topic_of_grab(m.hover).is_none() && (m.explain.over.is_none() || m.explain.over is .Some(.Drawing { .. })) {
                     m.explain.over = .Some(.Drawing { kind: k })
                     m.explain.keyed = false
                 }
@@ -223,7 +223,7 @@ priv fn topic_of_handle(id: u32, across: Option<u32>, up: Option<u32>) -> Option
 pub fn Model.topic(m: Model) -> Option<Topic> {
     if m.drag is .Some(d) { return topic_of_grab(d.grab) }
     if m.explain.keyed { return m.explain.focus }
-    if m.explain.over is .Some(t) && (m.hover is .None || !(t is .Drawing { .. })) { return .Some(t) }
+    if m.explain.over is .Some(t) && (topic_of_grab(m.hover).is_none() || !(t is .Drawing { .. })) { return .Some(t) }
     if m.hover is .None { m.explain.focus } else { topic_of_grab(m.hover) }
 }
 

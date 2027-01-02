@@ -72,6 +72,17 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         if m.drag.is_none() { m.mix_view.spectrum_state.apply(event) }
         return cmds
     }
+    // Nor the one over the curve of Dynamic EQ.
+    if msg is .DyneqChart { event } {
+        match event {
+            .Inspect { .. } => m.on_explain(.Inside { kind: .Some(catalog.DYNAMIC_EQ) })
+            .Leave => m.on_explain(.Inside { kind: .None })
+            _ => ()
+        }
+        m.dyneq_chart.apply(event)
+        m.stale = true
+        return cmds
+    }
     if msg is .Toast { msg: asked } { return m.on_toast(asked, move cmds) }
     if msg is .HearOrnament { kind } { m.hear_ornament(kind); return cmds }
     // People mute their own instrument while they practise, so that does not close the panel.
@@ -762,15 +773,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Lock { msg: asked } => m.on_lock(asked)
         .ClipSound { msg: asked } => m.on_clip_sound(asked)
         .Kick { msg: asked } => m.on_kick(asked)
-        .DyneqChart { event } => {
-            match event {
-                .Inspect { .. } => m.on_explain(.Inside { kind: .Some(catalog.DYNAMIC_EQ) })
-                .Leave => m.on_explain(.Inside { kind: .None })
-                _ => ()
-            }
-            m.dyneq_chart.apply(event)
-            m.stale = true
-        }
+        .DyneqChart { .. } => ()
         .DyneqBand { band } => m.pick_dyneq_band(band)
         .DyneqNudge { band, way } => m.nudge_dyneq_band(band, way)
         .FindLoop => m.find_loop()

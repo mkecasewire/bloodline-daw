@@ -142,6 +142,8 @@ pub fn explain_pair(kind: u32, across: u32, up: u32) -> Option<str> {
     if across >= param_count(kind) || up >= param_count(kind) { return .None }
     let own = match kind {
         EQUALISER | LARGE_EQ => if (kind == EQUALISER || across < LARGE_SLOPE) && across.to_u64() % BAND_PARAMS == BAND_FREQ && up == across + 1 { BAND_PAIR } else { "" }
+        // The point of a band names it with the step of the other equalisers.
+        DYNAMIC_EQ => if across.to_u64() % BAND_PARAMS == BAND_FREQ && up == across + 1 { DYNAMIC_PAIR } else { "" }
         ADDITIVE => if (across, up) == (ADDITIVE_EVEN_A, ADDITIVE_BRIGHT_A) || (across, up) == (ADDITIVE_EVEN_B, ADDITIVE_BRIGHT_B) { OVERTONES_PAIR } else { "" }
         REEDBOX => if (across, up) == (REEDBOX_BEATING, REEDBOX_BELLOWS) { REEDS_PAIR } else { "" }
         VECTOR if (across, up) == (VECTOR_ACROSS, VECTOR_UP) => CORNERS_PAIR
@@ -176,6 +178,7 @@ priv const TONE_PAIR: str = "Sideways, how long the filter takes to close after 
 priv const PITCH_PAIR: str = "Sideways, how long a note takes to bend back to its pitch; up, how much of the bend stays. Start at the bottom, so that the note ends in tune."
 priv const MOVE_PAIR: str = "Sideways, how long this movement takes to fall from its top; up, where it stays while you hold the key. Start near 0.5 s, halfway up."
 priv const OPERATOR_PAIR: str = "Sideways, how long this tone takes to fall from its start, short for a pluck; up, how strong it stays while you hold the key. Start halfway up."
+priv const DYNAMIC_PAIR: str = "Moves a range: sideways to a lower or higher place, up or down for the most it may add or take away. It acts only while the range is louder than its limit."
 priv const BAND_PAIR: str = "Sideways, the spot that this band works on, from bass to treble; up makes it louder, down quieter. Start with 2 or 3 dB. A cut only goes sideways."
 priv const OVERTONES_PAIR: str = "Sideways, from hollow like a clarinet to full, and on to octaves; up, from soft and round to glassy. Start near the left, halfway up."
 priv const REEDS_PAIR: str = "Sideways, how far apart the two middle reeds are tuned, for a livelier shimmer; up, how hard the air presses, for a louder sound. Start near 12 cents and 0.75."
