@@ -45,6 +45,7 @@ pub struct Dock {
     pub gap: Option<u64> = .None
     /// The branch of the open Split that the next added effect goes into, 0 for none.
     pub into: u32 = 0
+    pub rhythm: RhythmRow = RhythmRow {}
 }
 
 /// The effects of a track, or of the main track for 0.
@@ -175,6 +176,7 @@ pub fn Model.scroll_chain(mut m: Model, rows: i64) {
 /// What a control of the panel asks for.
 @derive(Copy, Eq)
 pub enum DeviceMsg {
+    RhythmRow { msg: RhythmRowMsg }
     Add { kind: u32 }
     /// Turns the branches of the open Split down so that copies are no louder than the sound itself, or up again.
     KeepLevel { keep: bool }
@@ -269,6 +271,7 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .TuneBoom | .TuneDeep => ()
+        .RhythmRow { msg: action } => m.rhythm_action(action, mut cmds)
         .AddInto { branch } => m.add_into(branch)
         .KeepLevel { keep } => { let _ = m.song.keep_split_level(d.device, keep) }
         .Pick { id } => m.open_effect(id)
@@ -1198,7 +1201,7 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
             }
             if x.kind == catalog.STEP_FX { draw_step_rows(mut v, m, x, steps_width(m), steps_height(m)) }
             if x.kind == catalog.TAPS { draw_taps(mut v, m, x) }
-            if x.kind == catalog.NOTE_RHYTHM { draw_rhythm_steps(mut v, m, x) }
+            if x.kind == catalog.NOTE_RHYTHM { draw_rhythm_row(mut v, m, x, m.w - FILES_W - 24.0, 100.0) }
             if x.kind == catalog.LOOPER { draw_looper_note(mut v, m, x) }
         }
         if x.kind == catalog.TAPS && echo_room(m) > 0.0 { drawn_echoes_bars_show(mut v, m, x, echo_room(m), taps_height(m) + CELL_H) }

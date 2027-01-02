@@ -266,7 +266,7 @@ pub fn app_live_note(handle: u64, pitch: u32, velocity: f64, on: bool) -> bool {
     if on && pitch >= catalog.DRUM_FIRST && pitch < catalog.DRUM_FIRST + catalog.DRUM_PADS && s.model.open_drums().is_some() {
         s.model.note_drum_hit_later(pitch - catalog.DRUM_FIRST, s.model.live_play.velocity)
     }
-    if s.model.canon_key(on) || s.model.live_play.on || s.model.panel_keys_h() > 0.0 || s.model.open_drums().is_some() { s.model.stale = true }
+    if s.model.canon_key(on) || s.model.rhythm_held() || s.model.live_play.on || s.model.panel_keys_h() > 0.0 || s.model.open_drums().is_some() { s.model.stale = true }
     true
 }
 

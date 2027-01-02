@@ -1,0 +1,76 @@
+/// The rhythm drawing uses a single block for tied hits and a single edit for a style.
+namespace app;
+
+test "a rhythm hit and two holds make one block of three" {
+    let cells = [1u32, 2, 2, 0, 3, 2]
+    assert rhythm_span(cells, 0) == 3 && rhythm_span(cells, 1) == 0 && rhythm_span(cells, 2) == 0
+    assert rhythm_span(cells, 3) == 0 && rhythm_span(cells, 4) == 2
+}
+
+test "choosing a rhythm and drawing across it each take one undo" {
+    let r = effects_rig()
+    let id = r.m.song.add_effect(r.m.song.project().tracks[0].id, catalog.NOTE_RHYTHM, 0) ?? 0
+    r.m.check_dock()
+    r.redraw()
+    press_on(mut r, "Every beat", 0)
+    assert rhythm_value(r, id, catalog.RHYTHM_PATTERN) == 3.0
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    r.m.rhythm_action(.Start { at: 2 }, mut cmds)
+    r.m.rhythm_action(.Extend { at: 4 }, mut cmds)
+    r.m.rhythm_action(.Finish, mut cmds)
+    assert rhythm_value(r, id, catalog.RHYTHM_PATTERN) == 0.0
+    for i in 2..5u32 { assert rhythm_value(r, id, catalog.RHYTHM_STEP_1 + i) == 1.0 }
+    r.key(CTRL, 122.0)
+    assert rhythm_value(r, id, catalog.RHYTHM_PATTERN) == 3.0
+    r.key(CTRL, 122.0)
+    assert rhythm_value(r, id, catalog.RHYTHM_PATTERN) == 2.0
+}
+
+test "every step of a rhythm is painted" {
+    let r = effects_rig()
+    let _ = r.m.song.add_effect(r.m.song.project().tracks[0].id, catalog.NOTE_RHYTHM, 0)
+    r.m.check_dock()
+    r.redraw()
+    // The numbers stand before the names of the buttons, which are heard but not painted.
+    assert painted_text(r).contains("12345678910111213141516")
+}
+
+test "a chord by hand lights the steps of a rhythm from the first one on" {
+    let r = effects_rig()
+    let track = r.m.song.project().tracks[0].id
+    r.m.song.set_instrument(track, catalog.SYNTH)
+    let _ = r.m.song.add_effect(track, catalog.NOTE_RHYTHM, 0)
+    r.m.check_dock()
+    r.m.track = .Some(track)
+    r.m.picked = []
+    let now = r.m.clock.now
+    for at in [10_000_000_000u64, 11_300_000_000] {
+        r.m.live_play.held[60] = true
+        let _ = r.m.canon_key(true)
+        assert r.m.rhythm_held()
+        r.m.tick(now + at)
+        assert r.m.grid_beat(true) == 0.0 && r.m.rotor.turns
+        r.m.tick(now + at + 400_000_000)
+        assert r.m.grid_beat(true) > 0.5
+        r.m.live_play.held[60] = false
+        let _ = r.m.canon_key(false)
+    }
+    r.m.tick(now + 12_000_000_000)
+    assert !r.m.rotor.turns
+}
+
+test "a step of one's own rhythm keeps the menu of the right button and its explanation" {
+    let r = effects_rig()
+    let id = r.m.song.add_effect(r.m.song.project().tracks[0].id, catalog.NOTE_RHYTHM, 0) ?? 0
+    assert r.m.song.set_device_param(id, catalog.RHYTHM_PATTERN, 0.0)
+    r.m.check_dock()
+    r.m.explain.on = true
+    r.redraw()
+    rest_on(mut r, "Step 5")
+    assert shown_text(r) == (catalog.explain(catalog.NOTE_RHYTHM, catalog.RHYTHM_STEP_1 + 4) ?? "?")
+    let before = rhythm_value(r, id, catalog.RHYTHM_STEP_1 + 4)
+    let (x, y, w, h) = r.control("Step 5")
+    r.click(RIGHT_BUTTON, x + w / 2.0, y + h / 2.0)
+    assert rhythm_value(r, id, catalog.RHYTHM_STEP_1 + 4) == before
+    assert r.m.menu is .Control { .. }
+}

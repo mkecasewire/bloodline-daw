@@ -32,6 +32,8 @@ takes the marks away.
   as high as the note is strong, with the chord's name. Press a key there, or a button below, to add a note or take it out.
 - **See how Random moved your notes.** Read the change in semitones above the last 16 notes, newest on the right.
   A cross marks a note that fell outside the keyboard. Random keeps strength and timing. See [Effects](effects.md).
+- **Draw a chord rhythm.** Choose a style and a pattern or drag across its steps. Click a step to cycle through off, hit, hold and accent.
+  Holds lengthen a block and accents make it taller. A new pattern waits for the next beat during playback.
 
 - **Try real instruments while the song plays.** Choosing another bass, piano or brass section in the panel of a
   [blood-sound instrument](each-instrument.md) no longer interrupts the music.
