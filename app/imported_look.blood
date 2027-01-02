@@ -177,10 +177,11 @@ priv fn draw_import_chip(mut v: ui.View<Msg>, m: Model, list: u64, part_n: u64, 
     let n = import_part_count(x, part)
     let name = import_part_name(part)
     let open = m.import_open.contains(import_part_key(list, part_n))
-    let chip_w = if part is .LeftOut { 118.0 } else { 104.0 }
+    let chip_w = 124.0
     v.stack("chip", ui.Box { w: px(chip_w), h: px(28.0) }) { mut v =>
         poraui.badge(mut v, "n", "$n", t, import_part_colour(part)) { mut v =>
-            poraui.chip(mut v, "tag", name, t, poraui.Chip { color: import_part_colour(part), variant: if open { .Primary } else { .Soft }, size: .Md })
+            // Spaces that stay keep the word whole and leave room for the number, which lies over the end.
+            poraui.chip(mut v, "tag", "$name\u{a0}\u{a0}\u{a0}\u{a0}\u{a0}", t, poraui.Chip { color: import_part_colour(part), variant: if open { .Primary } else { .Soft }, size: .Md })
         }
         v.decorative()
         let style = button_style(mut v, .Bare, true, ui.Font.sized(0.0, 0))
