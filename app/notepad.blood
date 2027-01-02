@@ -102,7 +102,7 @@ priv fn notepad_edit(mut m: Model, change: ui.FieldChange) {
     }
     if !m.notepad.page.apply(change) { return }
     if !(change.operation is .Select) {
-        let text = m.notepad.page.value().clone()
+        let text = m.notepad.page.value().to_owned()
         if !m.song.set_notepad(text) { sync_notepad(mut m); return }
         m.notepad.warning = ""
     }
