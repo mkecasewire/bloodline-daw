@@ -795,6 +795,9 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
 - **See what each effect does.** A picture beside the settings shows the echoes of a delay, the tail of a reverb and
   more, often with handles to drag. A meter shows the sound before and after, and how much is turned down. **Match
   level** makes the comparison fair. [Effects of the track](app) See [Effects](effects.md).
+- **Draw a vowel from "ah" to "ee".** **Vowels** has a field with U, O, A, E and I at the places of their first two
+  resonances. Drag the handle, or click a vowel. When the sound moves by itself, **From** and **To** are two points
+  and the handle runs between them. [Effects of the track](app) See [Each effect in detail](each-effect.md).
 - **Find the sidechain.** **Compressor**, **Vocoder** and plugins with a second input now all call it [**Sidechain**](words.md#sidechain),
   at the top right of the effect. Choose the kick there to duck the bass. [Sidechain: listen to another track…](app)
   See [Mixing](mixing.md).
