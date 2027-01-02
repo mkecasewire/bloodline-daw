@@ -11,8 +11,8 @@ takes the marks away.
 
 ## January 2027
 
-- **Play a key to see the chord it makes.** In Chord, press a note beside the settings to add it or take it out.
-  With Follow scale on, the keys show steps in that scale. When no key is down, try the example on C.
+- **Play a key to see the chord it makes.** In Chord, a small keyboard marks the key you hold and every note it adds,
+  as high as the note is strong, with the chord's name. Press a key there, or a button below, to add a note or take it out.
 
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
