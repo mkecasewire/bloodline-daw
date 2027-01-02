@@ -1,0 +1,19 @@
+namespace app;
+
+test "smooth paths show small steps through C F G C and keep the range" {
+    let notes_in: Vec<notes.Note> = []
+    let grips: [[i32; 3]; 4] = [[60, 64, 67], [65, 69, 72], [67, 71, 74], [60, 64, 67]]
+    for i in 0..12u64 {
+        for pitch in grips[i % 4] { notes_in.push(notes.Note { start: i.to_f64(), length: 1.0, pitch }) }
+    }
+    let played = smooth_groups(notes_in)
+    let made = smooth_paths(notes_in, [48.0, 80.0, 0.0, 0.0, 0.0])
+    assert made.len() == 8 && smooth_travel(made) < smooth_travel(played)
+    for i in 1..made.len() {
+        assert made[i].len() == 3
+        for j in 0..3u64 { assert (made[i][j] - made[i - 1][j]).abs() <= 3 }
+    }
+    let narrow = smooth_paths(notes_in, [53.0, 68.0, 0.0, 0.0, 0.0])
+    assert narrow.len() == 8
+    for row in narrow { for key in row { assert key >= 53 && key <= 68 } }
+}

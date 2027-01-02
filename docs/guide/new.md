@@ -11,6 +11,9 @@ takes the marks away.
 
 ## January 2027
 
+- **See how far the hands move in Smooth chords.** Follow the last eight chords. Dotted lines show the original
+  notes and solid lines show the result. Drag the top or bottom rail to set the highest or lowest key.
+
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
