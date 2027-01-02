@@ -1063,8 +1063,14 @@ pub struct Model {
     /// How many clips and cells wait for their stretched audio.
     pub stretching: u64 = 0
     pub live_play: LivePlay = LivePlay {}
-    /// The last keys held for the arpeggiator picture, while none are down.
+    /// The last keys held for the arpeggiator picture, in the order they were pressed.
     pub arp_chord: Vec<u32> = []
+    /// The keys down now, in the order they were pressed.
+    pub arp_order: Vec<u32> = []
+    /// When the last chord began, in beats of the song.
+    pub arp_from: Option<f64> = .None
+    /// The track the last chord was played on.
+    pub arp_track: u32 = 0
     /// What the bar chart of the arpeggiator is showing.
     pub arp_chart: poraui.ChartState = poraui.ChartState.new()
     pub midi_in: MidiInView = MidiInView {}

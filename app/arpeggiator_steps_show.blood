@@ -8,52 +8,120 @@ priv const ARP_BEATS_H: f64 = 16.0
 /// How much of the height the bar chart of pitches takes, when there is room.
 priv const ARP_CHART_SHARE: f64 = 0.38
 
-/// The chord the picture uses: keys held now, else the last ones held, else the notes of the track at the playhead.
-pub fn Model.arp_chord_now(m: Model) -> Vec<u32> {
-    let held: Vec<u32> = [p.to_u32() for p in 0..128u64 if m.live_play.held[p]]
-    if !held.is_empty() { return held }
-    if !m.arp_chord.is_empty() { return m.arp_chord.clone() }
-    let beat = if m.clock.playing { m.playhead() } else { m.marker }
-    let track = if m.dock is .Some(d) { d.track } else { m.live_track() }
-    let found: Vec<u32> = []
+/// The track whose arpeggiator is open.
+priv fn Model.arp_track_id(m: Model) -> u32 {
+    if m.dock is .Some(d) { d.track } else { m.live_track() }
+}
+
+/// Where the song is for the picture: the playhead while it plays, else the start marker.
+priv fn Model.arp_here(m: Model) -> f64 {
+    if m.clock.playing { m.playhead() } else { m.marker }
+}
+
+/// The keys held now, in the order they were pressed.
+priv fn Model.arp_held_now(m: Model) -> Vec<u32> {
+    if !m.arp_order.is_empty() { return m.arp_order.clone() }
+    [p.to_u32() for p in 0..128u64 if m.live_play.held[p]]
+}
+
+/// Notes of the open track, in beats of the song, that start before `until`.
+priv fn Model.arp_song_notes(m: Model, until: f64) -> Vec<notes.Note> {
+    let track = m.arp_track_id()
+    let found: Vec<notes.Note> = []
     if track == 0 { return found }
     let p = m.song.project()
     for c in p.clips {
-        if c.track != track || beat < c.start || beat >= c.end(m.bpm()) { continue }
+        if c.track != track { continue }
         let .Some(xs) = m.song.clip_notes(c.id) else { continue }
-        let local = c.offset + beat - c.start
+        let clip_end = c.end(m.bpm())
         for n in xs {
-            if n.start <= local && local < n.start + n.length && n.pitch >= 0 && n.pitch <= 127 {
-                let key = n.pitch.to_u32()
-                if !found.contains(key) { found.push(key) }
-            }
+            if n.mute || n.pitch < 0 || n.pitch > 127 { continue }
+            let start = c.start + n.start - c.offset
+            let stop = std.f64.min(clip_end, start + n.length)
+            if stop <= start || start >= until { continue }
+            found.push(notes.Note { start, length: stop - start, pitch: n.pitch, velocity: n.velocity })
         }
     }
-    found.sort()
     found
 }
 
-/// Remembers the keys that are down. A key that goes up leaves the last full chord, so the picture keeps it.
-pub fn Model.remember_arp_chord(mut m: Model, on: bool) {
-    if !on { return }
-    let held: Vec<u32> = [p.to_u32() for p in 0..128u64 if m.live_play.held[p]]
-    if !held.is_empty() { m.arp_chord = held }
+/// Where the current run of notes begins: after the last time no key of the track was down.
+priv fn arp_phrase_from(xs: [notes.Note], until: f64) -> f64 {
+    let order: Vec<u64> = [i for i in 0..xs.len()]
+    order.sort_by { a, b => xs[a].start.cmp(xs[b].start) }
+    let from: f64 = 0.0
+    let cover: f64 = -1.0
+    for i in order {
+        let n = xs[i]
+        if n.start >= until { break }
+        if cover < 0.0 || n.start > cover + 0.000001 { from = n.start }
+        cover = std.f64.max(cover, n.start + n.length)
+    }
+    from
+}
+
+/// The notes the picture feeds the effect, in beats of the song, and whether any were found.
+priv fn Model.arp_input(m: Model, until: f64) -> Vec<notes.Note> {
+    let held = m.arp_held_now()
+    if !held.is_empty() {
+        let from = if m.arp_from is .Some(at) { at } else { m.arp_steps_span().0 }
+        return [notes.Note { start: from, length: std.f64.max(0.0, until - from), pitch: key.to_i32(), velocity: 0.8 } for key in held]
+    }
+    let song = m.arp_song_notes(until)
+    if m.clock.playing && !song.is_empty() {
+        let from = arp_phrase_from(song, until)
+        return [n for n in song if n.start + n.length > from - 0.000001]
+    }
+    let track = m.arp_track_id()
+    if !m.arp_chord.is_empty() && (m.arp_track == 0 || m.arp_track == track) {
+        let from = if m.arp_from is .Some(at) { at } else { m.arp_steps_span().0 }
+        return [notes.Note { start: from, length: std.f64.max(0.0, until - from), pitch: key.to_i32(), velocity: 0.8 } for key in m.arp_chord]
+    }
+    if song.is_empty() { return [] }
+    let from = arp_phrase_from(song, until)
+    [n for n in song if n.start + n.length > from - 0.000001]
+}
+
+/// Remembers a key that goes down or up, in the order of the press, and the track and beat of a new chord.
+pub fn Model.remember_arp_chord(mut m: Model, pitch: u32, on: bool) {
+    if pitch > 127 { return }
+    if on {
+        if m.arp_order.is_empty() {
+            m.arp_from = .Some(m.arp_here())
+            m.arp_track = m.live_track()
+            if m.arp_track == 0 { m.arp_track = m.arp_track_id() }
+        }
+        if !m.arp_order.contains(pitch) { m.arp_order.push(pitch) }
+        m.arp_chord = m.arp_order.clone()
+    } else {
+        let kept: Vec<u32> = [k for k in m.arp_order if k != pitch]
+        m.arp_order = kept
+    }
 }
 
 /// Where the two bars of the picture begin, and how long they last, in beats.
 pub fn Model.arp_steps_span(m: Model) -> (f64, f64) {
-    let here = if m.clock.playing { m.playhead() } else { m.marker }
+    let here = m.arp_here()
     let origin = m.bars().beat_of(std.f64.floor(m.bars().bars(std.f64.max(0.0, here))))
     (origin, m.bars().at(origin) * 2.0)
 }
 
-/// The notes the arpeggiator plays for the chord of the picture, from `session.play_notes`, which runs `notefx`.
+/// The notes the arpeggiator plays in the two bars of the picture, from `session.play_notes`, which runs `notefx`.
+/// The effect runs from the start of the chord or of the clip's notes; only the part in view is kept.
 pub fn arp_steps_notes(m: Model, x: session.Device) -> Vec<notes.Note> {
-    let chord = m.arp_chord_now()
-    if chord.is_empty() { return [] }
-    let (_, span) = m.arp_steps_span()
-    let held: Vec<notes.Note> = [notes.Note { start: 0.0, length: span, pitch: key.to_i32(), velocity: 0.8 } for key in chord]
-    session.play_notes(notefx.Kind.Arpeggiator, held, x.params, 0.0, span)
+    let (origin, span) = m.arp_steps_span()
+    let end = origin + span
+    let input = m.arp_input(end)
+    if input.is_empty() { return [] }
+    let played = session.play_notes(notefx.Kind.Arpeggiator, input, x.params, 0.0, end)
+    let shown: Vec<notes.Note> = []
+    for n in played {
+        if n.start + n.length <= origin || n.start >= end { continue }
+        let start = n.start - origin
+        let stop = std.f64.min(n.start + n.length, end) - origin
+        shown.push(notes.Note { start, length: std.f64.max(notes.MIN_LENGTH, stop - start), pitch: n.pitch, velocity: n.velocity })
+    }
+    shown
 }
 
 /// Which of those notes sounds at the playhead, if the song is playing.
@@ -116,8 +184,9 @@ priv fn draw_arp_roll(mut v: ui.View<Msg>, m: Model, xs: [notes.Note], lit: Opti
         let most = std.num.min(xs.len(), 64u64)
         for i in 0..most {
             let n = xs[i]
-            let x = ARP_NAMES_W + plot_w * std.f64.clamp(n.start / span, 0.0, 1.0)
-            let wide = std.f64.max(2.0, plot_w * std.f64.clamp(n.length / span, 0.0, 1.0) - 1.0)
+            let from = std.f64.max(0.0, n.start)
+            let x = ARP_NAMES_W + plot_w * std.f64.clamp(from / span, 0.0, 1.0)
+            let wide = std.f64.max(2.0, plot_w * std.f64.clamp((n.start + n.length - from) / span, 0.0, 1.0) - 1.0)
             let y = arp_steps_y(n.pitch, low, high, plot_h - row)
             let on = lit is .Some(at) && at == i
             block(mut v, x, y, wide, std.f64.max(3.0, row - 1.0), rgb(if on { KEY_DOWN } else { LINK }))
@@ -127,7 +196,7 @@ priv fn draw_arp_roll(mut v: ui.View<Msg>, m: Model, xs: [notes.Note], lit: Opti
             let beat = i.to_f64()
             if beat > span + 0.001 { break }
             let x = ARP_NAMES_W + plot_w * beat / span
-            write(mut v, "${std.f64.round(origin + beat).to_i64()}", x, h - ARP_BEATS_H, 28.0, 14.0, DIM_TEXT, ui.Font.sized(10.0, 0))
+            write(mut v, "${std.f64.round(origin + beat + 1.0).to_i64()}", x, h - ARP_BEATS_H, 28.0, 14.0, DIM_TEXT, ui.Font.sized(10.0, 0))
         }
     }
 }
