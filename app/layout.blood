@@ -277,6 +277,8 @@ pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) ->
     if m.menu is .UndoSteps { m.scroll_steps(m.wheel_rows(dy, STEP_H)); return true }
     if m.menu is .Preferences { page: .Keyboard } { m.scroll_keys(m.wheel_rows(dy, ITEM_H)); return true }
     if m.menu is .LiveSets { return m.wheel_live_sets(dy) }
+    // The panel scrolls by itself in a low window.
+    if m.menu is .Harmonies { return false }
     if m.menu is .LeftOut {
         let lines = m.wheel_rows(dy, 18.0)
         m.scroll_report(lines)

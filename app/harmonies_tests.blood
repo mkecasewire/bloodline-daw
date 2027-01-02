@@ -200,3 +200,13 @@ test "a card fills up while its voice is made, one after another" {
     let _ = voices_made(mut r, id)
     assert r.m.harmony.sung_part(1) == 1.0
 }
+
+test "the wheel over the backing voices is left to the panel, and the tracks behind it stay" {
+    let (r, _) = harmony_rig()
+    let top = r.m.top
+    assert !r.m.wheel(r.m.w / 2.0, 150.0, 0.0, 100.0, 0) && r.m.top == top
+    r.press_button("Cancel")
+    assert r.m.menu is .None
+    // Without the panel the same turn reaches the tracks.
+    assert r.m.wheel(r.m.w / 2.0, 150.0, 0.0, 100.0, 0)
+}
