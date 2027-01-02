@@ -3,7 +3,7 @@
 namespace app;
 
 /// The width and height that it is drawn for.
-pub const BLOODSYNTH_FACE: (f64, f64) = (1000.0, 660.0)
+pub const BLOODSYNTH_FACE: (f64, f64) = (1280.0, 660.0)
 
 priv const FORGE: u32 = 0x0B0B0E
 priv const FORGE_SIDE: u32 = 0x121217
@@ -39,6 +39,8 @@ pub struct ForgeView {
     page: Option<(u32, u64)> = .None
     /// The track and sound of the last Listen click, kept across dock restores for pinned windows.
     listen: Option<(u32, u32)> = .None
+    /// What the radar of the character is looking at.
+    radar: poraui.ChartState = poraui.ChartState.new()
 }
 
 pub enum ForgeMsg {
@@ -126,6 +128,7 @@ pub fn draw_bloodsynth_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     at_place(mut v, 20, 772.0, 412.0) { mut v => forge_slider(mut v, m, x, catalog.BLOODSYNTH_DYNAMICS, FORGE_MINT) }
     at_place(mut v, 21, 772.0, 474.0) { mut v => forge_slider(mut v, m, x, catalog.BLOODSYNTH_LEVEL, FORGE_SALMON) }
     at_place(mut v, 22, FORGE_X, 580.0) { mut v => forge_ways(mut v, m, now) }
+    at_place(mut v, 40, BLOODSYNTH_STAR_X, BLOODSYNTH_STAR_Y) { mut v => draw_bloodsynth_star(mut v, m, now) }
 }
 
 // The parts

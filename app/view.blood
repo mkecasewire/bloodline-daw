@@ -287,6 +287,7 @@ priv fn status_words(m: Model) -> str {
         .Band { .. } => "Drag sideways for the frequency, up or down for the gain. Hold Shift first for fine changes."
         .PictureHandle { index, .. } => m.picture_hint(index)
         .NotePattern => "Click a cell to put a note there or take it away, or drag across the steps. The rows below set how each step plays."
+        .Star { .. } => "Drag a corner to change it, or drag inside to move the nearest two."
         .Columns { .. } => "Drag across the columns to draw them. Right-click one to automate it."
         .Taps { lane, .. } => if lane == 0 { "Press beside the bars to add an echo. Drag a bar for its level and time, double-click it to remove it, right-click to automate it." } else { "Drag up or down to change the nearest echo. Double-click to reset it, right-click to automate it." }
         .Pattern { .. } => "Drag across the steps to draw them. Double-click a step to type, right-click to automate it."

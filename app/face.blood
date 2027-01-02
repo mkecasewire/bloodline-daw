@@ -479,9 +479,10 @@ pub fn app_face_waits(handle: u64) -> bool {
     needed
 }
 
-// A picture knob, or the same vertical handle on the plain front.
+// A picture knob, the same vertical handle on the plain front, or the star of Bloodsynth.
 fn Model.face_turning(m: Model, id: u32) -> bool {
     if m.face.front && m.drag is .Some(d) && d.grab is .Handle { id: held, across: .None, up: .Some(_), .. } { return held == id }
+    if m.face.front && m.drag is .Some(d) && d.grab is .Star { id: held, .. } { return held == id }
     false
 }
 

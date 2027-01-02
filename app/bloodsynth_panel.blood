@@ -23,6 +23,10 @@ pub enum BloodsynthMsg {
     Step { by: i64, home: ui.Id }
     /// Plays the home key of the sound.
     Listen
+    /// What the reader does on the radar chart of the character.
+    Chart { event: poraui.ChartEvent }
+    /// Puts Tight, Bright, Warm, Grit and Punch back as the sound was made.
+    AsMade
 }
 
 priv const BLOODSYNTH_KNOBS: [(u32, str); 7] = [
@@ -73,6 +77,7 @@ pub fn Model.on_bloodsynth(mut m: Model, msg: BloodsynthMsg, mut cmds: ui.Cmds<M
             m.forge.listen = .Some((d.track, now))
             m.hear_phrase()
         }
+        .Chart { .. } | .AsMade => m.on_bloodsynth_star(msg)
     }
 }
 
