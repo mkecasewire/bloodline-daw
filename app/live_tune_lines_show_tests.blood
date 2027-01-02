@@ -88,6 +88,25 @@ test "a voice 30 hundredths too low shows two lines that come together in the ti
     assert text.contains("Sung") && text.contains("Came out")
 }
 
+test "a voice on a tone of the scale lies in the middle of that lane, and never in a grey one" {
+    let low = 55.0
+    let high = 67.0
+    let top = 32.0
+    let plot_h = 92.0
+    // C major leaves C# out. C itself is in the scale.
+    let notes = catalog.tune_notes(0, 0)
+    assert (notes >> 0) & 1 == 1 && (notes >> 1) & 1 == 0
+    let mid = tune_line_y(60.0, low, high, top, plot_h)
+    let (lane_top, lane_h) = tune_line_lane(60.0, low, high, top, plot_h)
+    assert std.f64.abs(mid - (lane_top + lane_h * 0.5)) < 0.01
+    let (grey_top, grey_h) = tune_line_lane(61.0, low, high, top, plot_h)
+    assert mid < grey_top || mid > grey_top + grey_h
+    // C 20 hundredths high stays in the lane of C, not in the grey lane of C#.
+    let sharp = tune_line_y(60.2, low, high, top, plot_h)
+    assert sharp >= lane_top && sharp <= lane_top + lane_h
+    assert sharp < grey_top || sharp > grey_top + grey_h
+}
+
 test "a lane of own notes can be left out, and another scale leaves the click out" {
     let r = effects_rig()
     add_named(mut r, "Live tuning")

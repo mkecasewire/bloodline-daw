@@ -5,6 +5,10 @@ namespace app;
 priv const TUNE_LINE_KEPT: u64 = 120
 priv const TUNE_LINE_NAMES: f64 = 56.0
 priv const TUNE_LINE_LEGEND: f64 = 32.0
+priv const TUNE_LINE_FOOT: f64 = 16.0
+/// PoraUI keeps this much above and below the plot when the axes are off.
+priv const TUNE_CHART_TOP: f64 = 8.0
+priv const TUNE_CHART_BOTTOM: f64 = 6.0
 
 /// History of the open live tuning.
 pub struct LiveTuneLines {
@@ -37,7 +41,7 @@ priv fn tune_line_chart(sung: Vec<f64>, came: Vec<f64>) -> poraui.ChartData {
     let thin: Vec<f64> = [if i < pad { std.f64.NAN } else { sung[start + i - pad] } for i in 0..n]
     let strong: Vec<f64> = [if i < pad { std.f64.NAN } else if start + i - pad < came.len() { came[start + i - pad] } else { std.f64.NAN } for i in 0..n]
     let series: Vec<poraui.ChartSeries> = [
-        poraui.ChartSeries { label: "Sung", values: thin, dashed: true, color: .Some(pora(DIM_TEXT)) },
+        poraui.ChartSeries { label: "Sung", values: thin, color: .Some(pora(DIM_TEXT)) },
         poraui.ChartSeries { label: "Came out", values: strong, color: .Some(pora(LINK)) },
     ]
     poraui.ChartData.new(move labels, move series, .Fixed { places: 2 })
@@ -84,6 +88,18 @@ priv fn tune_line_range(sung: Vec<f64>, came: Vec<f64>) -> (f64, f64) {
     (std.f64.floor(low) - 2.0, std.f64.ceil(high) + 2.0)
 }
 
+/// Where a pitch lies in the plot. The same height is used for the lanes and the lines.
+pub fn tune_line_y(pitch: f64, low: f64, high: f64, top: f64, plot_h: f64) -> f64 {
+    top + plot_h * (high - pitch) / (high - low)
+}
+
+/// The lane of a tone, from half a tone above it to half a tone below.
+pub fn tune_line_lane(midi: f64, low: f64, high: f64, top: f64, plot_h: f64) -> (f64, f64) {
+    let above = tune_line_y(midi + 0.5, low, high, top, plot_h)
+    let below = tune_line_y(midi - 0.5, low, high, top, plot_h)
+    (above, below - above)
+}
+
 priv fn tune_line_now(lines: LiveTuneLines) -> (f64, f64) {
     let i = lines.sung.len()
     while i > 0 {
@@ -100,7 +116,8 @@ pub fn live_tune_lines_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w:
     let (low, high) = tune_line_range(m.live_tune_lines.sung, m.live_tune_lines.came)
     let names_w = std.f64.min(TUNE_LINE_NAMES, std.f64.max(36.0, w * 0.28))
     let plot_w = std.f64.max(40.0, w - names_w)
-    let plot_h = std.f64.max(40.0, h - TUNE_LINE_LEGEND)
+    let plot_top = TUNE_LINE_LEGEND
+    let plot_h = std.f64.max(40.0, h - TUNE_LINE_LEGEND - TUNE_LINE_FOOT)
     let moving = m.live_tune_lines.sung.view_of().any({ p => p.is_finite() })
     v.row("tune-lines", ui.Box { w: px(w), h: px(h) }) { mut v =>
         v.stack("tune-plot", ui.Box { w: px(plot_w), h: px(h) }) { mut v =>
@@ -108,19 +125,27 @@ pub fn live_tune_lines_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w:
                 let data = tune_line_chart(m.live_tune_lines.sung.clone(), m.live_tune_lines.came.clone())
                 data.set_range(.Some(low), .Some(high))
                 let state = m.live_tune_lines.state
-                poraui.line_chart(mut v, "tune-chart", "Sung and came out", data, state, pora_theme(m), poraui.Chart {
-                    width: plot_w.to_f32(), height: h.to_f32(), stretch: true, curve: .Linear, grid: false, axes: false
-                    legend: false, tooltip: true, from_zero: false, line_width: 2.0, animate: !m.prefs.calm
-                    ground: .Some(poraui.core.with_alpha(pora(FIELD), 0.0))
-                }, { event => Msg.Device { msg: .TuneChart { event } } })
+                let chart_h = plot_h + TUNE_CHART_TOP + TUNE_CHART_BOTTOM
+                placed(mut v, "tune-chart-box", 0.0, plot_top - TUNE_CHART_TOP) { mut v =>
+                    poraui.line_chart(mut v, "tune-chart", "Sung and came out", data, state, pora_theme(m), poraui.Chart {
+                        width: plot_w.to_f32(), height: chart_h.to_f32(), stretch: true, curve: .Linear, grid: false, axes: false
+                        legend: false, tooltip: true, from_zero: false, line_width: 2.5, animate: !m.prefs.calm
+                        ground: .Some(poraui.core.with_alpha(pora(FIELD), 0.0))
+                    }, { event => Msg.Device { msg: .TuneChart { event } } })
+                }
             }
-            // Grey lanes for tones the scale leaves out, and a faint line for those it keeps.
-            let midi = std.f64.ceil(low).to_i32()
-            while midi.to_f64() <= high {
-                let y = TUNE_LINE_LEGEND + plot_h * (high - midi.to_f64()) / (high - low)
-                let class = (midi % 12).to_u32()
-                let inn = (notes >> class) & 1 == 1
-                block(mut v, 0.0, y, plot_w, if inn { 1.0 } else { std.f64.max(2.0, plot_h / (high - low) - 1.0) }, rgb(if inn { SOFT_RULE } else { RULE }))
+            // Grey lanes around tones the scale leaves out, and a faint line on those it keeps.
+            let midi = std.f64.ceil(low - 0.5).to_i32()
+            while midi.to_f64() - 0.5 <= high {
+                let class = ((midi % 12) + 12) % 12
+                let inn = (notes >> class.to_u32()) & 1 == 1
+                if inn {
+                    let y = tune_line_y(midi.to_f64(), low, high, plot_top, plot_h)
+                    block(mut v, 0.0, y, plot_w, 1.0, rgb(SOFT_RULE))
+                } else {
+                    let (y, lane_h) = tune_line_lane(midi.to_f64(), low, high, plot_top, plot_h)
+                    block(mut v, 0.0, y, plot_w, lane_h, rgb(RULE))
+                }
                 midi += 1
             }
             placed(mut v, "tune-legend", 4.0, 2.0) { mut v =>
@@ -147,7 +172,7 @@ pub fn live_tune_lines_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w:
                 let y = 16.0 + class.to_f64() * row
                 placed(mut v, "tune-lane$class", 2.0, y) { mut v =>
                     if own {
-                        value_button(mut v, "go", if inn { "$name, used" } else { "$name, left out" }, name, if inn { .On } else { .Plain }, names_w - 4.0, std.f64.max(10.0, row - 1.0), ui.Font.sized(10.0, 0), Msg.Device { msg: .TuneNote { note: class } })
+                        value_button(mut v, "go", if inn { "$name, used" } else { "$name, left out" }, name, if inn { .On } else { .Plain }, names_w - 4.0, std.f64.max(1.0, row - 1.0), ui.Font.sized(10.0, 0), Msg.Device { msg: .TuneNote { note: class } })
                     } else {
                         tune_line_text(mut v, "name", name, 10.0, 0, if inn { TEXT } else { OFF_TEXT }, names_w - 4.0)
                     }
