@@ -33,6 +33,8 @@ pub fn Engine.set_watch(mut e: Engine, id: u64) {
     let .Some(before) = move meter.Meter.new(rate) else { return }
     let .Some(after) = move meter.Meter.new(rate) else { return }
     let .Some(pair) = move fx.PhaseEar.new(rate) else { return }
+    // What a gate did before nobody looked at.
+    for u in mut e.units { if u.id == id { let _ = u.device.gate_marks() } }
     e.watch.push(Watch { id, before: move before, after: move after, pair: move pair })
     e.watch_patch(true)
 }
@@ -107,6 +109,7 @@ priv fn peak_db(peak: f32) -> f32 {
 /// For a Vocoder, the levels of its bands come there in dB; see `vocoder.Device.watch`.
 /// For the rotating speaker, `Device.rotors` comes behind them.
 /// For Sing back, `Device.sung` comes behind them.
+/// For a gate, how often it opened since then and for which part of that time it was open.
 /// For a sampler or a granular instrument it writes where each voice or grain is in the recording, from 0 to 1.
 pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
     if e.watch.is_empty() { return 0 }
@@ -122,7 +125,8 @@ pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
     let speaks = e.units.find_index({ u => u.id == id && u.kind == catalog.VOCODER }).is_some()
     let turning: Option<[f64; 4]> = if e.units.find_index({ u => u.id == id }) is .Some(i) { e.units[i].device.rotors() } else { .None }
     let sung: Option<[f64; 9]> = if e.units.find_index({ u => u.id == id }) is .Some(i) { e.units[i].device.sung() } else { .None }
-    let need = WATCHED + if fits { fx.PHASE_HEARD } else if speaks if turning.is_some() { WATCHED + fx.ROTORS } else if sung.is_some() { WATCHED + fx.SUNG } else { fx.VOCODER_SHOWN } else { 0 }
+    let gate = e.units.find_index({ u => u.id == id && u.kind == catalog.GATE })
+    let need = WATCHED + if fits { fx.PHASE_HEARD } else if speaks if turning.is_some() { WATCHED + fx.ROTORS } else if sung.is_some() { WATCHED + fx.SUNG } else if gate.is_some() { WATCHED + 2 } else { fx.VOCODER_SHOWN } else { 0 }
     if out.len() < need { return need }
     // It keeps its speed for the next sound, but while everything rests it does not turn.
     if turning is .Some(now) { for i in 0..fx.ROTORS { out[WATCHED + i] = if i >= 2 && e.watch[0].rested { 0.0 } else { now[i].to_f32() } } }
@@ -130,6 +134,11 @@ pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
     if sung is .Some(now) { for i in 0..fx.SUNG { out[WATCHED + i] = if e.watch[0].rested { 0.0 } else { now[i].to_f32() } } }
     if fits { e.watch[0].pair.read(mut out[WATCHED..]) }
     if speaks { for i in 0..fx.VOCODER_SHOWN { out[WATCHED + i] = peak_db(std.mem.replace(mut e.watch[0].bands[i], 0.0)) } }
+    if gate is .Some(i) {
+        let (openings, open) = e.units[i].device.gate_marks()
+        out[WATCHED] = openings
+        out[WATCHED + 1] = open
+    }
     let before = e.watch[0].before.read()
     let after = e.watch[0].after.read()
     let cut = std.mem.replace(mut e.watch[0].cut, 0.0)

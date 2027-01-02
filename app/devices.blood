@@ -1362,7 +1362,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         block(mut v, std.f64.clamp(at - 1.0, 0.0, w - 3.0), 18.0, 3.0, 10.0, rgb(TEXT))
         let clear = invisible(mut v)
         v.button_box("press", said, .Fill, .Fill, clear, Msg.Edit { what })
-        describe_slider_about(mut v, travel_of(p, value), m.with_knob(setting_text(m.prefs.notes, p, value), m.setting_control(id, index)), m.about(.Some(.Setting { id, index })))
+        describe_slider_about(mut v, travel_of(p, value), "${m.with_knob(setting_text(m.prefs.notes, p, value), m.setting_control(id, index))}${m.gate_advice(x, index)}", m.about(.Some(.Setting { id, index })))
         for fine in [false, true] {
             for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
                 v.on_key(key, ui.Mods { shift: fine }, Msg.Device { msg: .Nudge { index, up, fine } })

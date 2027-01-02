@@ -1436,6 +1436,21 @@ pub fn Device.watch_vocoder(d: Device, mut out: [f32]) {
     if d.unit is .Vocoder(u) { u.watch(mut out) }
 }
 
+/// How often a gate opened since the last call, and for which part of that time it was open; 0 for other kinds.
+pub fn Device.gate_marks(mut d: Device) -> (f32, f32) {
+    match move d.unit {
+        .Gate(u) => {
+            let marks = gate_marks(mut u)
+            d.unit = .Gate(move u)
+            marks
+        }
+        other => {
+            d.unit = move other
+            (0.0, 0.0)
+        }
+    }
+}
+
 /// How far the dynamics device is turning the sound down right now, in dB, 0 or more; 0 for other kinds.
 /// For Width it is how much would be lost in mono.
 pub fn Device.reduction(d: Device) -> f32 {
