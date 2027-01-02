@@ -8,8 +8,8 @@
    out of the export.
 2. Click **Export…** at the top right. In a narrow window, click the project name at the
    top left and choose **Export…**.
-3. Choose the range, format and quality, then click **Export**. The first time, that is the whole song as
-   a 24-bit [WAV](words.md#wav). Bloodline remembers what you chose.
+3. Choose what the file is for, then click **Export**. The first time, that is **For a release**: the whole song as
+   a 24-bit [WAV](words.md#wav). **More** opens the range, format and quality. Bloodline remembers what you chose.
 4. Check your downloads for a file with the name of your song, or **Bloodline mix.wav** if it has none.
    Play it back before closing the song.
 

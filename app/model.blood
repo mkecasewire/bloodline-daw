@@ -458,6 +458,8 @@ pub enum Msg {
     StopImport
     Export
     ExportAct { act: ExportAct }
+    /// A purpose chosen in the radio group of the export; the keyboard also moves the focus.
+    ExportPurpose { nav: poraui.Navigation }
     ExportText { detail: ExportDetail, change: ui.FieldChange }
     /// For the panel that converts files; see `on_convert`.
     Convert { msg: ConvertMsg }

@@ -17,6 +17,10 @@ priv const MAX_FRAMES: f64 = 1_073_741_824.0
 priv const SILENT_DB: f64 = -120.0
 priv const FINER_TRIAL: str = "Trying how long it takes\u{2026}"
 
+/// Why the file is made. Own is a choice under More that no purpose set.
+@derive(Copy, Eq)
+pub enum ExportPurpose { Release, Friend, Video, Program, Own }
+
 /// Part of the project to export.
 @derive(Copy, Eq)
 pub enum ExportRange { Song, Loop, Selection, Parts }
@@ -90,6 +94,10 @@ pub enum ExportAct {
     Start
     Stop
     Close
+    /// The purpose chosen in the radio group.
+    Purpose { index: u64 }
+    /// Shows or hides the rest of the choices.
+    More { on: bool }
 }
 
 /// A detail that is written into the files.
@@ -99,6 +107,12 @@ pub enum ExportDetail { Title, Artist, Album, Year, Key, Episode, Number, Compos
 /// Dialog choices, browser codec support and the latest progress or result.
 pub struct ExportState {
     pub include_marked: bool = false
+    /// Why the file is made. It sets format and rate until More changes them.
+    pub purpose: ExportPurpose = .Release
+    /// The rest of the choices are shown.
+    pub more: bool = false
+    /// When the current export began, from the interface clock.
+    pub started_ns: u64 = 0
     pub range: ExportRange = .Song
     pub format: ExportFormat = .Wav
     pub bits: u32 = 24
@@ -202,6 +216,7 @@ pub fn ExportState.is_running(e: ExportState) -> bool { e.run is .Running }
 @derive(std.Json)
 priv struct SavedExportPrefs {
     range: str = "song"
+    purpose: str = "release"
     format: str = "wav"
     bits: u32 = 24
     bitrate: u32 = 192000
@@ -239,6 +254,7 @@ priv struct ExportRequest {
     finish_marked: bool
     omissions: ExportOmissions
     range: str
+    purpose: str
     start_s: f64
     end_s: f64
     // Where the last clip ends, also when frozen tracks ring on in the plan.
@@ -315,6 +331,7 @@ pub fn Model.open_export(mut m: Model) {
     m.release.open = m.release.running
     m.export_ui.details = false
     m.export_ui.for_finish = false
+    m.export_ui.more = false
     m.menu = .Export
     m.stale = true
     try_finer(mut m)
@@ -388,10 +405,21 @@ pub fn Model.load_export_prefs(mut m: Model, json: [u8]) -> bool {
         if t >= -5 { -1 } else if t >= -20 { -10 } else { -30 }
     } else { -10 }
     m.export_ui.range = range
+    m.export_ui.purpose = match saved.purpose {
+        "friend" => .Friend
+        "video" => .Video
+        "program" => .Program
+        "own" => .Own
+        _ => .Release
+    }
     m.export_ui.format = format
     m.export_ui.bits = bits
     m.export_ui.bitrate = bitrate
     m.export_ui.rate = rate
+    // Choices saved before there was a purpose keep what they had, as an own choice.
+    if saved.purpose == "release" && !(format is .Wav && bits == 24 && rate == 0 && !saved.stems && !saved.normalize) {
+        m.export_ui.purpose = .Own
+    }
     m.export_ui.normalize = saved.normalize
     m.export_ui.target_tenths = target_tenths
     m.export_ui.fold_tail = saved.fold_tail
@@ -443,6 +471,7 @@ pub fn Model.set_export_state(mut m: Model, state: u32, progress: f64, peak_db: 
         return
     }
     if state == 1 && m.export_ui.finer_note == FINER_TRIAL { m.export_ui.finer_note = "" }
+    if state == 1 && !(m.export_ui.run is .Running) { m.export_ui.started_ns = m.clock.now }
     m.export_ui.run = match state {
         1 => .Running
         2 => .Done
@@ -485,13 +514,15 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
             m.export_ui.finer = true
             m.export_ui.stems = false
             m.export_ui.dawproject = false
+            m.export_ui.purpose = .Own
             m.open_export()
+            m.export_ui.more = true
         }
         .EachPart => {
             let parts = !m.export_parts().is_empty()
             m.open_export()
             if m.menu is .Export {
-                if parts { m.export_ui.range = .Parts; m.export_ui.stems = false; m.export_ui.with_film = false; try_finer(mut m) }
+                if parts { m.export_ui.range = .Parts; m.export_ui.stems = false; m.export_ui.with_film = false; m.export_ui.purpose = .Own; m.export_ui.more = true; try_finer(mut m) }
                 else { m.menu = .None; m.notice = "Name the parts of the song first, with Shift+M at the start marker." }
             }
         }
@@ -509,6 +540,8 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
             m.open_export()
             m.export_ui.with_film = true
             m.export_ui.stems = false
+            m.export_ui.purpose = .Video
+            m.export_ui.more = true
             try_finer(mut m)
         }
         .Details { on } => {
@@ -526,6 +559,7 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
             m.menu = .Export
             if m.export_ui.ableton {
                 m.export_ui.run = .Running
+                m.export_ui.started_ns = m.clock.now
                 m.export_ui.note = "Preparing Live set…"
                 m.ask(EXPORT_ABLETON, if m.export_ui.ableton_sound { 1.0 } else { 0.0 })
                 return
@@ -533,6 +567,7 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
             if m.export_ui.dawproject {
                 m.export_ui.run = .Running
                 m.export_ui.progress = 0.0
+                m.export_ui.started_ns = m.clock.now
                 m.export_ui.note = "Preparing DAWproject…"
                 let mode = if !m.export_ui.dawproject_instruments { 0.0 }
                     else if m.export_ui.dawproject_replace { 2.0 }
@@ -561,48 +596,61 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
             }
             m.export_ui.run = .Running
             m.export_ui.progress = 0.0
+            m.export_ui.started_ns = m.clock.now
             m.export_ui.note = "Starting…"
             m.ask(EXPORT_WAV, 0.0)
         }
         .Stop => { m.menu = .Export }
+        .More { on } => { m.menu = .Export; m.export_ui.more = on }
+        .Purpose { index } => {
+            m.menu = .Export
+            clear_export_result(mut m.export_ui)
+            m.apply_export_purpose(index)
+        }
         other => {
             m.menu = .Export
             clear_export_result(mut m.export_ui)
             match other {
                 .ToggleFiner => {
                     m.export_ui.finer = !m.export_ui.finer
+                    m.export_ui.purpose = .Own
                     try_finer(mut m)
                 }
                 .Range { range } => {
                     let there = match range { .Selection => m.export_selection().is_some(), .Parts => !m.export_parts().is_empty(), _ => true }
-                    if there { m.export_ui.range = range; try_finer(mut m) }
+                    if there { m.export_ui.range = range; m.export_ui.purpose = .Own; try_finer(mut m) }
                 }
                 .Format { format } => if format_supported(format, m.export_ui.formats_mask) {
                     m.export_ui.format = format
+                    m.export_ui.purpose = .Own
                     if !m.writes_floats() && m.export_ui.bits == 32 { m.export_ui.bits = 24 }
                 }
                 .Also { format } => if format_supported(format, m.export_ui.formats_mask) {
                     m.export_ui.also ^= format_bit(format)
+                    m.export_ui.purpose = .Own
                     if !m.writes_floats() && m.export_ui.bits == 32 { m.export_ui.bits = 24 }
                 }
-                .Film { on } => if m.export_ui.film_s > 0.0 { m.export_ui.with_film = on }
-                .FilmSound { plain } => { m.export_ui.film_plain = plain }
+                .Film { on } => if m.export_ui.film_s > 0.0 { m.export_ui.with_film = on; m.export_ui.purpose = .Own }
+                .FilmSound { plain } => { m.export_ui.film_plain = plain; m.export_ui.purpose = .Own }
                 .Explicit { say } => { m.export_ui.explicit = say; m.export_ui.typed = true }
                 .Words { on } => { m.export_ui.words = on }
                 .Rings { on } => { m.export_ui.rings = on }
                 .Bits { bits } => {
                     let ok = bits == 16 || bits == 24 || (bits == 32 && m.writes_floats())
-                    if ok { m.export_ui.bits = bits }
+                    if ok { m.export_ui.bits = bits; m.export_ui.purpose = .Own }
                 }
                 .Bitrate { bitrate } => if bitrate == 128000 || bitrate == 192000 || bitrate == 256000 || (bitrate == 320000 && m.export_writes(.Mp3)) {
                     m.export_ui.bitrate = bitrate
+                    m.export_ui.purpose = .Own
                 }
                 .Rate { rate } => {
                     let proj = m.export_project_rate()
                     if rate == proj || rate == 0 {
                         m.export_ui.rate = 0
+                        m.export_ui.purpose = .Own
                     } else if rate >= 8000 && rate <= 192000 {
                         m.export_ui.rate = rate
+                        m.export_ui.purpose = .Own
                     }
                 }
                 .Speech { goal } => {
@@ -614,16 +662,16 @@ pub fn Model.on_export(mut m: Model, act: ExportAct) {
                     m.export_ui.normalize = on
                     if on { m.export_ui.target_tenths = target_tenths }
                 }
-                .Tracks { on } => { m.export_ui.stems = on; m.export_ui.dawproject = false; try_finer(mut m) }
-                .Dawproject { on } => { m.export_ui.dawproject = on; if on { m.export_ui.stems = false } else { try_finer(mut m) } }
+                .Tracks { on } => { m.export_ui.stems = on; m.export_ui.dawproject = false; m.export_ui.purpose = .Own; try_finer(mut m) }
+                .Dawproject { on } => { m.export_ui.dawproject = on; m.export_ui.purpose = .Own; if on { m.export_ui.stems = false } else { try_finer(mut m) } }
                 .ToggleAbletonSound => { m.export_ui.ableton_sound = !m.export_ui.ableton_sound }
                 .ToggleDawprojectInstruments => { m.export_ui.dawproject_instruments = !m.export_ui.dawproject_instruments }
                 .ToggleDawprojectReplace => { m.export_ui.dawproject_replace = !m.export_ui.dawproject_replace }
                 .IncludeMarked => m.export_ui.include_marked = !m.export_ui.include_marked
                 .ToggleEffects => { m.export_ui.plain = !m.export_ui.plain }
                 .ToggleGroups => { m.export_ui.groups = !m.export_ui.groups }
-                .TogglePlace => { m.export_ui.no_place = !m.export_ui.no_place }
-                .ToggleFold => { m.export_ui.fold_tail = !m.export_ui.fold_tail }
+                .TogglePlace => { m.export_ui.no_place = !m.export_ui.no_place; m.export_ui.purpose = .Own }
+                .ToggleFold => { m.export_ui.fold_tail = !m.export_ui.fold_tail; m.export_ui.purpose = .Own }
                 _ => ()
             }
         }
@@ -915,6 +963,7 @@ pub fn Model.export_settings_json(m: Model) -> str {
         finish_marked: m.finish.include_marked
         omissions: m.export_omissions()
         range
+        purpose: purpose_name(m.export_ui.purpose)
         start_s
         end_s
         clips_end_s: session.beats_to_seconds(m.song.project().length(), m.bpm())
@@ -991,6 +1040,73 @@ priv fn format_db(db: f64, unit: str) -> str {
     else { "${std.text.fmt_f64_fixed(std.f64.abs(r), 1)} $unit" }
 }
 
+priv fn purpose_name(purpose: ExportPurpose) -> str {
+    match purpose {
+        .Release => "release"
+        .Friend => "friend"
+        .Video => "video"
+        .Program => "program"
+        .Own => "own"
+    }
+}
+
+/// Sets format and rate for a purpose. The rest stays under More.
+pub fn Model.apply_export_purpose(mut m: Model, index: u64) {
+    m.export_ui.also = 0
+    m.export_ui.dawproject = false
+    m.export_ui.stems = false
+    m.export_ui.with_film = false
+    m.export_ui.film_plain = false
+    m.export_ui.normalize = false
+    m.export_ui.finer = false
+    m.export_ui.plain = false
+    m.export_ui.groups = false
+    match index {
+        0 => {
+            m.export_ui.purpose = .Release
+            m.export_ui.format = .Wav
+            m.export_ui.bits = 24
+            m.export_ui.rate = 0
+            m.export_ui.bitrate = 192000
+        }
+        1 => {
+            m.export_ui.purpose = .Friend
+            m.export_ui.format = .Mp3
+            m.export_ui.bits = 24
+            m.export_ui.rate = 0
+            m.export_ui.bitrate = 192000
+        }
+        2 => {
+            m.export_ui.purpose = .Video
+            m.export_ui.format = if format_supported(.Aac, m.export_ui.formats_mask) { .Aac } else { .Mp3 }
+            m.export_ui.bits = 24
+            m.export_ui.rate = 48000
+            m.export_ui.bitrate = 192000
+            if m.song.project().video.is_some() && m.export_ui.film_s > 0.0 { m.export_ui.with_film = true }
+        }
+        3 => {
+            m.export_ui.purpose = .Program
+            m.export_ui.format = .Wav
+            m.export_ui.bits = 24
+            m.export_ui.rate = 0
+            m.export_ui.bitrate = 192000
+            m.export_ui.no_place = false
+        }
+        _ => { m.export_ui.purpose = .Own }
+    }
+    try_finer(mut m)
+    m.stale = true
+}
+
+/// Format and rate that a purpose writes, as the guide names them.
+pub fn Model.purpose_format_rate(m: Model, purpose: ExportPurpose) -> (ExportFormat, u32) {
+    match purpose {
+        .Friend => (.Mp3, if m.export_project_rate() == 44100 { 44100 } else { 48000 })
+        .Video => (if format_supported(.Aac, m.export_ui.formats_mask) { .Aac } else { .Mp3 }, 48000)
+        .Program | .Release | .Own => (.Wav, m.export_project_rate())
+    }
+}
+
 /// Draws the export dialog.
 pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
     let e = m.export_ui
@@ -1029,9 +1145,18 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
     let extra = if omissions.height() > 0.0 { omissions.height() + 8.0 } else { 0.0 }
     // Room for the rows that only some formats have, so that the buttons keep their place when the format changes.
     let for_formats = if !mix || is_film { 0.0 } else if e.stems { 34.0 } else { 68.0 }
-    let h = extra + film_h + if unfinished { 28.0 } else { 0.0 } + if words_row { 34.0 } else { 0.0 } + if is_film { -34.0 } else { 0.0 } + if mix { 390.0 } else { 186.0 } + if silent.is_empty() { 0.0 } else { 24.0 } + if is_loop { 32.0 } else { 0.0 } + if is_parts { 34.0 } else { 0.0 } + if e.stems { 0.0 } else { 68.0 } + for_formats + if m.can_be_finer() { 34.0 } else { 0.0 } + if as_is.is_empty() { 0.0 } else { 24.0 }
+    let rows: f64 = film_h + if words_row { 34.0 } else { 0.0 } + if is_film { -34.0 } else { 0.0 } + if mix { 390.0 } else { 186.0 } + if silent.is_empty() { 0.0 } else { 24.0 } + if is_loop { 32.0 } else { 0.0 } + if is_parts { 34.0 } else { 0.0 } + if e.stems { 0.0 } else { 68.0 } + for_formats + if m.can_be_finer() { 34.0 } else { 0.0 } + if as_is.is_empty() { 0.0 } else { 24.0 }
+    let closed: f64 = if silent.is_empty() { 210.0 } else { 234.0 }
+    let more_h: f64 = if e.more { rows } else { closed }
+    let unfinished_h: f64 = if unfinished { 28.0 } else { 0.0 }
+    let h = extra + export_look_extra(m) + unfinished_h + more_h
+    let room = std.f64.max(240.0, m.h - 48.0)
+    let shown = std.f64.min(h, room)
+    let summary_h = if e.run is .Running { 78.0 } else { 42.0 }
+    // Keep the size, the steps and the buttons in view; the choices scroll when the window is short.
+    let scroll_h = std.f64.max(80.0, shown - 28.0 - 1.0 - summary_h - 26.0 - 26.0 - 40.0)
 
-    panel(mut v, m, (m.w - EXPORT_W) / 2.0, std.f64.max(40.0, (m.h - h) / 2.0), EXPORT_W, h) { mut v =>
+    panel(mut v, m, (m.w - EXPORT_W) / 2.0, std.f64.max(24.0, (m.h - shown) / 2.0), EXPORT_W, shown) { mut v =>
         let pad = ui.Insets { left: 16.0, top: 14.0, right: 16.0, bottom: 14.0 }
         v.col("export", ui.Box { h: .Fill, gap: 8.0, pad }) { mut v =>
             let title_style = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) })
@@ -1040,6 +1165,8 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
             let strong_style = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) })
             let err_style = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(rgb(RED)) })
             let mono_right = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right), color: .Some(rgb(DIM_TEXT)) })
+            v.scroll("export-scroll", ui.Box { h: px(scroll_h) }) { mut v =>
+            v.col("choices", ui.Box { gap: 8.0 }) { mut v =>
 
             // Header
             v.row("head", ui.Box { h: px(20.0), align: .Center, justify: .SpaceBetween }) { mut v =>
@@ -1062,6 +1189,10 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
                 }
             }
 
+            draw_export_purpose(mut v, m, running)
+            draw_export_more(mut v, m, running)
+
+            if e.more {
             // The mix, its tracks, or a DAWproject archive
             v.row("what", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
                 v.text_box("label", "Files", px(LABEL_W), px(16.0), label_style)
@@ -1277,24 +1408,17 @@ pub fn draw_export(mut v: ui.View<Msg>, m: Model) {
                     v.text_box("said", e.said(), .Fill, px(16.0), note_style)
                 }
             }
+            }
+            }
+            }
 
             let rule = fill(mut v, SOFT_RULE)
             v.rect("sep", ui.Box { h: px(1.0), style: rule })
 
             // Expected size, progress, or output peak and loudness
-            v.col("summary", ui.Box { h: px(42.0), gap: 6.0 }) { mut v =>
+            v.col("summary", ui.Box { h: px(summary_h), gap: 6.0 }) { mut v =>
                 match e.run {
-                    .Running => {
-                        let pct = std.f64.round(e.progress * 100.0).to_u32()
-                        let stage = if e.note.is_empty() { "Exporting\u{2026}" } else { e.note.clone() }
-                        whole_line(mut v, "status", "$stage $pct%", 11.0, ui.FACE_SEMIBOLD, TEXT)
-                        v.stack("progress", ui.Box { h: px(10.0) }) { mut v =>
-                            let bar_w = EXPORT_W - 32.0
-                            block(mut v, 0.0, 0.0, bar_w, 10.0, rgb(RULE))
-                            block(mut v, 1.0, 1.0, bar_w - 2.0, 8.0, rgb(TROUGH))
-                            block(mut v, 1.0, 1.0, (bar_w - 2.0) * e.progress, 8.0, rgb(LINK))
-                        }
-                    }
+                    .Running => { draw_export_progress(mut v, m) }
                     .Done => {
                         let peak_str = format_db(e.peak_db, "dBFS")
                         let lufs_str = format_db(e.lufs, "LUFS")

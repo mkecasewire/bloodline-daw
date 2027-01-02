@@ -5,6 +5,7 @@ priv fn details_rig() -> Rig {
     let r = dialog()
     assert r.m.song.set_name("Night")
     r.click_on(0, "Export\u{2026}")
+    r.click_on(0, "More")
     r.click_on(0, "Details\u{2026}")
     r
 }
@@ -101,6 +102,7 @@ test "the artist and album of an opened song are never remembered for other song
     r.redraw()
     // The song keeps them, and a change to something else does not make them the person's own.
     r.click_on(0, "Export\u{2026}")
+    r.click_on(0, "More")
     r.click_on(0, "Details\u{2026}")
     r.detail(.Composer, "Bo")
     r.click_on(0, "Done")

@@ -2291,6 +2291,7 @@ test "the export dialog shows only supported formats, computes exact WAV sizes a
     r.m.host = Host { save: 0, sound: 1, rate: 48000.0 }
     r.redraw()
     r.click_on(0, "Export\u{2026}")
+    r.click_on(0, "More")
     assert r.m.menu is .Export
     // Initially only WAV and FLAC are shown.
     assert r.controls("WAV").len() == 1 && r.controls("FLAC").len() == 1
@@ -2300,9 +2301,9 @@ test "the export dialog shows only supported formats, computes exact WAV sizes a
     let (bytes24, exact24) = r.m.export_expected_bytes()
     assert exact24 && bytes24 == 44 + 6 * 48000 * 6
     let (_, ey0, _, eh0) = r.control("Export")
-    // 34 of it stay free for a row that only some formats have.
-    let top0 = (r.m.h - 534.0) / 2.0
-    assert ey0 + eh0 <= top0 + 534.0
+    // 34 of it stay free for a row that only some formats have. Purpose and More add 312.
+    let top0 = (r.m.h - 846.0) / 2.0
+    assert ey0 + eh0 <= top0 + 846.0
 
     // Bit depth and sample rate update expected WAV size exactly.
     r.click_on(0, "16-bit")
@@ -2322,9 +2323,9 @@ test "the export dialog shows only supported formats, computes exact WAV sizes a
     r.click_on(0, "Loop")
     assert r.controls("Fold tail to start").len() == 1 && !r.m.export_ui.fold_tail
     let (_, ey1, _, eh1) = r.control("Export")
-    // FLAC has neither of the rows, so 68 stay free.
-    let top1 = (r.m.h - 566.0) / 2.0
-    assert ey1 + eh1 <= top1 + 566.0
+    // FLAC has neither of the rows, so 68 stay free. Purpose and More add 312.
+    let top1 = (r.m.h - 878.0) / 2.0
+    assert ey1 + eh1 <= top1 + 878.0
     r.click_on(0, "Fold tail to start")
     assert r.m.export_ui.fold_tail
     let (ls, le) = r.m.export_bounds_s()
@@ -2372,6 +2373,7 @@ test "every track on its own is a choice of the export dialog, and the format of
     r.m.host = Host { save: 0, sound: 1, rate: 48000.0 }
     r.redraw()
     r.click_on(0, "Export\u{2026}")
+    r.click_on(0, "More")
     let (one, _) = r.m.export_expected_bytes()
     r.click_on(0, "FLAC")
     r.click_on(0, "Every track on its own")
@@ -2383,12 +2385,14 @@ test "every track on its own is a choice of the export dialog, and the format of
     let first = r.m.song.project().tracks[0].id
     assert r.m.song.set_track_mute(first, true)
     assert r.m.export_files() == files - 1
+    r.redraw()
     r.click_on(0, "FLAC")
     r.click_on(0, "Without effects")
     r.click_on(0, "Groups too")
     let (_, y, _, h) = r.control("Export")
     // The panel is 26 higher with the line about the muted track, and 34 with the row that only some formats have.
-    assert y + h <= (r.m.h + 424.0) / 2.0
+    // Purpose and More add 312.
+    assert y + h <= (r.m.h + 736.0) / 2.0
     let json = r.m.export_settings_json()
     assert json.contains("\"stems\":true") && json.contains("\"effects\":false") && json.contains("\"groups\":true") && json.contains("\"format\":\"flac\"")
 
@@ -2409,6 +2413,7 @@ test "export selection uses picked clips or a time range, and remembered choices
     // Clip 2 is at beat 4..8 (2..4 s at 120 bpm).
     r.click(0, at(5.0), strip(1.0))
     r.click_on(0, "Export\u{2026}")
+    r.click_on(0, "More")
     r.click_on(0, "Selection")
     assert r.m.export_effective_range() is .Selection && r.m.export_bounds_s() == (2.0, 4.0)
 
@@ -2416,6 +2421,7 @@ test "export selection uses picked clips or a time range, and remembered choices
     r.click_on(0, "Close")
     r.click(0, at(20.0), wave(0.0))
     r.click_on(0, "Export\u{2026}")
+    r.click_on(0, "More")
     assert r.m.export_effective_range() is .Song
 
     // Export wasm surface: round-trip saved preferences and refuse bad input without trapping.
