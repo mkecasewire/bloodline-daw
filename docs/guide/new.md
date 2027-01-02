@@ -279,7 +279,8 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   late, by how many milliseconds. A bar can be counted before each round. [Practise…](app) See [Practise
   along](practice.md).
 - **Train your ears with your own song.** Six short games teach you to hear bands, levels, compression, sides, reverb
-  and chords. [Train your ears…](app) See [Practise along](practice.md).
+  and chords. A ring for each game shows the last ten rounds, and a small line shows whether it goes up. This browser
+  keeps those rounds. [Train your ears…](app) See [Practise along](practice.md).
 
 ## Sing and record
 

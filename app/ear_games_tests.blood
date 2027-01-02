@@ -120,3 +120,36 @@ test "without a song only the ear game with notes begins" {
     r.press_button("All notes")
     assert r.m.effects.view_of().any({ e => e.0 == HEAR_CHORD && e.1 > 128.0 })
 }
+
+test "the ring equals the mean of the last ten ear rounds" {
+    let r = Rig.new()
+    r.m.on_ears(.Open)
+    r.m.ear_rounds = EarRounds.fresh()
+    for n in [4u32, 5, 6, 7, 8, 3, 9, 10, 2, 6, 8] { r.m.ear_rounds.add(0, n) }
+    let kept = r.m.ear_rounds.of(0)
+    assert kept == [5, 6, 7, 8, 3, 9, 10, 2, 6, 8]
+    let mean = ear_ring_mean(kept)
+    assert std.f64.abs(mean - 6.4) < 1.0e-9
+    assert ear_ring_mean([]) == 0.0
+    assert ear_goes_up([2, 3, 8, 9]) == .Some(true)
+    assert ear_goes_up([9, 8, 3, 2]) == .Some(false)
+}
+
+test "deleting the ear results asks once and leaves the song unchanged" {
+    let r = Rig.new()
+    let before = r.m.song.save()
+    let undo = r.m.song.can_undo()
+    r.m.on_ears(.Open)
+    r.m.ear_best.right[0] = 7
+    r.m.ear_best.level[0] = 3
+    r.m.ear_rounds = EarRounds.fresh()
+    r.m.ear_rounds.add(0, 7)
+    r.redraw()
+    r.press_button("Forget results…")
+    assert r.m.ears.asking_forget && r.m.ear_best.right[0] == 7 && r.m.ear_rounds.of(0) == [7]
+    r.redraw()
+    r.press_button("Delete results")
+    assert !r.m.ears.asking_forget && r.m.ear_best.right[0] == 0 && r.m.ear_rounds.of(0).is_empty()
+    r.key(0, 27.0)
+    assert !r.m.ears.open && r.m.song.save() == before && r.m.song.can_undo() == undo
+}
