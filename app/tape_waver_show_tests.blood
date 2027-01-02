@@ -85,3 +85,25 @@ test "the tape picture opens beside Tape machine and Worn tape and vinyl" {
         assert r.m.beside_picture(kind, r.m.columns(found.to_owned()).0).is_some()
     }
 }
+
+test "the words below the tape line are painted: the bend, a stop and rest" {
+    let r = effects_rig()
+    let track = r.m.song.project().tracks[0].id
+    let id = r.m.song.add_effect(track, catalog.WORN, 0) ?? 0
+    r.m.dock = .Some(Dock { track, device: id })
+    r.m.w = 1440.0
+    r.m.h = 900.0
+    r.redraw()
+    assert painted_text(r).contains("At rest")
+    let levels = Vec.filled(WATCHED, -100.0f32)
+    levels[LEVEL_IN] = -12.0
+    r.m.effect_meters = EffectMeters { device: id, values: move levels }
+    r.m.place(0.0, true)
+    r.m.tick_tape_waver(0.1)
+    r.redraw()
+    assert painted_text(r).contains(" / 100 semitone")
+    assert r.m.song.set_device_param(id, catalog.WORN_STOP.to_u32(), 1.0)
+    r.m.tick_tape_waver(0.1)
+    r.redraw()
+    assert painted_text(r).contains("Stopping")
+}

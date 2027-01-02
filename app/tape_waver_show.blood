@@ -154,7 +154,8 @@ pub fn tape_waver_show(mut v: ui.View<Msg>, m: Model, stored: session.Device, w:
             else if x.kind == catalog.WORN && x.params[catalog.WORN_STOP] >= 0.5 { "Stopping" }
             else if drop > 0.2 { "Dropout, ${short_number(now, 0)} / 100 semitone" }
             else { "${short_number(now, 0)} / 100 semitone" }
-        write(mut v, words, 4.0, h - 16.0, w - 8.0, 14.0, DIM_TEXT, ui.Font.sized(10.0, 0))
+        // In a box of its own: text beside other boxes is not painted.
+        v.stack("words", ui.Box { w: px(w), h: px(18.0) }) { mut v => write(mut v, words, 4.0, 2.0, w - 8.0, 14.0, DIM_TEXT, ui.Font.sized(10.0, 0)) }
     }
 }
 
