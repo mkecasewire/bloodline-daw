@@ -11,6 +11,8 @@ takes the marks away.
 
 ## January 2027
 
+- **See a held note grow into feedback.** Beside the settings of **Sing back** a drop stands for the note that it holds. The overtone
+  that it climbs to grows out of it, with its name, and goes back when the note fades. See [Each effect in detail](each-effect.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
