@@ -1,0 +1,64 @@
+/// Stop and start. The effect sends the position of its read head, not a clock for the picture.
+namespace app;
+
+priv struct StopReel {
+    turn: f64 = 0.0
+    speed: f64 = 0.0
+    phase: u32 = 0
+    left: f32 = 0.0
+    seconds: f64 = 0.0
+}
+
+priv fn valid_reel(a: [f32]) -> bool {
+    a[0] >= 0.0 && a[0] <= 1.0 && a[1] >= -4.0 && a[1] <= 2.0 && a[2] >= 0.0 && a[2] <= 4.0
+        && a[2].to_u32().to_f32() == a[2] && a[3] >= 0.0 && a[3] <= 1.0 && a[4] >= 0.0 && a[4] < 1000.0
+}
+
+priv fn StopReel.caption(r: StopReel) -> str {
+    let seconds = short_number(r.seconds, 2)
+    match r.phase {
+        1 => "Stopping · $seconds s"
+        2 => "Silent until released"
+        3 => "Starting · $seconds s"
+        4 => "Catch up · $seconds s behind"
+        _ => if r.speed == 0.0 { "At rest" } else { "Playing" }
+    }
+}
+
+priv fn draw_stop_reel(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let r = if x.on && m.effect_meters.device == x.id { m.effect_meters.reel } else { StopReel {} }
+    let size = std.f64.floor(std.f64.min(w - 8.0, h - 46.0))
+    let mid = size / 2.0
+    let pad = ui.Insets { left: std.f64.floor((w - size) / 2.0).to_f32(), top: 22.0, right: 0.0, bottom: 0.0 }
+    let curve = x.params[catalog.STOPPER_STOP_CURVE.to_u64()].to_u64()
+    let face = catalog.STOPPER_CURVES[curve]
+    let font = ui.Font.aligned(11.0, 0, .Center)
+    write(mut v, "$face · ${short_number(r.speed, 2)}×", 0.0, 3.0, w, 16.0, TEXT, font)
+    write(mut v, r.caption(), 0.0, size + 26.0, w, 16.0, TEXT, font)
+    v.col("machine", ui.Box { w: px(w), h: px(h), pad }) { mut v =>
+        v.stack("reel", ui.Box { w: px(size), h: px(size) }) { mut v =>
+            let radius = mid - 7.0
+            let turn = if m.prefs.calm { 0.0 } else { r.turn }
+            disc(mut v, mid, mid, radius, rgb(if curve == 1 { DARK } else { BUTTON }), 1.0, rgb(TEXT))
+            if curve == 1 {
+                for i in 1..5u64 { disc(mut v, mid, mid, radius - i.to_f64() * 3.0, rgb(DARK), 1.0, rgb(OFF_TEXT)) }
+            } else {
+                let count = if curve == 0 { 3u64 } else { 8u64 }
+                for i in 0..count {
+                    let a = (turn + i.to_f64() / count.to_f64()) * std.f64.TAU
+                    disc(mut v, mid + radius * 0.73 * std.f64.sin(a), mid - radius * 0.73 * std.f64.cos(a), radius * 0.17, rgb(DARK), 1.0, rgb(TEXT))
+                }
+            }
+            let angle = turn * std.f64.TAU
+            disc(mut v, mid + radius * 0.88 * std.f64.sin(angle), mid - radius * 0.88 * std.f64.cos(angle), 3.5, rgb(MUTE), 1.0, rgb(TEXT))
+            poraui.progress_circle(mut v, "time", r.caption(), r.left, pora_theme(m), poraui.ProgressCircle { size: size.to_f32(), thickness: 4.0, show_value: false })
+            let on = x.params[catalog.STOPPER_STOP.to_u64()] != 0.0
+            v.col("switch", ui.Box { pad: ui.Insets { left: (mid - 24.0).to_f32(), top: (mid - 15.0).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+                value_button(mut v, "stop", if on { "Start the reel" } else { "Stop the reel" }, if on { "Start" } else { "Stop" },
+                    if on { .On } else { .Plain }, 48.0, 30.0, ui.Font.aligned(12.0, ui.FACE_BOLD, .Center),
+                    Msg.Device { msg: .Set { index: catalog.STOPPER_STOP, value: if on { 0.0 } else { 1.0 } } })
+                v.describe(ui.SELECTABLE | if on { ui.SELECTED } else { 0 }, r.caption())
+            }
+        }
+    }
+}

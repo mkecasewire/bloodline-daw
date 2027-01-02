@@ -160,6 +160,9 @@ takes the marks away.
   recording is missing, its clip says so and the rest goes on. See [Plugins](plugins.md).
 - **See how the voices in Crowd sing together.** Each dot is a singer. Increase **How together** to see the
   rows rise at the same time. Use **Width** and **How far away** to change their spacing and size.
+- **Stop and start shows the speed of the tape or record.** Press **Stop** in the middle to brake and
+  **Start** to let go. The ring counts down the remaining time. In **Catch up**, the number of seconds
+  behind the song falls as the reel runs faster.
 
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.

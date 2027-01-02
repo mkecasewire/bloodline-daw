@@ -159,3 +159,27 @@ test "ten seconds of noise at full level stay finite with every setting at its e
         assert peak(sound) <= 2.0
     }
 }
+
+test "stop reel follows the head through braking, holding and catching up" {
+    let d = stopper(48000.0, [(catalog.STOPPER_STOP_TIME, 0.5), (catalog.STOPPER_AFTER, 2.0), (catalog.STOPPER_CATCH, 1.5)])
+    let sound = noise(48000, 0.5, 5)
+    let seen = Vec.filled(REEL_HEARD, 0.0f32)
+    stopper_part(mut d, mut sound, 0, 4800, 128)
+    d.read_reel(mut seen)
+    assert seen[0] == 0.1 && seen[1] == 1.0
+    assert d.set(catalog.STOPPER_STOP, 1.0)
+    stopper_part(mut d, mut sound, 4800, 16800, 128)
+    d.read_reel(mut seen)
+    assert seen[1] == 0.5 && seen[2] == 1.0 && seen[3] == 0.5 && seen[4] == 0.25
+    stopper_part(mut d, mut sound, 16800, 28800, 128)
+    d.read_reel(mut seen)
+    let still = seen[0]
+    assert seen[1] == 0.0 && seen[2] == 2.0
+    stopper_part(mut d, mut sound, 28800, 31200, 128)
+    d.read_reel(mut seen)
+    assert seen[0] == still
+    assert d.set(catalog.STOPPER_STOP, 0.0)
+    stopper_part(mut d, mut sound, 31200, 36000, 128)
+    d.read_reel(mut seen)
+    assert seen[1] == 1.5 && seen[2] == 4.0 && seen[0] - still > 0.14
+}

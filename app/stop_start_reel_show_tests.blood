@@ -1,0 +1,20 @@
+namespace app;
+
+test "stop reel reads the engine, shows catch up and rests on repeated silence" {
+    let (r, id) = metered("Stop and start")
+    let values = report_of(0.0, -8.0, -6.0, -6.0)
+    values.append_move([0.4f32, 1.5, 4.0, 0.0, 0.25])
+    assert r.m.measured_effect(id, values)
+    assert r.m.effect_meters.reel.speed == 1.5
+    r.redraw()
+    assert painted_text(r).contains("Catch up · 0.25 s behind")
+    r.click_on(0, "Stop the reel")
+    assert r.controls("Start the reel").len() == 1
+    let quiet = report_of(0.0, -120.0, -120.0, -120.0)
+    quiet.append_move([0.1f32, 1.0, 0.0, 0.0, 0.0])
+    assert r.m.measured_effect(id, quiet)
+    r.m.stale = false
+    quiet[WATCHED] = 0.7
+    assert r.m.measured_effect(id, quiet)
+    assert !r.m.stale && r.m.effect_meters.reel.speed == 0.0
+}
