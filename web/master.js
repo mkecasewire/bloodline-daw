@@ -37,6 +37,30 @@ export function fairGains(report) {
   return down.map((db) => 10 ** ((db - over) / 20))
 }
 
+/** Linear gains that keep the real loudness, and still keep both under full level. */
+export function realGains(report) {
+  const over = Math.max(0, report[BEFORE.peak], report[AFTER.peak])
+  const gain = 10 ** (-over / 20)
+  return [gain, gain]
+}
+
+/** Bass of a stereo pair, in dB, from a one-pole low pass near 120 Hz. */
+export function bassDb(channels, rate) {
+  const a = Math.exp((-2 * Math.PI * 120) / rate)
+  let sum = 0
+  let n = 0
+  for (const side of channels) {
+    let y = 0
+    for (const x of side) {
+      y = (1 - a) * x + a * y
+      sum += y * y
+      n++
+    }
+  }
+  const rms = Math.sqrt(sum / Math.max(1, n))
+  return rms > 1e-12 ? 20 * Math.log10(rms) : UNHEARD
+}
+
 /**
  * Renders a plan and finishes it in a worker. `span` are options of `renderMix` that say where the song ends. `sample(id)`
  * gives stored audio. `target` counts streaming, loud, quiet and keep; `amount` runs to 1. `onProgress(step, part)` hears about both steps. Aborting `signal` ends the worker at once.
@@ -125,7 +149,8 @@ async function heardAs(module, channels, rate, ceiling) {
 
 /** Plays two versions in step, so that switching between them stays at the same place. */
 function createComparison(context, { before, after, report, rate }) {
-  const gains = fairGains(report)
+  const fair = fairGains(report)
+  const real = realGains(report)
   const buffers = [before, after].map((channels) => {
     const buffer = context.createBuffer(channels.length, channels[0].length, rate)
     channels.forEach((data, i) => buffer.copyToChannel(data, i))
@@ -146,7 +171,8 @@ function createComparison(context, { before, after, report, rate }) {
   return {
     stop,
     /** Hears one of them, 0 or 1, from `at` seconds unless they already play. */
-    play(which, at) {
+    play(which, at, equally = true) {
+      const gains = equally ? fair : real
       playing ??= buffers.map((buffer) => {
         const source = new AudioBufferSourceNode(context, { buffer, loop: true })
         const gain = new GainNode(context, { gain: 0 })
@@ -201,7 +227,11 @@ export function createFinish({ context, sample, readPlan, readSpan = () => ({}),
       result = { ...made, rate }
       if (made.missing) report(`${made.missing} audio files are missing from storage and are silent in the finished mix.`)
       // An export turns a mix down that is over full level, and what is said of the mix is what its file has.
-      send(3, made.report.map((x, i) => (i < 2 ? x + turnedDown(made.peak) : x)))
+      send(3, [
+        ...made.report.map((x, i) => (i < 2 ? x + turnedDown(made.peak) : x)),
+        bassDb(made.before, rate),
+        bassDb(made.after, rate),
+      ])
     } catch (error) {
       if (job !== mine) return
       job = null
@@ -254,7 +284,8 @@ export function createFinish({ context, sample, readPlan, readSpan = () => ({}),
         comparison ??= createComparison(context(), result)
         // The player has its own copy.
         result.before = null
-        comparison.play(argument - 1, position())
+        const real = argument >= 3
+        comparison.play(real ? argument - 3 : argument - 1, position(), !real)
       } catch (error) {
         report(`The two versions could not be played: ${error.message}`)
       }

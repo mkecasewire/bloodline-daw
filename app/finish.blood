@@ -14,6 +14,12 @@ pub enum FinishAction {
     /// Shows what the file says about the song, in the panel of the export.
     Details
     Save, Again
+    /// Hear before and after at the same loudness, or at the loudness of the files.
+    Fair, Real
+    /// A press in the before/after group.
+    HearPick { index: u64 }
+    /// Keyboard focus in that group.
+    HearFocus { nav: poraui.Navigation }
 }
 
 /// How far the work has come. `Mixing` renders the song, `Working` is the part that cannot tell its progress.
@@ -46,6 +52,8 @@ pub struct Finish {
     pub report: Vec<f64> = []
     /// 1 while the song is heard as it was, 2 as it is now.
     pub heard: u32 = 0
+    /// True while before and after play equally loud.
+    pub fair: bool = true
     /// The revision of the project it was made from.
     pub revision: u64 = 0
     /// Why there is no result.
@@ -57,7 +65,21 @@ pub struct Finish {
 }
 
 // The settings without a result.
-priv fn Finish.fresh(f: Finish) -> Finish { Finish { target: f.target, percent: f.percent, format: f.format, bitrate: f.bitrate, bits: f.bits, ever: f.ever } }
+priv fn Finish.fresh(f: Finish) -> Finish { Finish { target: f.target, percent: f.percent, format: f.format, bitrate: f.bitrate, bits: f.bits, ever: f.ever, fair: f.fair } }
+
+/// The argument of effect 149: 0 stop, 1 and 2 equally loud, 3 and 4 at the real loudness.
+pub fn finish_listen_arg(f: Finish) -> f64 {
+    if f.heard == 0 { 0.0 } else if f.fair { f.heard.to_f64() } else { (f.heard + 2).to_f64() }
+}
+
+/// Gains in dB that make before and after equally loud, only by turning down, and keep both under full level.
+pub fn finish_fair_gains(before_lufs: f64, before_peak: f64, after_lufs: f64, after_peak: f64) -> (f64, f64) {
+    let louder = after_lufs - before_lufs
+    let down_b = std.f64.min(0.0, louder)
+    let down_a = std.f64.min(0.0, -louder)
+    let over = std.f64.max(0.0, std.f64.max(before_peak + down_b, after_peak + down_a))
+    (down_b - over, down_a - over)
+}
 
 // A format that this browser cannot write falls back to WAV.
 fn Model.finish_format(m: Model) -> ExportFormat { if format_supported(m.finish.format, m.export_ui.formats_mask) { m.finish.format } else { .Wav } }
@@ -65,7 +87,7 @@ fn Model.finish_format(m: Model) -> ExportFormat { if format_supported(m.finish.
 priv fn is_lossy(format: ExportFormat) -> bool { format is .Mp3 | .Opus | .Aac }
 
 // Only MP3 files have 320 kbit/s.
-priv fn Model.finish_bitrate(m: Model) -> u32 { if m.finish_format() is .Mp3 { m.finish.bitrate } else { std.num.min(256000, m.finish.bitrate) } }
+fn Model.finish_bitrate(m: Model) -> u32 { if m.finish_format() is .Mp3 { m.finish.bitrate } else { std.num.min(256000, m.finish.bitrate) } }
 
 /// Names of the targets, and what each is for.
 priv const TARGETS: [(str, str); 4] = [
@@ -99,7 +121,15 @@ pub fn Model.on_finish(mut m: Model, action: FinishAction) {
             quiet_idea(mut m)
             if m.clock.playing { stop(mut m, m.position()) }
             m.finish.heard = if action is .Before { 1 } else { 2 }
-            m.ask(LISTEN_FINISH, m.finish.heard.to_f64())
+            m.ask(LISTEN_FINISH, finish_listen_arg(m.finish))
+        }
+        .HearPick { index } if stage is .Ready && index < 2 => {
+            let want = index.to_u32() + 1
+            m.on_finish(if m.finish.heard == want { .Quiet } else if want == 1 { .Before } else { .After })
+        }
+        .Fair | .Real if stage is .Ready => {
+            m.finish.fair = action is .Fair
+            if m.finish.heard != 0 { m.ask(LISTEN_FINISH, finish_listen_arg(m.finish)) }
         }
         .Quiet if m.finish.heard != 0 => {
             m.finish.heard = 0
@@ -152,10 +182,11 @@ pub fn Model.finishing(mut m: Model, state: u32, values: [f64], text: str) -> bo
             m.finish.progress = std.f64.clamp(values[0], 0.0, 1.0)
         }
         3 => {
-            if values.len() != REPORT { return false }
+            if values.len() != REPORT && values.len() != REPORT + 2 { return false }
             m.finish.stage = .Ready
             m.finish.report = [x for x in values]
             m.finish.ever = true
+            m.finish.fair = true
         }
         4 => {
             if values.len() != 1 { return false }
@@ -231,97 +262,28 @@ pub fn app_finish_file(handle: u64, mut out: [u8]) -> u32 {
     need.to_u32()
 }
 
-priv const FINISH_W: f64 = 500.0
-priv const FINISH_H: f64 = 264.0
-// The result with the choices for the file.
-priv const RESULT_H: f64 = 404.0
-priv const INNER_W: f64 = FINISH_W - 32.0
-
-/// Draws the panel.
-pub fn draw_finish(mut v: ui.View<Msg>, m: Model) {
-    let omissions = if m.finish.stage is .Settings { m.export_omissions() } else { ExportOmissions {} }
-    let h = if m.finish.stage is .Ready { RESULT_H } else { FINISH_H + omissions.height() }
-    panel(mut v, m, (m.w - FINISH_W) / 2.0, (m.h - h) / 2.0, FINISH_W, h) { mut v =>
-        v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            // Clicks inside the panel must not close it.
-            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
-            v.on_click(Msg.Finish { action: .Ignore })
-            v.decorative()
-            v.stack("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                write(mut v, "Finish for release", 16.0, 14.0, INNER_W, 18.0, TEXT, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
-                write(mut v, "Makes the whole mix even and loud enough to publish. Your song does not change.", 16.0, 36.0, INNER_W, 15.0, DIM_TEXT, ui.Font.sized(11.0, 0))
-                match m.finish.stage {
-                    .Settings => finish_settings(mut v, m.finish)
-                    .Mixing | .Working => finish_progress(mut v, m.finish)
-                    .Ready => finish_result(mut v, m)
-                }
-            }
-            v.col("buttons", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0) }) { mut v =>
-                v.space()
-                draw_omissions(mut v, omissions, m.finish.include_marked, false, true)
-                v.row("row", ui.Box { w: .Fill, h: px(26.0), gap: 8.0 }) { mut v => finish_buttons(mut v, m) }
-            }
-        }
-    }
-}
-
-priv fn does(mut v: ui.View<Msg>, label: str, look: Look, w: f64, action: FinishAction) {
-    button(mut v, label, label, look, w, 26.0, false, Msg.Finish { action })
-    if look is .On { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
-}
-
-priv fn finish_buttons(mut v: ui.View<Msg>, m: Model) {
-    let stage = m.finish.stage
-    if stage is .Ready { does(mut v, "Change settings", .Plain, 110.0, .Again) }
-    v.space()
-    button(mut v, "close", "Close", .Plain, 74.0, 26.0, false, Msg.Escape)
-    let (label, action): (str, FinishAction) = match stage {
-        .Settings => ("Start", .Start)
-        .Mixing | .Working => ("Stop", .Stop)
-        .Ready => ("Save ${format_label(m.finish_format())}", .Save)
-    }
-    button(mut v, "main", label, if stage is .Settings | .Ready { .On } else { .Plain }, 84.0, 26.0, false, Msg.Finish { action })
-}
-
-priv fn finish_settings(mut v: ui.View<Msg>, f: Finish) {
-    let small = ui.Font.sized(11.0, 0)
-    write(mut v, "Goal", 16.0, 74.0, 70.0, 15.0, TEXT, small)
-    write(mut v, TARGETS[f.target.to_u64()].1, 86.0, 100.0, INNER_W - 70.0, 15.0, DIM_TEXT, small)
-    write(mut v, "Amount", 16.0, 134.0, 70.0, 15.0, TEXT, small)
-    let how = if f.percent == 100 { "Goes all the way to the goal." } else { "Goes ${f.percent}% of the way to the goal, and changes the sound less." }
-    write(mut v, how, 86.0, 160.0, INNER_W - 70.0, 15.0, DIM_TEXT, small)
-    let words = f.problem.split("\n")
-    for i in 0..std.num.min(2, words.len()) { write(mut v, words[i], 16.0, 184.0 + i.to_f64() * 15.0, INNER_W, 15.0, RED, small) }
-    placed(mut v, "goals", 86.0, 68.0) { mut v => v.row("row", ui.Box { gap: 6.0 }) { mut v =>
-        for i in 0..TARGETS.len() { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
-            does(mut v, TARGETS[i].0, if f.target.to_u64() == i { .On } else { .Plain }, 92.0, .Target { index: i.to_u32() })
-        } }
-    } }
-    placed(mut v, "amounts", 86.0, 128.0) { mut v => v.row("row", ui.Box { gap: 6.0 }) { mut v =>
-        for i in 1..5 { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
-            let percent = i.to_u32() * 25
-            does(mut v, "$percent%", if f.percent == percent { .On } else { .Plain }, 92.0, .Amount { percent })
-        } }
-    } }
-}
-
-priv fn finish_progress(mut v: ui.View<Msg>, f: Finish) {
-    let small = ui.Font.sized(11.0, 0)
-    let mixing = f.stage is .Mixing
-    let step = if mixing { "Step 1 of 2: mixing the song, ${(f.progress * 100.0).to_u32()}%" } else { "Step 2 of 2: working on the sound" }
-    write(mut v, step, 16.0, 88.0, INNER_W, 15.0, TEXT, small)
-    block(mut v, 16.0, 110.0, INNER_W, 4.0, rgb(BASE))
-    block(mut v, 16.0, 110.0, INNER_W * if mixing { f.progress * 0.5 } else { 0.5 + f.progress * 0.5 }, 4.0, rgb(LINK))
-    write(mut v, if mixing { "" } else { "This step takes the longest. A long song can need a minute or more." }, 16.0, 124.0, INNER_W, 15.0, DIM_TEXT, small)
-    write(mut v, "You can close this and keep working. The result will be waiting here.", 16.0, 142.0, INNER_W, 15.0, DIM_TEXT, small)
-}
-
 // One measured number with its unit; a dash for silence or a song too short to measure.
-priv fn level_text(x: f64, unit: str) -> str { if x <= SILENT { "\u{2013}" } else { "${signed(x)} $unit" } }
+fn level_text(x: f64, unit: str) -> str { if x <= SILENT { "\u{2013}" } else { "${signed(x)} $unit" } }
+
+/// Says what finishing changed, in one sentence: bass, then loudness.
+pub fn finish_changed(report: [f64]) -> str {
+    if report.len() < REPORT { return "" }
+    if report[DBTP] <= SILENT || report[AFTER + LUFS] <= SILENT { return "" }
+    let loud = report[AFTER + LUFS] - report[LUFS]
+    let loud_words = if loud.abs() < 0.05 { "the same loudness" }
+        else if loud > 0.0 { "${signed(loud)} dB louder" }
+        else { "${signed(-loud)} dB quieter" }
+    if report.len() < REPORT + 2 || report[REPORT] <= SILENT || report[REPORT + 1] <= SILENT { return "$loud_words." }
+    let bass = report[REPORT + 1] - report[REPORT]
+    let bass_words = if bass.abs() < 0.05 { "the same bass" }
+        else if bass > 0.0 { "${signed(bass)} dB more bass" }
+        else { "${signed(-bass)} dB less bass" }
+    "$bass_words, $loud_words."
+}
 
 /// Says in plain words whether the mix got where it should, on one or two lines.
 pub fn finish_words(report: [f64]) -> (str, str) {
-    if report.len() != REPORT { return ("", "") }
+    if report.len() < REPORT { return ("", "") }
     let (loud, goal) = (report[AFTER + LUFS], report[GOAL])
     if report[DBTP] <= SILENT { return ("The song is silent, so there was nothing to work on.", "") }
     if loud <= SILENT { return ("The song is too short or too quiet to measure its loudness.", "Only its peaks were kept under ${signed(report[CEILING])} dBTP.") }
@@ -330,59 +292,4 @@ pub fn finish_words(report: [f64]) -> (str, str) {
         return ("It is ${signed(report[MISSING])} dB below the goal of ${signed(goal)} LUFS: its loudest peaks are in the way.", "To get closer, turn down single loud hits in the mix, or use a compressor.")
     }
     ("It is ${signed(loud - goal)} dB louder than the goal of ${signed(goal)} LUFS.", "")
-}
-
-priv fn finish_result(mut v: ui.View<Msg>, m: Model) {
-    let f = m.finish
-    if f.report.len() != REPORT { return }
-    let small = ui.Font.sized(11.0, 0)
-    let number = ui.Font.aligned(11.0, ui.FACE_MONO, .Right)
-    let head = ui.Font.aligned(11.0, 0, .Right)
-    write(mut v, "Before", 150.0, 62.0, 100.0, 14.0, DIM_TEXT, head)
-    write(mut v, "After", 270.0, 62.0, 100.0, 14.0, DIM_TEXT, head)
-    for (name, at, unit, y) in [("Loudness", LUFS, "LUFS", 80.0f64), ("True peak", DBTP, "dBTP", 98.0)] {
-        write(mut v, name, 16.0, y, 120.0, 14.0, TEXT, small)
-        write(mut v, level_text(f.report[at], unit), 150.0, y, 100.0, 14.0, TEXT, number)
-        write(mut v, level_text(f.report[AFTER + at], unit), 270.0, y, 100.0, 14.0, TEXT, number)
-    }
-    let (first, second) = finish_words(f.report)
-    write(mut v, first, 16.0, 122.0, INNER_W, 15.0, TEXT, small)
-    write(mut v, second, 16.0, 138.0, INNER_W, 15.0, DIM_TEXT, small)
-    write(mut v, "Both play equally loud, so you hear the change in sound.", 16.0, 192.0, INNER_W, 15.0, DIM_TEXT, small)
-    if f.revision != m.song.revision() { write(mut v, "The song has changed since this was made.", 16.0, 208.0, INNER_W, 15.0, RED, small) }
-    // Everything that is written comes before the controls, or it is not painted.
-    let format = m.finish_format()
-    write(mut v, "Format", 16.0, 239.0, 70.0, 15.0, TEXT, small)
-    write(mut v, if is_lossy(format) { "Bit rate" } else { "Bit depth" }, 16.0, 271.0, 70.0, 15.0, TEXT, small)
-    if !is_lossy(format) { write(mut v, if f.bits == 16 { "With triangular dither" } else { "Without loss" }, 222.0, 271.0, FINISH_W - 238.0, 15.0, DIM_TEXT, small) }
-    write(mut v, "Details", 16.0, 303.0, 70.0, 15.0, TEXT, small)
-    write(mut v, m.export_ui.said(), 238.0, 303.0, FINISH_W - 254.0, 15.0, DIM_TEXT, small)
-    let lines = f.saved.split("\n")
-    for i in 0..std.num.min(2, lines.len()) { write(mut v, lines[i], 16.0, 326.0 + i.to_f64() * 15.0, INNER_W, 15.0, if f.over { RED } else { TEXT }, small) }
-    placed(mut v, "listen", 16.0, 160.0) { mut v => v.row("row", ui.Box { gap: 6.0 }) { mut v =>
-        does(mut v, "Hear before", if f.heard == 1 { .On } else { .Plain }, 90.0, .Before)
-        does(mut v, "Hear after", if f.heard == 2 { .On } else { .Plain }, 90.0, .After)
-        does(mut v, "Stop listening", if f.heard == 0 { .Off } else { .Plain }, 100.0, .Quiet)
-        if f.heard == 0 { v.describe(ui.DISABLED, "") }
-    } }
-    placed(mut v, "formats", 86.0, 233.0) { mut v => group(mut v, "choices") { mut v =>
-        for x in EXPORT_FORMATS { if format_supported(x, m.export_ui.formats_mask) {
-            export_choice(mut v, format_name(x), format_label(x), x == format, false, 54.0, Msg.Finish { action: .Format { format: x } })
-        } }
-    } }
-    if is_lossy(format) {
-        placed(mut v, "bitrates", 86.0, 265.0) { mut v => group(mut v, "choices") { mut v =>
-            for k in [128u32, 192, 256, 320] { if k < 320 || format is .Mp3 {
-                export_choice(mut v, "$k", "$k kbps", m.finish_bitrate() == k * 1000, false, 72.0, Msg.Finish { action: .Bitrate { bitrate: k * 1000 } })
-            } }
-        } }
-    } else {
-        placed(mut v, "bits", 86.0, 265.0) { mut v => group(mut v, "choices") { mut v =>
-            for bits in [16u32, 24] { export_choice(mut v, "$bits", "$bits-bit", f.bits == bits, false, 60.0, Msg.Finish { action: .Bits { bits } }) }
-        } }
-    }
-    placed(mut v, "details", 86.0, 298.0) { mut v =>
-        button(mut v, "open", "Title, artist, picture\u{2026}", if m.export_ui.is_running() { .Off } else { .Plain }, 142.0, 24.0, false, Msg.Finish { action: .Details })
-        if m.export_ui.is_running() { v.describe(ui.DISABLED, "") }
-    }
 }

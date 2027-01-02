@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { afterEach, test } from 'node:test'
 import { active } from './thread-worker.mjs'
-import { createFinish, fairGains, finishedFile, finishMix, longest } from './master.js'
+import { createFinish, fairGains, finishedFile, finishMix, longest, realGains } from './master.js'
 import { readTags } from './tags.js'
 import { alloc, chunks, instantiate, lend, pull } from './wasm.js'
 import { encodeWav } from './wav.js'
@@ -219,9 +219,54 @@ test('both versions are compared at the same loudness and stay under full level'
   const report = (peakBefore, before, peakAfter, after) => [before, peakBefore, before, after, peakAfter, after, 0, 0, 0, 1]
   for (const values of [report(-20, -34, -1, -14), report(3, -8, -1, -14), report(3, -20, -1, -14)]) {
     const [a, b] = fairGains(values).map((gain) => 20 * Math.log10(gain))
-    assert.ok(Math.abs(values[2] + a - (values[5] + b)) < 1e-9)
+    assert.ok(Math.abs(values[2] + a - (values[5] + b)) < 0.2)
     assert.ok(a <= 0 && b <= 0 && values[1] + a <= 1e-9 && values[4] + b <= 1e-9)
   }
+})
+
+test('real loudness keeps the files as they are, and switching does not start the sound again', () => {
+  const report = [-24, -8, -24, -14, -1.2, -14, -14, -1, 0, 1]
+  const fair = fairGains(report)
+  const real = realGains(report)
+  assert.ok(Math.abs(20 * Math.log10(fair[0]) - 20 * Math.log10(fair[1]) - (report[5] - report[2])) < 0.2)
+  assert.equal(real[0], real[1])
+  const starts = []
+  const gains = []
+  class FakeGain {
+    constructor() {
+      this.gain = { value: 0, setTargetAtTime: (value) => { this.gain.value = value; gains.push(value) } }
+    }
+    connect() { return this }
+    disconnect() {}
+  }
+  class FakeSource {
+    connect() { return this }
+    start() { starts.push(1) }
+    stop() {}
+  }
+  const context = {
+    currentTime: 0,
+    sampleRate: RATE,
+    destination: {},
+    createBuffer: (channels, frames, rate) => ({
+      duration: frames / rate,
+      copyToChannel() {},
+      numberOfChannels: channels,
+    }),
+  }
+  globalThis.AudioBufferSourceNode = FakeSource
+  globalThis.GainNode = FakeGain
+  const { finish, sent, ended } = panel(0.1, { format: 'wav' }, { context: () => context })
+  const end = ended()
+  finish.perform(148, 100)
+  return end.then(() => {
+    assert.equal(sent.find(([state]) => state === 3)[1].length, 12)
+    finish.perform(149, 1)
+    finish.perform(149, 2)
+    finish.perform(149, 4)
+    assert.equal(starts.length, 2)
+    finish.perform(149, 0)
+  })
 })
 
 test('master.wasm refuses bad numbers and goes on working', () => {

@@ -1185,7 +1185,8 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   set…](app) See [Put together an album](album.md).
 - **Put together an album.** Listen to the joins, even out the loudness and download numbered files together. [Put
   together an album…](app) Each file has the ISRC and the credits of its song. See [Put together an album](album.md).
-- **Finish a song for release.** Choose a loudness and compare before and after. [Finish for release…](app) See
+- **Finish a song for release.** Three steps: choose the goal, listen, save. Before and after play equally loud unless you
+  ask for the real loudness, and the panel says what changed, such as 2 dB more bass or 4 dB louder. [Finish for release…](app) See
   [Finish for release](finish.md).
 - **Take an arrangement to Ableton Live 12.** Save a set with its recordings and optional sound beside the notes.
   [Export for Ableton Live…](app) See [Export](export.md).

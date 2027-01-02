@@ -122,3 +122,41 @@ test "a format without loss has 24 bits, or 16 if somebody chooses them, also af
     r.m.on_finish(.Bits { bits: 7 })
     assert r.m.finish.bits == 16
 }
+
+test "the three steps are named, equally loud is within 0.2 LUFS, and switching keeps listening" {
+    let r = opened()
+    r.redraw()
+    assert r.m.finish.stage is .Settings && !r.controls("Start").is_empty() && !r.controls("Streaming").is_empty()
+    r.click_on(0, "Start")
+    assert r.m.finishing(1, [0.4], "")
+    r.redraw()
+    assert r.m.finish.stage is .Mixing && !r.controls("Stop").is_empty()
+    assert r.m.finishing(3, DONE, "")
+    r.redraw()
+    assert !r.controls("Save WAV").is_empty()
+    assert r.controls("Hear before").len() == 1 && r.controls("Hear after").len() == 1
+    let (before_db, after_db) = finish_fair_gains(DONE[0], DONE[1], DONE[3], DONE[4])
+    assert (DONE[0] + before_db - (DONE[3] + after_db)).abs() < 0.2
+    r.click_on(0, "Hear before")
+    r.click_on(0, "Hear after")
+    assert r.m.effects[r.m.effects.len() - 2] == (149, 1.0) && r.m.effects[r.m.effects.len() - 1] == (149, 2.0)
+    assert r.m.finish.heard == 2 && r.m.finish.fair
+    r.click_on(0, "Real loudness")
+    assert !r.m.finish.fair && r.m.effects[r.m.effects.len() - 1] == (149, 4.0)
+    r.click_on(0, "Hear before")
+    assert r.m.finish.heard == 1 && r.m.effects[r.m.effects.len() - 1] == (149, 3.0)
+}
+
+test "what changed is said in sentences, and saving still writes the same file fields" {
+    let report = [-18.0f64, -8.0, -18.0, -14.0, -1.2, -14.0, -14.0, -1.0, 0.0, 1.0, -12.0, -10.0]
+    assert finish_changed(report) == "2.0 dB more bass, 4.0 dB louder."
+    let r = opened()
+    r.click_on(0, "Start")
+    assert r.m.finishing(3, report, "")
+    r.redraw()
+    let json = r.m.finished_file_json()
+    r.click_on(0, "Save WAV")
+    assert r.m.effects[r.m.effects.len() - 1] == (150, 1.0)
+    assert r.m.finished_file_json() == json
+    assert json.contains("\"format\":\"wav\"") && json.contains("\"bits\":24")
+}
