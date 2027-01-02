@@ -32,7 +32,7 @@ priv fn first_sound(mut m: Model, track: u32) -> bool {
 /// False anywhere else.
 pub fn Model.notes_at(mut m: Model, x: f64, y: f64) -> bool {
     let .Some(track) = m.track_at(y) else { return false }
-    if !(m.song.track(track) is .Some(t) && t.instrument.is_some()) { return false }
+    if !m.song.plays_notes(track) { return false }
     let beat = std.f64.clamp(m.beat_at(x), 0.0, session.MAX_BEATS)
     let from = m.bars().beat_of(std.f64.floor(m.bars().bars(beat)))
     for c in m.song.project().clips {
@@ -56,7 +56,62 @@ priv fn draw_add(mut v: ui.View<Msg>, m: Model) {
     }
 }
 
-/// The mark of a track with an instrument: three keys. Pressing it opens the instrument.
+/// The icon of a kind of instrument. `music-note` stands for one that has none yet, which a test finds.
+pub fn instrument_glyph(kind: u32) -> str {
+    match kind {
+        catalog.SYNTH => "synthesizer"
+        catalog.SAMPLER => "waveform"
+        catalog.DRUMS => "drum-pads"
+        catalog.FM => "operators"
+        catalog.WAVETABLE => "wave-stack"
+        catalog.ORGAN => "drawbars"
+        catalog.PIANO => "keyboard-stand"
+        catalog.STRINGS => "plucked-string"
+        catalog.GRANULAR => "grains"
+        catalog.SAMPLED => "folder-music"
+        catalog.ACID => "bass-line"
+        catalog.CHOIR => "open-mouth"
+        catalog.DRUM_SYNTH => "drum-wave"
+        catalog.WINDS => "trumpet"
+        catalog.ADDITIVE => "harmonics"
+        catalog.CHIP => "square-wave"
+        catalog.ACOUSTIC_KIT => "drum-kit"
+        catalog.TRANSITIONS => "riser"
+        catalog.STRUCK => "gong"
+        catalog.DRONE => "fermata"
+        catalog.PHASEBEND => "bent-phase"
+        catalog.REEDBOX => "accordion"
+        catalog.BLOODSYNTH => "blood-drop"
+        catalog.DRIP => "drip"
+        catalog.SIX => "six-operators"
+        catalog.KICK => "kick-drum"
+        catalog.VECTOR => "four-corners"
+        catalog.PIANOFORTE => "grand-piano"
+        catalog.STRUMMED => "guitar"
+        catalog.STRINGS_SECTION => "f-holes"
+        catalog.BASSGUITAR => "bass-guitar"
+        catalog.PATCHWORK => "patch-cable"
+        catalog.EKEYS => "tuning-fork"
+        catalog.PIPES => "pipe-organ"
+        catalog.JUNEBUG => "ladybug"
+        catalog.SYNTH80 => "two-manuals"
+        catalog.JUNIPER => "juniper"
+        catalog.MINNOW => "fish"
+        catalog.SIBYL => "crystal-ball"
+        catalog.BS_PIANOS => "piano"
+        catalog.BS_PLUCKED => "harp"
+        catalog.BS_BOWED => "cello"
+        catalog.BS_HORNS => "saxophone"
+        catalog.BS_WOODWINDS => "clarinet"
+        catalog.BS_MALLETS => "xylophone"
+        catalog.BS_ORGANS => "organ-pipes"
+        catalog.BS_DRUMS => "drum"
+        catalog.HARDWARE => "midi-port"
+        _ => "music-note"
+    }
+}
+
+/// The icon of a track's instrument. Pressing it opens the instrument.
 priv fn instrument_button(mut v: ui.View<Msg>, m: Model, t: session.Track) {
     let .Some(x) = t.instrument else { return }
     let look: Look = if m.dock is .Some(d) && d.track == t.id && d.instrument { .On } else { .Plain }
@@ -64,12 +119,7 @@ priv fn instrument_button(mut v: ui.View<Msg>, m: Model, t: session.Track) {
         let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
         v.button_box("press", "Instrument of ${t.name}", .Fill, .Fill, style, Msg.Instrument { msg: .Open { track: t.id } })
         v.describe(if look is .On { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, device_name(x))
-        v.col("keys", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            v.decorative()
-            block(mut v, 4.0, 5.0, 14.0, 12.0, rgb(TEXT))
-            for i in 0..3 { block(mut v, 5.0 + 4.0 * i.to_f64() + if i == 2 { 1.0 } else { 0.0 }, 6.0, if i == 1 { 4.0 } else { 3.0 }, 10.0, rgb(WHITE)) }
-            for left in [7.0f64, 12.0] { block(mut v, left, 6.0, 3.0, 6.0, rgb(TEXT)) }
-        }
+        icon_within(mut v, instrument_glyph(x.kind), 22.0, 22.0, 16.0, TEXT)
     }
 }
 
@@ -79,7 +129,7 @@ priv fn paint_hints(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
     for row in rows {
         if !row_visible(row, m.lanes_h()) { continue }
         let t = p.tracks[row.ix]
-        if t.instrument.is_none() || p.clips.view_of().any({ c => c.track == t.id }) { continue }
+        if !m.song.plays_notes(t.id) || p.clips.view_of().any({ c => c.track == t.id }) { continue }
         write(mut v, "Double-click to write notes", 12.0, row.y + std.f64.floor((row.h - 15.0) / 2.0), m.timeline_w() - 24.0, 14.0, DARK, ui.Font.sized(11.0, 0))
     }
 }

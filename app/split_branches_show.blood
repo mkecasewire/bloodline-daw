@@ -1,6 +1,9 @@
 /// A map from the entrance of a Split through each active branch to its exit.
 namespace app;
 
+/// Wide enough for "Bands" and the room that PoraUI keeps beside it.
+priv const SPLIT_TAB_W: f64 = 58.0
+
 // Do not take devices from the next Split, whose branch numbers start over at one.
 priv fn split_lane(chain: [session.Device], row: u64, branch: u32) -> Vec<session.Device> {
     [x.clone() for x in chain[row + 1..session.split_end(chain, row)] if x.branch == branch]
@@ -39,7 +42,10 @@ priv fn draw_split_branches(mut v: ui.View<Msg>, m: Model, stored: session.Devic
     let t = pora_theme(m)
     let step = (h - 38.0) / n.to_f64()
     let labels = ["Copy", "Bands", "M/S", "L/R"]
-    let tabs = [poraui.Item { key: label.clone(), label: label.clone() } for label in labels]
+    // PoraUI gives a tab only the room that its letters are thought to take. The spaces keep the last letter whole in wider fonts.
+    let tabs = [poraui.Item { key: label.clone(), label: " $label  " } for label in labels]
+    // The names of the branches have less room in a narrow picture.
+    let named = if w >= 340.0 { 116.0 } else { 52.0 }
     let centre = 38.0 + (h - 38.0) / 2.0
     for left in [6.0f64, w - 7.0] {
         block(mut v, left, 38.0 + step / 2.0, 1.0, h - 38.0 - step, rgb(RULE))
@@ -48,7 +54,9 @@ priv fn draw_split_branches(mut v: ui.View<Msg>, m: Model, stored: session.Devic
     write(mut v, "On", w - 90.0, 11.0, 34.0, 14.0, TEXT, ui.Font.aligned(11.0, 0, .Center))
     write(mut v, "Alone", w - 51.0, 11.0, 38.0, 14.0, TEXT, ui.Font.aligned(11.0, 0, .Center))
     v.col("lanes", ui.Box { w: px(w), h: px(h) }) { mut v =>
-        poraui.tabs(mut v, "divide", tabs, x.params[catalog.SPLIT_BY].to_u64(), t, poraui.Tabs { size: .Sm, item_width: 44.0 }, |nav| Msg.Device { msg: .Set { index: catalog.SPLIT_BY.to_u32(), value: nav.index.to_f64() } })
+        // In a narrow picture the setting beside it does the same.
+        if w >= 4.0 * SPLIT_TAB_W + 110.0 { poraui.tabs(mut v, "divide", tabs, x.params[catalog.SPLIT_BY].to_u64(), t, poraui.Tabs { size: .Sm, item_width: SPLIT_TAB_W.to_f32() }, |nav| Msg.Device { msg: .Set { index: catalog.SPLIT_BY.to_u32(), value: nav.index.to_f64() } }) }
+        else { v.spacer("divide", .Fill, px(36.0)) }
         v.spacer("gap", .Fill, px(2.0))
         for b in 0..n { v.stack_at("lane", b, ui.Box { w: px(w), h: px(step) }) { mut v =>
             let ink = split_lane_ink(x, b)
@@ -57,11 +65,12 @@ priv fn draw_split_branches(mut v: ui.View<Msg>, m: Model, stored: session.Devic
             let level = if ink == RULE { "Silent" } else { "${short_number(gain, 1)} dB" }
             let effects = split_lane(chain, row, b.to_u32() + 1)
             block(mut v, 6.0, step / 2.0, 10.0, 1.0, rgb(ink))
-            block(mut v, 138.0, step / 2.0, w - 145.0, 1.0, rgb(ink))
-            write(mut v, name, 20.0, step / 2.0 - 14.0, 116.0, 13.0, if ink == RULE { OFF_TEXT } else { TEXT }, ui.Font.sized(10.0, ui.FACE_SEMIBOLD))
-            write(mut v, level, 20.0, step / 2.0, 116.0, 13.0, if ink == RULE { OFF_TEXT } else { LINK }, ui.Font.sized(10.0, 0))
-            v.row("route", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 142.0 }, align: .Center, gap: 8.0 }) { mut v =>
-                split_chips(mut v, effects, b, t, ink == RULE, w - 240.0, std.f64.min(step - 4.0, std.f64.max(20.0, effects.len().to_f64() * 22.0 - 2.0)))
+            let from = 26.0 + std.f64.min(named, std.f64.max(v.measure_text(name, ui.Font.sized(10.0, ui.FACE_SEMIBOLD)).to_f64(), v.measure_text(level, ui.Font.sized(10.0, 0)).to_f64()))
+            block(mut v, from, step / 2.0, w - 7.0 - from, 1.0, rgb(ink))
+            write(mut v, name, 20.0, step / 2.0 - 14.0, named, 13.0, if ink == RULE { OFF_TEXT } else { TEXT }, ui.Font.sized(10.0, ui.FACE_SEMIBOLD))
+            write(mut v, level, 20.0, step / 2.0, named, 13.0, if ink == RULE { OFF_TEXT } else { LINK }, ui.Font.sized(10.0, 0))
+            v.row("route", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: (named + 26.0).to_f32() }, align: .Center, gap: 8.0 }) { mut v =>
+                split_chips(mut v, effects, b, t, ink == RULE, std.f64.max(20.0, w - named - 124.0), std.f64.min(step - 4.0, std.f64.max(20.0, effects.len().to_f64() * 22.0 - 2.0)))
                 for what in [catalog.SPLIT_MUTE, catalog.SPLIT_SOLO] {
                     let at = catalog.split_param_of(b, what)
                     let set = x.params[at] != 0.0

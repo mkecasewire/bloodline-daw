@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { clicksOf, faults, louder, measure, missing, offsetOf, parts, peakOf, ringOf, trimOf } from './sound_levels.mjs'
+import { clicksOf, faults, lineLevel, lines, louder, measure, missing, offsetOf, parts, peakOf, ringOf, trimOf } from './sound_levels.mjs'
 
 const RATE = 48000
 // A tone of 220 Hz from 0.1 to 2.1 seconds that fades in and out over 5 ms, with something added.
@@ -46,6 +46,24 @@ test('a sound is told what is wrong with it, and its trim stops at full level an
   const low = { ...found, lufs: -19.6 }
   assert.deepEqual([sound, four].map((sound) => trimOf({ group: 'Pad', sound, found: low })), [2.6, 1])
   assert.equal(trimOf({ group: 'Pad', sound: four, found }), 7)
+})
+
+test('a blood-sound instrument has the level of a line, and keeps one that songs know while it is near enough', () => {
+  const found = { lufs: -23.9, peak: -8, offset: -90, start: 0, release: 0, end: 0 }
+  const sound = { kind: 144, group: 'Strings', level: 0, top: 1, values: [0.2], trim: -4.5 }
+  assert.deepEqual(faults({ group: 'Strings', sound, found }), [])
+  assert.equal(trimOf({ group: 'Strings', sound, found }), -4.5)
+  const low = { ...found, lufs: -27 }
+  assert.deepEqual(faults({ group: 'Strings', sound, found: low }), ['-27.0 LUFS instead of -21'])
+  assert.equal(trimOf({ group: 'Strings', sound, found: low }), 1.5)
+  // Peaks leave it less room than it needs, and it takes that.
+  assert.equal(trimOf({ group: 'Strings', sound, found: { ...low, peak: -2.1 } }), -2.5)
+  // A pad keeps the level of its chord.
+  assert.equal(faults({ group: 'Pad', sound: { ...sound, group: 'Pad' }, found }).length, 1)
+  // Three strengths, each with the phrase that suits the instrument.
+  assert.equal(lineLevel([[-30, -40], [-22, -20], [-10, -30]]), -20)
+  const strengths = lines(60).map(([held, short]) => [...held, ...short].map(([, , pitch, strength]) => [pitch >= 60 && pitch <= 67, Math.round(strength * 127)]))
+  assert.deepEqual(strengths.map((notes) => [...new Set(notes.map(String))]), [['true,45'], ['true,80'], ['true,115']])
 })
 
 test('an accepted sound may only be too quiet, and only by as much as is known', () => {
