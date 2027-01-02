@@ -35,7 +35,7 @@ pub fn practice_look(mut v: ui.View<Msg>, m: Model) {
                 v.text_box("speed", "${pr.current_speed}% · ${bpm_now} BPM · Round ${pr.completed_rounds + 1}", .Fill, .Fixed { pt: 20.0 }, summary)
             }
             v.row("now", ui.Box { h: px(LOOK_SPEED_H), gap: 12.0, align: .Center }) { mut v =>
-                poraui.progress_circle(mut v, "round", "Place in the round", place, theme, poraui.ProgressCircle { size: 48.0, thickness: 6.0, show_value: false })
+                poraui.progress_circle(mut v, "round ${pr.completed_rounds}", "Place in the round", place, theme, poraui.ProgressCircle { size: 48.0, thickness: 6.0, show_value: false })
                 let big = v.style(ui.Style { font: ui.Font.sized(28.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) })
                 v.text_box("pct", "${pr.current_speed}%", .Fixed { pt: 100.0 }, .Fixed { pt: 36.0 }, big)
                 v.space()
@@ -122,16 +122,28 @@ priv fn practice_stair_row(mut v: ui.View<Msg>, speeds: Vec<u32>, now: u32, widt
         let steps: Vec<u32> = []
         for pct in speeds { if steps.is_empty() || steps[steps.len() - 1] != pct { steps.push(pct) } }
         let n = std.num.max(steps.len(), 1)
-        let cell = std.f64.max(28.0, (width - 4.0 * (n.to_f64() - 1.0)) / n.to_f64())
+        let gaps = 4.0 * (n.to_f64() - 1.0)
+        let even = (width - gaps) / n.to_f64()
+        let show_all = even >= 32.0
         let lit_at = steps.find_index({ s => s == now }) ?? 0
+        let marks = if show_all { n } else {
+            let extra = (if lit_at != 0 { 1u64 } else { 0 }) + (if n > 1 && lit_at + 1 != n { 1 } else { 0 })
+            1 + extra
+        }
+        let label_w = if show_all { even } else { 36.0 }
+        let thin = if n > marks { std.f64.max(2.0, (width - gaps - marks.to_f64() * label_w) / (n - marks).to_f64()) } else { 0.0 }
         for i in 0..steps.len() {
             let pct = steps[i]
             let on = i == lit_at
+            let show = show_all || i == 0 || on || i + 1 == steps.len()
+            let cell = if show { label_w } else { thin }
             let ground = if on { ON } else { BUTTON }
             let fill = v.style(ui.Style { bg: .Some(rgb(ground)), corners: .Sharp })
             v.col_ix(i, ui.Box { w: px(cell), h: px(LOOK_STAIR_H), align: .Center, justify: .Center, style: fill }) { mut v =>
-                let face = v.style(ui.Style { font: ui.Font.aligned(14.0, ui.FACE_SEMIBOLD, .Center), color: .Some(rgb(if on { WHITE } else { TEXT })) })
-                v.text_box("pct", "${pct}%", .Fill, .Fixed { pt: 18.0 }, face)
+                if show {
+                    let face = v.style(ui.Style { font: ui.Font.aligned(14.0, ui.FACE_SEMIBOLD, .Center), color: .Some(rgb(if on { WHITE } else { TEXT })) })
+                    v.text_box("pct", "${pct}%", .Fill, .Fixed { pt: 18.0 }, face)
+                }
             }
         }
     }

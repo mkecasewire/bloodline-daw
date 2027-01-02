@@ -418,6 +418,18 @@ test "the stair has the rounds that will be played" {
     assert held.len() == 1 && held[0] == 75
 }
 
+test "Once again while stopped asks the engine to play" {
+    let r = Rig.new()
+    assert r.m.song.set_bpm(120.0) && r.m.song.set_loop(0.0, 8.0) && r.m.song.set_loop_on(true)
+    open_practice(mut r.m)
+    assert !r.m.clock.playing
+    r.redraw()
+    r.m.effects.clear()
+    r.press_button("Once again")
+    assert r.m.clock.playing
+    assert r.m.effects.view_of().any({ e => e.0 == PLAY && (e.1 - session.beats_to_seconds(0.0, r.m.bpm())).abs() < 0.001 })
+}
+
 test "Slower goes one step back without leaving the loop" {
     let r = Rig.new()
     assert r.m.song.set_bpm(120.0) && r.m.song.set_loop(0.0, 8.0) && r.m.song.set_loop_on(true)

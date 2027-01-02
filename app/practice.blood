@@ -310,13 +310,9 @@ pub fn on_practice(mut m: Model, action: PracticeAction) {
             m.scroll_practice(if down { shown } else { -shown })
         }
         .OnceAgain => {
-            let p = m.song.project()
-            let at = if m.song.loops() { p.loop_start } else { m.marker }
             m.practice.last_beat = -1.0
             m.practice.ear.ended = .None
-            m.practice_from(at)
-            if m.clock.playing { play(mut m, session.beats_to_seconds(at, m.bpm())) }
-            else { m.place(session.beats_to_seconds(at, m.bpm()), true) }
+            m.play_practice(true)
             m.stale = true
         }
         .Slower => {
