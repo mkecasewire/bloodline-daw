@@ -24,6 +24,56 @@ priv fn head_title(name: str, order: SetsOrder, now: SetsOrder, reversed: bool) 
     if now == order { "$name ${if reversed { "\u{2193}" } else { "\u{2191}" }}" } else { name.clone() }
 }
 
+priv fn sort_label(name: str, order: SetsOrder, now: SetsOrder) -> str {
+    if now == order { "Sorted by $name. Click to turn the order round" } else { "Sort by $name" }
+}
+
+/// What a screen reader hears after the name of a set.
+priv fn row_said(r: LiveRow, brought: bool) -> str {
+    let audio = if !r.read { "" } else if !r.why.is_empty() { "" } else if r.there + r.missing == 0 { "none" } else if r.missing == 0 { "all ${r.there}" } else { "${r.missing} of ${r.there + r.missing} missing" }
+    let plugins = if !r.read || !r.why.is_empty() { "" } else if !r.plugins.is_empty() { "${r.plugins.len()} missing" } else if r.unchecked > 0 { "${r.unchecked} not checked" } else { "" }
+    let notes: Vec<str> = []
+    if !r.why.is_empty() { notes.push("Not readable: ${r.why}.") }
+    if !r.plugins.is_empty() { notes.push("Missing: ${some_names(r.plugins)}.") }
+    if !r.lost.is_empty() { notes.push("Left out: ${std.text.join(r.lost, " ")}") }
+    if brought { notes.push("Imported.") }
+    let more = std.text.join(notes, " ")
+    std.text.join([y.clone() for y in [r.day.clone(), audio, plugins, more] if !y.is_empty()], ", ")
+}
+
+/// Puts the old names for screen readers on the table. PoraUI names a heading and a row in the value.
+priv fn name_table(mut v: ui.View<Msg>, m: Model) {
+    let x = m.live_sets
+    let heads: [(SetsOrder, str, str, ui.Sizing); 8] = [
+        (.Name, "name", "Name", .Fill), (.Day, "day", "Changed", .Fixed(112.0)), (.Live, "live", "Live", .Fixed(78.0)), (.Tempo, "tempo", "Tempo", .Fixed(84.0))
+        (.Length, "length", "Length", .Fixed(84.0)), (.Tracks, "tracks", "Tracks", .Fixed(84.0)), (.Audio, "audio", "Recordings", .Fixed(132.0)), (.Plugins, "plugins", "Plugins", .Fixed(120.0))
+    ]
+    v.col("names", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.row("heads", ui.Box { h: px(40.0), pad: ui.Insets.xy(8.0, 0.0), align: .Center }) { mut v =>
+            let clear = invisible(mut v)
+            for (order, key, name, wide) in heads {
+                v.stack(key, ui.Box { w: wide, h: .Fill }) { mut v =>
+                    v.button_box("press", sort_label(name, order, x.order), .Fill, .Fill, clear, Msg.LiveSets { msg: .Sort { order } })
+                }
+            }
+        }
+        v.col("opens", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 8.0, right: 8.0, top: 4.0, bottom: 8.0 } }) { mut v =>
+            let clear = invisible(mut v)
+            let fit = sets_fit(m)
+            for n in 0..fit {
+                let pos = x.top + n
+                if pos >= x.shown.len() { break }
+                let at = x.shown[pos]
+                let r: view LiveRow = x.rows[at]
+                v.stack_ix(at, ui.Box { w: .Fill, h: px(SET_H) }) { mut v =>
+                    v.button_box("open", "Import ${r.name}", .Fill, .Fill, clear, Msg.LiveSets { msg: .Table { event: .Pick { index: pos } } })
+                    v.describe(0, row_said(x.rows[at], x.brought.contains(at)))
+                }
+            }
+        }
+    }
+}
+
 /// One row of the table. The key is the place of the set, so a tick stays when the list is sorted.
 fn live_item(r: LiveRow, at: u64, brought: bool) -> poraui.Item {
     let name = "${r.name}${if r.copies == 0 { "" } else { "  + ${ableton.count(r.copies, "backup")}" }}"
@@ -104,7 +154,11 @@ pub fn draw_live_sets(mut v: ui.View<Msg>, m: Model) {
                 poraui.TableColumn { title: head_title("Plugins", .Plugins, x.order, x.reversed), width: .Fixed(120.0) }
             ]
             let rows = sets_fit(m)
-            poraui.table(mut v, "table", x.table.view(), columns, theme, poraui.ListBox { width: .Fill, row_height: SET_H.to_f32(), rows, checkmarks: true }, { event => Msg.LiveSets { msg: .Table { event } } })
+            v.stack("list", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                poraui.table(mut v, "table", x.table.view(), columns, theme, poraui.ListBox { width: .Fill, row_height: SET_H.to_f32(), rows, checkmarks: true }, { event => Msg.LiveSets { msg: .Table { event } } })
+                v.decorative()
+                name_table(mut v, m)
+            }
             v.row("foot", ui.Box { h: px(SETS_FOOT), gap: 8.0, pad: ui.Insets.xy(14.0, 8.0), align: .Center }) { mut v =>
                 let busy = x.looking || x.waiting > 0
                 button(mut v, "folder", if x.places == 0 { "Choose folder…" } else { "Add folder…" }, if x.places == 0 { .On } else { .Plain }, 116.0, 26.0, false, Msg.LiveSets { msg: .Look { computer: false } })
