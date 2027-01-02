@@ -104,16 +104,10 @@ priv fn random_dice_text(amount: Option<i32>) -> str {
 }
 
 // From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
-priv fn random_number_ticker(mut v: ui.View<Msg>, key: str, value: str, label: str, size: f32, rolling: bool) {
-    let label_st = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MEDIUM), color: .Some(rgb(DIM_TEXT)) })
-    let val_st = v.style(ui.Style { font: ui.Font.sized(size, ui.FACE_TABULAR_MONO), color: .Some(rgb(TEXT)), animate: rolling })
-    let bar_st = v.style(ui.Style { bg: .Some(rgb(LINK)), radius: 1.0 })
-    v.col(key, ui.Box { w: .Hug, h: .Hug, gap: 4.0 }) { mut v =>
-        v.text("label", label, label_st)
-        v.text("value", value, val_st)
-        v.rect("bar", ui.Box { w: px(24.0), h: px(2.0), style: bar_st })
-        v.decorative()
-    }
+priv fn random_number_ticker(mut v: ui.View<Msg>, x: f64, w: f64, value: str, label: str, size: f64) {
+    write(mut v, label, x, 4.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, ui.FACE_MEDIUM))
+    write(mut v, value, x, 20.0, w, size + 5.0, TEXT, ui.Font.sized(size.to_f32(), ui.FACE_TABULAR_MONO))
+    block(mut v, x, 47.0, 24.0, 2.0, rgb(LINK))
 }
 
 // How high a dot stands, from 1 for the farthest that chance may go up to -1 for down.
@@ -139,7 +133,13 @@ priv fn random_dice_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f6
     let .Some(memo) = v.begin_memo("dice", stamp) else { return }
     let last = moves.len() - 1
     let value: Option<i32> = if moves[last] is .Some(n) { .Some(std.f64.round(n.to_f64() * phase).to_i32()) } else { .None }
-    let size = if w < 240.0 { 13.0f32 } else { 18.0f32 }
+    let size = if w < 240.0 { 13.0 } else { 18.0 }
+    let column = (w - 8.0) / 3.0
+    random_number_ticker(mut v, 8.0, column, random_dice_text(value), "Pitch", size)
+    if value.is_some() {
+        random_number_ticker(mut v, 8.0 + column, column, "0", "Strength", size)
+        random_number_ticker(mut v, 8.0 + 2.0 * column, column, "0 ms", "Time", size)
+    }
     let high = (h - DICE_HEAD - 16.0) / 2.0
     let center = DICE_HEAD + high + 4.0
     let (from, wide): (f64, f64) = (40.0, w - 50.0)
@@ -151,13 +151,6 @@ priv fn random_dice_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f6
     }
     for i in 0..moves.len() {
         if moves[last - i].is_none() { write(mut v, "\u{00d7}", dice_left(from, wide, i) - 1.0, center - 8.0, 10.0, 14.0, RED, ui.Font.sized(12.0, 0)) }
-    }
-    v.row("changes", ui.Box { w: .Fill, h: px(DICE_HEAD), pad: ui.Insets.xy(6.0, 4.0), justify: .SpaceBetween }) { mut v =>
-        random_number_ticker(mut v, "pitch", random_dice_text(value), "Pitch", size, rolling)
-        if value.is_some() {
-            random_number_ticker(mut v, "strength", "0", "Strength", size, false)
-            random_number_ticker(mut v, "place", "0 ms", "Time", size, false)
-        }
     }
     for i in 0..moves.len() {
         let .Some(n) = moves[last - i] else { continue }
