@@ -467,6 +467,7 @@ export const PANELS = [
   { name: 'effect Which notes', open: [notes, 'Add effect on notes: Which notes'], after: [undo] },
   { name: 'effect Scale', open: [notes, 'Add effect on notes: Scale'], after: [undo] },
   { name: 'effect Velocity', open: [notes, 'Add effect on notes: Velocity'], after: [undo] },
+  { name: 'effect Arpeggiator', open: [notes, 'Add effect on notes: Arpeggiator'], after: [undo] },
   { name: 'tune drums', open: [notes, 'Use instrument: Drum machine', 'Key of the song…', { click: 'Use C major' }, { press: 'Escape' }, 'Tune the drums to the song…', { click: 'After' }], after: [undo, undo] },
   panel('sampled copy', notes, 'Make a sampled copy of the instrument…'),
   { name: 'REAPER project with bends', open: [{ run: bendsProject }, shows('Bend by 2 semitones')], after: [] },

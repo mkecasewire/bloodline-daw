@@ -69,6 +69,8 @@ pub fn Model.editor_h(m: Model) -> f64 {
         return 1.0 + TABS_H + TITLE_H + catalog.DYNEQ_BAND_PARAMS.to_f64() * band_height(m)
     }
     if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.NOTE_PATTERN { return 1.0 + TABS_H + TITLE_H + PATTERN_H + 8.0 }
+    // Seven rows keep three columns, so the picture fits beside the names where there is room.
+    if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.NOTE_ARPEGGIATOR { return 1.0 + TABS_H + TITLE_H + 7.0 * CELL_H }
     if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.RESONATORS {
         let columns = resonators_columns(m, x.to_owned())
         let need = 1.0 + TABS_H + TITLE_H + rows_of(resonators_shown(x.to_owned(), columns).len(), columns).to_f64() * CELL_H
