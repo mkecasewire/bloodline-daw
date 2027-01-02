@@ -238,3 +238,30 @@ test "nothing can be changed until the kept album is there" {
     r.m.on_album(.Format { format: "flac" }, mut cmds)
     assert r.m.album_now().format == "flac" && !r.m.effects.is_empty()
 }
+
+test "the list of saved songs lies over the songs, so that each can be chosen" {
+    for cover in ["", "Shops want a square picture, usually 3000 × 3000."] {
+        let r = album_rig(["A", "B", "C", "D", "E", "F"])
+        assert r.m.album_news(std.bytes.of_str(std.json.encode(AlbumNews {
+            cover: "Front.png", cover_note: cover.clone(), songs: [AlbumSong { id: 11, name: "One" }, AlbumSong { id: 12, name: "Two" }, AlbumSong { id: 13, name: "Three" }]
+        })))
+        r.redraw()
+        let (_, below, _, _) = r.control("Title · 1")
+        for (name, id) in [("Three", 13u32), ("One", 11), ("Two", 12)] {
+            let (x, y, _, h) = r.control("Add song")
+            r.click(0, x - 120.0, y + h / 2.0)
+            // The list slides into its place.
+            for _ in 0..30 { r.redraw() }
+            let bytes = Vec.filled<u8>(60000, 0)
+            let _ = r.s.copy_names(mut bytes)
+            // PoraUI says an option in the value of its row. The lower part of each row lies over a field of a song.
+            let rows = [(n.x.to_f64() + n.w.to_f64() / 2.0, n.y.to_f64() + n.h.to_f64() - 5.0) for n in r.s.controls if n.h == 28.0 && spoken_part(bytes, n.value_at, n.value_len) == name]
+            assert rows.len() == 1 && rows[0].1 > below
+            r.click(0, rows[0].0, rows[0].1)
+            r.redraw()
+            assert r.m.album_now().chosen == id && r.m.menu is .Album
+            // The songs stay where they were while the list is open.
+            assert r.control("Title · 1").1 == below
+        }
+    }
+}

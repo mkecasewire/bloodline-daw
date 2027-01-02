@@ -62,67 +62,85 @@ pub fn draw_album(mut v: ui.View<Msg>, m: Model) {
         v.rect("inside", ui.Box { w: .Fill, h: .Fill })
         v.on_click(album_msg(.Stay))
         v.decorative()
-        v.col("album", ui.Box { w: .Fill, h: .Fill, gap: 6.0, pad: ui.Insets.all(12.0) }) { mut v =>
-            v.row("head", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
-                line(mut v, "title", "Put together an album", 13.0, ui.FACE_SEMIBOLD, TEXT)
-                v.space()
-                button(mut v, "overview", if s.overview { "Edit songs" } else { "Song table" }, .Plain, 96.0, 24.0, false, album_msg(.Overview))
-                button(mut v, "close", "Close", .Plain, 70.0, 24.0, false, album_msg(.Close))
-            }
-            v.row("details", ui.Box { h: px(24.0), align: .Center, gap: 8.0 }) { mut v =>
-                album_label(mut v, "album", "Album", 48.0)
-                album_field(mut v, "name", "Album", s.name, .Name, if w < 640.0 { 100.0 } else { 140.0 })
-                album_label(mut v, "artist", "Artist", 44.0)
-                album_field(mut v, "artist_f", "Artist", s.artist, .Artist, if w < 640.0 { 88.0 } else { 120.0 })
-                album_label(mut v, "year", "Year", 36.0)
-                album_field(mut v, "year_f", "Year", s.year, .Year, 48.0)
-                button(mut v, "cover", "Cover", if running { .Off } else { .Plain }, 64.0, 22.0, false, album_msg(.Cover))
-                if !s.cover.is_empty() {
-                    whole_line(mut v, "cover_name", s.cover, 11.0, 0, TEXT)
-                    button(mut v, "remove_cover", "Remove cover", if running { .Off } else { .Plain }, 100.0, 22.0, false, album_msg(.RemoveCover))
-                }
-            }
-            if !s.cover_note.is_empty() { whole_line(mut v, "cover_note", s.cover_note, 11.0, 0, DIM_TEXT) }
-            v.row("add", ui.Box { h: px(24.0), align: .Center, gap: 6.0 }) { mut v =>
-                album_label(mut v, "saved", "Saved song", 80.0)
-                poraui.select(mut v, "saved_song", "Saved song", s.saved, pora_theme(m), poraui.Picker { width: if w < 640.0 { 140.0f32 } else { 220.0f32 }, rows: 5, row_height: 28.0 }, { move event => album_msg(.Saved { event }) })
-                button(mut v, "add", "Add song", if running || s.chosen == 0 { .Off } else { .Plain }, 80.0, 22.0, false, album_msg(.AddSong))
-                button(mut v, "wavs", "Add WAVs", if running { .Off } else { .Plain }, 84.0, 22.0, false, album_msg(.AddWavs))
-            }
-            if s.overview {
-                let columns: [poraui.TableColumn; 5] = [
-                    poraui.TableColumn { title: "No.", width: px(54.0), sortable: false }
-                    poraui.TableColumn { title: "Title", sortable: false }
-                    poraui.TableColumn { title: "Before → after", width: px(148.0), sortable: false }
-                    poraui.TableColumn { title: "Peak", width: px(88.0), sortable: false }
-                    poraui.TableColumn { title: "Mark", width: px(100.0), sortable: false }
-                ]
-                let rows = std.f64.max(1.0, std.f64.floor((room - 26.0) / 32.0)).to_u64()
-                v.col("overview-list", ui.Box { w: .Fill, h: px(room + 26.0) }) { mut v =>
-                    poraui.table(mut v, "songs", s.table, columns, pora_theme(m), poraui.ListBox { width: .Fill, rows, row_height: 32.0 }, { event => album_msg(.List { event }) })
-                }
-            } else {
-                album_headings(mut v, wide)
-                v.col("rows", ui.Box { w: .Fill, h: px(room), gap: 0.0 }) { mut v =>
-                    if s.tracks.is_empty() && !s.loading { whole_line(mut v, "empty", "Add a saved song or a finished WAV.", 11.0, 0, DIM_TEXT) }
-                    for i in first..last { album_song_row(mut v, m, i, running, wide) }
-                }
-            }
-            v.row("work", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
-                button(mut v, "even", "Even out", if running { .Off } else if s.even { .On } else { .Plain }, 80.0, 24.0, false, album_msg(.Even { on: !s.even }))
-                button(mut v, "measure", "Measure", if running || s.tracks.is_empty() { .Off } else { .Plain }, 80.0, 24.0, false, album_msg(.Measure))
-                button(mut v, "wav", "WAV", if running { .Off } else if s.format == "wav" { .On } else { .Plain }, 48.0, 24.0, false, album_msg(.Format { format: "wav" }))
-                button(mut v, "flac", "FLAC", if running { .Off } else if s.format == "flac" { .On } else { .Plain }, 52.0, 24.0, false, album_msg(.Format { format: "flac" }))
-                button(mut v, "mp3", "MP3", if running { .Off } else if s.format == "mp3" { .On } else { .Plain }, 48.0, 24.0, false, album_msg(.Format { format: "mp3" }))
-                button(mut v, "long", "Include one long WAV and cue sheet", if running { .Off } else if s.long { .On } else { .Plain }, 230.0, 24.0, false, album_msg(.Long { on: !s.long }))
-                v.space()
-                if s.running { button(mut v, "stop", "Stop", .Record, 70.0, 24.0, false, album_msg(.Stop)) }
-                button(mut v, "save", "Download ZIP", if running || s.tracks.is_empty() { .Off } else { .On }, 110.0, 24.0, false, album_msg(.Export))
-            }
-            album_length(mut v, m)
-            whole_line(mut v, "note", if s.note.is_empty() { "24-bit stereo, or MP3 at 256 kbps · 48 kHz · Even out aims for −16 LUFS and raises a song by at most 6 dB." } else { s.note }, 11.0, 0, DIM_TEXT)
-        }
+        // What is drawn last lies on top, and the list of saved songs opens over the songs. Otherwise the order is that of the Tab key.
+        let open = s.saved.overlay.open
+        if !open { album_head(mut v, m, w, running) }
+        album_body(mut v, m, room, running, wide, first, last)
+        if open { album_head(mut v, m, w, running) }
     } }
+}
+
+// The name of the album, its cover and what adds a song.
+priv fn album_head(mut v: ui.View<Msg>, m: Model, w: f64, running: bool) {
+    let s: view Album = m.album_now()
+    v.col("album", ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.all(12.0) }) { mut v =>
+        v.row("head", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
+            line(mut v, "title", "Put together an album", 13.0, ui.FACE_SEMIBOLD, TEXT)
+            v.space()
+            button(mut v, "overview", if s.overview { "Edit songs" } else { "Song table" }, .Plain, 96.0, 24.0, false, album_msg(.Overview))
+            button(mut v, "close", "Close", .Plain, 70.0, 24.0, false, album_msg(.Close))
+        }
+        v.row("details", ui.Box { h: px(24.0), align: .Center, gap: 8.0 }) { mut v =>
+            album_label(mut v, "album", "Album", 48.0)
+            album_field(mut v, "name", "Album", s.name, .Name, if w < 640.0 { 100.0 } else { 140.0 })
+            album_label(mut v, "artist", "Artist", 44.0)
+            album_field(mut v, "artist_f", "Artist", s.artist, .Artist, if w < 640.0 { 88.0 } else { 120.0 })
+            album_label(mut v, "year", "Year", 36.0)
+            album_field(mut v, "year_f", "Year", s.year, .Year, 48.0)
+            button(mut v, "cover", "Cover", if running { .Off } else { .Plain }, 64.0, 22.0, false, album_msg(.Cover))
+            if !s.cover.is_empty() {
+                whole_line(mut v, "cover_name", s.cover, 11.0, 0, TEXT)
+                button(mut v, "remove_cover", "Remove cover", if running { .Off } else { .Plain }, 100.0, 22.0, false, album_msg(.RemoveCover))
+            }
+        }
+        if !s.cover_note.is_empty() { whole_line(mut v, "cover_note", s.cover_note, 11.0, 0, DIM_TEXT) }
+        v.row("add", ui.Box { h: px(24.0), align: .Center, gap: 6.0 }) { mut v =>
+            album_label(mut v, "saved", "Saved song", 80.0)
+            poraui.select(mut v, "saved_song", "Saved song", s.saved, pora_theme(m), poraui.Picker { width: if w < 640.0 { 140.0f32 } else { 220.0f32 }, rows: 5, row_height: 28.0 }, { move event => album_msg(.Saved { event }) })
+            button(mut v, "add", "Add song", if running || s.chosen == 0 { .Off } else { .Plain }, 80.0, 22.0, false, album_msg(.AddSong))
+            button(mut v, "wavs", "Add WAVs", if running { .Off } else { .Plain }, 84.0, 22.0, false, album_msg(.AddWavs))
+        }
+    }
+}
+
+// The songs, and what is done with all of them, below the head.
+priv fn album_body(mut v: ui.View<Msg>, m: Model, room: f64, running: bool, wide: bool, first: u64, last: u64) {
+    let s: view Album = m.album_now()
+    let top: f64 = 12.0 + 26.0 + 24.0 + 24.0 + 3.0 * 6.0 + if s.cover_note.is_empty() { 0.0 } else { 21.0 }
+    v.col("songs", ui.Box { w: .Fill, h: .Fill, gap: 6.0, pad: ui.Insets { top: top.to_f32(), ..ui.Insets.all(12.0) } }) { mut v =>
+        if s.overview {
+            let columns: [poraui.TableColumn; 5] = [
+                poraui.TableColumn { title: "No.", width: px(54.0), sortable: false }
+                poraui.TableColumn { title: "Title", sortable: false }
+                poraui.TableColumn { title: "Before → after", width: px(148.0), sortable: false }
+                poraui.TableColumn { title: "Peak", width: px(88.0), sortable: false }
+                poraui.TableColumn { title: "Mark", width: px(100.0), sortable: false }
+            ]
+            let rows = std.f64.max(1.0, std.f64.floor((room - 26.0) / 32.0)).to_u64()
+            v.col("overview-list", ui.Box { w: .Fill, h: px(room + 26.0) }) { mut v =>
+                poraui.table(mut v, "songs", s.table, columns, pora_theme(m), poraui.ListBox { width: .Fill, rows, row_height: 32.0 }, { event => album_msg(.List { event }) })
+            }
+        } else {
+            album_headings(mut v, wide)
+            v.col("rows", ui.Box { w: .Fill, h: px(room), gap: 0.0 }) { mut v =>
+                if s.tracks.is_empty() && !s.loading { whole_line(mut v, "empty", "Add a saved song or a finished WAV.", 11.0, 0, DIM_TEXT) }
+                for i in first..last { album_song_row(mut v, m, i, running, wide) }
+            }
+        }
+        v.row("work", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
+            button(mut v, "even", "Even out", if running { .Off } else if s.even { .On } else { .Plain }, 80.0, 24.0, false, album_msg(.Even { on: !s.even }))
+            button(mut v, "measure", "Measure", if running || s.tracks.is_empty() { .Off } else { .Plain }, 80.0, 24.0, false, album_msg(.Measure))
+            button(mut v, "wav", "WAV", if running { .Off } else if s.format == "wav" { .On } else { .Plain }, 48.0, 24.0, false, album_msg(.Format { format: "wav" }))
+            button(mut v, "flac", "FLAC", if running { .Off } else if s.format == "flac" { .On } else { .Plain }, 52.0, 24.0, false, album_msg(.Format { format: "flac" }))
+            button(mut v, "mp3", "MP3", if running { .Off } else if s.format == "mp3" { .On } else { .Plain }, 48.0, 24.0, false, album_msg(.Format { format: "mp3" }))
+            button(mut v, "long", "Include one long WAV and cue sheet", if running { .Off } else if s.long { .On } else { .Plain }, 230.0, 24.0, false, album_msg(.Long { on: !s.long }))
+            v.space()
+            if s.running { button(mut v, "stop", "Stop", .Record, 70.0, 24.0, false, album_msg(.Stop)) }
+            button(mut v, "save", "Download ZIP", if running || s.tracks.is_empty() { .Off } else { .On }, 110.0, 24.0, false, album_msg(.Export))
+        }
+        album_length(mut v, m)
+        whole_line(mut v, "note", if s.note.is_empty() { "24-bit stereo, or MP3 at 256 kbps · 48 kHz · Even out aims for −16 LUFS and raises a song by at most 6 dB." } else { s.note }, 11.0, 0, DIM_TEXT)
+    }
 }
 
 priv fn album_length(mut v: ui.View<Msg>, m: Model) {
