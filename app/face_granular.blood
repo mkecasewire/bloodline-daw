@@ -1,4 +1,4 @@
-/// The face of Granular in its window: the recording with its grains as sparks where they are taken from, and the box of `granular_show.blood`. See `face.blood` and `face_sampler.blood`.
+/// The face of Granular in its window: the recording with its grains as sparks where they are taken from, and the box of `face_granular_show.blood`. See `face.blood` and `face_sampler.blood`.
 namespace app;
 
 /// The width and height that it is drawn for. The recording is as wide as that of the Sampler.

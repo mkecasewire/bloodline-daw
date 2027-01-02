@@ -32,25 +32,25 @@ https://github.com/rishabhx29/serumui
   - `app/amp_glow_show.blood`: the glow behind the tubes of Amp and Amp capture follows `backlight`.
   - `app/freeze_field_show.blood`: the Bayer dither of `dither_grid`, with the size, values and colours of Freeze and blur.
   - `app/around_head_show.blood`: the face from `agent_face`, made plainer, with a size, the place of the sound and the colours of the window.
-  - `app/vector_show.blood`: the forms of `particle_scene` and how they turn, get their depth and their size (`src/particles.blood`).
-  - `app/harmonics_show.blood`: the inks and the rows of the crystals of `crystal_prompt`.
-  - `app/granular_show.blood`: the perspective and the sparks of `paint_particles`, which `particle_cube` draws with.
+  - `app/face_vector_show.blood`: the forms of `particle_scene` and how they turn, get their depth and their size (`src/particles.blood`).
+  - `app/face_harmonics_show.blood`: the inks and the rows of the crystals of `crystal_prompt`.
+  - `app/face_granular_show.blood`: the perspective and the sparks of `paint_particles`, which `particle_cube` draws with.
   - `app/kick_show.blood`: `kick_pulse_rings` is `pulse_rings`, changed to take any size, rings and colour.
-  - `app/chip_show.blood`: `chip_bayer4` and `chip_dither` are changed from `dither_grid`.
-  - `app/six_show.blood`: the light of `animated_beam`.
-  - `app/transitions_show.blood`: `ruler`, with ticks at given places and its own size and colours.
+  - `app/face_chip_show.blood`: `chip_bayer4` and `chip_dither` are changed from `dither_grid`.
+  - `app/face_six_show.blood`: the light of `animated_beam`.
+  - `app/face_transitions_show.blood`: `ruler`, with ticks at given places and its own size and colours.
   - `app/space_show.blood`: functions of `src/particles.blood` and `src/components/particle_sphere.blood`.
   - `app/grain_cloud_show.blood`: the perspective and the glow of `particle_field`.
   - `app/bitcrusher_show.blood`: the dots of `photo_dither`.
   - `app/vocoder_show.blood`: `vocoder_bars` is changed from `equaliser`.
   - `app/stage_flaps.blood`: the flaps of `split_flap_board`, for the large view of the stage.
   - `app/tour_path.blood`: the circles, lines and labels of `stepper` and the lit edge of `glow_border`.
-  - `app/phase_show.blood`: the ribbed glass of the Phase synth from `fluted_glass` and the clamp it uses.
+  - `app/face_phase_show.blood`: the ribbed glass of the Phase synth from `fluted_glass` and the clamp it uses.
   - `app/gate_marks_show.blood`: the bars of `sparkline`.
   - `app/bad_line_words_show.blood`: the character scramble of `ascii_glitch_ripple`.
   - `app/wooden_body_shape_show.blood`: the ribs of `src/components/fluted_glass.blood`.
   - `app/moving_copies_show.blood`: the petals of `src/components/hypnotic_pattern.blood`.
-  - Also: `app/choir_show.blood`, `app/drone_show.blood`, `app/drum_synth_show.blood`, `app/rotary_show.blood`, `app/sing_back_loop_show.blood`.
+  - Also: `app/choir_show.blood`, `app/face_drone_show.blood`, `app/face_drum_synth_show.blood`, `app/rotary_show.blood`, `app/sing_back_loop_show.blood`.
   Its licence:
 
   MIT License

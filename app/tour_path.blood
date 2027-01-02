@@ -111,7 +111,7 @@ fn tour_path(mut v: ui.View<Msg>, labels: [str], at: u64, shown: u64, w: f64) {
                     })
                     write(mut v, "${i + 1}", gap, 4.5, TOUR_DOT, 15.0, ink, ui.Font.aligned(11.0, FACE_DIGITS, .Center))
                     write(mut v, labels[i], 0.0, 24.0, cell, 15.0, if state is .ToCome { DIM_TEXT } else { TEXT }, ui.Font.aligned(11.0, if i == shown { ui.FACE_SEMIBOLD } else { 0 }, .Center))
-                    if i == shown { block(mut v, cell / 2.0 - 12.0, 40.0, 24.0, 2.0, rgb(ON)) }
+                    if i == shown { block(mut v, cell / 2.0 - 12.0, 40.0, 24.0, 2.0, rgb(LINK)) }
                 }
             }
         }

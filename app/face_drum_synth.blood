@@ -1,5 +1,5 @@
 /// The face of the Drum synth in its window: a coloured strip for each drum with a pad that lights up and four knobs, and all settings of
-/// the chosen drum below. The light over the pads and the row below them are in `drum_synth_show.blood`. Its parts that begin with `hit_` are in `face_drums.blood`. See `face.blood`.
+/// the chosen drum below. The light over the pads and the row below them are in `face_drum_synth_show.blood`. Its parts that begin with `hit_` are in `face_drums.blood`. See `face.blood`.
 namespace app;
 
 /// The width and height that it is drawn for.

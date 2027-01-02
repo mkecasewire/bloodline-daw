@@ -1,4 +1,4 @@
-/// The four voices of Drone, each a ring that can be dragged to change its level, inside the ring of sparks of `drone_show.blood`.
+/// The four voices of Drone, each a ring that can be dragged to change its level, inside the ring of sparks of `face_drone_show.blood`.
 namespace app;
 
 /// The width and height that it is drawn for.
