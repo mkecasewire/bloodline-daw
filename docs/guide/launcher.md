@@ -185,7 +185,7 @@ such as 3 and 4, or in Chrome and Edge another device. With an [ASIO driver](sou
 
 Right-click a cell and choose **Edit › Listen first**, or right-click a track and choose **Send and delay › Listen first**.
 You hear it in your headphones and Main does not have it. Choose it again to let everybody hear it. Marked tracks show
-**2nd out**. The top line and the large view for the stage say how many are marked.
+headphones in the arrangement and **2nd out** in the launcher. The top line and the large view for the stage say how many are marked.
 
 - Mark a group to hear all its tracks together with the effects and volume of the group. Sends from those tracks and the
   group go to your headphones through any returns they have to themselves.
