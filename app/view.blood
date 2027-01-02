@@ -71,6 +71,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
         draw_gamepad(mut v, m)
         if !m.mixer && !m.launch.open { draw_autos_menu(mut v, m) }
         draw_waiting(mut v, m)
+        draw_tour_light(mut v, m, false)
         draw_menu(mut v, m)
         draw_first_steps(mut v, m)
         draw_held(mut v, m)

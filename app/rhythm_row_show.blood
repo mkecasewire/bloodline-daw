@@ -97,9 +97,21 @@ fn Model.rhythm_action(mut m: Model, msg: RhythmRowMsg, mut cmds: ui.Cmds<Msg>) 
     m.dock = .Some(d)
 }
 
+/// Whether the steps of an open rhythm move with the keys that are held while the song stands still.
+fn Model.rhythm_held(m: Model) -> bool {
+    !m.clock.playing && m.dock is .Some(d) && m.live_track() == d.track && m.song.device(d.device) is .Some(x) && x.kind == catalog.NOTE_RHYTHM
+}
+
+/// Notes where keys went down, and asks for frames while they are held.
+pub fn Model.light_rhythm(mut m: Model) {
+    if m.live_play.canon.first.is_none() { m.live_play.canon.first = .Some(m.canon_beat()) }
+    if m.rhythm_held() && m.live_play.held.any({ k => k }) { m.rotor.turns = true; m.stale = true }
+}
+
 priv fn rhythm_choices(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, w: f64) {
     let names = ["Pulse", "Clave", "Latin", "Dance", "Swing"]
-    let tabs = [poraui.Item { key: name.clone(), label: name.clone() } for name in names]
+    // Blood takes some letters for narrower than they are, and a tab cuts its name off there. The spaces give it room.
+    let tabs = [poraui.Item { key: name.clone(), label: "$name  " } for name in names]
     let choice = if d.rhythm.queued is .Some((_, next, _)) { next } else { x.params[catalog.RHYTHM_PATTERN.to_u64()].to_u64() }
     let page = d.rhythm.page ?? (std.u64.saturating_sub(choice, 2) / 6)
     let theme = pora_theme(m)
@@ -110,7 +122,8 @@ priv fn rhythm_choices(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device
             let items = [poraui.Item { key: "${i + 2}", label: catalog.RHYTHMS[i].0.clone() } for i in first..first + 3]
             let selected = poraui.core.SelectedKeys.from_keys(["$choice"], .Single)
             poraui.toggle_button_group(mut v, "patterns", items, selected, theme, poraui.ToggleButtonGroup { size: .Sm, radius: .Sm, full_width: true, selection_mode: .Single }, |event| rhythm_ask(.Choose { first, event }))
-            for i in 0..3u64 {
+            // A part of its own, because nothing is painted on one that already has a child.
+            v.stack("pictures", ui.Box { w: px(w), h: px(32.0) }) { mut v => v.decorative(); for i in 0..3u64 {
                 let text = catalog.RHYTHMS[first + i].1
                 let each = (w / 3.0 - 12.0) / text.len().to_f64()
                 for j in 0..text.len() {
@@ -119,7 +132,7 @@ priv fn rhythm_choices(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device
                     let height = if code == 88 { 6.0 } else { 3.0 }
                     block(mut v, i.to_f64() * w / 3.0 + 6.0 + each * j.to_f64(), 30.0 - height, each - 1.0, height, rgb(LINK))
                 }
-            }
+            } }
         } }
     }
 }
@@ -130,7 +143,7 @@ priv fn draw_rhythm_row(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64
     let cells = rhythm_cells(x)
     let count = cells.len()
     let keys = grid_keys_now(m)
-    let beat = if m.clock.playing || keys.is_empty() { m.key_beat() } else { m.canon_beat() - m.live_play.canon.from }
+    let beat = m.grid_beat(!keys.is_empty())
     let (step, start) = grid_step_at(beat, x.params[catalog.RHYTHM_SIZE.to_u64()], x.params[catalog.RHYTHM_FEEL.to_u64()], x.params[catalog.RHYTHM_SWING.to_u64()])
     let now = std.f64.rem_euclid(step - x.params[catalog.RHYTHM_TURN.to_u64()], count.to_f64()).to_u64()
     let custom = x.params[catalog.RHYTHM_PATTERN.to_u64()] == 0.0
@@ -147,6 +160,7 @@ priv fn draw_rhythm_row(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64
         v.stack("steps", ui.Box { w: px(width), h: px(h) }) { mut v =>
             let text = if d.rhythm.queued.is_some() { "Starts on the next beat" } else { grid_output(x, keys, start, m.prefs.notes) }
             write(mut v, text, 0.0, 1.0, width, 14.0, TEXT, ui.Font.sized(11.0, 0))
+            // All steps are painted before the first button, or only step 1 would show.
             for i in 0..count {
                 let left = (i % columns).to_f64() * each
                 let top = 18.0 + (i / columns).to_f64() * row_h
@@ -160,6 +174,10 @@ priv fn draw_rhythm_row(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64
                 }
                 if x.on && i == now && !keys.is_empty() { block(mut v, left, top + row_h - 4.0, each - 2.0, 3.0, rgb(SIGNAL)) }
                 write(mut v, "${i + 1}", left, top, each, 12.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Center))
+            }
+            for i in 0..count {
+                let left = (i % columns).to_f64() * each
+                let top = 18.0 + (i / columns).to_f64() * row_h
                 v.col_ix(i, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: left.to_f32(), top: top.to_f32() } }) { mut v =>
                     let clear = invisible(mut v)
                     let name = if custom { "Step ${i + 1}" } else { "Edit rhythm step ${i + 1}" }

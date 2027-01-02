@@ -136,32 +136,49 @@ priv fn wt_select(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, 
 /// All settings, with the six modulation connections beside their envelopes.
 pub fn draw_wavetable_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let (w, h) = WAVETABLE_FACE
-    block(mut v, 0.0, 0.0, w, h, rgb(0x0c1119))
     // Paint the fixed panels and captions before adding any child controls.
-    for side in 0..2u64 {
-        let left = 16.0 + 542.0 * side.to_f64()
-        let a = side == 0
-        wt_plate(mut v, left, 14.0, 530.0, 322.0, if a { "OSCILLATOR   A" } else { "OSCILLATOR   B" }, if a { WT_MINT } else { WT_GOLD })
-        write(mut v, "Drag up or down", left + 376.0, 23.0, 142.0, 16.0, WT_INK, ui.Font.aligned(11.0, 0, .Right))
+    if v.begin_memo("plates", 1) is .Some(memo) {
+        v.stack("plates", ui.Box { w: px(w), h: px(h) }) { mut v =>
+            v.decorative()
+            block(mut v, 0.0, 0.0, w, h, rgb(0x0c1119))
+            for side in 0..2u64 {
+                let left = 16.0 + 542.0 * side.to_f64()
+                let a = side == 0
+                wt_plate(mut v, left, 14.0, 530.0, 322.0, if a { "OSCILLATOR   A" } else { "OSCILLATOR   B" }, if a { WT_MINT } else { WT_GOLD })
+                write(mut v, "Drag up or down", left + 376.0, 23.0, 142.0, 16.0, WT_INK, ui.Font.aligned(11.0, 0, .Right))
+            }
+            wt_plate(mut v, 16.0, 348.0, 348.0, 192.0, "FILTER", WT_MINT)
+            wt_plate(mut v, 378.0, 348.0, 348.0, 192.0, "VOICES   /   OUTPUT", WT_INK)
+            write(mut v, "Pressure", 558.0, 501.0, 59.0, 22.0, WT_INK, ui.Font.sized(11.0, 0))
+            wt_plate(mut v, 740.0, 348.0, 348.0, 192.0, "MOVEMENT", WT_GOLD)
+            for i in 0..3u64 {
+                let left = 16.0 + i.to_f64() * 274.0
+                wt_plate(mut v, left, 552.0, 262.0, 164.0, if i == 0 { "ENV 1   /   LEVEL" } else { "ENV ${i + 1}" }, WT_INK)
+                block(mut v, left + 10.0, 582.0, 242.0, 124.0, rgb(0xe5eef8))
+            }
+            wt_plate(mut v, 838.0, 552.0, 250.0, 164.0, "SOURCE    /    TARGET    /    AMOUNT", WT_GOLD)
+        }
+        v.end_memo(move memo)
     }
-    wt_plate(mut v, 16.0, 348.0, 348.0, 192.0, "FILTER", WT_MINT)
-    wt_plate(mut v, 378.0, 348.0, 348.0, 192.0, "VOICES   /   OUTPUT", WT_INK)
-    write(mut v, "Pressure", 558.0, 501.0, 59.0, 22.0, WT_INK, ui.Font.sized(11.0, 0))
-    wt_plate(mut v, 740.0, 348.0, 348.0, 192.0, "MOVEMENT", WT_GOLD)
+    let rate_stamp: u64 = 1
     for i in 0..3u32 {
-        let left = 750.0 + 82.0 * i.to_f64()
         let index = catalog.WT_RATE + 2 * i
-        let hz = wave_value(x, index)
-        let sync = wave_value(x, index + 1)
-        let label = if sync < 0.5 && hz >= 0.995 { "${short_number(hz, 1)} Hz" } else { rate_words(hz, sync) }
-        write(mut v, label, left - 2.0, 505.0, 86.0, 16.0, WT_INK, ui.Font.aligned(11.0, 0, .Center))
+        rate_stamp = mix(mix(rate_stamp, wave_value(x, index).to_bits()), wave_value(x, index + 1).to_bits())
     }
-    for i in 0..3u64 {
-        let left = 16.0 + i.to_f64() * 274.0
-        wt_plate(mut v, left, 552.0, 262.0, 164.0, if i == 0 { "ENV 1   /   LEVEL" } else { "ENV ${i + 1}" }, WT_INK)
-        block(mut v, left + 10.0, 582.0, 242.0, 124.0, rgb(0xe5eef8))
+    if v.begin_memo("rates", rate_stamp) is .Some(memo) {
+        v.stack("rates", ui.Box { w: px(w), h: px(h) }) { mut v =>
+            v.decorative()
+            for i in 0..3u32 {
+                let left = 750.0 + 82.0 * i.to_f64()
+                let index = catalog.WT_RATE + 2 * i
+                let hz = wave_value(x, index)
+                let sync = wave_value(x, index + 1)
+                let label = if sync < 0.5 && hz >= 0.995 { "${short_number(hz, 1)} Hz" } else { rate_words(hz, sync) }
+                write(mut v, label, left - 2.0, 505.0, 86.0, 16.0, WT_INK, ui.Font.aligned(11.0, 0, .Center))
+            }
+        }
+        v.end_memo(move memo)
     }
-    wt_plate(mut v, 838.0, 552.0, 250.0, 164.0, "SOURCE    /    TARGET    /    AMOUNT", WT_GOLD)
 
     for side in 0..2u64 { wt_oscillator(mut v, m, x, side) }
     at_place(mut v, 7, 27.0, 377.0) { mut v => choice_row(mut v, m, x, catalog.WT_FILTER, [], 258.0) }

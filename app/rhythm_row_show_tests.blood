@@ -25,3 +25,36 @@ test "choosing a rhythm and drawing across it each take one undo" {
     r.key(CTRL, 122.0)
     assert rhythm_value(r, id, catalog.RHYTHM_PATTERN) == 2.0
 }
+
+test "every step of a rhythm is painted" {
+    let r = effects_rig()
+    let _ = r.m.song.add_effect(r.m.song.project().tracks[0].id, catalog.NOTE_RHYTHM, 0)
+    r.m.check_dock()
+    r.redraw()
+    // The numbers stand before the names of the buttons, which are heard but not painted.
+    assert painted_text(r).contains("12345678910111213141516")
+}
+
+test "a chord by hand lights the steps of a rhythm from the first one on" {
+    let r = effects_rig()
+    let track = r.m.song.project().tracks[0].id
+    r.m.song.set_instrument(track, catalog.SYNTH)
+    let _ = r.m.song.add_effect(track, catalog.NOTE_RHYTHM, 0)
+    r.m.check_dock()
+    r.m.track = .Some(track)
+    r.m.picked = []
+    let now = r.m.clock.now
+    for at in [10_000_000_000u64, 11_300_000_000] {
+        r.m.live_play.held[60] = true
+        let _ = r.m.canon_key(true)
+        assert r.m.rhythm_held()
+        r.m.tick(now + at)
+        assert r.m.grid_beat(true) == 0.0 && r.m.rotor.turns
+        r.m.tick(now + at + 400_000_000)
+        assert r.m.grid_beat(true) > 0.5
+        r.m.live_play.held[60] = false
+        let _ = r.m.canon_key(false)
+    }
+    r.m.tick(now + 12_000_000_000)
+    assert !r.m.rotor.turns
+}

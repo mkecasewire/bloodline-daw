@@ -86,6 +86,9 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.check_changes()
     m.check_hint()
     m.turn_rotor(passed)
+    m.fade_space(passed)
+    m.turn_rotary(passed)
+    m.light_rhythm()
     if !m.rotor.still && m.face.device != 0 && m.song.device(m.face.device) is .Some(wind) && wind.on && (wind.kind == catalog.BS_WOODWINDS || wind.kind == catalog.EKEYS || wind.kind == catalog.STRINGS_SECTION || wind.kind == catalog.MINNOW) {
         for track in m.song.project().tracks {
             if track.instrument is .Some(inst) && inst.id == wind.id && m.sounding_on(track.id).any({ on => on }) {
@@ -96,10 +99,19 @@ pub fn Model.tick(mut m: Model, now: u64) {
     }
     m.advance_bow(passed)
     m.advance_strum()
+    m.advance_kick()
+    m.advance_chip()
     m.shake_strings(passed)
     m.shake_bass_guitar(passed)
     m.shake_mallets(passed)
+    m.follow_harmonics(passed)
+    m.run_drum_light()
     m.advance_juniper(passed)
+    m.advance_drone(passed)
+    m.advance_choir(passed)
+    m.advance_vector(passed)
+    m.advance_six(passed)
+    m.advance_phase(passed)
     tick_practice(mut m)
     m.check_ears()
     m.keep_late()
@@ -108,6 +120,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.check_heavy()
     m.check_led()
     m.check_tour()
+    m.fly_light()
     m.check_fill()
     m.tick_chain()
     if m.clashes.listening.is_some() && (!(m.menu is .Clashes) || !m.clock.playing || m.clock.now >= m.clashes.until) { m.quiet_clash() }

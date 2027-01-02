@@ -23,15 +23,21 @@ pub const LAYER_QUIET: f64 = -60.0
 pub const LAYER_LOUD: f64 = 24.0
 pub const LAYER_TUNE: f64 = 48.0
 
+/// First of the sixteen optional As recorded switches, after the layer settings.
+pub const PAD_RECORDED: u64 = (DRUM_PADS * PAD_LAYERS * (1 + LAYER_MIX)).to_u64()
+/// A linear gain of +12 dB. The old 0 to 1 remains unchanged.
+pub const PAD_LOUD: f64 = 3.9810717055349722
+
 /// Whether words say how the layers of the pads share the velocities. There are none, or for each pad 1 for a soft blend or 2 for one as wide
 /// as the layers, then the lowest velocity of its second layer and of those after it, rising, and 0 for the rest. A pad whose number
-/// of layers does not fit its borders shares evenly. After all pads can come the `LAYER_MIX` numbers of each layer of each pad.
+/// of layers does not fit its borders shares evenly. After all pads can come the `LAYER_MIX` numbers of each layer of each pad, then one As recorded switch per pad.
 pub fn valid_pad_borders(words: [f64]) -> bool {
     if words.is_empty() { return true }
     let row = PAD_LAYERS.to_u64()
     let all = DRUM_PADS.to_u64() * row
-    if words.len() != all && words.len() != all * (1 + LAYER_MIX.to_u64()) { return false }
-    for i in all..words.len() {
+    if words.len() != all && words.len() != PAD_RECORDED && words.len() != PAD_RECORDED + DRUM_PADS.to_u64() { return false }
+    if words.len() > PAD_RECORDED && !words[PAD_RECORDED..].all({ x => x == 0.0 || x == 1.0 }) { return false }
+    for i in all..std.num.min(words.len(), PAD_RECORDED) {
         let (low, high): (f64, f64) = match (i - all) % LAYER_MIX.to_u64() { 0 => (LAYER_QUIET, LAYER_LOUD), 1 => (-1.0, 1.0), _ => (-LAYER_TUNE, LAYER_TUNE) }
         if !(words[i] >= low && words[i] <= high) { return false }
     }
@@ -71,7 +77,7 @@ priv const PAD_SETTINGS: [Param; 13] = [
     Param { name: "Length", unit: "", min: 0.0, max: 1.0, default: 1.0 },
     Param { name: "Decay", unit: "s", min: 0.01, max: 8.0, default: 0.3 },
     Param { name: "Pan", unit: "", min: -1.0, max: 1.0, default: 0.0 },
-    Param { name: "Level", unit: "", min: 0.0, max: 1.0, default: 0.7 },
+    Param { name: "Level", unit: "", min: 0.0, max: PAD_LOUD, default: 0.7 },
     Param { name: "Low pass", unit: "Hz", min: 20.0, max: 20000.0, default: 18000.0 },
     Param { name: "Velocity", unit: "", min: 0.0, max: 1.0, default: 1.0 },
     Param { name: "Choke group", unit: "", min: 0.0, max: 16.0, default: 0.0, whole: true },

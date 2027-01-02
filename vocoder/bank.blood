@@ -79,6 +79,16 @@ priv fn amplitude(b: Bank, i: i64) -> f32 {
     if i < 0 || i >= b.count.to_i64() { 0.0 } else { b.envelope[i.to_u64()] }
 }
 
+// The level of a band of the sound to shape. At the centre of a band the two memories of a filter are a quarter of a turn
+// apart, so together they give the height of the wave at any moment.
+priv fn carried(b: Bank, i: u64) -> f32 {
+    let one = std.simd.f32x4.to_array(b.second_one[i])
+    let two = std.simd.f32x4.to_array(b.second_two[i])
+    let g = std.simd.f32x4.lane(b.sb[i], 0) / std.simd.f32x4.lane(b.sa[i], 0)
+    let most = std.num.max(one[0] * one[0] + two[0] * two[0], one[1] * one[1] + two[1] * two[1])
+    std.simd.f32x4.lane(b.sw[i], 0) * std.f32.sqrt(most / (1.0 + g * g))
+}
+
 // Transfer the shape to new centres, including when the user is holding it.
 priv fn transfer_at(mut banks: [Bank], to: u64, from: u64) {
     let from_count = banks[from].count

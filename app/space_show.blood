@@ -1,0 +1,244 @@
+/// The picture of Space: a sphere of dots that stands for the room. It is as large as Size says and as thick as Density, and its
+/// colours say how much of the highs and lows the tail keeps. What goes in lights it from within, and the light fades with the
+/// tail. The tail itself stands below as a line, in seconds.
+///
+/// The particles come from `particle_sphere` of SerumUI. They are round dots here, because the page paints no triangles.
+namespace app;
+
+/// The most dots, in a room with full density, and the fewest.
+priv const SPACE_DOTS: f64 = 200.0
+priv const SPACE_DOTS_LEAST: f64 = 60.0
+priv const SPACE_SPARKS: f64 = 16.0
+/// What the line of the tail takes at the bottom, and the numbers below it.
+priv const SPACE_LINE_H: f64 = 26.0
+priv const SPACE_NUMBERS_H: f64 = 20.0
+/// Turns of the sphere in a second at full movement, as an angle.
+priv const SPACE_TURN: f64 = 0.9
+/// Below this nothing is lit: a little under a thousandth.
+priv const SPACE_DARK: f64 = 0.0005
+
+/// Sound on its way into the space.
+@derive(Copy)
+priv struct SpaceSent { age: f64 = 0.0, gain: f64, arrived: bool = false }
+
+/// What lights the sphere, as levels from 0 to 1.
+pub struct SpaceLight {
+    /// The sound in the echoes that go round, which fades by the decay.
+    lines: f64 = 0.0
+    /// What is heard of it now, or of a tail that is cut off or swells.
+    pub shown: f64 = 0.0
+    sent: Vec<SpaceSent> = []
+    /// How far the sphere has turned and the sparks have gone.
+    turned: f64 = 0.0
+    climbed: f64 = 0.0
+}
+
+/// Seconds before the space starts.
+priv fn space_start_s(v: [f64], bpm: f64) -> f64 {
+    let beats = catalog.SPACE_START_BEATS[v[catalog.SPACE_START_IN].to_u64()]
+    if beats > 0.0 { beats * 60.0 / std.f64.max(1.0, bpm) } else { v[catalog.SPACE_START] / 1000.0 }
+}
+
+priv fn space_frozen(v: [f64]) -> bool { v[catalog.SPACE_FREEZE] >= 0.5 }
+
+/// The level of a tail with an end, in dB, `at` being its part from 0 to 1. `fx/space.blood` draws it the same way.
+priv fn space_shape_db(v: [f64], at: f64) -> f64 { if v[catalog.SPACE_SHAPE] >= 1.5 { 36.0 * (at - 1.0) } else { -12.0 * at } }
+
+/// Takes the peak that went into the effect since the last report.
+pub fn SpaceLight.hear(mut s: SpaceLight, db: f64) {
+    let gain = std.f64.min(1.0, std.f64.pow(10.0, db / 20.0))
+    if gain < 0.001 { return }
+    if s.sent.len() >= 256 { s.sent = s.sent[1..].to_vec() }
+    s.sent.push(SpaceSent { gain })
+}
+
+/// Goes on by `dt` seconds with the settings as they sound now.
+pub fn SpaceLight.advance(mut s: SpaceLight, v: [f64], bpm: f64, dt: f64, still: bool) {
+    let start = space_start_s(v, bpm)
+    let length = v[catalog.SPACE_LENGTH] / 1000.0
+    let frozen = space_frozen(v)
+    let shaped = v[catalog.SPACE_SHAPE] >= 0.5 && !frozen
+    if !frozen { s.lines *= std.f64.pow(10.0, -3.0 * dt / v[catalog.SPACE_DECAY]) }
+    let burst: f64 = 0.0
+    let kept: Vec<SpaceSent> = []
+    for x in s.sent {
+        let now = SpaceSent { age: x.age + dt, ..x }
+        if now.age > start && !now.arrived {
+            now.arrived = true
+            if !frozen || v[catalog.SPACE_LET_IN] >= 0.5 { s.lines = std.f64.max(s.lines, now.gain) }
+        }
+        let at = (now.age - start) / length
+        if at >= 0.0 && at <= 1.0 { burst = std.f64.max(burst, now.gain * std.f64.pow(10.0, space_shape_db(v, at) / 20.0)) }
+        if !now.arrived || shaped && at <= 1.0 { kept.push(now) }
+    }
+    s.sent = move kept
+    if s.lines < SPACE_DARK { s.lines = 0.0 }
+    s.shown = if shaped { burst } else { s.lines }
+    if still || s.shown == 0.0 { return }
+    s.turned = std.f64.rem_euclid(s.turned + dt * SPACE_TURN * v[catalog.SPACE_MOVEMENT] / 100.0, std.f64.TAU)
+    if space_shimmer(v) > 0.0 { s.climbed = std.f64.rem_euclid(s.climbed + dt * 0.34, 1000.0) }
+}
+
+/// How much comes back at another pitch. Neither a frozen space nor a tail with an end has any.
+priv fn space_shimmer(v: [f64]) -> f64 { if space_frozen(v) || v[catalog.SPACE_SHAPE] >= 0.5 { 0.0 } else { v[catalog.SPACE_SHIMMER] / 100.0 } }
+
+/// How bright the sphere is for a level: even steps in decibels, dark at a thousandth.
+pub fn space_glow(level: f64) -> f64 { std.f64.clamp(1.0 + db_of(level) / 60.0, 0.0, 1.0) }
+
+/// The part of the place that the sphere takes.
+pub fn space_radius(v: [f64]) -> f64 { 0.3 + 0.7 * v[catalog.SPACE_SIZE] / (100.0 * catalog.SPACE_SIZE_MAX) }
+
+/// How many of the dots have the bright colour: all if only the lows die, none if only the highs do.
+pub fn space_brightness(v: [f64]) -> f64 { std.f64.clamp(0.5 + (v[catalog.SPACE_LOWS] - v[catalog.SPACE_HIGHS]) / 200.0, 0.0, 1.0) }
+
+pub fn space_dots(v: [f64]) -> u64 { (SPACE_DOTS_LEAST + (SPACE_DOTS - SPACE_DOTS_LEAST) * v[catalog.SPACE_DENSITY] / 100.0).to_u64() }
+
+/// Whether the open effect is a space with light in it, which needs a frame after this one.
+pub fn Model.space_shines(m: Model) -> bool { m.effect_meters.space.view_of().any({ s => s.shown > 0.0 || !s.sent.is_empty() }) }
+
+/// Takes the peak that went into the open space since the last report.
+pub fn Model.light_space(mut m: Model, db: f64) {
+    if m.effect_meters.space.is_empty() { m.effect_meters.space.push(SpaceLight {}) }
+    m.effect_meters.space[0].hear(db)
+}
+
+/// Lets the light fade with the tail. Called before every frame.
+pub fn Model.fade_space(mut m: Model, passed: f64) {
+    if !m.space_shines() { return }
+    m.stale = true
+    let found = if m.song.device(m.effect_meters.device) is .Some(x) && x.kind == catalog.SPACE { m.moved(m.heard(x.to_owned())) } else { m.effect_meters.space = []; return }
+    // After a stop the engine ends a long tail early, and a frozen one too.
+    if !m.clock.playing && !m.ringing.on && m.effect_meters.at(LEVEL_IN) <= SILENT { m.effect_meters.space = []; return }
+    let bpm = m.bpm().at(m.playhead())
+    let still = m.rotor.still || m.prefs.calm
+    m.effect_meters.space[0].advance(found.params, bpm, passed, still)
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+
+// An even number from 0 to 1 that always belongs to the same seed.
+priv fn space_hash(x: f64) -> f64 {
+    let s = std.f64.sin(x * 12.9898 + 4.1414) * 43758.5453
+    s - std.f64.floor(s)
+}
+
+// A dot on a sphere of radius 1, all of them evenly apart (a Fibonacci lattice). `thick` moves some inwards.
+priv fn space_lattice(i: f64, n: f64, thick: f64) -> (f64, f64, f64) {
+    let z = 1.0 - 2.0 * (i + 0.5) / n
+    let around = std.f64.sqrt(std.f64.max(0.0, 1.0 - z * z))
+    let angle = i * 2.39996323
+    let r = 1.0 - thick * space_hash(i * 3.3 + 0.7)
+    (r * around * std.f64.cos(angle), r * z, r * around * std.f64.sin(angle))
+}
+
+priv fn space_dot(mut c: ui.canvas.Ctx, x: f64, y: f64, size: f64, colour: u32, alpha: f64) {
+    if alpha < 0.01 { return }
+    let at = ui.canvas.Pt.new(x.to_f32(), y.to_f32())
+    c.line(at, at, ui.canvas.StrokeStyle { width: size.to_f32(), ink: rgb(colour).with_alpha(std.f64.min(1.0, alpha).to_f32()) })
+}
+
+// The light within: discs on each other, the outer ones fainter, so that none has an edge.
+priv fn space_paint_glow(mut c: ui.canvas.Ctx, cx: f64, cy: f64, radius: f64, glow: f64) {
+    for i in 0..24u64 {
+        let part = (i + 1).to_f64() / 24.0
+        space_dot(mut c, cx, cy, 2.5 * radius * part, METER_OTHER, 0.1 * glow * (1.0 - 0.85 * part))
+    }
+}
+
+// The dots, grey without light. Colours are never mixed, because each theme has its own for every one of them.
+priv fn space_paint_dots(mut c: ui.canvas.Ctx, v: [f64], cx: f64, cy: f64, radius: f64, turned: f64, glow: f64, lit: bool) {
+    let n = space_dots(v)
+    let (sin, cos) = std.f64.sin_cos(turned)
+    let bright = space_brightness(v)
+    for i in 0..n {
+        let k = i.to_f64()
+        let (x0, y, z0) = space_lattice(k, n.to_f64(), 0.5 * v[catalog.SPACE_DENSITY] / 100.0)
+        let (x, z) = (x0 * cos + z0 * sin, z0 * cos - x0 * sin)
+        let near = 1.0 / (1.0 + z * 0.17)
+        let depth = std.f64.clamp(0.5 - z * 0.5, 0.0, 1.0)
+        let size = (3.0 + 2.4 * space_hash(k * 0.77 + 0.4)) * near * (0.8 + radius / 250.0)
+        let colour = if !lit { BUTTON_EDGE } else if space_hash(k * 0.618 + 0.123) < bright { METER_OTHER } else { LINK }
+        let alpha = (0.35 + 0.6 * depth) * if lit { glow } else { 1.0 - 0.8 * glow }
+        space_dot(mut c, cx + x * radius * near, cy - y * radius * near, size, colour, alpha)
+    }
+}
+
+// Sparks leave the sphere and go the way in which the shimmer moves the pitch.
+priv fn space_paint_sparks(mut c: ui.canvas.Ctx, v: [f64], cx: f64, cy: f64, radius: f64, climbed: f64, glow: f64) {
+    let shimmer = space_shimmer(v)
+    let way = if v[catalog.SPACE_INTERVAL] >= 1.5 { -1.0 } else { 1.0f64 }
+    for i in 0..std.f64.ceil(SPACE_SPARKS * shimmer).to_u64() {
+        let k = i.to_f64()
+        let age = std.f64.fract(climbed + space_hash(k * 1.31 + 0.7))
+        let (x0, y0, z0) = space_lattice(std.f64.floor(200.0 * space_hash(k * 2.77 + 0.3)), 200.0, 0.0)
+        let travel = 1.0 + 0.35 * age * (0.75 + 0.95 * space_hash(k * 3.1 + 0.2))
+        let near = 1.0 / (1.0 + z0 * 0.15)
+        let x = x0 * travel + std.f64.sin(age * 5.2 + k * 1.7) * (1.0 - age) * 0.1
+        let y = way * (0.6 * std.f64.abs(y0) * travel + age * 0.9)
+        let size = (2.6 + 2.0 * space_hash(k * 4.1 + 0.5)) * (1.0 - 0.5 * age)
+        space_dot(mut c, cx + x * radius * near, cy - y * radius * near, size, METER_OTHER, std.f64.sin(std.f64.PI * age) * glow)
+    }
+}
+
+// Drawing
+
+/// The tail in words.
+priv fn space_tail_words(v: [f64]) -> str {
+    if space_frozen(v) { return "Frozen: does not fade" }
+    let ms = short_number(v[catalog.SPACE_LENGTH], 0)
+    if v[catalog.SPACE_SHAPE] >= 1.5 { return "Swells for $ms ms" }
+    if v[catalog.SPACE_SHAPE] >= 0.5 { return "Cut off after $ms ms" }
+    "Fades out in ${short_number(v[catalog.SPACE_DECAY], 1)} s"
+}
+
+/// The line of the tail as seconds and dB, in a scale of `total` seconds.
+priv fn space_tail(v: [f64], start: f64, total: f64) -> Vec<(f64, f64)> {
+    if space_frozen(v) { return [(start, TAIL_LOW), (start, 0.0), (total, 0.0)] }
+    if v[catalog.SPACE_SHAPE] < 0.5 { return [(start, TAIL_LOW), (start, 0.0), (start + v[catalog.SPACE_DECAY], TAIL_LOW)] }
+    let end = start + v[catalog.SPACE_LENGTH] / 1000.0
+    [(start, TAIL_LOW), (start, space_shape_db(v, 0.0)), (end, space_shape_db(v, 1.0)), (end, TAIL_LOW)]
+}
+
+// A place on the line, from its part of the time and its level in dB.
+priv fn space_spot(plot: Plot, part: f64, db: f64) -> (f64, f64) { (plot.x + plot.wide * part, plot.y + plot.high * db / TAIL_LOW) }
+
+/// Draws the sphere of a space in a place of this size, with its tail below. `x` has the settings as they sound now.
+pub fn draw_space_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let p = x.params
+    let (light, turned, climbed) = if x.on && m.effect_meters.device == x.id && m.effect_meters.space.len() > 0 {
+        (m.effect_meters.space[0].shown, m.effect_meters.space[0].turned, m.effect_meters.space[0].climbed)
+    } else { (0.0f64, 0.0f64, 0.0f64) }
+    let glow = space_glow(light)
+    v.stack("space", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        let tall = h - SPACE_LINE_H - SPACE_NUMBERS_H
+        let (cx, cy) = (w / 2.0, tall / 2.0)
+        let radius = (std.f64.min(w, tall) / 2.0 - 4.0) * 0.94 * space_radius(p)
+        let size = ui.Size { w: w.to_f32(), h: h.to_f32() }
+        // What the box itself paints comes before its canvases, or it is lost.
+        write(mut v, space_tail_words(p), 6.0, 3.0, w - 12.0, 13.0, DIM_TEXT, ui.Font.sized(10.0, 0))
+        let plot = Plot { w, h, x: 20.0, y: tall, wide: w - 40.0, high: SPACE_LINE_H, on: x.on }
+        let start = space_start_s(p, m.bpm().at(m.playhead()))
+        let end = start + if p[catalog.SPACE_SHAPE] >= 0.5 && !space_frozen(p) { p[catalog.SPACE_LENGTH] / 1000.0 } else { p[catalog.SPACE_DECAY] }
+        let total: f64 = 0.5
+        for s in [1.0f64, 2.0, 4.0, 10.0, 20.0, 40.0, 80.0] { if total < end { total = s } }
+        for i in 0..3 {
+            let at = total * i.to_f64() / 2.0
+            post(mut v, plot, i.to_f64() / 2.0, if i == 2 { "${short_number(at, 1)} s" } else { short_number(at, 2) })
+        }
+        block(mut v, plot.x, plot.y + plot.high, plot.wide, 1.0, rgb(MAP_VIEW))
+        if glow > 0.0 { v.canvas_static("glow", size, |mut c| { space_paint_glow(mut c, cx, cy, radius, glow) }) }
+        v.canvas_static("dots", size, |mut c| { space_paint_dots(mut c, p, cx, cy, radius, turned, glow, false) })
+        if glow > 0.0 { v.canvas_static("lit", size, |mut c| {
+            space_paint_dots(mut c, p, cx, cy, radius, turned, glow, true)
+            space_paint_sparks(mut c, p, cx, cy, radius, climbed, glow)
+        }) }
+        effect_line(mut v, "tail", plot, [space_spot(plot, s / total, db) for (s, db) in space_tail(p, start, total)], if x.on { LINK } else { BUTTON_EDGE }, 2.0)
+        if glow > 0.0 && p[catalog.SPACE_SHAPE] < 0.5 && !space_frozen(p) {
+            // Where the tail is now.
+            let (at, level) = space_spot(plot, (start + (1.0 - glow) * p[catalog.SPACE_DECAY]) / total, TAIL_LOW * (1.0 - glow))
+            v.stack("now", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                block(mut v, std.f64.round(at) - 3.0, std.f64.round(level) - 3.0, 7.0, 7.0, rgb(TEXT))
+            }
+        }
+    }
+}
