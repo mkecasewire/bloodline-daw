@@ -75,7 +75,7 @@ pub fn Model.editor_h(m: Model) -> f64 {
         return 1.0 + TABS_H + TITLE_H + rows_of(step_settings().len(), step_columns(m)).to_f64() * CELL_H + steps_height(m)
     }
     if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.TAPS { return 1.0 + TABS_H + TITLE_H + CELL_H + taps_height(m) }
-    if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.ECHO { return 1.0 + TABS_H + TITLE_H + 6.0 * CELL_H }
+    if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.ECHO { return 1.0 + TABS_H + TITLE_H + rows_of(x.params.len(), echo_columns(m)).to_f64() * CELL_H }
     if m.dock is .Some(d) && d.instrument { return m.instrument_room() }
     m.normal_dock()
 }
@@ -1220,7 +1220,7 @@ fn Model.column_count(m: Model, x: session.Device) -> u64 {
         else if x.kind == catalog.RESONATORS { RESON_COLUMNS }
         else if x.kind == catalog.STEP_FX { step_columns(m) }
         else if x.kind == catalog.TAPS { taps_settings().len() }
-        else if x.kind == catalog.ECHO { 4 }
+        else if x.kind == catalog.ECHO { echo_columns(m) }
         else if x.kind == catalog.HARDWARE || x.kind == catalog.DISTORTION || x.kind == catalog.NOTE_RHYTHM { 5 }
         else if catalog.is_instrument(x.kind) { instrument_columns(m, x.kind) }
         else if x.kind == catalog.NOTE_SCALE { if x.params[catalog.SCALE_SCALE.to_u64()] == catalog.SCALE_OWN.to_f64() { rows_of(17, rows) } else { rows_of(6, rows) } }

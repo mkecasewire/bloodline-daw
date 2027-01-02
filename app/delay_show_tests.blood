@@ -155,3 +155,19 @@ test "the arrow keys read the repeats" {
     r.key(0, 63235.0)
     assert r.has_control_value("Repeats", "Beat 1, \u{2212}6 dB, both sides, 0% filtered away")
 }
+
+test "Echo has its picture and its meter side by side from 1120 pixels on, and all of its settings" {
+    let r = delay_rig("Echo", [])
+    let .Some(found) = r.m.song.device(edited(r)) else { assert false; return }
+    let x = found.to_owned()
+    for h in [600.0f64, 900.0] {
+        for i in 0..50u64 {
+            r.m.w = 1120.0 + 16.0 * i.to_f64()
+            r.m.h = h
+            let (columns, each) = r.m.columns(x)
+            assert r.m.moving_meter_w() > 0.0 && each >= PICTURE_CELL
+            assert r.m.picture_plot(x) is .Some(c) && c.x + c.w + r.m.moving_meter_w() <= r.m.w
+            assert (r.m.editor_h() - 1.0 - TABS_H - TITLE_H) / CELL_H * columns.to_f64() >= 21.0
+        }
+    }
+}
