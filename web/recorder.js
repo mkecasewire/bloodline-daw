@@ -24,6 +24,8 @@ const QUIET_MS = 250
 // always carry some noise, and a noise gate fades out first.
 const DROPOUT_FRAMES = 64
 const DROPOUT_LEVEL = 0.003
+// An input that hands over nothing at all for this long may be gone for good.
+const GONE_SECONDS = 2
 // How much of the level of a frame still counts one frame later: next to nothing after 2 ms.
 const LEVEL_DECAY = 0.95
 // An input that was just opened may take this long until its first sound.
@@ -31,6 +33,14 @@ const OPENING_SECONDS = 0.1
 // Audio time that falls behind the clock by more than this within one window means lost sound.
 const SLIP_MS = 20
 const SLIPS_PER_SECOND = 2
+// Firefox on Linux keeps the sound that came from the input while the computer was too busy and hands all later sound over
+// that much later, until the input is opened again. This much of a stall is worth it.
+const KEEPS_LAG = /Linux.*Firefox\//
+const STALL_MS = 10
+// Opened sooner than this after it was closed, it is still the old one with its lag.
+const CLOSING_MS = 500
+// Opening it can stall the sound as well, even for two seconds, but leaves no lag. Stalls count after this much sound.
+const SETTLING_SECONDS = 1
 
 // The latency test: sweeps at uneven distances, so that no echo, rhythm or late sweep fits all of them.
 const SWEEP_SECONDS = 0.15
@@ -94,6 +104,29 @@ export function gapsText(gaps, rate) {
   return `This recording has ${what}${where}; try Freeze on tracks with heavy effects before you record again.`
 }
 
+/**
+ * How much audio time fell behind the clock: other browsers skip input without a trace when the computer is too slow.
+ * Messages can arrive late but never early, so the smallest lag in each window is the true one.
+ */
+class Slip {
+  constructor(rate) {
+    this.rate = rate
+    this.window = { until: 0, lag: Infinity }
+    this.lag = Infinity
+  }
+
+  /** Hears that the frames before `next` were finished at `clock` milliseconds. Returns how many milliseconds were lost since the window before. */
+  hear(next, clock) {
+    const { window } = this
+    window.lag = Math.min(window.lag, clock - (next / this.rate) * 1000)
+    if (next < window.until) return 0
+    const late = window.lag - this.lag
+    this.lag = window.lag
+    this.window = { until: next + this.rate / SLIPS_PER_SECOND, lag: Infinity }
+    return late
+  }
+}
+
 /** One recording: puts chunks in place by their frame numbers and notices lost sound. */
 export class Take {
   /** `song` says of each channel whether it is of the song, which can be silent at any time. */
@@ -110,8 +143,9 @@ export class Take {
     this.level = 0
     this.silent = 0
     this.warned = false
-    this.window = { until: 0, lag: Infinity }
-    this.lag = Infinity
+    this.behind = new Slip(rate)
+    // Whether it was said that nothing comes from the device any more.
+    this.dry = false
   }
 
   /** The audio thread has begun, at this frame. Until then, nothing is missing. */
@@ -129,6 +163,7 @@ export class Take {
    */
   add(at, parts, clock) {
     this.begun = true
+    this.dry = false
     const lost = this.skip(at)
     let done = 0
     while (done < parts[0].length) {
@@ -195,18 +230,16 @@ export class Take {
     return lost
   }
 
-  /**
-   * Audio time that fell behind the clock: other browsers skip input without a trace when the computer is too slow.
-   * Chunks can arrive late but never early, so the smallest lag in each window is the true one.
-   */
   slip(clock) {
-    const { window } = this
-    window.lag = Math.min(window.lag, clock - (this.next / this.rate) * 1000)
-    if (this.next < window.until) return []
-    const late = window.lag - this.lag
-    this.lag = window.lag
-    this.window = { until: this.next + this.rate / SLIPS_PER_SECOND, lag: Infinity }
+    const late = this.behind.hear(this.next, clock)
     return late > SLIP_MS ? [{ at: this.next - this.from, frames: Math.round((late / 1000) * this.rate) }] : []
+  }
+
+  /** The audio thread has reached `frame`. Returns what is lost if nothing at all came from the device for a while, once. */
+  reach(frame) {
+    if (!this.begun || !this.device || this.dry || frame - this.next < GONE_SECONDS * this.rate) return []
+    this.dry = true
+    return [{ at: this.next - this.from, frames: Infinity, silent: true }]
   }
 
   /** One array per channel. Every block is let go once copied; if memory runs out, call it again to carry on. */
@@ -338,7 +371,7 @@ export function findDelay(channels, rate) {
  * on the browser's AudioContext. `onLevel(peaks)` hears the peak of each
  * channel about 30 times a second while an input is open. `onProblem(text, ended, passing)` tells the user about problems;
  * when `ended` is true, the recording is over and `stop()` returns what there is. A `passing` one need not stay. Methods that fail throw an Error to show.
- * `onSolved(text)` hears that a problem is over, and `onLost()` that the input went away by itself.
+ * `onSolved(text)` hears that a problem is over, and `onLost(cut)` that the input went away by itself, and whether that cut a recording off.
  * `beforeRecord()` runs before every capture, including hardware returns and input checks.
  * `listen(node)` connects the sound of an input that was opened to where `monitor` plays it. The recording never has
  * anything done to it on the way there. `listenToSong(node)` connects the sound of the song to the second input of a node.
@@ -415,20 +448,8 @@ export function createRecorder({ context: browser, driver = null, onLevel, onPro
     await loadWorklet()
     let stream
     try {
-      stream = await openMicrophone(navigator.mediaDevices, {
-        audio: {
-          ...(deviceId && { deviceId: { exact: deviceId } }),
-          channelCount: { ideal: MAX_CHANNELS },
-          sampleRate: { ideal: rate },
-          // The shortest delay the browser offers.
-          latency: { ideal: 0 },
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
-          voiceIsolation: false,
-        },
-      })
-      if (request === mine) input = connect(stream)
+      stream = await ask(deviceId)
+      if (request === mine) input = connect(stream, deviceId)
     } catch (error) {
       stream?.getTracks().forEach((track) => track.stop())
       throw Error(explain(error), { cause: error })
@@ -444,6 +465,20 @@ export function createRecorder({ context: browser, driver = null, onLevel, onPro
     }
     return { label, channels: input.channels }
   }
+
+  const ask = (deviceId) => openMicrophone(navigator.mediaDevices, {
+    audio: {
+      ...(deviceId && { deviceId: { exact: deviceId } }),
+      channelCount: { ideal: MAX_CHANNELS },
+      sampleRate: { ideal: rate },
+      // The shortest delay the browser offers.
+      latency: { ideal: 0 },
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false,
+      voiceIsolation: false,
+    },
+  })
 
   /** The node that records: the device at its first input, the song at its second. */
   function createNode(channels) {
@@ -484,7 +519,7 @@ export function createRecorder({ context: browser, driver = null, onLevel, onPro
     input = attach({ track: null, node, monitor: null, nodes: [node], channels: 0 })
   }
 
-  function connect(stream) {
+  function connect(stream, deviceId) {
     const [track] = stream.getAudioTracks()
     const channels = Math.min(MAX_CHANNELS, track.getSettings().channelCount ?? 2)
     // Every channel as it is: nothing is mixed.
@@ -492,36 +527,70 @@ export function createRecorder({ context: browser, driver = null, onLevel, onPro
     const source = context.createMediaStreamSource(stream)
     const node = createNode(channels)
     const monitor = new GainNode(context, { gain: monitoring ? 1 : 0, ...as })
-    source.connect(node)
-    source.connect(monitor)
     listen(monitor)
-    const opened = attach({ track, node, monitor, nodes: [source, node, monitor], channels })
+    const opened = attach({ deviceId, node, monitor, nodes: [node, monitor], channels, keepsLag: KEEPS_LAG.test(navigator.userAgent), stalled: false })
+    plug(opened, track, source)
+    return opened
+  }
+
+  /** Has the sound of a device go to the nodes of an input. */
+  function plug(opened, track, source) {
+    source.connect(opened.node)
+    source.connect(opened.monitor)
+    Object.assign(opened, { track, source, slip: null })
     track.onended = () =>
       lose(opened, 'The input stopped: it was unplugged, or permission to use it was withdrawn.')
     track.onmute = () => {
       if (recording()) onProblem(MUTED, false)
     }
     track.onunmute = () => onSolved(MUTED)
-    return opened
+  }
+
+  function unplug({ track, source }) {
+    if (track) track.onended = track.onmute = track.onunmute = null
+    track?.stop()
+    source?.disconnect()
+  }
+
+  /** Opens the device of an input again after a stall, which ends the lag that the browser would keep. See `KEEPS_LAG`. */
+  async function freshen(opened) {
+    opened.stalled = false
+    opened.reopening = true
+    unplug(opened)
+    let stream
+    try {
+      await new Promise((resolve) => setTimeout(resolve, CLOSING_MS))
+      if (opened !== input) return
+      stream = await ask(opened.deviceId)
+      if (opened === input) {
+        plug(opened, stream.getAudioTracks()[0], context.createMediaStreamSource(stream))
+        opened.reopening = false
+        return
+      }
+    } catch (error) {
+      lose(opened, explain(error))
+    }
+    stream?.getTracks().forEach((track) => track.stop())
   }
 
   /** The input is gone for good. */
   function lose(from, text) {
     if (from !== input) return
-    if (recording() && !measuring) interrupt(text)
+    const cut = recording() && !measuring
+    if (cut) interrupt(text)
     else onProblem(text, false)
     // A node for the song alone that fails would be made and fail again without end.
     retrySong = !from.channels
     close()
-    onLost()
+    onLost(cut)
   }
 
   function close() {
     request = null
     if (!input) return
-    const { track, node, nodes, channels } = input
+    const { node, nodes, channels } = input
+    unplug(input)
     input = null
-    track?.stop()
     if (recording()) cut()
     node.port.postMessage({ type: 'close' })
     for (const part of nodes) part.disconnect()
@@ -529,9 +598,25 @@ export function createRecorder({ context: browser, driver = null, onLevel, onPro
     if (songs && !retrySong) openSong().catch((error) => onProblem(error.message, false))
   }
 
+  /** The time a message was sent, on a clock that nobody sets. A frozen page may receive it much later. */
+  const sentAt = ({ clock }) => performance.now() - (Date.now() - clock)
+
+  /** Whether the sound stalled since the last window, once an input that was opened has settled. */
+  function stalls(opened, message) {
+    if (!opened.slip) {
+      opened.slip = new Slip(rate)
+      opened.settled = message.at + SETTLING_SECONDS * rate
+    }
+    return message.at >= opened.settled && opened.slip.hear(message.at, sentAt(message)) > STALL_MS
+  }
+
   function receive(from, message) {
     if (message.type === 'level') {
-      if (from === input) onLevel(message.peaks, message.song)
+      if (from !== input) return
+      onLevel(message.peaks, message.song)
+      if (take && !take.over) for (const lost of take.audio.reach(Math.min(message.at, take.to))) reportLoss(lost)
+      if (from.keepsLag && !from.reopening && stalls(from, message)) from.stalled = true
+      if (from.stalled && !take) freshen(from)
       return
     }
     if (message.id !== take?.id || take.over) return
@@ -549,9 +634,9 @@ export function createRecorder({ context: browser, driver = null, onLevel, onPro
         take.longest = Math.max(take.longest, last.frames)
       } else reportLoss({ at, frames: message.frames })
     } else if (message.type === 'audio') {
-      // The time it was sent, on a clock that nobody sets. A frozen page may receive it much later.
-      const clock = performance.now() - (Date.now() - message.clock)
-      for (const lost of take.audio.add(message.at, message.parts, clock)) reportLoss(lost)
+      // It is back, and how much is missing is said below.
+      if (take.audio.dry) onSolved(take.gone)
+      for (const lost of take.audio.add(message.at, message.parts, sentAt(message))) reportLoss(lost)
       if (driver && !driver.info.gaps && driver.info.late > take.late) {
         // An older companion reports a count, without saying where. A newer one leaves out the lost frames, and `add` finds them. Mark the affected length at the latest recorded block.
         const recorded = take.audio.next - take.audio.from
@@ -582,7 +667,9 @@ export function createRecorder({ context: browser, driver = null, onLevel, onPro
     if (take.opening && at === 0 && frames <= rate * OPENING_SECONDS) return
     const place = at < rate / 10 ? 'at the start of the recording' : `${seconds(at / rate)} into the recording`
     if (frames === Infinity) {
-      onProblem(`The input fell completely silent ${place}. Check that it is still connected.`, false)
+      const text = `The input fell completely silent ${place}. Check that it is still connected.`
+      if (take.audio.dry) take.gone = text
+      onProblem(text, false)
       return
     }
     if (silent && take.gaps.some((g) => g.at <= at && g.at + g.frames >= at + frames)) return
@@ -591,9 +678,11 @@ export function createRecorder({ context: browser, driver = null, onLevel, onPro
     if (frames <= take.longest) return
     take.longest = frames
     const length = `about ${seconds(frames / rate)}`
+    // See `KEEPS_LAG`.
+    const rest = input?.keepsLag ? 'What follows can be up to 0.2 seconds late.' : 'What follows is in time.'
     const text = silent
       ? `The input went completely silent for ${length}, ${place}. If that was not you, the computer was too busy.`
-      : `The computer was too busy and lost ${length} of sound ${place}. What follows is in time.`
+      : `The computer was too busy and lost ${length} of sound ${place}. ${rest}`
     take.losses.push(text)
     onProblem(text, false)
   }

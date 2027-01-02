@@ -163,12 +163,13 @@ priv fn eighty_layer(mut v: ui.View<Msg>, m: Model, x: session.Device, first: u3
         let strength = eighty_weight(first, m.value_now(x, EIGHTY_MIX)) * m.value_now(x, first + 22) * level
         let moving = m.value_now(x, 61) + m.value_now(x, 62) + m.value_now(x, 63) + key.pressure * m.value_now(x, 64)
         let sway = if moving > 0.0 && !m.prefs.calm { eighty_slow_wave(m, x) } else { 0.0 }
-        eighty_glow_border(mut v, 1104.0, 154.0, ink, strength, eighty_border_width(key.pressure), sway)
-        eighty_layer_trace(mut v, m, x, first, key, ink)
         for (title, start) in [("FILTERS", 310.0f64), ("FILTER CURVE", 629.0), ("PRESSURE", 923.0)] {
             write(mut v, title, start, 10.0, 140.0, 15.0, ink, ui.Font.sized(11.0, ui.FACE_BOLD))
         }
         for at in [608.0f64, 914.0, 1040.0] { block(mut v, at, 12.0, 1.0, 130.0, rgb(EIGHTY_LOOK.edge)) }
+        // Last, because words and lines painted after a child of this sheet do not appear.
+        eighty_glow_border(mut v, 1104.0, 154.0, ink, strength, eighty_border_width(key.pressure), sway)
+        eighty_layer_trace(mut v, m, x, first, key, ink)
     }
     at_place(mut v, 30 + first.to_u64(), 30.0, y + 12.0) { mut v => eighty_glass(mut v, m, x, first, key, level, ink) }
     let row = y + 34.0

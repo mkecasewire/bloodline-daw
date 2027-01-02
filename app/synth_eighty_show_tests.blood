@@ -9,3 +9,8 @@ test "Synth-80 balance extinguishes the other layer at each end" {
 test "Synth-80 borders are one pixel wide without pressure" {
     assert eighty_border_width(0.0) == 1.0 && eighty_border_width(1.0) == 4.0
 }
+
+test "both layers of Synth-80 keep their headings below the light and the two lines" {
+    let text = painted_text(keys_face_rig(catalog.SYNTH80))
+    for heading in ["FILTERS", "FILTER CURVE", "PRESSURE"] { assert text.split(heading).len() > 2 }
+}
