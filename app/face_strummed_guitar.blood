@@ -3,6 +3,8 @@ namespace app;
 
 pub const STRUMMED_FACE: (f64, f64) = (1000.0, 556.0)
 
+/// The plate that lights up behind a string.
+priv const STRUM_PLATE: u32 = 0x89f7d0
 priv const STRUM_WOOD: WoodLook = WoodLook { ground: 0x111d20, panel: 0x203235, edge: 0x486060, ink: 0xffedcb, dim: 0xb8cfca, glow: 0xffb658 }
 priv const STRUM_BRIDGE: f64 = 118.0
 priv const STRUM_LENGTH: f64 = 700.0

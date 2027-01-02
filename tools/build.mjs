@@ -255,27 +255,6 @@ export function collectSite(folder) {
       paths.push('drip/' + to)
     }
   }
-  if (existsSync(join(folder, 'poraui'))) {
-    for (const file of ['LICENSE', 'NOTICE']) {
-      cpSync(join(folder, 'poraui', file), join(dist, 'poraui', file + '.txt'))
-      paths.push('poraui/' + file + '.txt')
-    }
-  }
-
-
-  if (existsSync(join(folder, 'poraui'))) {
-    for (const file of ['LICENSE', 'NOTICE']) {
-      cpSync(join(folder, 'poraui', file), join(dist, 'poraui', file + '.txt'))
-      paths.push('poraui/' + file + '.txt')
-    }
-  }
-
-  if (existsSync(join(folder, 'poraui'))) {
-    for (const file of ['LICENSE', 'NOTICE']) {
-      cpSync(join(folder, 'poraui', file), join(dist, 'poraui', file + '.txt'))
-      paths.push('poraui/' + file + '.txt')
-    }
-  }
 
   if (existsSync(join(folder, 'bloodsound'))) {
     const files = ['NOTICE', 'LICENSE', 'THIRD-PARTY-NOTICES.md']
@@ -423,7 +402,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
     }
     // `--opt s` makes the app a fifth smaller, but 20 to 40% slower at drawing: see docs/speed.md.
     const opt = name === 'app' || name === 'engine' || name === 'families' ? ['--release', '--opt', '2'] : []
-    const rooms = name === 'engine' || name === 'process'
+    const rooms = name === 'engine' || name === 'process' || name === 'app'
     // linkRooms and openDoor find their functions by name. The last of them drops the names.
     if (rooms) opt.push('--symbols')
     const args = ['build', name, '--cdylib', '--target', 'wasm32-unknown-unknown', ...opt, '-o', out]

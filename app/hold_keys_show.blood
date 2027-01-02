@@ -216,7 +216,7 @@ priv fn hold_piano_keys(mut v: ui.View<Msg>, notes: [(u32, HoldBy)], below: f64,
         if by is .Finger | .Clip { block(mut v, a, 1.0, wide, HOLD_PIANO_H - 2.0, rgb(LINK)) } else { block(mut v, a, HOLD_PIANO_H / 2.0, wide, HOLD_PIANO_H / 2.0 - 1.0, rgb(LINK)) }
     }
     let edge = hold_border_x(below, w)
-    block(mut v, 0.0, HOLD_PIANO_H - 4.0, edge, 4.0, rgb(ON))
+    block(mut v, 0.0, HOLD_PIANO_H - 4.0, edge, 4.0, rgb(LINK))
     block(mut v, std.f64.min(edge, w - 2.0) - 1.0, 0.0, 3.0, HOLD_PIANO_H, rgb(TEXT))
     block(mut v, std.f64.min(edge, w - 2.0) - 4.0, 0.0, 9.0, 8.0, rgb(TEXT))
 }

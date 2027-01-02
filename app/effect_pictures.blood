@@ -31,7 +31,9 @@ priv fn has_drawing(kind: u32) -> bool {
         || kind == catalog.RESONATORS || kind == catalog.BUS_GLUE || kind == catalog.DISTORTION || kind == catalog.DEEP
         || kind == catalog.THROW || kind == catalog.SURROUND_WIDTH || kind == catalog.MICROPHONE || kind == catalog.GLITCH
         || kind == catalog.DYNAMIC_EQ || kind == catalog.CROWD || kind == catalog.STOPPER || kind == catalog.LIVE_TUNE || kind == catalog.NOTE_SCALE || kind == catalog.NOTE_VELOCITY
-        || kind == catalog.NOTE_PASS || kind == catalog.NOTE_BASSPLAYER
+        || kind == catalog.NOTE_PASS || kind == catalog.NOTE_BASSPLAYER || kind == catalog.NOTE_HOLD
+        || kind == catalog.DRUM_BUS || kind == catalog.DOUBLER || kind == catalog.TREMOLO || kind == catalog.ROOM || kind == catalog.CLIPPER
+        || kind == catalog.MULTIBAND || kind == catalog.VOLUME_SHAPE || kind == catalog.VOWEL || kind == catalog.PITCHER
 }
 
 /// Whether the picture is the level in against the level out.
@@ -57,9 +59,10 @@ pub fn Model.beside_picture(m: Model, kind: u32, columns: u64) -> Option<f64> {
 
 /// Where the open effect's picture lies on the surface, without its border of numbers.
 pub fn Model.picture_plot(m: Model, x: session.Device) -> Option<Frame> {
-    if !has_drawing(x.kind) || x.kind == catalog.DUCKER { return .None }
+    if !has_drawing(x.kind) { return .None }
     if m.effect_front() {
         let c = m.show_frame()
+        if x.kind == catalog.DUCKER { return .Some(duck_plot(c.x, c.y, c.w, c.h)) }
         return .Some(Frame { x: c.x + PLOT_X, y: c.y + PLOT_Y, w: c.w - PLOT_X - 8.0, h: c.h - PLOT_Y - 20.0 })
     }
     let (columns, _) = m.columns(x)
@@ -67,6 +70,7 @@ pub fn Model.picture_plot(m: Model, x: session.Device) -> Option<Frame> {
     let used = columns.to_f64() * (each + CELL_GAP)
     let w = std.f64.min(picture_most(x.kind), m.w - FILES_W - 24.0 - m.moving_meter_w() - used)
     let top = m.dock_top() + 1.0 + TABS_H + TITLE_H
+    if x.kind == catalog.DUCKER { return .Some(duck_plot(FILES_W + 12.0 + used, top, w, m.editor_h() - TABS_H - TITLE_H - 11.0)) }
     .Some(Frame { x: FILES_W + 12.0 + used + PLOT_X, y: top + PLOT_Y, w: w - PLOT_X - 8.0, h: m.editor_h() - TABS_H - TITLE_H - 11.0 - PLOT_Y - 20.0 })
 }
 
@@ -120,14 +124,25 @@ pub fn Model.grab_handle(m: Model, x: f64, y: f64) -> Grab {
     if d.instrument { return .None }
     if found.kind == catalog.AROUND { return m.grab_around_head(x, y) }
     if found.kind == catalog.NOTE_VELOCITY { return m.grab_velocity(x, y) }
+    if found.kind == catalog.NOTE_HOLD { return m.grab_hold_keys(x, y) }
+    if found.kind == catalog.ROOM { return m.grab_room_response(x, y) }
+    if found.kind == catalog.MULTIBAND { return m.grab_multiband_border(x, y) }
+    if found.kind == catalog.VOWEL {
+        let device = m.heard(found.to_owned())
+        let .Some(area) = m.vowel_field_area(device) else { return .None }
+        if x < area.x || x > area.x + area.w || y < area.y || y > area.y + area.h { return .None }
+        return .PictureHandle { id: device.id, index: vowel_field_held(m, device, x, y) }
+    }
     // Only the bar below the half circle takes the pointer there.
     if found.kind == catalog.STEREO_TOOL { return .PictureHandle { id: found.id, index: catalog.ST_MONO_BELOW.to_u32() } }
     if found.kind == catalog.DISTORTION { return m.grab_border(m.heard(found.to_owned()), x, y) }
     if !(has_levels(found.kind) || found.kind == catalog.GATE || found.kind == catalog.LEVELLER || found.kind == catalog.TRANSIENT_SHAPER
         || found.kind == catalog.DE_ESSER || found.kind == catalog.THROW || found.kind == catalog.MICROPHONE
-        || found.kind == catalog.REVERB || found.kind == catalog.NOTE_PASS) { return .None }
+        || found.kind == catalog.REVERB || found.kind == catalog.NOTE_PASS || found.kind == catalog.CLIPPER || found.kind == catalog.DUCKER) { return .None }
     let device = m.heard(found.to_owned())
     let .Some(c) = m.picture_plot(device) else { return .None }
+    if device.kind == catalog.CLIPPER { return clipper_grab(c, device, x, y) }
+    if device.kind == catalog.DUCKER { return duck_grab(device, c, x, y) }
     if device.kind == catalog.LEVELLER {
         let plot = ride_plot(c.x - PLOT_X, c.y - PLOT_Y, c.w + PLOT_X + 8.0, c.h + PLOT_Y + 20.0)
         if x < plot.x || x > plot.x + plot.w + 6.0 || y < plot.y - HANDLE_NEAR || y > plot.y + plot.h + HANDLE_NEAR { return .None }
@@ -166,6 +181,10 @@ pub fn Model.drag_picture(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) 
     if x.kind == catalog.DISTORTION { m.drag_border(id, index, d, t); return }
     if x.kind == catalog.TRANSIENT_SHAPER { m.drag_hit(x, index, d, t); return }
     if x.kind == catalog.DE_ESSER { m.drag_marks(x, index, d, t); return }
+    if x.kind == catalog.NOTE_HOLD { m.drag_hold_keys(id, d, t); return }
+    if x.kind == catalog.ROOM { m.drag_room_response(id, index, d, t); return }
+    if x.kind == catalog.MULTIBAND { m.drag_multiband_border(id, index, d, t); return }
+    if x.kind == catalog.VOWEL { m.drag_vowel_field(id, index, t); return }
     let .Some(c) = m.picture_plot(x) else { return }
     let .Some((p, stored)) = m.setting(id, index) else { return }
     if x.kind == catalog.LEVELLER {
@@ -176,6 +195,18 @@ pub fn Model.drag_picture(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) 
         return
     }
     let old = m.held_from(m.setting_control(id, index)) ?? stored
+    if x.kind == catalog.CLIPPER {
+        let want = clipper_drag(c, d, t, index, old)
+        let _ = write_setting(mut m, id, index, std.f64.clamp(three_digits(want), p.min, p.max))
+        return
+    }
+    if x.kind == catalog.DUCKER {
+        let part = if duck_sideways(index) { (t.x - d.x) / c.w } else { (t.y - d.y) / c.h }
+        if part == 0.0 { return }
+        let want = old + part * (if index.to_u64() == catalog.DUCK_SHAPE { 200.0 } else { 100.0 }) * if d.shift { 0.1 } else { 1.0 }
+        let _ = write_setting(mut m, id, index, std.f64.clamp(three_digits(want), p.min, p.max))
+        return
+    }
     if x.kind == catalog.THROW {
         if t.y == d.y { return }
         let want = old - (t.y - d.y) * (if d.shift { 0.1 } else { 1.0 }) * -THROW_LOW / throw_levels_h(c.h + PLOT_Y + 20.0)
@@ -228,14 +259,17 @@ pub fn Model.picture_hint(m: Model, index: u32) -> str {
         return "Drag sideways for how hard you play, up or down for how loud it comes out. Hold Shift first for fine changes."
     }
     if kind == catalog.PHASEFIT { return "Drag the wave sideways to delay this track. Hold Shift first for fine changes." }
+    if kind == catalog.NOTE_HOLD { return "Drag sideways: only keys left of the line hold, the others play freely. Hold Shift first for fine changes." }
+    if kind == catalog.CLIPPER { return "Drag left for more knee, or move the flat part up or down for the ceiling." }
     if kind == catalog.DISTORTION { return "Drag sideways to move the border between two ranges. Hold Shift first for fine changes." }
     if kind == catalog.NOTE_PASS {
         return if index == WHICH_FIELD { "Drag to move the field. What lies in it plays. Hold Shift first for fine changes." }
             else { "Drag for the $name. Hold Shift first for fine changes. Double-click to type it." }
     }
     let sideways = if kind == catalog.DE_ESSER { index == catalog.DE_ESS_FREQ.to_u32() }
-        else if kind == catalog.LEVELLER || kind == catalog.TRANSIENT_SHAPER || kind == catalog.THROW { false }
-        else { index == threshold_of(kind) || kind == catalog.GATE || kind == catalog.MAKE_ROOM || kind == catalog.REVERB || kind == catalog.STEREO_TOOL }
+        else if kind == catalog.DUCKER { duck_sideways(index) }
+        else if kind == catalog.MULTIBAND || kind == catalog.LEVELLER || kind == catalog.TRANSIENT_SHAPER || kind == catalog.THROW { false }
+        else { index == threshold_of(kind) || kind == catalog.GATE || kind == catalog.MAKE_ROOM || kind == catalog.REVERB || kind == catalog.STEREO_TOOL || kind == catalog.ROOM }
     "Drag ${if sideways { "sideways" } else { "up or down" }} for the $name. Hold Shift first for fine changes."
 }
 
@@ -301,7 +335,19 @@ priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Devic
             if x.kind == catalog.NOTE_PASS { draw_which_notes(mut v, m, x, stored, g.w, g.h); return }
             if x.kind == catalog.STEREO_TOOL { draw_stereo_field(mut v, m, x, g.w, g.h); return }
             if x.kind == catalog.DYNAMIC_EQ { draw_dynamic_eq_curve_show(mut v, m, stored, g.w, g.h); return }
+            if x.kind == catalog.VOLUME_SHAPE { draw_volume_shape_line_show(mut v, m, stored, g.w, g.h); return }
+            if x.kind == catalog.VOWEL { draw_vowel_field(mut v, m, stored, g.w, g.h); return }
+            if x.kind == catalog.TREMOLO { tremolo_light_show(mut v, m, stored, g.w, g.h); return }
+            if x.kind == catalog.ROOM { room_response_show(mut v, m, x, g.w, g.h); return }
+            if x.kind == catalog.NOTE_HOLD { hold_keys_show(mut v, m, x, g.w, g.h); return }
+            if x.kind == catalog.MULTIBAND {
+                v.stack("lanes-place", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: g.x.to_f32(), top: g.y.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+                    draw_multiband_lanes(mut v, m, stored, g.wide, g.high)
+                }
+                return
+            }
             v.decorative()
+            if x.kind == catalog.SATURATOR { draw_saturator_bend(mut v, m, x, g.w, g.h); return }
             if x.kind == catalog.BODY { draw_wooden_body(mut v, m, x, g.w, g.h); return }
             if x.kind == catalog.SPACE { draw_space_show(mut v, m, x, g.w, g.h); return }
             if x.kind == catalog.GATE { draw_gate_marks(mut v, m, stored, g.w, g.h) }
@@ -309,14 +355,17 @@ priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Devic
             else if x.kind == catalog.REVERB { draw_reverb_tail(mut v, m, g, x, true) }
             else if x.kind == catalog.CROWD { crowd_particle_field(mut v, m, stored, g.w, g.h) }
             else if x.kind == catalog.BITCRUSHER { draw_bitcrusher(mut v, m, x, g.w, g.h) }
-            else if x.kind == catalog.SATURATOR { draw_wave(mut v, g, x) }
+            else if x.kind == catalog.DRUM_BUS { drum_bus_hit_show(mut v, m, stored, g.w, g.h) }
+            else if x.kind == catalog.DOUBLER { draw_doubler_shadows(mut v, m, x, g.w, g.h) }
+            else if x.kind == catalog.CLIPPER { draw_clipper_curve_show(mut v, m, m.heard(stored), g.w, g.h) }
+            else if x.kind == catalog.PITCHER { draw_harmony_voices(mut v, m, stored, g.w, g.h) }
             else if x.kind == catalog.GRAINS { draw_grain_cloud(mut v, m, x, g.w, g.h) }
             else if x.kind == catalog.ROTARY { draw_rotary(mut v, m, x, g.w, g.h) }
             else if x.kind == catalog.SPECTRAL { freeze_field_show(mut v, m, m.heard(stored), g.w, g.h) }
             else if x.kind == catalog.AROUND { around_head_show(mut v, m, stored, g.w, g.h) }
             else if x.kind == catalog.SINGBACK { draw_sing_back(mut v, m, x, g.w, g.h) }
         }
-        if has_levels(x.kind) || x.kind == catalog.AROUND || x.kind == catalog.GATE || x.kind == catalog.LEVELLER || x.kind == catalog.MICROPHONE || x.kind == catalog.DYNAMIC_EQ || x.kind == catalog.REVERB { v.on_input(|move e| { pointer(m, e, .Curve) }) }
+        if has_levels(x.kind) || x.kind == catalog.AROUND || x.kind == catalog.GATE || x.kind == catalog.LEVELLER || x.kind == catalog.MICROPHONE || x.kind == catalog.DYNAMIC_EQ || x.kind == catalog.REVERB || x.kind == catalog.ROOM || x.kind == catalog.MULTIBAND || x.kind == catalog.CLIPPER { v.on_input(|move e| { pointer(m, e, .Curve) }) }
     }
 }
 
@@ -423,17 +472,6 @@ pub fn echoes(v: [f64], bpm: f64, beats: f64) -> Vec<(f64, f64, bool)> {
 
 // Full level is a little inside, because the output can go above it.
 priv fn wave_part(value: f64) -> f64 { 0.5 - value * 0.42 }
-
-/// Two periods of a wave before and after the saturator.
-priv fn draw_wave(mut v: ui.View<Msg>, g: Plot, x: session.Device) {
-    let wave = fx.picture_saturated(x.params, STROKES / 2)
-    for (value, text) in [(1.0f64, "0 dB"), (0.0, ""), (-1.0, "0 dB")] { rung(mut v, g, wave_part(value), text) }
-    let n = wave.len()
-    let last = n - 1
-    effect_line(mut v, "before", g, [(g.across(i.to_f64() / 200.0), g.down(wave_part(fx.picture_wave(2.0 * i.to_f64() / 200.0)))) for i in 0..201u64], FILL, 1.0)
-    effect_line(mut v, "after", g, [(g.across(i.to_f64() / last.to_f64()), g.down(wave_part(wave[i]))) for i in 0..n], g.ink(LINK), 2.0)
-    legend(mut v, g, "Before", "After")
-}
 
 // Even steps from 0, or even octaves from anything else.
 priv fn scale_part(value: f64, low: f64, high: f64) -> f64 { if low > 0.0 { 1.0 - std.f64.ln(value / low) / std.f64.ln(high / low) } else { 1.0 - value / high } }

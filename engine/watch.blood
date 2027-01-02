@@ -8,6 +8,10 @@ pub const WATCHED: u64 = 8 + 2 * meter.SPECTRUM_BANDS
 pub const DEEP_HEARD: u64 = 2
 /// And for Resonators: how loud each one rang.
 pub const RESON_RINGS: u64 = 6
+/// And for a multiband compressor: four cuts, then four levels.
+pub const MULTIBAND_HEARD: u64 = 8
+/// And for Tremolo and pan: where it is in its turn, and the turns a second.
+pub const TREMOLO_HEARD: u64 = 2
 /// How long the levels of the bands of Distortion take to follow, in seconds.
 priv const BANDS_HEARD_S: f64 = 0.15
 
@@ -33,6 +37,9 @@ priv struct Watch {
     glue: [f32; 2] = [0.0; 2]
     /// How loud each band of Distortion made the sound lately, as a mean square. 0 for other effects.
     ranges: [f64; 3] = [0.0; 3]
+    /// For a multiband compressor: the most each band turned down, and its loudest peak, since the last read.
+    band_cut: [f32; 4] = [0.0; 4]
+    band_level: [f32; 4] = [-120.0; 4]
     rate: f64
     /// The most it turned down since the last read, in dB, and the peak of the sound it goes by.
     cut: f32 = 0.0
@@ -118,6 +125,15 @@ priv fn watch_bands(mut w: Watch, sums: [f64; 3], n: u64) {
     }
 }
 
+/// Keeps the most each band of a multiband compressor did since the last read.
+@budget(max_heap_allocs: 0)
+priv fn hear_bands(mut w: Watch, d: fx.Device) {
+    for band in 0..4u32 {
+        w.band_cut[band.to_u64()] = std.num.max(w.band_cut[band.to_u64()], std.num.max(0.0, d.band_cut(band)))
+        w.band_level[band.to_u64()] = std.num.max(w.band_level[band.to_u64()], d.band_level(band))
+    }
+}
+
 /// Ends a run of `n` frames, at most `STEP`. What did not go through the effect counts as silence.
 @budget(max_heap_allocs: 0)
 priv fn settle_watch(mut w: Watch, n: u64) {
@@ -146,6 +162,8 @@ priv fn rest_watch(mut w: Watch) {
     w.rings = [0.0; 6]
     w.glue = [0.0; 2]
     w.ranges = [0.0; 3]
+    w.band_cut = [0.0; 4]
+    w.band_level = [-120.0; 4]
     w.cut = 0.0
     w.peak = 0.0
     w.peak_in = 0.0
@@ -182,6 +200,10 @@ priv fn numbers_behind(kind: u32) -> u64 {
         catalog.STEREO_TOOL => fx.STEREO_HEARD
         catalog.STOPPER => fx.REEL_HEARD
         catalog.LIVE_TUNE => fx.LIVE_TUNE_HEARD
+        catalog.MULTIBAND => MULTIBAND_HEARD
+        catalog.TREMOLO => TREMOLO_HEARD
+        catalog.VOLUME_SHAPE => fx.VSHAPE_HEARD
+        catalog.PITCHER => fx.HARMONY_HEARD
         catalog.GATE | catalog.BUS_GLUE => 2
         catalog.BADLINE | catalog.BODY | catalog.CHORUS | catalog.FLANGER | catalog.PHASER => 1
         _ => 0
@@ -198,7 +220,9 @@ priv fn numbers_behind(kind: u32) -> u64 {
 /// each band; for Glue what the middle and the sides lost; for Distortion the level of each of its three bands in dB; for Deep
 /// end the tone that it adds; for Throw what `fx.Device.throw_marks` says, with the echo in dB; for Width what the two
 /// `fx.WidthEar` heard, before and after it; for the stereo tool what `fx.StereoEar` heard; for Stop and start what
-/// `fx.Device.read_reel` says; for live tuning the sung pitch and the one that came out, as MIDI numbers, 0 in a pause.
+/// `fx.Device.read_reel` says; for live tuning the sung pitch and the one that came out, as MIDI numbers, 0 in a pause;
+/// for a multiband compressor four cuts and then four levels; for Tremolo and pan the place in its turn and the turns a second;
+/// for Volume shape what `fx.Device.shape_hits` says; for Harmony what `fx.Device.read_harmony` says.
 /// For a sampler or a granular instrument it writes where each voice or grain is in the recording, from 0 to 1. See `synth.Instrument.heads`.
 /// For an instrument from an SF2, SFZ or other file it writes the zones that sound, see `synth.Instrument.zones_now`.
 pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
@@ -232,7 +256,20 @@ pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
     if kind == catalog.DISTORTION { for i in 0..3u64 { out[WATCHED + i] = peak_db(std.f64.sqrt(e.watch[0].ranges[i]).to_f32()) } }
     if kind == catalog.SURROUND_WIDTH { for i in 0..2u64 { e.watch[0].wide[i].read(mut out[WATCHED + i * fx.WIDTH_HEARD..]) } }
     if kind == catalog.STEREO_TOOL { e.watch[0].sides.read(mut out[WATCHED..]) }
+    if kind == catalog.MULTIBAND {
+        for i in 0..4u64 {
+            out[WATCHED + i] = std.mem.replace(mut e.watch[0].band_cut[i], 0.0)
+            out[WATCHED + 4 + i] = std.mem.replace(mut e.watch[0].band_level[i], -120.0)
+        }
+    }
     if unit is .Some(i) {
+        if kind == catalog.TREMOLO {
+            let (at, hz) = e.units[i].device.tremolo_turn()
+            out[WATCHED] = at.to_f32()
+            out[WATCHED + 1] = hz.to_f32()
+        }
+        if e.units[i].device.shape_hits() is .Some(h) { for k in 0..fx.VSHAPE_HEARD { out[WATCHED + k] = h[k].to_f32() } }
+        if kind == catalog.PITCHER { e.units[i].device.read_harmony(mut out[WATCHED..]) }
         if kind == catalog.STOPPER { e.units[i].device.read_reel(mut out[WATCHED..]) }
         if kind == catalog.LIVE_TUNE {
             let (sung, came) = e.units[i].device.live_tune_heard()

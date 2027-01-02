@@ -62,6 +62,11 @@ https://github.com/rishabhx29/serumui
   - `app/crowd_people_show.blood`: the grains of `particle_field`.
   - `app/struck_show.blood`: `sparkline`, drawn as a line, so that the decay of each tone stays visible.
   - `app/string_section_show.blood`: the dots, their staggered walk and the triangle of each point from `agent_state_orb`.
+  - `app/doubler_shadows_show.blood`: the rows of `animated_list`, placed by the effect.
+  - `app/drum_bus_hit_show.blood`: the rings of `pulse_rings`, one on each attack.
+  - `app/strings_show.blood`: the end caps, the track and the dot of `animated_beam`.
+  - `app/strummed_guitar_show.blood`: `highlight_grid`, with one plate for each string.
+  - `app/tremolo_light_show.blood`: the wash of light of `magic_card`, with the place and brightness of the tremolo.
   - Also: `app/choir_show.blood`, `app/face_drone_show.blood`, `app/face_drum_synth_show.blood`, `app/rotary_show.blood`, `app/sing_back_loop_show.blood`.
   Its licence:
 

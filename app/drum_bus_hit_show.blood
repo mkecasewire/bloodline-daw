@@ -1,18 +1,18 @@
 /// Drum bus reads the history of peaks that the open effect already keeps. No timer of its own.
 namespace app;
 
-priv struct DrumHit { age: f64, strength: f64 }
+priv struct BusHit { age: f64, strength: f64 }
 
 // A rise of 6 dB since the last report counts as a hit. Keep the newest three.
 // Once the history is full we no longer know what came before its first peak.
-priv fn drum_hits(history: [Passed]) -> Vec<DrumHit> {
-    let hits: Vec<DrumHit> = []
+priv fn drum_hits(history: [Passed]) -> Vec<BusHit> {
+    let hits: Vec<BusHit> = []
     for age in 0..history.len() {
         let i = history.len() - 1 - age
         let now = history[i].before
         if now < -72.0 || (i == 0 && history.len() == KEPT_CUTS) { continue }
         if i > 0 && now < history[i - 1].before + 6.0 { continue }
-        hits.push(DrumHit { age: age.to_f64() / 30.0, strength: std.f64.clamp((now + 72.0) / 72.0, 0.0, 1.0) })
+        hits.push(BusHit { age: age.to_f64() / 30.0, strength: std.f64.clamp((now + 72.0) / 72.0, 0.0, 1.0) })
         if hits.len() == 3 { break }
     }
     hits
@@ -39,7 +39,7 @@ priv fn drum_bus_hit_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f
     let p = x.params
     let reach = std.f64.min(w, h) * 0.44
     let live = x.on && x.id == e.device && (e.at(PEAK_IN) > SILENT || e.at(PEAK_OUT) > SILENT)
-    let hits: Vec<DrumHit> = if live { drum_hits(e.passed) } else { [] }
+    let hits: Vec<BusHit> = if live { drum_hits(e.passed) } else { [] }
     let hit = p[catalog.DB_HIT.to_u64()] / 100.0
     let rough = (p[catalog.DB_DRIVE.to_u64()] + p[catalog.DB_CRUNCH.to_u64()]) / 200.0
     let damp = p[catalog.DB_DAMP.to_u64()] / catalog.DB_DAMP_OFF

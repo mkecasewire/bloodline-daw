@@ -47,8 +47,6 @@ priv const BLOCK_TOP_H: f64 = 17.0
 // Blocks narrower than this on average go on two lines.
 priv const SLIM_BLOCK: f64 = 27.0
 priv const BEAT_CARD_H: f64 = 50.0
-/// A chosen button: with the blue of our buttons its words are too pale in the dark themes.
-priv const BEAT_CHOSEN: u32 = 0x0A1830
 priv const CUT_BEATS: [f64; 5] = [0.0, 1.0, 0.5, 0.25, 0.125]
 
 // Ideas
@@ -339,7 +337,7 @@ priv fn beat_draw_block(mut v: ui.View<Msg>, m: Model, c: session.Clip, x: Hit, 
 
 priv fn beat_theme(m: Model) -> poraui.theme.Theme {
     let t = pora_theme(m)
-    t.accent = pora(BEAT_CHOSEN)
+    t.accent = pora(CHOSEN_TOOL)
     t
 }
 

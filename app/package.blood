@@ -40,6 +40,8 @@ Package {
         Dep { name: "drip", caps: [.Fs] },
         // How a recording is cut into a wavetable.
         Dep { name: "synth", caps: [.Fs] },
+        // The rooms of Room, for its picture.
+        Dep { name: "convolve", caps: [.Fs] },
         // What an instrument does with a note that was taken apart.
         Dep { name: "resynth", caps: [.Fs] },
         // The voice of the FM synth, for the picture of its wave.

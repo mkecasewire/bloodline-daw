@@ -23,7 +23,7 @@ priv fn strum_highlight_grid(mut v: ui.View<Msg>, m: Model, notes: [i32; 6], str
     let cell_h = 70.0 / (rows - 1).to_f64() - gap
     let name = strum_name(notes, m.song.song_key())
     let title = m.prefs.notes.shown(name)
-    let plate_sid = v.style(ui.Style { bg: .Some(rgb(0x89f7d0).with_alpha(0.84)), radius: 4.0, blocks_input: false })
+    let plate_sid = v.style(ui.Style { bg: .Some(rgb(STRUM_PLATE).with_alpha(0.84)), radius: 4.0, blocks_input: false })
     let plate_ink_sid = v.style(ui.Style { bg: .Some(rgb(STRUM_WOOD.glow)), radius: 2.0, blocks_input: false })
     wood_sheet(mut v, 450.0, 54.0, 194.0, 29.0) { mut v =>
         write(mut v, title, 0.0, 0.0, 194.0, 28.0, STRUM_WOOD.glow, ui.Font.sized(20.0, ui.FACE_BOLD))

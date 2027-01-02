@@ -10,8 +10,8 @@ pub enum VowelFieldMsg {
     Hold
 }
 
-/// Soft colours of U, O, A, E and I, in that order.
-priv const VOWEL_INK: [u32; 5] = [0x7A9BB8, 0xC4A06A, 0xC47A7A, 0x7AAA7A, 0x6A9A9A]
+/// The track colours of U, O, A, E and I, in that order.
+priv const VOWEL_INK: [u32; 5] = [5, 1, 0, 3, 4]
 /// Hue of the colour area under the vowels.
 priv const VOWEL_HUE: f32 = 28.0
 priv const VOWEL_PAD: f64 = 22.0
@@ -286,7 +286,7 @@ priv fn vowel_field_nearest(f1: f64, f2: f64, voice: u64, size: f64, steps: bool
 priv fn vowel_field_paint(mut ctx: ui.canvas.Ctx, x: session.Device, voice: u64, size: f64, f1_lo: f64, f1_hi: f64, f2_lo: f64, f2_hi: f64, w: f64, h: f64, movement: u64) {
     for i in 0..5u64 {
         let (px_, py) = vowel_field_xy(i.to_f64(), voice, size, f1_lo, f1_hi, f2_lo, f2_hi, w, h)
-        ctx.arc(ui.canvas.Pt.new(px_.to_f32(), py.to_f32()), 16.0, 0.0, std.f32.TAU, ui.canvas.StrokeStyle { width: 18.0, ink: rgb(VOWEL_INK[i]).with_alpha(0.35) })
+        ctx.arc(ui.canvas.Pt.new(px_.to_f32(), py.to_f32()), 16.0, 0.0, std.f32.TAU, ui.canvas.StrokeStyle { width: 18.0, ink: track_colour(VOWEL_INK[i]).with_alpha(0.35) })
     }
     if movement == 0 {
         for i in 0..4u64 {

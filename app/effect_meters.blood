@@ -71,6 +71,16 @@ pub struct EffectMeters {
     pub field: StereoField = StereoField {}
     /// Where the reel of Stop and start is.
     reel: StopReel = StopReel {}
+    /// For Tremolo and pan: where it was in its turn, the turns a second, and the time of that report in seconds.
+    pub turn: Vec<f64> = []
+    /// Last three seconds of each Patchwork box, the newest last.
+    pub patch_rows: Vec<Vec<f32>> = []
+    /// For a multiband compressor: four cuts of each report, the newest last.
+    pub recent_bands: Vec<f32> = []
+    /// The newest four cuts, then four levels, of a multiband compressor.
+    pub band_now: Vec<f32> = []
+    /// The voices of Harmony lately.
+    harmony: HarmonyStaff = HarmonyStaff {}
     /// What the pointer or the arrow keys read in the picture of Bass and air or Distortion.
     pub chart: poraui.ChartState = poraui.ChartState.new()
 }
@@ -97,6 +107,7 @@ pub fn Model.check_watch(mut m: Model) {
     m.width_seen.set(WidthSeen.new())
     m.heard_hits = HeardHits {}
     m.live_tune_lines = LiveTuneLines {}
+    m.volume_shape_line.set(VolumeShapeLineSeen.new())
     // What was heard before the panel was closed is older than the picture says.
     m.throwing.seen.set(ThrowSeen {})
     m.ask(WATCH, open.to_f64())
@@ -116,6 +127,8 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     if m.take_heads(device, values) { return true }
     if m.song.device(m.effect_meters.device) is .Some(x) && x.kind == catalog.SAMPLED { return m.take_zones(device, values) }
     if device == 0 && values.is_empty() {
+        // Between two notes Patchwork reports nothing. Its boxes gave silence then, so their history goes on.
+        if m.rest_patch_show() { m.stale = true }
         if !m.effect_meters.values.is_empty() {
             m.effect_meters.values = []
             m.effect_meters.recent = []
@@ -129,6 +142,11 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
             m.effect_meters.ranges = []
             m.effect_meters.field.clear()
             m.effect_meters.reel = StopReel {}
+            m.effect_meters.turn = []
+            m.effect_meters.recent_bands = []
+            m.effect_meters.band_now = []
+            m.effect_meters.harmony = HarmonyStaff {}
+            m.volume_shape_line.set(VolumeShapeLineSeen.new())
             m.ride_seen.set(RideSeen.new())
             m.deep_line.set(DeepLine.new())
             m.glue_seen.set(GlueSeen.new())
@@ -142,6 +160,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     if found.kind == catalog.PATCHWORK {
         if values.len() != catalog.PATCH_COUNT.to_u64() || !values.all({ y => y >= 0.0 && y <= 4.0 }) { return false }
         m.effect_meters.values = values.to_vec()
+        m.keep_patch_show(values)
         m.stale = true
         return true
     }
@@ -170,6 +189,10 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
         catalog.STEREO_TOOL => more.len() == fx.STEREO_HEARD
         catalog.STOPPER => more.len() == fx.REEL_HEARD && valid_reel(more)
         catalog.LIVE_TUNE => more.len() == fx.LIVE_TUNE_HEARD && more.all({ y => y >= 0.0 && y <= 127.0 })
+        catalog.MULTIBAND => more.len() == LANE_HEARD
+        catalog.TREMOLO => more.len() == 2
+        catalog.VOLUME_SHAPE => more.len() == fx.VSHAPE_HEARD
+        catalog.PITCHER => more.len() == fx.HARMONY_HEARD && more[0] >= 0.0 && more[1..].all({ y => y == -1.0 || (y >= 0.0 && y <= 150.0) })
         catalog.BODY => more.len() == 1 && more[0] >= 0.0
         catalog.BADLINE | catalog.CHORUS | catalog.FLANGER | catalog.PHASER => more.len() == 1
         _ => false
@@ -182,6 +205,10 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     let moved = m.see_throw(x, values) || x.kind != catalog.THROW || m.effect_meters.values != values[..WATCHED].to_vec()
     let settings = x.params.clone()
     let quiet = values[LEVEL_IN] <= SILENT.to_f32()
+    if x.kind == catalog.PITCHER && !more.is_empty() {
+        if quiet && m.effect_meters.values == values[..WATCHED].to_vec() && m.effect_meters.settings == settings { return true }
+        harmony_listen(mut m.effect_meters.harmony, more, quiet)
+    }
     if x.kind == catalog.STOPPER && !more.is_empty() {
         let rest = quiet && values[LEVEL_OUT] <= SILENT.to_f32()
         if rest && m.effect_meters.values == values[..WATCHED].to_vec() && m.effect_meters.settings == settings { return true }
@@ -204,6 +231,14 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     m.effect_meters.room = if x.kind == catalog.MAKE_ROOM { more.to_vec() } else { [] }
     m.effect_meters.added = if x.kind == catalog.WARMTH { more.to_vec() } else { [] }
     m.effect_meters.ranges = if x.kind == catalog.DISTORTION { more.to_vec() } else { [] }
+    if x.kind == catalog.MULTIBAND && !more.is_empty() {
+        let before = if quiet { 0 } else { std.num.min(KEPT_CUTS - 1, m.effect_meters.recent_bands.len() / 4) }
+        let bands = m.effect_meters.recent_bands[m.effect_meters.recent_bands.len() - before * 4..].to_vec()
+        if !quiet { for y in more[..4] { bands.push(y) } }
+        m.effect_meters.recent_bands = move bands
+        m.effect_meters.band_now = if quiet { [] } else { more.to_vec() }
+    }
+    if x.kind == catalog.TREMOLO { m.effect_meters.turn = if more.is_empty() { [] } else { [more[0].to_f64(), more[1].to_f64(), m.clock.now.to_f64() / 1000000000.0] } }
     if x.kind == catalog.SPACE { m.light_space(values[PEAK_IN].to_f64()) }
     m.effect_meters.whistle = if x.kind == catalog.BODY && values.len() > WATCHED { values[WATCHED].to_f64() } else { 0.0 }
     if goes_round(x.kind) && values.len() > WATCHED { m.take_turn(values[WATCHED].to_f64(), !quiet || values[LEVEL_OUT] > SILENT.to_f32()) }
@@ -216,6 +251,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     m.hear_hits(x, more)
     m.see_deep_line(x, more)
     m.see_glue(x, more)
+    m.see_volume_shape(x, more)
     m.see_width(x, more)
     m.hear_live_tune(x, more)
     if x.kind == catalog.STEREO_TOOL { if quiet || more.is_empty() { m.effect_meters.field.clear() } else { m.effect_meters.field.hear(more) } }
@@ -230,8 +266,10 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
 }
 
 fn EffectMeters.at(e: EffectMeters, place: u64) -> f64 {
-    if e.values.len() == WATCHED { e.values[place].to_f64() } else { if place == CUT { 0.0 } else { SILENT } }
+    if e.values.len() >= WATCHED { e.values[place].to_f64() } else { if place == CUT { 0.0 } else { SILENT } }
 }
+
+fn EffectMeters.level_in(e: EffectMeters) -> f64 { e.at(LEVEL_IN) }
 
 /// How much louder the effect makes the sound, in dB, once three seconds were heard with the settings as they are.
 pub fn EffectMeters.louder(e: EffectMeters) -> Option<f64> {

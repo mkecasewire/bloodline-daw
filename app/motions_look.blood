@@ -6,13 +6,13 @@ pub const MOTION_LOOK_W: f64 = 320.0
 priv const PICS_H: f64 = 28.0
 priv const TURN_H: f64 = 88.0
 priv const SLIDER_H: f64 = 48.0
-priv const SELECT_H: f64 = 40.0
+priv const MOTION_SELECT_H: f64 = 40.0
 priv const SOURCE_H: f64 = 20.0
 priv const TURN_N: u64 = 33
 
 /// Height of the look above the lists of the panel.
 pub fn look_h(m: Model, of: session.Control, now: session.Motion) -> f64 {
-    8.0 + PICS_H + TURN_H + SLIDER_H + SELECT_H + if source_of(m, of, now).is_some() { SOURCE_H } else { 0.0 }
+    8.0 + PICS_H + TURN_H + SLIDER_H + MOTION_SELECT_H + if source_of(m, of, now).is_some() { SOURCE_H } else { 0.0 }
 }
 
 /// Where the running point is in the round, from 0 to 1, and the value the control has.
@@ -174,7 +174,7 @@ priv fn draw_amount(mut v: ui.View<Msg>, m: Model, of: session.Control, now: ses
 
 priv fn draw_selects(mut v: ui.View<Msg>, m: Model, of: session.Control, now: session.Motion, w: f64, theme: poraui.theme.Theme) {
     let half = (w - 8.0) / 2.0
-    v.row("selects", ui.Box { w: px(w), h: px(SELECT_H), gap: 8.0 }) { mut v =>
+    v.row("selects", ui.Box { w: px(w), h: px(MOTION_SELECT_H), gap: 8.0 }) { mut v =>
         let look = m.motion_look.view()
         poraui.select(mut v, "shape", "Shape", look.shape, theme, poraui.Picker { width: half.to_f32(), rows: 8, row_height: 22.0 }) { move event =>
             Msg.MotionPick { which: 0, event }

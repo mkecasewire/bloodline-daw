@@ -62,7 +62,7 @@ priv fn bloodsound_keys(mut c: ui.canvas.Ctx, w: f64, h: f64, from: u64, to: u64
         let x1 = w * (i + 1.0) / n
         let black = k % 12 is 1 | 3 | 6 | 8 | 10
         let in_range = k.to_u32() >= low && k.to_u32() <= high
-        let colour: u32 = if lit[k] { ON } else if in_range { if black { 0x3a3b3c } else { 0xdcdde0 } } else if black { 0x8e9092 } else { 0xc8c9ca }
+        let colour: u32 = if lit[k] { ON } else if in_range { if black { EBONY } else { IVORY } } else if black { FILL } else { SOFT_RULE }
         let high_key = if black { h * 0.62 } else { h }
         bloodsound_quad(mut c, x0, 0.0, x1, high_key, colour)
     }
