@@ -8,6 +8,8 @@ priv const BS_KNOB_LINE: f64 = 90.0
 pub struct BloodsoundFind {
     pub kind: u32 = 0
     pub query: str = ""
+    /// Track and home key for the host, which reads the phrase after the window yields the dock.
+    pub listen: Option<(u32, u32)> = .None
     /// 0 shows every instrument; otherwise one more than the group in `catalog.bloodsound_groups`.
     pub group: u64 = 0
 }
@@ -63,11 +65,21 @@ fn Model.step_bloodsound(mut m: Model, id: u32, by: i64) {
     let shown = m.bloodsound_shown(kind)
     if shown.is_empty() { return }
     let now = std.f64.clamp(m.value_now(x, catalog.BS_INSTRUMENT), 0.0, catalog.bloodsound_count(kind).to_f64() - 1.0).to_u64()
-    let at = shown.find_index({ i => i == now }) ?? 0
-    let next = shown[std.num.clamp(at.to_i64() + by, 0, shown.len().to_i64() - 1).to_u64()]
+    let next = if shown.find_index({ i => i == now }) is .Some(at) {
+        shown[std.num.clamp(at.to_i64() + by, 0, shown.len().to_i64() - 1).to_u64()]
+    } else if by < 0 { shown[shown.len() - 1] } else { shown[0] }
     if next == now { return }
     m.tour_sound(id, catalog.BS_INSTRUMENT, now.to_f64(), next.to_f64())
+    m.hear_bloodsound(id)
+}
+
+fn Model.hear_bloodsound(mut m: Model, id: u32) {
+    if m.clock.playing { return }
+    let .Some(x) = m.song.device(id) else { return }
+    let .Some(entry) = catalog.bloodsound_at(x.kind, x.params[catalog.BS_INSTRUMENT.to_u64()].to_u64()) else { return }
+    let track = m.track_of(id)
     m.hear_phrase()
+    m.bloodsound_find.listen = .Some((track, std.num.clamp(entry.home, entry.low, entry.high)))
 }
 
 /// Search, groups, the instruments of the family as buttons, `across` in a row, and the chosen one with its range.

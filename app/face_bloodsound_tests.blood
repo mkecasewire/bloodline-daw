@@ -46,6 +46,7 @@ test "bs_find changing the instrument keeps what the song had set" {
     assert r.m.song.set_device_param(id, catalog.BS_LEVEL, 0.25)
     r.redraw()
     r.press_button("Tine piano")
+    assert r.m.sound_phrase().len() == 6
     assert r.m.song.device(id) is .Some(x) && x.params[0] == 5.0 && x.params[catalog.BS_LEVEL.to_u64()] == 0.25
 }
 
@@ -58,4 +59,18 @@ test "bs_find the eight windows still fit" {
             assert x >= 0.0 && y >= 0.0 && x + cw <= w && y + ch <= h
         }
     }
+}
+
+test "bs_find stepping through a filtered family auditions the first match on the edited track" {
+    let r = bloodsound_face(catalog.BS_PIANOS)
+    let .Some(d) = r.m.dock else { assert false; return }
+    let _ = on(mut r.m, .Bloodsound { msg: .Find { query: "Felt" } }, ui.Cmds.new())
+    let _ = on(mut r.m, .Bloodsound { msg: .Step { by: 1 } }, ui.Cmds.new())
+    assert r.m.song.device(d.device) is .Some(x) && x.params[0] == 3.0
+    assert r.m.effects.contains((HEAR_PHRASE, 1.0))
+    r.m.dock = .None
+    let words = r.m.sound_phrase()
+    let (low, high) = catalog.playable_range(catalog.BS_PIANOS, 3)
+    assert words.len() == 6 && words[0] == d.track.to_f64()
+    assert words[4] >= low.to_f64() && words[4] <= high.to_f64()
 }

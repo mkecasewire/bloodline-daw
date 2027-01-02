@@ -293,7 +293,7 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
             let before = if m.song.device(d.device) is .Some(x) { x.params[index.to_u64()] } else { value }
             let _ = write_setting(mut m, d.device, index, value)
             m.hand_follows(d.device, index, value)
-            if m.song.device(d.device) is .Some(x) && catalog.picks_bloodsound(x.kind, index) && before != value { m.hear_phrase() }
+            if m.song.device(d.device) is .Some(x) && catalog.picks_bloodsound(x.kind, index) && before != value { m.hear_bloodsound(d.device) }
         }
         .Follow { track } => {
             let before = if m.song.device(d.device) is .Some(x) { x.key_before } else { false }
