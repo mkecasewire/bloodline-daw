@@ -21,6 +21,8 @@ priv const WATCHED: u64 = PEAK_OUT + 1
 // The host reports about 29 times a second. The most of the last three seconds is shown, and after a change the loudness of
 // three seconds counts only once all of them came after it.
 priv const KEPT_CUTS: u64 = 90
+// Pictures of what passed show up to five seconds.
+priv const KEPT_PASSED: u64 = 145
 /// The scale of the bar, in dB.
 pub const CUT_RANGE: f64 = 24.0
 /// The quietest level behind the equaliser's curve, in dB.
@@ -91,6 +93,9 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     for y in values[WATCHED..] { if !y.is_finite() { return false } }
     let settings = x.params.clone()
     let quiet = values[LEVEL_IN] <= SILENT.to_f32()
+    // Another report of silence changes no picture once all that it can show is silent.
+    let rested = quiet && m.effect_meters.passed.len() == KEPT_PASSED && m.effect_meters.passed.view_of().all({ p => p.before <= SILENT && p.after <= SILENT && p.cut == 0.0 })
+        && m.effect_meters.values.view_of() == values[..WATCHED]
     m.effect_meters.steady = if quiet || settings != m.effect_meters.settings { 0 } else { std.num.min(1000, m.effect_meters.steady + 1) }
     m.effect_meters.settings = move settings
     // At rest, what was before is over too.
@@ -103,8 +108,8 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     m.measured_ears(device)
     m.hear_phase(x, values[WATCHED..])
     m.effect_meters.passed.push(Passed { before: values[PEAK_IN].to_f64(), after: values[PEAK_OUT].to_f64(), cut: values[CUT].to_f64() })
-    if m.effect_meters.passed.len() > KEPT_CUTS { m.effect_meters.passed = m.effect_meters.passed[m.effect_meters.passed.len() - KEPT_CUTS..].to_vec() }
-    m.stale = true
+    if m.effect_meters.passed.len() > KEPT_PASSED { m.effect_meters.passed = m.effect_meters.passed[m.effect_meters.passed.len() - KEPT_PASSED..].to_vec() }
+    m.stale = m.stale || !rested
     true
 }
 

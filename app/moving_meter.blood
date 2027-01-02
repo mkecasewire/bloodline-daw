@@ -85,7 +85,7 @@ priv fn draw_moving_meter(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let h = m.editor_h() - TABS_H - TITLE_H - 11.0
     let high = h - METER_NAMES_H
     let e = m.effect_meters
-    let passed: Vec<Passed> = if e.device == x.id { e.passed.clone() } else { [] }
+    let passed: Vec<Passed> = if e.device == x.id { e.passed[e.passed.len() - std.num.min(KEPT_CUTS, e.passed.len())..].to_vec() } else { [] }
     let cuts = catalog.turns_down(x.kind)
     let bars: u64 = if cuts { 3 } else { 2 }
     let bar_w: f64 = if slim { METER_SLIM_BAR - 5.0 } else if cuts { 18.0 } else { 27.0 }

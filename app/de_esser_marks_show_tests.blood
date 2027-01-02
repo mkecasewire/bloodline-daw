@@ -1,0 +1,103 @@
+/// The marks of the de-esser against the effect itself, and its picture driven with real events.
+namespace app;
+
+// What the engine would report about a tone: one report for each thirtieth of a second, as `app_effect_meters` gets them.
+priv fn de_essed(hz: f64, db: f64, changes: [(u64, f64)]) -> Vec<Passed> {
+    let .Some(d) = move fx.Device.new(catalog.DE_ESSER, 48000.0) else { assert false; return [] }
+    for (index, value) in changes { assert d.set(index.to_u32(), value) }
+    let gain = std.f64.pow(10.0, db / 20.0)
+    let out: Vec<Passed> = []
+    for report in 0..30u64 {
+        // A third of a second of tone, then silence, then the tone again.
+        let on = report < 10 || report >= 20
+        let cut: f64 = 0.0
+        for block in 0..16u64 {
+            let left = [if on { (gain * std.f64.sin(std.f64.TAU * hz / 48000.0 * ((report * 16 + block) * 100 + i).to_f64())).to_f32() } else { 0.0f32 } for i in 0..100u64]
+            let right = left.clone()
+            d.process(mut left, mut right)
+            cut = std.f64.max(cut, d.reduction().to_f64())
+        }
+        out.push(Passed { before: if on { db } else { SILENT }, after: if on { db } else { SILENT }, cut })
+    }
+    out
+}
+
+test "a dull sound at the same level has no mark, and two hisses have one each" {
+    assert caught_in(de_essed(300.0, -6.0, [])).is_empty()
+    let marks = caught_in(de_essed(6500.0, -6.0, []))
+    assert marks.len() == 2 && marks[0].from == 0 && marks[1].from == 20
+}
+
+test "the range is the most that a mark can be high" {
+    for range in [3.0f64, 12.0] {
+        for c in caught_in(de_essed(6500.0, 0.0, [(catalog.DE_ESS_RANGE, range), (catalog.DE_ESS_THRESHOLD, -60.0)])) {
+            assert c.most <= range + 0.001 && c.most > range - 0.1
+        }
+    }
+}
+
+priv fn caught_cuts(cuts: [f64]) -> Vec<CaughtS> { caught_in([Passed { before: -10.0, after: -10.0, cut: x } for x in cuts]) }
+
+test "two that follow closely are two marks, and a wobble is one" {
+    assert caught_cuts([0.0, 6.0, 8.0, 7.0, 7.5, 0.0]) == [CaughtS { from: 1, to: 5, most: 8.0 }]
+    assert caught_cuts([6.0, 2.0, 1.0, 5.0, 0.05]) == [CaughtS { from: 0, to: 3, most: 6.0 }, CaughtS { from: 3, to: 4, most: 5.0 }]
+}
+
+priv fn hissing() -> (Rig, u32) {
+    let (r, id) = metered("De-esser")
+    for x in de_essed(6500.0, -6.0, []) { assert r.m.measured_effect(id, report_of(x.cut, x.before, x.before, x.after)) }
+    r.redraw()
+    (move r, id)
+}
+
+// Where a level and a frequency lie on the surface: the middle of the picture, and its right edge.
+priv fn marks_spot(r: Rig, db: f64, hz: f64) -> (f64, f64, f64, f64) {
+    let .Some(x) = r.m.song.device(edited(r)) else { assert false; return (0.0, 0.0, 0.0, 0.0) }
+    let .Some(b) = r.m.marks_frame(x.to_owned()) else { assert false; return (0.0, 0.0, 0.0, 0.0) }
+    let (ear, level) = marks_places(b.w, b.h)
+    (b.x + level.x + level.w / 2.0, b.y + marks_y(level, db), b.x + ear.x + ear.w * de_ess_hz_part(hz), b.y + ear.y + ear.h / 2.0)
+}
+
+test "the threshold, the range and the frequency are dragged in the picture, each as one undo step" {
+    let (r, _) = hissing()
+    let .Some(x) = r.m.song.device(edited(r)) else { assert false; return }
+    let .Some(b) = r.m.marks_frame(x.to_owned()) else { assert false; return }
+    let (middle, from, across, high) = marks_spot(r, -24.0, 6500.0)
+    let (_, to, further, _) = marks_spot(r, -40.0, 4000.0)
+    r.drag(0, (middle, from), (middle, to))
+    assert std.f64.abs(shown_value(r, catalog.DE_ESS_THRESHOLD) + 40.0) < 0.2
+    assert r.m.song.undo() && shown_value(r, catalog.DE_ESS_THRESHOLD) == -24.0
+    r.redraw()
+    r.drag(0, (across, high), (further, high))
+    assert std.f64.abs(shown_value(r, catalog.DE_ESS_FREQ) - 4000.0) < 30.0
+    assert r.m.song.undo() && shown_value(r, catalog.DE_ESS_FREQ) == 6500.0
+    r.redraw()
+    let edge = b.x + b.w - 14.0
+    r.drag(0, (edge, marks_spot(r, MARKS_LOW + 12.0, 6500.0).1), (edge, marks_spot(r, MARKS_LOW + 6.0, 6500.0).1))
+    assert std.f64.abs(shown_value(r, catalog.DE_ESS_RANGE) - 6.0) < 0.1 && shown_value(r, catalog.DE_ESS_THRESHOLD) == -24.0
+    assert r.m.song.undo() && shown_value(r, catalog.DE_ESS_RANGE) == 12.0
+    // A press beside the line brings it there.
+    r.redraw()
+    r.press(0, middle, to)
+    r.lift(0, middle, to)
+    assert std.f64.abs(shown_value(r, catalog.DE_ESS_THRESHOLD) + 40.0) < 0.2
+}
+
+test "Listen stands beside the picture and says that it is on" {
+    let (r, _) = hissing()
+    press_on(mut r, "Listen to what the de-esser takes away", 0)
+    assert shown_value(r, catalog.DE_ESS_LISTEN) == 1.0
+    press_on(mut r, "Listen to what the de-esser takes away", 0)
+    assert shown_value(r, catalog.DE_ESS_LISTEN) == 0.0
+}
+
+test "silence draws no frames once the picture shows nothing else" {
+    let (r, id) = hissing()
+    let quiet = report_of(0.0, SILENT, SILENT, SILENT)
+    quiet[quiet.len() - 2] = SILENT.to_f32()
+    quiet[quiet.len() - 1] = SILENT.to_f32()
+    for _ in 0..KEPT_PASSED + 1 { assert r.m.measured_effect(id, quiet) }
+    r.m.stale = false
+    assert r.m.measured_effect(id, quiet) && !r.m.stale
+    assert r.m.measured_effect(id, report_of(3.0, -6.0, -6.0, -9.0)) && r.m.stale
+}

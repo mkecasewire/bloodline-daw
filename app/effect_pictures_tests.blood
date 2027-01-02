@@ -31,8 +31,6 @@ test "each curve of levels is what its effect does to a steady sound" {
         (catalog.GATE, [(catalog.GATE_THRESHOLD, -20.0), (catalog.GATE_RATIO, 2.0), (catalog.GATE_FLOOR, -30.0)]),
         (catalog.LIMITER, []),
         (catalog.LIMITER, [(catalog.LIMIT_CEILING, -12.0)]),
-        (catalog.DE_ESSER, []),
-        (catalog.DE_ESSER, [(catalog.DE_ESS_FREQ, 5000.0), (catalog.DE_ESS_THRESHOLD, -40.0), (catalog.DE_ESS_RANGE, 20.0)]),
     ]
     for (kind, changes) in cases {
         for db in [-55.0f64, -44.0, -35.0, -24.0, -17.0, -9.0, 0.0] {
@@ -42,15 +40,13 @@ test "each curve of levels is what its effect does to a steady sound" {
                 assert d.set(index.to_u32(), value)
                 v[index] = value
             }
-            // A de-esser goes by the sound at its frequency only.
-            let turn = if kind == catalog.DE_ESSER { v[catalog.DE_ESS_FREQ] / 48000.0 } else { 0.0 }
             let gain = std.f64.pow(10.0, db / 20.0)
-            for block in 0..120u64 {
-                let left = [(gain * std.f64.cos(std.f64.TAU * turn * (block * 1000 + i).to_f64())).to_f32() for i in 0..1000u64]
+            for _ in 0..120u64 {
+                let left = [gain.to_f32() for _ in 0..1000u64]
                 let right = left.clone()
                 d.process(mut left, mut right)
             }
-            assert std.f64.abs(d.reduction().to_f64() - steady_cut(kind, v, db)) < (if kind == catalog.DE_ESSER { 0.6 } else { 0.01 })
+            assert std.f64.abs(d.reduction().to_f64() - steady_cut(kind, v, db)) < 0.01
         }
     }
 }
@@ -95,7 +91,6 @@ test "the handles for the strength follow the pointer, as one undo step" {
     for (name, kind, index, before, after, to, want) in [
         ("Compressor", catalog.COMPRESSOR, catalog.COMP_RATIO, 0.0f64, -13.5f64, -9.0f64, 2.0f64),
         ("Gate", catalog.GATE, catalog.GATE_RATIO, -42.0, -60.0, -50.0, 2.0),
-        ("De-esser", catalog.DE_ESSER, catalog.DE_ESS_RANGE, 0.0, -12.0, -6.0, 6.0),
     ] {
         let r = effects_rig()
         add_named(mut r, name)
@@ -133,7 +128,7 @@ test "a compressor that does nothing yet can be turned up by its handle" {
 }
 
 test "the threshold is held on its line and brought by a press beside it" {
-    for (name, kind) in [("Compressor", catalog.COMPRESSOR), ("Gate", catalog.GATE), ("Limiter", catalog.LIMITER), ("De-esser", catalog.DE_ESSER)] {
+    for (name, kind) in [("Compressor", catalog.COMPRESSOR), ("Gate", catalog.GATE), ("Limiter", catalog.LIMITER)] {
         let r = effects_rig()
         add_named(mut r, name)
         let index = threshold_of(kind).to_u64()
@@ -189,12 +184,6 @@ test "the dot shows what the engine measured" {
     assert r.m.measured_effect(id, report_of(4.0, -10.0, -12.0, -16.0))
     assert r.m.level_now(comp) == .Some((-10.0, -14.0))
     assert r.m.measured_effect(id, report_of(0.0, -70.0, -70.0, -70.0)) && r.m.level_now(comp).is_none()
-    add_named(mut r, "De-esser")
-    let .Some(y) = r.m.song.device(edited(r)) else { assert false; return }
-    let calm = y.to_owned()
-    assert r.m.measured_effect(calm.id, report_of(6.0, -3.0, -3.0, -6.0))
-    // 6 dB less means 8 dB over the threshold of -24.
-    assert r.m.level_now(calm) == .Some((-16.0, -22.0))
 }
 
 test "a picture never takes a setting's place, and goes first in a narrow window" {

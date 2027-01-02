@@ -22,13 +22,13 @@ priv const HIT_BEFORE: f64 = 0.03
 
 /// Whether a drawing stands right of the settings.
 priv fn has_drawing(kind: u32) -> bool {
-    kind == catalog.DUCKER || has_levels(kind) || kind == catalog.DELAY || kind == catalog.REVERB || kind == catalog.SATURATOR
+    kind == catalog.DUCKER || has_levels(kind) || kind == catalog.DE_ESSER || kind == catalog.DELAY || kind == catalog.REVERB || kind == catalog.SATURATOR
         || kind == catalog.BITCRUSHER || kind == catalog.TRANSIENT_SHAPER || kind == catalog.STEREO_TOOL || goes_round(kind)
 }
 
 /// Whether the picture is the level in against the level out.
 priv fn has_levels(kind: u32) -> bool {
-    kind == catalog.COMPRESSOR || kind == catalog.GATE || kind == catalog.LIMITER || kind == catalog.DE_ESSER
+    kind == catalog.COMPRESSOR || kind == catalog.GATE || kind == catalog.LIMITER
 }
 
 priv fn goes_round(kind: u32) -> bool { kind == catalog.CHORUS || kind == catalog.FLANGER || kind == catalog.PHASER }
@@ -62,11 +62,10 @@ priv const PLOT_Y: f64 = 6.0
 
 // Levels
 
-/// How much a compressor, gate, limiter or de-esser with these settings turns down a steady level, in dB. The tests hold it
+/// How much a compressor, gate or limiter with these settings turns down a steady level, in dB. The tests hold it
 /// to what `fx/` does.
 pub fn steady_cut(kind: u32, v: [f64], db: f64) -> f64 {
     if kind == catalog.LIMITER { return std.f64.max(0.0, db - v[catalog.LIMIT_CEILING]) }
-    if kind == catalog.DE_ESSER { return std.f64.min(v[catalog.DE_ESS_RANGE], std.f64.max(0.0, db - v[catalog.DE_ESS_THRESHOLD]) * DE_ESS_SLOPE) }
     if kind == catalog.GATE {
         return std.f64.min(-v[catalog.GATE_FLOOR], std.f64.max(0.0, v[catalog.GATE_THRESHOLD] - db) * (v[catalog.GATE_RATIO] - 1.0))
     }
@@ -76,8 +75,6 @@ pub fn steady_cut(kind: u32, v: [f64], db: f64) -> f64 {
     if over >= half { slope * over } else if over <= -half { 0.0 } else { slope * (over + half) * (over + half) / (4.0 * half) }
 }
 
-priv const DE_ESS_SLOPE: f64 = 0.75
-
 /// The lowest and the highest level of the picture, in dB. A limiter mostly gets sound that is too loud.
 priv fn level_range(kind: u32) -> (f64, f64) {
     if kind == catalog.LIMITER { return (-36.0, 12.0) }
@@ -86,15 +83,13 @@ priv fn level_range(kind: u32) -> (f64, f64) {
 
 /// The setting a line across the picture stands for: the threshold or the ceiling.
 priv fn threshold_of(kind: u32) -> u32 {
-    (if kind == catalog.GATE { catalog.GATE_THRESHOLD } else if kind == catalog.LIMITER { catalog.LIMIT_CEILING }
-        else if kind == catalog.DE_ESSER { catalog.DE_ESS_THRESHOLD } else { catalog.COMP_THRESHOLD }).to_u32()
+    (if kind == catalog.GATE { catalog.GATE_THRESHOLD } else if kind == catalog.LIMITER { catalog.LIMIT_CEILING } else { catalog.COMP_THRESHOLD }).to_u32()
 }
 
 /// The setting of the other handle: how strongly the effect turns down. A limiter has none.
 priv fn strength_of(kind: u32) -> Option<u32> {
     if kind == catalog.COMPRESSOR { return .Some(catalog.COMP_RATIO.to_u32()) }
     if kind == catalog.GATE { return .Some(catalog.GATE_RATIO.to_u32()) }
-    if kind == catalog.DE_ESSER { return .Some(catalog.DE_ESS_RANGE.to_u32()) }
     .None
 }
 
@@ -112,8 +107,9 @@ priv fn strength_spot(kind: u32, v: [f64]) -> (f64, f64) {
 pub fn Model.grab_handle(m: Model, x: f64, y: f64) -> Grab {
     let .Some(d) = m.dock else { return .None }
     let .Some(found) = m.song.device(d.device) else { return .None }
-    if d.instrument || !has_levels(found.kind) { return .None }
+    if d.instrument || !has_levels(found.kind) && found.kind != catalog.DE_ESSER { return .None }
     let device = m.heard(found.to_owned())
+    if device.kind == catalog.DE_ESSER { return m.grab_marks(device, x, y) }
     let .Some(c) = m.picture_plot(device) else { return .None }
     if x < c.x - HANDLE_NEAR || x > c.x + c.w + HANDLE_NEAR || y < c.y - HANDLE_NEAR || y > c.y + c.h + HANDLE_NEAR { return .None }
     if strength_of(device.kind) is .Some(index) {
@@ -130,6 +126,7 @@ pub fn Model.grab_handle(m: Model, x: f64, y: f64) -> Grab {
 pub fn Model.drag_picture(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) {
     let .Some(found) = m.song.device(id) else { return }
     let x = found.to_owned()
+    if x.kind == catalog.DE_ESSER { m.drag_marks(x, index, d, t); return }
     let .Some(c) = m.picture_plot(x) else { return }
     let .Some((p, stored)) = m.setting(id, index) else { return }
     let old = m.held_from(m.setting_control(id, index)) ?? stored
@@ -152,16 +149,14 @@ pub fn Model.drag_picture(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) 
     } else {
         if down == 0.0 { return }
         let cut = steady_cut(x.kind, v, high)
-        if x.kind == catalog.DE_ESSER { cut + down } else {
-            // What the threshold and the knee let through to be turned down.
-            let over = cut / std.f64.max(1.0e-9, 1.0 - 1.0 / old)
-            if old <= 1.0 {
-                v[index.to_u64()] = 2.0
-                over = 2.0 * steady_cut(x.kind, v, high)
-            }
-            if over <= 0.0 { return }
-            1.0 / std.f64.max(1.0 / p.max, 1.0 - std.f64.max(0.0, cut + down) / over)
+        // What the threshold and the knee let through to be turned down.
+        let over = cut / std.f64.max(1.0e-9, 1.0 - 1.0 / old)
+        if old <= 1.0 {
+            v[index.to_u64()] = 2.0
+            over = 2.0 * steady_cut(x.kind, v, high)
         }
+        if over <= 0.0 { return }
+        1.0 / std.f64.max(1.0 / p.max, 1.0 - std.f64.max(0.0, cut + down) / over)
     }
     let _ = write_setting(mut m, id, index, std.f64.clamp(three_digits(want), p.min, p.max))
 }
@@ -170,7 +165,8 @@ pub fn Model.drag_picture(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) 
 pub fn Model.picture_hint(m: Model, index: u32) -> str {
     let kind = if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) { x.kind } else { 0 }
     let name = if catalog.param(kind, index) is .Some(p) { std.text.lower(p.name) } else { "" }
-    "Drag ${if index == threshold_of(kind) || kind == catalog.GATE { "sideways" } else { "up or down" }} for the $name. Hold Shift first for fine changes."
+    let sideways = if kind == catalog.DE_ESSER { index == catalog.DE_ESS_FREQ.to_u32() } else { index == threshold_of(kind) || kind == catalog.GATE }
+    "Drag ${if sideways { "sideways" } else { "up or down" }} for the $name. Hold Shift first for fine changes."
 }
 
 // Drawing
@@ -198,6 +194,10 @@ priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Devic
     let g = Plot { w: c.w + PLOT_X + 8.0, h: c.h + PLOT_Y + 20.0, x: PLOT_X, y: PLOT_Y, wide: c.w, high: c.h, on: x.on }
     v.col("picture", ui.Box { w: px(g.w + 12.0), h: .Fill }) { mut v =>
         let bg = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(RULE)), corners: .Sharp, clip_children: true })
+        if x.kind == catalog.DE_ESSER {
+            v.stack("box", ui.Box { w: px(g.w), h: px(g.h), style: bg }) { mut v => draw_de_esser_marks(mut v, m, x, stored, g.w, g.h) }
+            return
+        }
         v.stack("box", ui.Box { w: px(g.w), h: px(g.h), style: bg }) { mut v =>
             v.decorative()
             if has_levels(x.kind) { draw_levels(mut v, m, g, x, stored) }
@@ -253,9 +253,6 @@ priv fn draw_levels(mut v: ui.View<Msg>, m: Model, g: Plot, x: session.Device, s
     }
     write(mut v, "Out", g.x + 4.0, g.y + 2.0, 40.0, 13.0, DIM_TEXT, ui.Font.sized(10.0, 0))
     write(mut v, "In, dB", g.x, g.h - 17.0, 40.0, 13.0, DIM_TEXT, ui.Font.sized(10.0, 0))
-    if x.kind == catalog.DE_ESSER {
-        write(mut v, "At ${short_number(x.params[catalog.DE_ESS_FREQ] / 1000.0, 1)} kHz", g.x + 30.0, g.y + 2.0, 70.0, 13.0, DIM_TEXT, ui.Font.sized(10.0, 0))
-    }
     let threshold = std.f64.round(g.level_at(x.kind, stored.params[threshold_of(x.kind).to_u64()], low).0)
     block(mut v, threshold, g.y, 1.0, g.high, rgb(TEXT))
     block(mut v, threshold - 4.0, g.y + g.high - 8.0, 9.0, 8.0, rgb(TEXT))
@@ -289,12 +286,6 @@ pub fn Model.level_now(m: Model, x: session.Device) -> Option<(f64, f64)> {
     if e.device != x.id { return .None }
     let (low, high) = level_range(x.kind)
     let cut = e.at(CUT)
-    // The de-esser goes by the level at its frequency, which is not measured; what it turns down tells it.
-    if x.kind == catalog.DE_ESSER {
-        if cut < 0.05 { return .None }
-        let now = x.params[catalog.DE_ESS_THRESHOLD] + cut / DE_ESS_SLOPE
-        return .Some((std.f64.min(high, now), std.f64.max(low, now - cut)))
-    }
     // The sound it goes by, which is that of another track if it follows one.
     let now = std.f64.min(high, e.at(FOLLOWED))
     if now <= low { return .None }
