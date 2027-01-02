@@ -47,11 +47,18 @@ pub struct FaceNow {
     pub section_from_players: u64 = 0
     pub section_from_divide: bool = false
     pub section_from_width: f64 = 0.7
+    pub section_from_set: bool = false
+    pub section_from_x: [f64; 80] = [0.0; 80]
+    pub section_from_y: [f64; 80] = [0.0; 80]
     pub section_to_players: u64 = 0
     pub section_to_divide: bool = false
     pub section_to_width: f64 = 0.7
-    pub section_jump: f64 = 0.0
-    pub section_held: u64 = 0
+    pub section_to_group: u64 = 0
+    pub section_jump: [f64; 4] = [0.0; 4]
+    pub section_age: [f64; 4] = [100.0; 4]
+    pub section_was_lo: u64 = 0
+    pub section_was_hi: u64 = 0
+    pub section_seen: bool = false
 }
 
 /// Whether an instrument has a face of its own. Others show their settings as knobs.

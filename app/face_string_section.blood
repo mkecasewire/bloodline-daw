@@ -56,7 +56,7 @@ priv fn hall_stage(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         hall_stroke(mut c, 332.0, 235.0, 320.0, 238.0, 4.0, HALL_INK)
     })
     let only = m.value_now(x, catalog.SECTION_GROUP).to_u64()
-    let lit = hall_lights(m.grand_keys_down(x), only, m.value_now(x, catalog.SECTION_DIVIDE) > 0.5)
+    let lit = section_show_heard(m, x)
     let desks = [(76.0f64, 180.0f64), (190.0, 101.0), (320.0, 71.0), (450.0, 101.0), (564.0, 180.0)]
     let names = ["Violins I", "Violins II", "Violas", "Cellos", "Basses"]
     v.stack("players", ui.Box { w: px(640.0), h: px(290.0) }) { mut v =>

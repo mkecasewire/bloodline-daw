@@ -79,3 +79,69 @@ test "string section in silence nothing moves" {
     let next = section_show_at(m, x, 2, 0)
     assert first.0 == next.0 && first.1 == next.1 && !m.rotor.turns
 }
+
+priv fn section_show_ready(players: f64) -> Model {
+    let m = Model.new(1280.0, 720.0)
+    let track = m.song.add_track("String section") ?? 0
+    let id = m.song.set_instrument(track, catalog.STRINGS_SECTION) ?? 0
+    m.face.device = id
+    m.track = .Some(track)
+    m.dock = .Some(Dock { track, device: id, instrument: true })
+    if players != 12.0 { let _ = m.song.set_device_param(id, catalog.SECTION_PLAYERS, players) }
+    m.clock.now = 1_000_000_000
+    m.advance_section(1.0 / 60.0)
+    m
+}
+
+test "string section a held Short note rests after its time" {
+    let m = section_show_ready(4.0)
+    assert m.song.set_device_param(m.face.device, catalog.SECTION_PLAY, 1.0)
+    m.live_play.held[60] = true
+    m.advance_section(1.0 / 60.0)
+    let .Some(x) = m.song.device(m.face.device) else { assert false; return }
+    assert section_show_moves(m, x)
+    for _ in 0..12u64 {
+        m.clock.now += 16_666_667
+        m.advance_section(1.0 / 60.0)
+    }
+    assert !section_show_moves(m, x)
+    let first = section_show_at(m, x, 0, 0)
+    m.rotor.turns = false
+    m.clock.now += 16_666_667
+    m.advance_section(1.0 / 60.0)
+    let next = section_show_at(m, x, 0, 0)
+    assert first.0 == next.0 && first.1 == next.1 && !m.rotor.turns
+}
+
+test "string section a released key of a chord gives no jump" {
+    let m = section_show_ready(4.0)
+    assert m.song.set_device_param(m.face.device, catalog.SECTION_PLAY, 2.0)
+    m.live_play.held[60] = true
+    m.live_play.held[64] = true
+    m.live_play.held[67] = true
+    m.advance_section(1.0 / 60.0)
+    assert m.face.section_jump[0] > 0.5 || m.face.section_jump[1] > 0.5
+    for _ in 0..10u64 { m.advance_section(1.0 / 60.0) }
+    assert m.face.section_jump[0] == 0.0 && m.face.section_jump[1] == 0.0 && m.face.section_jump[2] == 0.0 && m.face.section_jump[3] == 0.0
+    m.live_play.held[64] = false
+    m.advance_section(1.0 / 60.0)
+    assert m.face.section_jump[0] == 0.0 && m.face.section_jump[1] == 0.0 && m.face.section_jump[2] == 0.0 && m.face.section_jump[3] == 0.0
+}
+
+test "string section a second change during a walk does not move a dot back" {
+    let m = section_show_ready(8.0)
+    let .Some(x) = m.song.device(m.face.device) else { assert false; return }
+    let start = section_show_at(m, x, 0, 0)
+    assert m.song.set_device_param(m.face.device, catalog.SECTION_PLAYERS, 12.0)
+    m.advance_section(0.25)
+    let .Some(x) = m.song.device(m.face.device) else { assert false; return }
+    let mid = section_show_at(m, x, 0, 0)
+    assert (mid.0 - start.0).abs() + (mid.1 - start.1).abs() > 0.4
+    assert m.song.set_device_param(m.face.device, catalog.SECTION_PLAYERS, 16.0)
+    m.advance_section(1.0 / 60.0)
+    let .Some(x) = m.song.device(m.face.device) else { assert false; return }
+    let next = section_show_at(m, x, 0, 0)
+    let back = (next.0 - start.0).abs() + (next.1 - start.1).abs()
+    let kept = (next.0 - mid.0).abs() + (next.1 - mid.1).abs()
+    assert kept < back && kept < 4.0
+}
