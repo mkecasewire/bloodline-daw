@@ -1,0 +1,200 @@
+/// The pattern around the microphone: how much it hears from each side, for lows, mids and highs, as the effect calculates it.
+/// The singer is a mark that can be dragged nearer, farther or to the side. No microphone that exists is drawn or named.
+namespace app;
+
+/// Spokes around the microphone. Twelve keep Front, the sides and the back on a spoke.
+priv const MIC_SPOKES: u64 = 12
+/// Frequencies of the three lines, in Hz: the same places the effect's tests use for bass, middle and top.
+priv const MIC_LOW_HZ: f64 = 70.0
+priv const MIC_MID_HZ: f64 = 2000.0
+priv const MIC_HIGH_HZ: f64 = 12000.0
+/// Distance of the picture, in cm, matching the Distance setting.
+priv const MIC_NEAR_CM: f64 = 4.0
+priv const MIC_FAR_CM: f64 = 90.0
+
+/// Polar pattern of a Direction setting, in the order of `catalog`.
+pub fn microphone_pattern_of(direction: u32) -> bloodsound.PolarPattern {
+    match direction {
+        0 => .Omni
+        1 => .SubCardioid
+        2 => .Cardioid
+        3 => .SuperCardioid
+        _ => .Figure8
+    }
+}
+
+/// Capsule of a Microphone setting.
+priv fn microphone_model_of(model: u32) -> bloodsound.MicModel {
+    match model {
+        1 => .LargeTubeCondenser
+        2 => .TubeCondenser
+        3 => .VintageRibbon
+        4 => .FigureEightRibbon
+        5 => .SmallCondenser
+        _ => .Flat
+    }
+}
+
+/// How much a first-order pattern hears from `angle_deg`, as `bloodsound.PolarPattern.gain`. The rear lobe keeps its size.
+pub fn microphone_pattern_line(direction: u32, angle_deg: f64) -> f64 {
+    let rad = angle_deg * std.f64.PI / 180.0
+    let g = std.f64.abs(microphone_pattern_of(direction).gain(std.f64.cos(rad).to_f32()).to_f64())
+    // cos(90°) is not exactly zero, and a figure of eight is silent at the side.
+    if g < 1.0e-6 { 0.0 } else { g }
+}
+
+/// One-pole size at `hz` for a low-pass at `cut`.
+priv fn microphone_pole(hz: f64, cut: f64) -> f64 {
+    if !(cut > 0.0) || !(hz > 0.0) { return 0.0 }
+    1.0 / std.f64.sqrt(1.0 + (hz / cut) * (hz / cut))
+}
+
+/// What the microphone hears at one angle and one frequency, from the same formulas as `bloodsound/dsp/mic.blood`.
+/// `band` is 0 for lows, 1 for mids and 2 for highs.
+pub fn microphone_pattern_band(params: [f64], angle_deg: f64, band: u32) -> f64 {
+    let direction = params[catalog.MIC_DIRECTION].to_u32()
+    let polar = microphone_pattern_line(direction, angle_deg)
+    if polar <= 0.0 { return 0.0 }
+    let model = microphone_model_of(params[catalog.MIC_MODEL].to_u32())
+    let pattern = microphone_pattern_of(direction)
+    // The flat capsule is a reference at any distance and any angle.
+    let flat = model is .Flat
+    let dist_m = if flat { 1.0 } else { params[catalog.MIC_DISTANCE] / 100.0 }
+    let hz = if band == 0 { MIC_LOW_HZ } else if band == 1 { MIC_MID_HZ } else { MIC_HIGH_HZ }
+    let prox = if band == 0 { bloodsound.mic_proximity_db(pattern, model, dist_m.to_f32()).to_f64() } else { 0.0 }
+    let cut = if flat { 20000.0 } else { bloodsound.mic_off_axis_hz(pattern, (angle_deg * std.f64.PI / 180.0).to_f32()).to_f64() }
+    let open = microphone_pole(hz, 20000.0)
+    let heard = microphone_pole(hz, cut)
+    polar * std.f64.pow(10.0, prox / 20.0) * if open > 0.0 { heard / open } else { 1.0 }
+}
+
+/// Bass from being close, in dB, as the effect's proximity shelf.
+pub fn microphone_close_db(params: [f64]) -> f64 {
+    let model = microphone_model_of(params[catalog.MIC_MODEL].to_u32())
+    if model is .Flat { return 0.0 }
+    let pattern = microphone_pattern_of(params[catalog.MIC_DIRECTION].to_u32())
+    bloodsound.mic_proximity_db(pattern, model, (params[catalog.MIC_DISTANCE] / 100.0).to_f32()).to_f64()
+}
+
+/// Categories and three lines of the radar, from the settings as they sound now.
+priv fn microphone_chart(params: [f64]) -> poraui.ChartData {
+    let labels: Vec<str> = ["Front", "30°", "60°", "Side", "120°", "150°", "Back", "150°", "120°", "Side", "60°", "30°"]
+    let lows: Vec<f64> = []
+    let mids: Vec<f64> = []
+    let highs: Vec<f64> = []
+    let most = 1.0
+    for i in 0..MIC_SPOKES {
+        let angle = i.to_f64() * 360.0 / MIC_SPOKES.to_f64()
+        let low = microphone_pattern_band(params, angle, 0)
+        let mid = microphone_pattern_band(params, angle, 1)
+        let high = microphone_pattern_band(params, angle, 2)
+        lows.push(low)
+        mids.push(mid)
+        highs.push(high)
+        most = std.f64.max(most, std.f64.max(low, std.f64.max(mid, high)))
+    }
+    poraui.ChartData.new(labels, [
+        poraui.ChartSeries { label: "Lows", values: lows, color: .Some(pora(LINK)) }
+        poraui.ChartSeries { label: "Mids", values: mids, color: .Some(pora(TEXT)) }
+        poraui.ChartSeries { label: "Highs", values: highs, color: .Some(pora(MUTE)) }
+    ], poraui.core.ChartFormat.Fixed { places: 2 }).with_range(.Some(0.0), .Some(most)).with_unit("", "")
+}
+
+/// True when the open effect is hearing sound, so the picture may move.
+priv fn Model.microphone_sounding(m: Model, id: u32) -> bool {
+    m.effect_meters.device == id && m.effect_meters.values.len() > 2 && m.effect_meters.values[2].to_f64() > SILENT
+}
+
+/// Where the singer stands in a plot of this size: front is up, farther is farther from the middle.
+pub fn microphone_singer_spot(params: [f64], w: f64, h: f64) -> (f64, f64) {
+    let dist = std.f64.clamp(params[catalog.MIC_DISTANCE], MIC_NEAR_CM, MIC_FAR_CM)
+    let angle = std.f64.clamp(params[catalog.MIC_ANGLE], 0.0, 90.0) * std.f64.PI / 180.0
+    let reach = 0.18 + 0.72 * (dist - MIC_NEAR_CM) / (MIC_FAR_CM - MIC_NEAR_CM)
+    let r = 0.5 * std.f64.min(w, h) * reach
+    (w * 0.5 + r * std.f64.sin(angle), h * 0.5 - r * std.f64.cos(angle))
+}
+
+/// Distance and angle of a point in the plot, clamped to the settings.
+pub fn microphone_singer_from(w: f64, h: f64, x: f64, y: f64) -> (f64, f64) {
+    let dx = x - w * 0.5
+    let dy = h * 0.5 - y
+    let r = std.f64.hypot(dx, dy)
+    let most = 0.5 * std.f64.min(w, h)
+    let reach = if most > 0.0 { std.f64.clamp(r / most, 0.18, 0.90) } else { 0.18 }
+    let dist = MIC_NEAR_CM + (reach - 0.18) / 0.72 * (MIC_FAR_CM - MIC_NEAR_CM)
+    let angle = std.f64.clamp(std.f64.abs(std.f64.atan2(dx, dy)) * 180.0 / std.f64.PI, 0.0, 90.0)
+    (std.f64.clamp(dist, MIC_NEAR_CM, MIC_FAR_CM), angle)
+}
+
+/// Moves the singer. Distance and angle go through `write_setting`, like the sliders.
+pub fn Model.drag_microphone_singer(mut m: Model, id: u32, t: Touch) {
+    let .Some(found) = m.song.device(id) else { return }
+    let .Some(c) = m.picture_plot(found.to_owned()) else { return }
+    // The drawing fills the whole picture box, including the border that other plots leave for numbers.
+    let w = c.w + PLOT_X + 8.0
+    let h = c.h + PLOT_Y + 20.0
+    let (dist, angle) = microphone_singer_from(w, h, t.x - (c.x - PLOT_X), t.y - (c.y - PLOT_Y))
+    let _ = write_setting(mut m, id, catalog.MIC_DISTANCE, std.f64.round(dist))
+    let _ = write_setting(mut m, id, catalog.MIC_ANGLE, std.f64.round(angle))
+}
+
+/// Arrow keys on the singer: sideways turns, up and down change the distance.
+pub fn Model.step_microphone_singer(mut m: Model, nearer: f64, side: f64, fine: bool) {
+    let .Some(d) = m.dock else { return }
+    let .Some(found) = m.song.device(d.device) else { return }
+    if found.kind != catalog.MICROPHONE { return }
+    let x = m.heard(found.to_owned())
+    let step_d = if fine { 1.0 } else { 5.0 }
+    let step_a = if fine { 1.0 } else { 5.0 }
+    if nearer != 0.0 {
+        let dist = std.f64.clamp(x.params[catalog.MIC_DISTANCE] - nearer * step_d, MIC_NEAR_CM, MIC_FAR_CM)
+        let _ = write_setting(mut m, x.id, catalog.MIC_DISTANCE, dist)
+    }
+    if side != 0.0 {
+        let angle = std.f64.clamp(x.params[catalog.MIC_ANGLE] + side * step_a, 0.0, 90.0)
+        let _ = write_setting(mut m, x.id, catalog.MIC_ANGLE, angle)
+    }
+}
+
+/// The pattern of one microphone, at this width and height. The panel and a later window of the effect both use it.
+pub fn microphone_pattern_show(mut v: ui.View<Msg>, m: Model, stored: session.Device, w: f64, h: f64) {
+    let x = m.heard(stored)
+    if x.kind != catalog.MICROPHONE || w < 8.0 || h < 8.0 { return }
+    let sounding = m.microphone_sounding(x.id)
+    let animate = sounding && !m.prefs.calm
+    let data = microphone_chart(x.params)
+    let spec = poraui.Radar {
+        size: (h - 18.0).to_f32(), width: w.to_f32(), round: true, fill: true, points: false, legend: false
+        tooltip: true, animate, scale: false, axes: w >= 180.0, grid: true
+    }
+    v.stack("mic-pattern", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        poraui.radar_chart(mut v, "pattern", "Where the microphone hears", data, m.mic_chart, pora_theme(m), spec) { event => .MicPattern { event } }
+        let (sx, sy) = microphone_singer_spot(x.params, w, h)
+        let close = microphone_close_db(x.params)
+        let name = "Singer, ${short_number(x.params[catalog.MIC_DISTANCE], 0)} cm, ${short_number(x.params[catalog.MIC_ANGLE], 0)}°, bass from being close ${short_number(close, 1)} dB"
+        v.col("singer-place", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.rect("singer-above", ui.Box { w: .Fill, h: px(std.f64.max(0.0, sy - 12.0)) })
+            v.row("singer-across", ui.Box { w: .Fill, h: px(24.0) }) { mut v =>
+                v.rect("singer-left", ui.Box { w: px(std.f64.max(0.0, sx - 12.0)), h: px(24.0) })
+                v.stack("singer", ui.Box { w: px(24.0), h: px(24.0) }) { mut v =>
+                    block(mut v, 4.0, 4.0, 16.0, 16.0, rgb(if sounding { LINK } else { TEXT }))
+                    let clear = invisible(mut v)
+                    v.button_box("press", name, px(24.0), px(24.0), clear, .MicSinger { nearer: 0.0, side: 0.0, fine: false })
+                    v.describe(ui.SELECTABLE, name)
+                    for fine in [false, true] {
+                        v.on_key(.Left, ui.Mods { shift: fine }, .MicSinger { nearer: 0.0, side: -1.0, fine })
+                        v.on_key(.Right, ui.Mods { shift: fine }, .MicSinger { nearer: 0.0, side: 1.0, fine })
+                        v.on_key(.Up, ui.Mods { shift: fine }, .MicSinger { nearer: 1.0, side: 0.0, fine })
+                        v.on_key(.Down, ui.Mods { shift: fine }, .MicSinger { nearer: -1.0, side: 0.0, fine })
+                    }
+                }
+            }
+        }
+        v.col("close-place", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.rect("close-above", ui.Box { w: .Fill, h: px(h - 16.0) })
+            let ink = v.style(ui.Style { color: .Some(rgb(DIM_TEXT)), font: ui.Font.sized(10.0, 0) })
+            v.text_box("close", "Bass from being close ${short_number(close, 1)} dB", .Fill, px(14.0), ink)
+        }
+        v.on_input(|move e| { pointer(m, e, .Curve) })
+    }
+}

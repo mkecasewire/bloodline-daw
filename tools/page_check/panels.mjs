@@ -589,6 +589,7 @@ export const ACCEPTED = [
   [/^notes from: Cut off: "(Instrument \d|Melody layers)"$/, 'the names of tracks in a group end where their header does'],
   [/^layered sounds?( that divides| to keep)?: Cut off: "(Piano with strings|Upright bass and piano)"$/, 'the names of tracks in a group end where their header does'],
   [/^phrases: Controls overlap: "Slow tide" .* and "Give this sound a star"/, 'the star of a chosen sound lies on its row'],
+  [/^effect Microphone: Controls overlap: "Where the microphone hears".* and "Singer,/, 'the singer lies on the pattern of the microphone'],
   [/^(phrases|built-in sounds, none found): (Cut off|Hard to read): "0:40"/, 'the times under the tracks end at the edge of the window at large scale'],
   [/^(guide|what is new): (Cut off: "Drop audio or MIDI|Hard to read: "Loop 8 bars")/, 'the guide takes a part of the width while it is open'],
   [/^effect Multiband compressor: .*"(Bar = used|Remove unused)"/, 'the tall panel covers the end of the list of files in a low window'],
