@@ -137,7 +137,7 @@ priv fn topic_of_grab(grab: Grab) -> Option<Topic> {
     match grab {
         .Tempo => .Some(.Bar { button: .Tempo })
         .Knob { knob } | .Fader { knob } => topic_of_knob(knob)
-        .Setting { id, index, .. } | .Drawbar { id, index } | .PictureHandle { id, index } => .Some(.Setting { id, index })
+        .Setting { id, index, .. } | .Drawbar { id, index } | .PictureHandle { id, index } | .HistoryLine { id, index } => .Some(.Setting { id, index })
         .Handle { id, across, up } => topic_of_handle(id, across, up)
         .Band { id, band } => {
             let first = (band * catalog.BAND_PARAMS).to_u32()
