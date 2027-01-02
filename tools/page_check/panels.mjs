@@ -23,7 +23,7 @@ const instrument = (name) => ({ name: `instrument ${name}`, open: [notes, `Use i
 const morePages = (name) => ({ name: `instrument ${name}, more`, open: [...instrument(name).open, { maybe: 'More' }] })
 const panel = (name, ...open) => ({ name, open })
 // Waits for a control that comes with an answer of a worker.
-const shows = (name) => ({ run: `(async () => { for (let i = 0; i < 100 && ![...document.querySelectorAll('button')].some((e) => e.ariaLabel === '${name}'); i++) await new Promise((done) => setTimeout(done, 50)) })()` })
+const shows = (name) => ({ run: `(async () => { for (const end = Date.now() + 5000; Date.now() < end && ![...document.querySelectorAll('button')].some((e) => e.ariaLabel === '${name}'); ) await new Promise((done) => setTimeout(done, 50)) })()` })
 const toggled = (name, ...open) => ({ name, open, after: [open.at(-1)] })
 
 // A box with eight knobs, which this computer lacks. `turnBox(n)` turns one of them.
@@ -632,7 +632,6 @@ export const ACCEPTED = [
   [/^(phrases|built-in sounds, none found): (Cut off|Hard to read): "0:40"/, 'the times under the tracks end at the edge of the window at large scale'],
   [/^(guide|what is new): (Cut off: "Drop audio or MIDI|Hard to read: "Loop 8 bars")/, 'the guide takes a part of the width while it is open'],
   [/^(song that still loads|voice over other music): Cut off: "Night (Bass|Pad)"$/, 'the name of a short clip ends where the clip does'],
-  [/^(song that still loads|move by itself|preferences Audio with a driver|second output with a driver): (Cut off: "(Remove unused|0:0\d\.\d)"|Over each other: "Remove unused" and "Remove unused")$/, 'the quiet bars beside it move, so only a part of the page is painted again, and its edge runs through this text'],
   [/^window of (an effect|Bass player): Hard to read: "Space plays from the start marker/, 'the shadow of the window lies on the words at the foot of the page'],
   [/^instrument .+, (more|last): Hard to read: .+, 2\.[89] to 1$/, 'the shadow of the help card beside More lies on the name of a control that does nothing now'],
   [/^effect Multiband compressor: .*"(Bar = used|Remove unused)"/, 'the tall panel covers the end of the list of files in a low window'],
