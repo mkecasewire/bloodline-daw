@@ -411,6 +411,7 @@ priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Devic
         }
         if has_levels(x.kind) || x.kind == catalog.AROUND || x.kind == catalog.GATE || x.kind == catalog.LEVELLER || x.kind == catalog.MICROPHONE || x.kind == catalog.DYNAMIC_EQ || x.kind == catalog.REVERB || x.kind == catalog.ROOM || x.kind == catalog.MULTIBAND || x.kind == catalog.CLIPPER || x.kind == catalog.NOTE_ECHO || x.kind == catalog.NOTE_LENGTH || x.kind == catalog.NOTE_SMOOTH { v.on_input(|move e| { pointer(m, e, .Curve) }) }
     }
+    teach_drawing(mut v, m, stored.kind)
 }
 
 // A line through points of the box.

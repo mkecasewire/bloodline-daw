@@ -36,9 +36,6 @@ priv fn midi_in_look_panel(mut v: ui.View<Msg>, m: Model) {
             midi_in_look_filters(mut v, m, theme, w)
             v.row("plain", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
                 poraui.switch(mut v, "plain-list", "Plain list", x.plain, theme, poraui.Choice { size: .Sm }, Msg.MidiIn { msg: .Plain { on: !x.plain } })
-                // PoraUI names the switch by its On/Off value; keep the words a person looks for.
-                v.describe(pressed(x.plain), "Plain list")
-                v.on_click(Msg.MidiIn { msg: .Plain { on: !x.plain } })
             }
             v.stack("said", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 if x.trying { midi_in_test(mut v, x, x.trial) }

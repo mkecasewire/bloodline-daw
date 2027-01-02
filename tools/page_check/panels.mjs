@@ -549,6 +549,7 @@ export const PANELS = [
 
 /** Commands with a panel that are left out, and why. */
 export const LEFT_OUT = {
+  'Macros: Keep this position…': 'the same field as with the button of "Macros: Positions…", which "macro positions" opens',
   'Automation: Fewer points…': 'asks for a click in an automation lane with three points, which no step here can make; app/fewer_tests.blood opens it',
   'Export in finer quality…': 'the panel of the export, with one line more',
   'Even out the track…': 'the panel of "Even out…"',
@@ -630,7 +631,7 @@ export const ACCEPTED = [
   [/^(phrases|built-in sounds, none found): (Cut off|Hard to read): "0:40"/, 'the times under the tracks end at the edge of the window at large scale'],
   [/^(guide|what is new): (Cut off: "Drop audio or MIDI|Hard to read: "Loop 8 bars")/, 'the guide takes a part of the width while it is open'],
   [/^(song that still loads|voice over other music): Cut off: "Night (Bass|Pad)"$/, 'the name of a short clip ends where the clip does'],
-  [/^(song that still loads|move by itself|preferences Audio with a driver): (Cut off: "(Remove unused|0:0\d\.\d)"|Over each other: "Remove unused" and "Remove unused")$/, 'the quiet bars beside it move, so only a part of the page is painted again, and its edge runs through this text'],
+  [/^(song that still loads|move by itself|preferences Audio with a driver|second output with a driver): (Cut off: "(Remove unused|0:0\d\.\d)"|Over each other: "Remove unused" and "Remove unused")$/, 'the quiet bars beside it move, so only a part of the page is painted again, and its edge runs through this text'],
   [/^window of (an effect|Bass player): Hard to read: "Space plays from the start marker/, 'the shadow of the window lies on the words at the foot of the page'],
   [/^instrument .+, (more|last): Hard to read: .+, 2\.9 to 1$/, 'the shadow of the help card beside More lies on the name of a control that does nothing now'],
   [/^effect Multiband compressor: .*"(Bar = used|Remove unused)"/, 'the tall panel covers the end of the list of files in a low window'],

@@ -103,6 +103,8 @@ test "every setting of every effect reaches both ends" {
         }
         // The levels of the noise are shown once it is not followed, and here in place of the picture.
         if kind == catalog.LIVE_CLEAN { let _ = r.m.song.set_device_param(id, catalog.CLEAN_FOLLOW, 0.0); r.redraw(); press_on(mut r, "Learned levels", 0) }
+        // The points count once the curve is an own one.
+        if kind == catalog.VOLUME_SHAPE { let _ = r.m.song.set_device_param(id, catalog.VSHAPE_CURVE, catalog.VSHAPE_OWN.to_f64()); r.redraw() }
         // The speed counts once the sound turns freely.
         if kind == catalog.AROUND { let _ = r.m.song.set_device_param(id, catalog.AROUND_TURN, 1.0); let _ = r.m.song.set_device_param(id, catalog.AROUND_SYNC, 0.0); r.redraw() }
         if kind == catalog.DISTORTION {
@@ -128,6 +130,7 @@ test "every setting of every effect reaches both ends" {
             if kind == catalog.EQUALISER || kind == catalog.LARGE_EQ && i.to_u64() < catalog.LARGE_SLOPE { r.m.dock = .Some(Dock { track, device: id, band: i.to_u64() / catalog.BAND_PARAMS }); r.redraw() }
             if kind == catalog.STRIP { assert strip_bring_least(mut r, p.name, 32.0) }
             let named = r.controls(p.name)
+            if named.is_empty() { assert "${catalog.kind_name(kind) ?? ""}: ${p.name} is missing" == "" }
             // Warmth and Level name both the part and its knob; the knob comes last.
             let (x, y, w, h) = if kind == catalog.STRIP { named[named.len() - 1] } else { r.control(p.name) }
             assert x + w <= 1440.0 && y + h <= 900.0 - STATUS_H

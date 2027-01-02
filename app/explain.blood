@@ -32,6 +32,8 @@ pub enum Topic {
     Pad, KitPiece, KitPlace, Layer, Operator, Mover, Shape, Band, Source, Registration, Hear
     ChooseFile, OwnTable, SaveTable, EchoShape, AddEcho, NoteSteps, FitPhase, AddToBranch
     LayerBorder, SoftBlend, ByLoudness, Evenly, LayerMix, EvenOut, WideBlend, KickCurve, TailKey, KeepKick, Credit, FootSwitch, PatchBox, PatchStart, NoisePicture
+    /// The picture of an effect, for what has no explanation of its own in it.
+    Drawing { kind: u32 }
 }
 
 pub struct Explain {
@@ -62,6 +64,8 @@ pub enum ExplainMsg {
     Toggle
     Beside
     Over { topic: Option<Topic>, at: ui.Rect = ui.Rect.zero() }
+    /// The pointer is somewhere in the picture of an effect of this kind, or has left it.
+    Inside { kind: Option<u32> }
     Focus { topic: Option<Topic>, knob: Option<Knob> = .None, at: ui.Rect = ui.Rect.zero() }
     Rest { gen: u64 }
     Cool { gen: u64 }
@@ -88,6 +92,14 @@ pub fn Model.on_explain(mut m: Model, msg: ExplainMsg) {
             if at.w > 0.0 && at.h > 0.0 { m.explain.at = at }
             // A step of a pattern has a pointer of its own as well.
             if topic.is_none() { m.hover = .None }
+        }
+        .Inside { kind } => {
+            if kind is .Some(k) {
+                if m.hover is .None && (m.explain.over.is_none() || m.explain.over is .Some(.Drawing { .. })) {
+                    m.explain.over = .Some(.Drawing { kind: k })
+                    m.explain.keyed = false
+                }
+            } else if m.explain.over is .Some(.Drawing { .. }) { m.explain.over = .None }
         }
         .Focus { topic, knob, at } => {
             m.explain.knob = knob
@@ -211,7 +223,7 @@ priv fn topic_of_handle(id: u32, across: Option<u32>, up: Option<u32>) -> Option
 pub fn Model.topic(m: Model) -> Option<Topic> {
     if m.drag is .Some(d) { return topic_of_grab(d.grab) }
     if m.explain.keyed { return m.explain.focus }
-    if m.explain.over is .Some(t) { return .Some(t) }
+    if m.explain.over is .Some(t) && (m.hover is .None || !(t is .Drawing { .. })) { return .Some(t) }
     if m.hover is .None { m.explain.focus } else { topic_of_grab(m.hover) }
 }
 
@@ -333,8 +345,41 @@ priv fn control_text(topic: Topic) -> str {
         .PatchBox => "A part of the sound. Click it for its knobs. Drag from the socket on its right to the left side of another box to draw a cable."
         .PatchStart => "Puts a small patch here that shows one idea. Press it, hold a note, and try what stands below."
         .NoisePicture => "Shows the sound that comes in, the noise, and what goes out, from low to high. The gap between in and out is what was taken away."
+        .Drawing { kind } => drawing_text(kind)
         .Setting { .. } | .Pair { .. } | .Title { .. } | .Bar { .. } | .Field { .. } | .SendBy { .. } | .SendTo { .. } => ""
     }
+}
+
+// What the picture of an effect shows, where its parts do not say it themselves.
+priv fn drawing_text(kind: u32) -> str {
+    match kind {
+        catalog.DELAY | catalog.ECHO => "Shows each repeat as a bar: when it comes, how loud it is and on which side. Press it and use the arrow keys to read the repeats one by one."
+        catalog.LIMITER => "Shows the last seconds: the peaks that came in, what went out, and in between what was held back. Press the words below to hear them read."
+        catalog.STEREO_TOOL => "Shows from which directions the sound comes after the effect. Turning one side over helps when a recording sounds hollow in mono."
+        catalog.DYNAMIC_EQ => "Shows six ranges from low to high. A range is turned down only while it is louder than its limit; drag a point to move it."
+        catalog.MULTIBAND => "Shows lows, mids and highs side by side: how loud each is, and how much it is turned down now."
+        catalog.RESONATORS => "Shows the six tones that ring with the sound, and how loud each rings now."
+        catalog.WORN => "Shows how the speed wandered in the last four seconds. A flat line is a steady tape, a wavy one sounds more worn."
+        catalog.STEP_FX => "Changes the sound in steps. Choose what moves, then draw how much in each step; the buttons make a new pattern from this one."
+        catalog.WARMTH => "Shows what Bass and air adds to the sound, from low to high. Taller bars are more new overtones."
+        catalog.DISTORTION => "Shows which overtones Distortion adds, from low to high. More Drive makes more and taller bars."
+        catalog.BUS_GLUE => "Shows how much Glue turned the sound down in the last four seconds. One to three decibels hold a group together."
+        _ => ""
+    }
+}
+
+/// Explains the picture of an effect that was just drawn, wherever no part of it explains itself.
+pub fn teach_drawing(mut v: ui.View<Msg>, m: Model, kind: u32) {
+    if !m.explain.on || drawing_text(kind).is_empty() { return }
+    let inside = m.explain.over is .Some(.Drawing { .. })
+    let waits = m.drag.is_none() && (m.explain.over.is_none() || m.explain.keyed)
+    v.on_input(|move e| {
+        match e.kind {
+            .Move => if waits { .Send(.Explain { msg: .Inside { kind: .Some(kind) } }) } else { .Pass }
+            .Leave => if inside { .Send(.Explain { msg: .Inside { kind: .None } }) } else { .Pass }
+            _ => .Pass
+        }
+    })
 }
 
 /// The explanation of a control for its description, or nothing while explanations are off.

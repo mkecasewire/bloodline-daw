@@ -147,6 +147,7 @@ pub fn draw_step_rows(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, 
             placed(mut v, "typing", left, if index < catalog.STEP_WAYS { g.bars } else { g.signs }) { mut v => edit_field(mut v, e, name, 72.0, 20.0) }
         }
     }
+    teach_drawing(mut v, m, x.kind)
 }
 
 priv fn draw_step_buttons(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64) {

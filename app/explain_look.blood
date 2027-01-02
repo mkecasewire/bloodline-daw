@@ -8,7 +8,7 @@ priv const LOOK_W: f32 = 280.0
 /// Whether the card may show now.
 pub fn Model.look_ready(m: Model) -> bool {
     m.explain.on && m.explain.beside && !m.reduced() && m.drag.is_none() && !m.live_play.on && !m.hands_held()
-        && m.topic() is .Some(_) && m.explaining() is .Some(_)
+        && m.topic() is .Some(t) && !(t is .Drawing { .. }) && m.explaining() is .Some(_)
 }
 
 /// Whether a note is held on the computer keys or a pad.
