@@ -73,3 +73,34 @@ test "From and To jump to a whole vowel" {
     assert from == 3.0 || to == 3.0
     assert from == std.f64.round(from) && to == std.f64.round(to)
 }
+
+test "a drag in the field moves the vowel, as one undo step" {
+    let r = effects_rig()
+    add_named(mut r, "Vowels")
+    r.redraw()
+    assert r.controls("Saturation and brightness").is_empty()
+    let (x, y, w, h) = r.control("Vowel field")
+    assert w > 20.0 && h > 20.0
+    let old = vowel_value(r, catalog.VOW_VOWEL)
+    let before = r.m.song.save()
+    r.drag(0, (x + 4.0, y + h / 2.0), (x + w - 4.0, y + h / 2.0))
+    assert vowel_value(r, catalog.VOW_VOWEL) != old
+    r.key(CTRL, 122.0)
+    assert vowel_value(r, catalog.VOW_VOWEL) == old
+    assert r.m.song.save() == before
+}
+
+test "a drag with From and To keeps the end that was pressed" {
+    let r = effects_rig()
+    add_named(mut r, "Vowels")
+    let id = edited(r)
+    assert r.m.song.set_device_param(id, catalog.VOW_MOVEMENT, 1.0)
+    assert r.m.song.set_device_param(id, catalog.VOW_FROM, 0.0)
+    assert r.m.song.set_device_param(id, catalog.VOW_TO, 3.0)
+    r.redraw()
+    let (x, y, w, h) = r.control("Vowel field")
+    // U has the lowest second resonance, so it lies on the right of the field.
+    r.drag(0, (x + w - 4.0, y + h / 2.0), (x + 4.0, y + h / 2.0))
+    assert vowel_value(r, catalog.VOW_TO) == 3.0
+    assert vowel_value(r, catalog.VOW_FROM) != 0.0
+}

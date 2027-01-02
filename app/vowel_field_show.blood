@@ -4,10 +4,10 @@ namespace app;
 /// What the field asks of the song.
 @derive(Copy)
 pub enum VowelFieldMsg {
-    /// The handle of the colour area moved.
-    Area { color: poraui.core.PickerColor }
     /// A named vowel was chosen.
     Pick { vowel: u32 }
+    /// The field was pressed; the drag itself goes through the picture.
+    Hold
 }
 
 /// Soft colours of U, O, A, E and I, in that order.
@@ -34,9 +34,17 @@ pub fn draw_vowel_field(mut v: ui.View<Msg>, m: Model, stored: session.Device, w
     let movement = x.params[catalog.VOW_MOVEMENT.to_u64()].to_u64()
     v.stack("vowel-field", ui.Box { w: px(w), h: px(h) }) { mut v =>
         at_place(mut v, 39, VOWEL_PAD, VOWEL_PAD) { mut v =>
-            poraui.color_area(mut v, "area", colour, pora_theme(m), poraui.ColorArea { width: area_w.to_f32(), height: area_h.to_f32(), radius: .Some(0.0) }) { p =>
-                Msg.VowelField { msg: .Area { color: p } }
+            // Drawn only: PoraUI names this "Saturation and brightness". The hit area on top is the vowel.
+            v.decorative()
+            poraui.color_area(mut v, "area", colour, pora_theme(m), poraui.ColorArea { width: area_w.to_f32(), height: area_h.to_f32(), radius: .Some(0.0), disabled: true }) { _ =>
+                Msg.VowelField { msg: .Pick { vowel: 0 } }
             }
+        }
+        at_place(mut v, 38, VOWEL_PAD, VOWEL_PAD) { mut v =>
+            let clear = invisible(mut v)
+            v.button_box("vowel-drag", "Vowel field", px(area_w), px(area_h), clear, Msg.VowelField { msg: .Hold })
+            describe_slider(mut v, sounding / 4.0, vowel_field_said(x, sounding))
+            v.on_input(|move e| { pointer(m, e, .Curve) })
         }
         let over = v.style(ui.Style { overlay: true, blocks_input: false })
         v.stack("marks", ui.Box { w: px(w), h: px(field_h), style: over }) { mut v =>
@@ -80,7 +88,7 @@ pub fn vowel_field_sounding(m: Model, x: session.Device) -> f64 {
     from + vowel_field_way(m, x) * (to - from)
 }
 
-/// Takes a move of the handle or a named vowel into the song.
+/// Takes a named vowel into the song.
 pub fn Model.on_vowel_field(mut m: Model, asked: VowelFieldMsg) {
     let .Some(d) = m.dock else { return }
     let .Some(found) = m.song.device(d.device) else { return }
@@ -89,16 +97,63 @@ pub fn Model.on_vowel_field(mut m: Model, asked: VowelFieldMsg) {
     let x = m.heard(stored)
     match asked {
         .Pick { vowel } => vowel_field_choose(mut m, x, vowel.to_f64())
-        .Area { color } => {
-            let voice = std.num.min(x.params[catalog.VOW_VOICE.to_u64()].to_u64(), catalog.VOW_VOICES.len() - 1)
-            let size = std.f64.max(1.0, x.params[catalog.VOW_SIZE.to_u64()])
-            let (f1_lo, f1_hi, f2_lo, f2_hi) = vowel_field_range(voice, size)
-            let c = color.coordinates()
-            let f2 = f2_hi - c.saturation.to_f64() * (f2_hi - f2_lo)
-            let f1 = f1_lo + (1.0 - c.brightness.to_f64()) * (f1_hi - f1_lo)
-            vowel_field_choose(mut m, x, vowel_field_nearest(f1, f2, voice, size, x.params[catalog.VOW_MOVEMENT.to_u64()].to_u64() != 0))
-        }
+        .Hold => ()
     }
+}
+
+/// Where the colour area of the open Vowels field lies, or `.None` if it is not on screen.
+pub fn Model.vowel_field_area(m: Model, stored: session.Device) -> Option<Frame> {
+    let .Some(c) = m.picture_plot(stored) else { return .None }
+    let w = c.w + PLOT_X + 8.0
+    let h = c.h + PLOT_Y + 20.0
+    let field_h = std.f64.max(48.0, h - VOWEL_ROW)
+    .Some(Frame { x: c.x - PLOT_X + VOWEL_PAD, y: c.y - PLOT_Y + VOWEL_PAD, w: std.f64.max(48.0, w - 2.0 * VOWEL_PAD), h: std.f64.max(48.0, field_h - 2.0 * VOWEL_PAD) })
+}
+
+/// Which setting a press on the field takes: Vowel, or the nearer of From and To.
+pub fn vowel_field_held(m: Model, x: session.Device, px: f64, py: f64) -> u32 {
+    if x.params[catalog.VOW_MOVEMENT.to_u64()].to_u64() == 0 { return catalog.VOW_VOWEL }
+    let place = vowel_field_place_at(m, x, px, py)
+    let step = std.f64.round(std.f64.clamp(place, 0.0, 4.0))
+    let from = x.params[catalog.VOW_FROM.to_u64()]
+    let to = x.params[catalog.VOW_TO.to_u64()]
+    if std.f64.abs(step - from) <= std.f64.abs(step - to) { catalog.VOW_FROM } else { catalog.VOW_TO }
+}
+
+/// Moves the held setting to the vowel under the pointer.
+pub fn Model.drag_vowel_field(mut m: Model, id: u32, index: u32, t: Touch) {
+    let .Some(found) = m.song.device(id) else { return }
+    let x = m.heard(found.to_owned())
+    if x.kind != catalog.VOWEL { return }
+    let place = vowel_field_place_in(x, t.x, t.y, t.left, t.top, t.width, t.height)
+    if index == catalog.VOW_VOWEL {
+        let _ = write_setting(mut m, id, index, std.f64.clamp(place, 0.0, 4.0))
+        return
+    }
+    let _ = write_setting(mut m, id, index, std.f64.round(std.f64.clamp(place, 0.0, 4.0)))
+}
+
+priv fn vowel_field_said(x: session.Device, sounding: f64) -> str {
+    if x.params[catalog.VOW_MOVEMENT.to_u64()].to_u64() == 0 { return catalog.vowel_text(sounding) }
+    let from = std.num.min(x.params[catalog.VOW_FROM.to_u64()].to_u64(), 4)
+    let to = std.num.min(x.params[catalog.VOW_TO.to_u64()].to_u64(), 4)
+    "between ${catalog.VOWELS[from]} and ${catalog.VOWELS[to]}"
+}
+
+priv fn vowel_field_place_at(m: Model, x: session.Device, px: f64, py: f64) -> f64 {
+    let .Some(area) = m.vowel_field_area(x) else { return 0.0 }
+    vowel_field_place_in(x, px, py, area.x, area.y, area.w, area.h)
+}
+
+priv fn vowel_field_place_in(x: session.Device, px: f64, py: f64, left: f64, top: f64, w: f64, h: f64) -> f64 {
+    let voice = std.num.min(x.params[catalog.VOW_VOICE.to_u64()].to_u64(), catalog.VOW_VOICES.len() - 1)
+    let size = std.f64.max(1.0, x.params[catalog.VOW_SIZE.to_u64()])
+    let (f1_lo, f1_hi, f2_lo, f2_hi) = vowel_field_range(voice, size)
+    let sat = std.f64.clamp((px - left) / std.f64.max(1.0, w), 0.0, 1.0)
+    let bri = 1.0 - std.f64.clamp((py - top) / std.f64.max(1.0, h), 0.0, 1.0)
+    let f2 = f2_hi - sat * (f2_hi - f2_lo)
+    let f1 = f1_lo + (1.0 - bri) * (f1_hi - f1_lo)
+    vowel_field_nearest(f1, f2, voice, size, x.params[catalog.VOW_MOVEMENT.to_u64()].to_u64() != 0)
 }
 
 priv fn vowel_field_choose(mut m: Model, x: session.Device, place: f64) {
