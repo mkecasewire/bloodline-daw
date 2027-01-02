@@ -1,0 +1,26 @@
+namespace app;
+
+test "the Takes panel changes a playing take with the arrows without moving the clock" {
+    let (r, _) = take_rig()
+    r.m.take_panel.open = true
+    r.m.place(2.0, true)
+    let before = r.m.position()
+    r.key(CTRL, UP_KEY)
+    assert r.m.clock.playing && r.m.position() == before
+    assert r.m.song.clip(r.m.picked[0]) is .Some(c) && c.takes is .Some(t) && t.take == 2
+}
+
+test "a hidden take keeps its marks and the cut preview does not edit the song" {
+    let (r, track) = take_rig()
+    let id = r.m.picked[0]
+    assert r.m.song.mark_take(track, .Some(1), 4.0, 8.0, true)
+    let before = r.m.song.save()
+    let parts = r.m.song.best_take_plan(id)
+    assert parts.len() == 2 && parts[0].2 == 3 && parts[1].2 == 1
+    assert r.m.song.save() == before
+    let marks = marks_of(r)
+    r.m.on_take_panel(.Hide { take: 1 })
+    assert marks_of(r) == marks && !marks.is_empty()
+    assert r.m.song.best_take_plan(id).is_empty()
+    assert r.m.song.undo() && r.m.song.save() == before
+}

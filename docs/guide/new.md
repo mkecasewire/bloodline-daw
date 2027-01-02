@@ -11,6 +11,8 @@ takes the marks away.
 
 ## January 2027
 
+- **Compare takes while you listen.** In **Takes**, press **Ctrl+Up** or **Ctrl+Down** to change the selected part.
+  **Y** marks a good place above the wave and **N** a bad one below. Read each proposed cut before choosing **Use the best**.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

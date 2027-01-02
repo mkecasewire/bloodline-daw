@@ -237,13 +237,11 @@ priv fn state_of(s: Session, c: Clip, marks: [TakeMark], take: u32, beat: f64) -
 @derive(Copy)
 priv struct BestPart { from: f64, to: f64, clip: u64, now: u32, take: u32 }
 
-/// Builds one take out of the marked places of a clip and the pieces beside it: a good place plays, a bad one gives way to another
-/// take, and the rest stays. New cuts go to the quietest place within a beat. One undo step. False if nothing there is marked.
-pub fn Session.use_best_takes(mut s: Session, id: u32) -> bool {
+/// Proposed cuts, in song beats. Preview and commit share both the scoring and the search for quiet seams.
+pub fn Session.best_take_plan(s: Session, id: u32) -> Vec<(f64, f64, u32)> {
     let bpm = s.p.bpm.clone()
     let row = [c.clone() for x in s.take_pieces(id) if s.clip(x) is .Some(c)]
-    if row.is_empty() { return false }
-    let track = row[0].track
+    if row.is_empty() { return [] }
     let marks = s.take_marks(row[0].sample)
     // Where something can change: the edges of the pieces and of the marks in every take that shows.
     let edges: Vec<f64> = []
@@ -263,7 +261,7 @@ pub fn Session.use_best_takes(mut s: Session, id: u32) -> bool {
             }
         }
     }
-    if !found { return false }
+    if !found { return [] }
     edges.sort_by { a, b => a.cmp(b) }
     let parts: Vec<BestPart> = []
     let k = 0u64
@@ -304,15 +302,28 @@ pub fn Session.use_best_takes(mut s: Session, id: u32) -> bool {
         parts[i - 1].to = cut
         parts[i].from = cut
     }
-    s.begin()
+    let plan: Vec<(f64, f64, u32)> = []
     let i = 0u64
-    let done = true
     while i < parts.len() {
         let n = i
         while n + 1 < parts.len() && parts[n + 1].take == parts[i].take { n += 1 }
-        let take = parts[i].take
-        done = play_by(mut s, track, parts[i].from, parts[n].to, { _ => .Some(take) }) && done
+        plan.push((parts[i].from, parts[n].to, parts[i].take))
         i = n + 1
+    }
+    plan
+}
+
+/// Builds one take out of the marked places of a clip and the pieces beside it: a good place plays, a bad one gives way to another
+/// take, and the rest stays. New cuts go to the quietest place within a beat. One undo step. False if nothing there is marked.
+pub fn Session.use_best_takes(mut s: Session, id: u32) -> bool {
+    let plan = s.best_take_plan(id)
+    if plan.is_empty() { return false }
+    let .Some(c) = s.clip(id) else { return false }
+    let track = c.track
+    s.begin()
+    let done = true
+    for (a, b, take) in plan {
+        done = play_by(mut s, track, a, b, { _ => .Some(take) }) && done
     }
     if done { s.commit() } else { s.cancel() }
     done

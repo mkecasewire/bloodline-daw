@@ -1,0 +1,57 @@
+/// The card uses the same source offsets and marks as a take lane.
+namespace app;
+
+priv fn take_picture(mut v: ui.View<Msg>, m: Model, c: session.Clip, take: u32) {
+    let theme = pora_theme(m)
+    let clip = m.song.as_take(c, take)
+    let duration = clip.beats(m.bpm())
+    let width = 172.0f64
+    let zoom = width / std.f64.max(0.00001, duration)
+    let notes = m.song.holds_notes(clip)
+    let length = if notes { "${short_number(duration, 1)} beats" } else { "${short_number(clip.dur, 1)} s" }
+    let on = if m.song.hears_take() is .Some((track, lane)) && c.track == track {
+        m.song.lane_take(c, lane) == .Some(take)
+    } else { c.takes is .Some(group) && group.take == take }
+    v.row("picture", ui.Box { w: .Fill, h: px(26.0), gap: 5.0, align: .Center }) { mut v =>
+        v.stack("source", ui.Box { w: px(width), h: px(24.0) }) { mut v =>
+            v.decorative()
+            block(mut v, 0.0, 0.0, width, 24.0, rgb(PANEL))
+            if notes { paint_notes(mut v, m, clip, (0.0, width), clip.start, zoom, 4.0, 16.0, rgb(LINK)) }
+            else {
+                let peaks: Vec<session.Peak> = []
+                paint_wave(mut v, m, clip, 0.0, width.to_u64(), clip.start, zoom, 12.0, 8.0, rgb(LINK), mut peaks)
+            }
+            for mark in m.song.take_marks(clip.sample) {
+                if mark.to <= clip.offset || mark.from >= clip.offset + clip.dur { continue }
+                let a = (clip.beat_at(std.f64.max(0.0, mark.from - clip.offset), m.bpm()) - clip.start) * zoom
+                let b = (clip.beat_at(std.f64.min(clip.dur, mark.to - clip.offset), m.bpm()) - clip.start) * zoom
+                if b > a { block(mut v, a, if mark.good { 0.0 } else { 20.0 }, b - a, 4.0, rgb(if mark.good { METER_LEVEL } else { SIGNAL })) }
+            }
+        }
+        line(mut v, "length", length, 11.0, 0, TEXT)
+        poraui.chip(mut v, "good", "Y Good", theme, poraui.Chip { color: .Success, size: .Sm })
+        poraui.chip(mut v, "bad", "N Bad", theme, poraui.Chip { color: .Danger, size: .Sm })
+        if on {
+            poraui.badge(mut v, "on", "Plays", theme, .Accent) { mut v => v.spacer("room", px(48.0), px(16.0)) }
+        }
+    }
+}
+
+priv fn take_plan(mut v: ui.View<Msg>, m: Model, c: session.Clip) {
+    let stamp = mix(mix(m.song.revision(), c.id.to_u64()), m.take_panel.plan_part)
+    let .Some(memo) = v.begin_memo("cuts", stamp) else { return }
+    let plan = m.song.best_take_plan(c.id)
+    v.row("plan", ui.Box { w: .Fill, h: px(24.0), gap: 4.0, align: .Center }) { mut v =>
+        if plan.is_empty() { whole_line(mut v, "hint", "Mark good or bad places to preview the best take.", 11.0, 0, DIM_TEXT) }
+        else {
+            let i = m.take_panel.plan_part % plan.len()
+            let (from, to, take) = plan[i]
+            let name = m.song.take_name(c.sample, take)
+            whole_line(mut v, "proposal", "Best ${i + 1} of ${plan.len()} · $name · beats ${short_number(from, 2)}–${short_number(to, 2)}", 11.0, 0, TEXT)
+            if plan.len() > 1 {
+                button(mut v, "next", "Next cut", .Plain, 66.0, 22.0, false, ask_take(.Plan { part: (i + 1) % plan.len() }))
+            }
+        }
+    }
+    v.end_memo(move memo)
+}
