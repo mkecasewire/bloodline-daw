@@ -504,6 +504,8 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
 - **Play a whole string orchestra.** Choose **String section** on an instrument track for violins, violas, cellos and basses with up to
   sixteen players a note: long, short, plucked or trembling. The modulation wheel bows harder, and with **Divide** a chord is shared out
   among the groups. Eighteen sounds to start from. Read more in [Choose an instrument](instruments.md).
+- **See every player of a String section.** Its window shows one point for each player. They walk to new seats when the players, the
+  groups or **Divide** change, swing with the bow while they play, and a group that rests stays pale.
 - **Play a pipe organ.** Choose **Pipe organ** and try one of sixteen sounds. Split the keyboard between the pedals and two
   manuals, or join the stops with **Coupled**. See [Each instrument in detail](each-instrument.md).
 - **Build an instrument from boxes and cables.** Choose **Patchwork** on an instrument track. Start from one of eight small patches that say

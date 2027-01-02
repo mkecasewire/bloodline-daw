@@ -51,6 +51,22 @@ pub struct FaceNow {
     pub phase_live_at: u64 = 0
     /// Bend envelope of the newest Phase synth note. 1 while nothing sounds.
     pub phase_bend: f64 = 1.0
+    /// The seats of the String section, and the walk from the last ones.
+    pub section_stamp: u64 = 0
+    pub section_morph: f64 = 1.0
+    pub section_from_players: u64 = 0
+    pub section_from_group: u64 = 0
+    pub section_from_divide: bool = false
+    pub section_from_width: f64 = 0.7
+    pub section_to_players: u64 = 0
+    pub section_to_divide: bool = false
+    pub section_to_width: f64 = 0.7
+    pub section_to_group: u64 = 0
+    pub section_jump: [f64; 4] = [0.0; 4]
+    pub section_age: [f64; 4] = [100.0; 4]
+    pub section_was_lo: u64 = 0
+    pub section_was_hi: u64 = 0
+    pub section_seen: bool = false
 }
 
 /// Whether an instrument has a face of its own. Others show their settings as knobs.
