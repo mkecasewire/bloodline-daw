@@ -272,7 +272,12 @@ priv fn said_more(x: Said, back: bool) -> str {
 // The list
 
 /// The room that the button for the list takes in the status bar, once something was said.
-pub fn Model.messages_w(m: Model) -> f64 { if m.toasts.all.is_empty() || m.reduced() { 0.0 } else { m.messages_button_w() + 8.0 } }
+pub fn Model.messages_w(m: Model) -> f64 {
+    if m.toasts.all.is_empty() || m.reduced() { return 0.0 }
+    let w = m.messages_button_w() + 8.0
+    // In a narrow window it makes way for a long hint, which is there only while the pointer is on something.
+    if w < MESSAGES_W && m.notice.is_empty() && text_width(status_text(m)) > m.w - 12.0 - 188.0 - m.explain_w() - w { 0.0 } else { w }
+}
 
 // In a narrow window the button is a small one, because the line beside it needs the room.
 priv fn Model.messages_button_w(m: Model) -> f64 { if m.w < 1100.0 { 22.0 } else { MESSAGES_W } }
