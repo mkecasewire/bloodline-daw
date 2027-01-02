@@ -50,6 +50,7 @@ pub enum AlbumMsg {
     DragSong { from: u64, to: u64 }
     /// Drag the gap after a song. `seconds` is the new length, never below 0.
     DragGap { index: u64, seconds: f64 }
+    Overview
     List { event: poraui.ListEvent }
     /// The saved-song list that opens.
     Saved { event: poraui.PickerEvent }
@@ -99,6 +100,7 @@ pub struct Album {
     pub note: str = ""
     pub running: bool = false
     pub next_id: u32 = 1
+    pub overview: bool = false
     pub table: poraui.Collection = poraui.Collection.new([], .Single)
     pub saved: poraui.PickerState = poraui.PickerState.new([])
     pub listen_at: u64 = 0
@@ -482,7 +484,20 @@ pub fn Model.on_album(mut m: Model, msg: AlbumMsg, mut cmds: ui.Cmds<Msg>) {
             held[0].tracks[index].seconds.set(short_db(gap_seconds(held[0].tracks[index].gap)))
             m.album_keep()
         }
+        .Overview => {
+            let held: [Album] = m.album.view_of_mut()
+            held[0].overview = !held[0].overview
+            if held[0].overview { held[0].fill_table() }
+        }
         .List { event } => {
+            if event is .Pick { index } && index < m.album_now().tracks.len() {
+                let room = album_list_room(m)
+                let held: [Album] = m.album.view_of_mut()
+                held[0].top = index
+                held[0].clamp_top(room)
+                held[0].overview = false
+                return
+            }
             // Sorting would change the order of the files. The table keeps that order.
             if event is .Sort { .. } { return }
             let held: [Album] = m.album.view_of_mut()

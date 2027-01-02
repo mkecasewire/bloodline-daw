@@ -191,3 +191,14 @@ test "the headings stand over their columns, and a narrow panel keeps Remove ins
     let remove = r.controls("Remove · 1")[0]
     assert remove.0 + remove.2 <= 780.0 - 8.0 - 12.0
 }
+
+test "the compact album table opens the selected song without duplicating its editor" {
+    let r = album_rig(["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L"])
+    r.press_button("Song table")
+    assert r.m.album_now().overview && r.controls("Title · 1").is_empty()
+    assert !r.controls("Download ZIP").is_empty()
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    r.m.on_album(.List { event: .Pick { index: 11 } }, mut cmds)
+    r.redraw()
+    assert !r.m.album_now().overview && !r.controls("Title · 12").is_empty()
+}

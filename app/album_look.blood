@@ -65,6 +65,7 @@ pub fn draw_album(mut v: ui.View<Msg>, m: Model) {
             v.row("head", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
                 line(mut v, "title", "Put together an album", 13.0, ui.FACE_SEMIBOLD, TEXT)
                 v.space()
+                button(mut v, "overview", if s.overview { "Edit songs" } else { "Song table" }, .Plain, 96.0, 24.0, false, album_msg(.Overview))
                 button(mut v, "close", "Close", .Plain, 70.0, 24.0, false, album_msg(.Close))
             }
             v.row("details", ui.Box { h: px(24.0), align: .Center, gap: 8.0 }) { mut v =>
@@ -87,10 +88,24 @@ pub fn draw_album(mut v: ui.View<Msg>, m: Model) {
                 button(mut v, "add", "Add song", if running || s.chosen == 0 { .Off } else { .Plain }, 80.0, 22.0, false, album_msg(.AddSong))
                 button(mut v, "wavs", "Add WAVs", if running { .Off } else { .Plain }, 84.0, 22.0, false, album_msg(.AddWavs))
             }
-            album_headings(mut v, wide)
-            v.col("rows", ui.Box { w: .Fill, h: px(room), gap: 0.0 }) { mut v =>
-                if s.tracks.is_empty() { whole_line(mut v, "empty", "Add a saved song or a finished WAV.", 11.0, 0, DIM_TEXT) }
-                for i in first..last { album_song_row(mut v, m, i, running, wide) }
+            if s.overview {
+                let columns: [poraui.TableColumn; 5] = [
+                    poraui.TableColumn { title: "No.", width: px(54.0), sortable: false }
+                    poraui.TableColumn { title: "Title", sortable: false }
+                    poraui.TableColumn { title: "Before → after", width: px(148.0), sortable: false }
+                    poraui.TableColumn { title: "Peak", width: px(88.0), sortable: false }
+                    poraui.TableColumn { title: "Mark", width: px(100.0), sortable: false }
+                ]
+                let rows = std.f64.max(1.0, std.f64.floor((room - 26.0) / 32.0)).to_u64()
+                v.col("overview-list", ui.Box { w: .Fill, h: px(room + 26.0) }) { mut v =>
+                    poraui.table(mut v, "songs", s.table, columns, pora_theme(m), poraui.ListBox { width: .Fill, rows, row_height: 32.0 }, { event => album_msg(.List { event }) })
+                }
+            } else {
+                album_headings(mut v, wide)
+                v.col("rows", ui.Box { w: .Fill, h: px(room), gap: 0.0 }) { mut v =>
+                    if s.tracks.is_empty() { whole_line(mut v, "empty", "Add a saved song or a finished WAV.", 11.0, 0, DIM_TEXT) }
+                    for i in first..last { album_song_row(mut v, m, i, running, wide) }
+                }
             }
             v.row("work", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
                 button(mut v, "even", "Even out", if running { .Off } else if s.even { .On } else { .Plain }, 80.0, 24.0, false, album_msg(.Even { on: !s.even }))
