@@ -11,11 +11,11 @@ priv fn controller_row(mut v: ui.View<Msg>, c: Controllers, i: u64, x: f64, y: f
 }
 
 priv fn controller_help(mut v: ui.View<Msg>, m: Model, width: f64) {
-    v.col("access", ui.Box { w: px(width), h: px(110.0) }) { mut v =>
-        poraui.alert(mut v, "blocked", pora_theme(m), poraui.Alert {
-            title: "Allow MIDI for this site", color: .Warning
-            description: "Firefox · Clear the MIDI block by the address bar, then try again. Chromium · Open Site settings by the address bar and allow MIDI."
-        }, .None)
+    v.col("access", ui.Box { w: px(width), h: px(110.0), gap: 6.0 }) { mut v =>
+        // The description of an alert stays on one line and would be cut off.
+        poraui.alert(mut v, "blocked", pora_theme(m), poraui.Alert { title: "Allow MIDI for this site", color: .Warning }, .None)
+        whole_line(mut v, "firefox", "Firefox: clear the MIDI block by the address bar, then try again.", 11.0, 0, TEXT)
+        whole_line(mut v, "chromium", "Chromium: open Site settings by the address bar and allow MIDI.", 11.0, 0, TEXT)
     }
 }
 
@@ -29,7 +29,7 @@ priv fn controller_table(mut v: ui.View<Msg>, m: Model, c: Controllers, width: f
     let cols = [poraui.TableColumn { title: "Assignment and control", sortable: false }]
     v.row("grid", ui.Box { w: px(width), h: px(48.0 + 32.0 * c.assigned.len().to_f64()), gap: 4.0 }) { mut v =>
         poraui.table(mut v, "mapping", table, cols, pora_theme(m), poraui.ListBox {
-            width: px(width - 68.0), rows: c.assigned.len(), row_height: 32.0, checkmarks: false, disabled: true
+            width: px(width - 68.0), rows: c.assigned.len(), row_height: 32.0, checkmarks: false
         }) { _ => Msg.Hover { grab: .None } }
         v.col("remove", ui.Box { w: px(64.0), pad: ui.Insets { top: 40.0, bottom: 0.0, left: 0.0, right: 0.0 } }) { mut v =>
             for i in 0..c.assigned.len() {
