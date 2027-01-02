@@ -11,6 +11,9 @@ takes the marks away.
 
 ## January 2027
 
+- **Write in the Notes panel.** Begin a line with a number sign to give the section a heading. **Insert bar** puts the current bar
+  into your notes. Click its number below the page to go back there. [Notes](app)
+
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
