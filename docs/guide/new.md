@@ -65,6 +65,9 @@ takes the marks away.
 
 - **Choose notation by sight in Sheet music settings.** Compare two bars, choose a clef, and see how an instrument writes the notes without changing their sound.
 - **See the next notes of an arpeggiator.** Open its panel: the notes of two bars stand as bars, as high as the pitch and as long as the length. The note that plays now is lit. Hold a chord, or leave the last one. See [Effects on notes](note-effects.md).
+- **Write in the Notes panel.** Begin a line with a number sign to give the section a heading. **Insert bar** puts the current bar
+  into your notes. Click its number below the page to go back there. [Notes](app)
+
 - **Try real instruments while the song plays.** Choosing another bass, piano or brass section in the panel of a
   [blood-sound instrument](each-instrument.md) no longer interrupts the music.
 - **Play a piano with strings, or a bass on the left and a piano on the right.** Thirty ready sounds put two to four instruments on your
