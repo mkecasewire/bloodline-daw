@@ -196,6 +196,7 @@ takes the marks away.
   means to skip it. The arrows show up and down strokes, spaced according to **Swing**.
 - **See Tremolo and pan as a light.** Open **Tremolo and pan**: a light on a dark card moves with the side and the level. In harmonic mode two lights take turns. Faster than eight times a second it becomes a band, so nothing flashes. See [Effects](effects.md).
 - **See the last three seconds of every Patchwork box.** Open the window of **Patchwork**. Each box draws what came out of it, cables grow brighter with what runs through them, and a box that has given nothing says why when you point at it. See [Choose an instrument](instruments.md).
+- **See the echo of a Room.** Its picture shows the response over time: early reflections as lines, the tail behind them, and in pale what **Length** and **Fade-out** take away. Drag the start for **Pre-delay** and the end for **Length**. See [Each effect in detail](each-effect.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on
