@@ -267,6 +267,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         }
         .EqPoints { msg: asked } => if m.drag.is_none() { m.on_eq_points(asked) }
         .PoraFocus { nav } => if m.drag.is_none() { let _ = nav.focus(mut cmds) }
+        .SaturatorBend { msg: asked } => if m.drag.is_none() { m.on_saturator_bend(asked, mut cmds) }
         .Instrument { msg: .Bloodsynth { msg: asked } } => if m.drag.is_none() {
             m.finish_edit()
             m.clear_notice()

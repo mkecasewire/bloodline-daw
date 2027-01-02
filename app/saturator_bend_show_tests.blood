@@ -1,0 +1,92 @@
+/// The picture of the saturator against the effect itself, and its four small curves with real events.
+namespace app;
+
+// The settings of a new saturator, with these changed.
+priv fn bend_settings(curve: u64, drive: f64) -> Vec<f64> {
+    let p = defaults(catalog.SATURATOR)
+    p[catalog.SAT_CURVE] = curve.to_f64()
+    p[catalog.SAT_DRIVE] = drive
+    p
+}
+
+// How much of the chart is used from side to side, and how far that part leaves the straight line between its ends, against how high it is.
+priv fn bend_used(p: [f64], peak: f64) -> (f64, f64) {
+    let used = saturator_used(p, peak, 129)
+    let at = [i for i in 0..used.len() if !used[i].is_nan()]
+    let (a, b) = (at[0], at[at.len() - 1])
+    let (most, low, high) = (0.0f64, used[a], used[a])
+    for i in at {
+        low = std.f64.min(low, used[i])
+        high = std.f64.max(high, used[i])
+        most = std.f64.max(most, std.f64.abs(used[i] - used[a] - (used[b] - used[a]) * (i - a).to_f64() / (b - a).to_f64()))
+    }
+    ((b - a).to_f64() / 128.0, most / (high - low))
+}
+
+test "without drive the used part is short and nearly straight, and drive makes it longer and bent" {
+    for curve in 0..4u64 {
+        let (short, straight) = bend_used(bend_settings(curve, 0.0), fx.PICTURE_PEAK)
+        assert short < 0.16 && straight < 0.08
+        let (longer, _) = bend_used(bend_settings(curve, 6.0), fx.PICTURE_PEAK)
+        let (long, bent) = bend_used(bend_settings(curve, 15.0), fx.PICTURE_PEAK)
+        assert longer > 1.8 * short && long > 2.5 * longer && bent > 0.12
+        // Nothing of the curve itself changes with Drive, and the used part lies on it.
+        let whole = saturator_curve(curve, 129)
+        let used = saturator_used(bend_settings(curve, 15.0), 0.6, 129)
+        for i in 0..129u64 { assert used[i].is_nan() || used[i] == whole[i] }
+    }
+}
+
+test "each small picture is the curve of the effect" {
+    for curve in 0..4u64 {
+        let p = bend_settings(curve, 20.0 * std.f64.log10(4.0))
+        p[catalog.SAT_OUTPUT] = 0.0
+        let shown = saturator_curve(curve, 65)
+        for i in 0..17u64 {
+            let .Some(d) = move fx.Device.new(catalog.SATURATOR, 48000.0) else { assert false; return }
+            for k in 0..p.len() { assert d.set(k.to_u32(), p[k]) }
+            let left = Vec.filled(80, (i.to_f64() / 8.0 - 1.0).to_f32())
+            let right = left.clone()
+            d.process(mut left, mut right)
+            // The tube's filter for the middle has taken away a little by then.
+            assert std.f64.abs(shown[4 * i] - left[50].to_f64()) < (if curve == catalog.SAT_TUBE.to_u64() { 0.06 } else { 0.005 })
+        }
+    }
+}
+
+test "the curve is chosen with the pointer and the arrow keys, and the slider follows" {
+    let (r, _) = metered("Saturator")
+    press_on(mut r, "Fold curve", 0)
+    assert shown_value(r, catalog.SAT_CURVE) == 3.0
+    r.tab_to("Tube curve")
+    r.key(0, 13.0)
+    assert shown_value(r, catalog.SAT_CURVE) == 1.0
+    r.key(0, RIGHT_KEY)
+    assert shown_value(r, catalog.SAT_CURVE) == 2.0
+    r.key(0, DOWN)
+    r.key(0, DOWN)
+    assert shown_value(r, catalog.SAT_CURVE) == 0.0
+    r.key(0, LEFT)
+    assert shown_value(r, catalog.SAT_CURVE) == 3.0
+    r.key(0, UP)
+    assert shown_value(r, catalog.SAT_CURVE) == 2.0
+    // The focus went along, so Enter chooses that one again and nothing else.
+    r.key(0, 13.0)
+    assert shown_value(r, catalog.SAT_CURVE) == 2.0
+}
+
+test "the picture goes by the sound that plays, and comes to rest in silence" {
+    let (r, id) = metered("Saturator")
+    assert r.m.saturator_peak(id) == 0.0 && painted_text(r).contains("Example wave")
+    // The peak lies 3 dB over the level.
+    for _ in 0..40u64 { assert r.m.measured_effect(id, report_of(0.0, -23.0, -23.0, -20.0)) }
+    r.redraw()
+    assert std.f64.abs(r.m.saturator_peak(id) - 0.1) < 0.006 && painted_text(r).contains("dB")
+    for _ in 0..400u64 { let _ = r.m.measured_effect(id, report_of(0.0, -200.0, -200.0, -200.0)) }
+    r.redraw()
+    assert r.m.saturator_peak(id) == 0.0
+    assert painted_text(r).contains("Example wave") && !painted_text(r).contains("After Drive: +8 dB")
+    for point in saturator_used(bend_settings(0, 12.0), r.m.saturator_peak(id), 129) { assert point.is_nan() }
+    // Another effect's sound is not this one's.
+    assert r.m.saturator_peak(id + 1) == 0.0
+}
