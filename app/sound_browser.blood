@@ -187,7 +187,8 @@ pub fn Model.end_sounds(mut m: Model, msg: Msg) -> bool {
 // Another song or something of the host may have closed the panel or the gesture.
 fn Model.check_sounds(mut m: Model) {
     if !m.browse.open { return }
-    let gone = !m.browse.adds && m.song.track(m.browse.dock.track).is_none()
+    // A layered sound that is tried may have replaced the track, which comes back with the next one.
+    let gone = !m.browse.adds && !m.browse.trying && m.song.track(m.browse.dock.track).is_none()
     if gone || (m.sounds_here() && !(m.menu is .SoundBrowser)) || (m.browse.trying && !m.song.in_trial()) { m.close_sounds() }
 }
 
@@ -626,7 +627,7 @@ pub fn Model.wheel_sounds(mut m: Model, dy: f64) -> bool {
 
 // Puts a sound of the list into the song in place of the one tried before, and lets it be heard.
 fn Model.try_sound(mut m: Model, at: u64) {
-    if at >= m.browse.found.len() || (!m.browse.adds && m.song.track(m.browse.dock.track).is_none()) { return }
+    if at >= m.browse.found.len() || (!m.browse.adds && !m.browse.trying && m.song.track(m.browse.dock.track).is_none()) { return }
     if !m.browse.trying && !m.browse.adds {
         // The other surface may have recorded, frozen the track or changed the instrument since the list was opened.
         if m.no_choice(m.browse.dock.track) { return }

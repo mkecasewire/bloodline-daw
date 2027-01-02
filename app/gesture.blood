@@ -187,8 +187,8 @@ pub fn Model.touch(mut m: Model, area: Area, t: Touch) {
 priv fn press(mut m: Model, area: Area, t: Touch) {
     m.cancel_drag()
     if m.reduced() && area is .Head { id } | .Fold { id } { choose_track(mut m, id); return }
-    // Alt on the loop bar still moves the loop freely. The numbered strip listens.
-    let scrub = area is .Ruler && t.alt && t.y >= RULER_Y + LOOP_H && t.y < RULER_Y + RULER_H
+    // Alt on the loop bar or on a part still moves that freely. The rest of the numbered strip listens.
+    let scrub = area is .Ruler && t.alt && t.y >= RULER_Y + LOOP_H && t.y < RULER_Y + RULER_H && !(m.grab_ruler(t.x, t.y) is .Part { .. })
     if scrub && !m.begin_scrub(t.x, t.shift) { return }
     let grab: Grab = match area {
         .Map => m.grab_map(t.x)

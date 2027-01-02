@@ -164,11 +164,12 @@ priv fn bad_line_process(mut u: BadLine, mut left: [f32], mut right: [f32]) {
         let x = call_l + (prev_l * repeat * wrap_g - call_l) * u.fade
         let y = call_r + (prev_r * repeat * wrap_g - call_r) * u.fade
         if mode < 1.0 {
+            // All of a tiny file, without what rounding would leave of the call.
             let mask = worn_scatter(u.random.wrapping_sub(u.pos.wrapping_mul(0x9e3779b97f4a7c15)))
             let tiny_l = tiny_file(mut u.left, u.poles, l, amount, u.level, u.release, mask)
             let tiny_r = tiny_file(mut u.right, u.poles, r, amount, u.level, u.release, mask)
-            x += (tiny_l - x) * (1.0 - mode)
-            y += (tiny_r - y) * (1.0 - mode)
+            x = if mode <= 0.0 { tiny_l } else { x + (tiny_l - x) * (1.0 - mode) }
+            y = if mode <= 0.0 { tiny_r } else { y + (tiny_r - y) * (1.0 - mode) }
         }
         if peak > 0.012 { u.air = 1.0; u.hold = frames_in(0.16, u.rate) }
         else if u.hold > 0 {
