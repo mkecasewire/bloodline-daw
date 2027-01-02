@@ -286,7 +286,7 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
             m.song.commit()
         }
         .Pattern { msg: asked } => m.on_pattern(asked)
-        .Starts { msg: asked } => m.on_starts(asked)
+        .Starts { msg: asked } => m.on_starts(asked, mut cmds)
         .Taps { msg: asked } => m.on_taps(d.device, asked)
         .InKey => m.tune_to_key(d.device)
         .Set { index, value } => if !start_own_scale(mut m, d.device, index, value) && !start_own_notes(mut m, d.device, index, value) && !start_own_curve(mut m, d.device, index, value) && !choose_box(mut m, d.device, index, value) { let _ = write_setting(mut m, d.device, index, value); m.hand_follows(d.device, index, value) }
