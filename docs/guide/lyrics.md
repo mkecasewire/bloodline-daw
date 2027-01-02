@@ -21,7 +21,7 @@ lines go below it. A song holds 2,000 lines.
 3. When nobody sings for a while, click **Pause**. Nothing shows from there until the next line.
 
 To correct one line, choose it in the list and press **T** at the right moment, or drag it in the lane. **No time** takes the
-time of a line away. While you type in the field, **T** is a letter, so use the button or click outside first.
+time of a line away. The page **Times** shows the time of each line, and which lines still have none. While you type in the field, **T** is a letter, so use the button or click outside first.
 
 ## The lane under the ruler
 
@@ -35,7 +35,7 @@ Lines move along when you insert, remove or repeat time. They stay on their [bea
 
 ## Sing from the screen
 
-Click **Large view**. It shows the present line in large letters and the next one below it, big enough to read from where the
+The page **Sing** of the panel shows the line that is sung now and the next one. For a whole screen, click **Large view**. It shows the present line in large letters and the next one below it, big enough to read from where the
 microphone stands. Open the [recording panel](recording.md) first if you want its buttons to stay in view. The large view goes on
 during a take, but words and times cannot be changed until you stop. Press **Esc** or **Close the large view** to go back.
 [Lyrics: Large view for singing](app)
@@ -62,8 +62,8 @@ The chords stand on the sheet at once. They don't go to the chord track.
 
 ## Open and save files
 
-**Import…** opens an `.lrc`, `.srt`, `.vtt` or ChordPro file, and you can drop one on the window too. It takes the place of the lyrics in
-the song, and **Undo** brings the old ones back. Karaoke files come in with their notes, as told below. The buttons beside **Save** make a file. They are also in the **Export…** window.
+Click **Files…** in the lyrics panel. **Import…** opens an `.lrc`, `.srt`, `.vtt` or ChordPro file, and you can drop one on the window too. It takes the place of the lyrics in
+the song, and **Undo** brings the old ones back. Karaoke files come in with their notes, as told below. The buttons below **Save the lyrics as** make a file. They are also in the **Export…** window.
 
 | File | What it is for |
 | --- | --- |

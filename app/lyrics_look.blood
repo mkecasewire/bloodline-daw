@@ -1,47 +1,67 @@
 /// The lyrics panel keeps the editor, timing and singer pages on the same chosen line.
 namespace app;
 
+// The room for a page of the panel, between its tabs and its buttons.
+priv const LYRIC_PAGE_H: f64 = 248.0
+priv const LYRIC_TAB_W: f64 = 72.0
+
 priv fn lyric_header(mut v: ui.View<Msg>, m: Model) {
-    let pages = [poraui.Item { key: name, label: name } for name in ["Words", "Times", "Sing"]]
+    let names = ["Words", "Times", "Sing"]
     v.row("head", ui.Box { w: .Fill, h: px(36.0), align: .Center, gap: 6.0 }) { mut v =>
-        poraui.tabs(mut v, "views", pages, m.lyrics.tab, pora_theme(m), poraui.Tabs { secondary: true, size: .Sm, item_width: 65.0 }) { nav => ask_lyrics(.Page { nav }) }
+        v.stack("views", ui.Box { w: px(3.0 * LYRIC_TAB_W + 8.0), h: px(36.0) }) { mut v =>
+            // The keyboard and a screen reader do not get PoraUI's own tabs, so these only show, and named buttons lie over them.
+            v.stack("shown", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.decorative()
+                // Blood guesses the width of a text, and without the spaces at its end the last letter would be cut.
+                let items = [poraui.Item { key: name.clone(), label: "$name\u{a0}\u{a0}" } for name in names]
+                let theme = poraui.theme.Theme { disabled_opacity: 1.0, ..pora_theme(m) }
+                poraui.tabs(mut v, "tabs", items, m.lyrics.tab, theme, poraui.Tabs { secondary: true, size: .Sm, item_width: LYRIC_TAB_W.to_f32(), disabled: true }) { nav => ask_lyrics(.Page { page: nav.index }) }
+            }
+            v.row("press", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+                let clear = invisible(mut v)
+                for i in 0..names.len() { v.row_ix(i, ui.Box { w: px(LYRIC_TAB_W), h: .Fill }) { mut v =>
+                    v.button_box("tab", names[i], .Fill, .Fill, clear, ask_lyrics(.Page { page: i }))
+                    v.describe(pressed(i == m.lyrics.tab), "")
+                } }
+            }
+        }
         v.space()
-        let all = m.song.lyrics()
-        let count = [1u64 for x in all if !x.text.is_empty()].len()
-        let missing = [1u64 for x in all if !x.text.is_empty() && x.beat.is_none()].len()
-        line(mut v, "count", "$count lines · $missing untimed", 11.0, 0, DIM_TEXT)
+        let count = [x.beat for x in m.song.lyrics() if !x.text.is_empty()].len()
+        let missing = [x.beat for x in m.song.lyrics() if !x.text.is_empty() && x.beat.is_none()].len()
+        if count > 0 { line(mut v, "count", "${counted(count, "line")}, ${if missing == 0 { "all with a time" } else { "$missing without a time" }}", 11.0, if missing > 0 { ui.FACE_SEMIBOLD } else { 0 }, if missing > 0 { TEXT } else { DIM_TEXT }) }
         close_button(mut v, "the lyrics", "×", 22.0, 20.0, ask_lyrics(.Toggle))
     }
 }
 
+// Each line with its time as a chip, which is lit while the line is sung.
 priv fn lyric_timing_rows(mut v: ui.View<Msg>, m: Model) {
     let all = m.song.lyrics()
-    let top = m.lyrics.top
-    let end = std.num.min(all.len, top + LYRIC_ROWS)
     let theme = pora_theme(m)
     let now = m.lyric_now()
-    let items: Vec<poraui.Item> = []
-    for i in top..end {
-        let name = if all[i].text.is_empty() { "(pause)" } else { m.lyric_text(i) }
-        items.push(poraui.Item { key: "$i", label: name, hint: if all[i].beat.is_none() { "No time" } else { "" } })
-    }
-    let lines = poraui.Collection.new(move items, .Single)
-    if m.lyrics.chosen is .Some(k) && k >= top && k < end { let _ = lines.selected.activate("$k", .Single, .Replace, true) }
-    v.row("timings", ui.Box { w: .Fill, h: px(234.0), gap: 6.0 }) { mut v =>
-        v.col("times", ui.Box { w: px(94.0), h: .Fill }) { mut v =>
-            for i in top..end {
-                let text = if all[i].beat is .Some(b) { clock_text(session.beats_to_seconds(b, m.bpm()), 1) } else { "#${i + 1} —" }
-                let on = now == .Some(i)
-                v.stack_at("stamp", i, ui.Box { w: .Fill, h: px(26.0) }) { mut v =>
-                    poraui.chip(mut v, "time", text, theme, poraui.Chip { color: if on { .Accent } else { .Default }, variant: if on { .Primary } else { .Secondary }, size: .Sm })
+    v.col("timings", ui.Box { w: .Fill, h: px(LYRIC_PAGE_H) }) { mut v =>
+        for i in m.lyrics.top..std.num.min(all.len, m.lyrics.top + LYRIC_ROWS) {
+            let x: view session.LyricLine = all[i]
+            let on = m.lyrics.chosen == .Some(i)
+            v.row_ix(i, ui.Box { w: .Fill, h: px(26.0), align: .Center, gap: 6.0 }) { mut v =>
+                v.stack("stamp", ui.Box { w: px(84.0), h: .Fill }) { mut v =>
+                    let time = if x.beat is .Some(b) { clock_text(session.beats_to_seconds(b, m.bpm()), 1) } else { "No time" }
+                    let empty = x.beat.is_none() && x.text.is_empty()
+                    if !empty {
+                        v.row("show", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .End }) { mut v =>
+                            v.decorative()
+                            poraui.chip(mut v, "time", "$time\u{a0}", theme, poraui.Chip { color: if now == .Some(i) { .Accent } else if x.beat.is_none() { .Warning } else { .Default }, variant: if now == .Some(i) || x.beat.is_none() { .Primary } else { .Secondary }, size: .Sm })
+                        }
+                    }
                     let clear = invisible(mut v)
-                    v.button_box("go", text, .Fill, .Fill, clear, ask_lyrics(.Go { at: i }))
-                    v.describe(0, "Goes to line ${i + 1}")
+                    v.button_box("go", if x.beat.is_some() { time } else { "\u{2013}" }, .Fill, .Fill, clear, ask_lyrics(.Go { at: i }))
+                    v.describe(0, if x.beat.is_some() { "Goes to line ${i + 1}" } else { "Line ${i + 1} has no time" })
                 }
+                let bg = rgb(if on { ON } else { FIELD })
+                let hover = Option.Some(rgb(if on { ON } else { ROW_PICKED }))
+                let style = v.style(ui.Style { bg: .Some(bg), hover_bg: hover, pressed_bg: hover, border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE)), color: .Some(rgb(if on { WHITE } else { TEXT })), corners: .Sharp, font: ui.Font.sized(12.0, if now == .Some(i) { ui.FACE_SEMIBOLD } else { 0 }), pad: ui.Insets.xy(6.0, 0.0) })
+                v.button_box("line", if x.text.is_empty() { if x.beat.is_some() { "(pause)" } else { " " } } else { m.lyric_text(i) }, .Fill, .Fill, style, ask_lyrics(.Mark { at: i }))
+                v.describe(pressed(on), "Line ${i + 1}. Enter chooses it, and Set time gives it its time.")
             }
-        }
-        poraui.list_box(mut v, "lines", lines, theme, poraui.ListBox { rows: LYRIC_ROWS, row_height: 26.0, surface: false, checkmarks: false }) { event =>
-            ask_lyrics(.Timing { top, event })
         }
     }
 }
@@ -55,7 +75,9 @@ priv fn lyric_sing_lines(m: Model) -> (str, str) {
 
 priv fn lyric_sing(mut v: ui.View<Msg>, m: Model) {
     let (now, next) = lyric_sing_lines(m)
-    v.stack("sing", ui.Box { w: .Fill, h: px(234.0) }) { mut v =>
+    // A very long line ends at the buttons instead of lying over them. The large view has more room.
+    let style = v.style(ui.Style { clip_children: true })
+    v.stack("sing", ui.Box { w: .Fill, h: px(LYRIC_PAGE_H), style }) { mut v =>
         for (text, y, height, limit, ink) in [(now, 10.0f64, 130.0f64, 34.0f64, TEXT), (next, 155.0, 68.0, 18.0, DIM_TEXT)] {
             let (size, rows) = fit_lyric(text, LYRICS_W - 32.0, height, limit)
             for j in 0..rows.len() {
@@ -66,7 +88,7 @@ priv fn lyric_sing(mut v: ui.View<Msg>, m: Model) {
 }
 
 priv fn lyric_file_menu(mut v: ui.View<Msg>) {
-    v.col("menu", ui.Box { w: .Fill, h: px(234.0), gap: 10.0 }) { mut v =>
+    v.col("menu", ui.Box { w: .Fill, h: px(LYRIC_PAGE_H), gap: 10.0 }) { mut v =>
         button(mut v, "import", "Import…", .Plain, 96.0, 24.0, false, ask_lyrics(.Import))
         line(mut v, "title", "Save the lyrics as", 12.0, ui.FACE_SEMIBOLD, TEXT)
         v.row("formats", ui.Box { h: px(24.0), gap: 6.0 }) { mut v => lyric_files(mut v, false) }

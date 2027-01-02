@@ -17,8 +17,11 @@ priv const LYRICS_NAMED: u64 = 64
 
 /// Commands of the panel, the lane and the large view.
 pub enum LyricsMsg {
-    Page { nav: poraui.Navigation }
-    Timing { top: u64, event: poraui.ListEvent }
+    /// Shows the words, their times or the line to sing, from 0 on.
+    Page { page: u64 }
+    /// Chooses a line without leaving the times.
+    Mark { at: u64 }
+    /// Opens or closes the menu of files.
     Files
     Toggle
     Lane
@@ -53,6 +56,7 @@ pub enum LyricsMsg {
 
 /// What belongs to the view. The words are in the session.
 pub struct LyricsView {
+    /// The page of the panel: words, times or singing. The menu of files lies over all three.
     tab: u64 = 0
     files: bool = false
     pub open: bool = false
@@ -98,12 +102,8 @@ pub fn Model.on_lyrics(mut m: Model, move msg: LyricsMsg, mut cmds: ui.Cmds<Msg>
     if m.taking() && msg is .Enter | .Tap | .Pause | .Untime | .Delete | .DeleteAll | .Step { .. } | .Import { m.notice = stop_first("change the lyrics"); return }
     if !(msg is .Files) { m.lyrics.files = false }
     match move msg {
-        .Page { nav } => m.lyrics.tab = nav.focus(mut cmds)
-        .Timing { top, event } => match event {
-            .Pick { index } => m.choose_lyric(.Some(top + index))
-            .Navigate { target, .. } => cmds.focus(target)
-            _ => {}
-        }
+        .Page { page } => m.lyrics.tab = std.num.min(page, 2)
+        .Mark { at } => m.choose_lyric(.Some(at))
         .Files => m.lyrics.files = !m.lyrics.files
         .Toggle => {
             m.lyrics.open = !m.lyrics.open
