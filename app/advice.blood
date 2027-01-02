@@ -27,6 +27,8 @@ pub struct CheckRow {
 pub struct CheckFix {
     pub row: CheckRow
     pub note: str
+    /// Song revision after this change. Undo is offered only while the song is still there.
+    pub revision: u64
 }
 
 /// Snapshot revision and progress, independent of the transport.
@@ -258,19 +260,23 @@ priv fn change_finding(mut m: Model, index: u64) {
     }
     m.song.commit()
     let _ = m.check.rows.remove(index) catch { NotFound { .. } => return }
-    m.check.fixes.push(CheckFix { row, note })
+    m.check.fixes.push(CheckFix { row, note, revision: m.song.revision() })
     clamp_page(mut m.check)
-    m.check.revision = m.song.revision()
 }
 
 priv fn undo_fix(mut m: Model, index: u64) {
     if index >= m.check.fixes.len() { return }
+    if m.check.fixes[index].revision != m.song.revision() { return }
     if !m.song.undo() { return }
     let fix = m.check.fixes.remove(index) catch { NotFound { .. } => return }
     m.check.rows.push(fix.row)
     m.check.rows = sort_findings(m.check.rows)
-    m.check.revision = m.song.revision()
     m.check.status = ""
+    // Undo itself moves the song revision on, so the change that is last again can still be taken back.
+    if !m.check.fixes.is_empty() {
+        let last = m.check.fixes.len() - 1
+        m.check.fixes[last].revision = m.song.revision()
+    }
 }
 
 /// Open the latest report or request another pass. Closing the window alone lets a check finish.

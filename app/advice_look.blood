@@ -36,11 +36,12 @@ priv fn draw_finding_card(mut v: ui.View<Msg>, m: Model, index: u64, t: poraui.t
     }
 }
 
-priv fn draw_fix_line(mut v: ui.View<Msg>, index: u64, t: poraui.theme.Theme, fix: CheckFix) {
+priv fn draw_fix_line(mut v: ui.View<Msg>, index: u64, t: poraui.theme.Theme, fix: CheckFix, can_undo: bool) {
     v.row_ix(index, ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-        poraui.card_description(mut v, "${fix.row.title}: ${fix.note}", t)
-        v.space()
-        look_button(mut v, "undo", "Undo", t, .Tertiary, Msg.CheckMix { action: .UndoFix { index } })
+        v.col("note", ui.Box { w: .Fill }) { mut v =>
+            poraui.card_description(mut v, "${fix.row.title}: ${fix.note}", t)
+        }
+        if can_undo { look_button(mut v, "undo", "Undo", t, .Tertiary, Msg.CheckMix { action: .UndoFix { index } }) }
     }
 }
 
@@ -60,11 +61,19 @@ pub fn check_panel(mut v: ui.View<Msg>, m: Model) {
                 whole_line(mut v, "heading", "Check the mix", 14.0, ui.FACE_SEMIBOLD, TEXT)
             }
             if c.revision != 0 && c.revision != m.song.revision() {
-                poraui.alert(mut v, "stale", t, poraui.Alert {
-                    title: "Out of date"
-                    description: "The song has changed. Check again."
-                    color: .Warning
-                }, .None)
+                if c.fixes.is_empty() {
+                    poraui.alert(mut v, "stale", t, poraui.Alert {
+                        title: "Out of date"
+                        description: "The song has changed. Check again."
+                        color: .Warning
+                    }, .None)
+                } else {
+                    poraui.alert(mut v, "stale", t, poraui.Alert {
+                        title: "Changed since the check"
+                        description: "Check again to measure what is left."
+                        color: .Default
+                    }, .None)
+                }
             }
             if c.running {
                 let text = "Checking… ${short_number(c.progress * 100.0, 0)}%"
@@ -84,7 +93,10 @@ pub fn check_panel(mut v: ui.View<Msg>, m: Model) {
             v.scroll("cards", ui.Box { h: .Fill, w: .Fill }) { mut v =>
                 v.col("list", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
                     for i in c.first..end { draw_finding_card(mut v, m, i, t) }
-                    for i in 0..c.fixes.len() { draw_fix_line(mut v, i, t, c.fixes[i].clone()) }
+                    for i in 0..c.fixes.len() {
+                        let fix = c.fixes[i].clone()
+                        draw_fix_line(mut v, i, t, fix, fix.revision == m.song.revision())
+                    }
                 }
             }
             v.row("controls", ui.Box { h: px(32.0), gap: 8.0, align: .Center }) { mut v =>

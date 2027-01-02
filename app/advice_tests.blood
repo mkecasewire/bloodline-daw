@@ -2,6 +2,7 @@ namespace app
 
 priv const CLIPPED: str = r#"[{"id":1,"other":0,"at":1.5,"title":"Clipping","detail":"1.25 full scale","action":"Lower volume."}]"#
 priv const TWO: str = r#"[{"id":1,"other":0,"at":2.0,"title":"Silent track","detail":"-90.00 dBFS","action":"Check mute."},{"id":1,"other":0,"at":1.5,"title":"Clipping","detail":"1.25 full scale","action":"Lower volume."}]"#
+priv const TWO_CLIP: str = r#"[{"id":1,"other":0,"at":1.5,"title":"Clipping","detail":"1.25 full scale","action":"Lower volume."},{"id":2,"other":0,"at":1.0,"title":"Clipping","detail":"1.10 full scale","action":"Lower volume."}]"#
 
 priv fn open_report(mut r: Rig) {
     r.click_on(0, "Project menu")
@@ -72,6 +73,67 @@ test "mix check Change it is one undo step and a gone finding disappears after c
     r.click_on(0, "Check again")
     assert r.m.check.receive(1.0, std.bytes.of_str("[]"))
     assert r.m.check.rows.is_empty() && r.m.check.status.starts_with("All is well")
+}
+
+test "mix check Undo takes back only the last change, and not a later edit" {
+    let r = Rig.new()
+    open_report(mut r)
+    assert r.m.check.receive(1.0, std.bytes.of_str(TWO_CLIP))
+    let .Some(a) = r.m.song.track(1) else { assert false; return }
+    let .Some(b) = r.m.song.track(2) else { assert false; return }
+    let gain_a = a.gain
+    let gain_b = b.gain
+    r.redraw()
+    r.click_on(0, "Change it")
+    r.redraw()
+    r.click_on(0, "Change it")
+    assert r.m.check.fixes.len() == 2
+    let .Some(now_a) = r.m.song.track(1) else { assert false; return }
+    let .Some(now_b) = r.m.song.track(2) else { assert false; return }
+    let after_a = now_a.gain
+    let after_b = now_b.gain
+    assert after_a < gain_a && after_b < gain_b
+    check_mix(mut r.m, .UndoFix { index: 0 })
+    let .Some(still_a) = r.m.song.track(1) else { assert false; return }
+    let .Some(still_b) = r.m.song.track(2) else { assert false; return }
+    assert still_a.gain == after_a && still_b.gain == after_b && r.m.check.fixes.len() == 2
+    r.redraw()
+    r.click_on(0, "Undo")
+    assert r.m.check.fixes.len() == 1 && r.m.check.rows.len() == 1
+    let .Some(back_a) = r.m.song.track(1) else { assert false; return }
+    let .Some(still_b2) = r.m.song.track(2) else { assert false; return }
+    assert back_a.gain == gain_a && still_b2.gain == after_b
+    r.redraw()
+    r.click_on(0, "Undo")
+    let .Some(back_b) = r.m.song.track(2) else { assert false; return }
+    assert back_b.gain == gain_b && r.m.check.fixes.is_empty() && r.m.check.rows.len() == 2
+    r.redraw()
+    r.click_on(0, "Change it")
+    r.redraw()
+    r.click_on(0, "Change it")
+    assert r.m.song.set_track_gain(1, 0.5)
+    let held = r.m.song.revision()
+    check_mix(mut r.m, .UndoFix { index: 0 })
+    assert r.m.song.revision() == held
+    let .Some(held_a) = r.m.song.track(1) else { assert false; return }
+    assert held_a.gain == 0.5
+}
+
+test "mix check leaves the measured revision after Change it" {
+    let r = Rig.new()
+    open_report(mut r)
+    assert r.m.check.receive(1.0, std.bytes.of_str(CLIPPED))
+    let measured = r.m.check.revision
+    r.redraw()
+    r.click_on(0, "Change it")
+    assert r.m.check.revision == measured && r.m.song.revision() != measured
+}
+
+test "mix check wheel does not move the tracks behind the panel" {
+    let r = Rig.new()
+    open_report(mut r)
+    let top = r.m.top
+    assert !r.m.wheel(700.0, 400.0, 0.0, 80.0, 0) && r.m.top == top
 }
 
 test "mix check cannot jump to a deleted track" {

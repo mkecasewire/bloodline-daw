@@ -59,8 +59,9 @@ that gets lost in mono. Each card says what you can try.
 
 Each finding is a card: what it is, where in the song, **Listen** and **Change it**. **Listen** goes to that
 place and plays. **Change it** applies one suggested change as one undo step, then the card becomes a quiet line
-with **Undo**. **Set aside** hides a finding while this song stays the same. After you change the song, click
-**Check again**. If nothing is wrong, the panel says so and what it looked at. These are hints. Your ears decide.
+with **Undo**. **Undo** takes back that change only while it is still the last thing done in the song. **Set aside**
+hides a finding while this song stays the same. After you change the song, click **Check again**. If nothing is
+wrong, the panel says so and what it looked at. These are hints. Your ears decide.
 
 ## Find clashes
 
