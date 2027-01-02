@@ -75,6 +75,8 @@ test "the filters of a sampled instrument turn the other zones pale and leave th
     assert m.measured_effect(id, [1.0f32, 48.0, 5.0]) && m.sampled_show[0].lit().len() == 1
     for filter in [0u64, 2, 9] { sampled_show_press(mut m, .Only { filter, choice: .None }) }
     assert sampled_show_clear(m) == 3 && m.song.revision() == revision
+    // Few choices all stand in the line.
+    assert m.sampled_show[0].line(0).1 == 3 && m.sampled_show[0].line(1).1 == 0
 }
 
 test "the window of a sampled instrument with 2,000 zones reads them once and draws no more fields than before" {

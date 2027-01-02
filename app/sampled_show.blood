@@ -226,7 +226,12 @@ fn SampledShow.line(s: SampledShow, filter: u64) -> (f64, u64) {
     let parts = [f for f in 0..3u64 if !s.choices(f).is_empty()].len()
     let room = SAMPLED_FILTER_W / std.num.max(1, parts).to_f64()
     let all = s.choices(filter)
-    let left = room - 62.0 - sampled_chip_w("All") - 4.0 - sampled_chip_w("More…") - 12.0
+    let left = room - 62.0 - sampled_chip_w("All") - 16.0
+    // Without "More…" if all of them fit.
+    let whole: f64 = 0.0
+    for x in all { whole += sampled_chip_w(sampled_cut(x, 110.0)) + 4.0 }
+    if whole <= left { return (room, all.len()) }
+    left -= sampled_chip_w("More…") + 4.0
     let count: u64 = 0
     for i in s.first[filter]..all.len() {
         left -= sampled_chip_w(sampled_cut(all[i], 110.0)) + 4.0
