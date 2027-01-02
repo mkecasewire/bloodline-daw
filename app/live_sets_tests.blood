@@ -188,3 +188,31 @@ test "ticked sets are imported one after the other" {
     assert r.m.open_live("Beta", std.bytes.of_str("<Ableton><LiveSet><Tracks><MidiTrack/></Tracks></LiveSet></Ableton>")) && r.m.build_live([])
     assert asked_of(r.m, OPEN_FOUND_SET) == [0.0, 0.0, 1.0]
 }
+
+test "Import follows the active row after unticking in date order" {
+    let r = some_sets()
+    r.press_button("Import alpha")
+    r.press_button("Import alpha")
+    assert r.m.live_sets.ticks.is_empty()
+    r.press_button("Import")
+    assert asked_of(r.m, OPEN_FOUND_SET) == [1.0]
+}
+
+test "Live version order compares major, minor and patch numbers" {
+    assert live_version_key("9.7.7").cmp(live_version_key("12.0.5")) is .Less
+    assert live_version_key("11.3").cmp(live_version_key("11.10")) is .Less
+    assert live_version_key("12.0.10").cmp(live_version_key("12.0.5")) is .Greater
+}
+
+test "a refused set advances the queue and only a finished import counts" {
+    let r = some_sets()
+    r.m.live_sets.ticks = ["0", "1"]
+    r.m.import_ticked_sets()
+    assert !r.m.open_live("Beta", std.bytes.of_str("not a set"))
+    assert r.m.notice.contains("Beta") && r.m.live_sets.brought.is_empty()
+    assert asked_of(r.m, OPEN_FOUND_SET) == [0.0, 1.0]
+    assert r.m.open_live("alpha", std.bytes.of_str("<Ableton><LiveSet><Tracks><MidiTrack/></Tracks></LiveSet></Ableton>"))
+    assert r.m.live_sets.brought.is_empty()
+    assert r.m.build_live([])
+    assert r.m.live_sets.brought == [1u64] && r.m.live_sets.ticks == ["0"]
+}

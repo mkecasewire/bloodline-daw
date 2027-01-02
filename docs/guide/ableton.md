@@ -141,8 +141,8 @@ not have. The line of a set also names what the import would leave out, or why a
 
 - Tick one or more sets and click **Import**. They open one after the other. **Cancel** brings you back to the list.
 - Click the name of a column to sort by it, and again to turn the order round. **Everything is there** shows the sets that
-  you can open as they were, **Something is missing** the others, and **Not yet imported** those you have not opened from
-  this list.
+  you can open as they were, **Something is missing** the others, and **Not yet imported** those you have not imported from
+  this list since the page was loaded. Cancelling keeps the tick. A set that cannot be read is skipped.
 - **Stop** ends the search, and **Go on** takes it up again.
 - **Add folder…** adds the sets of another folder. Its recordings are also found for the sets already in the list, so pick
   the folder with your samples too.

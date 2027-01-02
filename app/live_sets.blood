@@ -77,12 +77,12 @@ pub struct LiveSets {
     pub table: std.Box<poraui.Collection> = std.Box.new(poraui.Collection.new([], .Multiple))
     /// Keys of ticked sets. They stay when the order or the filter changes.
     pub ticks: Vec<str> = []
-    /// Sets that were opened from this list.
+    /// Sets successfully imported from this list.
     pub brought: Vec<u64> = []
     /// Ticked sets still to import, one after the other.
     pub queue: Vec<u64> = []
     // The import window that is open came from here.
-    priv left: bool = false
+    priv opening: Option<u64> = .None
 }
 
 pub enum LiveSetsMsg {
@@ -140,7 +140,7 @@ pub fn Model.on_live_sets(mut m: Model, move msg: LiveSetsMsg, mut cmds: ui.Cmds
             m.live_sets.list()
         }
         .Step { by } => m.scroll_live_sets(by)
-        .Import { row } => m.open_found_set(row)
+        .Import { row } => { m.live_sets.queue.clear(); m.open_found_set(row) }
         .ImportTicked => m.import_ticked_sets()
         .Table { event } => m.on_live_table(event, mut cmds)
     }
@@ -185,12 +185,12 @@ priv fn Model.on_live_table(mut m: Model, event: poraui.ListEvent, mut cmds: ui.
 
 priv fn Model.open_found_set(mut m: Model, row: u64) {
     if row >= m.live_sets.rows.len() { return }
-    if !m.live_sets.brought.contains(row) { m.live_sets.brought.push(row) }
-    m.live_sets.left = true
+    m.live_sets.opening = .Some(row)
     m.ask(OPEN_FOUND_SET, row.to_f64())
 }
 
-priv fn Model.import_ticked_sets(mut m: Model) {
+fn Model.import_ticked_sets(mut m: Model) {
+    m.live_sets.queue.clear()
     let keys = m.live_sets.ticks.view_of()
     let rows: Vec<u64> = []
     for k in keys {
@@ -202,7 +202,7 @@ priv fn Model.import_ticked_sets(mut m: Model) {
     for i in m.live_sets.shown { if rows.contains(i) { ordered.push(i) } }
     for n in rows { if !ordered.contains(n) { ordered.push(n) } }
     if ordered.is_empty() {
-        if m.live_sets.table.view().active() is .Some(i) { m.open_found_set(i) }
+        if m.live_sets.table.view().active() is .Some(i) && i < m.live_sets.shown.len() { m.open_found_set(m.live_sets.shown[i]) }
         return
     }
     m.live_sets.queue = [ordered[i] for i in 1..ordered.len()]
@@ -211,17 +211,22 @@ priv fn Model.import_ticked_sets(mut m: Model) {
 
 /// Goes from the import window back to the list it came from. False if it did not.
 pub fn Model.back_to_live_sets(mut m: Model) -> bool {
-    let back = m.live_sets.left && m.menu is .LiveSet
-    m.live_sets.left = false
-    if !back { return false }
+    if m.live_sets.opening.is_none() || !(m.menu is .LiveSet) { return false }
+    m.live_sets.opening = .None
     m.live_sets.queue = []
     m.menu = .LiveSets
     true
 }
 
-/// After a set from the list is imported, opens the next ticked one.
-pub fn Model.next_live_set(mut m: Model) {
-    m.live_sets.left = false
+/// A refusal skips one row. Only a successful import consumes its tick.
+pub fn Model.next_live_set(mut m: Model, imported: bool) {
+    let .Some(row) = m.live_sets.opening else { return }
+    m.live_sets.opening = .None
+    if imported {
+        if !m.live_sets.brought.contains(row) { m.live_sets.brought.push(row) }
+        m.live_sets.ticks = [k.clone() for k in m.live_sets.ticks if k != "$row"]
+        m.live_sets.list()
+    }
     if m.live_sets.queue.is_empty() { return }
     let next = m.live_sets.queue[0]
     m.live_sets.queue = [m.live_sets.queue[i] for i in 1..m.live_sets.queue.len()]
@@ -242,6 +247,17 @@ priv fn LiveSets.is_listed(x: LiveSets, r: LiveRow, at: u64, words: [str]) -> bo
     words.all({ w => text.contains(w) })
 }
 
+// Compare numbers between the dots, including multi-digit minor and patch versions.
+priv fn live_version_key(version: str) -> str {
+    let parts: Vec<str> = []
+    for part in version.split(".") {
+        let number = std.text.parse_u64(part) catch { std.Malformed | std.Overflow => { parts.push(std.text.lower(part)); continue } }
+        let digits = "$number"
+        let zeros = "0".repeat(20 - digits.len()); parts.push("$zeros$digits")
+    }
+    std.text.join(parts, ".")
+}
+
 // Brings the list up to date with the rows, the filter and the order. Sets that are not read yet come last.
 priv fn LiveSets.list(mut x: LiveSets) {
     let words = [w.clone() for w in std.text.lower(x.filter.value).split(" ") if !w.is_empty()]
@@ -260,7 +276,7 @@ priv fn LiveSets.list(mut x: LiveSets) {
             .Plugins => r.plugins.len().to_f64()
         }
         let late = x.order is .Tempo | .Length | .Tracks | .Audio | .Plugins | .Live && (!r.read || !r.why.is_empty())
-        keys.push((late, n, std.text.lower(r.live), std.text.lower(r.name), i))
+        keys.push((late, n, if x.order == .Live { live_version_key(r.live) } else { "" }, std.text.lower(r.name), i))
     }
     let (reversed, by_name, by_live) = (x.reversed, x.order is .Name, x.order is .Live)
     keys.sort_by { a, b =>
