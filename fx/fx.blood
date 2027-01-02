@@ -1456,3 +1456,11 @@ pub fn Device.reduction(d: Device) -> f32 {
         _ => 0.0
     }
 }
+
+/// The tone that Deep end adds now: its peak level and its frequency in Hz, both 0 without one and for other kinds.
+pub fn Device.deep_tone(d: Device) -> (f64, f64) {
+    match d.unit {
+        .DeepEnd(u) => deep_end_tone(u)
+        _ => (0.0, 0.0)
+    }
+}
