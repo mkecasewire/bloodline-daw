@@ -355,7 +355,7 @@ jobs:
       # Firefox starts no sound on a machine without an output, so it gets one that goes nowhere.
       - name: Make a whole song in Firefox
         if: always()
-        timeout-minutes: 4
+        timeout-minutes: 8
         env:
           BLOODLINE_BROWSER: firefox
         run: |

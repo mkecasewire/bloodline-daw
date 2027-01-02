@@ -56,6 +56,42 @@ test('the overhang of the J in Junebug fits at both scales but a shorter clip st
   }
 })
 
+test('painting a part of the page again neither cuts a text at its edge nor shows one behind a panel', () => {
+  class Ink {
+    canvas
+    textAlign = 'left'
+    fillStyle = '#ffffff'
+    constructor(canvas) { this.canvas = canvas }
+    getTransform() { return { a: 1, d: 1, e: 0, f: 0 } }
+    measureText() { return { actualBoundingBoxLeft: 0, actualBoundingBoxRight: 30, actualBoundingBoxAscent: 9, actualBoundingBoxDescent: 3 } }
+  }
+  for (const name of ['save', 'restore', 'beginPath', 'rect', 'roundRect', 'clip', 'clearRect', 'fillRect', 'fill', 'fillText']) Ink.prototype[name] = () => {}
+  const canvases = [{ width: 100, height: 100 }, { width: 100, height: 100 }], page = {}
+  new Function('window', 'document', 'CanvasRenderingContext2D', `(${watchText})()`)(page, { querySelectorAll: () => canvases }, Ink)
+  const [below, above] = canvases.map((canvas) => new Ink(canvas))
+  const files = () => {
+    below.clearRect(0, 0, 100, 100)
+    below.fillRect(0, 0, 100, 100)
+    below.fillText('0:01.5', 10, 20)
+    below.fillText('0:04.2', 10, 60)
+  }
+  files()
+  // A panel on the canvas above covers the second one.
+  above.fillRect(0, 40, 100, 40)
+  const seen = () => page.watchedText.runs.map(({ text, shown }) => [text, shown])
+  assert.deepEqual(seen(), [['0:01.5', [10, 11, 40, 23]]])
+  below.save()
+  below.beginPath()
+  below.rect(25, 0, 20, 100)
+  below.clip()
+  files()
+  below.restore()
+  assert.deepEqual(seen(), [['0:01.5', [10, 11, 40, 23]]])
+  // The whole page again, without the panel.
+  files()
+  assert.deepEqual(seen(), [['0:01.5', [10, 11, 40, 23]], ['0:04.2', [10, 51, 40, 63]]])
+})
+
 test('every command that opens a panel has a line, or a reason why not', async () => {
   const source = await readFile(new URL('../../app/commands.blood', import.meta.url), 'utf8')
   const commands = [...source.matchAll(/Command \{ name: "([^"$]+)"/g)].map(([, name]) => name)

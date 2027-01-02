@@ -4,7 +4,7 @@
 export function watchText() {
   const proto = CanvasRenderingContext2D.prototype
   const clips = new WeakMap()
-  const state = (ink) => clips.get(ink) ?? clips.set(ink, { clip: null, stack: [], path: null }).get(ink)
+  const state = (ink) => clips.get(ink) ?? clips.set(ink, { clip: null, stack: [], path: null, part: false }).get(ink)
   const meet = (a, b) => (!a ? b : [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])])
   // A rectangle in pixels of the canvas.
   const place = (ink, x, y, w, h) => {
@@ -21,7 +21,7 @@ export function watchText() {
   const cover = (ink, rect, colour) => {
     // Waveforms are thousands of narrow areas.
     if (rect[2] - rect[0] < 8 || rect[3] - rect[1] < 5) return
-    if (typeof colour !== 'string') return
+    if (typeof colour !== 'string' || state(ink).part) return
     const alpha = Number(/^rgba\(.*,\s*([\d.]+)\)$/.exec(colour)?.[1] ?? 1)
     const whole = within([0, 0, ink.canvas.width, ink.canvas.height], rect) > 0.98
     if (alpha < 1 && !(whole && alpha > 0.05)) return
@@ -36,19 +36,25 @@ export function watchText() {
       return old.apply(this, args)
     }
   }
-  wrap('save', (ink) => { const s = state(ink); s.stack.push(s.clip) })
-  wrap('restore', (ink) => { const s = state(ink); if (s.stack.length) s.clip = s.stack.pop() })
+  wrap('save', (ink) => { const s = state(ink); s.stack.push([s.clip, s.part]) })
+  wrap('restore', (ink) => { const s = state(ink); if (s.stack.length) [s.clip, s.part] = s.stack.pop() })
   wrap('beginPath', (ink) => { state(ink).path = null })
   for (const name of ['rect', 'roundRect']) wrap(name, (ink, a) => { state(ink).path = place(ink, ...a) })
   wrap('clip', (ink) => { const s = state(ink); if (s.path) s.clip = meet(s.clip, s.path) })
   wrap('clearRect', (ink, a) => {
-    const at = layer(ink.canvas), rect = meet(state(ink).clip, place(ink, ...a))
+    const s = state(ink), { width, height } = ink.canvas
+    // To clear all within a clip begins to paint a part of the page again, such as level bars that move. What is noted of the whole page
+    // stays true then: the edge of that part cuts no text, and a panel on the canvas above still covers what it did.
+    if (s.clip && within([0, 0, width, height], place(ink, ...a)) > 0.98 && within([0, 0, width, height], s.clip) < 0.98) s.part = true
+    if (s.part) return
+    const at = layer(ink.canvas), rect = meet(s.clip, place(ink, ...a))
     watched.runs = watched.runs.filter((r) => r.layer !== at || within(r.shown, rect) < 0.5)
   })
   wrap('fillRect', (ink, a) => cover(ink, meet(state(ink).clip, place(ink, ...a)), ink.fillStyle))
   wrap('fill', (ink) => { const s = state(ink); if (s.path) cover(ink, meet(s.clip, s.path), ink.fillStyle) })
   wrap('fillText', (ink, [text, x, y]) => {
     if (watched.hide) return false
+    if (state(ink).part) return true
     const m = ink.measureText(text)
     const [w, h] = [m.actualBoundingBoxLeft + m.actualBoundingBoxRight, m.actualBoundingBoxAscent + m.actualBoundingBoxDescent]
     if (!text.trim() || !(w > 0 && h > 0)) return true
