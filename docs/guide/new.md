@@ -82,6 +82,9 @@ takes the marks away.
 - **Draw a beat in Step effect.** Drag across the large bars to draw how loud each step is. Tied steps are one wide bar, and a sign
   below each step shows where it moves the sound. Copy the first half, turn the pattern around, move it by one step or let chance
   make a new one. See [Each effect](each-effect.md).
+- **Paint over a noise with a brush.** **Remove a sound…** has a round brush that shows its size, and an eraser for paint you did not
+  want. The spectrum has clearer colours and the names of the pitches. [Remove a sound…](app) See [Change and repair
+  recordings](repair.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on
