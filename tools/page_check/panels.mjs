@@ -289,7 +289,8 @@ export const PANELS = [
   panel('pack of loops', 'Pack of loops to give away…'),
   panel('click for the band', 'Click for the band…'),
   panel('convert files', 'Convert files…', { recordings: ['Kick.wav', 'Snare.wav'] }),
-  panel('convert files to MP3', 'Convert files…', { click: 'MP3' }),
+  panel('convert files, a list open', 'Convert files…', { click: 'WAV' }),
+  panel('convert files to MP3', 'Convert files…', { click: 'WAV' }, { click: 'MP3' }),
   panel('undo steps', 'Undo steps…'),
   panel('last messages', 'Last messages'),
   panel('colour tracks by kind', 'Colour tracks by kind…'),
@@ -597,6 +598,8 @@ export const THEMES = ['light', 'dark', 'contrast']
 /** Faults that are meant to be, as a pattern of the fault with the reason. */
 export const ACCEPTED = [
   [/^preferences Appearance with a list open: Controls overlap: "Dismiss menu"/, 'while a list is open, a press anywhere beside it closes it'],
+  [/^convert files, a list open: Hard to read: "−1 dB"/, 'nothing can be chosen there without a loudness, and behind an open list the page names no control that could say so'],
+  [/^convert files, a list open: Controls overlap: "Dismiss menu"/, 'while a list is open, a press anywhere beside it closes it'],
   [/^fit the phase, listening: Controls overlap: .*"Dismiss"/, 'it plays, and a computer without a sound output says so over the clips'],
   [/^tune drums: Outside the window: "Write"$/, 'while a track is soloed, Clear solo pushes the last button above the tracks out at large scale'],
   [/^practice( with many tracks)?: Cut off: "1:10"$/, 'the times above the tracks end at the edge of a small window'],

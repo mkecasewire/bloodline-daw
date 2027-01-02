@@ -170,6 +170,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Lyrics { msg: asked } => if m.drag.is_none() { m.on_lyrics(move asked, mut cmds) }
         .ToDo { msg: asked } => if m.drag.is_none() { m.on_to_do(move asked) }
         .Abc { msg: asked } => abc_command(mut m, move asked, mut cmds)
+        .ConvertPick { of, event } => m.pick_convert(of, event, mut cmds)
         .Karaoke { msg: asked } => karaoke_command(mut m, asked)
         .SongKey { msg: asked } => if m.drag.is_none() { on_song_key(mut m, asked) }
         .OtherKey { action } => if m.drag.is_none() { on_other_key(mut m, action) }
@@ -200,6 +201,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Tune { edit } => if m.drag.is_none() { edit_tune(mut m, edit) }
         .Escape => {
             if m.stage.on { m.on_stage(.Toggle); return cmds }
+            if m.menu is .ConvertFiles && m.convert.open.is_some() { m.convert.open = .None; return cmds }
             if m.drop_zones() || ask_strings(mut m) { return cmds }
             m.clear_notice()
             // The grid gets its keys back from a menu or a name.

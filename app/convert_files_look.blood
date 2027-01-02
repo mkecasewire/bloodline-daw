@@ -1,0 +1,370 @@
+/// How "Convert files…" looks: the choices for all files as lists, and a table that tells of each file what it is, what it will be called
+/// and where it has got to. Lists and table are PoraUI's. `app/convert_files.blood` keeps what is chosen.
+namespace app;
+
+priv const CONVERT_MOST_W: f64 = 940.0
+priv const CONVERT_PAD: f64 = 14.0
+priv const CONVERT_ROW_H: f64 = 50.0
+priv const CONVERT_MOST_ROWS: u64 = 8
+// A list with its name above it, and the gap to the next.
+priv const CONVERT_PICK_H: f64 = 53.0
+priv const CONVERT_FIELD_H: f64 = 30.0
+// What PoraUI puts around the rows of a table: above them its head, and a border on each side.
+priv const CONVERT_HEAD_H: f64 = 44.0
+priv const CONVERT_EDGE: f64 = 8.0
+priv const CONVERT_REMOVE_W: f64 = 84.0
+
+/// The choices that are lists.
+@derive(Copy, Eq)
+pub enum ConvertPick { Format, Quality, Rate, Sides, To, Goal, Ceiling, Cut, Fade }
+
+priv const CONVERT_PICKS: [ConvertPick; 9] = [.Format, .Quality, .Rate, .Sides, .To, .Goal, .Ceiling, .Cut, .Fade]
+
+priv fn convert_pick_name(of: ConvertPick) -> str {
+    match of {
+        .Format => "Format", .Quality => "Quality", .Rate => "Rate", .Sides => "Sides", .To => "Save as"
+        .Goal => "Loudness", .Ceiling => "Peaks to", .Cut => "Cut silence", .Fade => "Fades"
+    }
+}
+
+/// What a list offers: the words, what it asks for, and whether that is on now.
+fn Model.convert_choices(m: Model, of: ConvertPick) -> Vec<(str, ConvertMsg, bool)> {
+    let s: view ConvertFiles = m.convert
+    let minus = "\u{2212}"
+    match of {
+        .Format => [(format_label(f), ConvertMsg.Format { format: f }, s.format == f) for f in EXPORT_FORMATS if format_supported(f, m.export_ui.formats_mask)]
+        .Quality => if convert_exact(s.format) {
+            let all: Vec<(str, ConvertMsg, bool)> = [("$bits-bit", ConvertMsg.Bits { bits }, s.depth() == bits) for bits in [16u32, 24]]
+            if !(s.format is .Flac) { all.push(("32 float", ConvertMsg.Bits { bits: 32 }, s.bits == 32)) }
+            all
+        } else { [("$k kbps", ConvertMsg.Bitrate { bitrate: k * 1000 }, s.bitrate == k * 1000) for k in [128u32, 192, 256]] }
+        .Rate => [(if rate == 0 { name.clone() } else { "$name kHz" }, ConvertMsg.Rate { rate }, s.new_rate() == rate) for (rate, name) in CONVERT_RATES if convert_offers(s.format, rate)]
+        .Sides => [("As it is", ConvertMsg.Sides { sides: .Keep }, s.sides is .Keep), ("Stereo", ConvertMsg.Sides { sides: .Stereo }, s.sides is .Stereo), ("Mono", ConvertMsg.Sides { sides: .Mono }, s.sides is .Mono)]
+        .To => {
+            let all: Vec<(str, ConvertMsg, bool)> = [("One ZIP", ConvertMsg.To { to: .Zip }, s.to is .Zip), ("Single files", ConvertMsg.To { to: .Files }, s.to is .Files)]
+            if s.folders { all.push(("Into a folder…", ConvertMsg.To { to: .Folder }, s.to is .Folder)) }
+            all
+        }
+        .Goal => {
+            let all: Vec<(str, ConvertMsg, bool)> = [("Leave it", ConvertMsg.Goal { lufs: 0 }, s.goal == 0)]
+            for lufs in CONVERT_GOALS { all.push(("$minus${-lufs} LUFS", ConvertMsg.Goal { lufs }, s.goal == lufs)) }
+            all
+        }
+        .Ceiling => [("$minus${-db} dB", ConvertMsg.Ceiling { db }, s.ceiling == db) for db in [-1i32, -2, -3]]
+        .Cut => {
+            let all: Vec<(str, ConvertMsg, bool)> = [("No", ConvertMsg.Cut { db: 0 }, s.cut == 0)]
+            for db in CONVERT_CUTS { all.push(("Below $minus${-db} dB", ConvertMsg.Cut { db }, s.cut == db)) }
+            all
+        }
+        .Fade => [(if ms == 0 { "No" } else { "$ms ms" }, ConvertMsg.Fade { ms }, s.fade == ms) for ms in CONVERT_FADES]
+    }
+}
+
+// Whether a list can be opened now. Without a loudness there is no limit to choose.
+priv fn convert_waits(s: ConvertFiles, of: ConvertPick) -> bool { s.run is .Running || of is .Ceiling && s.goal == 0 || of is .Rate && s.format is .Opus }
+
+priv fn Model.convert_picker(m: Model, of: ConvertPick) -> poraui.PickerState {
+    let all = m.convert_choices(of)
+    let out = poraui.PickerState.new([poraui.Item { key: "$i", label: all[i].0.clone() } for i in 0..all.len()])
+    if all.view_of().find_index({ x => x.2 }) is .Some(now) { out.data.selected = poraui.core.SelectedKeys.from_keys(["$now"], .Single) }
+    out
+}
+
+/// Opens, closes or uses one of the lists.
+pub fn Model.pick_convert(mut m: Model, of: ConvertPick, event: poraui.PickerEvent, mut cmds: ui.Cmds<Msg>) {
+    if !(m.menu is .ConvertFiles) || convert_waits(m.convert, of) { m.convert.open = .None; return }
+    m.stale = true
+    let state = match std.mem.replace(mut m.convert.open, .None) {
+        .Some((was, held)) if was == of => std.Box.into_inner(move held)
+        _ => m.convert_picker(of)
+    }
+    let picked = state.apply(event, mut cmds)
+    if state.overlay.open { m.convert.open = .Some((of, std.Box.new(move state))) }
+    let all = m.convert_choices(of)
+    if picked is .Some(at) && at < all.len() { m.on_convert(all[at].1) }
+}
+
+/// What a new file will be called, and whether another one of the list asks for the same name.
+@derive(Eq)
+pub struct ConvertName { pub name: str, pub wanted: bool }
+
+/// Works out the names again. Call it when the files or the pattern have changed: with 2,000 files that is too much for every frame.
+fn ConvertFiles.name_again(mut s: ConvertFiles) {
+    let paths = s.paths()
+    let asked = s.asked_names()
+    let count: Map<str, u64> = Map.new()
+    for x in asked { let n = count.get_cloned(x.lower()) ?? 0; count.insert(x.lower(), n + 1) }
+    s.named = [ConvertName { name: paths[i].clone(), wanted: (count.get_cloned(asked[i].lower()) ?? 0) > 1 || paths[i] != asked[i] } for i in 0..paths.len()]
+}
+
+/// About how many bytes the new files have together, and how many files are not in that, because nobody has read them yet or they failed.
+pub fn ConvertFiles.size(s: ConvertFiles) -> (f64, u64) {
+    let (sum, missing) = (0.0f64, 0u64)
+    for f in s.files {
+        if f.bytes > 0.0 && s.run is .Running | .Done { sum += f.bytes; continue }
+        if f.seconds <= 0.0 || f.stage is .Failed { missing += 1; continue }
+        if !convert_exact(s.format) { sum += f.seconds * s.bitrate.to_f64() / 8.0; continue }
+        let rate = if s.new_rate() == 0 { std.f64.clamp(f.rate, 8000.0, 192000.0) } else { s.new_rate().to_f64() }
+        let sides = match s.sides { .Keep => std.f64.clamp(f.sides, 1.0, 2.0), .Stereo => 2.0, .Mono => 1.0 }
+        // FLAC makes music about 40 percent smaller.
+        sum += f.seconds * rate * sides * s.depth().to_f64() / 8.0 * if s.format is .Flac { 0.6 } else { 1.0 }
+    }
+    (sum, missing)
+}
+
+priv fn convert_ending(format: ExportFormat) -> str { match format { .Opus => "ogg", .Aac => "m4a", _ => format_name(format) } }
+
+/// How many rows the list has in this window.
+pub fn Model.convert_rows(m: Model) -> u64 { std.num.clamp(std.f64.floor((m.h - 20.0 - m.convert_top() - CONVERT_HEAD_H - 8.0 - 86.0) / CONVERT_ROW_H), 1.0, CONVERT_MOST_ROWS.to_f64()).to_u64() }
+
+priv fn Model.convert_w(m: Model) -> f64 { std.f64.clamp(m.w - 16.0, 320.0, CONVERT_MOST_W) }
+// How many lists stand beside each other, the switch for the peaks among them.
+priv fn Model.convert_columns(m: Model) -> u64 { let w = m.convert_w(); if w >= 720.0 { 5 } else if w >= 600.0 { 4 } else if w >= 460.0 { 3 } else { 2 } }
+priv fn Model.convert_picks_h(m: Model) -> f64 { let n = m.convert_columns(); ((CONVERT_PICKS.len() + n) / n).to_f64() * CONVERT_PICK_H }
+// Where the table begins.
+priv fn Model.convert_top(m: Model) -> f64 { 72.0 + m.convert_picks_h() + 34.0 + 32.0 }
+
+priv fn convert_place(mut v: ui.View<Msg>, key: str, x: f64, y: f64, w: f64, h: f64, body: |mut ui.View<Msg>| -> ()) {
+    v.stack(key, ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x.to_f32(), top: y.to_f32(), right: 0.0, bottom: 0.0 } }) { mut v => v.stack("in", ui.Box { w: px(w), h: px(h) }, body) }
+}
+
+// One line of text at a place. A text field of its own leaves room for the last letter.
+priv fn convert_say(mut v: ui.View<Msg>, key: str, text: str, x: f64, y: f64, w: f64, face: u8, ink: u32) {
+    convert_place(mut v, key, x, y, w, 15.0) { mut v => whole_line(mut v, "text", text, 11.0, face, ink) }
+}
+
+priv fn convert_cut(text: str, w: f64) -> str {
+    if text_width(text) <= w { return text.clone() }
+    let out: str = ""
+    for c in text.chars() {
+        let next = out.clone()
+        next.push_char(c)
+        if text_width("$next\u{2026}") > w { break }
+        out = move next
+    }
+    "$out\u{2026}"
+}
+
+// At most this many lines. The last one says with three dots that there is more.
+priv fn convert_lines(text: str, w: f64, most: u64) -> Vec<str> {
+    let all = [convert_cut(x, w) for x in in_lines(text, w)]
+    if all.len() <= most { return all }
+    let out = all[..most].to_vec()
+    out[most - 1] = convert_cut("${all[most - 1]} ${all[most]}", w)
+    out
+}
+
+// Length, loudness and the rest of what the page says about a sound, such as "3.00 s · 44.1 kHz · 16-bit · Stereo · −20.1 LUFS".
+priv fn convert_facts(f: ConvertFile) -> (str, str, str) {
+    if f.stage is .Failed || f.about.is_empty() { return ("", "", "") }
+    let parts = f.about.split(" \u{b7} ")
+    let loud = ""
+    let rest: Vec<str> = []
+    for i in 1..parts.len() { if parts[i].contains("LUFS") || parts[i] == "Silent" { loud = parts[i].clone() } else { rest.push(parts[i].clone()) } }
+    (parts[0].clone(), loud, std.text.join(rest, " \u{b7} "))
+}
+
+/// Where a file has got to, in words: why it failed, or what was done to its peaks and what it lost.
+pub fn convert_state(f: ConvertFile) -> str {
+    match f.stage {
+        .Waiting => "Waiting\u{2026}", .Read => "Ready", .Working => "Converting\u{2026}"
+        .Failed => if f.more.is_empty() { f.about.clone() } else { "${f.about} ${f.more}" }
+        .Done => if f.more.is_empty() { "Done" } else { "Done. ${f.more}" }
+    }
+}
+
+priv fn convert_pick_msg(of: ConvertPick, move event: poraui.PickerEvent) -> Msg { Msg.ConvertPick { of, event } }
+
+// PoraUI says of a list only whether it is open. This puts its name before that.
+priv fn convert_name_states(mut v: ui.View<Msg>, from: u64, name: str) {
+    for i in 0..v.decl.marks.len() {
+        let k = v.decl.marks[i]
+        if k.node.to_u64() < from { continue }
+        let at = k.value_at.to_u64()
+        let was = (std.text.from_utf8_slice(v.decl.bytes[at..at + k.value_len.to_u64()]) ?? "").clone()
+        if was != "Collapsed" && was != "Expanded" { continue }
+        let says = "$name, $was"
+        v.decl.marks[i].value_at = v.decl.bytes.len().to_u32()
+        v.decl.marks[i].value_len = says.len().to_u32()
+        v.decl.bytes.push_bytes(says)
+    }
+}
+
+priv fn draw_convert_pick(mut v: ui.View<Msg>, m: Model, of: ConvertPick, x: f64, y: f64, w: f64) {
+    let name = convert_pick_name(of)
+    let t = pora_theme(m)
+    // PoraUI mixes the ground of the chosen one from the accent, and blue on that is hard to read in the dark themes.
+    let plain = poraui.theme.Theme { accent: pora(TEXT), font_md: 12.0, ..t }
+    let spec = poraui.Picker {
+        anchor: .Some(ui.Rect.new(x.to_f32(), y.to_f32(), w.to_f32(), CONVERT_FIELD_H.to_f32())), width: w.to_f32(), menu_width: std.f64.max(w, 150.0).to_f32()
+        rows: 6, row_height: 30.0, disabled: convert_waits(m.convert, of)
+    }
+    let from = v.decl.kind.len()
+    if m.convert.open is .Some(open) && open.0 == of {
+        poraui.select(mut v, name, name, std.Box.view(open.1), plain, spec) { move event => convert_pick_msg(of, move event) }
+    } else {
+        poraui.select(mut v, name, name, m.convert_picker(of), plain, spec) { move event => convert_pick_msg(of, move event) }
+    }
+    convert_name_states(mut v, from, name)
+}
+
+// Where a choice begins, counted from the first.
+priv fn convert_spot(i: u64, columns: u64, each: f64) -> (f64, f64) { (CONVERT_PAD + (i % columns).to_f64() * (each + 10.0), 72.0 + (i / columns).to_f64() * CONVERT_PICK_H) }
+
+/// The panel.
+pub fn draw_convert_files(mut v: ui.View<Msg>, m: Model) {
+    let s: view ConvertFiles = m.convert
+    let running = s.run is .Running
+    let count = s.files.len()
+    let (w, rows) = (m.convert_w(), m.convert_rows())
+    let inner = w - 2.0 * CONVERT_PAD
+    let table = m.convert_top()
+    let below = table + CONVERT_HEAD_H + rows.to_f64() * CONVERT_ROW_H + 8.0
+    let h = below + 86.0
+    panel(mut v, m, (m.w - w) / 2.0, std.f64.max(8.0, (m.h - h) / 2.0), w, h) { mut v => v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        // Clicks beside a field must not close the panel.
+        v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+        v.on_click(convert_msg(.Stay))
+        v.decorative()
+        v.key(.PageDown, ui.Mods {}, convert_msg(.Turn { down: true }))
+        v.key(.PageUp, ui.Mods {}, convert_msg(.Turn { down: false }))
+        convert_place(mut v, "title", CONVERT_PAD, CONVERT_PAD, inner, 18.0) { mut v => line(mut v, "text", "Convert files", 13.0, ui.FACE_SEMIBOLD, TEXT) }
+        convert_place(mut v, "choose", CONVERT_PAD, 38.0, inner, 24.0) { mut v => v.row("row", ui.Box { h: px(24.0), align: .Center, gap: 8.0 }) { mut v =>
+            button(mut v, "files", "Choose files…", if running { .Off } else { .Plain }, 110.0, 24.0, false, convert_msg(.Choose))
+            line(mut v, "drop", if inner > 640.0 { "or drop them here. The song and your files stay as they are." } else { "or drop them here." }, 11.0, 0, DIM_TEXT)
+            v.space()
+            button(mut v, "clear", "Empty the list", if running || count == 0 { .Off } else { .Plain }, 100.0, 24.0, false, convert_msg(.Clear))
+        } }
+        let columns = m.convert_columns()
+        let each = std.f64.floor((inner - 10.0 * (columns - 1).to_f64()) / columns.to_f64())
+        for i in 0..CONVERT_PICKS.len() {
+            let (x, y) = convert_spot(i, columns, each)
+            convert_say(mut v, "name$i", convert_pick_name(CONVERT_PICKS[i]), x, y, each, 0, DIM_TEXT)
+        }
+        for i in 0..CONVERT_PICKS.len() {
+            let (x, y) = convert_spot(i, columns, each)
+            if !(s.open is .Some(open) && open.0 == CONVERT_PICKS[i]) { draw_convert_pick(mut v, m, CONVERT_PICKS[i], x, y + 16.0, each) }
+        }
+        let (hold_x, hold_y) = convert_spot(CONVERT_PICKS.len(), columns, each)
+        convert_place(mut v, "hold", hold_x, hold_y + 19.0, each, CONVERT_FIELD_H) { mut v =>
+            export_toggle(mut v, "on", "Hold the peaks", s.hold && s.goal != 0, running || s.goal == 0, std.f64.min(each, 120.0), convert_msg(.Hold { on: !s.hold }))
+        }
+        let notes = 72.0 + m.convert_picks_h()
+        convert_say(mut v, "how", if s.goal == 0 { "Hold the peaks is for files whose peaks keep them from a loudness that you choose." }
+            else if s.hold { "Only the loudest moments are turned down. The list says by how much." }
+            else { "A file is only turned up or down. If its peaks leave no room, it stays quieter." }, CONVERT_PAD, notes, inner, 0, DIM_TEXT)
+        convert_say(mut v, "rates", if s.format is .Opus { "Opus files always have 48 kHz." }
+            else if !convert_offers(s.format, 96000) { if s.new_rate() == 0 { "Rates but 44.1 become 48 kHz." } else { "" } }
+            else if s.rate == 0 { "Keep is for rates from 8 to 192 kHz. A file below or above that gets the nearest of the two." } else { "" }, CONVERT_PAD, notes + 15.0, inner, 0, DIM_TEXT)
+        convert_place(mut v, "names", CONVERT_PAD, notes + 34.0, inner, 24.0) { mut v => v.row("row", ui.Box { h: px(24.0), align: .Center, gap: 8.0 }) { mut v =>
+            v.text_box("label", "File names", px(64.0), px(16.0), v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(DIM_TEXT)) }))
+            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), color: .Some(rgb(TEXT)), corners: .Sharp, border: .Some(rgb(BUTTON_EDGE)), border_w: 1.0, pad: ui.Insets.xy(6.0, 0.0) })
+            v.text_field("value", "File names", s.names, ui.FieldSpec { w: px(std.f64.min(300.0, inner - 220.0)), h: px(24.0), style, font: .Some(ui.Font.sized(12.0, 0)) }, |move change| Msg.ConvertText { change })
+            v.on_key(.Escape, ui.Mods {}, Msg.Escape)
+            button(mut v, "number", "Number", if running { .Off } else { .Plain }, 62.0, 24.0, false, convert_msg(.Word { number: true }))
+            button(mut v, "name", "Name", if running { .Off } else { .Plain }, 62.0, 24.0, false, convert_msg(.Word { number: false }))
+        } }
+        if count == 0 {
+            convert_place(mut v, "empty", CONVERT_PAD, table, inner, CONVERT_HEAD_H + rows.to_f64() * CONVERT_ROW_H) { mut v =>
+                block(mut v, 0.0, 0.0, inner, CONVERT_HEAD_H + rows.to_f64() * CONVERT_ROW_H, rgb(PANEL))
+                convert_say(mut v, "none", "No files yet.", 12.0, 12.0, inner - 24.0, ui.FACE_SEMIBOLD, TEXT)
+                convert_say(mut v, "then", "Choose files to see their new names.", 12.0, 29.0, inner - 24.0, 0, DIM_TEXT)
+            }
+        } else { convert_place(mut v, "files", CONVERT_PAD, table, inner, CONVERT_HEAD_H + rows.to_f64() * CONVERT_ROW_H + 8.0) { mut v => draw_convert_table(mut v, m, inner, rows) } }
+        let shown = std.num.min(count, s.top + rows)
+        let (bytes, missing) = s.size()
+        let size = if bytes <= 0.0 { "" } else { ", together ${if s.run is .Done { "" } else { "about " }}${format_bytes(bytes.to_u64())}${if missing > 0 && !(s.run is .Done) { " and $missing not read" } else { "" }}" }
+        convert_say(mut v, "count", "${counted(count, "file")}$size${if count > rows { ". ${s.top + 1} to $shown shown: scroll, or press Page Up and Page Down." } else { "" }}", CONVERT_PAD, below + 4.0, inner, 0, DIM_TEXT)
+        let same = s.same_names()
+        if running { convert_say(mut v, "status", "${s.note} ${std.f64.round(s.progress * 100.0).to_u32()}%", CONVERT_PAD, below + 22.0, inner, 0, TEXT) }
+        else if !s.note.is_empty() { convert_say(mut v, "note", s.note, CONVERT_PAD, below + 22.0, inner, 0, if s.run is .Failed { RED } else { TEXT }) }
+        else if same > 0 { convert_say(mut v, "same", "$same files ask for a name that another one has too. They get a number, as the list shows.", CONVERT_PAD, below + 22.0, inner, ui.FACE_SEMIBOLD, TEXT) }
+        convert_place(mut v, "buttons", CONVERT_PAD, below + 46.0, inner, 26.0) { mut v => v.row("row", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+            v.space()
+            button(mut v, "close", "Close", .Plain, 80.0, 26.0, false, convert_msg(.Close))
+            if running { button(mut v, "stop", "Stop", .Record, 110.0, 26.0, false, convert_msg(.Stop)) } else {
+                button(mut v, "go", "Convert", if count == 0 { .Off } else { .On }, 110.0, 26.0, false, convert_msg(.Start))
+            }
+        } }
+        // An open list lies over everything else, so it comes last.
+        if s.open is .Some(open) && CONVERT_PICKS[..].find_index({ x => x == open.0 }) is .Some(i) {
+            let (x, y) = convert_spot(i, columns, each)
+            draw_convert_pick(mut v, m, open.0, x, y + 16.0, each)
+        }
+    } }
+}
+
+/// How many files ask for a name that another one has too.
+pub fn ConvertFiles.same_names(s: ConvertFiles) -> u64 {
+    let n: u64 = 0
+    for x in s.named { if x.wanted { n += 1 } }
+    n
+}
+
+// The rows that can be seen. PoraUI's table writes the texts; the state with its bar and the button to remove a file lie over its last columns.
+priv fn draw_convert_table(mut v: ui.View<Msg>, m: Model, w: f64, rows: u64) {
+    let s: view ConvertFiles = m.convert
+    let running = s.run is .Running
+    let t = pora_theme(m)
+    let wide = w >= 860.0
+    let (length_w, loud_w, state_w): (f64, f64, f64) = if wide { (160.0, 120.0, 216.0) } else if w >= 560.0 { (150.0, 120.0, 180.0) } else { (64.0, 96.0, 92.0) }
+    let free = w - CONVERT_EDGE - length_w - loud_w - state_w - CONVERT_REMOVE_W - if wide { 6.0 } else { 5.0 }
+    let name_w = std.f64.floor(if wide { free / 2.0 } else { free })
+    let columns: Vec<poraui.TableColumn> = [poraui.TableColumn { title: "File  ", width: px(name_w), sortable: false }]
+    if wide { columns.push(poraui.TableColumn { title: "New name  ", width: px(name_w), sortable: false }) }
+    for (title, width) in [("Length", length_w), ("Loudness", loud_w), ("State", state_w), (" ", CONVERT_REMOVE_W)] { columns.push(poraui.TableColumn { title: "$title  ", width: px(width), sortable: false }) }
+    let last = std.num.min(s.files.len(), s.top + rows)
+    let items: Vec<poraui.Item> = []
+    for i in s.top..last {
+        let f: view ConvertFile = s.files[i]
+        // The first column is bold, and so a little wider.
+        let name = convert_cut(f.name, (name_w - 26.0) * 0.92)
+        let new = s.new_name(i)
+        let (length, loud, _) = convert_facts(f)
+        let cells: Vec<str> = []
+        if wide { cells.push(convert_cut(new, name_w - 26.0)) }
+        cells.push(length)
+        cells.push(loud.split(", ")[0].clone())
+        items.push(poraui.Item { key: "${f.id}", label: name, cells: move cells })
+    }
+    poraui.table(mut v, "table", poraui.Collection.new(move items, .None), columns, t, poraui.ListBox { width: px(w), row_height: CONVERT_ROW_H.to_f32(), rows, checkmarks: false }) { _ => convert_msg(.Stay) }
+    let state_x = w - CONVERT_EDGE - CONVERT_REMOVE_W - state_w + 18.0
+    let name_x = CONVERT_EDGE + 12.0
+    let new_x = if wide { name_x + name_w + 1.0 } else { name_x }
+    let loud_x = state_x - 1.0 - loud_w
+    for i in s.top..last {
+        let f: view ConvertFile = s.files[i]
+        let slot = i - s.top
+        let y = CONVERT_HEAD_H + slot.to_f64() * CONVERT_ROW_H
+        let text = convert_state(f)
+        let ink = if f.stage is .Failed { RED } else if f.stage is .Waiting { DIM_TEXT } else { TEXT }
+        // A cell of PoraUI's table has one line, so the second one lies under it.
+        let under = y + 32.0
+        let (_, loud, form) = convert_facts(f)
+        let twice = i < s.named.len() && s.named[i].wanted
+        let second = if wide { if twice { "Same name asked twice" } else { "" } } else { "\u{2192} ${s.new_name(i)}${if twice { ", asked twice" } else { "" }}" }
+        if !second.is_empty() { convert_say(mut v, "second$slot", convert_cut(second, name_w - 20.0), new_x, under, name_w - 16.0, if twice { ui.FACE_SEMIBOLD } else { 0 }, if twice { TEXT } else { DIM_TEXT }) }
+        if w >= 560.0 && !form.is_empty() { convert_say(mut v, "form$slot", convert_cut(form, length_w - 20.0), loud_x - 1.0 - length_w, under, length_w - 16.0, 0, DIM_TEXT) }
+        let limits = loud.split(", ")
+        if limits.len() > 1 { convert_say(mut v, "limit$slot", convert_cut(limits[1], loud_w - 20.0), loud_x, under, loud_w - 16.0, 0, DIM_TEXT) }
+        convert_place(mut v, "state$slot", state_x, y, state_w - 14.0, CONVERT_ROW_H) { mut v =>
+            let lines = convert_lines(text, state_w - 30.0, 3)
+            let top = std.f64.max(0.0, std.f64.floor((43.0 - 13.0 * lines.len().to_f64()) / 2.0))
+            for j in 0..lines.len() { convert_say(mut v, "line$j", lines[j], 0.0, top + 13.0 * j.to_f64(), state_w - 14.0, if f.stage is .Done && j == 0 { ui.FACE_SEMIBOLD } else { 0 }, ink) }
+            convert_place(mut v, "bar", 0.0, 43.0, state_w - 24.0, 4.0) { mut v =>
+                // Nobody knows how far a file is, so its bar runs to and fro while it is made.
+                let amount: Option<f32> = match f.stage { .Done => .Some(1.0), .Working => .None, _ => .Some(0.0) }
+                poraui.progress_bar(mut v, "progress", "", amount, t, poraui.Progress { width: (state_w - 24.0).to_f32(), height: 4.0, color: if f.stage is .Failed { .Danger } else { .Accent } })
+            }
+        }
+        convert_place(mut v, "remove$slot", w - CONVERT_EDGE - CONVERT_REMOVE_W + 11.0, y + 14.0, 62.0, 22.0) { mut v =>
+            button(mut v, "button", "Remove", if running { .Off } else { .Plain }, 62.0, 22.0, false, convert_msg(.Remove { id: f.id }))
+            // The whole row, also what the table had to cut short.
+            let (length, loud, form) = convert_facts(f)
+            let all = [x.clone() for x in [f.name.clone(), "becomes ${s.new_name(i)}", length, form, loud, text.clone()] if !x.is_empty()]
+            v.describe(if running { ui.DISABLED } else { 0 }, std.text.join(all, ", "))
+        }
+    }
+}
+
+fn ConvertFiles.new_name(s: ConvertFiles, i: u64) -> str { if i < s.named.len() { "${s.named[i].name}.${convert_ending(s.format)}" } else { "" } }

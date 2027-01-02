@@ -216,6 +216,9 @@ takes the marks away.
 - **Pick a Step pattern by its shape.** Open **Effect sound** on Step pattern. Use Up and Down to move between cards.
   Press Space to hear one, then move to another to switch on the next beat. Enter chooses the pattern.
 
+- **See what happens to every file that you convert.** **Convert files…** is now a table with the old and the new name, the length, the loudness
+  and the state of each file, and it says about how large all of them will be together. Two files that would get the same name are
+  marked before you start. See [Convert files at once](export.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

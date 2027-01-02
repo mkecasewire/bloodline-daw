@@ -37,8 +37,8 @@ You should hear quiet words as clearly as loud ones, and the voice in a room.
 
 1. Open [Finish for release…](app). Leave **Streaming** and click **Start**.
 2. Compare **Hear before** and **Hear after**, then click **Save WAV**.
-3. For an MP3, open [Convert files…](app), click **Choose files…** and take the [WAV](words.md#wav) that you just saved. Click **MP3**,
-   **Single files** and **Convert**. The MP3 of **Export…** has no finish.
+3. For an MP3, open [Convert files…](app), click **Choose files…** and take the [WAV](words.md#wav) that you just saved. Choose **MP3** under **Format**,
+   **Single files** under **Save as**, and click **Convert**. The MP3 of **Export…** has no finish.
 4. Keep the song itself with [Save a copy](app).
 
 You should hear the same mix from the new file, only louder: about −14 [LUFS](words.md#lufs).
