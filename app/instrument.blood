@@ -178,6 +178,7 @@ priv fn current_sound(x: session.Device) -> Option<u32> {
         if sound(x.kind, index) is .Some(p) && same_settings(x.kind, sound_values(x.kind, p.values, x.params), x.params) { return .Some(index) }
         // Songs from before the sounds had one level.
         if catalog.first_preset(x.kind, index) is .Some(p) && same_settings(x.kind, sound_values(x.kind, p.values, x.params), x.params) { return .Some(index) }
+        if catalog.earlier_presets(x.kind, index).view_of().any({ p => same_settings(x.kind, p.values, x.params) }) { return .Some(index) }
     }
     .None
 }

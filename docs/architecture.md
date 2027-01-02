@@ -3207,7 +3207,9 @@ are open.
 
 All sounds have one level. The lists in `catalog/` hold a sound as it was written (`catalog.first_preset`), and `catalog.preset`
 moves only its output level, by the trim in `catalog/sound_levels.blood`. `node tools/sound_levels.mjs --write` measures the
-sounds and writes these trims. A song keeps the level that it saved, and its sound keeps its name. The trims of Drip Synth stand
+sounds and writes these trims. The families of blood-sound are compared by one line at three strengths, since they answer to the
+strength far more than others. A song keeps the level that it saved, and its sound keeps its name: `catalog/earlier_levels.blood`
+knows the levels that were changed later. The trims of Drip Synth stand
 there too, but `drip/` applies them while it plays, because its Sound control chooses a sound without touching the Level. So a
 changed trim is heard in songs that have the sound already.
 

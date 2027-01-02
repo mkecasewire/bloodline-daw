@@ -38,6 +38,23 @@ test "a song from before the sounds had one level keeps its settings and still n
     assert synth(r).params == written.values && r.m.sound_label(synth(r)) == now.name
 }
 
+test "a song with a real instrument from before they were equally loud keeps its level and its name" {
+    let saved: [(u32, u32, f64); 3] = [(catalog.BS_PIANOS, 0, 0.435), (catalog.BS_BOWED, 1, 0.298), (catalog.BS_MALLETS, 9, 0.112)]
+    for (kind, index, level) in saved {
+        let r = instrument_rig(kind)
+        let id = edited(r)
+        let .Some(now) = catalog.preset(kind, index) else { assert false; return }
+        for i in 0..now.values.len() { r.m.song.set_device_param(id, i.to_u32(), now.values[i]) }
+        // As the song saved it, and louder since.
+        r.m.song.set_device_param(id, catalog.BS_LEVEL, level)
+        assert now.values[catalog.BS_LEVEL.to_u64()] > level
+        let other = instrument_rig(catalog.SYNTH)
+        assert (try other.m.song.load(std.bytes.of_str(r.m.song.save()))).is_ok()
+        let .Some(x) = other.m.song.device(id) else { assert false; return }
+        assert x.kind == kind && x.params[catalog.BS_LEVEL.to_u64()] == level && other.m.sound_label(x) == now.name
+    }
+}
+
 test "a changed synth is saved and used in another song, as one undo step" {
     let r = synth_rig()
     let id = synth(r).id
