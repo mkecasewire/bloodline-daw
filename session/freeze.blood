@@ -528,7 +528,13 @@ priv fn key_mark(p: Project, track: u32) -> u64 {
         x.colour = 0
         x.frozen = .None
         for y in mut x.sends { y.to = renamed(rows, y.to) }
-        for d in mut x.effects { d.key = renamed(rows, d.key); d.original = .None; mark_plugin(mut d) }
+        for d in mut x.effects {
+            d.key = renamed(rows, d.key)
+            d.original = .None
+            // Songs were frozen before Bad line had an output level, and 0 dB changes nothing.
+            if d.kind == catalog.BADLINE && d.params.len() == 8 && d.params[7] == 0.0 { d.params.truncate(7) }
+            mark_plugin(mut d)
+        }
         if x.instrument is .Some(d) {
             let old = Device { original: .None, ..d.clone() }
             // Songs were frozen before synths followed pressure, and as vibrato that changes nothing without any.
