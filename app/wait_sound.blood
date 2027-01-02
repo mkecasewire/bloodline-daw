@@ -60,7 +60,7 @@ fn Model.on_wait(mut m: Model, msg: WaitMsg) {
     m.stale = true
     match msg {
         .Ignore => ()
-        .Open => if !m.taking() && m.rec.armed.is_empty() && m.track is .Some(id) && m.song.track(id) is .Some(t) && t.kind == session.TRACK && t.instrument.is_none() { m.arm(id) }
+        .Open => if !m.taking() && m.rec.armed.is_empty() && m.track is .Some(id) && m.song.track(id) is .Some(t) && t.kind == session.TRACK && !m.song.plays_notes(id) { m.arm(id) }
         .Quiet { seconds } => if !m.taking() { m.wait.quiet = seconds }
         .Takes { on } => if !m.taking() { m.wait.takes = on }
         .Mark { at, phase } => {

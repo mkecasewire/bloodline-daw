@@ -13,6 +13,9 @@ takes the marks away.
 
 - **Try real instruments while the song plays.** Choosing another bass, piano or brass section in the panel of a
   [blood-sound instrument](each-instrument.md) no longer interrupts the music.
+- **Play a piano with strings, or a bass on the left and a piano on the right.** Thirty ready sounds put two to four instruments on your
+  notes, and ten of them divide the keyboard. Choose **Layered sounds** at the left. You can keep your own, too. [Find a
+  sound…](app) See [Choose an instrument](instruments.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

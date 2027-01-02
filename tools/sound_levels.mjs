@@ -1,4 +1,4 @@
-// Plays every built-in sound, kit and ready chain as the app would, and measures it.
+// Plays every built-in sound, layered sound, kit and ready chain as the app would, and measures it.
 //
 //   node tools/sound_levels.mjs                    all of them; needs node tools/build.mjs first. Fails outside the limits
 //   node tools/sound_levels.mjs --only "bass"      those with a word in their name or in that of their instrument
@@ -86,6 +86,7 @@ const PHRASES = {
   Brass: [...[60, 63, 67].flatMap((pitch) => [[0, 0.2, pitch], [0.4, 0.2, pitch]]), ...[58, 62, 65].map((pitch) => [0.8, 1.1, pitch])],
   Effect: [[0, 2.8, 60]],
   Drums: [[0, 0.15, 36], [0.25, 0.15, 42], [0.5, 0.15, 38], [0.75, 0.15, 42], [1, 0.12, 36], [1.125, 0.15, 36], [1.25, 0.15, 42], [1.5, 0.3, 38]],
+  'Both hands': [[0, 0.35, 36], ...[60, 63, 67].map((pitch) => [0, 0.7, pitch]), [0.45, 0.15, 36], [0.65, 0.35, 43], [0.8, 0.4, 72], [1.2, 1.1, 34], ...[62, 65, 70].map((pitch) => [1.2, 1.2, pitch])],
   Keys: [...[60, 63, 67].map((pitch) => [0, 0.7, pitch]), [0.8, 0.4, 72], ...[58, 62, 65].map((pitch) => [1.2, 1.2, pitch])],
 }
 const LIKE = { Voice: 'Lead', Winds: 'Lead', Strings: 'Pad', Moving: 'Pad' }
@@ -95,7 +96,7 @@ const LIKE = { Voice: 'Lead', Winds: 'Lead', Strings: 'Pad', Moving: 'Pad' }
  */
 export function parts(group, home = 0) {
   const phrase = PHRASES[group] ?? PHRASES[LIKE[group]] ?? PHRASES.Keys
-  const chord = { Bass: [36, 43, 48], Drums: [36, 38, 42, 49] }[group] ?? [48, 60, 64, 67]
+  const chord = { 'Both hands': [36, 43, 60, 64, 67, 72], Bass: [36, 43, 48], Drums: [36, 38, 42, 49] }[group] ?? [48, 60, 64, 67]
   const single = home || ({ Bass: 36, Drums: 38, Bells: 72, Lead: 67, Winds: 67 }[group] ?? 60)
   const note = [[0, 2, single]]
   if (home && group === 'Drums') return { phrase: phrase.map(([start, length], i) => [start, Math.min(length, (phrase[i + 1]?.[0] ?? Infinity) - start), home]), note, chord: note }
@@ -178,7 +179,8 @@ function openPlayer() {
   }
 
   /** Plays rows of start, length, pitch and, if it is not 100, strength until they have rung out, or for `most` seconds. */
-  return async function play({ kind, values, pads, slots }, rows, { effects = [], most = 20 } = {}) {
+  return async function play(sound, rows, { effects = [], most = 20 } = {}) {
+    const { kind, values, pads, slots } = sound.players?.[0].sound ?? sound
     const song = structuredClone(empty)
     const device = (id, of, params, samples = []) => ({ id, kind: of, on: true, params, samples, plugin: null, key: 0, key_before: false, motions: [], original: null })
     const names = kind === GRANULAR ? [''] : [...new Set(pads)]
@@ -193,6 +195,17 @@ function openPlayer() {
       ...song.project, bpm: [{ beat: 0, bpm: 60, ramp: false }], master_gain: 1, main_effects: [], next_id: 1000,
       tracks: [{ id: 1, name: 'Sound', colour: 0, gain: 1, pan: 0, mute: false, solo: false, kind: 0, group: 0, sends: [], instrument: device(2, kind, values, used), effects: effects.map((e, i) => ({ ...device(10 + i, e.kind, e.values, Array(e.slots).fill(0)), branch: e.branch })), lanes: [], motions: [], macros: [], delay: 0, frozen: null }],
       clips: [{ id: 4, track: 1, sample: 3, name: 'Notes', start: 0, offset: 0, dur: end, gain: 1, fade_in: 0, fade_out: 0, tempo: 60, pitch: 0, stretch_mode: 0, cross_in: 0, cross_out: 0, line: [] }],
+    }
+    // Layers as the app puts them: in a group, beside the track with the notes.
+    if (sound.players) {
+      const [one] = song.project.tracks
+      const track = (id, more) => ({ ...one, id, instrument: null, ...more })
+      const root = track(1, { group: 50, instrument: sound.divided ? null : one.instrument })
+      const layers = sound.players.map(({ sound: { kind, values, slots }, part }, i) => track(60 + i, {
+        group: 50, gain: 10 ** (part.level / 20), pan: part.pan, instrument: device(70 + i, kind, values, Array(slots).fill(0)),
+        layer: { of: 1, low: part.low, high: part.high, soft: part.soft, loud: part.loud, transpose: part.transpose },
+      }))
+      song.project.tracks = [track(50, { kind: 1, gain: 10 ** (sound.level / 20) }), root, ...sound.divided ? layers : layers.slice(1)]
     }
     const json = new TextEncoder().encode(JSON.stringify(song))
     if (!lend(x, [json], (ptr, length) => x.app_load(handle, ptr, length))) throw Error('the app refused the song')
@@ -323,13 +336,14 @@ export function missing(sounds) {
 }
 
 async function measureAll(only = '', without) {
-  const { sounds, chains } = list()
+  const { sounds, chains, layered } = list()
   const gaps = missing(sounds)
   if (gaps.length) throw Error(`The list leaves out ${gaps.join(', ')}`)
   const jobs = [
     ...sounds.map((sound) => ({ title: `${sound.instrument}: ${sound.name}`, group: sound.group, sound })),
+    ...layered.map((one) => ({ title: `Layered: ${one.name}`, group: one.group, layered: one, sound: { ...one, players: one.parts.map(({ part, index }) => ({ part, sound: sounds.find((x) => x.kind === part.kind && x.index === index) })) } })),
     ...chains.map((chain) => ({ title: `Chain: ${chain.name}`, group: chain.group, chain, source: sounds.find(({ instrument, name }) => `${instrument}: ${name}`.includes(SOURCES[chain.group])) })),
-  ].filter(({ title, sound }) => title.toLowerCase().includes(only.toLowerCase()) && !(sound && sound.kind === without))
+  ].filter(({ title, sound }) => title.toLowerCase().includes(only.toLowerCase()) && (without === undefined || sound?.kind !== without))
   let next = 0
   await Promise.all(Array.from({ length: Math.min(jobs.length, availableParallelism()) }, async () => {
     const worker = new Worker(new URL(import.meta.url))
@@ -379,7 +393,7 @@ function writeTrims(jobs) {
   const lists = new Map()
   for (const job of jobs) {
     const { sound } = job
-    if (!sound || sound.kind === DRUMS) continue
+    if (!sound || sound.kind === DRUMS || job.layered) continue
     if (job.found.error) throw Error(`${job.title}: ${job.found.error}`)
     if (!lists.has(sound.kind)) lists.set(sound.kind, { title: sound.instrument, trims: [] })
     lists.get(sound.kind).trims[sound.index] = trimOf(job).toFixed(1).replace('-0.0', '0.0')

@@ -58,7 +58,7 @@ test "the search finds names and groups, in one instrument or in all" {
     // Every sound stands in one group.
     search_for(mut r, "")
     let sum: u64 = 0
-    for i in FIRST_GROUPS.len()..GROUP_COUNT { sum += r.m.browse.counts[i] }
+    for i in LAYERED_SOUNDS..GROUP_COUNT { sum += r.m.browse.counts[i] }
     assert sum == r.m.browse.rows.len()
 }
 

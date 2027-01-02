@@ -139,7 +139,7 @@ priv fn Model.arms_more(m: Model, id: u32, chosen: Vec<u32>) -> bool {
     let has_keys = m.rec.keys is .Some(x) && chosen.contains(x)
     for x in chosen {
         if m.is_armed(x) || !m.can_arm(x) { continue }
-        if !has_keys || x == id || m.notes_fit(x) || m.song.track(x) is .Some(t) && t.instrument.is_none() { return true }
+        if !has_keys || x == id || m.notes_fit(x) || !m.song.plays_notes(x) { return true }
     }
     false
 }
@@ -148,7 +148,7 @@ priv fn Model.arms_more(m: Model, id: u32, chosen: Vec<u32>) -> bool {
 pub fn Model.arm(mut m: Model, id: u32) {
     if m.holds_armed() { return }
     if !m.song.frozen_tracks(id).is_empty() { m.notice = "This track is frozen. Unfreeze it in its menu to record on it."; return }
-    if m.song.track(id) is .Some(t) && t.instrument.is_some() && m.armed_at(id).is_none() { m.arm_keys(id); return }
+    if m.song.plays_notes(id) && m.armed_at(id).is_none() { m.arm_keys(id); return }
     if m.armed_at(id).is_some() { m.drop_track(id); return }
     if !(m.song.track(id) is .Some(t) && t.kind == session.TRACK) { return }
     m.add_armed(id)
@@ -183,7 +183,7 @@ pub fn Model.arm_along(mut m: Model, id: u32) {
                 refused.push(name)
                 continue
             }
-            if t.instrument.is_some() && m.armed_at(tid).is_none() {
+            if m.song.plays_notes(tid) && m.armed_at(tid).is_none() {
                 if m.arms_notes(tid) { continue }
                 if keys_taken && !m.notes_fit(tid) {
                     refused.push(name)

@@ -994,6 +994,24 @@ transposition. The follower gets what leaves the source's effects on notes, then
 - A follower without a cell in a row of the launcher gets one in the plan, with an id from `LAYER_CELL` on. `layer_cells` names them for a cell that is
   launched by itself. They are not in the project.
 
+A track without an instrument whose notes others play counts as one that plays notes: ask `Session.plays_notes`, not for its instrument,
+before notes are recorded, drawn or played by hand on it.
+
+### Layered sounds
+
+`app/layered_sounds.blood` puts two or more instruments on the notes of a track. The ready ones are in `catalog/layered_sounds.blood`, by the
+names of factory sounds; `SoundOf.Factory` with the kind `LAYERED_KIND` and a place names one. An own sound is a layered one if it has
+`layers`: a part with name, volume, pan and limits for each of its devices.
+
+- It makes what "Add a layer" makes: a group with the track that has the notes and a follower for each other part. One that divides the keyboard leaves
+  the track with the notes without an instrument, because limits count only for what a track takes from another one.
+- The volume of a part is that of its track, times the fader of the track with the notes. The group has `level`, which brings the whole to the
+  level of the other sounds. `node tools/sound_levels.mjs --only layered` measures it, and the number is changed by hand.
+- Nothing in a song says where its layers came from. `found_layers` recognises them by names, kinds of instruments and limits, and needs all
+  parts or the name of the group. The next layered sound deletes those that hold no more than a sound brings (`has_own_things`): one with clips, cells,
+  effects, automation, sends or something that depends on it stays, and a notice names it. Changed settings or faders are asked about.
+- `move_divide` moves the limits on both sides of the place where the keyboard divides, as one undo step.
+
 ## Key of the song in `session`
 
 - `Project.key` is a tonic and a place in `SONG_SCALES`, whose order must not change because files hold the number. No note
