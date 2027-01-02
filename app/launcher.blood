@@ -141,7 +141,6 @@ pub fn Model.list_grid(mut m: Model) {
         m.launch.grid.layout()
     }
     m.launch.grid.typing = m.edit.is_some()
-    if m.clock.playing { m.launch.at = m.playhead() }
     m.show_playing()
 }
 

@@ -34,7 +34,7 @@ pub fn Model.look_rings(m: Model) -> Vec<LookRing> {
     let g = m.launch.grid
     let rings: Vec<LookRing> = []
     if !m.launch.open || g.tracks.is_empty() { return rings }
-    let now = m.launch.at
+    let now = m.playhead()
     let bar = m.bars().at(now)
     let h = g.row_h()
     let rows = g.visible_rows()
@@ -94,7 +94,10 @@ pub fn draw_launcher_look<Msg>(mut v: ui.View<Msg>, m: Model) {
     let t = pora_theme(m)
     for ring in m.look_rings() {
         // Fill the grid and pad to the ring: a Hug box would clip the pad and hide the ring.
-        v.stack_at("look", ring.key, ui.Box {
+        // A new key for each value: PoraUI's spring starts at its target, so the arc follows the loop
+        // and stands at the top when a round begins, instead of winding back from 1 to 0.
+        let stamp = (std.f64.clamp(ring.value, 0.0, 1.0) * 1000000.0).to_u64()
+        v.stack_at("look", ring.key * 1000000 + stamp, ui.Box {
             w: .Fill, h: .Fill
             pad: ui.Insets { left: ring.x.to_f32(), top: ring.y.to_f32(), right: 0.0, bottom: 0.0 }
         }) { mut v =>
@@ -105,7 +108,7 @@ pub fn draw_launcher_look<Msg>(mut v: ui.View<Msg>, m: Model) {
                     size: ring.size.to_f32(), thickness: if ring.size >= 24.0 { 3.0 } else { 2.0 }, color: .Accent
                 })
                 if !ring.count.is_empty() {
-                    v.stack("n", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                    v.col("n", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
                         v.decorative()
                         let style = v.style(ui.Style {
                             text_align: .Some(.Center)
