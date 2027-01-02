@@ -1725,6 +1725,8 @@ For Phase fit (53) 386 more follow, added up since the last call and only while 
 the distance between two frequencies in Hz, then for 96 frequencies from the fourth on the energy of its sound, that of the other
 track, and the real and imaginary part of the two together. `app/phase_fit.blood` adds them up over eight seconds, and `fx.best_phase_fit`
 finds the settings with the most low end from them, without any audio in the app.
+For Live tuning (35) two more follow, only while it is open: the pitch that was sung and the pitch that came out, as MIDI numbers, 0 in a pause.
+`app/live_tune_lines_show.blood` keeps the last four seconds of those.
 For a Sampler or Granular whose panel is open, `bl_watched` writes instead where each voice or grain is in the recording, from 0 to 1.
 Nothing is written while it is silent.
 For an open Patchwork it returns 16 linear levels in box order, or nothing at rest. Each audio box gives its largest absolute

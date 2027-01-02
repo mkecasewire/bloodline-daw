@@ -1,0 +1,158 @@
+/// The last four seconds of live tuning: what was sung and what came out, over the tones of the scale.
+namespace app;
+
+/// Reports kept, about 30 a second, so four seconds.
+priv const TUNE_LINE_KEPT: u64 = 120
+priv const TUNE_LINE_NAMES: f64 = 56.0
+priv const TUNE_LINE_LEGEND: f64 = 32.0
+
+/// History of the open live tuning.
+pub struct LiveTuneLines {
+    /// MIDI pitch that was sung, newest last. NaN is a pause.
+    pub sung: Vec<f64> = []
+    /// MIDI pitch that came out, newest last. NaN is a pause.
+    pub came: Vec<f64> = []
+    pub state: poraui.ChartState = poraui.ChartState.new()
+}
+
+/// Notes the open live tuning pulls toward.
+priv fn tune_line_notes(x: session.Device) -> u32 {
+    let scale = x.params[catalog.TUNE_SCALE.to_u64()].to_u32()
+    if scale == catalog.TUNE_OWN {
+        let bits = 0u32
+        for i in 0..12u32 { if x.params[(catalog.TUNE_NOTES + i).to_u64()] != 0.0 { bits |= 1u32 << i } }
+        return bits
+    }
+    catalog.tune_notes(x.params[catalog.TUNE_KEY.to_u64()].to_u32(), scale)
+}
+
+priv fn tune_line_gap(x: f32) -> f64 { if x > 0.0 { x.to_f64() } else { std.f64.NAN } }
+
+priv fn tune_line_chart(sung: Vec<f64>, came: Vec<f64>) -> poraui.ChartData {
+    let n = TUNE_LINE_KEPT
+    let start = if sung.len() > n { sung.len() - n } else { 0 }
+    let have = sung.len() - start
+    let pad = n - have
+    let labels: Vec<str> = ["" for _ in 0..n]
+    let thin: Vec<f64> = [if i < pad { std.f64.NAN } else { sung[start + i - pad] } for i in 0..n]
+    let strong: Vec<f64> = [if i < pad { std.f64.NAN } else if start + i - pad < came.len() { came[start + i - pad] } else { std.f64.NAN } for i in 0..n]
+    let series: Vec<poraui.ChartSeries> = [
+        poraui.ChartSeries { label: "Sung", values: thin, dashed: true, color: .Some(pora(DIM_TEXT)) },
+        poraui.ChartSeries { label: "Came out", values: strong, color: .Some(pora(LINK)) },
+    ]
+    poraui.ChartData.new(move labels, move series, .Fixed { places: 2 })
+}
+
+priv fn tune_line_text(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, ink: u32, w: f64) {
+    let style = v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(rgb(ink)) })
+    v.text_box(key, text, px(w), px(size.to_f64() + 2.0), style)
+}
+
+/// Adds one report of the open live tuning. 0 is a pause and becomes a gap.
+fn Model.hear_live_tune(mut m: Model, x: session.Device, more: [f32]) {
+    if x.kind != catalog.LIVE_TUNE || more.len() != fx.LIVE_TUNE_HEARD { return }
+    m.live_tune_lines.sung.push(tune_line_gap(more[0]))
+    m.live_tune_lines.came.push(tune_line_gap(more[1]))
+    if m.live_tune_lines.sung.len() > TUNE_LINE_KEPT {
+        m.live_tune_lines.sung = m.live_tune_lines.sung[m.live_tune_lines.sung.len() - TUNE_LINE_KEPT..].to_vec()
+        m.live_tune_lines.came = m.live_tune_lines.came[m.live_tune_lines.came.len() - TUNE_LINE_KEPT..].to_vec()
+    }
+}
+
+/// Leaves a note of own notes out, or takes it in again. Other scales keep their notes.
+fn Model.toggle_tune_note(mut m: Model, note: u32) {
+    let .Some(d) = m.dock else { return }
+    let .Some(found) = m.song.device(d.device) else { return }
+    if found.kind != catalog.LIVE_TUNE || note >= 12 { return }
+    if found.params[catalog.TUNE_SCALE.to_u64()] != catalog.TUNE_OWN.to_f64() {
+        m.notice = "The scale chooses the notes."
+        return
+    }
+    let index = catalog.TUNE_NOTES + note
+    let on = found.params[index.to_u64()] != 0.0
+    m.song.begin()
+    let _ = m.song.set_device_param(d.device, index, if on { 0.0 } else { 1.0 })
+    m.song.commit()
+}
+
+priv fn tune_line_range(sung: Vec<f64>, came: Vec<f64>) -> (f64, f64) {
+    let low = 200.0
+    let high = -200.0
+    for x in sung { if x.is_finite() { low = std.f64.min(low, x); high = std.f64.max(high, x) } }
+    for x in came { if x.is_finite() { low = std.f64.min(low, x); high = std.f64.max(high, x) } }
+    if high < low { return (55.0, 67.0) }
+    (std.f64.floor(low) - 2.0, std.f64.ceil(high) + 2.0)
+}
+
+priv fn tune_line_now(lines: LiveTuneLines) -> (f64, f64) {
+    let i = lines.sung.len()
+    while i > 0 {
+        i -= 1
+        if lines.sung[i].is_finite() { return (lines.sung[i], if i < lines.came.len() { lines.came[i] } else { std.f64.NAN }) }
+    }
+    (std.f64.NAN, std.f64.NAN)
+}
+
+/// Draws the last four seconds of live tuning. `w` and `h` are the room it has.
+pub fn live_tune_lines_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let notes = tune_line_notes(x)
+    let own = x.params[catalog.TUNE_SCALE.to_u64()] == catalog.TUNE_OWN.to_f64()
+    let (low, high) = tune_line_range(m.live_tune_lines.sung, m.live_tune_lines.came)
+    let names_w = std.f64.min(TUNE_LINE_NAMES, std.f64.max(36.0, w * 0.28))
+    let plot_w = std.f64.max(40.0, w - names_w)
+    let plot_h = std.f64.max(40.0, h - TUNE_LINE_LEGEND)
+    let moving = m.live_tune_lines.sung.view_of().any({ p => p.is_finite() })
+    v.row("tune-lines", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        v.stack("tune-plot", ui.Box { w: px(plot_w), h: px(h) }) { mut v =>
+            if moving {
+                let data = tune_line_chart(m.live_tune_lines.sung.clone(), m.live_tune_lines.came.clone())
+                data.set_range(.Some(low), .Some(high))
+                let state = m.live_tune_lines.state
+                poraui.line_chart(mut v, "tune-chart", "Sung and came out", data, state, pora_theme(m), poraui.Chart {
+                    width: plot_w.to_f32(), height: h.to_f32(), stretch: true, curve: .Linear, grid: false, axes: false
+                    legend: false, tooltip: true, from_zero: false, line_width: 2.0, animate: !m.prefs.calm
+                    ground: .Some(poraui.core.with_alpha(pora(FIELD), 0.0))
+                }, { event => Msg.Device { msg: .TuneChart { event } } })
+            }
+            // Grey lanes for tones the scale leaves out, and a faint line for those it keeps.
+            let midi = std.f64.ceil(low).to_i32()
+            while midi.to_f64() <= high {
+                let y = TUNE_LINE_LEGEND + plot_h * (high - midi.to_f64()) / (high - low)
+                let class = (midi % 12).to_u32()
+                let inn = (notes >> class) & 1 == 1
+                block(mut v, 0.0, y, plot_w, if inn { 1.0 } else { std.f64.max(2.0, plot_h / (high - low) - 1.0) }, rgb(if inn { SOFT_RULE } else { RULE }))
+                midi += 1
+            }
+            placed(mut v, "tune-legend", 4.0, 2.0) { mut v =>
+                v.row("keys", ui.Box { w: px(plot_w - 8.0), h: px(14.0), gap: 10.0, align: .Center }) { mut v =>
+                    tune_line_text(mut v, "sung", "Sung", 11.0, 0, DIM_TEXT, 36.0)
+                    tune_line_text(mut v, "came", "Came out", 11.0, 0, TEXT, 64.0)
+                }
+            }
+            if !own { placed(mut v, "tune-scale", 4.0, h - 16.0) { mut v => tune_line_text(mut v, "scale", "The scale chooses the notes.", 10.0, 0, DIM_TEXT, plot_w - 8.0) } }
+        }
+        v.stack("tune-names", ui.Box { w: px(names_w), h: px(h) }) { mut v =>
+            let (sung, came) = tune_line_now(m.live_tune_lines)
+            let said = if sung.is_finite() {
+                let near = std.f64.round(if came.is_finite() { came } else { sung })
+                let cents = std.f64.round((sung - near) * 100.0)
+                "${m.pitch_text(near.to_i32())} ${if cents > 0.0 { "+" } else { "" }}${cents.to_i32()}"
+            } else { "\u{2013}" }
+            placed(mut v, "tune-now", 2.0, 2.0) { mut v => tune_line_text(mut v, "now", said, 11.0, ui.FACE_SEMIBOLD, TEXT, names_w - 4.0) }
+            // Lanes a person can reach: named, and switched only for own notes.
+            let row = (h - 18.0) / 12.0
+            for class in 0..12u32 {
+                let name = m.tone(class.to_i32())
+                let inn = (notes >> class) & 1 == 1
+                let y = 16.0 + class.to_f64() * row
+                placed(mut v, "tune-lane$class", 2.0, y) { mut v =>
+                    if own {
+                        value_button(mut v, "go", if inn { "$name, used" } else { "$name, left out" }, name, if inn { .On } else { .Plain }, names_w - 4.0, std.f64.max(10.0, row - 1.0), ui.Font.sized(10.0, 0), Msg.Device { msg: .TuneNote { note: class } })
+                    } else {
+                        tune_line_text(mut v, "name", name, 10.0, 0, if inn { TEXT } else { OFF_TEXT }, names_w - 4.0)
+                    }
+                }
+            }
+        }
+    }
+}

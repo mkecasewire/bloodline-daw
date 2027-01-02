@@ -1,0 +1,102 @@
+/// The picture of live tuning, driven with reports as the engine would send them.
+namespace app;
+
+priv fn tune_report(sung: f32, came: f32) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(WATCHED, -30.0)
+    out[0] = 0.0
+    out[2] = -12.0
+    out[3] = -12.0
+    out.push(sung)
+    out.push(came)
+    out
+}
+
+priv fn tune_voice(seconds: f64, midi: f64) -> Vec<f32> {
+    let rate = 48_000.0
+    let frames = (seconds * rate).to_u64()
+    let out: Vec<f32> = Vec.with_capacity(frames)
+    let turn = 0.0
+    for i in 0..frames {
+        let hz = 440.0 * std.f64.exp2((midi - 69.0) / 12.0)
+        turn += hz / rate
+        turn -= std.f64.floor(turn)
+        let x = 0.35 * std.f64.sin(std.f64.TAU * turn) + 0.12 * std.f64.sin(2.0 * std.f64.TAU * turn) + 0.06 * std.f64.sin(3.0 * std.f64.TAU * turn)
+        out.push(x.to_f32())
+    }
+    out
+}
+
+test "a voice 30 hundredths too low shows two lines that come together in the time of Speed, and pauses are gaps" {
+    let r = effects_rig()
+    add_named(mut r, "Live tuning")
+    let id = edited(r)
+    // Chromatic, hard amount, Speed 80 ms.
+    assert r.m.song.set_device_param(id, catalog.TUNE_SCALE, catalog.TUNE_CHROMATIC.to_f64())
+    assert r.m.song.set_device_param(id, catalog.TUNE_SPEED, 80.0)
+    assert r.m.song.set_device_param(id, catalog.TUNE_AMOUNT, 100.0)
+    assert r.m.song.set_device_param(id, catalog.TUNE_VIBRATO, 0.0)
+    r.redraw()
+    let .Some(d) = move fx.Device.new(catalog.LIVE_TUNE, 48_000.0) else { assert false; return }
+    assert d.set(catalog.TUNE_SCALE, catalog.TUNE_CHROMATIC.to_f64())
+    assert d.set(catalog.TUNE_SPEED, 80.0)
+    assert d.set(catalog.TUNE_AMOUNT, 100.0)
+    assert d.set(catalog.TUNE_VIBRATO, 0.0)
+    let voice = tune_voice(0.45, 59.70)
+    let hop = 1600u64
+    let first_sung = 0.0
+    let first_came = 0.0
+    let last_sung = 0.0
+    let last_came = 0.0
+    let heard = 0u64
+    let at = 0u64
+    while at + hop <= voice.len() {
+        let (l, rgt) = (voice[at..at + hop].to_vec(), voice[at..at + hop].to_vec())
+        d.process(mut l, mut rgt)
+        let (sung, came) = d.live_tune_heard()
+        assert r.m.measured_effect(id, tune_report(sung, came))
+        if sung > 0.0 {
+            if heard == 0 { first_sung = sung.to_f64(); first_came = came.to_f64() }
+            last_sung = sung.to_f64()
+            last_came = came.to_f64()
+            heard += 1
+        }
+        at += hop
+    }
+    r.redraw()
+    assert heard >= 4
+    assert std.f64.abs(last_sung - 59.70) < 0.15
+    // After Speed, what came out has moved toward the tone.
+    assert std.f64.abs(last_came - 60.0) < std.f64.abs(last_sung - 60.0)
+    assert std.f64.abs(first_came - first_sung) <= std.f64.abs(last_came - last_sung) + 0.05
+    assert r.m.live_tune_lines.sung.view_of().any({ p => p.is_finite() })
+    assert r.m.live_tune_lines.came.view_of().any({ p => p.is_finite() })
+    // A pause is a gap in both lines.
+    let silence: Vec<f32> = Vec.filled(hop, 0.0)
+    for _ in 0..8u64 {
+        let (l, rgt) = (silence.clone(), silence.clone())
+        d.process(mut l, mut rgt)
+        let (sung, came) = d.live_tune_heard()
+        assert sung == 0.0 && came == 0.0
+        assert r.m.measured_effect(id, tune_report(sung, came))
+    }
+    r.redraw()
+    assert !r.m.live_tune_lines.sung[r.m.live_tune_lines.sung.len() - 1].is_finite()
+    assert !r.m.live_tune_lines.came[r.m.live_tune_lines.came.len() - 1].is_finite()
+    let .Some(x) = r.m.song.device(id) else { assert false; return }
+    assert r.m.picture_plot(x.to_owned()).is_some()
+    let text = page_text(r)
+    assert text.contains("Sung") && text.contains("Came out")
+}
+
+test "a lane of own notes can be left out, and another scale leaves the click out" {
+    let r = effects_rig()
+    add_named(mut r, "Live tuning")
+    let id = edited(r)
+    r.redraw()
+    assert page_text(r).contains("The scale chooses the notes.")
+    press_on(mut r, "Scale", r.controls("Scale").len() - 1)
+    press_on(mut r, "Own notes", 0)
+    r.redraw()
+    press_on(mut r, "C#, used", 0)
+    assert r.m.song.device(id) is .Some(d) && d.params[catalog.TUNE_NOTES.to_u64() + 1] == 0.0
+}

@@ -1428,6 +1428,11 @@ pub fn Device.latency(d: Device) -> u32 {
     }
 }
 
+/// What live tuning heard: the sung pitch and the pitch that came out, as MIDI numbers, or 0 in a pause.
+pub fn Device.live_tune_heard(d: Device) -> (f32, f32) {
+    match d.unit { .LiveTune(u) => live_tune_heard(u), _ => (0.0, 0.0) }
+}
+
 /// How far the dynamics device is turning the sound down right now, in dB, 0 or more; 0 for other kinds.
 /// For Width it is how much would be lost in mono.
 pub fn Device.reduction(d: Device) -> f32 {

@@ -101,6 +101,7 @@ priv fn peak_db(peak: f32) -> f32 {
 
 /// Writes what the watched effect does and begins its peaks anew, if `out` holds it. Returns the values needed, 0 without one.
 /// For Phase fit, what `fx.PhaseEar` heard since the last read comes behind them.
+/// For live tuning, the sung pitch and the pitch that came out follow, as MIDI numbers, 0 in a pause.
 /// For a sampler or a granular instrument it writes where each voice or grain is in the recording, from 0 to 1.
 pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
     if e.watch.is_empty() { return 0 }
@@ -113,9 +114,15 @@ pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
     }
     let id = e.watch[0].id
     let fits = e.units.find_index({ u => u.id == id && u.kind == catalog.PHASEFIT }).is_some()
-    let need = if fits { WATCHED + fx.PHASE_HEARD } else { WATCHED }
+    let tunes = e.units.find_index({ u => u.id == id && u.kind == catalog.LIVE_TUNE })
+    let need = if fits { WATCHED + fx.PHASE_HEARD } else if tunes.is_some() { WATCHED + fx.LIVE_TUNE_HEARD } else { WATCHED }
     if out.len() < need { return need }
     if fits { e.watch[0].pair.read(mut out[WATCHED..]) }
+    if tunes is .Some(i) {
+        let (sung, came) = e.units[i].device.live_tune_heard()
+        out[WATCHED] = sung
+        out[WATCHED + 1] = came
+    }
     let before = e.watch[0].before.read()
     let after = e.watch[0].after.read()
     let cut = std.mem.replace(mut e.watch[0].cut, 0.0)

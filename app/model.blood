@@ -1037,6 +1037,8 @@ pub struct Model {
     /// The person's foot switch stays down until the next press; see `by_foot`.
     pub loop_stays: bool = false
     pub fitting: PhaseFitting = PhaseFitting {}
+    /// The last four seconds of live tuning: what was sung and what came out.
+    pub live_tune_lines: LiveTuneLines = LiveTuneLines {}
     /// The picture of the open Sampler or Granular.
     pub sample_view: SampleView = SampleView {}
     pub ideas: Ideas = Ideas {}
