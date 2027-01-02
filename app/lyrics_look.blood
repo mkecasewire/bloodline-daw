@@ -1,0 +1,74 @@
+/// The lyrics panel keeps the editor, timing and singer pages on the same chosen line.
+namespace app;
+
+priv fn lyric_header(mut v: ui.View<Msg>, m: Model) {
+    let pages = [poraui.Item { key: name, label: name } for name in ["Words", "Times", "Sing"]]
+    v.row("head", ui.Box { w: .Fill, h: px(36.0), align: .Center, gap: 6.0 }) { mut v =>
+        poraui.tabs(mut v, "views", pages, m.lyrics.tab, pora_theme(m), poraui.Tabs { secondary: true, size: .Sm, item_width: 65.0 }) { nav => ask_lyrics(.Page { nav }) }
+        v.space()
+        let all = m.song.lyrics()
+        let count = [1u64 for x in all if !x.text.is_empty()].len()
+        let missing = [1u64 for x in all if !x.text.is_empty() && x.beat.is_none()].len()
+        line(mut v, "count", "$count lines · $missing untimed", 11.0, 0, DIM_TEXT)
+        close_button(mut v, "the lyrics", "×", 22.0, 20.0, ask_lyrics(.Toggle))
+    }
+}
+
+priv fn lyric_timing_rows(mut v: ui.View<Msg>, m: Model) {
+    let all = m.song.lyrics()
+    let top = m.lyrics.top
+    let end = std.num.min(all.len, top + LYRIC_ROWS)
+    let theme = pora_theme(m)
+    let now = m.lyric_now()
+    let items: Vec<poraui.Item> = []
+    for i in top..end {
+        let name = if all[i].text.is_empty() { "(pause)" } else { m.lyric_text(i) }
+        items.push(poraui.Item { key: "$i", label: name, hint: if all[i].beat.is_none() { "No time" } else { "" } })
+    }
+    let lines = poraui.Collection.new(move items, .Single)
+    if m.lyrics.chosen is .Some(k) && k >= top && k < end { let _ = lines.selected.activate("$k", .Single, .Replace, true) }
+    v.row("timings", ui.Box { w: .Fill, h: px(234.0), gap: 6.0 }) { mut v =>
+        v.col("times", ui.Box { w: px(94.0), h: .Fill }) { mut v =>
+            for i in top..end {
+                let text = if all[i].beat is .Some(b) { clock_text(session.beats_to_seconds(b, m.bpm()), 1) } else { "#${i + 1} —" }
+                let on = now == .Some(i)
+                v.stack_at("stamp", i, ui.Box { w: .Fill, h: px(26.0) }) { mut v =>
+                    poraui.chip(mut v, "time", text, theme, poraui.Chip { color: if on { .Accent } else { .Default }, variant: if on { .Primary } else { .Secondary }, size: .Sm })
+                    let clear = invisible(mut v)
+                    v.button_box("go", text, .Fill, .Fill, clear, ask_lyrics(.Go { at: i }))
+                    v.describe(0, "Goes to line ${i + 1}")
+                }
+            }
+        }
+        poraui.list_box(mut v, "lines", lines, theme, poraui.ListBox { rows: LYRIC_ROWS, row_height: 26.0, surface: false, checkmarks: false }) { event =>
+            ask_lyrics(.Timing { top, event })
+        }
+    }
+}
+
+priv fn lyric_sing_lines(m: Model) -> (str, str) {
+    let now = m.lyric_now()
+    let current = if now is .Some(i) { m.lyric_text(i) } else { "" }
+    let next = if m.song.lyric_after(now) is .Some(i) { m.lyric_text(i) } else { "" }
+    (current, next)
+}
+
+priv fn lyric_sing(mut v: ui.View<Msg>, m: Model) {
+    let (now, next) = lyric_sing_lines(m)
+    v.stack("sing", ui.Box { w: .Fill, h: px(234.0) }) { mut v =>
+        for (text, y, height, limit, ink) in [(now, 10.0f64, 130.0f64, 34.0f64, TEXT), (next, 155.0, 68.0, 18.0, DIM_TEXT)] {
+            let (size, rows) = fit_lyric(text, LYRICS_W - 32.0, height, limit)
+            for j in 0..rows.len() {
+                write(mut v, rows[j], 6.0, y + j.to_f64() * size * 1.25, LYRICS_W - 32.0, size * 1.25, ink, ui.Font.aligned(size.to_f32(), 0, .Center))
+            }
+        }
+    }
+}
+
+priv fn lyric_file_menu(mut v: ui.View<Msg>) {
+    v.col("menu", ui.Box { w: .Fill, h: px(234.0), gap: 10.0 }) { mut v =>
+        button(mut v, "import", "Import…", .Plain, 96.0, 24.0, false, ask_lyrics(.Import))
+        line(mut v, "title", "Save the lyrics as", 12.0, ui.FACE_SEMIBOLD, TEXT)
+        v.row("formats", ui.Box { h: px(24.0), gap: 6.0 }) { mut v => lyric_files(mut v, false) }
+    }
+}

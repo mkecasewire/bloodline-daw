@@ -10,13 +10,16 @@ pub const SAVE_LYRICS: u32 = 289
 
 priv const LYRICS_W: f64 = 488.0
 priv const LYRICS_TALL: f64 = 392.0
-priv const LYRIC_ROWS: u64 = 10
+priv const LYRIC_ROWS: u64 = 9
 priv const LYRIC_ROW_H: f64 = 22.0
 // Only so many lines of the lane are elements for the keyboard. The panel has all.
 priv const LYRICS_NAMED: u64 = 64
 
 /// Commands of the panel, the lane and the large view.
 pub enum LyricsMsg {
+    Page { nav: poraui.Navigation }
+    Timing { top: u64, event: poraui.ListEvent }
+    Files
     Toggle
     Lane
     Large
@@ -50,6 +53,8 @@ pub enum LyricsMsg {
 
 /// What belongs to the view. The words are in the session.
 pub struct LyricsView {
+    tab: u64 = 0
+    files: bool = false
     pub open: bool = false
     pub lane: bool = false
     pub large: bool = false
@@ -91,10 +96,19 @@ pub fn Model.on_lyrics(mut m: Model, move msg: LyricsMsg, mut cmds: ui.Cmds<Msg>
     m.keep_words()
     if msg is .Words { msg: asked } { m.on_word_times(asked, mut cmds); return }
     if m.taking() && msg is .Enter | .Tap | .Pause | .Untime | .Delete | .DeleteAll | .Step { .. } | .Import { m.notice = stop_first("change the lyrics"); return }
+    if !(msg is .Files) { m.lyrics.files = false }
     match move msg {
+        .Page { nav } => m.lyrics.tab = nav.focus(mut cmds)
+        .Timing { top, event } => match event {
+            .Pick { index } => m.choose_lyric(.Some(top + index))
+            .Navigate { target, .. } => cmds.focus(target)
+            _ => {}
+        }
+        .Files => m.lyrics.files = !m.lyrics.files
         .Toggle => {
             m.lyrics.open = !m.lyrics.open
             if !m.lyrics.open { return }
+            m.lyrics.tab = 0
             m.leave_mixer()
             m.choose_lyric(.None)
             cmds.focus(lyric_field_id())
@@ -106,7 +120,7 @@ pub fn Model.on_lyrics(mut m: Model, move msg: LyricsMsg, mut cmds: ui.Cmds<Msg>
             m.choose_lyric(next)
             cmds.focus(lyric_field_id())
         }
-        .Choose { at } => { m.choose_lyric(at); if m.lyrics.open { cmds.focus(lyric_field_id()) } }
+        .Choose { at } => { m.lyrics.tab = 0; m.choose_lyric(at); if m.lyrics.open { cmds.focus(lyric_field_id()) } }
         .Edit { at } => m.open_lyrics(.Some(at))
         .Go { at } => {
             m.go_to_lyric(at)
@@ -142,6 +156,8 @@ pub fn Model.on_lyrics(mut m: Model, move msg: LyricsMsg, mut cmds: ui.Cmds<Msg>
 pub fn Model.open_lyrics(mut m: Model, at: Option<u64>) {
     m.keep_words()
     m.lyrics.open = true
+    m.lyrics.tab = 0
+    m.lyrics.files = false
     m.choose_lyric(at)
     m.access.focus = .Some(lyric_field_id())
 }
@@ -501,7 +517,7 @@ priv const DETAIL_RULER: f64 = 19.0
 
 fn Model.lyrics_open(m: Model) -> bool { m.lyrics.open && !m.mixer && !m.launch.open && !m.reduced() }
 
-priv fn Model.lyrics_corner(m: Model) -> (f64, f64) { (m.timeline_x() + 10.0, std.f64.max(BAR_H, m.lanes_y() + m.lanes_h() - LYRICS_TALL - 8.0)) }
+priv fn Model.lyrics_corner(m: Model) -> (f64, f64) { (std.f64.max(0.0, std.f64.min(m.w - LYRICS_W, m.timeline_x() + 10.0)), std.f64.max(BAR_H, m.lanes_y() + m.lanes_h() - LYRICS_TALL - 8.0)) }
 
 /// Draws the panel over the lower left of the lanes. Everything around it stays in use.
 pub fn draw_lyrics(mut v: ui.View<Msg>, m: Model) {
@@ -521,38 +537,36 @@ priv fn draw_lyrics_body(mut v: ui.View<Msg>, m: Model) {
     let all = m.song.lyrics()
     let row = ui.Box { h: px(24.0), gap: 6.0, align: .Center }
     v.col("body", ui.Box { w: .Fill, h: .Fill, gap: 6.0, pad: ui.Insets.all(10.0) }) { mut v =>
-        v.row("head", ui.Box { h: px(22.0), gap: 6.0, align: .Center }) { mut v =>
-            line(mut v, "title", "Lyrics", 12.0, ui.FACE_SEMIBOLD, TEXT)
-            v.space()
-            let words = [x.beat for x in all if !x.text.is_empty()].len()
-            let timed = [x.beat for x in all if !x.text.is_empty() && x.beat.is_some()].len()
-            if words > 0 { line(mut v, "count", "${counted(words, "line")}, $timed with a time", 11.0, 0, DIM_TEXT) }
-            close_button(mut v, "the lyrics", "×", 22.0, 20.0, ask_lyrics(.Toggle))
-        }
-        let what = if m.lyrics.chosen is .Some(i) { "Words of line ${i + 1}" } else { "Paste all the words here, or type a line and press Enter" }
-        line(mut v, "what", what, 11.0, 0, DIM_TEXT)
-        let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
-        v.text_field("words", what, m.lyrics.field, ui.FieldSpec { w: .Fill, h: px(24.0), style, font: .Some(ui.Font.sized(12.0, 0)) }, |move change| ask_lyrics(.Type { change }))
-        v.on_key(.Enter, ui.Mods {}, ask_lyrics(.Enter))
-        v.on_key(.Escape, ui.Mods {}, Msg.Escape)
-        v.on_input(|move ev| { if ev.kind is .Blur { .Send(ask_lyrics(.Left)) } else { .Pass } })
-        let now = m.lyric_now()
-        v.col("rows", ui.Box { w: .Fill, h: px(LYRIC_ROWS.to_f64() * LYRIC_ROW_H) }) { mut v =>
-            for i in m.lyrics.top..std.num.min(all.len, m.lyrics.top + LYRIC_ROWS) {
-                let x: view session.LyricLine = all[i]
-                let on = m.lyrics.chosen == .Some(i)
-                let sounds = now == .Some(i)
-                v.row_ix(i, ui.Box { w: .Fill, h: px(LYRIC_ROW_H) }) { mut v =>
-                    let time = if x.beat is .Some(b) { clock_text(session.beats_to_seconds(b, m.bpm()), 1) } else { "\u{2013}" }
-                    let ink = if on { WHITE } else { TEXT }
-                    let bg = rgb(if on { ON } else if sounds { ROW_PICKED } else { FIELD })
-                    let hover = Option.Some(rgb(if on { ON } else { ROW_PICKED }))
-                    let left = v.style(ui.Style { bg: .Some(bg), hover_bg: hover, pressed_bg: hover, border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE)), color: .Some(rgb(ink)), corners: .Sharp, font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right), pad: ui.Insets.xy(6.0, 0.0) })
-                    let right = v.style(ui.Style { bg: .Some(bg), hover_bg: hover, pressed_bg: hover, border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE)), color: .Some(rgb(ink)), corners: .Sharp, font: ui.Font.sized(12.0, if sounds { ui.FACE_SEMIBOLD } else { 0 }), pad: ui.Insets.xy(6.0, 0.0) })
-                    v.button_box("time", time, px(66.0), .Fill, left, ask_lyrics(.Go { at: i }))
-                    v.describe(0, "Goes to line ${i + 1}")
-                    v.button_box("line", if x.text.is_empty() { if x.beat.is_some() { "(pause)" } else { " " } } else { m.lyric_text(i) }, .Fill, .Fill, right, ask_lyrics(.Choose { at: .Some(i) }))
-                    v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Line ${i + 1}. Enter changes its words.")
+        lyric_header(mut v, m)
+        if m.lyrics.files { lyric_file_menu(mut v) }
+        else if m.lyrics.tab == 1 { lyric_timing_rows(mut v, m) }
+        else if m.lyrics.tab == 2 { lyric_sing(mut v, m) }
+        else {
+            let what = if m.lyrics.chosen is .Some(i) { "Words of line ${i + 1}" } else { "Paste all the words here, or type a line and press Enter" }
+            line(mut v, "what", what, 11.0, 0, DIM_TEXT)
+            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+            v.text_field("words", what, m.lyrics.field, ui.FieldSpec { w: .Fill, h: px(24.0), style, font: .Some(ui.Font.sized(12.0, 0)) }, |move change| ask_lyrics(.Type { change }))
+            v.on_key(.Enter, ui.Mods {}, ask_lyrics(.Enter))
+            v.on_key(.Escape, ui.Mods {}, Msg.Escape)
+            v.on_input(|move ev| { if ev.kind is .Blur { .Send(ask_lyrics(.Left)) } else { .Pass } })
+            let now = m.lyric_now()
+            v.col("rows", ui.Box { w: .Fill, h: px(LYRIC_ROWS.to_f64() * LYRIC_ROW_H) }) { mut v =>
+                for i in m.lyrics.top..std.num.min(all.len, m.lyrics.top + LYRIC_ROWS) {
+                    let x: view session.LyricLine = all[i]
+                    let on = m.lyrics.chosen == .Some(i)
+                    let sounds = now == .Some(i)
+                    v.row_ix(i, ui.Box { w: .Fill, h: px(LYRIC_ROW_H) }) { mut v =>
+                        let time = if x.beat is .Some(b) { clock_text(session.beats_to_seconds(b, m.bpm()), 1) } else { "\u{2013}" }
+                        let ink = if on { WHITE } else { TEXT }
+                        let bg = rgb(if on { ON } else if sounds { ROW_PICKED } else { FIELD })
+                        let hover = Option.Some(rgb(if on { ON } else { ROW_PICKED }))
+                        let left = v.style(ui.Style { bg: .Some(bg), hover_bg: hover, pressed_bg: hover, border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE)), color: .Some(rgb(ink)), corners: .Sharp, font: ui.Font.aligned(11.0, ui.FACE_MONO, .Right), pad: ui.Insets.xy(6.0, 0.0) })
+                        let right = v.style(ui.Style { bg: .Some(bg), hover_bg: hover, pressed_bg: hover, border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE)), color: .Some(rgb(ink)), corners: .Sharp, font: ui.Font.sized(12.0, if sounds { ui.FACE_SEMIBOLD } else { 0 }), pad: ui.Insets.xy(6.0, 0.0) })
+                        v.button_box("time", time, px(66.0), .Fill, left, ask_lyrics(.Go { at: i }))
+                        v.describe(0, "Goes to line ${i + 1}")
+                        v.button_box("line", if x.text.is_empty() { if x.beat.is_some() { "(pause)" } else { " " } } else { m.lyric_text(i) }, .Fill, .Fill, right, ask_lyrics(.Choose { at: .Some(i) }))
+                        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Line ${i + 1}. Enter changes its words.")
+                    }
                 }
             }
         }
@@ -574,10 +588,9 @@ priv fn draw_lyrics_body(mut v: ui.View<Msg>, m: Model) {
             v.describe(if m.lyrics.lane { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Shows the lyrics under the ruler and over the chosen recording")
             button(mut v, "sheet", "Sheet…", .Plain, 52.0, 24.0, false, ask_lyrics(.Sheet))
             v.describe(0, "The words with the chords above them, to print")
-            button(mut v, "import", "Import…", .Plain, 56.0, 24.0, false, ask_lyrics(.Import))
             v.space()
-            v.text_box("save", "Save", px(32.0), px(16.0), v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(DIM_TEXT)) }))
-            lyric_files(mut v, false)
+            button(mut v, "files", "Files…", if m.lyrics.files { .On } else { .Plain }, 68.0, 24.0, false, ask_lyrics(.Files))
+            v.describe(0, "Import or save the lyrics")
         }
     }
 }
