@@ -149,6 +149,8 @@ takes the marks away.
   voice to the side for left and right, or nearer to you for louder. Hear one voice alone before you keep them.
 - **See how long each loop still runs.** In the [launcher](launcher.md), a ring in a playing cell goes round with its loop.
   A cell that waits shows the beats until it starts. A row that plays as a whole has a larger ring at its head.
+- **See each word of your lyrics as a block over the voice.** In **Word times…** the blocks touch, so dragging where two meet moves
+  both. Guessed words are pale, and **Next guess →** takes you through them. See [Lyrics](lyrics.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

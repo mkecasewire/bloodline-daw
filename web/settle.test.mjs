@@ -133,3 +133,10 @@ test('a tab or a choice that has only a value is named after it, and a bare area
   const clip = { ...tab, id: 3n, value: '\u0001clip' }
   assert.deepEqual(forKeys([plain, tab, clip]).map((c) => [c.name, c.value]), [['Audio', '']])
 })
+
+test('a tab or a choice that has only a value is named after it, and a bare area stays out', () => {
+  const plain = { id: 1n, role: 0, flags: 0, name: '', value: 'not a name' }
+  const tab = { ...plain, id: 2n, flags: A11Y_FLAG.selectable, value: 'Audio' }
+  const clip = { ...tab, id: 3n, value: '\u0001clip' }
+  assert.deepEqual(forKeys([plain, tab, clip]).map((c) => c.name), ['Audio'])
+})

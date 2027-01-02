@@ -203,6 +203,7 @@ pub fn Model.wheel_lyrics(mut m: Model, x: f64, y: f64, dy: f64, mods: u32) -> b
     if !m.lyrics_open() || mods & 9 != 0 { return false }
     let (left, top) = m.lyrics_corner()
     if x < left || x >= left + LYRICS_W || y < top || y >= top + LYRICS_TALL { return false }
+    if m.lyrics.words.open { m.scroll_words(m.wheel_rows(dy, WORD_ROW_H)); return true }
     let rows = m.wheel_rows(dy, LYRIC_ROW_H)
     m.scroll_lyrics(rows)
     true

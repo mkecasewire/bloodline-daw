@@ -393,6 +393,8 @@ export function controlRole(value) {
 // then the name.
 export const forKeys = controls => controls
   .map(c => c.name || !c.value || !(c.flags & A11Y_FLAG.selectable || c.role === ROLE.listItem) || c.value.startsWith('\u0001') ? c : { ...c, name: c.value.trim(), value: '' })
+  
+  .map(c => c.name || !(c.flags & A11Y_FLAG.selectable) || c.value?.startsWith('\u0001') ? c : { ...c, name: c.value })
   .filter(c => c.name || c.role === ROLE.textField)
 // Bloodline: the title of a panel that lies over the page: its first text of 13 pixels or more. Menus have none.
 export const panelTitle = runs => runs.find(r => r.overlay && r.size >= 13 && r.text.trim())?.text ?? ''

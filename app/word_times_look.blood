@@ -1,0 +1,289 @@
+/// The look of the times of single words: blocks over the voice that touch each other, pale while they are only a guess, a list of the
+/// words, and a large key to tap.
+namespace app
+
+priv const WORDS_WAVE_H: f64 = 112.0
+// The strip of a block with its word.
+priv const WORD_HEAD_H: f64 = 20.0
+/// The height of a word in the list.
+pub const WORD_ROW_H: f64 = 24.0
+priv const WORD_ROWS: u64 = 4
+priv const WORD_LIST_W: f64 = 180.0
+
+// Guessed times
+
+/// What names a guessed time. A time that differs by less was worked out again, not moved.
+fn guess_key(at: u32, beat: f64) -> (u32, i64) { (at, std.f64.round(beat * 100000.0).to_i64()) }
+
+/// Whether the time of a word of a line is only a guess.
+fn Model.word_is_guess(m: Model, i: u64, k: u64) -> bool {
+    let x: view session.LyricLine = m.song.lyrics()[i]
+    let b = x.beat ?? return false
+    k < x.words.len() && m.lyrics.words.guessed.contains(guess_key(x.words[k].at, b + x.words[k].after))
+}
+
+/// All words whose time is only a guess, as line and word, in the order of the song.
+fn Model.guesses(m: Model) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    if m.lyrics.words.guessed.is_empty() { return out }
+    let all = m.song.lyrics()
+    for i in 0..all.len { for k in 0..all[i].words.len() { if m.word_is_guess(i, k) { out.push((i, k)) } } }
+    out
+}
+
+fn Model.go_to_guess(mut m: Model, later: bool) {
+    let all = m.guesses()
+    if all.is_empty() { m.notice = "No time of a word is a guess."; return }
+    let i = m.lyrics.chosen ?? 0
+    let to: Option<(u64, u64)> = .None
+    for x in all {
+        // Without a chosen word the line begins after the ones before it.
+        let after = x.0 > i || x.0 == i && (m.lyrics.words.picked is .None || x.1 > (m.lyrics.words.picked ?? 0))
+        let before = x.0 < i || x.0 == i && x.1 < (m.lyrics.words.picked ?? 0)
+        if later && after { to = .Some(x); break }
+        if !later && before { to = .Some(x) }
+    }
+    let Some(x) = to else { m.notice = if later { "No guess comes after this word." } else { "No guess comes before this word." }; return }
+    if x.0 != i { m.choose_lyric(.Some(x.0)) }
+    m.lyrics.words.picked = .Some(x.1)
+}
+
+fn Model.keep_guess(mut m: Model) {
+    let (Some(i), Some(k)) = (m.lyrics.chosen, m.lyrics.words.picked) else { m.notice = "Choose a word first."; return }
+    if !m.word_is_guess(i, k) { m.notice = "The time of this word is not a guess."; return }
+    let x = m.song.lyrics()[i].clone()
+    let _ = m.lyrics.words.guessed.remove(guess_key(x.words[k].at, (x.beat ?? 0.0) + x.words[k].after))
+    if m.guesses().is_empty() { m.notice = "That was the last guess." } else { m.go_to_guess(true) }
+}
+
+// The list
+
+/// Scrolls the list so that the chosen word is in it.
+fn Model.show_word(mut m: Model) {
+    let k = m.lyrics.words.picked ?? return
+    let top = k.to_f32() * WORD_ROW_H.to_f32()
+    let room = ((WORD_ROWS - 1).to_f64() * WORD_ROW_H).to_f32()
+    m.lyrics.words.list_y = std.f32.clamp(m.lyrics.words.list_y, std.f32.max(0.0, top - room), top)
+}
+
+/// Scrolls the list of the words by rows.
+pub fn Model.scroll_words(mut m: Model, rows: i64) {
+    let i = m.lyrics.chosen ?? return
+    let most = std.u64.saturating_sub(session.word_starts(m.song.lyrics()[i].text).len(), WORD_ROWS).to_f64() * WORD_ROW_H
+    m.lyrics.words.list_y = std.f64.clamp(m.lyrics.words.list_y.to_f64() + rows.to_f64() * WORD_ROW_H, 0.0, most).to_f32()
+    m.stale = true
+}
+
+fn Model.on_word_list(mut m: Model, event: poraui.ListEvent, mut cmds: ui.Cmds<Msg>) {
+    let count = m.word_moments().len()
+    match event {
+        .Focus { index, .. } => m.lyrics.words.list_row = .Some(index)
+        .Pick { index } => if index < count { m.lyrics.words.picked = .Some(index); m.lyrics.words.drag = .None }
+        .Navigate { index, target, offset, .. } => if index < count {
+            m.lyrics.words.picked = .Some(index)
+            m.lyrics.words.drag = .None
+            m.lyrics.words.list_row = .Some(index)
+            m.lyrics.words.list_y = offset
+            cmds.focus(target)
+        }
+        .Scroll { offset, .. } => m.lyrics.words.list_y = offset
+        .Sort { .. } => ()
+    }
+}
+
+// The words with a time, which can be chosen, and after them the ones that still wait for theirs.
+priv fn Model.word_list(m: Model, i: u64) -> poraui.Collection {
+    let x: view session.LyricLine = m.song.lyrics()[i]
+    let moments = m.word_moments()
+    let items: Vec<poraui.Item> = []
+    for k in 0..moments.len() {
+        let time = clock_text(session.beats_to_seconds(moments[k].1, m.bpm()), 2)
+        items.push(poraui.Item { key: "$k", label: word_of(x, moments, k), hint: if m.word_is_guess(i, k) { "guess $time" } else { time } })
+    }
+    let done = if moments.is_empty() { -1i64 } else { moments[moments.len() - 1].0.to_i64() }
+    let starts = session.word_starts(x.text)
+    for k in 0..starts.len() {
+        if starts[k].to_i64() <= done { continue }
+        let word = x.part(starts[k], if k + 1 < starts.len() { starts[k + 1] } else { std.u32.MAX })
+        items.push(poraui.Item { key: "without$k", label: word.trim().clone(), hint: "no time", disabled: true })
+    }
+    let out = poraui.Collection.new(move items, .Single)
+    if m.lyrics.words.picked is .Some(k) { out.selected = poraui.core.SelectedKeys.from_keys(["$k"], .Single) }
+    let none: ui.Cmds<Msg> = ui.Cmds.new()
+    if m.lyrics.words.list_row is .Some(k) { let _ = out.apply(.Focus { index: k }, mut none) }
+    let _ = out.apply(.Scroll { offset: m.lyrics.words.list_y }, mut none)
+    out
+}
+
+priv fn word_of(x: session.LyricLine, moments: Vec<(u32, f64)>, k: u64) -> str {
+    x.part(moments[k].0, if k + 1 < moments.len() { moments[k + 1].0 } else { std.u32.MAX }).trim().clone()
+}
+
+// Drawing
+
+/// Draws the times of the words of the chosen line in place of the list, `w` wide.
+pub fn draw_word_times(mut v: ui.View<Msg>, m: Model, w: f64) {
+    let all = m.song.lyrics()
+    let theme = pora_theme(m)
+    let row = ui.Box { h: px(24.0), gap: 6.0, align: .Center }
+    v.col("body", ui.Box { w: .Fill, h: .Fill, gap: 6.0, pad: ui.Insets.all(10.0) }) { mut v =>
+        v.row("head", ui.Box { h: px(22.0), gap: 6.0, align: .Center }) { mut v =>
+            line(mut v, "title", "Times of the words", 12.0, ui.FACE_SEMIBOLD, TEXT)
+            v.space()
+            button(mut v, "lines", "Back to the lines", .Plain, 112.0, 22.0, false, ask_words(.Toggle))
+            close_button(mut v, "the lyrics", "×", 22.0, 20.0, ask_lyrics(.Toggle))
+        }
+        let i = m.lyrics.chosen ?? return
+        if i >= all.len { return }
+        let x: view session.LyricLine = all[i]
+        let starts = session.word_starts(x.text)
+        let guesses = m.guesses()
+        v.row("guesses", ui.Box { h: px(20.0), gap: 6.0, align: .Center }) { mut v =>
+            let any = !guesses.is_empty()
+            word_chip(mut v, theme, "before", "\u{2190} Guess", "Previous guessed word", any, .Guessed { later: false })
+            word_chip(mut v, theme, "after", "Next guess \u{2192}", "Next guessed word", any, .Guessed { later: true })
+            let on = if m.lyrics.words.picked is .Some(k) { m.word_is_guess(i, k) } else { false }
+            word_chip(mut v, theme, "right", "It is right", "The guessed time of this word is right", on, .Right)
+            v.space()
+            line(mut v, "left", if any { "${counted(guesses.len(), "word")} only guessed" } else { "No word is only guessed" }, 11.0, 0, DIM_TEXT)
+        }
+        v.row("line", row) { mut v =>
+            time_button(mut v, "before", "Previous line", "\u{2190}", m.line_beside(false).is_some(), .Line { later: false })
+            time_button(mut v, "after", "Next line", "\u{2192}", m.line_beside(true).is_some(), .Line { later: true })
+            line(mut v, "which", "Line ${i + 1} of ${all.len}", 11.0, 0, DIM_TEXT)
+            v.space()
+            let with = [t.beat for t in all if !t.words.is_empty()].len()
+            line(mut v, "count", "${counted(with, "line")} with times for the words", 11.0, 0, DIM_TEXT)
+        }
+        let whole = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) })
+        v.text_box("text", x.text, .Fill, px(16.0), whole)
+        draw_moments(mut v, m, i, w)
+        v.row("voice", row) { mut v =>
+            let id = m.voice_track()
+            line(mut v, "label", "Voice", 11.0, 0, DIM_TEXT)
+            time_button(mut v, "earlier", "The track before is the voice", "\u{2190}", id.is_some(), .Voice { later: false })
+            let name = v.style(ui.Style { font: ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center), color: .Some(rgb(TEXT)) })
+            v.text_box("name", if id is .Some(t) { track_name(m, t) } else { "No track yet" }, px(112.0), px(16.0), name)
+            time_button(mut v, "later", "The next track is the voice", "\u{2192}", id.is_some(), .Voice { later: true })
+            v.space()
+            button(mut v, "guess", "Guess this line", .Plain, 94.0, 24.0, false, ask_words(.Guess { all: false }))
+            v.describe(0, "First times from the notes that begin on the track of the voice")
+            button(mut v, "all", "Guess all lines", .Plain, 94.0, 24.0, false, ask_words(.Guess { all: true }))
+            v.describe(0, "Guesses for every line with a time whose words have none")
+        }
+        v.row("low", ui.Box { h: px(WORD_ROWS.to_f64() * WORD_ROW_H), gap: 8.0 }) { mut v =>
+            v.stack("list", ui.Box { w: px(WORD_LIST_W), h: .Fill, style: fill(mut v, WHITE) }) { mut v =>
+                let spec = poraui.ListBox { row_height: WORD_ROW_H.to_f32(), rows: WORD_ROWS, checkmarks: false, surface: false }
+                poraui.list_box(mut v, "words", m.word_list(i), theme, spec) { event => ask_words(.List { event }) }
+            }
+            v.col("taps", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v => draw_word_taps(mut v, m, x, starts, w - WORD_LIST_W - 8.0) }
+        }
+        let hint = if guesses.view_of().any({ g => g.0 == i }) { "The pale times are only a guess. Listen, and drag the words that are wrong." }
+            else if m.clock.playing { "Tap as each word begins. The first one begins its line." }
+            else if x.words.is_empty() { "Play the song and tap along, or let Bloodline guess." }
+            else { "Drag where two words meet, or click one and press \u{2190} or \u{2192} for 10 ms." }
+        line(mut v, "hint", hint, 11.0, 0, DIM_TEXT)
+    }
+}
+
+// The word that comes next, and the key to tap it with, both large enough to read while singing.
+priv fn draw_word_taps(mut v: ui.View<Msg>, m: Model, x: session.LyricLine, starts: Vec<u32>, w: f64) {
+    let next = m.lyrics.words.next
+    let word = if next < starts.len() { x.part(starts[next], if next + 1 < starts.len() { starts[next + 1] } else { std.u32.MAX }) } else { "" }
+    v.stack("next", ui.Box { w: .Fill, h: px(40.0), style: fill(mut v, MAIN) }) { mut v =>
+        write(mut v, "Next word", 8.0, 12.0, 58.0, 16.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        write(mut v, word, 70.0, 6.0, w - 78.0, 28.0, TEXT, ui.Font.sized(20.0, ui.FACE_SEMIBOLD))
+    }
+    v.row("keys", ui.Box { h: px(50.0), gap: 6.0, align: .End }) { mut v =>
+        let key = m.key_or("T", "")
+        let size: f32 = if key.len() > 3 { 14.0 } else { 26.0 }
+        value_button_with(mut v, "tap", m.with_key("Tap", "T"), "Tap  $key", .On, w - 158.0, 50.0, ui.Font.aligned(size, ui.FACE_SEMIBOLD, .Center), ask_lyrics(.Tap)) { mut v => v.describe(0, "The next word is sung now") }
+        button(mut v, "back", "Back a line", .Plain, 80.0, 24.0, false, ask_words(.Back))
+        v.describe(0, "The song goes back, and the line is tapped again")
+        button(mut v, "clear", "No times", if x.words.is_empty() { .Off } else { .Plain }, 66.0, 24.0, false, ask_words(.Clear))
+        v.describe(0, "Takes the times of the words of this line away")
+    }
+}
+
+priv fn time_button(mut v: ui.View<Msg>, key: str, name: str, sign: str, on: bool, msg: WordMsg) {
+    value_button_with(mut v, key, name, sign, if on { .Plain } else { .Off }, 24.0, 22.0, ui.Font.aligned(11.0, 0, .Center), ask_words(msg)) { mut v => if !on { v.describe(ui.DISABLED, "") } }
+}
+
+// A chip is only a label, so a button lies over it for the pointer, the keyboard and a screen reader.
+priv fn word_chip(mut v: ui.View<Msg>, t: poraui.theme.Theme, key: str, text: str, name: str, on: bool, msg: WordMsg) {
+    v.stack(key, ui.Box { w: .Hug, h: px(20.0) }) { mut v =>
+        v.stack("look", ui.Box { w: .Hug, h: px(20.0) }) { mut v =>
+            v.decorative()
+            poraui.chip(mut v, "chip", "\u{A0}$text\u{A0}", t, poraui.Chip { color: if on { .Accent } else { .Default }, variant: if on { .Primary } else { .Secondary }, size: .Sm })
+        }
+        let over: Option<ui.Color> = .Some(rgb(TEXT).with_alpha(if on { 0.08 } else { 0.0 }))
+        let press = v.style(ui.Style { font: ui.Font.sized(0.0, 0), corners: .Capsule, bg: .Some(ui.Color.clear()), hover_bg: over, pressed_bg: over })
+        v.button_box("press", name, .Fill, .Fill, press, ask_words(msg))
+        if !on { v.describe(ui.DISABLED, "") }
+    }
+}
+
+// The voice, and over it a block for each word as far as the next one.
+priv fn draw_moments(mut v: ui.View<Msg>, m: Model, i: u64, w: f64) {
+    let x: view session.LyricLine = m.song.lyrics()[i]
+    let (from, to) = m.words_span()
+    let zoom = w / std.f64.max(0.001, to - from)
+    let moments = m.word_moments()
+    v.stack("picture", ui.Box { w: px(w), h: px(WORDS_WAVE_H) }) { mut v =>
+        let clip = v.style(ui.Style { bg: .Some(rgb(TROUGH)), clip_children: true })
+        v.stack("painted", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
+            v.decorative()
+            let track = m.voice_track() ?? 0
+            let bpm = m.bpm()
+            let (top, tall) = (WORD_HEAD_H + 2.0, WORDS_WAVE_H - WORD_HEAD_H - 4.0)
+            let peaks: Vec<session.Peak> = []
+            for c in m.song.project().clips {
+                if c.track != track || c.start >= to || c.end(bpm) <= from { continue }
+                let a = std.f64.max(0.0, std.f64.floor((c.start - from) * zoom))
+                let b = std.f64.min(w, std.f64.floor((c.end(bpm) - from) * zoom))
+                if b <= a { continue }
+                if m.has_notes(c) { paint_notes(mut v, m, c, (a, b), from, zoom, top, tall, rgb(DIM_TEXT)) }
+                else { paint_wave(mut v, m, c, a, (b - a).to_u64(), from + a / zoom, zoom, top + tall / 2.0, tall / 2.0, rgb(DIM_TEXT), mut peaks) }
+            }
+            // The last word lasts until its line ends.
+            let end = to
+            for s in m.song.lyric_spans() { if s.0 == i { end = std.f64.min(to, s.2) } }
+            for k in 0..moments.len() {
+                let left = std.f64.floor((moments[k].1 - from) * zoom)
+                let right = if k + 1 < moments.len() { std.f64.floor((moments[k + 1].1 - from) * zoom) } else { std.f64.max(left + 2.0, std.f64.floor((end - from) * zoom)) }
+                draw_word(mut v, word_of(x, moments, k), left, right - left, m.word_is_guess(i, k), m.lyrics.words.picked == .Some(k))
+            }
+            let now = (m.lyric_beat() - from) * zoom
+            if now >= 0.0 && now < w { block(mut v, std.f64.floor(now), 0.0, 1.0, WORDS_WAVE_H, rgb(RED)) }
+        }
+        let clear = invisible(mut v)
+        v.button_box("press", "Words over the voice", .Fill, .Fill, clear, ask_words(.Ignore))
+        let chosen = if m.lyrics.words.picked is .Some(k) && k < moments.len() {
+            "${word_of(x, moments, k)} at ${clock_text(session.beats_to_seconds(moments[k].1, m.bpm()), 2)}${if m.word_is_guess(i, k) { ", only a guess" } else { "" }}. "
+        } else { "" }
+        v.describe(0, "${chosen}The up and down arrow keys choose a word, left and right move it by 10 ms.")
+        for (key, later) in [(ui.KeyIn.Up, false), (.Down, true)] { v.on_key(key, ui.Mods {}, ask_words(.Pick { later })) }
+        for (key, later) in [(ui.KeyIn.Left, false), (.Right, true)] { v.on_key(key, ui.Mods {}, ask_words(.Step { later })) }
+        let held = m.lyrics.words.drag.is_some()
+        v.on_input(|move e| {
+            let at = (e.x / std.f32.max(1.0, e.rect.w)).to_f64()
+            match e.kind {
+                .Down { button: .Left, .. } => .Send(ask_words(.Press { at }))
+                .Move if held => .Send(ask_words(.Drag { at }))
+                .Up { .. } if held => .Send(ask_words(.Lift))
+                .Cancel if held => .Send(ask_words(.Drop))
+                _ => .Pass
+            }
+        })
+    }
+}
+
+// A word from its beginning to the next one. The line at its left edge is what is pulled.
+priv fn draw_word(mut v: ui.View<Msg>, word: str, x: f64, w: f64, guess: bool, on: bool) {
+    block(mut v, x, WORD_HEAD_H, w, WORDS_WAVE_H - WORD_HEAD_H, rgb(ON).with_alpha(if on { 0.35 } else if guess { 0.06 } else { 0.2 }))
+    block(mut v, x, 0.0, w, WORD_HEAD_H, rgb(if guess { ROW_PICKED } else { ON }))
+    if guess { block(mut v, x, WORD_HEAD_H - 1.0, w, 1.0, rgb(SOFT_RULE)) }
+    if on { block(mut v, x, WORDS_WAVE_H - 3.0, w, 3.0, rgb(LINK)); block(mut v, x, WORD_HEAD_H - 3.0, w, 3.0, rgb(if guess { LINK } else { WHITE })) }
+    block(mut v, x, 0.0, if on { 3.0 } else { 1.0 }, WORDS_WAVE_H, rgb(if on { LINK } else if guess { DIM_TEXT } else { ON_EDGE }))
+    write(mut v, word, x + 5.0, 2.0, w - 6.0, 15.0, if guess { TEXT } else { WHITE }, ui.Font.sized(11.0, if on { ui.FACE_SEMIBOLD } else { 0 }))
+}
