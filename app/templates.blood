@@ -30,7 +30,7 @@ priv const TEMPLATES: [Template; 20] = [
 priv fn about(t: Template) -> (str, f64, str) {
     match t {
         .Beat => ("Beat", 94.0, "Eight bars of drums and bass in a loop")
-        .Song => ("Song", 104.0, "Drums, bass and keys, with a track for your voice")
+        .Song => ("Song", 104.0, "Drums, bass and keys, and a track for a voice")
         .Voice => ("Voice", 120.0, "One track to speak or sing on, made clear")
         .Loops => ("Loops", 120.0, "Rows of the clip launcher for your own loops")
         .House => ("House", 122.0, "A steady kick, chord stabs and offbeat bass")

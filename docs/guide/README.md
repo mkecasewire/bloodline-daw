@@ -129,7 +129,7 @@ control or go to it with **Tab**. The line at the bottom says what you hear when
 Click **Explain** at the bottom right to turn that off, and click it again to bring it back.
 
 If the window is too bright or too small, click the gear at the top right and open **Appearance**.
-It has **Light**, **Dark**, **High contrast** and **The same as this computer**, four ready palettes
+It has **Light**, **Dark**, **High contrast** and **Like this computer**, four ready palettes
 (**Warm dark**, **Cool light**, **Soft evening** and **Stage black**), and sizes from 80% to 150%.
 Under **Language**, choose English, German, Spanish or Dutch. The translations cover the bar at the top, the preferences and
 parts of the menus, and nobody has checked them yet.

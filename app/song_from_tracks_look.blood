@@ -195,7 +195,7 @@ priv fn song_files_table(mut v: ui.View<Msg>, m: Model, top: u64, shown: u64, x:
     // Each title stands over the text of its cells. The space keeps the last letter whole, as Blood guesses the width of a title. The first column has the tick and the wave, and a cell of PoraUI begins 12 points into it.
     if x.wave > 0.0 { columns.push(poraui.TableColumn { title: "Sound\u{a0}", width: px(x.name_x - 15.0), sortable: false }) }
     else { columns.push(poraui.TableColumn { title: "", width: px(x.name_x - 15.0), sortable: false }) }
-    columns.push(poraui.TableColumn { title: "Name\u{a0}", width: px(x.kind_x - x.name_x + 5.0), sortable: false })
+    columns.push(poraui.TableColumn { title: "Name\u{a0}\u{a0}", width: px(x.kind_x - x.name_x + 5.0), sortable: false })
     columns.push(poraui.TableColumn { title: "Taken for\u{a0}", width: px(x.note_x - x.kind_x - 13.0), sortable: false })
     columns.push(poraui.TableColumn { title: "File\u{a0}", sortable: false })
     let items: Vec<poraui.Item> = []

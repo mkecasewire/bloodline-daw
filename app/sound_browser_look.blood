@@ -13,7 +13,7 @@ priv const PICTURES_W: f64 = 80.0
 // The icon of the instrument.
 priv const KINDS_W: f64 = 22.0
 // A longer name needs the room of what else is said about its sound.
-priv const LONG_NAME: u64 = 36
+priv const LONG_NAME: u64 = 30
 priv const LIKES_W: f64 = 64.0
 /// Below this width the list goes without its pictures, and the sounds without the name of their group.
 priv const WIDE_LIST: f64 = 400.0

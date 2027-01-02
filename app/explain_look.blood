@@ -136,9 +136,10 @@ pub fn draw_explain_look(mut v: ui.View<Msg>, m: Model) {
     let value = m.look_value(topic)
     let keys = m.look_keys(topic)
     let at = if m.explain.at.w > 0.0 { m.explain.at } else { ui.Rect.new(12.0, 12.0, 24.0, 24.0) }
-    let lines = in_lines(sentence, LOOK_W.to_f64() - 24.0).len()
+    let lines = in_lines(sentence, LOOK_W.to_f64() - 32.0).len()
     let extra = (if name.is_empty() { 0 } else { 1 }) + (if value.is_empty() { 0 } else { 1 }) + (if keys.is_empty() { 0 } else { 1 })
-    let height = 16.0 + 18.0 * (lines + extra).to_f32()
+    // PoraUI has lines of 20 and a gap of 8 between texts. With less room it would squeeze the sentence into one line.
+    let height = 24.0 + 20.0 * (lines + extra).to_f32() + 8.0 * extra.to_f32()
     let room_right = m.w.to_f32() - (at.x + at.w)
     let placement: poraui.core.Placement = if room_right >= LOOK_W + 12.0 { .Right } else { .Left }
     let t = pora_theme(m)

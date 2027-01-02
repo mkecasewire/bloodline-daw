@@ -61,7 +61,8 @@ priv fn finish_steps(mut v: ui.View<Msg>, m: Model, t: poraui.theme.Theme) {
             let name = names[i]
             v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
                 let on = now == name || (m.finish.stage is .Mixing | .Working && name == "Choose the goal")
-                poraui.chip(mut v, "step-$i", name, t, poraui.Chip { variant: if on { .Primary } else { .Soft }, size: .Sm })
+                // The space keeps the last letter whole, as Blood guesses the width of a word.
+                poraui.chip(mut v, "step-$i", "$name\u{a0}", t, poraui.Chip { variant: if on { .Primary } else { .Soft }, size: .Sm })
             }
         }
         finish_title(mut v, now, 11.0, ui.FACE_SEMIBOLD, TEXT)

@@ -640,7 +640,7 @@ priv fn draw_fader(mut v: ui.View<Msg>, m: Model, label: str, knob: Knob, id: u3
                 overload_mark(mut v)
                 if !narrow { write(mut v, over_text(m.looks.held.get_cloned(id) ?? 0.0), 14.0, -3.0, 19.0, 13.0, RED, ui.Font.aligned(9.0, ui.FACE_BOLD, .Right)) }
                 let clear = invisible(mut v)
-                v.button_box("over", "Clear the overload mark", px(16.0), px(22.0), clear, Msg.ClearOver { id })
+                v.button_box("over", "Clear the overload mark", px(18.0), px(22.0), clear, Msg.ClearOver { id })
             }
         }
     }
