@@ -1,0 +1,143 @@
+/// The rings of the launcher: where a loop is, and how long a waiting cell still has.
+namespace app;
+
+test "the ring is at the top when the loop begins" {
+    assert loop_ring(0.0) == 0.0
+    assert loop_ring(0.5) == 0.5
+    assert loop_ring(1.0) == 1.0
+}
+
+test "a loop of 3 bars in 4 is at the top when it begins" {
+    // Three bars of four beats last twelve beats. Progress is still 0 at the start of that cycle.
+    let length = 12.0
+    assert loop_ring(0.0 / length) == 0.0
+    assert loop_ring(std.f64.rem_euclid(12.0, length) / length) == 0.0
+    assert loop_ring(6.0 / length) == 0.5
+}
+
+test "a waiting cell counts to zero on the beat" {
+    assert wait_count(1.0, 4.0) == 3
+    assert wait_count(2.0, 4.0) == 2
+    assert wait_count(3.0, 4.0) == 1
+    assert wait_count(3.2, 4.0) == 1
+    assert wait_count(4.0, 4.0) == 0
+    assert wait_count(4.1, 4.0) == 0
+}
+
+test "a playing cell has a ring at the top when its loop begins" {
+    let r = Rig.empty()
+    for name in ["A"] { assert r.m.song.add_track(name).is_some() && r.m.song.add_row("Row").is_some() }
+    let data: Vec<f32> = [0.5f32 for _ in 0..16000]
+    let id = r.m.song.begin_sample("beat", 8000.0, 1, 16000) ?? 0
+    assert r.m.song.feed_sample(id, data, data)
+    r.redraw()
+    r.key(0, 103.0)
+    r.drag(0, (60.0, BAR_H + RULER_H + 34.0 + 12.0), (FILES_W + GRID_LEFT + 80.0, BAR_H + GRID_TOP + 24.0))
+    let clip = r.m.clip_at(.Some(Place { row: r.m.song.project().rows[0].id, track: r.m.song.project().tracks[0].id })) ?? 0
+    let a = r.m.song.project().tracks[0].id.to_f64()
+    assert r.m.set_playing([a, clip.to_f64(), 0.0, 0.0, 0.0, 0.0])
+    r.m.list_grid()
+    let rings = r.m.look_rings()
+    assert rings.view_of().any({ x => x.count.is_empty() && x.value == 0.0 && x.size < 24.0 })
+}
+
+test "a waiting cell on the grid counts to zero on the beat" {
+    let r = Rig.empty()
+    assert r.m.song.add_track("A").is_some() && r.m.song.add_row("Row").is_some()
+    let data: Vec<f32> = [0.5f32 for _ in 0..16000]
+    let id = r.m.song.begin_sample("beat", 8000.0, 1, 16000) ?? 0
+    assert r.m.song.feed_sample(id, data, data)
+    r.redraw()
+    r.key(0, 103.0)
+    r.drag(0, (60.0, BAR_H + RULER_H + 34.0 + 12.0), (FILES_W + GRID_LEFT + 80.0, BAR_H + GRID_TOP + 24.0))
+    let clip = r.m.clip_at(.Some(Place { row: r.m.song.project().rows[0].id, track: r.m.song.project().tracks[0].id })) ?? 0
+    let a = r.m.song.project().tracks[0].id.to_f64()
+    assert r.m.set_playing([a, 0.0, 0.0, 7.0, clip.to_f64(), 4.0])
+    r.m.place(session.beats_to_seconds(3.0, r.m.bpm()), false)
+    r.m.list_grid()
+    assert r.m.look_rings().view_of().any({ x => x.count == "1" })
+    r.m.place(session.beats_to_seconds(4.0, r.m.bpm()), false)
+    r.m.list_grid()
+    assert r.m.look_rings().view_of().any({ x => x.count == "0" })
+}
+
+// How far the longest unfinished ring has gone, from the arcs on the screen.
+fn ring_fill(r: Rig) -> f64 {
+    let best = 0.0
+    for s in r.s.shell.core.fb.strokes {
+        if std.simd.u32x4.to_array(s.meta)[3] != 2 { continue }
+        let ends = std.simd.f32x4.to_array(s.ctrl)
+        let span = (ends[3] - ends[2]).abs().to_f64() / (2.0 * std.f64.acos(0.0) * 2.0)
+        if span > 0.02 && span < 0.98 && span > best { best = span }
+    }
+    best
+}
+
+test "the drawn ring stands at the top one frame after a new round" {
+    let r = Rig.empty()
+    for name in ["A"] { assert r.m.song.add_track(name).is_some() && r.m.song.add_row("Row").is_some() }
+    let data: Vec<f32> = [0.5f32 for _ in 0..16000]
+    let id = r.m.song.begin_sample("beat", 8000.0, 1, 16000) ?? 0
+    assert r.m.song.feed_sample(id, data, data)
+    r.redraw()
+    r.key(0, 103.0)
+    r.drag(0, (60.0, BAR_H + RULER_H + 34.0 + 12.0), (FILES_W + GRID_LEFT + 80.0, BAR_H + GRID_TOP + 24.0))
+    let clip = r.m.clip_at(.Some(Place { row: r.m.song.project().rows[0].id, track: r.m.song.project().tracks[0].id })) ?? 0
+    let a = r.m.song.project().tracks[0].id.to_f64()
+    r.m.show_launcher(true)
+    assert r.m.set_playing([a, clip.to_f64(), 0.9, 0.0, 0.0, 0.0])
+    r.m.list_grid()
+    r.redraw()
+    assert ring_fill(r) > 0.7
+    assert r.m.set_playing([a, clip.to_f64(), 0.0, 0.0, 0.0, 0.0])
+    r.m.list_grid()
+    r.redraw()
+    assert ring_fill(r) < 0.05
+}
+
+test "listing the grid leaves the beat of the engine report" {
+    let r = Rig.empty()
+    assert r.m.song.add_track("A").is_some() && r.m.song.add_row("Row").is_some()
+    r.m.show_launcher(true)
+    r.m.place(0.0, true)
+    let a = r.m.song.project().tracks[0].id.to_f64()
+    assert r.m.set_playing([a, 0.0, 0.0, 0.0, 0.0, 0.0])
+    let reported = r.m.launch.at
+    r.m.clock.now += 500000000
+    r.m.list_grid()
+    assert r.m.launch.at == reported && r.m.playhead() != reported
+}
+
+test "the names of a playing cell and its row end before their rings" {
+    let r = Rig.empty()
+    assert r.m.song.add_track("A").is_some() && r.m.song.add_row("Breakdown with everybody").is_some()
+    let data: Vec<f32> = [0.5f32 for _ in 0..16000]
+    let id = r.m.song.begin_sample("a beat with a very long name", 8000.0, 1, 16000) ?? 0
+    assert r.m.song.feed_sample(id, data, data)
+    let (row, track) = (r.m.song.project().rows[0].id, r.m.song.project().tracks[0].id)
+    assert r.m.song.set_cell_sample(row, track, id).is_some()
+    r.m.show_launcher(true)
+    let clip = r.m.clip_at(.Some(Place { row, track })) ?? 0
+    r.m.launch.lead = row
+    assert r.m.set_playing([track.to_f64(), clip.to_f64(), 0.5, 0.0, 0.0, 0.0])
+    r.redraw()
+    let rings = r.m.look_rings()
+    assert rings.len() == 2
+    let names = 0u64
+    for run in r.s.shell.core.fb.runs {
+        let at = std.simd.f32x4.to_array(run.rect)
+        let (x, y) = (at[0].to_f64() - FILES_W, at[1].to_f64() - BAR_H)
+        for ring in rings {
+            let beside = y < ring.y + ring.size && y + at[3].to_f64() > ring.y
+            // Words that begin left of the ring, on its height.
+            if beside && x >= ring.x - 80.0 && x < ring.x { names += 1; assert x + at[2].to_f64() <= ring.x }
+        }
+    }
+    assert names >= 2
+}
+
+test "a full ring and the empty one in the next cell do not share a key" {
+    let full = LookRing { key: 3, x: 0.0, y: 0.0, size: 16.0, value: 1.0, count: "" }
+    let empty = LookRing { key: 4, x: 0.0, y: 0.0, size: 16.0, value: 0.0, count: "" }
+    assert ring_key(full) < ring_key(empty)
+}

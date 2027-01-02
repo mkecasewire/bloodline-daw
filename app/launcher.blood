@@ -198,6 +198,7 @@ priv fn Model.show_playing(mut m: Model) {
             let ix = row * cols + col
             m.launch.grid.cells[ix].record = m.cell_mark(m.launch.grid.rows[row].id, id, m.launch.grid.cells[ix].kind is .Empty)
             if m.launch.grid.cells[ix].record is .On { m.launch.grid.cells[ix].heard = m.heard_cell_keys(id) }
+            m.launch.grid.cells[ix].ring = false
             let source = match m.launch.grid.cells[ix].kind {
                 .Audio => m.launch.grid.cells[ix].id.to_f64()
                 .Stop if m.launch.grid.rows[row].id == stop => -1.0
@@ -207,11 +208,14 @@ priv fn Model.show_playing(mut m: Model) {
             let on = p.now == source
             m.launch.grid.cells[ix].state = if waits { .Next } else if !on { .Song } else if source < 0.0 { .Stopped } else { .Live }
             if on && source > 0.0 { m.launch.grid.rows[row].live = true }
+            // Cells that wait for Play have no beat to count to.
+            m.launch.grid.cells[ix].ring = !(m.launch.grid.cells[ix].record is .On | .Waiting) && (on && source > 0.0 || waits && !m.cells_wait())
             m.launch.grid.cells[ix].target = if waits { target.clone() } else { "" }
             m.launch.grid.cells[ix].progress = progress
             m.launch.grid.cells[ix].coming = if p.next == source && source > 0.0 { coming.clone() } else { "" }
         }
     }
+    for i in 0..keys.len() { m.launch.grid.rows[i].ring = m.launch.lead != 0 && m.launch.grid.rows[i].id == m.launch.lead && m.launch.grid.rows[i].live }
 }
 
 // Whether a cell is heard now, or waits to be.
@@ -896,7 +900,9 @@ pub fn draw_launcher(mut v: ui.View<Msg>, m: Model) {
         draw_files(mut v, m)
         hold_pointer(mut v, m)
         v.stack("launcher", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            v.scope("grid", |move msg: GridMsg| -> Msg { Msg.Grid { msg } }) { mut v => draw_grid(m.launch.grid, mut v) }
+            v.scope("grid", |move msg: GridMsg| -> Msg { Msg.Grid { msg } }) { mut v =>
+                draw_grid_over(m.launch.grid, mut v) { mut v => draw_launcher_look(mut v, m) }
+            }
             empty_launcher(mut v, m)
             draw_pad_frame(mut v, m)
             draw_capture(mut v, m)
