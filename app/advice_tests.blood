@@ -146,3 +146,30 @@ test "mix check cannot jump to a deleted track" {
     assert r.m.track.is_none() && r.m.marker == 0.0 && r.m.menu is .MixCheck
     assert r.m.check.status == "This track was deleted. Check the mix again."
 }
+
+test "mix check Undo leaves a rename between fixes alone" {
+    let r = Rig.new()
+    open_report(mut r)
+    assert r.m.check.receive(1.0, std.bytes.of_str(TWO_CLIP))
+    check_mix(mut r.m, .Change { index: 0 })
+    assert r.m.song.set_name("My edit")
+    let renamed = r.m.song.save()
+    check_mix(mut r.m, .Change { index: 0 })
+    assert r.m.check.fixes.len() == 2
+    check_mix(mut r.m, .UndoFix { index: 1 })
+    assert r.m.check.fixes.len() == 1
+    assert r.m.check.fixes[0].revision != r.m.song.revision()
+    check_mix(mut r.m, .UndoFix { index: 0 })
+    assert r.m.song.save() == renamed && r.m.check.fixes.len() == 1
+}
+
+test "mix check Listen cannot move a running take" {
+    let r = Rig.new()
+    open_report(mut r)
+    assert r.m.check.receive(1.0, std.bytes.of_str(CLIPPED))
+    r.m.rec.stage = .Running
+    let count = r.m.effects.len()
+    check_mix(mut r.m, .Listen { index: 0 })
+    assert r.m.notice == stop_first("listen to this")
+    assert r.m.marker == 0.0 && r.m.track.is_none() && r.m.effects.len() == count
+}

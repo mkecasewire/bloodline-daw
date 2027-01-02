@@ -27,6 +27,8 @@ pub struct CheckRow {
 pub struct CheckFix {
     pub row: CheckRow
     pub note: str
+    /// A previous fix can be undone next only when it ended at this revision.
+    pub before: u64
     /// Song revision after this change. Undo is offered only while the song is still there.
     pub revision: u64
 }
@@ -101,6 +103,10 @@ priv fn clamp_page(mut check: MixCheck) {
 /// Jump to a finding. Listen also plays from there and leaves the panel open.
 priv fn visit_finding(mut m: Model, index: u64, listen: bool) {
     if index >= m.check.rows.len() { return }
+    if m.taking() || m.cell_taking() {
+        m.notice = stop_first(if listen { "listen to this" } else { "go to this finding" })
+        return
+    }
     let id = m.check.rows[index].id
     let at = m.check.rows[index].at
     if id != 0 {
@@ -241,7 +247,7 @@ priv fn apply_finding(mut m: Model, row: CheckRow) -> Option<str> {
 
 priv fn change_finding(mut m: Model, index: u64) {
     if index >= m.check.rows.len() { return }
-    if m.taking() || m.song.in_gesture() {
+    if m.taking() || m.cell_taking() || m.song.in_gesture() {
         m.check.status = "Finish recording or editing first."
         return
     }
@@ -250,6 +256,7 @@ priv fn change_finding(mut m: Model, index: u64) {
         m.check.status = "This track was deleted. Check the mix again."
         return
     }
+    let before = m.song.revision()
     m.song.begin()
     let .Some(note) = apply_finding(mut m, row) else {
         m.song.cancel()
@@ -260,22 +267,23 @@ priv fn change_finding(mut m: Model, index: u64) {
     }
     m.song.commit()
     let _ = m.check.rows.remove(index) catch { NotFound { .. } => return }
-    m.check.fixes.push(CheckFix { row, note, revision: m.song.revision() })
+    m.check.fixes.push(CheckFix { row, note, before, revision: m.song.revision() })
     clamp_page(mut m.check)
 }
 
 priv fn undo_fix(mut m: Model, index: u64) {
-    if index >= m.check.fixes.len() { return }
+    if index >= m.check.fixes.len() || m.taking() || m.cell_taking() || m.song.in_gesture() { return }
     if m.check.fixes[index].revision != m.song.revision() { return }
     if !m.song.undo() { return }
     let fix = m.check.fixes.remove(index) catch { NotFound { .. } => return }
+    let before = fix.before
     m.check.rows.push(fix.row)
     m.check.rows = sort_findings(m.check.rows)
     m.check.status = ""
     // Undo itself moves the song revision on, so the change that is last again can still be taken back.
     if !m.check.fixes.is_empty() {
         let last = m.check.fixes.len() - 1
-        m.check.fixes[last].revision = m.song.revision()
+        if m.check.fixes[last].revision == before { m.check.fixes[last].revision = m.song.revision() }
     }
 }
 
