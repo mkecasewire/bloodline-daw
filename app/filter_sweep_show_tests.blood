@@ -5,3 +5,20 @@ test "without modulation Filter has no sweep band and either sign of envelope ex
     assert sweep_band(1000.0, 1.0, 2.0) == (500.0, 8000.0)
     assert sweep_band(1000.0, -1.0, -2.0) == (125.0, 2000.0)
 }
+
+test "the Filter chart takes a cutoff drag and a resonance drag" {
+    let r = effects_rig()
+    add_named(mut r, "Filter")
+    let c = plot_of(r)
+    assert c.w > 0.0 && c.h > 0.0
+    let cutoff = shown_value(r, catalog.FLT_CUTOFF)
+    let x = c.x + c.w * 0.5
+    let y = c.y + c.h * 0.5
+    r.drag(0, (x, y), (x + 20.0, y))
+    assert shown_value(r, catalog.FLT_CUTOFF) > cutoff
+    r.key(CTRL, 122.0)
+    assert shown_value(r, catalog.FLT_CUTOFF) == cutoff
+    let bottom = c.y + c.h
+    r.drag(0, (x, bottom), (x, bottom - 20.0))
+    assert shown_value(r, catalog.FLT_RESONANCE) > 0.0 && shown_value(r, catalog.FLT_CUTOFF) == cutoff
+}
