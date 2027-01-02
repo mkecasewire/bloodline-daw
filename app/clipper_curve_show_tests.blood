@@ -10,3 +10,20 @@ test "the largest cut is the difference of the peaks of the same report" {
     let rows = [Passed { before: 1.0, after: -3.0, cut: 9.0 }, Passed { before: -18.0, after: -24.0, cut: 0.0 }]
     assert clipper_largest(rows) == 6.0
 }
+
+test "dragging over the Clipper chart edits the plateau and the knee separately" {
+    let r = effects_rig()
+    add_named(mut r, "Clipper")
+    let c = plot_of(r)
+    assert c.w > 0.0 && c.h > 0.0
+    let ceiling = shown_value(r, 0)
+    let knee = shown_value(r, 1)
+    let y = c.y + c.h * 0.3
+    let x = c.x + c.w * 0.9
+    r.drag(0, (x, y), (x, y + 16.0))
+    assert shown_value(r, 0) < ceiling && shown_value(r, 1) == knee
+    r.key(CTRL, 122.0)
+    assert shown_value(r, 0) == ceiling
+    r.drag(0, (c.x + c.w * 0.4, y), (c.x + c.w * 0.25, y))
+    assert shown_value(r, 1) > knee && shown_value(r, 0) == ceiling
+}
