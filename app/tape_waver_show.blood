@@ -77,15 +77,18 @@ pub fn Model.tick_tape_waver(mut m: Model, passed: f64) {
     m.tape_waver.angle += fx.tape_waver_reel(x.kind, x.params, seed, t, heard, m.tape_waver.run) * passed * 0.7
     if x.kind == catalog.WORN {
         let want = std.f64.round(m.tape_waver.played * fx.PICTURE_RATE).to_u64()
+        // Keep a short dropout between two repaints, then start a fresh peak at the next tick.
+        let drops = m.tape_waver.drops
+        let peak = drops
         if want > m.tape_waver.frames {
-            m.tape_waver.drops = fx.tape_worn_drop_advance(m.tape_waver.drops, x.params, want - m.tape_waver.frames)
+            for _ in m.tape_waver.frames..want {
+                drops = fx.tape_worn_drop_step(drops, x.params)
+                if drops.dropped > peak.dropped { peak = drops }
+            }
+            m.tape_waver.drops = drops
             m.tape_waver.frames = want
         }
-        let drop = fx.tape_worn_drop_now(m.tape_waver.drops, x.params)
-        let most = drop
-        if m.tape_waver.heard.len() > 0 {
-            most = std.f64.max(most, m.tape_waver.heard[m.tape_waver.heard.len() - 1].drop)
-        }
+        let most = fx.tape_worn_drop_now(peak, x.params)
         m.tape_waver.heard.push(TapeHeard { at: t, drop: most })
         let kept: Vec<TapeHeard> = []
         for h in m.tape_waver.heard { if h.at >= t - WAVER_S { kept.push(h) } }
@@ -117,7 +120,10 @@ priv fn tape_run_at(m: Model, t: f64, stop_time: f64) -> f64 {
             found = true
         }
     }
-    if !found { return if m.tape_waver.stop { m.tape_waver.run } else { 1.0 } }
+    if !found {
+        if !m.tape_waver.turns.is_empty() { return m.tape_waver.turns[0].from }
+        return m.tape_waver.run
+    }
     fx.tape_waver_run(stop, stop_time, since, from)
 }
 

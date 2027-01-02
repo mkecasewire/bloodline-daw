@@ -53,6 +53,23 @@ test "the picture remembers a stop and lets the past stay" {
     assert r.m.tape_waver.run < 0.7 && r.m.tape_waver.run > 0.3
     r.m.tick_tape_waver(0.6)
     assert r.m.tape_waver.run == 0.0
+    assert tape_run_at(r.m, 0.1, 1.0) == 1.0
+}
+
+test "the line resumes after a dropout entirely between two frames" {
+    let r = effects_rig()
+    let track = r.m.song.project().tracks[0].id
+    let id = r.m.song.add_effect(track, catalog.WORN, 0) ?? 0
+    r.m.dock = .Some(Dock { track, device: id })
+    assert r.m.song.set_device_param(id, catalog.WORN_DROPOUTS.to_u32(), 100.0)
+    r.m.place(0.0, true)
+    r.m.tick_tape_waver(0.0)
+    r.m.tape_waver.drops = fx.TapeWornDrop { drop_due: 10.0, drop_left: (fx.PICTURE_RATE * 0.05).to_u64() }
+    r.m.tick_tape_waver(0.1)
+    assert tape_drop_at(r.m, 0.1) > 0.25
+    assert r.m.tape_waver.drops.dropped == 0.0
+    r.m.tick_tape_waver(0.1)
+    assert tape_drop_at(r.m, 0.2) == 0.0
 }
 
 test "the tape picture opens beside Tape machine and Worn tape and vinyl" {
