@@ -26,6 +26,7 @@ priv struct Watch {
 pub fn Engine.set_watch(mut e: Engine, id: u64) {
     if !e.watch.is_empty() { e.watch_patch(false) }
     e.watch = []
+    e.arm_soften_watch()
     if id == 0 { return }
     let rate = e.rate.to_f32()
     let .Some(before) = move meter.Meter.new(rate) else { return }
@@ -33,6 +34,15 @@ pub fn Engine.set_watch(mut e: Engine, id: u64) {
     let .Some(pair) = move fx.PhaseEar.new(rate) else { return }
     e.watch.push(Watch { id, before: move before, after: move after, pair: move pair })
     e.watch_patch(true)
+    e.arm_soften_watch()
+}
+
+/// Harshness reports its bars only while it is the open effect.
+fn Engine.arm_soften_watch(mut e: Engine) {
+    let id = if e.watch.is_empty() { 0u64 } else { e.watch[0].id }
+    for u in mut e.units {
+        if u.kind == catalog.SOFTEN { u.device.watch_soften(u.id == id) }
+    }
 }
 
 // The watch can arrive before the plan that adds the instrument.
@@ -113,9 +123,11 @@ pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
     }
     let id = e.watch[0].id
     let fits = e.units.find_index({ u => u.id == id && u.kind == catalog.PHASEFIT }).is_some()
-    let need = if fits { WATCHED + fx.PHASE_HEARD } else { WATCHED }
+    let harsh = e.units.find_index({ u => u.id == id && u.kind == catalog.SOFTEN })
+    let need = if fits { WATCHED + fx.PHASE_HEARD } else if harsh.is_some() { WATCHED + fx.SOFTEN_HEARD } else { WATCHED }
     if out.len() < need { return need }
     if fits { e.watch[0].pair.read(mut out[WATCHED..]) }
+    if harsh is .Some(slot) { let _ = e.units[slot].device.read_soften(mut out[WATCHED..]) }
     let before = e.watch[0].before.read()
     let after = e.watch[0].after.read()
     let cut = std.mem.replace(mut e.watch[0].cut, 0.0)

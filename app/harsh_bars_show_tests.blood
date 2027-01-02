@@ -1,0 +1,56 @@
+/// The bars of Harshness against a whistle and against Strength at 0.
+namespace app;
+
+priv fn harsh_sine(n: u64, hz: f64, amp: f32, rate: f64) -> Vec<f32> {
+    let xs: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n { xs.push(amp * std.f64.sin(std.f64.TAU * hz * i.to_f64() / rate).to_f32()) }
+    move xs
+}
+
+priv fn harsh_noise(n: u64, amp: f32, seed: u64) -> Vec<f32> {
+    let state = seed
+    let xs: Vec<f32> = Vec.with_capacity(n)
+    for _ in 0..n { xs.push(amp * audio.rng_bipolar(mut state)) }
+    move xs
+}
+
+priv fn harsh_play(strength: f64, hz: f64) -> Vec<f32> {
+    let .Some(d) = move fx.Device.new(catalog.SOFTEN, 48_000.0f32) else { assert false; return [] }
+    d.watch_soften(true)
+    assert d.set(catalog.SOFT_STRENGTH.to_u32(), strength)
+    assert d.set(catalog.SOFT_FROM_HZ.to_u32(), 200.0)
+    let rest = harsh_noise(48_000, 0.08, 11)
+    let tone = harsh_sine(48_000, hz, 0.25, 48_000.0)
+    let left = Vec.from_fn(48_000) { i => rest[i] + tone[i] }
+    let right = left.clone()
+    let at = 0u64
+    while at < left.len() {
+        let n = std.num.min(128u64, left.len() - at)
+        d.process(mut left[at..at + n], mut right[at..at + n])
+        at += n
+    }
+    let heard: Vec<f32> = Vec.filled(fx.SOFTEN_HEARD, 0.0)
+    assert d.read_soften(mut heard) == fx.SOFTEN_HEARD
+    assert fx.SOFTEN_HEARD == 144
+    let values: Vec<f32> = Vec.filled(WATCHED, -30.0)
+    values[0] = 0.0
+    values.append_copy(heard)
+    move values
+}
+
+test "one whistling tone is one bar with its right name" {
+    assert harsh_tone_name(440.0) == "A4"
+    assert harsh_tone_name(1760.0) == "A6"
+    let values = harsh_play(12.0, 1760.0)
+    let bars = harsh_bars(values, 8.0, 200.0, 16_000.0)
+    let top = harsh_strongest(bars)
+    assert top.len() == 1
+    assert top[0].name == "A6"
+    assert std.f64.abs(top[0].hz - 1760.0) < 200.0
+}
+
+test "Strength at 0 cuts nothing" {
+    let values = harsh_play(0.0, 1760.0)
+    let bars = harsh_bars(values, 8.0, 200.0, 16_000.0)
+    for b in bars { assert b.cut < 0.05 }
+}

@@ -743,6 +743,8 @@ pub enum Msg {
     Find { msg: FindMsg }
     /// A button for fingers; see `press_key`.
     Finger { key: FingerKey }
+    /// Pointer and keys of the Harshness bar chart.
+    HarshChart { event: poraui.ChartEvent }
 }
 
 /// The host's side: see `app_host_state`.
@@ -1037,6 +1039,8 @@ pub struct Model {
     /// The person's foot switch stays down until the next press; see `by_foot`.
     pub loop_stays: bool = false
     pub fitting: PhaseFitting = PhaseFitting {}
+    /// The bars of the open Harshness, kept so the chart can glide. In a box: `State` stays within 128 KB.
+    pub harsh: Option<std.Box<HarshChart>> = .None
     /// The picture of the open Sampler or Granular.
     pub sample_view: SampleView = SampleView {}
     pub ideas: Ideas = Ideas {}

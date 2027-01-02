@@ -93,6 +93,10 @@ pub const CLIPPER: u32 = catalog.CLIPPER
 pub const SURROUND_WIDTH: u32 = catalog.SURROUND_WIDTH
 /// Turns down narrow bands that stick out, for as long as they do.
 pub const SOFTEN: u32 = catalog.SOFTEN
+/// Bars of the Harshness picture, from 20 Hz to 20 kHz.
+pub const SOFTEN_BARS: u64 = 48
+/// Stick-out, cut and peak frequency of each bar, behind the other values of `bl_watched`.
+pub const SOFTEN_HEARD: u64 = SOFTEN_BARS * 3
 /// Wow, noise and other faults of tape, records, radios and early samplers, and a slow stop.
 pub const WORN: u32 = catalog.WORN
 /// Steps in time with the song.
@@ -1454,5 +1458,31 @@ pub fn Device.reduction(d: Device) -> f32 {
         .SurroundWidth(u) => surround_width_lost(u)
         .VolumeShape(u) => volume_shape_reduction(u)
         _ => 0.0
+    }
+}
+
+/// Starts or stops the extra Harshness values. Allocates only when watching begins.
+pub fn Device.watch_soften(mut d: Device, on: bool) {
+    match move d.unit {
+        .Soften(u) => {
+            soften_watch(mut u, on)
+            d.unit = .Soften(move u)
+        }
+        other => { d.unit = move other }
+    }
+}
+
+/// Writes stick-out and cut of each bar if `out` holds them, and begins anew. Returns the values needed.
+pub fn Device.read_soften(mut d: Device, mut out: [f32]) -> u64 {
+    match move d.unit {
+        .Soften(u) => {
+            let n = soften_read(mut u, mut out)
+            d.unit = .Soften(move u)
+            n
+        }
+        other => {
+            d.unit = move other
+            0
+        }
     }
 }

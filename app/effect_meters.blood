@@ -51,6 +51,7 @@ pub fn Model.check_watch(mut m: Model) {
     m.effect_meters = EffectMeters { device: open }
     m.learning = NoiseLearning {}
     m.fitting = PhaseFitting {}
+    m.harsh = .None
     m.ask(WATCH, open.to_f64())
 }
 
@@ -86,7 +87,8 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     if values.len() < WATCHED { return false }
     let x = found.to_owned()
     // What Phase fit heard comes behind the others.
-    if values.len() != WATCHED && !(x.kind == catalog.PHASEFIT && values.len() == WATCHED + fx.PHASE_HEARD) { return false }
+    let soften = x.kind == catalog.SOFTEN && values.len() == WATCHED + fx.SOFTEN_HEARD
+    if values.len() != WATCHED && !(x.kind == catalog.PHASEFIT && values.len() == WATCHED + fx.PHASE_HEARD) && !soften { return false }
     for y in values[..WATCHED] { if !(y.abs() <= 1000.0) { return false } }
     for y in values[WATCHED..] { if !y.is_finite() { return false } }
     let settings = x.params.clone()
@@ -98,10 +100,11 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     let recent = m.effect_meters.recent[m.effect_meters.recent.len() - kept..].to_vec()
     if !quiet { recent.push(values[CUT]) }
     m.effect_meters.recent = move recent
-    m.effect_meters.values = values[..WATCHED].to_vec()
+    m.effect_meters.values = if soften { values.to_vec() } else { values[..WATCHED].to_vec() }
     m.hear_noise(device, values)
     m.measured_ears(device)
     m.hear_phase(x, values[WATCHED..])
+    if soften { m.hear_harsh(x, values) }
     m.effect_meters.passed.push(Passed { before: values[PEAK_IN].to_f64(), after: values[PEAK_OUT].to_f64(), cut: values[CUT].to_f64() })
     if m.effect_meters.passed.len() > KEPT_CUTS { m.effect_meters.passed = m.effect_meters.passed[m.effect_meters.passed.len() - KEPT_CUTS..].to_vec() }
     m.stale = true
@@ -109,7 +112,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
 }
 
 fn EffectMeters.at(e: EffectMeters, place: u64) -> f64 {
-    if e.values.len() == WATCHED { e.values[place].to_f64() } else { if place == CUT { 0.0 } else { SILENT } }
+    if e.values.len() >= WATCHED { e.values[place].to_f64() } else { if place == CUT { 0.0 } else { SILENT } }
 }
 
 /// How much louder the effect makes the sound, in dB, once three seconds were heard with the settings as they are.
