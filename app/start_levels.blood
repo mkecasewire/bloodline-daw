@@ -257,7 +257,7 @@ priv fn moves_itself(lanes: Vec<session.Lane>, motions: Vec<session.Motion>, mac
 }
 
 // Why the volume of a track stays, or nothing.
-priv fn Model.why_still(m: Model, i: u64) -> str {
+fn Model.why_still(m: Model, i: u64) -> str {
     let x = m.levels_start.picks[i]
     let .Some(t) = m.song.track(x.id) else { return "" }
     if m.levels_start.heard[i + 1].silent() { return "Silent" }
