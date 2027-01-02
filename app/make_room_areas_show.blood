@@ -1,0 +1,198 @@
+/// Two areas over frequency for Make room: the other track, and this one. Where they meet is coloured, and what was
+/// taken away is a gap in the front one. From and To are borders that can be dragged.
+namespace app;
+
+/// How near a press must be to take a border.
+priv const ROOM_NEAR: f64 = 10.0
+/// Space PoraUI leaves at the far side of a plot when the axes are off.
+priv const ROOM_EDGE: f64 = 6.0
+
+/// Where a frequency lies across the 24 bands of the chart, from 0 to 1.
+priv fn room_part(hz: f64) -> f64 {
+    let low = fx.make_room_band_hz(0)
+    let high = fx.make_room_band_hz(fx.MAKE_ROOM_BANDS - 1)
+    std.f64.log10(std.f64.clamp(hz, low, high) / low) / std.f64.log10(high / low)
+}
+
+/// The frequency at a place across those bands.
+priv fn room_hz(part: f64) -> f64 {
+    let low = fx.make_room_band_hz(0)
+    let high = fx.make_room_band_hz(fx.MAKE_ROOM_BANDS - 1)
+    low * std.f64.pow(high / low, std.f64.clamp(part, 0.0, 1.0))
+}
+
+/// Where a frequency stands in a picture of width `w`.
+priv fn room_x(w: f64, hz: f64) -> f64 { (w - ROOM_EDGE) * room_part(hz) }
+
+/// How high a level stands above silence, from 0.
+priv fn room_height(db: f64) -> f64 { std.f64.max(0.0, db - SILENT) }
+
+/// The box of the picture, if there is room for it.
+pub fn Model.make_room_frame(m: Model, x: session.Device) -> Option<Frame> {
+    if x.kind != catalog.MAKE_ROOM { return .None }
+    m.picture_plot(x)
+}
+
+/// The whole picture, including the border of numbers.
+pub fn Model.make_room_box(m: Model, x: session.Device) -> Option<Frame> {
+    let .Some(c) = m.make_room_frame(x) else { return .None }
+    .Some(Frame { x: c.x - 30.0, y: c.y - 6.0, w: c.w + 38.0, h: c.h + 26.0 })
+}
+
+/// How far Make room is turning this track down, in dB. 0 without the other track, or while it is silent.
+pub fn Model.make_room_areas_gap(m: Model, x: session.Device) -> f64 {
+    if x.kind != catalog.MAKE_ROOM || x.key == 0 { return 0.0 }
+    let room = m.effect_meters.room
+    if room.len() != fx.MAKE_ROOM_HEARD { return 0.0 }
+    let most: f64 = 0.0
+    for i in 0..fx.MAKE_ROOM_BANDS { most = std.f64.max(most, room[fx.MAKE_ROOM_BANDS + i].to_f64()) }
+    most
+}
+
+/// The level of this track at `hz`, from the spectrum in front of the effect.
+priv fn room_this_at(m: Model, hz: f64) -> f64 {
+    let values = m.effect_meters.values
+    if values.len() != WATCHED { return SILENT }
+    let bands = meter.SPECTRUM_BANDS
+    if hz <= meter.spectrum_band_hz(0).to_f64() { return values[BANDS_IN].to_f64() }
+    if hz >= meter.spectrum_band_hz(bands - 1).to_f64() { return values[BANDS_IN + bands - 1].to_f64() }
+    for i in 1..bands {
+        let high = meter.spectrum_band_hz(i).to_f64()
+        if hz <= high {
+            let low = meter.spectrum_band_hz(i - 1).to_f64()
+            let t = std.f64.log10(hz / low) / std.f64.log10(high / low)
+            let a = values[BANDS_IN + i - 1].to_f64()
+            let b = values[BANDS_IN + i].to_f64()
+            return a + (b - a) * t
+        }
+    }
+    SILENT
+}
+
+/// How far the band nearest `hz` is turned down.
+priv fn room_cut_at(m: Model, hz: f64) -> f64 {
+    let room = m.effect_meters.room
+    if room.len() != fx.MAKE_ROOM_HEARD { return 0.0 }
+    let best = 0u64
+    let near = 1.0e9
+    for i in 0..fx.MAKE_ROOM_BANDS {
+        let off = std.f64.abs(std.f64.log2(hz / fx.make_room_band_hz(i)))
+        if off < near { near = off; best = i }
+    }
+    std.f64.max(0.0, room[fx.MAKE_ROOM_BANDS + best].to_f64())
+}
+
+/// The two areas, one value for each of Make room's bands.
+priv fn room_chart(m: Model, x: session.Device) -> poraui.ChartData {
+    let labels: Vec<str> = []
+    let other: Vec<f64> = []
+    let front: Vec<f64> = []
+    let heard = m.effect_meters.room
+    for i in 0..fx.MAKE_ROOM_BANDS {
+        let hz = fx.make_room_band_hz(i)
+        labels.push(if hz >= 1000.0 { "${std.f64.round(hz / 100.0) / 10.0}k" } else { "${std.f64.round(hz).to_u32()}" })
+        let key = if heard.len() == fx.MAKE_ROOM_HEARD { heard[i].to_f64() } else { SILENT }
+        other.push(room_height(key))
+        // What was taken away is a gap in this track.
+        front.push(room_height(room_this_at(m, hz) - room_cut_at(m, hz)))
+    }
+    let other_name = if m.song.track(x.key) is .Some(t) { t.name.clone() } else { "Other track" }
+    let series: Vec<poraui.ChartSeries> = [
+        poraui.ChartSeries { label: other_name, values: move other, color: .Some(pora(FILL)) }
+        poraui.ChartSeries { label: "This track", values: move front, color: .Some(pora(LINK)) }
+    ]
+    poraui.ChartData.new(move labels, move series, poraui.core.ChartFormat.Decimal).with_range(.Some(0.0), .Some(120.0)).with_titles("Level", "Hz")
+}
+
+/// The handle of a From or To border under a point.
+pub fn Model.grab_make_room_border(m: Model, x: f64, y: f64) -> Grab {
+    let .Some(d) = m.dock else { return .None }
+    let .Some(found) = m.song.device(d.device) else { return .None }
+    if d.instrument || found.kind != catalog.MAKE_ROOM { return .None }
+    let device = m.heard(found.to_owned())
+    let .Some(c) = m.make_room_box(device) else { return .None }
+    if y < c.y - ROOM_NEAR || y > c.y + c.h + ROOM_NEAR { return .None }
+    let from_x = c.x + room_x(c.w, device.params[catalog.MAKE_FROM])
+    let to_x = c.x + room_x(c.w, device.params[catalog.MAKE_TO])
+    let from_off = std.f64.abs(x - from_x)
+    let to_off = std.f64.abs(x - to_x)
+    if from_off <= ROOM_NEAR && from_off <= to_off { return .PictureHandle { id: device.id, index: catalog.MAKE_FROM.to_u32() } }
+    if to_off <= ROOM_NEAR { return .PictureHandle { id: device.id, index: catalog.MAKE_TO.to_u32() } }
+    .None
+}
+
+/// Moves a From or To border. The setting goes the same way as from its slider.
+pub fn Model.drag_make_room_border(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) {
+    let .Some(found) = m.song.device(id) else { return }
+    let x = found.to_owned()
+    let .Some(c) = m.make_room_box(x) else { return }
+    let .Some((p, stored)) = m.setting(id, index) else { return }
+    let old = m.held_from(m.setting_control(id, index)) ?? stored
+    let plot = std.f64.max(1.0, c.w - ROOM_EDGE)
+    let part = (t.x - c.x) / plot
+    let want = if d.shift {
+        let step = (t.x - d.x) / plot * 0.1
+        room_hz(room_part(old) + step)
+    } else { room_hz(part) }
+    let _ = write_setting(mut m, id, index, std.f64.clamp(three_digits(want), p.min, p.max))
+}
+
+/// Two areas over frequency: the other track, and this one. `w` and `h` are the size of the picture.
+pub fn make_room_areas_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let heard = m.heard(x)
+    v.col("make_room_areas", ui.Box { w: px(w + 12.0), h: .Fill }) { mut v =>
+        let bg = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(RULE)), corners: .Sharp, clip_children: true })
+        v.stack("box", ui.Box { w: px(w), h: px(h), style: bg }) { mut v =>
+            if heard.key == 0 {
+                v.col("ask", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 12.0, top: 12.0, right: 12.0, bottom: 12.0 }, gap: 8.0 }) { mut v =>
+                    write(mut v, "Choose the track that needs room.", 0.0, 0.0, w - 24.0, 16.0, TEXT, ui.Font.sized(11.0, 0))
+                    button(mut v, "choose", "Choose track", .Plain, 110.0, 23.0, false, Msg.Open { menu: .Key })
+                    v.describe(0, "Choose the track that needs room")
+                }
+            } else {
+                let quiet = m.effect_meters.values.len() != WATCHED || m.effect_meters.values[LEVEL_IN] <= SILENT.to_f32()
+                let data = room_chart(m, heard)
+                let spec = poraui.Chart {
+                    width: w.to_f32(), height: (h - 4.0).to_f32(), stretch: true, curve: .Linear, stack: .Off
+                    legend: true, tooltip: true, grid: true, axes: false, animate: !m.rotor.still && !quiet
+                    from_zero: true
+                }
+                poraui.area_chart(mut v, "areas", "Where the two tracks meet", data, m.make_room_chart, pora_theme(m), spec) { event =>
+                    Msg.MakeRoomChart { event }
+                }
+                let over = v.style(ui.Style { overlay: true, blocks_input: true })
+                v.stack("drag", ui.Box { w: .Fill, h: .Fill, style: over }) { mut v =>
+                    let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+                    v.rect("behind", ui.Box { w: .Fill, h: .Fill, style: clear })
+                    let ink = rgb(if heard.on { ON } else { BUTTON_EDGE })
+                    let from_hz = heard.params[catalog.MAKE_FROM]
+                    let to_hz = heard.params[catalog.MAKE_TO]
+                    let from_at = std.f64.round(room_x(w, from_hz)).to_f32()
+                    let to_at = std.f64.round(room_x(w, to_hz)).to_f32()
+                    let tall = h.to_f32()
+                    // The chart paints on canvas, so the borders do too, on the overlay above it.
+                    v.canvas_static("borders", ui.Size { w: w.to_f32(), h: tall }) { mut ctx =>
+                        ctx.set_overlay(true)
+                        let stroke = ui.canvas.StrokeStyle { width: 1.5, ink }
+                        ctx.line(ui.canvas.Pt { x: from_at, y: 0.0 }, ui.canvas.Pt { x: from_at, y: tall }, stroke)
+                        ctx.line(ui.canvas.Pt { x: to_at, y: 0.0 }, ui.canvas.Pt { x: to_at, y: tall }, stroke)
+                    }
+                    for (index, name) in [(catalog.MAKE_FROM, "From"), (catalog.MAKE_TO, "To")] {
+                        let hz = heard.params[index]
+                        let at = std.f64.round(room_x(w, hz))
+                        write(mut v, "$name ${std.f64.round(hz).to_u32()} Hz", std.f64.clamp(at - 28.0, 2.0, w - 70.0), h - 16.0, 68.0, 13.0, TEXT, ui.Font.sized(10.0, 0))
+                        v.describe(0, "$name, ${std.f64.round(hz).to_u32()} Hz")
+                    }
+                    v.on_input(|move e| { pointer(m, e, .Curve) })
+                    v.describe(0, "From and To, drag sideways")
+                }
+            }
+        }
+    }
+}
+
+/// The picture of Make room, right of its settings.
+pub fn draw_make_room_areas(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let .Some(c) = m.make_room_box(x) else { return }
+    make_room_areas_show(mut v, m, x, c.w, c.h)
+}

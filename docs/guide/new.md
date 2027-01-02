@@ -22,6 +22,9 @@ takes the marks away.
   recordings. Release to leave the start marker there. See [The arrangement](arrangement.md).
 - **Choose how new devices start.** Set the controls once and choose **Start with these settings from now on**.
   See [Choose starting settings](sounds.md).
+- **See where two tracks get in each other's way.** Open **Make room**: two areas over frequency show the other track
+  and this one. Where they meet is coloured, and what was taken away is a gap. Drag **From** and **To** on the picture.
+  See [Each effect in detail](each-effect.md).
 
 - **Play a jazz quartet or a small orchestra.** Choose either [template](templates.md) for sixteen bars of original music to change. The first time, connect to the internet to get the instruments of blood-sound.
 

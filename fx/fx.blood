@@ -1456,3 +1456,11 @@ pub fn Device.reduction(d: Device) -> f32 {
         _ => 0.0
     }
 }
+
+/// What Make room hears of the other track and how far it turns each band down. Empty for other kinds.
+pub fn Device.make_room_heard(d: Device, mut out: [f32]) {
+    match d.unit {
+        .MakeRoom(u) => make_room_heard(u, mut out)
+        _ => ()
+    }
+}
