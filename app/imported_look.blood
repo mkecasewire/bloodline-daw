@@ -83,7 +83,7 @@ fn import_width(m: Model) -> f64 { std.f64.min(IMPORTED_W, std.f64.max(320.0, m.
 fn import_wrap(text: str, width: f64) -> Vec<str> {
     let lines: Vec<str> = []
     for line in in_lines(text, width) {
-        if text_width(line) <= width { lines.push(line); continue }
+        if text_width(line) <= width { lines.push(line.clone()); continue }
         let piece = ""
         for c in line.chars() {
             let letter = ""
@@ -109,7 +109,7 @@ fn import_look_rows(m: Model) -> Vec<LookRow> {
 priv fn add_look_list(mut rows: Vec<LookRow>, m: Model, list: u64, x: session.ImportList) {
     rows.push(LookRow { title: true, text: head_text(x), head: .Some(list) })
     let width = import_width(m) - 48.0
-    for text in import_wrap(import_short_answer(x), width) { rows.push(LookRow { text }) }
+    for text in import_wrap(import_short_answer(x), width) { rows.push(LookRow { text: text.clone() }) }
     rows.push(LookRow { text: "" })
     rows.push(LookRow { chips: true, list: .Some(list), text: "" })
     rows.push(LookRow { text: "" })
@@ -117,7 +117,7 @@ priv fn add_look_list(mut rows: Vec<LookRow>, m: Model, list: u64, x: session.Im
     let lost = lost_text(m, x)
     if !lost.is_empty() {
         rows.push(LookRow { title: true, text: "Silent until found" })
-        for text in import_wrap(lost, width) { rows.push(LookRow { text }) }
+        for text in import_wrap(lost, width) { rows.push(LookRow { text: text.clone() }) }
     }
     for part_n in 0..3u64 {
         let part = import_part_of(part_n)
@@ -133,7 +133,7 @@ priv fn add_look_list(mut rows: Vec<LookRow>, m: Model, list: u64, x: session.Im
         for i in 0..bunches.len() {
             let label = import_bunch_label(bunches[i])
             for text in import_wrap(label, width) {
-                rows.push(LookRow { text, label: label.clone(), list: .Some(list), part: .Some(part_n), bunch: .Some(i) })
+                rows.push(LookRow { text: text.clone(), label: label.clone(), list: .Some(list), part: .Some(part_n), bunch: .Some(i) })
             }
             if m.import_bunch == import_bunch_key(list, part_n, i) {
                 for id in bunches[i].tracks { if m.song.track(id).is_some() {

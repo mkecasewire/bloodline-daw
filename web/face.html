@@ -8,10 +8,25 @@
 <title>Instrument</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
+<!-- Start the face and host dependencies together instead of waiting for each import depth. -->
+<link rel="modulepreload" href="face-drip.js">
+<link rel="modulepreload" href="wasm.js">
+<link rel="modulepreload" href="families.js">
+<link rel="modulepreload" href="late.js">
+<link rel="modulepreload" href="desktop.js">
 <link rel="modulepreload" href="blood-ui/host.js">
-<link rel="modulepreload" href="blood-ui/render.js">
+<link rel="modulepreload" href="blood-ui/abi.js">
+<link rel="modulepreload" href="blood-ui/editor.js">
 <link rel="modulepreload" href="blood-ui/window.js">
+<link rel="modulepreload" href="blood-ui/render.js">
+<link rel="modulepreload" href="blood-ui/icons.js">
+<link rel="modulepreload" href="blood-ui/icon-shapes.js">
 <link rel="modulepreload" href="blood-ui/pictures.js">
+<link rel="modulepreload" href="blood-ui/from-here.js">
+<link rel="modulepreload" href="blood-ui/settle.js">
+<link rel="modulepreload" href="blood-ui/touch.js">
+<link rel="modulepreload" href="blood-ui/changes.js">
+<link rel="modulepreload" href="blood-ui/trap.js">
 <script type="module" src="face.js"></script>
 <style>
 body { background: #202328; color: #f3f4f6; font: 12px system-ui,sans-serif; user-select: none }

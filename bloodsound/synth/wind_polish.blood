@@ -87,12 +87,14 @@ priv fn wp_clamp_pitch_edges(mut t: HornV2Table, scoop_lo: f32, scoop_hi: f32, s
 /// at `-18 dB/oct` across all three planes (`atk`, `sus`, `rel`) together so `rel - sus` stays intact.
 priv fn wp_adjust_residual(mut t: HornV2Table, cfg: WpResidualSpec) {
     let nn = 3 * H2_NBANDS
+    let band: [f64; 32] = [0.0; 32]
+    for b in 0..H2_NBANDS { band[b] = h2_nband_hz(b) }
     for r in 0..t.rows {
         let f0 = 440.0 * std.f64.pow(2.0, (t.midi[r].to_f64() - 69.0) / 12.0)
         let fc = cfg.sub_f0_ratio * f0
         let hum_cap = clamp_f32(t.noise_db[r * nn + H2_NBANDS + 5], cfg.hum_cap_lo_db, cfg.hum_cap_hi_db)
         for b in 0..H2_NBANDS {
-            let hz = h2_nband_hz(b)
+            let hz = band[b]
             let base = r * nn + b
             let ns = t.noise_db[base + H2_NBANDS]
             if cfg.cap_attack && !cfg.cap_after_lf {

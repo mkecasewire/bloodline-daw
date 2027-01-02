@@ -15,7 +15,7 @@ priv fn mic_track(m: Model) -> Option<u64> {
 fn Model.mic_action(mut m: Model, action: MicAction) {
     if m.taking() || m.cell_taking() { m.notice = stop_first("check the microphone"); return }
     let .Some(i) = mic_track(m) else {
-        if action is .Check { m.ask(271, 0.0) } else { m.notice = "Press R on an audio track to choose an input first." }
+        if action is .Check { m.ask(271, 0.0) } else { m.notice = "Press ● on an audio track to choose an input first." }
         return
     }
     let id = m.rec.armed[i].track

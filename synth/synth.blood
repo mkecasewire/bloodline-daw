@@ -933,6 +933,7 @@ pub fn Instrument.set_zones(mut i: Instrument, words: [f64]) -> bool {
 pub fn Instrument.set_pad_borders(mut i: Instrument, words: [f64]) {
     for d in mut i.drums {
         for k in 0..128 { d.borders[k] = if k < words.len() { words[k] } else { 0.0 } }
+        for k in 0..16 { d.recorded[k] = words.len() > catalog.PAD_RECORDED + k && words[catalog.PAD_RECORDED + k] == 1.0 }
         for k in 0..384 { d.mix[k] = if 128 + k < words.len() { words[128 + k] } else { 0.0 } }
     }
 }

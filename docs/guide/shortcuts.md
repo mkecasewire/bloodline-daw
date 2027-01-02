@@ -165,7 +165,7 @@ again. This browser remembers your view when you reload the page.
 | Double-click empty space on an instrument track | Create a note clip. |
 | Double-click a note clip | Edit its notes. |
 | Shift+click or Ctrl+click a track name | Select all tracks from one to the other, or add or remove one. |
-| Click or Ctrl+click **R** on a track | [Record](recording.md) only on this track, or on this one too. Again lets go of it. |
+| Click or Ctrl+click **●** on a track | [Record](recording.md) only on this track, or on this one too. Again lets go of it. |
 | Double-click a track name in the arrangement | Open its [effects](words.md#effect). |
 | Drag the bottom of a track header | Resize that track. |
 | Alt+wheel over the track headers | Make all tracks taller or shorter. |
