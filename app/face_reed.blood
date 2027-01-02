@@ -21,7 +21,7 @@ pub fn draw_reed_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     at_place(mut v, 20, 44.0, 150.0) { mut v =>
         v.stack("bellows", ui.Box { w: px(436.0), h: px(163.5) }) { mut v =>
             v.decorative()
-            picture(mut v, "keys-bellows-12", reed_opening(m, x), 0.0, 0.0, 436.0, 163.5)
+            draw_reed_show(mut v, m, x, 436.0, 163.5)
         }
         newer_hold(mut v, m, x.id, .Some(catalog.REEDBOX_BEATING), .Some(catalog.REEDBOX_BELLOWS), 436.0, 163.0)
     }

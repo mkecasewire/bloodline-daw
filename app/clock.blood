@@ -7,6 +7,7 @@ priv const JUMP_S: f64 = 0.05
 /// Where playback is. While playing, `at` was the position at `since` on the UI clock.
 @derive(Copy)
 pub struct Clock {
+    reed_turn: f64 = 0.0
     pub playing: bool = false
     pub at: f64 = 0.0
     pub since: u64 = 0
@@ -41,7 +42,7 @@ pub fn Model.place(mut m: Model, at: f64, playing: bool) {
         m.keep_cells()
         m.strip.paused_from = .Some(m.marker)
     } else if !m.clock.playing && playing { m.forget_cells() }
-    m.clock = Clock { playing, at, since: m.clock.now, now: m.clock.now }
+    m.clock = Clock { playing, at, since: m.clock.now, now: m.clock.now, reed_turn: m.clock.reed_turn }
     m.pass_which()
 }
 
@@ -100,6 +101,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.check_changes()
     m.check_hint()
     m.turn_rotor(passed)
+    m.tick_reeds(passed)
     m.fade_space(passed)
     m.turn_rotary(passed)
     m.light_rhythm()
