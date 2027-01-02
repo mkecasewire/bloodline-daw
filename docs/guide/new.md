@@ -21,6 +21,8 @@ takes the marks away.
 - **See how Four sounds mixes its corners.** Its window has a cloud of sparks beside the square. Each corner has a form, and the
   cloud divides itself between them as the sound does. Below it you read how much comes from each corner. See
   [Each instrument](each-instrument.md).
+- **See every overtone of Harmonics as a crystal.** Dim crystals show colour A and B as you set them. While a note plays, they
+  light up as far as you hear them. Drag across them to shape the tone. See [Instruments](instruments.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

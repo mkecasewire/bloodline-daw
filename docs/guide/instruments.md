@@ -120,6 +120,7 @@ and [Drums](drums.md) about the drum machine, the drum [synth](words.md#synthesi
 - **Harmonics** builds each note from up to 128 tones. Hold a low note and move **A to B**
   to blend the two colours. Raise **Movement** to travel towards B and back, and set the pace
   with **Speed**. Try **Glass tide** for a slow change.
+  In its window each overtone is a crystal: dim as you set the two colours, lit as far as you hear it now.
   For either colour, raise **Bright** to hear the upper tones. Turn **Even**
   down for a hollow reed or up for a stronger [octave](words.md#octave). **Comb** cuts repeating gaps,
   **Spread** pulls octaves apart for a bell sound and **Noise** adds air.
