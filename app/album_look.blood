@@ -167,7 +167,7 @@ priv fn album_song_row(mut v: ui.View<Msg>, m: Model, i: u64, running: bool, wid
                     }
                 }
             }
-            let (mark, ink) = if t.missing { ("Missing", RED) } else if m.album_now().far(i) { ("Far", MUTE) } else { ("", MUTE) }
+            let (mark, ink) = if t.missing { ("Missing", RED) } else if m.album_now().far(i) { ("Far", TEXT) } else { ("", TEXT) }
             let bold = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(rgb(ink)) })
             v.text_box("mark", mark, px(ALBUM_COL_MARK), px(16.0), bold)
             value_button(mut v, "remove", "Remove · $n", "Remove", if running { .Off } else { .Plain }, 72.0, 22.0, ui.Font.aligned(11.0, 0, .Center), album_msg(.Remove { index: i }))
