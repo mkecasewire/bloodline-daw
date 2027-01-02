@@ -2,6 +2,8 @@
 /// Amount and Smooth change the line as they change the sound. Settings come from `Model.heard`; hits from `m.effect_meters`.
 namespace app;
 
+/// How many steps one Every is calculated in. That is 6 ms for the longest and slowest one.
+priv const VOLUME_SHAPE_STEPS: u64 = 2048
 /// How many places the line is drawn at, from the start of Every to its end.
 pub const VOLUME_SHAPE_LINE_N: u64 = 65
 /// Most hits kept above the picture.
@@ -20,10 +22,10 @@ pub struct VolumeShapeLineSeen {
     pub state: poraui.ChartState
     /// Loudness of each found hit, from 0 to 1, the newest last.
     pub hits: Vec<f64>
-    /// Song time of the newest hit, in seconds, or below 0 if none.
-    pub hit_at: f64 = -1.0
-    /// Whether the next loud peak may count as a hit.
-    pub armed: bool = true
+    /// Song time of the newest hit, in seconds, if there is one in `hits`.
+    pub hit_at: f64 = 0.0
+    /// How many hits the effect had found at the last report, or below 0 before the first.
+    pub found: f64 = -1.0
 }
 
 /// Nothing heard yet.
@@ -56,42 +58,27 @@ priv fn volume_shape_curve(p: [f64]) -> ([f64; 16], u64) {
     }
 }
 
-/// The gain the curve wants at a place, after Amount.
-pub fn volume_shape_wanted(p: [f64], place: f64) -> f64 {
-    let (points, count) = volume_shape_curve(p)
-    let level = catalog.volume_shape_level(points, count, place)
-    1.0 - std.f64.clamp(p[catalog.VSHAPE_AMOUNT.to_u64()] / 100.0, 0.0, 1.0) * (1.0 - level)
-}
-
 /// The gain of Volume shape over one Every, after Amount and Smooth, as the effect itself applies it.
-pub fn volume_shape_gains(p: [f64], rate: f64, bpm: f64) -> Vec<f64> {
+pub fn volume_shape_gains(p: [f64], bpm: f64) -> Vec<f64> {
     let n = VOLUME_SHAPE_LINE_N
     let out: Vec<f64> = Vec.filled(n, 1.0)
-    if !(rate > 0.0 && bpm > 0.0) { return out }
-    let every = volume_shape_every(p)
-    let round = every * 60.0 * rate / bpm
-    if !(round > 1.0) { return out }
-    let frames = std.f64.ceil(round).to_u64()
-    let smooth = 1000.0 / (std.f64.max(1.0, p[catalog.VSHAPE_SMOOTH.to_u64()]) * rate)
-    let hits = p[catalog.VSHAPE_START.to_u64()] != 0.0
-    // A few rounds so Smooth has settled; the last one is the picture.
-    let rounds = 4u64
-    let level = 1.0f64
-    let place = 0.0f64
-    for r in 0..rounds {
-        for i in 0..frames {
-            let at = if hits { place } else { (i.to_f64() / round) }
-            let want = volume_shape_wanted(p, at - std.f64.floor(at))
-            let first = r == 0 && i == 0
-            level = if first { want } else { std.f64.clamp(want, level - smooth, level + smooth) }
-            if hits { place = std.f64.min(1.0, place + 1.0 / round) }
-            if r + 1 == rounds {
-                let slot = std.num.min(n - 1, i * (n - 1) / std.num.max(1, frames - 1))
-                // Keep the first frame of each place, so the start of Every is the start of the line.
-                if i == 0 || slot > std.num.min(n - 1, (i - 1) * (n - 1) / std.num.max(1, frames - 1)) { out[slot] = level }
-            }
+    if !(bpm > 0.0) { return out }
+    let (points, count) = volume_shape_curve(p)
+    let amount = std.f64.clamp(p[catalog.VSHAPE_AMOUNT.to_u64()] / 100.0, 0.0, 1.0)
+    let steps = VOLUME_SHAPE_STEPS.to_f64()
+    let wants: Vec<f64> = []
+    for i in 0..VOLUME_SHAPE_STEPS { wants.push(1.0 - amount * (1.0 - catalog.volume_shape_level(points, count, (i.to_f64() + 0.5) / steps))) }
+    // The level moves to the curve no faster than Smooth allows.
+    let most = volume_shape_every(p) * 60.0 / bpm / steps * 1000.0 / std.f64.max(1.0, p[catalog.VSHAPE_SMOOTH.to_u64()])
+    let level = wants[0]
+    let each = VOLUME_SHAPE_STEPS / (n - 1)
+    // A few rounds so that Smooth has settled; the last one is the picture.
+    for _ in 0..4 {
+        for i in 0..VOLUME_SHAPE_STEPS {
+            if i % each == 0 { out[i / each] = level }
+            level = std.f64.clamp(wants[i], level - most, level + most)
         }
-        if hits { place = 0.0 }
+        out[n - 1] = level
     }
     out
 }
@@ -111,7 +98,7 @@ pub fn Model.volume_shape_place(m: Model, p: [f64]) -> f64 {
     let every = volume_shape_every(p)
     if p[catalog.VSHAPE_START.to_u64()] != 0.0 {
         let seen = m.volume_shape_line.view()
-        if seen.hit_at < 0.0 { return 0.0 }
+        if seen.hits.is_empty() { return 0.0 }
         let bpm = m.bpm().at(m.playhead())
         if !(bpm > 0.0) { return 0.0 }
         let span = every * 60.0 / bpm
@@ -120,26 +107,23 @@ pub fn Model.volume_shape_place(m: Model, p: [f64]) -> f64 {
     volume_shape_along(m.playhead(), every)
 }
 
-/// Takes a report of the open Volume shape: finds hits from the peak that went in.
-fn Model.see_volume_shape(mut m: Model, x: session.Device, values: [f32]) {
-    if x.kind != catalog.VOLUME_SHAPE || values.len() < WATCHED { return }
-    let heard = m.heard(x)
-    if heard.params[catalog.VSHAPE_START.to_u64()] == 0.0 { return }
-    let peak = values[PEAK_IN].to_f64()
-    let need = heard.params[catalog.VSHAPE_HIT.to_u64()]
+/// Takes what the engine says of the hits of the open Volume shape: `fx.Device.shape_hits`.
+fn Model.see_volume_shape(mut m: Model, x: session.Device, hits: [f32]) {
+    if x.kind != catalog.VOLUME_SHAPE || hits.len() != fx.VSHAPE_HEARD { return }
+    let (found, loud, since) = (hits[0].to_f64(), std.f64.clamp(hits[1].to_f64(), 0.0, 1.0), hits[2].to_f64())
+    let here = m.position()
     let seen = m.volume_shape_line.take()
-    if peak <= SILENT {
-        m.volume_shape_line.set(move seen)
-        return
-    }
-    if seen.armed && peak >= need {
-        seen.armed = false
-        seen.hit_at = m.position()
-        let loud = std.f64.clamp(std.f64.pow(10.0, peak / 20.0), 0.0, 1.0)
-        seen.hits.push(loud)
-        if seen.hits.len() > VOLUME_SHAPE_HITS { seen.hits = seen.hits[seen.hits.len() - VOLUME_SHAPE_HITS..].to_vec() }
-    }
-    if peak < need - 6.0 { seen.armed = true }
+    // After a stop the effect counts anew.
+    if found < seen.found { seen.hits.clear(); seen.found = 0.0 }
+    // Of those before the panel opened only the newest is known.
+    let fresh = std.f64.min(if seen.found < 0.0 { 1.0 } else { VOLUME_SHAPE_HITS.to_f64() }, found - std.f64.max(0.0, seen.found))
+    for _ in 0..std.f64.max(0.0, fresh).to_u64() { seen.hits.push(loud) }
+    if seen.hits.len() > VOLUME_SHAPE_HITS { seen.hits = seen.hits[seen.hits.len() - VOLUME_SHAPE_HITS..].to_vec() }
+    // The newest one can still have become louder.
+    let n = seen.hits.len()
+    if n > 0 { seen.hits[n - 1] = loud }
+    seen.hit_at = here - since
+    seen.found = found
     m.volume_shape_line.set(move seen)
 }
 
@@ -152,11 +136,12 @@ priv fn volume_shape_chart(gains: [f64]) -> poraui.ChartData {
     poraui.ChartData.new(move labels, move series, .Percent).with_range(.Some(0.0), .Some(1.0))
 }
 
-// A small picture of one curve, with Amount applied.
+// A small picture of one curve. PoraUI draws it as high as there is room, so it shows the curve without Amount.
 priv fn volume_shape_spark(p: [f64], curve: u64) -> poraui.ChartData {
     let q = p.to_vec()
     q[catalog.VSHAPE_CURVE.to_u64()] = curve.to_f64()
-    let values: Vec<f64> = [volume_shape_wanted(q, i.to_f64() / 16.0) for i in 0..17u64]
+    let (points, count) = volume_shape_curve(q)
+    let values: Vec<f64> = [catalog.volume_shape_level(points, count, i.to_f64() / 16.0) for i in 0..17u64]
     let labels: Vec<str> = ["" for _ in 0..values.len()]
     let series: Vec<poraui.ChartSeries> = [
         poraui.ChartSeries { label: "Gain", values: move values, color: .Some(pora(LINK)) }
@@ -174,11 +159,16 @@ pub fn draw_volume_shape_line_show(mut v: ui.View<Msg>, m: Model, stored: sessio
     let p = x.params
     let beat = m.playhead()
     let bpm = m.bpm().at(beat)
-    let rate = m.rate()
-    let gains = volume_shape_gains(p, rate, bpm)
+    let gains = volume_shape_gains(p, bpm)
     let hits_on = p[catalog.VSHAPE_START.to_u64()] != 0.0
     let hits_h = if hits_on { VOLUME_SHAPE_HITS_H } else { 0.0 }
-    let pick_h = VOLUME_SHAPE_PICK_H
+    // The other curves take two rows where one would be too narrow to hit.
+    let curves = catalog.VSHAPE_CURVES.len() + 1
+    let rows = if (w + 2.0) / curves.to_f64() < 20.0 { 2u64 } else { 1 }
+    let across = (curves + rows - 1) / rows
+    let each = std.f64.floor((w + 2.0) / across.to_f64()) - 2.0
+    let each_h = if rows == 1 { VOLUME_SHAPE_PICK_H } else { 27.0 }
+    let pick_h = (each_h + 2.0) * rows.to_f64() - 2.0
     let chart_h = std.f64.max(64.0, h - hits_h - pick_h - 4.0)
     let quiet = m.effect_meters.device == x.id && m.effect_meters.at(LEVEL_IN) <= SILENT
     // In silence the point rests at the start of Every.
@@ -194,10 +184,11 @@ pub fn draw_volume_shape_line_show(mut v: ui.View<Msg>, m: Model, stored: sessio
                 if n == 0 {
                     write(mut v, "Hits", 4.0, 2.0, w - 8.0, 14.0, DIM_TEXT, ui.Font.sized(10.0, 0))
                 } else {
-                    let each = std.f64.max(4.0, (w - 8.0) / n.to_f64())
+                    // The newest stands at the right.
+                    let each = (w - 8.0) / VOLUME_SHAPE_HITS.to_f64()
                     for i in 0..n {
                         let tall = std.f64.max(2.0, (hits_h - 4.0) * seen.hits[i])
-                        block(mut v, 4.0 + i.to_f64() * each, hits_h - 2.0 - tall, std.f64.max(2.0, each - 2.0), tall, rgb(if x.on { LINK } else { BUTTON_EDGE }))
+                        block(mut v, w - 10.0 - (n - 1 - i).to_f64() * each, hits_h - 2.0 - tall, 6.0, tall, rgb(if x.on { LINK } else { BUTTON_EDGE }))
                     }
                 }
             }
@@ -230,13 +221,11 @@ pub fn draw_volume_shape_line_show(mut v: ui.View<Msg>, m: Model, stored: sessio
                 block(mut v, px_x - 3.0, px_y - 3.0, 6.0, 6.0, rgb(if x.on { ON } else { BUTTON_EDGE }))
             }
         }
-        v.row("curves", ui.Box { w: px(w), h: px(pick_h), gap: 2.0, align: .Center }) { mut v =>
-            let n = catalog.VSHAPE_CURVES.len() + 1
-            let each = std.f64.max(18.0, (w - 2.0 * (n - 1).to_f64()) / n.to_f64())
+        v.stack("curves", ui.Box { w: px(w), h: px(pick_h) }) { mut v => v.col("rows", ui.Box { w: px(w), h: px(pick_h), gap: 2.0 }) { mut v => for row in 0..rows { v.row_at("row", row, ui.Box { w: px(w), h: px(each_h), gap: 2.0 }) { mut v =>
             let chosen = p[catalog.VSHAPE_CURVE.to_u64()].to_u64()
-            for i in 0..n {
+            for i in row * across..std.num.min(curves, (row + 1) * across) {
                 let name = volume_shape_curve_name(i)
-                v.stack_at("pick", i, ui.Box { w: px(each), h: px(pick_h) }) { mut v =>
+                v.stack_at("pick", i, ui.Box { w: px(each), h: px(each_h) }) { mut v =>
                     let edge = v.style(ui.Style {
                         bg: .Some(rgb(FIELD)), border_w: if i == chosen { 2.0 } else { 1.0 }
                         border: .Some(rgb(if i == chosen { ON } else { BUTTON_EDGE })), corners: .Sharp
@@ -244,7 +233,7 @@ pub fn draw_volume_shape_line_show(mut v: ui.View<Msg>, m: Model, stored: sessio
                     v.stack("frame", ui.Box { w: .Fill, h: .Fill, style: edge }) { mut v =>
                         let spark = volume_shape_spark(p, i)
                         poraui.sparkline(mut v, "spark", "", spark, theme, poraui.Sparkline {
-                            width: each.to_f32(), height: VOLUME_SHAPE_SPARK_H.to_f32(), stretch: true, curve: .Linear
+                            width: each.to_f32(), height: std.f64.min(each_h, VOLUME_SHAPE_SPARK_H).to_f32(), stretch: true, curve: .Linear
                             fill: false, endpoint: false, animate: !still, ground: .Some(pora(FIELD))
                         })
                         let clear = invisible(mut v)
@@ -253,6 +242,6 @@ pub fn draw_volume_shape_line_show(mut v: ui.View<Msg>, m: Model, stored: sessio
                     }
                 }
             }
-        }
+        } } } }
     }
 }

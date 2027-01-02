@@ -11,7 +11,9 @@ takes the marks away.
 
 ## January 2027
 
-- **See the curve of Volume shape with the beat that runs through it.** The picture shows the gain over **Every**, the lines of the beats, and a point that follows the song. **Amount** and **Smooth** change the line as they change the sound. Click a small picture to choose another curve. See [Effects](effects.md).
+- **See the curve of Volume shape with the beat that runs through it.** The picture shows the gain over **Every**, the lines of the beats, and a
+  point that follows the song. **Amount** and **Smooth** change the line as they change the sound. If hits start the curve, each hit is
+  a mark above it, as loud as it was. Click a small picture to choose another curve. See [Effects](effects.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

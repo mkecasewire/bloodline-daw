@@ -87,8 +87,8 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     }
     if values.len() < WATCHED { return false }
     let x = found.to_owned()
-    // What Phase fit heard comes behind the others.
-    if values.len() != WATCHED && !(x.kind == catalog.PHASEFIT && values.len() == WATCHED + fx.PHASE_HEARD) { return false }
+    // What Phase fit heard, and the hits of Volume shape, come behind the others.
+    if values.len() != WATCHED && !(x.kind == catalog.PHASEFIT && values.len() == WATCHED + fx.PHASE_HEARD) && !(x.kind == catalog.VOLUME_SHAPE && values.len() == WATCHED + fx.VSHAPE_HEARD) { return false }
     for y in values[..WATCHED] { if !(y.abs() <= 1000.0) { return false } }
     for y in values[WATCHED..] { if !y.is_finite() { return false } }
     let settings = x.params.clone()
@@ -104,7 +104,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     m.hear_noise(device, values)
     m.measured_ears(device)
     m.hear_phase(x, values[WATCHED..])
-    m.see_volume_shape(x, values)
+    m.see_volume_shape(x, values[WATCHED..])
     m.effect_meters.passed.push(Passed { before: values[PEAK_IN].to_f64(), after: values[PEAK_OUT].to_f64(), cut: values[CUT].to_f64() })
     if m.effect_meters.passed.len() > KEPT_CUTS { m.effect_meters.passed = m.effect_meters.passed[m.effect_meters.passed.len() - KEPT_CUTS..].to_vec() }
     m.stale = true

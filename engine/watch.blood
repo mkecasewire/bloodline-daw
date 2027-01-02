@@ -100,7 +100,7 @@ priv fn peak_db(peak: f32) -> f32 {
 }
 
 /// Writes what the watched effect does and begins its peaks anew, if `out` holds it. Returns the values needed, 0 without one.
-/// For Phase fit, what `fx.PhaseEar` heard since the last read comes behind them.
+/// For Volume shape, the three numbers of `fx.Device.shape_hits` come behind them. For Phase fit, what `fx.PhaseEar` heard since the last read comes behind them.
 /// For a sampler or a granular instrument it writes where each voice or grain is in the recording, from 0 to 1.
 pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
     if e.watch.is_empty() { return 0 }
@@ -113,9 +113,12 @@ pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
     }
     let id = e.watch[0].id
     let fits = e.units.find_index({ u => u.id == id && u.kind == catalog.PHASEFIT }).is_some()
-    let need = if fits { WATCHED + fx.PHASE_HEARD } else { WATCHED }
+    let hits: Option<[f64; 3]> = .None
+    for u in e.units { if u.id == id && u.device.shape_hits() is .Some(h) { hits = .Some(h) } }
+    let need = if fits { WATCHED + fx.PHASE_HEARD } else if hits.is_some() { WATCHED + fx.VSHAPE_HEARD } else { WATCHED }
     if out.len() < need { return need }
     if fits { e.watch[0].pair.read(mut out[WATCHED..]) }
+    if hits is .Some(h) { for i in 0..fx.VSHAPE_HEARD { out[WATCHED + i] = h[i].to_f32() } }
     let before = e.watch[0].before.read()
     let after = e.watch[0].after.read()
     let cut = std.mem.replace(mut e.watch[0].cut, 0.0)

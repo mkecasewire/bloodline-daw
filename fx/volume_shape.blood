@@ -15,6 +15,11 @@ priv const VSHAPE_ROUNDING: f64 = 1.0e-3
 /// Sound this quiet, for this long, is a silence: what follows starts on the curve instead of moving there.
 priv const VSHAPE_QUIET: f64 = 1.0e-5
 priv const VSHAPE_SILENCE_S: f64 = 0.05
+/// How many numbers `Device.shape_hits` gives.
+pub const VSHAPE_HEARD: u64 = 3
+/// A hit gets this long to become as loud as it will be.
+priv const VSHAPE_PEAK_S: f64 = 0.03
+
 /// A hit may need this long to become loud enough after a silence.
 priv const VSHAPE_RISE_S: f64 = 0.005
 
@@ -46,6 +51,10 @@ priv struct VolumeShape {
     quiet: u64 = 0
     awake: u64 = 0
     frame: u64 = 0
+    /// The hits found since the last reset, the loudest of the newest one, and the frames since it came.
+    found: u64 = 0
+    loud: f64 = 0.0
+    since_hit: u64 = 0
     /// The beat of the next frame, and the tempo.
     next: f64 = 0.0
     bpm: f64 = DEFAULT_BPM
@@ -104,6 +113,9 @@ priv fn volume_shape_reset(mut u: VolumeShape) {
     u.quiet = 0
     u.awake = 0
     u.frame = 0
+    u.found = 0
+    u.loud = 0.0
+    u.since_hit = 0
     u.next = 0.0
 }
 
@@ -135,6 +147,7 @@ priv fn volume_shape_process(mut u: VolumeShape, mut left: [f32], mut right: [f3
     let fall = std.f64.exp(-1.0 / (VSHAPE_FALL_S * u.rate))
     let silence = frames_in(VSHAPE_SILENCE_S, u.rate)
     let rise = frames_in(VSHAPE_RISE_S, u.rate)
+    let grows = frames_in(VSHAPE_PEAK_S, u.rate)
     for i in 0..left.len() {
         let loud = std.f64.max(left[i].abs().to_f64(), right[i].abs().to_f64())
         if loud > VSHAPE_QUIET {
@@ -147,7 +160,15 @@ priv fn volume_shape_process(mut u: VolumeShape, mut left: [f32], mut right: [f3
         let start = u.awake == 1
         let want = if u.hits {
             u.peak = settle_f64(std.f64.max(loud, u.peak * fall))
-            if u.armed && loud >= u.hit { u.armed = false; u.place = 0.0; start = u.awake <= rise }
+            u.since_hit += 1
+            if u.armed && loud >= u.hit {
+                u.armed = false
+                u.place = 0.0
+                start = u.awake <= rise
+                u.found += 1
+                u.loud = loud
+                u.since_hit = 0
+            } else if u.since_hit < grows { u.loud = std.f64.max(u.loud, loud) }
             if u.peak < u.hit * VSHAPE_REARM { u.armed = true }
             let at = u.place
             u.place = std.f64.min(1.0, at + 1.0 / round)
@@ -197,5 +218,7 @@ priv fn VolumeShape.part_of(mut u: VolumeShape, c: u64, x: f32, split: f64, high
     let most = LARGEST_F32.to_f64()
     std.f64.clamp(dry * u.level * (1.0 - split) + wet * split, -most, most).to_f32()
 }
+
+priv fn volume_shape_hits(u: VolumeShape) -> [f64; 3] { [(u.found % 1_000_000).to_f64(), std.f64.min(u.loud, 8.0), std.f64.min(1000.0, u.since_hit.to_f64() / u.rate)] }
 
 priv fn volume_shape_reduction(u: VolumeShape) -> f32 { (-20.0 * std.f64.log10(std.f64.max(u.level, 1.0e-5))).to_f32() }

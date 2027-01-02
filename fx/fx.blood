@@ -1428,6 +1428,10 @@ pub fn Device.latency(d: Device) -> u32 {
     }
 }
 
+/// For Volume shape: how many hits have started the curve since the last reset (counted up to a million), how loud the newest one became,
+/// and the seconds since it came. None for other kinds.
+pub fn Device.shape_hits(d: Device) -> Option<[f64; 3]> { match d.unit { .VolumeShape(u) => .Some(volume_shape_hits(u)), _ => .None } }
+
 /// How far the dynamics device is turning the sound down right now, in dB, 0 or more; 0 for other kinds.
 /// For Width it is how much would be lost in mono.
 pub fn Device.reduction(d: Device) -> f32 {
