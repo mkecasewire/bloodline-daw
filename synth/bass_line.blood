@@ -130,11 +130,21 @@ fn BassLine.tick(mut b: BassLine, notes: Notes, v: Values) {
 
 priv fn accent_of(n: Note, v: Values) -> f64 { if n.velocity * 127.0 > v.target(catalog.ACID_ACCENT_OVER) + 0.01 { 1.0 } else { 0.0 } }
 
+/// The cutoff in octaves (log2 of hertz) that the filter of the Bass line uses now.
+pub fn acid_octaves_now(cutoff_log2: f64, sweep: f64, amount: f64, accent: f64, brighter: f64) -> f64 {
+    cutoff_log2 + sweep * (amount + 1.5 * accent) + brighter
+}
+
+/// The cutoff in hertz, kept below 18 kHz and 0.4 of the voice rate.
+pub fn acid_hz_now(octaves: f64, rate: f64) -> f64 {
+    std.f64.min(std.f64.exp2(octaves), std.f64.min(18_000.0, 0.4 * rate))
+}
+
 fn BassLine.aim(b: BassLine, mut t: AcidTone, n: Note, v: Values, jump: bool) {
     let accent = t.accent * v.now(catalog.ACID_ACCENT)
     t.speed = cycle_speed(n.place + n.bend(v) + t.motion.slide + v.now(catalog.ACID_TUNE) / 100.0, b.rate)
-    let octaves = v.now(catalog.ACID_CUTOFF) + t.sweep * (v.now(catalog.ACID_AMOUNT) + 1.5 * accent) + n.brighter(v)
-    let hz = std.f64.min(std.f64.exp2(octaves), std.f64.min(18_000.0, 0.4 * b.rate))
+    let octaves = acid_octaves_now(v.now(catalog.ACID_CUTOFF), t.sweep, v.now(catalog.ACID_AMOUNT), accent, n.brighter(v))
+    let hz = acid_hz_now(octaves, b.rate)
     let g = std.f64.tan(std.f64.PI * hz / b.rate)
     t.follow = (g / (1.0 + g)).to_f32()
     let feedback = 3.9 * v.now(catalog.ACID_RESONANCE)

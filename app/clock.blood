@@ -114,6 +114,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.advance_chip()
     m.shake_strings(passed)
     m.shake_bass_guitar(passed)
+    m.shake_bass_show(passed)
     m.shake_mallets(passed)
     m.follow_harmonics(passed)
     m.run_drum_light()

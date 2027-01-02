@@ -1211,6 +1211,8 @@ pub struct Model {
     pub piano: PianoStrings = PianoStrings {}
     pub choir: ChoirShow = ChoirShow {}
     pub bass_hand: BassHand = BassHand {}
+    // In a box, since `State` is almost as large as the compiler for the browser allows; see `app/frame.blood`.
+    pub bass_show: std.Box<BassShow> = std.Box.new(BassShow {})
     pub six_show: SixShow = SixShow {}
     pub mallets: MalletMotion = MalletMotion {}
     pub partials: HarmonicsMotion = HarmonicsMotion {}
