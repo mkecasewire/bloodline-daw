@@ -1,0 +1,110 @@
+/// A map from the entrance of a Split through each active branch to its exit.
+namespace app;
+
+/// Wide enough for "Bands" and the room that PoraUI keeps beside it.
+priv const SPLIT_TAB_W: f64 = 58.0
+
+// Do not take devices from the next Split, whose branch numbers start over at one.
+priv fn split_lane(chain: [session.Device], row: u64, branch: u32) -> Vec<session.Device> {
+    [x.clone() for x in chain[row + 1..session.split_end(chain, row)] if x.branch == branch]
+}
+
+priv fn split_lane_ink(x: session.Device, b: u64) -> u32 {
+    if x.on && catalog.split_heard(x.params, b) && x.params[catalog.split_param_of(b, catalog.SPLIT_VOLUME)] > catalog.SPLIT_SILENT { LINK } else { RULE }
+}
+
+// A long branch scrolls down, in the same order as the list on the left. Each chip owns a single named button.
+priv fn split_chips(mut v: ui.View<Msg>, effects: [session.Device], b: u64, t: poraui.theme.Theme, pale: bool, w: f64, h: f64) {
+    if effects.is_empty() { v.spacer("empty", px(w), px(h)); return }
+    let font = ui.Font.sized(11.0, ui.FACE_MEDIUM)
+    v.scroll("chips", ui.Box { w: px(w), h: px(h), gap: 2.0 }) { mut v =>
+        for i in 0..effects.len() {
+            let x = effects[i]
+            let name = device_name(x)
+            let label = if v.measure_text(name, font).to_f64() + 12.0 <= w { name.clone() } else { "${i + 1}" }
+            let width = v.measure_text(label, font).to_f64() + 10.0
+            v.stack_at("chip", x.id.to_u64(), ui.Box { w: px(width), h: px(20.0) }) { mut v =>
+                poraui.chip(mut v, "label", label, t, poraui.Chip { size: .Sm, disabled: pale || !x.on })
+                v.decorative()
+                let clear = invisible(mut v)
+                v.button_box("open", "Branch ${b + 1}, effect ${i + 1}, $name", .Fill, .Fill, clear, Msg.Device { msg: .Pick { id: x.id } })
+            }
+        }
+    }
+}
+
+priv fn draw_split_branches(mut v: ui.View<Msg>, m: Model, stored: session.Device, w: f64, h: f64) {
+    let .Some(d) = m.dock else { return }
+    let chain = m.chain(d.track)
+    let .Some(row) = chain.find_index({ x => x.id == stored.id }) else { return }
+    let x = m.heard(stored)
+    let n = catalog.split_branches(x.params)
+    let t = pora_theme(m)
+    let step = (h - 38.0) / n.to_f64()
+    let labels = ["Copy", "Bands", "M/S", "L/R"]
+    // PoraUI gives a tab only the room that its letters are thought to take. The spaces keep the last letter whole in wider fonts.
+    let tabs = [poraui.Item { key: label.clone(), label: " $label  " } for label in labels]
+    // The names of the branches have less room in a narrow picture.
+    let named = if w >= 340.0 { 116.0 } else { 52.0 }
+    let centre = 38.0 + (h - 38.0) / 2.0
+    for left in [6.0f64, w - 7.0] {
+        block(mut v, left, 38.0 + step / 2.0, 1.0, h - 38.0 - step, rgb(RULE))
+        disc(mut v, left, centre, 3.0, rgb(LINK), 0.0, rgb(LINK))
+    }
+    write(mut v, "On", w - 90.0, 11.0, 34.0, 14.0, TEXT, ui.Font.aligned(11.0, 0, .Center))
+    write(mut v, "Alone", w - 51.0, 11.0, 38.0, 14.0, TEXT, ui.Font.aligned(11.0, 0, .Center))
+    v.col("lanes", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        // In a narrow picture the setting beside it does the same.
+        if w >= 4.0 * SPLIT_TAB_W + 110.0 { poraui.tabs(mut v, "divide", tabs, x.params[catalog.SPLIT_BY].to_u64(), t, poraui.Tabs { size: .Sm, item_width: SPLIT_TAB_W.to_f32() }, |nav| Msg.Device { msg: .Set { index: catalog.SPLIT_BY.to_u32(), value: nav.index.to_f64() } }) }
+        else { v.spacer("divide", .Fill, px(36.0)) }
+        v.spacer("gap", .Fill, px(2.0))
+        for b in 0..n { v.stack_at("lane", b, ui.Box { w: px(w), h: px(step) }) { mut v =>
+            let ink = split_lane_ink(x, b)
+            let name = branch_name(m.prefs.notes, x, b.to_u32() + 1)
+            let gain = x.params[catalog.split_param_of(b, catalog.SPLIT_VOLUME)]
+            let level = if ink == RULE { "Silent" } else { "${short_number(gain, 1)} dB" }
+            let effects = split_lane(chain, row, b.to_u32() + 1)
+            block(mut v, 6.0, step / 2.0, 10.0, 1.0, rgb(ink))
+            let from = 26.0 + std.f64.min(named, std.f64.max(v.measure_text(name, ui.Font.sized(10.0, ui.FACE_SEMIBOLD)).to_f64(), v.measure_text(level, ui.Font.sized(10.0, 0)).to_f64()))
+            block(mut v, from, step / 2.0, w - 7.0 - from, 1.0, rgb(ink))
+            write(mut v, name, 20.0, step / 2.0 - 14.0, named, 13.0, if ink == RULE { OFF_TEXT } else { TEXT }, ui.Font.sized(10.0, ui.FACE_SEMIBOLD))
+            write(mut v, level, 20.0, step / 2.0, named, 13.0, if ink == RULE { OFF_TEXT } else { LINK }, ui.Font.sized(10.0, 0))
+            v.row("route", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: (named + 26.0).to_f32() }, align: .Center, gap: 8.0 }) { mut v =>
+                split_chips(mut v, effects, b, t, ink == RULE, std.f64.max(20.0, w - named - 124.0), std.f64.min(step - 4.0, std.f64.max(20.0, effects.len().to_f64() * 22.0 - 2.0)))
+                for what in [catalog.SPLIT_MUTE, catalog.SPLIT_SOLO] {
+                    let at = catalog.split_param_of(b, what)
+                    let set = x.params[at] != 0.0
+                    let mute = what == catalog.SPLIT_MUTE
+                    let word = if mute { "On" } else { "Alone" }
+                    poraui.switch(mut v, word, "$name, $word", if mute { !set } else { set }, t, poraui.Choice { compact: true, size: .Sm }, Msg.Device { msg: .Set { index: at.to_u32(), value: if set { 0.0 } else { 1.0 } } })
+                }
+            }
+        } }
+    }
+    if x.params[catalog.SPLIT_BY] == catalog.BY_FREQUENCY { draw_split_borders(mut v, m, x, w, step) }
+}
+
+// Where a border lies across the picture, from the lowest frequency to the highest.
+priv fn split_border_x(w: f64, part: f64) -> f64 { 20.0 + (w - 40.0) * part }
+
+// The borders in their order, which need not be that of the settings.
+priv fn split_borders(x: session.Device) -> Vec<u64> {
+    let all = [catalog.SPLIT_BORDERS + i for i in 0..catalog.split_branches(x.params) - 1]
+    all.sort_by { a, b => x.params[a].cmp(x.params[b]) }
+    all
+}
+
+// Between two lanes a line over all frequencies, with a handle where the border is.
+priv fn draw_split_borders(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, step: f64) {
+    let all = split_borders(x)
+    for i in 0..all.len() {
+        let index = all[i].to_u32()
+        let y = 38.0 + step * (i + 1).to_f64()
+        // The key is that of the setting, so a handle stays held while it passes another.
+        v.stack_at("border", all[i], ui.Box { w: px(w), h: .Fill }) { mut v =>
+            v.decorative()
+            block(mut v, 20.0, y, w - 40.0, 1.0, rgb(SOFT_RULE))
+            picture_handle(mut v, m, x.id, 0, split_border_x(w, m.travel_now(x, index)), y, .Some(index), .None, w - 40.0, 1.0)
+        }
+    }
+}
