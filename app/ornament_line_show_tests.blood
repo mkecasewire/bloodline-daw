@@ -59,3 +59,21 @@ test "ornament line has the scale of lengths from an eighth of a beat to sixteen
     assert ornament_long_part(0.125) == 0.0 && ornament_long_part(16.0) == 1.0 && ornament_long_part(0.01) == 0.0
     assert ornament_long_part(0.5) < ornament_long_part(1.0) && ornament_long_part(1.0) < ornament_long_part(2.0)
 }
+
+test "ornament line measures a key from its press to its end, after a rest without frames" {
+    let (r, track, id) = ornament_rig()
+    r.m.track = .Some(track)
+    r.m.picked = []
+    r.wait(1)
+    // Nothing was drawn for three seconds. The key is down for half a second, which is a beat.
+    r.t += 3_000_000_000
+    r.m.live_play.held[60] = true
+    r.m.ornament_key(60, true)
+    r.wait(1)
+    r.t += 484_000_000
+    r.m.live_play.held[60] = false
+    r.m.ornament_key(60, false)
+    r.wait(1)
+    let .Some(n) = ornament_input(r.m, id) else { assert false; return }
+    assert n.pitch == 60 && (n.length * 60.0 / r.m.bpm().at(0.0) - 0.5).abs() < 0.001
+}

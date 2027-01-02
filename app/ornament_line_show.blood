@@ -1,21 +1,40 @@
 /// What Ornaments plays on the last key or the last note at the playhead.
 namespace app;
 
+// The most beats of a note in the picture.
+priv const ORNAMENT_SHOWN: f64 = 16.0
+
 priv struct OrnamentHand {
     device: u32 = 0
     note: Option<notes.Note> = .None
     preview: Option<u64> = .None
+    /// Its key went down, or up, since the last frame. The clock stands still between frames, so the next one tells when.
+    begins: bool = false
+    ends: bool = false
 }
 
 fn Model.ornament_key(mut m: Model, pitch: u32, on: bool) {
     let .Some(d) = m.dock else { return }
     if d.track != m.live_track() || !(m.song.device(d.device) is .Some(x) && x.kind == catalog.NOTE_ORNAMENTS) { return }
     if on {
-        m.live_play.ornament = OrnamentHand { device: d.device, note: .Some(notes.Note { start: m.canon_beat(), length: 0.0, pitch: pitch.to_i32(), velocity: m.live_play.velocity }) }
+        m.live_play.ornament = OrnamentHand { device: d.device, note: .Some(notes.Note { start: m.canon_beat(), length: 0.0, pitch: pitch.to_i32(), velocity: m.live_play.velocity }), begins: true }
     } else if m.live_play.ornament.note is .Some(n) && n.pitch == pitch.to_i32() && n.length == 0.0 {
-        m.live_play.ornament.note = .Some(notes.Note { length: std.f64.max(notes.MIN_LENGTH, m.canon_beat() - n.start), ..n })
+        m.live_play.ornament.ends = true
     }
     m.stale = true
+}
+
+/// Measures a key of the hand with the time of this frame. The picture grows with it while it is down.
+fn Model.advance_ornament(mut m: Model) {
+    let hand = m.live_play.ornament
+    let .Some(n) = hand.note else { return }
+    if n.length != 0.0 || !(m.dock is .Some(d) && d.device == hand.device) { return }
+    let now = m.canon_beat()
+    let start = if hand.begins { now } else { n.start }
+    let length = if hand.ends { std.f64.max(notes.MIN_LENGTH, now - start) } else { 0.0 }
+    m.live_play.ornament = OrnamentHand { note: .Some(notes.Note { start, length, ..n }), begins: false, ends: false, ..hand }
+    if hand.ends { m.stale = true }
+    else if !m.rotor.still && now - start < ORNAMENT_SHOWN { m.stale = true; m.rotor.turns = true }
 }
 
 priv fn ornament_input(m: Model, id: u32) -> Option<notes.Note> {
@@ -128,7 +147,7 @@ priv fn ornament_gate(mut v: ui.View<Msg>, text: str, left: f64, top: f64, w: f6
 priv fn draw_ornament_line(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
     let last = ornament_input(m, x.id)
     let n = last ?? ornament_a()
-    let note = notes.Note { start: 0.0, length: std.f64.min(n.length, 16.0), ..n }
+    let note = notes.Note { start: 0.0, length: std.f64.min(n.length, ORNAMENT_SHOWN), ..n }
     let out: Vec<notes.Note> = if x.on { m.song.ornament_output(note, x.params, m.bpm().at(m.key_beat())) } else { [note] }
     let values: Vec<f64> = []
     let labels: Vec<str> = []
