@@ -253,7 +253,9 @@ Bloodline keeps older versions of your work in this browser, about every ten min
 while you make changes. Each song has its own.
 
 1. Open the project menu and choose **Project › Earlier versions…**.
-2. Pick one by its time and size. **Restore** opens it. The song you have open is kept in the
+2. The list is grouped by day, with the newest open. A named version has a badge and stays at the top of
+   its day. Each row says in a few words what changed since the one before. **Look** shows the tracks
+   of that version beside those of now. **Restore** opens it. The song you have open is kept in the
    list too, so you can go back.
 3. Click **What changed** to read what is different in the song now, track by track: clips, volume, [effects](words.md#effect) and more.
    Click a line to see its place in the arrangement. Nothing in the song changes until you click **Restore this version**.

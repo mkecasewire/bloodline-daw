@@ -102,6 +102,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.check_hues()
     m.check_colours()
     m.check_changes()
+    m.tick_versions()
     m.check_hint()
     m.turn_rotor(passed)
     m.tick_reeds(passed)

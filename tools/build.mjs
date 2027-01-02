@@ -255,13 +255,6 @@ export function collectSite(folder) {
       paths.push('drip/' + to)
     }
   }
-  if (existsSync(join(folder, 'poraui'))) {
-    for (const file of ['LICENSE', 'NOTICE']) {
-      cpSync(join(folder, 'poraui', file), join(dist, 'poraui', file + '.txt'))
-      paths.push('poraui/' + file + '.txt')
-    }
-  }
-
   if (existsSync(join(folder, 'bloodsound'))) {
     const files = ['NOTICE', 'LICENSE', 'THIRD-PARTY-NOTICES.md']
     const notice = files.map(file => readFileSync(join(folder, 'bloodsound', file), 'utf8')).join('\n\n')

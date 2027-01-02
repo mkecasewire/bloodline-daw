@@ -9,3 +9,214 @@ test "the length of a version with a name is not cut off" {
 test "the panel says before restoring that it ends undo, on one line" {
     assert RESTORE_HINT.contains("ends undo") && RESTORE_HINT.contains("go back to it") && text_width(RESTORE_HINT) <= VERSIONS_W - 28.0
 }
+
+test "the words of three made-up changes fit a row" {
+    let one = version_change_words([Difference { text: "Track “Chorus” was deleted, with 1 clip." }])
+    let two = version_change_words([
+        Difference { text: "Track “A” is now called “Bass”." }
+        Difference { text: "The tempo was 120 BPM, now 90 BPM." }
+    ])
+    let three = version_change_words([
+        Difference { text: "Track “B” was deleted, with 1 clip." }
+        Difference { text: "The volume of “Bass” was 0.0 dB, now −6.0 dB." }
+        Difference { text: "The tempo was 120 BPM, now 90 BPM." }
+    ])
+    assert one == "Track “Chorus” was deleted, with 1 clip."
+    assert two.starts_with("2 changes:") && three.starts_with("3 changes:")
+    assert text_width(one) <= VERSIONS_W - 28.0 && text_width(two) <= VERSIONS_W - 28.0 && text_width(three) <= VERSIONS_W - 28.0
+}
+
+test "a hundred versions open without waiting for what changed" {
+    let r = Rig.new()
+    r.press_button("Project menu")
+    r.press_button("Earlier versions…")
+    let rows: Vec<str> = []
+    for i in 0..100 {
+        rows.push("{\"id\":${200-i},\"name\":\"\",\"day\":\"1/1/2027\",\"time\":\"1/1/2027, 4:00:00 PM\",\"tracks\":2,\"clips\":3,\"seconds\":90}")
+    }
+    let json = "{\"writable\":true,\"rows\":[${std.text.join(rows, ",")}]}"
+    assert r.m.show_versions(std.bytes.of_str(json))
+    r.redraw()
+    assert r.controls("Restore").len() == 6
+    assert r.m.versions.words_ready()
+}
+
+test "going back asks as today: restore at once, delete after a question" {
+    let r = Rig.new()
+    r.versions(true)
+    r.press_button("Restore")
+    assert r.m.effects.view_of().any({ e => e.0 == 52 && e.1 == 40.0 })
+    let q = Rig.new()
+    q.versions(true)
+    q.press_button("Delete…")
+    assert !q.m.effects.view_of().any({ e => e.0 == 53 })
+    q.press_button("Delete version")
+    assert q.m.effects.view_of().any({ e => e.0 == 53 })
+}
+
+test "named versions stay on top of their day, and Look shows tracks" {
+    let r = Rig.new()
+    r.press_button("Project menu")
+    r.press_button("Earlier versions…")
+    let json = "{\"writable\":true,\"rows\":[{\"id\":3,\"name\":\"\",\"day\":\"1/1/2027\",\"time\":\"1/1/2027, 5:00:00 PM\",\"tracks\":2,\"clips\":3,\"seconds\":90},{\"id\":2,\"name\":\"Chorus\",\"day\":\"1/1/2027\",\"time\":\"1/1/2027, 4:00:00 PM\",\"tracks\":2,\"clips\":3,\"seconds\":90}]}"
+    assert r.m.show_versions(std.bytes.of_str(json))
+    r.redraw()
+    let order = r.m.versions.ordered()
+    assert order.len() == 2 && r.m.versions.history is .Some(h) && h.rows[order[0]].id == 2
+    r.press_button("Look")
+    assert r.m.versions.looking_id().is_some()
+    assert r.m.compare_version(r.m.versions.looking_id() ?? 0, std.bytes.of_str(r.m.song.save()))
+    r.redraw()
+    assert r.controls("Back to the list").len() == 1 && !r.m.versions.shown_tracks().is_empty()
+}
+
+test "a late reply for words cannot replace Look or the version to restore" {
+    let r = Rig.new()
+    r.versions(true)
+    r.m.tick_versions()
+    let saved = r.m.song.save()
+    on(mut r.m, .Version { action: .Look { id: 38 } }, ui.Cmds.new())
+    assert r.m.compare_version(40, std.bytes.of_str(saved))
+    assert r.m.menu is .Versions && r.m.versions.shown_tracks().is_empty()
+    assert r.m.compare_version(38, std.bytes.of_str(saved))
+    assert r.m.versions.looking_id() is .Some(38) && !r.m.versions.shown_tracks().is_empty()
+
+    let q = Rig.new()
+    q.versions(true)
+    q.m.tick_versions()
+    on(mut q.m, .Version { action: .Compare { id: 38 } }, ui.Cmds.new())
+    assert q.m.compare_version(40, std.bytes.of_str(saved))
+    assert q.m.menu is .Versions && q.m.versions.busy
+    assert q.m.compare_version(38, std.bytes.of_str(saved))
+    q.redraw()
+    q.press_button("Restore this version")
+    assert q.m.effects.view_of().any({ e => e.0 == 52 && e.1 == 38.0 })
+}
+
+test "the headings of versions belong to the six rows on this page" {
+    let r = Rig.new()
+    r.press_button("Project menu")
+    r.press_button("Earlier versions…")
+    let rows: Vec<str> = []
+    for i in 0..12 {
+        rows.push("{\"id\":${40-i},\"name\":\"\",\"day\":\"1/${12-i}/2027\",\"time\":\"1/${12-i}/2027, 4:00:00 PM\",\"tracks\":2,\"clips\":3,\"seconds\":90}")
+    }
+    let json = "{\"writable\":true,\"rows\":[${std.text.join(rows, ",")}]}"
+    assert r.m.show_versions(std.bytes.of_str(json))
+    assert r.m.versions.days(6).len() == 6 && r.m.versions.days(6)[0] == "1/12/2027"
+    r.redraw()
+    r.press_button("Older")
+    assert r.m.versions.days(6).len() == 6 && r.m.versions.days(6)[2] == "1/4/2027"
+    on(mut r.m, .Version { action: .ToggleDay { index: 2 } }, ui.Cmds.new())
+    r.redraw()
+    assert r.controls("Restore").len() == 1
+    r.press_button("Restore")
+    assert r.m.effects.view_of().any({ e => e.0 == 52 && e.1 == 32.0 })
+}
+
+test "an unreadable version lets the next row ask for words" {
+    let r = Rig.new()
+    r.versions(true)
+    r.m.tick_versions()
+    assert r.m.compare_version(40, std.bytes.of_str("{}"))
+    assert r.m.versions.change_words(40) == "Cannot read this change"
+    assert r.m.effects.view_of().any({ e => e.0 == 54 && e.1 == 39.0 })
+}
+
+test "a late reply for words does not end the wait for a restore" {
+    let r = Rig.new()
+    r.versions(true)
+    r.m.tick_versions()
+    let saved = r.m.song.save()
+    on(mut r.m, .Version { action: .Restore { id: 38 } }, ui.Cmds.new())
+    r.m.effects.clear()
+    assert r.m.compare_version(40, std.bytes.of_str(saved))
+    assert r.m.versions.busy && r.m.effects.is_empty()
+}
+
+priv fn versions_seen(r: Rig) -> str {
+    let bytes = Vec.filled(65536, 0u8)
+    let n = r.s.copy_text(mut bytes).to_u64()
+    assert n <= bytes.len()
+    std.text.from_utf8_slice(bytes[..n]) ?? ""
+}
+
+test "Look shows all of forty tracks, a page at a time" {
+    let r = Rig.new()
+    r.versions(true)
+    while r.m.song.project().tracks.len() < 40 { let _ = r.m.song.add_track("Part ${r.m.song.project().tracks.len() + 1}") }
+    on(mut r.m, .Version { action: .Look { id: 38 } }, ui.Cmds.new())
+    assert r.m.compare_version(38, std.bytes.of_str(r.m.song.save()))
+    r.redraw()
+    assert !versions_seen(r).contains("Part 40    0 clips")
+    for _ in 0..40 / r.m.look_fit() { r.press_button("More tracks") }
+    assert versions_seen(r).contains("Part 40    0 clips") && !versions_seen(r).contains("Part 3    0 clips")
+    // At the bottom of the panel, below the last track that fits.
+    let (_, y, _, h) = r.control("Back to the list")
+    let bottom = (r.m.h + r.m.versions_h()) / 2.0
+    assert y + h < bottom && y > bottom - 50.0
+}
+
+test "after a version is deleted, the words of the others are worked out again" {
+    let r = Rig.new()
+    r.versions(true)
+    r.m.tick_versions()
+    let saved = std.bytes.of_str(r.m.song.save())
+    assert r.m.compare_version(40, saved) && r.m.compare_version(39, saved)
+    assert !r.m.versions.change_words(40).is_empty()
+    on(mut r.m, .Version { action: .Ask { id: 39 } }, ui.Cmds.new())
+    on(mut r.m, .Version { action: .Delete }, ui.Cmds.new())
+    assert r.m.versions.change_words(40).is_empty()
+}
+
+priv fn version_json(id: u64, day: str, time: str) -> str {
+    "{\"id\":$id,\"name\":\"\",\"day\":\"$day\",\"time\":\"$time\",\"tracks\":2,\"clips\":3,\"seconds\":90}"
+}
+
+test "versions lie under the day that the page names, however it writes the time" {
+    let r = Rig.new()
+    r.press_button("Project menu")
+    r.press_button("Earlier versions…")
+    let rows: Vec<str> = [version_json(4, "02/01/2027", "02/01/2027 05:03:07"), version_json(3, "02/01/2027", "02/01/2027 05:02:06"), version_json(2, "31/12/2026", "31/12/2026 04:59:01")]
+    assert r.m.show_versions(std.bytes.of_str("{\"writable\":true,\"rows\":[${std.text.join(rows, ",")}]}"))
+    r.redraw()
+    assert r.m.versions.days(6) == ["02/01/2027", "31/12/2026"] && r.controls("Restore").len() == 2
+    assert !versions_seen(r).contains("Today")
+}
+
+test "all days open, the versions and their buttons stay inside the panel in every window" {
+    for size in [(1440.0f64, 900.0f64), (1440.0, 600.0), (390.0, 700.0), (340.0, 500.0)] {
+        let r = Rig.new()
+        r.m.w = size.0
+        r.m.h = size.1
+        r.s = ui.web.Surface.open<Msg>(size.0.to_f32(), size.1.to_f32(), false)
+        r.redraw()
+        on(mut r.m, .Version { action: .Open }, ui.Cmds.new())
+        let rows = [version_json(40 - i, "${30-i}/12/2026", "${30-i}/12/2026 04:59:01") for i in 0..20]
+        assert r.m.show_versions(std.bytes.of_str("{\"writable\":true,\"rows\":[${std.text.join(rows, ",")}]}"))
+        on(mut r.m, .Version { action: .Older }, ui.Cmds.new())
+        let page = r.m.versions_page()
+        for index in 0..page { on(mut r.m, .Version { action: .ToggleDay { index } }, ui.Cmds.new()) }
+        r.redraw()
+        assert r.controls("Restore").len() == page
+        let (_, top, _, high) = r.control("Close")
+        assert top + high <= (r.m.h + r.m.versions_h()) / 2.0
+        for name in ["Newer", "Older", "Close", "Compare with a file…", "Try a variant…", "Delete…", "What changed"] {
+            for (x, y, w, h) in r.controls(name) {
+                assert x >= 0.0 && x + w <= size.0
+                if name == "Delete…" || name == "What changed" { assert y + h <= top }
+            }
+        }
+    }
+}
+
+test "after a version that cannot be read, the list is back and asks for words again" {
+    let r = Rig.new()
+    r.versions(true)
+    on(mut r.m, .Version { action: .Look { id: 38 } }, ui.Cmds.new())
+    assert !r.m.compare_version(38, std.bytes.of_str("{}"))
+    assert r.m.show_versions(std.bytes.of_str("{\"writable\":true,\"rows\":[{\"id\":40,\"name\":\"\",\"time\":\"09:41\",\"tracks\":2,\"clips\":3,\"seconds\":90}]}"))
+    r.m.effects.clear()
+    r.m.tick_versions()
+    assert r.m.versions.looking_id().is_none() && r.m.effects.view_of().any({ e => e.0 == 54 && e.1 == 40.0 })
+}
