@@ -219,6 +219,9 @@ takes the marks away.
 - **See what happens to every file that you convert.** **Convert files…** is now a table with the old and the new name, the length, the loudness
   and the state of each file, and it says about how large all of them will be together. Two files that would get the same name are
   marked before you start. See [Convert files at once](export.md).
+- **Build a new beat from blocks.** [New beat from this loop…](sounds.md) shows every slice as a coloured block. Drag
+  blocks to change places, double them or make them silent, and lock what should stay before you ask for
+  another beat. The last six beats stay as cards, so you can go back.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

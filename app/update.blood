@@ -188,6 +188,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .SpeechMusic { msg: act } => on_speech(mut m, act)
         .Beatbox { msg: act } => on_beatbox(mut m, act)
         .StripParts { msg: asked } => m.on_strip_parts(asked)
+        .Beat { msg: .Group { event: .Focus { nav }, .. } } => { let _ = nav.focus(mut cmds) }
         .MidiIn { msg: act } => if m.drag.is_none() { on_midi_in(mut m, act) }
         .OwnTable { msg: act } => on_own_table(mut m, act)
         .ChooseCapture => choose_capture(mut m)

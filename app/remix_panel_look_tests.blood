@@ -1,0 +1,138 @@
+/// Tests for the blocks and the ideas of "New beat from this loop…".
+namespace app;
+
+// What plays at each place: the slice, how often, and whether it is silent and locked.
+priv fn block_text(r: Rig) -> Vec<str> { ["${b.slice} ${b.repeats} ${b.silent} ${b.locked}" for b in beat_blocks(r.m).1] }
+
+// The middle of the block at a place on the screen.
+priv fn block_middle(mut r: Rig, at: u64) -> (f64, f64) {
+    let (x, y, w, h) = r.control(beat_block_name(at, beat_blocks(r.m).1[at]))
+    (x + w / 2.0, y + h / 2.0)
+}
+
+priv fn drag_beat(mut r: Rig, from: u64, to: u64) {
+    let (a, b) = (block_middle(mut r, from), block_middle(mut r, to))
+    r.drag(0, a, b)
+    r.redraw()
+}
+
+// The slice that plays at the start of a block, from the clips that the beat would be.
+priv fn heard_slice(r: Rig, at: u64) -> Option<u64> {
+    let (slices, blocks, _) = beat_blocks(r.m)
+    let start = 8.0 + blocks[at].from.to_f64() / UNITS
+    for p in beat_pieces(r.m) { if std.f64.abs(p.start - start) < 0.000001 { return slices.find_index({ s => s.inside == p.inside }) } }
+    .None
+}
+
+test "blocks change places by hand, double and fall silent, and what they show is what plays" {
+    let (r, id) = beating(16)
+    let before = r.m.song.save()
+    let first = block_text(r)
+    drag_beat(mut r, 2, 13)
+    let moved = block_text(r)
+    assert moved[13] == first[2] && moved[2] == first[13] && first[2] != first[13]
+    for i in 0..16u64 { if i != 2 && i != 13 { assert moved[i] == first[i] } }
+    // The moved one is chosen, so the buttons mean it.
+    let was = beat_blocks(r.m).1[13].repeats
+    r.press_button("Double")
+    assert beat_blocks(r.m).1[13].repeats == if was > 1 { 1u64 } else { 2 }
+    let (x, y) = block_middle(mut r, 5)
+    r.click(0, x, y)
+    if !beat_blocks(r.m).1[5].silent { r.press_button("Silent") }
+    let blocks = beat_blocks(r.m).1
+    assert blocks[5].silent && heard_slice(r, 5).is_none()
+    for i in 0..16u64 { if !blocks[i].silent { assert heard_slice(r, i) == .Some(blocks[i].slice) } }
+    // The clips of the song are these, in one step.
+    let pieces = beat_pieces(r.m)
+    r.press_button("Use this beat")
+    let track = r.m.song.project().tracks[0].id
+    assert r.m.song.clip(id).is_none() && [c.start for c in beat_clips(r.m, track)] == [p.start for p in pieces]
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "a locked block stays when one asks for another beat or moves the slider" {
+    let (r, _) = beating(16)
+    drag_beat(mut r, 3, 10)
+    r.press_button("Lock")
+    r.press_button("Double")
+    let held = block_text(r)[10]
+    let all = block_text(r)
+    assert held.contains("true")
+    for _ in 0..8 {
+        r.press_button("Another one")
+        assert block_text(r)[10] == held && heard_slice(r, 10) == .Some(beat_blocks(r.m).1[10].slice)
+    }
+    assert block_text(r) != all
+    r.m.on_beat(.Far { percent: 20.0 })
+    r.m.on_beat(.Dense { index: 0 })
+    assert block_text(r)[10] == held
+    // Once it is open again the next beat may move it.
+    r.m.on_beat(.Lock { id: beat_blocks(r.m).1[10].id })
+    assert !beat_blocks(r.m).1[10].locked
+    r.press_button("Another one")
+    assert !beat_blocks(r.m).1.view_of().any({ b => b.locked })
+}
+
+test "going back to one of the last six beats gives the same beat, also after work by hand and another cut" {
+    let (r, _) = beating(16)
+    drag_beat(mut r, 1, 6)
+    let made = beat_pieces(r.m)
+    // A choice after work by hand goes on a card of its own.
+    r.m.on_beat(.Far { percent: 100.0 })
+    r.redraw()
+    assert r.m.beat.ideas.len() == 2 && beat_pieces(r.m) != made
+    r.press_button("1/8")
+    assert beat_blocks(r.m).1.len() == 8
+    r.press_button("Another one")
+    let last = beat_pieces(r.m)
+    r.m.on_beat(.Idea { index: 0 })
+    r.redraw()
+    assert beat_pieces(r.m) == made && r.m.slicing.beats == 0.0 && r.m.beat.far == 70.0
+    r.m.on_beat(.Idea { index: 2 })
+    assert beat_pieces(r.m) == last
+    for _ in 0..9 { r.press_button("Another one") }
+    assert r.m.beat.ideas.len() == 6 && r.m.beat.idea == 5
+    let numbers = [x.number for x in r.m.beat.ideas]
+    for i in 1..5u64 { assert numbers[i] == numbers[i - 1] + 1 }
+    // Another loop begins without them.
+    let _ = on(mut r.m, .Escape, ui.Cmds.new())
+    r.m.on_beat(.Open)
+    assert r.m.beat.ideas.is_empty() && r.m.beat.hand.is_empty()
+}
+
+test "the keyboard moves a block, stays on it, and changes it" {
+    let (r, _) = beating(16)
+    let first = block_text(r)
+    r.tab_to(beat_block_name(4, beat_blocks(r.m).1[4]))
+    let id = beat_blocks(r.m).1[4].id
+    for _ in 0..3 { r.key(0, 63235.0) }
+    let now = beat_blocks(r.m).1
+    assert now[7].id == id && block_text(r)[7] == first[4] && block_text(r)[4] == first[5]
+    r.key(0, LEFT)
+    for code in [115.0f64, 108.0] { r.key(0, code) }
+    let b = beat_blocks(r.m).1[6]
+    assert b.id == id && b.silent != first[4].contains(" true ") && b.locked
+}
+
+test "many slices lie on two lines, and a block can go from one to the other" {
+    let (wide, _) = beating(1)
+    wide.press_button("1/32")
+    // The narrowest window in which the panel opens.
+    wide.m.w = 768.0
+    wide.m.h = 600.0
+    let r = Rig { m: wide.m, s: ui.web.Surface.open<Msg>(768.0, 600.0, false), t: wide.t }
+    r.redraw()
+    let (_, blocks, total) = beat_blocks(r.m)
+    let places = block_places_of(r)
+    assert blocks.len() == 32 && total > 0 && places[0] == (0, 0.0) && places[31].0 == 1
+    let first = block_text(r)
+    drag_beat(mut r, 3, 29)
+    assert block_text(r)[29] == first[3] && block_text(r)[3] == first[29]
+    for i in 0..32u64 { let (x, y, w, h) = r.control(beat_block_name(i, beat_blocks(r.m).1[i])); assert x >= 0.0 && y >= 0.0 && x + w <= 768.0 && y + h <= r.m.h }
+}
+
+priv fn block_places_of(r: Rig) -> Vec<(u64, f64)> {
+    let (_, blocks, total) = beat_blocks(r.m)
+    [(p.line, p.x) for p in beat_block_places(blocks, total, beat_w(r.m) - 32.0)]
+}

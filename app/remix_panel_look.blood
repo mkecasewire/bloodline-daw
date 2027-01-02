@@ -1,0 +1,459 @@
+/// The blocks of "New beat from this loop…": what one does with them by hand, the ideas one can go back to, and how all of it looks.
+namespace app;
+
+/// One place of the new beat: which slice of the loop plays there and how.
+@derive(Copy, Eq)
+pub struct BeatBlock {
+    /// Goes along when the block moves, so that the keyboard stays on it.
+    id: u64
+    /// Where the place starts, in the units of `remix_panel.blood`. It stays when the block moves.
+    from: u64
+    slice: u64
+    repeats: u64 = 1
+    gain: f64 = 1.0
+    silent: bool = false
+    locked: bool = false
+}
+
+/// A beat to go back to, with all that made it.
+pub struct BeatIdea {
+    number: u32
+    far: f64
+    dense: u32
+    fill: bool
+    beats: f64
+    sensitivity: u32
+    hand: Vec<BeatBlock>
+    kept: Vec<(u64, BeatBlock)>
+    /// Something was moved, doubled or made silent by hand.
+    worked: bool
+    /// For the picture on its card.
+    blocks: Vec<BeatBlock>
+}
+
+/// The groups of buttons.
+@derive(Copy, Eq)
+pub enum BeatGroup { Cuts, Dense, Fill, Block, Where }
+
+priv const MOST_BEAT_CARDS: u64 = 6
+priv const LEAST_FAR: f64 = 5.0
+priv const BEAT_W: f64 = 900.0
+priv const LOOP_STRIP_H: f64 = 44.0
+priv const BEAT_LINE_H: f64 = 96.0
+// Two lines of blocks are this high each, with a gap.
+priv const HALF_LINE_H: f64 = 66.0
+priv const BLOCK_LINES_GAP: f64 = 6.0
+priv const BLOCK_TOP_H: f64 = 17.0
+// Blocks narrower than this on average go on two lines.
+priv const SLIM_BLOCK: f64 = 27.0
+priv const BEAT_CARD_H: f64 = 50.0
+/// A chosen button: with the blue of our buttons its words are too pale in the dark themes.
+priv const BEAT_CHOSEN: u32 = 0x0A1830
+priv const CUT_BEATS: [f64; 5] = [0.0, 1.0, 0.5, 0.25, 0.125]
+
+// Ideas
+
+priv fn forget_beats(mut m: Model) {
+    m.beat.hand = []
+    m.beat.kept = []
+    m.beat.ideas = []
+    m.beat.idea = 0
+    m.beat.picked = 0
+    m.beat.held = .None
+}
+
+priv fn beat_now(m: Model) -> BeatIdea {
+    let x = m.beat
+    BeatIdea {
+        number: x.number, far: x.far, dense: x.dense, fill: x.fill, beats: m.slicing.beats, sensitivity: m.slicing.sensitivity
+        hand: x.hand.clone(), kept: x.kept.clone(), worked: beat_is_worked(m), blocks: beat_blocks(m).1
+    }
+}
+
+// Brings the card of what one sees up to date.
+priv fn keep_beat(mut m: Model) {
+    let now = beat_now(m)
+    if m.beat.idea < m.beat.ideas.len() { m.beat.ideas[m.beat.idea] = move now } else { m.beat.ideas.push(move now); m.beat.idea = m.beat.ideas.len() - 1 }
+}
+
+priv fn beat_locks(blocks: [BeatBlock]) -> Vec<(u64, BeatBlock)> { [(i, blocks[i]) for i in 0..blocks.len() if blocks[i].locked] }
+
+// Whether more than a lock was changed by hand.
+priv fn beat_is_worked(m: Model) -> bool {
+    if m.beat.hand.is_empty() { return false }
+    let .Some(c) = m.slicing.source else { return false }
+    let (_, cuts) = beat_cuts(m, c)
+    let made = made_blocks(m, cuts, std.f64.round((c.end(m.bpm()) - c.start) * UNITS).to_u64())
+    [BeatBlock { id: 0, locked: false, ..b } for b in made] != [BeatBlock { id: 0, locked: false, ..b } for b in m.beat.hand]
+}
+
+// From here on the choices make the beat again, around its locked blocks.
+priv fn drop_beat_hand(mut m: Model) {
+    if m.beat.hand.is_empty() { return }
+    m.beat.kept = beat_locks(m.beat.hand)
+    m.beat.hand = []
+}
+
+// Before another choice: what was done by hand stays on its card, and the choice goes on a new one.
+priv fn free_beat(mut m: Model) {
+    if beat_is_worked(m) { add_beat_card(mut m, true) } else { drop_beat_hand(mut m) }
+}
+
+// A new card behind or before the others, still with the same number.
+priv fn add_beat_card(mut m: Model, behind: bool) {
+    keep_beat(mut m)
+    drop_beat_hand(mut m)
+    let now = beat_now(m)
+    if m.beat.ideas.len() == MOST_BEAT_CARDS { let _ = m.beat.ideas.try_remove(if behind { 0 } else { MOST_BEAT_CARDS - 1 }) }
+    if behind { m.beat.ideas.push(move now); m.beat.idea = m.beat.ideas.len() - 1 } else { let _ = m.beat.ideas.insert(0, move now) ?? (); m.beat.idea = 0 }
+}
+
+priv fn another_beat(mut m: Model) {
+    let last = m.beat.number
+    for x in m.beat.ideas { last = std.num.max(last, x.number) }
+    add_beat_card(mut m, true)
+    m.beat.number = last % 1000000 + 1
+}
+
+priv fn earlier_beat(mut m: Model) {
+    if m.beat.idea > 0 { back_to_beat(mut m, m.beat.idea - 1); return }
+    if m.beat.number < 2 { return }
+    add_beat_card(mut m, false)
+    m.beat.number -= 1
+}
+
+priv fn back_to_beat(mut m: Model, index: u64) {
+    if index >= m.beat.ideas.len() || index == m.beat.idea { return }
+    keep_beat(mut m)
+    let x = m.beat.ideas[index].clone()
+    m.beat.idea = index
+    m.beat.number = x.number
+    m.beat.far = x.far
+    m.beat.dense = x.dense
+    m.beat.fill = x.fill
+    m.slicing.beats = x.beats
+    m.slicing.sensitivity = x.sensitivity
+    m.beat.hand = x.hand.clone()
+    m.beat.kept = x.kept.clone()
+}
+
+// By hand
+
+priv fn beat_change_block(mut m: Model, id: u64, change: (mut BeatBlock) -> ()) {
+    let (_, blocks, _) = beat_blocks(m)
+    let .Some(i) = blocks.find_index({ b => b.id == id }) else { return }
+    change(mut blocks[i])
+    m.beat.hand = move blocks
+    m.beat.picked = id
+}
+
+// Two blocks change places, each with all that was done to it.
+priv fn beat_swap_blocks(mut m: Model, a: u64, b: u64) {
+    let (_, blocks, _) = beat_blocks(m)
+    if a == b || a >= blocks.len() || b >= blocks.len() { return }
+    let (x, y) = (blocks[a], blocks[b])
+    blocks[a] = BeatBlock { from: x.from, ..y }
+    blocks[b] = BeatBlock { from: y.from, ..x }
+    m.beat.hand = move blocks
+}
+
+priv fn beat_step_block(mut m: Model, id: u64, right: bool) {
+    let (_, blocks, _) = beat_blocks(m)
+    let .Some(i) = blocks.find_index({ b => b.id == id }) else { return }
+    m.beat.picked = id
+    if right { beat_swap_blocks(mut m, i, i + 1) } else if i > 0 { beat_swap_blocks(mut m, i, i - 1) }
+}
+
+// Returns whether the beat is another one now.
+priv fn beat_drag_block(mut m: Model, id: u64, x: f64, y: f64, phase: Phase) -> bool {
+    if phase is .Cancel { m.beat.held = .None; return false }
+    let (_, blocks, total) = beat_blocks(m)
+    let .Some(from) = blocks.find_index({ b => b.id == id }) else { m.beat.held = .None; return false }
+    m.beat.picked = id
+    let over = from
+    let places = beat_block_places(blocks, total, beat_w(m) - 32.0)
+    let line = if y < HALF_LINE_H + BLOCK_LINES_GAP / 2.0 { 0u64 } else { 1 }
+    for i in 0..places.len() {
+        let p = places[i]
+        // Beyond an end is the block at that end.
+        let first = i == 0 || places[i - 1].line != p.line
+        let last = i + 1 == places.len() || places[i + 1].line != p.line
+        if (p.line == line || places[places.len() - 1].line == 0) && (x >= p.x || first) && (x < p.x + p.w || last) { over = i }
+    }
+    if phase is .Up {
+        m.beat.held = .None
+        if over == from { return false }
+        beat_swap_blocks(mut m, from, over)
+        return true
+    }
+    m.beat.held = .Some(over)
+    false
+}
+
+// What a press in a group of buttons asks for.
+priv fn beat_choice(m: Model, which: BeatGroup, index: u64) -> Option<BeatMsg> {
+    let id = m.beat.picked
+    match which {
+        .Cuts => if index == 0 { .Some(.Cut { msg: .Hits }) } else if index < CUT_BEATS.len() { .Some(.Cut { msg: .Grid { beats: CUT_BEATS[index] } }) } else { .None }
+        .Dense => .Some(.Dense { index: index.to_u32() })
+        .Fill => .Some(.Fill)
+        .Block => match index { 0 => .Some(.Double { id }), 1 => .Some(.Silence { id }), _ => .Some(.Lock { id }) }
+        .Where => .Some(.Below { on: index == 1 })
+    }
+}
+
+// The picture
+
+/// Where a block lies among the others.
+@derive(Copy)
+priv struct BlockPlace { line: u64, x: f64, w: f64 }
+
+priv fn beat_block_places(blocks: [BeatBlock], total: u64, w: f64) -> Vec<BlockPlace> {
+    let out: Vec<BlockPlace> = []
+    if blocks.is_empty() || total == 0 { return out }
+    // The second line begins with the first block in the second half of the loop.
+    let half = blocks.len()
+    if w / blocks.len().to_f64() < SLIM_BLOCK { for i in 1..blocks.len() { if blocks[i].from >= total / 2 { half = i; break } } }
+    for i in 0..blocks.len() {
+        let line = if i < half { 0u64 } else { 1 }
+        let from = if line == 0 { 0u64 } else { blocks[half].from }
+        let to = if line == 0 && half < blocks.len() { blocks[half].from } else { total }
+        let end = if i + 1 == blocks.len() { total } else { blocks[i + 1].from }
+        let scale = w / (to - from).to_f64()
+        let x = std.f64.floor((blocks[i].from - from).to_f64() * scale)
+        out.push(BlockPlace { line, x, w: std.f64.floor((end - from).to_f64() * scale) - x })
+    }
+    out
+}
+
+priv fn beat_w(m: Model) -> f64 { std.f64.min(BEAT_W, std.f64.floor(m.w) - 20.0) }
+
+priv fn beat_slice_inks(slice: u64, quiet: bool) -> ClipInks { ClipInks.of(track_colour((slice % 12).to_u32()), quiet) }
+
+// The waveform of `dur` seconds from `inside` in the clip, in a box.
+priv fn paint_beat_slice(mut v: ui.View<Msg>, m: Model, c: session.Clip, inside: f64, dur: f64, x: f64, y: f64, w: f64, h: f64, gain: f64, ink: ui.Color) {
+    if w < 1.0 { return }
+    let peaks = Vec.filled<session.Peak>(w.to_u64(), session.Peak { min: 0.0, max: 0.0 })
+    if !m.song.peaks(c.sample, c.offset + inside, c.offset + inside + dur, mut peaks) { return }
+    let half = h * 0.46
+    for i in 0..peaks.len() {
+        let top = std.f64.min(half, half * gain * std.f64.max(0.0, peaks[i].max.to_f64()))
+        let low = std.f64.min(half, half * gain * std.f64.max(0.0, -peaks[i].min.to_f64()))
+        block(mut v, x + i.to_f64(), y + h / 2.0 - top, 1.0, 1.0 + top + low, ink)
+    }
+}
+
+// The loop with its slices in their colours. A cut at a hit has a blue head, one of the grid has none.
+priv fn paint_loop_slices(mut v: ui.View<Msg>, m: Model, c: session.Clip, slices: [Hit], w: f64) {
+    block(mut v, 0.0, 0.0, w, LOOP_STRIP_H, rgb(LANE))
+    if slices.len() < 2 || slices.len() > MAX_CUTS { paint_beat_slice(mut v, m, c, 0.0, c.dur, 0.0, 0.0, w, LOOP_STRIP_H, 1.0, rgb(WAVE)); return }
+    let edges = [std.f64.floor(x.inside / c.dur * w) for x in slices]
+    edges.push(w)
+    for i in 0..slices.len() {
+        let (x, wide) = (edges[i], edges[i + 1] - edges[i])
+        let inks = beat_slice_inks(i, false)
+        block(mut v, x, 0.0, wide, LOOP_STRIP_H, inks.body)
+        paint_beat_slice(mut v, m, c, slices[i].inside, slices[i].dur, x, 0.0, wide, LOOP_STRIP_H, 1.0, inks.wave)
+        block(mut v, x, 0.0, 1.0, LOOP_STRIP_H, if slices[i].hit { rgb(LINK) } else { inks.edge })
+        if slices[i].hit { block(mut v, x, 0.0, 5.0, 5.0, rgb(LINK)) }
+    }
+}
+
+priv fn beat_block_name(at: u64, b: BeatBlock) -> str { "Block ${at + 1}, slice ${b.slice + 1}" }
+
+priv fn beat_block_state(b: BeatBlock) -> str {
+    let out = if b.silent { "Silent" } else if b.repeats > 1 { "Plays ${b.repeats} times" } else { "Plays once" }
+    if b.locked { "$out, locked" } else { out }
+}
+
+// A closed padlock, 8 wide and 9 high.
+priv fn paint_beat_lock(mut v: ui.View<Msg>, x: f64, y: f64, ink: ui.Color) {
+    block(mut v, x, y + 4.0, 8.0, 5.0, ink)
+    block(mut v, x + 1.0, y + 1.0, 1.0, 3.0, ink)
+    block(mut v, x + 6.0, y + 1.0, 1.0, 3.0, ink)
+    block(mut v, x + 2.0, y, 4.0, 1.0, ink)
+}
+
+priv fn beat_draw_blocks(mut v: ui.View<Msg>, m: Model, c: session.Clip, slices: [Hit], blocks: [BeatBlock], total: u64, w: f64) {
+    let places = beat_block_places(blocks, total, w)
+    let two = !places.is_empty() && places[places.len() - 1].line == 1
+    let h = if two { HALF_LINE_H } else { BEAT_LINE_H }
+    if places.is_empty() { block(mut v, 0.0, 0.0, w, h, rgb(LANE)); return }
+    for i in 0..blocks.len() {
+        let (b, p) = (blocks[i], places[i])
+        let wide = std.f64.max(1.0, p.w - if p.w > 6.0 { 2.0 } else { 0.0 })
+        let top = p.line.to_f64() * (HALF_LINE_H + BLOCK_LINES_GAP)
+        let pad = ui.Insets { left: p.x.to_f32(), top: top.to_f32(), right: 0.0, bottom: 0.0 }
+        v.stack_at("block", b.id, ui.Box { w: .Hug, h: .Hug, pad }) { mut v => v.stack("box", ui.Box { w: px(wide), h: px(h) }) { mut v => beat_draw_block(mut v, m, c, slices[b.slice], b, i, p.x, top, wide, h) } }
+    }
+}
+
+priv fn beat_draw_block(mut v: ui.View<Msg>, m: Model, c: session.Clip, x: Hit, b: BeatBlock, at: u64, left: f64, top: f64, w: f64, h: f64) {
+    let id = b.id
+    let dragged = m.beat.held.is_some() && m.beat.picked == id
+    let picked = m.beat.picked == id
+    let over = m.beat.held == .Some(at) && !picked
+    let inks = beat_slice_inks(b.slice, b.silent || dragged)
+    block(mut v, 0.0, 0.0, w, BLOCK_TOP_H, inks.head)
+    block(mut v, 0.0, BLOCK_TOP_H, w, h - BLOCK_TOP_H, inks.body)
+    block(mut v, 0.0, BLOCK_TOP_H - 1.0, w, 1.0, inks.edge)
+    if !b.silent {
+        let part = w / b.repeats.to_f64()
+        for k in 0..b.repeats {
+            let from = std.f64.floor(part * k.to_f64())
+            paint_beat_slice(mut v, m, c, x.inside, x.dur, from, BLOCK_TOP_H, std.f64.floor(part * (k + 1).to_f64()) - from, h - BLOCK_TOP_H, b.gain, inks.wave)
+            if k > 0 { block(mut v, from, BLOCK_TOP_H, 1.0, h - BLOCK_TOP_H, inks.edge.with_alpha(0.35)) }
+        }
+    } else { block(mut v, 3.0, BLOCK_TOP_H + (h - BLOCK_TOP_H) / 2.0, w - 6.0, 1.0, inks.edge) }
+    // The frame of the chosen one, and of the place where a dragged one will go.
+    if picked || over {
+        let (ink, thick) = (rgb(if over { LINK } else { TEXT }), if over { 3.0f64 } else { 2.0 })
+        block(mut v, 0.0, 0.0, w, thick, ink)
+        block(mut v, 0.0, h - thick, w, thick, ink)
+        block(mut v, 0.0, 0.0, thick, h, ink)
+        block(mut v, w - thick, 0.0, thick, h, ink)
+    }
+    let number = "${b.slice + 1}"
+    let room = 3.0 + number.len().to_f64() * 6.5
+    if b.locked { paint_beat_lock(mut v, if w >= room + 14.0 { w - 12.0 } else { std.f64.floor((w - 8.0) / 2.0) }, if w >= room + 14.0 { 4.0 } else { BLOCK_TOP_H + 3.0 }, rgb(TEXT)) }
+    if w >= room { write(mut v, number, if w >= room + 6.0 { 5.0 } else { 2.0 }, 2.0, room, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) }
+    let clear = invisible(mut v)
+    v.button_box("press", beat_block_name(at, b), .Fill, .Fill, clear, Msg.Beat { msg: .Pick { id } })
+    describe_drawn(mut v, if picked { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "${beat_block_state(b)}. Left and Right move it, D doubles it, S makes it silent, L locks it.")
+    v.on_key(.Left, ui.Mods {}, Msg.Beat { msg: .Step { id, right: false } })
+    v.on_key(.Right, ui.Mods {}, Msg.Beat { msg: .Step { id, right: true } })
+    v.on_key(.Char { ch: 'd' }, ui.Mods {}, Msg.Beat { msg: .Double { id } })
+    v.on_key(.Char { ch: 's' }, ui.Mods {}, Msg.Beat { msg: .Silence { id } })
+    v.on_key(.Char { ch: 'l' }, ui.Mods {}, Msg.Beat { msg: .Lock { id } })
+    v.on_input(|move e| {
+        let (over_x, over_y) = (left + e.x.to_f64(), top + e.y.to_f64())
+        match e.kind {
+            .Down { button: .Left, .. } => .Send(Msg.Beat { msg: .Drag { id, x: over_x, y: over_y, phase: .Down } })
+            .Move if dragged => .Send(Msg.Beat { msg: .Drag { id, x: over_x, y: over_y, phase: .Move } })
+            .Up { .. } if dragged => .Send(Msg.Beat { msg: .Drag { id, x: over_x, y: over_y, phase: .Up } })
+            .Cancel if dragged => .Send(Msg.Beat { msg: .Drag { id, x: over_x, y: over_y, phase: .Cancel } })
+            _ => .Pass
+        }
+    })
+}
+
+priv fn beat_theme(m: Model) -> poraui.theme.Theme {
+    let t = pora_theme(m)
+    t.accent = pora(BEAT_CHOSEN)
+    t
+}
+
+priv fn beat_group(mut v: ui.View<Msg>, m: Model, key: str, names: [str], chosen: [bool], which: BeatGroup, off: bool) {
+    let items = [poraui.Item { key: name.clone(), label: name.clone() } for name in names]
+    let on = [names[i].clone() for i in 0..names.len() if chosen[i]]
+    let many = which == .Fill || which == .Block
+    let mode: poraui.core.SelectionMode = if many { .Multiple } else { .Single }
+    let spec = poraui.ToggleButtonGroup { selection_mode: mode, required: !many, size: .Sm, radius: .Sm, disabled: off }
+    poraui.toggle_button_group(mut v, key, items, poraui.core.SelectedKeys.from_keys(on, mode), beat_theme(m), spec) { event => Msg.Beat { msg: .Group { which, event } } }
+}
+
+priv fn draw_beat_cards(mut v: ui.View<Msg>, m: Model, blocks: [BeatBlock], total: u64, w: f64) {
+    let t = pora_theme(m)
+    let wide = std.f64.floor((w - 40.0) / 6.0)
+    let count = std.num.max(1, m.beat.ideas.len())
+    v.row("ideas", ui.Box { w: .Fill, h: px(BEAT_CARD_H), gap: 8.0, align: .Center }) { mut v =>
+        for i in 0..count {
+            let now = i == m.beat.idea
+            let number = if now { m.beat.number } else { m.beat.ideas[i].number }
+            let name = if (if now { beat_is_worked(m) } else { m.beat.ideas[i].worked }) { "$number by hand" } else { "$number" }
+            v.stack_at("idea", i, ui.Box { w: px(wide), h: px(BEAT_CARD_H) }) { mut v =>
+                poraui.card(mut v, "card", t, poraui.Card { width: px(wide), padding: 6.0, gap: 0.0, level: if now { .Default } else { .Secondary } }) { mut v =>
+                    v.stack("picture", ui.Box { w: px(wide - 12.0), h: px(BEAT_CARD_H - 14.0) }) { mut v =>
+                        let shown = if now { blocks.to_vec() } else { m.beat.ideas[i].blocks.clone() }
+                        let strip = wide - 12.0
+                        block(mut v, 0.0, 0.0, strip, 16.0, rgb(LANE))
+                        for k in 0..shown.len() {
+                            let b = shown[k]
+                            if b.silent || total == 0 { continue }
+                            let from = std.f64.floor(b.from.to_f64() / total.to_f64() * strip)
+                            let end = std.f64.floor((if k + 1 == shown.len() { total } else { shown[k + 1].from }).to_f64() / total.to_f64() * strip)
+                            block(mut v, from, 0.0, std.f64.max(1.0, end - from - if end - from > 3.0 { 1.0 } else { 0.0 }), 16.0, beat_slice_inks(b.slice, false).head)
+                        }
+                        if now { block(mut v, 0.0, 17.0, strip, 2.0, rgb(LINK)) }
+                        write(mut v, "Beat $name", 0.0, 21.0, strip, 14.0, TEXT, ui.Font.sized(11.0, if now { ui.FACE_SEMIBOLD } else { 0 }))
+                    }
+                }
+                let clear = invisible(mut v)
+                v.button_box("go", "Go to beat $name", .Fill, .Fill, clear, Msg.Beat { msg: .Idea { index: i } })
+                v.describe(if now { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            }
+        }
+        if count == 1 { line(mut v, "none", "The last six beats stay here, so that you can go back.", 11.0, 0, DIM_TEXT) }
+    }
+}
+
+priv fn beat_panel(mut v: ui.View<Msg>, m: Model) {
+    let .Some(c) = m.slicing.source else { return }
+    let x = m.beat
+    let w = beat_w(m)
+    let inner = w - 32.0
+    let (slices, blocks, total) = beat_blocks(m)
+    let pieces = beat_pieces(m)
+    let ready = !pieces.is_empty()
+    let places = beat_block_places(blocks, total, inner)
+    let blocks_h = if !places.is_empty() && places[places.len() - 1].line == 1 { 2.0 * HALF_LINE_H + BLOCK_LINES_GAP } else { BEAT_LINE_H }
+    let h = 32.0 + 18.0 + LOOP_STRIP_H + blocks_h + 32.0 + BEAT_CARD_H + 32.0 + 32.0 + 16.0 + 32.0 + 64.0
+    panel(mut v, m, std.f64.floor((m.w - w) / 2.0), std.f64.floor((m.h - h) / 2.0), w, h) { mut v =>
+        v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+            v.on_click(Msg.Beat { msg: .Ignore })
+            v.decorative()
+            v.col("beat", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 8.0 }) { mut v =>
+                whole_line(mut v, "title", "New beat from “${c.name}”", 14.0, ui.FACE_SEMIBOLD, TEXT)
+                v.stack("wave", ui.Box { w: px(inner), h: px(LOOP_STRIP_H) }) { mut v => paint_loop_slices(mut v, m, c, slices, inner) }
+                v.stack("result", ui.Box { w: px(inner), h: px(blocks_h) }) { mut v => beat_draw_blocks(mut v, m, c, slices, blocks, total, inner) }
+                let chosen = blocks.find_index({ b => b.id == x.picked })
+                v.row("block-row", ui.Box { h: px(32.0), gap: 8.0, align: .Center }) { mut v =>
+                    let b = if chosen is .Some(i) { blocks[i] } else { BeatBlock { id: 0, from: 0, slice: 0 } }
+                    line(mut v, "block", if chosen is .Some(i) { beat_block_name(i, b) } else { "No blocks yet" }, 11.0, ui.FACE_SEMIBOLD, TEXT)
+                    beat_group(mut v, m, "block-tools", ["Double", "Silent", "Lock"], [b.repeats > 1, b.silent, b.locked], .Block, chosen.is_none())
+                    v.space()
+                    line(mut v, "number", "Beat ${x.number}", 11.0, ui.FACE_SEMIBOLD, TEXT)
+                    button(mut v, "previous", "Previous", if x.number > 1 || x.idea > 0 { .Plain } else { .Off }, 70.0, 26.0, false, Msg.Beat { msg: .Another { back: true } })
+                    button(mut v, "another", "Another one", .Plain, 86.0, 26.0, false, Msg.Beat { msg: .Another { back: false } })
+                }
+                draw_beat_cards(mut v, m, blocks, total, inner)
+                v.row("how", ui.Box { h: px(32.0), gap: 8.0, align: .Center }) { mut v =>
+                    line(mut v, "far", "How far", 11.0, 0, TEXT)
+                    v.decorative()
+                    poraui.slider(mut v, "fars", "How far", x.far.to_f32(), pora_theme(m), poraui.Slider { show_label: false, min: LEAST_FAR.to_f32(), step: 5.0, width: 150.0 }) { to => Msg.Beat { msg: .Far { percent: to.to_f64() } } }
+                    let ink = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(DIM_TEXT)) })
+                    v.text_box("how-far", if x.far <= 50.0 { "A little" } else if x.far <= 80.0 { "Further" } else { "A lot" }, px(50.0), px(16.0), ink)
+                    let dense = x.dense
+                    line(mut v, "dense", "Density", 11.0, 0, TEXT)
+                    beat_group(mut v, m, "densities", ["Sparser", "Same", "Denser"], [dense == 0, dense == 1, dense == 2], .Dense, false)
+                    beat_group(mut v, m, "fill", ["Fill at the end"], [x.fill], .Fill, false)
+                }
+                v.row("where", ui.Box { h: px(32.0), gap: 8.0, align: .Center }) { mut v =>
+                    let s = m.slicing
+                    beat_group(mut v, m, "places", ["Hits", "1/4", "1/8", "1/16", "1/32"], [s.beats == b for b in CUT_BEATS], .Cuts, false)
+                    v.space()
+                    line(mut v, "sensitivity", "Sensitivity ${s.sensitivity * 10}%", 11.0, 0, TEXT)
+                    button(mut v, "fewer", "Fewer hits", if s.sensitivity > 0 { .Plain } else { .Off }, 78.0, 26.0, false, Msg.Beat { msg: .Cut { msg: .More { up: false } } })
+                    button(mut v, "more", "More hits", if s.sensitivity < 10 { .Plain } else { .Off }, 78.0, 26.0, false, Msg.Beat { msg: .Cut { msg: .More { up: true } } })
+                }
+                let text = if m.slicing.hits.is_none() { "Listening for hits…" }
+                    else if slices.len() > MAX_CUTS { "This loop has more than $MAX_CUTS slices. Choose fewer hits or a coarser grid." }
+                    else if slices.len() < 2 { "No hits found. Try more hits, or a grid." }
+                    else if blocks.view_of().all({ b => b.silent }) { "Every block is silent. Let at least one play." }
+                    else if !ready { "Beat ${x.number} is the same as the loop. Try another one, more hits or a grid." }
+                    else { "${pieces.len()} clips. The recording stays as it is. Drag a block onto another one to let them change places." }
+                whole_line(mut v, "count", text, 11.0, 0, DIM_TEXT)
+                v.row("bottom", ui.Box { h: px(32.0), gap: 8.0, align: .Center }) { mut v =>
+                    button(mut v, "before", if x.trial == .Before { "Stop listening" } else { "Hear before" }, if x.trial == .Before { .On } else { .Plain }, 96.0, 26.0, false, Msg.Beat { msg: .Before })
+                    button(mut v, "after", if x.trial == .After { "Stop listening" } else { "Hear after" }, if x.trial == .After { .On } else if ready { .Plain } else { .Off }, 96.0, 26.0, false, Msg.Beat { msg: .After })
+                    v.space()
+                    beat_group(mut v, m, "places-of-beat", ["Replace the loop", "New track below"], [!x.below, x.below], .Where, false)
+                    button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+                    button(mut v, "apply", "Use this beat", if ready { .On } else { .Off }, 100.0, 26.0, false, Msg.Beat { msg: .Apply })
+                    if !ready { v.describe(ui.DISABLED, "") }
+                }
+            }
+        }
+    }
+}
