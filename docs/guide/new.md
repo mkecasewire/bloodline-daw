@@ -121,6 +121,8 @@ takes the marks away.
 - **See where the microphone hears.** The picture beside its settings shows lows, mids and highs around it. Drag the singer nearer, farther or to the side. The bass from being close is written in dB.
 - **See whether Glue holds a group together or crushes it.** A needle beside its settings stands in a green field from 1 to 4 dB, and
   the last four seconds lie behind it. See [Each effect](each-effect.md).
+- **See what every band of Distortion adds.** A picture shows the bands beside each other, each with its curve and its level.
+  What was added to your sound stands out in colour. Drag a border to move it, or click a band to see only its settings.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

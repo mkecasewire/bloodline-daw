@@ -307,6 +307,8 @@ pub fn Model.cursor(m: Model) -> u32 {
     if m.notes_h() > 0.0 && m.drag.is_none() && m.hover is .None && m.notes is .Some(n) { return n.roll.cursor() }
     if m.auto_touched() is .Some(i) { return m.autos.open[i].auto.cursor() }
     match if m.drag is .Some(d) { d.grab } else { m.hover } {
+        // A border between two ranges goes only sideways.
+        .PictureHandle { id, .. } if m.song.device(id) is .Some(x) && x.kind == catalog.DISTORTION => 2
         .Header { .. } | .Chord { .. } | .Lyric { .. } | .LoopBar | .Part { .. } | .File { .. } | .Builtin { .. } | .OwnSound { .. } | .ChordPad { .. } | .Cell { .. } | .Head { .. } | .Device { .. } | .StripEffect { .. } | .Band { .. } | .Source { .. } | .Cable { .. } | .PictureHandle { .. } => 1
         .Slip { .. } | .ChordEdge { .. } | .Edge { .. } | .Seam { .. } | .LoopEnd { .. } | .MapEnd { .. } => 2
         .Fade { .. } | .DetailFade { .. } => 3

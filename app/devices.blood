@@ -145,6 +145,8 @@ pub fn Model.check_dock(mut m: Model) {
 pub fn Model.pick_device(mut m: Model, id: u32) {
     let .Some(d) = m.dock else { return }
     m.desk.picked.clear()
+    // The band of an equaliser is not a range of a distortion.
+    if d.device != id && m.song.device(id) is .Some(x) && x.kind == catalog.DISTORTION { d.band = 0 }
     d.device = id
     m.dock = .Some(d)
     m.check_dock()
@@ -1174,8 +1176,8 @@ fn Model.shown_settings(m: Model, d: Dock, x: session.Device) -> Vec<u32> {
         return [0, 9, 10, 1, 4, 8, 5, 6, 7, 2, 3, 11]
     }
     if x.kind == catalog.RESONATORS { return resonators_shown(x, resonators_columns(m, x)) }
-    // Only the bands in use, each with five settings.
-    if x.kind == catalog.DISTORTION { return [i for i in 0..catalog.DIST_ONE_BAND + 5 * x.params[0].to_u32()] }
+    // Only the bands in use, one at a time if there is room for the picture.
+    if x.kind == catalog.DISTORTION { return m.distortion_settings(d, x) }
     if x.kind == catalog.MULTIBAND {
         let bands = x.params[0].to_u64()
         let shown: Vec<u32> = []
@@ -1239,6 +1241,7 @@ fn Model.column_count(m: Model, x: session.Device) -> u64 {
         else if x.kind == catalog.STEP_FX { step_columns(m) }
         else if x.kind == catalog.TAPS { taps_settings().len() }
         else if x.kind == catalog.ECHO { echo_columns(m) }
+        else if x.kind == catalog.DISTORTION && m.distortion_pictured() { DISTORTION_COLUMNS }
         else if x.kind == catalog.HARDWARE || x.kind == catalog.DISTORTION || x.kind == catalog.NOTE_RHYTHM { 5 }
         else if catalog.is_instrument(x.kind) { instrument_columns(m, x.kind) }
         else if x.kind == catalog.NOTE_SCALE { if x.params[catalog.SCALE_SCALE.to_u64()] == catalog.SCALE_OWN.to_f64() { rows_of(17, rows) } else { rows_of(6, rows) } }

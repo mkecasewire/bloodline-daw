@@ -390,6 +390,7 @@ export function controlRole(value) {
 }
 // Bloodline: areas that only take the pointer, such as the edge that is dragged to make a panel higher, have no name. The
 // keyboard and screen readers would stop at them for nothing. A list row of PoraUI has its words in the value, not the name. PoraUI gives the tabs and the choices of a list only a value, which is
+// then the name. PoraUI gives the tabs and the choices of a list only a value, which is
 // then the name.
 export const forKeys = controls => controls
   .map(c => c.name || !(c.flags & A11Y_FLAG.selectable) || c.value?.startsWith('\u0001') ? c : { ...c, name: c.value.trim(), value: '' })

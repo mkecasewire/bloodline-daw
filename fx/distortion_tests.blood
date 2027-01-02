@@ -310,3 +310,47 @@ test "a level that does not move leaves the match as it was" {
         assert std.f64.abs(lufs(l, r) - before) < 1.0
     }
 }
+
+test "the curve of a distortion in the picture is what the effect does to a slow wave" {
+    for kind in [1.0f64, 4.0, 9.0] {
+        let v = [p.default for p in catalog.params(catalog.DISTORTION)]
+        v[1] = kind
+        v[10] = -6.0
+        v[catalog.DIST_MATCH] = 0.0
+        let curve = picture_distorted(v, 0, 201)
+        assert curve.len() == 201 && curve[100].abs() < 1.0e-9
+        let .Some(d) = move Device.new(catalog.DISTORTION, 48_000.0) else { assert false; return }
+        for i in 0..v.len() { assert d.set(i.to_u32(), v[i]) }
+        d.reset()
+        let wave = [0.9 * std.f64.sin(TAU_F64 * 100.0 * i.to_f64() / 48_000.0) for i in 0..9600u64]
+        let left = [x.to_f32() for x in wave]
+        let right = left.clone()
+        for from in 0..9u64 { d.process(mut left[from * 1000..(from + 1) * 1000], mut right[from * 1000..(from + 1) * 1000]) }
+        for i in 7000..8000u64 {
+            let x = wave[i - 19]
+            let want = curve[std.f64.round(100.0 + 100.0 * x).to_u64()]
+            assert (left[i].to_f64() - want).abs() < 0.12
+        }
+    }
+}
+
+test "a distortion tells how loud each of its bands is" {
+    let .Some(d) = move Device.new(catalog.DISTORTION, 48_000.0) else { assert false; return }
+    // Two bands that stay clean, with the same tone in each.
+    for (i, value) in [(catalog.DIST_BANDS, 1.0f64), (catalog.DIST_MATCH, 0.0), (11, 0.0), (19, 0.0), (catalog.DIST_LOW_BORDER, 500.0)] { assert d.set(i, value) }
+    d.reset()
+    let sums = [0.0f64; 3]
+    for block in 0..200u64 {
+        let left = [0.0f32; 480]
+        for i in 0..480u64 {
+            let t = (block * 480 + i).to_f64() / 48_000.0
+            left[i] = (0.5 * std.f64.sin(TAU_F64 * 50.0 * t) + 0.25 * std.f64.sin(TAU_F64 * 5000.0 * t)).to_f32()
+        }
+        let right = left
+        d.process(mut left, mut right)
+        let .Some(made) = d.distortion_bands() else { assert false; return }
+        if block >= 100 { for k in 0..3u64 { sums[k] += made[k] / 48_000.0 } }
+    }
+    // The mean square of a sine is half the square of its peak.
+    assert (sums[0] - 0.125).abs() < 0.006 && (sums[1] - 0.03125).abs() < 0.001 && sums[2] == 0.0
+}
