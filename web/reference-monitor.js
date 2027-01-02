@@ -46,6 +46,9 @@ export class ReferenceMonitor {
     this.mixGain = 1
     this.refGain = 0
     this.band = 0
+    // A short pre-mix snapshot for the panel. No allocation in the audio loop.
+    this.snapshot = new Float32Array(4096)
+    this.filled = 0
     this.low = 1 - Math.exp(-2 * Math.PI * 200 / rate)
     this.high = 1 - Math.exp(-2 * Math.PI * 4000 / rate)
     this.bassL = this.bassR = this.topL = this.topR = 0
@@ -79,6 +82,12 @@ export class ReferenceMonitor {
     this.end = marked ? last : this.left.length
   }
 
+  comparison() {
+    if (this.filled < 1024) return
+    this.filled = -Math.floor(this.rate / 4)
+    return { samples: this.snapshot, rate: this.rate, mix: this.mix, offset: 20 * Math.log10(this.refGain / this.mixGain) }
+  }
+
   // The reference keeps pace with the transport even while the listener hears the mix.
   apply(left, right, position, playing) {
     const n = left.length
@@ -99,6 +108,15 @@ export class ReferenceMonitor {
       const wet = this.refGain * this.amount
       const refL = at < this.left.length ? this.left[at] : 0
       const refR = at < this.left.length ? this.right[at] : 0
+      if (playing && this.filled < 1024) {
+        const j = this.filled++ * 4
+        if (j >= 0) {
+          this.snapshot[j] = left[i]
+          this.snapshot[j + 1] = right[i]
+          this.snapshot[j + 2] = refL
+          this.snapshot[j + 3] = refR
+        }
+      }
       if (this.ears && playing) {
         this.ears[0].hear(left[i], right[i])
         this.ears[1].hear(refL, refR)

@@ -1,0 +1,14 @@
+namespace app;
+
+test "the comparison rejects a partial spectrum and sends loop pulls to the monitor alone" {
+    let r = Rig.new()
+    r.run("Reference songs")
+    let before = r.m.song.save()
+    assert !r.m.show_references(std.bytes.of_str("{\"names\":[\"Song\"],\"mine\":[0.0]}"))
+    assert r.m.show_references(std.bytes.of_str("{\"names\":[\"Song\"],\"seconds\":100.0,\"start\":2.0,\"end\":40.0}"))
+    r.redraw()
+    r.m.on_reference(.Handle { end: false, fraction: 0.25 })
+    r.m.on_reference(.Handle { end: true, fraction: 0.75 })
+    assert [e.1 for e in r.m.effects if e.0 == 259] == [0.0, 50.25, 52.75]
+    assert r.m.song.save() == before
+}

@@ -741,7 +741,8 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   with **Q**, equally loud and at the same place, or let a blind test tell which you like better. [Reference
   songs…](app) See [Finish a mix for release](finish.md).
 - **Compare your mix with a finished song.** Drop a song on the open reference panel, play your mix and press **Q** to switch at the same
-  loudness. [Reference songs…](app) See [Measure, check and compare a mix](check-mix.md).
+  loudness. The panel shows which side it turned down, the two spectra, loudness, dynamics (peak above average)
+  and stereo width (share of side energy). Drag either end of the loop or use Mark start and Mark end. [Reference songs…](app) See [Measure, check and compare a mix](check-mix.md).
 - **Match the sound of a song you like.** Compare your mix with a finished song and get settings for an equaliser, a
   compressor and a [limiter](words.md#limiter) that bring it closer. [Match a song…](app) See [Measure, check and compare a
   mix](check-mix.md).

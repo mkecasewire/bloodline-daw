@@ -554,6 +554,7 @@ class Player extends AudioWorkletProcessor {
       if (this.measuring) state.measured = values
       if (this.reference && Number.isFinite(values[4]) && values[4] > -70) this.reference.mix = values[4]
     }
+    if (playing && this.reference) state.comparison = this.reference.comparison()
     if (this.showLoad) state.load = this.load.last
     if (this.watching) state.effect = { device: this.watching, values: pull(x, Float32Array, (ptr, length) => x.bl_watched(handle, ptr, length)) }
     if (this.views) state.views = Array.from({ length: this.views }, (_, i) => pull(x, Float32Array, (ptr, length) => x.bl_viewed(handle, i, ptr, length)))
