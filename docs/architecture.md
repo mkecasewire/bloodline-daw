@@ -3936,7 +3936,8 @@ and project files keep the clicks.
 ## Converting files
 
 "Convert files…" uses request `310` to choose files (0), convert the list (1), stop (-1), or forget one file (its id and 1) or all (-2).
-`app/convert_files.blood` keeps the list and the choices, offers the formats of the export dialog and names the new files. `web/convert-files.js` keeps the
+`app/convert_files.blood` keeps the list and the choices, offers the formats of the export dialog and names the new files. `app/convert_files_look.blood`
+draws them. The news bring `seconds`, `rate` and `sides` of a file that was read and the `bytes` of one that is done, for the size of all together. `web/convert-files.js` keeps the
 files themselves and works on one at a time in a worker that ends with it: `convertFile` reads, cuts, changes the rate, fades, measures, turns up
 or down and writes, with the readers and writers of the import and the export. With "Hold the peaks" a file whose peaks keep it from its goal goes
 through `master_hold` of `master.wasm`, which is only loaded then. What the new file has no place for comes back as `lost`, for the list. The page itself decodes what only the browser can read.

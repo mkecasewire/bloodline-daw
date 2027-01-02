@@ -391,8 +391,10 @@ export function createConvertFiles({ app, loadEngine, download, loadMaster = fet
       for (let next; (next = [...list].find(([, entry]) => entry.about === undefined)); ) {
         const [id, entry] = next
         try {
-          entry.about = describe(await one(entry.file, null, signal))
-          tell(4, { files: [{ id, stage: 'read', about: entry.about }] })
+          const heard = await one(entry.file, null, signal)
+          entry.about = describe(heard)
+          const { seconds, rate, sides } = heard
+          tell(4, { files: [{ id, stage: 'read', about: entry.about, seconds, rate, sides }] })
         } catch (error) {
           if (signal.aborted) return
           entry.about = ''
@@ -418,9 +420,9 @@ export function createConvertFiles({ app, loadEngine, download, loadMaster = fet
     return {
       open() {},
       add: async (stem, ending, blob) => { files.push({ name: stem + ending, blob }) },
-      async finish() {
+      async finish(stopped = false) {
         tell(1, { progress: 1, note: 'Putting the files into a ZIP…' })
-        download(await zipFiles(files, undefined, signal), ZIP_NAME)
+        download(await zipFiles(files, undefined, stopped ? undefined : signal), ZIP_NAME)
         return `in ${ZIP_NAME}`
       },
     }
@@ -438,6 +440,7 @@ export function createConvertFiles({ app, loadEngine, download, loadMaster = fet
     const place = target(to, signal)
     let saved = 0
     let opened = false
+    let packing = false
     let current
     try {
       await place.open()
@@ -455,7 +458,7 @@ export function createConvertFiles({ app, loadEngine, download, loadMaster = fet
           signal.throwIfAborted()
           await place.add(path, ending, made.blob)
           saved++
-          tell(1, { progress: (i + 1) / files.length, note: `File ${i + 1} of ${files.length}…`, files: [{ id, stage: 'done', about: describe(made), more: describeChanges(made) }] })
+          tell(1, { progress: (i + 1) / files.length, note: `File ${i + 1} of ${files.length}…`, files: [{ id, stage: 'done', about: describe(made), more: describeChanges(made), bytes: made.blob.size }] })
         } catch (error) {
           signal.throwIfAborted()
           tell(1, { progress: (i + 1) / files.length, note: `File ${i + 1} of ${files.length}…`, files: [{ id, stage: 'failed', about: `Not converted: ${why(error)}` }] })
@@ -466,15 +469,21 @@ export function createConvertFiles({ app, loadEngine, download, loadMaster = fet
       signal.throwIfAborted()
       const missing = files.length - saved
       if (!saved) return tell(3, { note: 'None of the files could be converted. The list says why.' })
+      packing = true
       const where = await place.finish()
       tell(2, { progress: 1, note: `${counted(saved)} saved ${where}.${missing ? ` ${counted(missing)} could not be converted: the list says why.` : ''}` })
     } catch (error) {
       if (current?.entry?.about === '') delete current.entry.about
+      // A ZIP that is stopped halfway is still made of the files that are finished. Only stopping the packing itself leaves nothing.
+      let where
+      if (signal.aborted && saved && !packing && to === 'zip') where = await place.finish(true).catch(() => undefined)
       const now = current ? [{ id: current.id, stage: current.entry?.about ? 'read' : 'waiting', about: current.entry?.about ?? '' }] : []
       // Closing the browser's dialog for the folder is no fault.
       if (!opened && error?.name === 'AbortError') tell(0)
       else if (!signal.aborted) tell(3, { note: `The files could not be saved: ${why(error)}`, files: now })
-      else tell(0, { note: saved && to !== 'zip' ? `Stopped. ${counted(saved)} had been saved.` : 'Stopped. Nothing was saved.', files: now })
+      else if (where) tell(0, { note: `Stopped. ${counted(saved)} saved ${where}.`, files: now })
+      else if (saved && to !== 'zip') tell(0, { note: `Stopped. ${counted(saved)} had been saved.`, files: now })
+      else tell(0, { note: 'Stopped. Nothing was saved.', files: files.flatMap(({ id }) => (list.get(id)?.about ? [{ id, stage: 'read', about: list.get(id).about }] : [])) })
     } finally {
       working = null
       readRest()

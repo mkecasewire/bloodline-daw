@@ -207,6 +207,26 @@ test('Stop ends the work in the middle: what has been saved stays, and the file 
   assert.deepEqual([made.news.at(-1).state, made.news.at(-1).note, made.last(2).stage, made.last(3).stage], [0, 'Stopped. 1 file had been saved.', 'read', 'read'])
 })
 
+test('a ZIP that is stopped in the middle holds the files that are finished', async () => {
+  let files
+  let begun = 0
+  const made = panel({ to: 'zip', files: [1, 2, 3].map((id) => ({ id, path: `${id}` })) }, {
+    make: (job, _, signal) => {
+      if (job.settings && ++begun === 2) files.perform(-1)
+      signal.throwIfAborted()
+      return convertFile(job)
+    },
+  })
+  files = made.files
+  await files.add(await Promise.all(['a.wav', 'b.wav', 'c.wav'].map((name) => wave(name, { seconds: 0.5 }))))
+  assert.deepEqual([made.last(1).seconds, made.last(1).rate, made.last(1).sides], [0.5, 44100, 2])
+  await files.perform(1)
+  assert.deepEqual((await unzip(made.saved[0].blob)).map(({ name }) => name), ['1.wav'])
+  assert.deepEqual([made.news.at(-1).state, made.last(1).stage, made.last(2).stage, made.last(3).stage], [0, 'done', 'read', 'read'])
+  assert.equal(made.last(1).bytes > 44, true)
+  assert.match(made.news.at(-1).note, /^Stopped. 1 file saved in /)
+})
+
 test('in a folder no file is ever replaced', async () => {
   const there = new Map([['a.wav', 'the original']])
   const folder = {
