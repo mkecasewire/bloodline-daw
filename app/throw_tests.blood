@@ -30,6 +30,19 @@ test "a pad, the key X and the button hold Throw, and it ends with the last of t
     assert r.m.song.control_value(of) == .Some(0.0) && r.m.song.lane(of).is_none()
 }
 
+test "the button holds Throw while explanations are on, and is still explained" {
+    let (r, _) = throw_rig()
+    r.m.explain.on = true
+    r.redraw()
+    let (x, y, w, h) = r.controls("Hold to throw")[0]
+    r.move_to(0, x + w / 2.0, y + h / 2.0)
+    assert r.m.explain.over == .Some(Topic.Title { button: .HoldThrow })
+    r.press(0, x + w / 2.0, y + h / 2.0)
+    assert throws(r)
+    r.lift(0, x + w / 2.0, y + h / 2.0)
+    assert !throws(r)
+}
+
 test "the selected words are thrown by automation, with the effect added where it is missing, as one step" {
     let r = Rig.new()
     let track = r.m.song.project().tracks[0].id
