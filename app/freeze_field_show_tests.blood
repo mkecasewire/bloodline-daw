@@ -1,0 +1,49 @@
+/// The picture of Freeze and blur against the bands that were heard.
+namespace app;
+
+priv fn freeze_report(band: u64, db: f64) -> Vec<f32> {
+    let out: Vec<f32> = [0.0f32, -20.0, -20.0, -20.0, -20.0, -20.0]
+    for i in 0..BANDS { out.push(-60.0) }
+    for i in 0..BANDS { out.push(if i == band { db.to_f32() } else { SILENT.to_f32() }) }
+    out.push(-17.0)
+    out.push(-17.0)
+    out
+}
+
+priv fn freeze_open() -> (Rig, u32) {
+    let r = effects_rig()
+    add_named(mut r, "Freeze and blur")
+    let id = edited(r)
+    (move r, id)
+}
+
+priv fn freeze_hear(mut r: Rig, id: u32, band: u64, db: f64, times: u64) {
+    let values = freeze_report(band, db)
+    for _ in 0..times { assert r.m.measured_effect(id, values) }
+    r.redraw()
+}
+
+test "a held tone is one row of the freeze field" {
+    let (r, id) = freeze_open()
+    freeze_hear(mut r, id, 12, -12.0, 8)
+    let .Some(found) = r.m.song.device(id) else { assert false; return }
+    let rows = freeze_field_rows(r.m, r.m.heard(found.to_owned()), 8)
+    let lit: u64 = 0
+    for level in rows { if level > SILENT + 1.0 { lit += 1 } }
+    assert lit == 1
+}
+
+test "frozen nothing moves, and after a while the freeze field still looks the same" {
+    let (r, id) = freeze_open()
+    freeze_hear(mut r, id, 8, -10.0, 6)
+    freeze_hear(mut r, id, 20, -14.0, 6)
+    assert r.m.song.set_device_param(id, catalog.SPEC_FREEZE.to_u32(), 1.0)
+    freeze_hear(mut r, id, 20, -14.0, 1)
+    let .Some(found) = r.m.song.device(id) else { assert false; return }
+    let x = r.m.heard(found.to_owned())
+    let first = freeze_field_print(r.m, x, 160.0, 80.0)
+    freeze_hear(mut r, id, 3, -8.0, 20)
+    freeze_hear(mut r, id, 28, -6.0, 20)
+    let .Some(again) = r.m.song.device(id) else { assert false; return }
+    assert freeze_field_print(r.m, r.m.heard(again.to_owned()), 160.0, 80.0) == first
+}

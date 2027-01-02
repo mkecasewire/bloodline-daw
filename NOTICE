@@ -12,6 +12,12 @@ https://github.com/sdatkinson/NeuralAmpModelerCore
   Read for the newer forms of `.nam` files: groups, FiLM, `bottleneck`, `head1x1` and `slimmable`, with the order of their weights and their
   arithmetic. `captures/` contains no code, weights or captures of it.
 
+SerumUI (commit 784d1c2b933269817c002be8c4ddd15ef72f3361)
+Copyright (c) 2026 Rishabh Tripathi, MIT licence
+https://github.com/rishabhx29/serumui
+  The Bayer dither of `dither_grid` was copied into `app/freeze_field_show.blood` and given the size, values and colours of
+  Freeze and blur. The rest of SerumUI is not here.
+
 Stem Fission (version 5f4ab8b5 of 30 December 2026)
 Copyright (c) Meta Platforms, Inc. and affiliates, MIT licence
 https://github.com/facebookresearch/stem-fission
