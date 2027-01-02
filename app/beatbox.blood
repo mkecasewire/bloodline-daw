@@ -123,6 +123,8 @@ priv fn beatbox_picker(drum: u64) -> poraui.PickerState {
 /// Takes an event of the select with the drum of a group.
 pub fn on_beatbox_pick(mut m: Model, group: u64, move event: poraui.PickerEvent, mut cmds: ui.Cmds<Msg>) {
     if !(m.menu is .Beatbox) || group >= m.beatboxing.picks.len() { return }
+    // Only one list is open at a time.
+    if event is .Open { .. } { for i in 0..m.beatboxing.picks.len() { if i != group { let _ = m.beatboxing.picks[i].apply(.Dismiss, mut cmds) } } }
     if m.beatboxing.picks[group].apply(event, mut cmds) is .Some(drum) && drum < BEATBOX_DRUMS.len() { m.beatboxing.groups[group] = drum }
     m.stale = true
 }

@@ -74,6 +74,11 @@ fn beatbox_panel(mut v: ui.View<Msg>, m: Model) {
     over_all(mut v, m) { mut v =>
         box_at(mut v, m, "place", p.x, p.y, p.w, p.h) { mut v =>
             v.stack("beatbox", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                let open = x.picks.view_of().find_index({ s => s.overlay.open })
+                // A click on a blank place closes an open list. It must not reach what lies behind, which closes the panel with every moved hit.
+                v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+                v.on_click(if open is .Some(group) { Msg.BeatboxPick { group, event: .Dismiss } } else { Msg.Beatbox { msg: .LetGo } })
+                v.decorative()
                 placed(mut v, "top", BEATBOX_PAD, BEATBOX_PAD) { mut v =>
                     v.col("head", ui.Box { h: px(BEATBOX_HEAD), gap: 3.0 }) { mut v =>
                         line(mut v, "title", "Turn into drums", 13.0, ui.FACE_SEMIBOLD, TEXT)
@@ -84,7 +89,6 @@ fn beatbox_panel(mut v: ui.View<Msg>, m: Model) {
                     beatbox_wave(mut v, m, c, inner, p.wave)
                 }
                 // What is drawn last lies on top, so an open list of drums needs its card at the end. Otherwise the order is that of the Tab key.
-                let open = x.picks.view_of().find_index({ s => s.overlay.open })
                 if open.is_none() { beatbox_cards(mut v, m, p, open) }
                 beatbox_foot(mut v, x, p)
                 if open.is_some() { beatbox_cards(mut v, m, p, open) }

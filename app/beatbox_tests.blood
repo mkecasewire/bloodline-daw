@@ -196,3 +196,22 @@ test "the lines in the wave show where the hits go" {
     set_beatbox_strict(mut r.m, 0.0)
     assert (beatbox_goes(r.m, c, r.m.beatboxing.hits[1]) - 0.42).abs() < 0.0001
 }
+
+test "a click on a blank place of the panel closes a list and keeps the moved hits, and only one list is open" {
+    let (r, id) = beatboxing()
+    assert take_beatbox(mut r.m, id, BEATBOX_WORDS)
+    r.redraw()
+    r.m.beatboxing.hits[1].group = 2
+    for group in 0..2 {
+        let (left, top) = beatbox_card(beatbox_plan(r.m), group)
+        r.click(0, left + 30.0, top + 84.0)
+        r.redraw()
+    }
+    assert [s.overlay.open for s in r.m.beatboxing.picks] == [false, true, false, false]
+    let (x, y, _, h) = r.control("Cancel")
+    for _ in 0..2 {
+        r.click(0, x - 150.0, y + h / 2.0)
+        r.redraw()
+        assert r.m.menu is .Beatbox && r.m.beatboxing.hits[1].group == 2 && !r.m.beatboxing.picks[1].overlay.open
+    }
+}
