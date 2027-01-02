@@ -17,24 +17,104 @@ priv fn note_echo_levels(p: [f64]) -> Vec<f64> {
     levels
 }
 
+priv const ECHO_LIGHT_NS: u64 = 90_000_000
+
+/// A key whose repeats the picture follows. `at` is when it went down, or nothing until the next tick, because the clock rests between two frames.
+@derive(Copy)
+struct EchoKey { device: u32, velocity: f64 = 1.0, at: Option<u64> = .None }
+
+/// The keys, the bars that are lit, one bit each, and how far the song was followed, in seconds.
+struct EchoLights { keys: Vec<EchoKey> = [], lit: u32 = 0, from: Option<f64> = .None }
+
 fn Model.start_echo_light(mut m: Model) {
     let .Some(d) = m.dock else { return }
     if m.live_track() != d.track { return }
     let .Some(x) = m.song.device(d.device) else { return }
     if x.kind != catalog.NOTE_ECHO || !x.on { return }
-    if m.live_play.echo_keys.len() >= 32 { m.live_play.echo_keys = m.live_play.echo_keys[1..].to_vec() }
-    m.live_play.echo_keys.push((d.device, m.clock.now))
+    m.add_echo_key(EchoKey { device: d.device })
     m.stale = true
 }
 
+fn Model.add_echo_key(mut m: Model, k: EchoKey) {
+    if m.live_play.echoes.keys.len() >= 32 { m.live_play.echoes.keys = m.live_play.echoes.keys[1..].to_vec() }
+    m.live_play.echoes.keys.push(k)
+}
+
+/// Follows the keys and the notes of the song. Only a light that goes on or off draws the panel again.
 fn Model.tick_echo_lights(mut m: Model) {
-    if m.live_play.echo_keys.is_empty() { return }
-    m.stale = true
-    if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.NOTE_ECHO && x.on {
-        let limit = notefx.Kind.Echo.tail(x.params) * 60.0 / m.bpm().at(m.playhead()) + 0.1
-        let now = m.clock.now
-        m.live_play.echo_keys = [(id, start) for (id, start) in m.live_play.echo_keys if id == d.device && (now - start).to_f64() / 1.0e9 < limit]
-    } else { m.live_play.echo_keys = [] }
+    let now = m.clock.now
+    let lit = 0u32
+    let open: Option<(u32, u32)> = if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.NOTE_ECHO && x.on { .Some((d.track, d.device)) } else { .None }
+    if open is .Some((track, device)) {
+        m.follow_echo_notes(track, device)
+        for i in 0..m.live_play.echoes.keys.len() { if m.live_play.echoes.keys[i].at.is_none() { m.live_play.echoes.keys[i].at = .Some(now) } }
+        if !m.live_play.echoes.keys.is_empty() {
+            m.live_play.echoes.keys = [k for k in m.live_play.echoes.keys if k.device == device && m.echo_edges(k).view_of().any({ e => e + ECHO_LIGHT_NS > now })]
+            for k in m.live_play.echoes.keys {
+                let edges = m.echo_edges(k)
+                for i in 0..edges.len() { if now >= edges[i] && now < edges[i] + ECHO_LIGHT_NS { lit |= 1u32 << i.to_u32() } }
+            }
+        }
+    } else {
+        m.live_play.echoes.keys.clear()
+        m.live_play.echoes.from = .None
+    }
+    if lit != m.live_play.echoes.lit { m.live_play.echoes.lit = lit; m.stale = true }
+}
+
+// When each repeat of a key sounds. One that would be too soft ends them, as in `notefx`.
+priv fn Model.echo_edges(m: Model, k: EchoKey) -> Vec<u64> {
+    let .Some(x) = m.song.device(k.device) else { return [] }
+    let .Some(at) = k.at else { return [] }
+    let p = m.heard(x.to_owned()).params
+    let step = echo_step_beats(p) * 60.0e9 / m.bpm().at(m.playhead())
+    let levels = note_echo_levels(p)
+    [at + ((i + 1).to_f64() * step).to_u64() for i in 0..levels.len() if k.velocity * levels[i] >= 1.0 / 127.0]
+}
+
+// The notes of the song that began since the last tick. A start, a stop or a jump ends all repeats, as in the engine.
+priv fn Model.follow_echo_notes(mut m: Model, track: u32, device: u32) {
+    if !m.clock.playing {
+        if m.live_play.echoes.from.is_some() { m.live_play.echoes.keys.clear() }
+        m.live_play.echoes.from = .None
+        return
+    }
+    let here = m.position()
+    let from = m.live_play.echoes.from ?? -1.0
+    // The clock follows the reports of the engine, so it can also step back a little.
+    if here < from && from - here < JUMP_S { return }
+    if here < from || here - from > 0.5 {
+        m.live_play.echoes.keys.clear()
+        // Playing began where the clock was placed. Round a loop, that is not yet behind the playhead, and the loop began again at its start.
+        let round = if m.song.loops() { session.beats_to_seconds(m.song.goes_round().0, m.bpm()) } else { here }
+        from = if m.clock.at <= here && here - m.clock.at < 0.5 { m.clock.at } else { std.f64.min(round, here) }
+    }
+    m.live_play.echoes.from = .Some(here)
+    let .Some(t) = m.song.track(track) else { return }
+    let p = m.song.project()
+    if m.playing(track).now != 0.0 || !p.audible(t) { return }
+    let (a, b) = (session.seconds_to_beats(from, p.bpm), session.seconds_to_beats(here, p.bpm))
+    let found: Vec<EchoKey> = []
+    for c in p.clips {
+        if c.track != track || c.mute.is_some() || c.start >= b || c.start + c.dur <= a { continue }
+        for n in m.song.placed_notes(c) {
+            if n.start < a || n.start >= b { continue }
+            let late = (std.f64.max(0.0, here - session.beats_to_seconds(n.start, p.bpm)) * 1.0e9).to_u64()
+            let k = EchoKey { device, velocity: n.velocity, at: .Some(m.clock.now.saturating_sub(late)) }
+            // The notes of a chord light the same bars, as far as the loudest goes.
+            if found.view_of().find_index({ f => f.at == k.at }) is .Some(i) { found[i].velocity = std.f64.max(found[i].velocity, k.velocity) } else { found.push(k) }
+        }
+    }
+    for k in found { m.add_echo_key(k) }
+}
+
+/// When the page has to wake for the next light to go on or off while nothing plays.
+fn Model.echo_wake(m: Model) -> Option<ui.Wakeup> {
+    let next: u64 = 0xffffffffffffffff
+    for k in m.live_play.echoes.keys {
+        for e in m.echo_edges(k) { for t in [e, e + ECHO_LIGHT_NS] { if t > m.clock.now && t < next { next = t } } }
+    }
+    if next == 0xffffffffffffffff { .None } else { .Some(.At { deadline_ns: next }) }
 }
 
 priv fn note_echo_grab(x: session.Device, c: Frame, a: f64, b: f64) -> Grab {
@@ -61,21 +141,13 @@ priv fn note_echo_steps_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w
             width: (w - PLOT_X + 4.0).to_f32(), height: (h - PLOT_Y - 6.0).to_f32(), axes: false, animate: false, disabled: true
         }) { _ => .Hover { grab: .None } }
     }
-    let bpm = m.bpm().at(m.playhead())
     v.stack("beats", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         let high = h - PLOT_Y - 20.0
         let top = PLOT_Y + high * (1.0 - x.params[notefx.ECHO_FALL.to_u64()])
         block(mut v, PLOT_X + slot * 0.5 - 6.0, top - 3.0, 12.0, 6.0, rgb(ink))
         for i in 0..n {
             let a = PLOT_X + (i.to_f64() + 0.5) * slot
-            let at = (i + 1).to_f64() * step
-            for (id, start) in m.live_play.echo_keys {
-                let age = (m.clock.now - start).to_f64() / 1.0e9 - at * 60.0 / bpm
-                if x.on && id == x.id && i < levels.len() && age >= 0.0 && age < 0.09 {
-                    block(mut v, a - 4.0, PLOT_Y + high * (1.0 - levels[i]) - 4.0, 8.0, 8.0, rgb(SIGNAL))
-                    break
-                }
-            }
+            if i < levels.len() && (m.live_play.echoes.lit >> i.to_u32()) & 1 == 1 { block(mut v, a - 4.0, PLOT_Y + high * (1.0 - levels[i]) - 4.0, 8.0, 8.0, rgb(SIGNAL)) }
         }
         write(mut v, "Beats", 0.0, h - 16.0, PLOT_X, 14.0, DIM_TEXT, ui.Font.sized(10.0, 0))
         for i in 0..n {

@@ -47,7 +47,7 @@ pub struct LivePlay {
     pub fingers: u32 = 0
     pub held: [bool; 128] = [false; 128]
     pub repeat: Repeat = Repeat {}
-    echo_keys: Vec<(u32, u64)> = []
+    echoes: EchoLights = EchoLights {}
     canon: CanonHand = CanonHand {}
 }
 
