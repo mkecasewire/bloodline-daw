@@ -1,0 +1,206 @@
+/// The Velocity effect as a line from how hard a key is played to what the instrument gets, with the last notes as dots.
+namespace app;
+
+/// How many notes the picture keeps.
+priv const VELOCITY_DOTS: u64 = 20
+/// Samples of the line, from soft to hard.
+priv const VELOCITY_STEPS: u64 = 32
+/// How near a press must be to take a handle.
+priv const VELOCITY_NEAR: f64 = 12.0
+
+/// What Velocity makes of a strength that goes in, without chance. The same steps as `notefx`.
+pub fn velocity_curve_out(p: [f64], inn: f64) -> f64 {
+    if p.len() < 11 { return inn }
+    let low = p[notefx.STRENGTH_IN_FROM.to_u64()]
+    let high = p[notefx.STRENGTH_IN_TO.to_u64()]
+    if p[notefx.STRENGTH_DROP.to_u64()] == 1.0 && !(inn >= low && inn <= high) { return 0.0 }
+    let inside = if high > low { std.f64.clamp((inn - low) / (high - low), 0.0, 1.0) } else if inn < low { 0.0 } else { 1.0 }
+    let steep = std.f64.pow(4.0, p[notefx.STRENGTH_CONTRAST.to_u64()])
+    if steep != 1.0 { inside = if inside < 0.5 { 0.5 * std.f64.pow(2.0 * inside, steep) } else { 1.0 - 0.5 * std.f64.pow(2.0 - 2.0 * inside, steep) } }
+    let velocity = if p[notefx.STRENGTH_FIXED.to_u64()] == 1.0 { p[notefx.STRENGTH_VALUE.to_u64()] } else {
+        std.f64.pow(inside, std.f64.pow(4.0, -p[notefx.STRENGTH_CURVE.to_u64()]))
+    }
+    let from = p[notefx.STRENGTH_OUT_FROM.to_u64()]
+    std.f64.clamp(from + velocity * (p[notefx.STRENGTH_OUT_TO.to_u64()] - from), 0.0, 1.0)
+}
+
+/// The lowest and highest strength that chance can give for this input.
+pub fn velocity_curve_band(p: [f64], inn: f64) -> (f64, f64) {
+    let mid = velocity_curve_out(p, inn)
+    let random = if p.len() > notefx.STRENGTH_RANDOM.to_u64() { p[notefx.STRENGTH_RANDOM.to_u64()] } else { 0.0 }
+    (std.f64.clamp(mid - random, 0.0, 1.0), std.f64.clamp(mid + random, 0.0, 1.0))
+}
+
+/// Whether a played strength lies on the line, or in the band when chance is on.
+pub fn velocity_dot_fits(p: [f64], inn: f64, out: f64) -> bool {
+    let (low, high) = velocity_curve_band(p, inn)
+    out + 1.0e-9 >= low && out <= high + 1.0e-9
+}
+
+/// The last notes that went through Velocity, oldest first, as strength in.
+pub fn Model.velocity_last_in(m: Model, device: session.Device) -> Vec<f64> {
+    let track = if m.dock is .Some(d) { d.track } else { 0 }
+    let played: Vec<(f64, f64)> = []
+    if m.clock.playing && track != 0 {
+        let beat = m.playhead()
+        let p = m.song.project()
+        for c in p.clips {
+            if c.track != track || c.mute.is_some() { continue }
+            for n in m.song.clip_notes(c.id) ?? [] {
+                if n.mute { continue }
+                let start = c.start + n.start
+                if start <= beat { played.push((start, n.velocity)) }
+            }
+        }
+        played.sort_by({ a, b => a.0.cmp(b.0) })
+    }
+    let all: Vec<f64> = [v for (_, v) in played]
+    for v in m.velocity_heard { all.push(v) }
+    if all.len() <= VELOCITY_DOTS { all } else { all[all.len() - VELOCITY_DOTS..].to_vec() }
+}
+
+/// Records a key played by hand, so the picture can show where one really plays.
+pub fn Model.hear_velocity(mut m: Model, velocity: f64) {
+    if !(velocity >= 0.0 && velocity <= 1.0) { return }
+    m.velocity_heard.push(velocity)
+    if m.velocity_heard.len() > VELOCITY_DOTS { m.velocity_heard = m.velocity_heard[m.velocity_heard.len() - VELOCITY_DOTS..].to_vec() }
+    m.stale = true
+}
+
+/// Draws Velocity: in to out as a line, the last notes as dots, and a band when chance is on.
+pub fn velocity_curve_show(mut v: ui.View<Msg>, m: Model, device: session.Device, w: f64, h: f64) {
+    let x = m.heard(device)
+    let p = x.params
+    let labels = ["${short_number(i.to_f64() / VELOCITY_STEPS.to_f64(), 2)}" for i in 0..=VELOCITY_STEPS]
+    let line = [velocity_curve_out(p, i.to_f64() / VELOCITY_STEPS.to_f64()) for i in 0..=VELOCITY_STEPS]
+    let series: Vec<poraui.ChartSeries> = [
+        poraui.ChartSeries { label: "Out", values: line, color: .Some(pora(if x.on { LINK } else { BUTTON_EDGE })) },
+    ]
+    if p[notefx.STRENGTH_RANDOM.to_u64()] > 0.0 {
+        let low = [velocity_curve_band(p, i.to_f64() / VELOCITY_STEPS.to_f64()).0 for i in 0..=VELOCITY_STEPS]
+        let high = [velocity_curve_band(p, i.to_f64() / VELOCITY_STEPS.to_f64()).1 for i in 0..=VELOCITY_STEPS]
+        series.push(poraui.ChartSeries { label: "Softest by chance", values: low, dashed: true, color: .Some(pora(DIM_TEXT)) })
+        series.push(poraui.ChartSeries { label: "Loudest by chance", values: high, dashed: true, color: .Some(pora(DIM_TEXT)) })
+    }
+    let data = poraui.ChartData.new(move labels, move series, poraui.core.ChartFormat.Fixed { places: 2 })
+        .with_range(.Some(0.0), .Some(1.0)).with_titles("Out", "In")
+    let spec = poraui.Chart {
+        width: w.to_f32(), height: h.to_f32(), stretch: true, curve: .Linear, points: false,
+        grid: true, axes: true, legend: false, tooltip: true, from_zero: true, animate: !m.prefs.calm,
+        line_width: 2.0
+    }
+    v.stack("velocity", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        v.describe(0, "Velocity, how hard the keys feel. Drag the ends or the middle of the line.")
+        poraui.line_chart(mut v, "velocity_line", "Velocity, in to out", data, poraui.ChartState.new(), pora_theme(m), spec, |_| { Msg.Hover { grab: .None } })
+        velocity_dots(mut v, m, x, w, h)
+        velocity_handles(mut v, x, w, h)
+    }
+}
+
+// Places a strength of 0 to 1 in the plot of the chart, with the room the axes take.
+priv fn velocity_spot(w: f64, h: f64, inn: f64, out: f64) -> (f64, f64) {
+    let left = 36.0
+    let bottom = 28.0
+    let top = 10.0
+    let right = 8.0
+    let wide = std.f64.max(1.0, w - left - right)
+    let high = std.f64.max(1.0, h - top - bottom)
+    (left + wide * std.f64.clamp(inn, 0.0, 1.0), top + high * (1.0 - std.f64.clamp(out, 0.0, 1.0)))
+}
+
+priv fn velocity_dots(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let notes = m.velocity_last_in(x)
+    let n = notes.len()
+    if n == 0 { return }
+    for i in 0..n {
+        let inn = notes[i]
+        let out = velocity_curve_out(x.params, inn)
+        let (sx, sy) = velocity_spot(w, h, inn, out)
+        // The newest is brightest.
+        let colour = if i + 1 == n { TEXT } else if i + 3 >= n { LINK } else { DIM_TEXT }
+        block(mut v, std.f64.round(sx) - 3.0, std.f64.round(sy) - 3.0, 7.0, 7.0, rgb(colour))
+    }
+}
+
+priv fn velocity_handles(mut v: ui.View<Msg>, x: session.Device, w: f64, h: f64) {
+    let p = x.params
+    let spots: [(f64, f64, str, u64); 3] = [
+        (p[notefx.STRENGTH_IN_FROM.to_u64()], velocity_curve_out(p, p[notefx.STRENGTH_IN_FROM.to_u64()]), "Softest out", 0),
+        (0.5, velocity_curve_out(p, 0.5), "Curve", 1),
+        (p[notefx.STRENGTH_IN_TO.to_u64()], velocity_curve_out(p, p[notefx.STRENGTH_IN_TO.to_u64()]), "Loudest out", 2),
+    ]
+    for (inn, out, name, at) in spots {
+        let (sx, sy) = velocity_spot(w, h, inn, out)
+        v.stack_at("handle", at, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            block(mut v, std.f64.round(sx) - 5.0, std.f64.round(sy) - 5.0, 11.0, 11.0, rgb(WHITE))
+            block(mut v, std.f64.round(sx) - 4.0, std.f64.round(sy) - 4.0, 9.0, 9.0, rgb(if x.on { LINK } else { BUTTON_EDGE }))
+            v.describe(ui.SELECTABLE, "$name of Velocity")
+        }
+    }
+}
+
+/// The handle of the Velocity picture under a point.
+pub fn Model.grab_velocity(m: Model, x: f64, y: f64) -> Grab {
+    let .Some(d) = m.dock else { return .None }
+    let .Some(found) = m.song.device(d.device) else { return .None }
+    if d.instrument || found.kind != catalog.NOTE_VELOCITY { return .None }
+    let device = m.heard(found.to_owned())
+    let .Some(c) = m.picture_plot(device) else { return .None }
+    // The chart fills the box around the plot, as `draw_effect_picture` gives it.
+    let box_x = c.x - PLOT_X
+    let box_y = c.y - PLOT_Y
+    let box_w = c.w + PLOT_X + 8.0
+    let box_h = c.h + PLOT_Y + 20.0
+    if x < box_x - VELOCITY_NEAR || x > box_x + box_w + VELOCITY_NEAR || y < box_y - VELOCITY_NEAR || y > box_y + box_h + VELOCITY_NEAR { return .None }
+    let p = device.params
+    let handles: [(f64, f64, u32); 3] = [
+        (p[notefx.STRENGTH_IN_FROM.to_u64()], velocity_curve_out(p, p[notefx.STRENGTH_IN_FROM.to_u64()]), notefx.STRENGTH_OUT_FROM),
+        (0.5, velocity_curve_out(p, 0.5), notefx.STRENGTH_CURVE),
+        (p[notefx.STRENGTH_IN_TO.to_u64()], velocity_curve_out(p, p[notefx.STRENGTH_IN_TO.to_u64()]), notefx.STRENGTH_OUT_TO),
+    ]
+    let best: Grab = .None
+    let near = VELOCITY_NEAR
+    for (inn, out, index) in handles {
+        let (sx, sy) = velocity_spot(box_w, box_h, inn, out)
+        let off = std.f64.max(std.f64.abs(x - (box_x + sx)), std.f64.abs(y - (box_y + sy)))
+        if off <= near {
+            near = off
+            best = .PictureHandle { id: device.id, index }
+        }
+    }
+    best
+}
+
+/// Moves a handle of the Velocity picture and writes the settings that fit.
+pub fn Model.drag_velocity(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) {
+    let .Some(found) = m.song.device(id) else { return }
+    if found.kind != catalog.NOTE_VELOCITY { return }
+    let .Some(c) = m.picture_plot(found.to_owned()) else { return }
+    let box_x = c.x - PLOT_X
+    let box_y = c.y - PLOT_Y
+    let box_w = c.w + PLOT_X + 8.0
+    let box_h = c.h + PLOT_Y + 20.0
+    let left = 36.0
+    let bottom = 28.0
+    let top = 10.0
+    let right = 8.0
+    let wide = std.f64.max(1.0, box_w - left - right)
+    let high = std.f64.max(1.0, box_h - top - bottom)
+    let inn = std.f64.clamp((t.x - box_x - left) / wide, 0.0, 1.0)
+    let out = std.f64.clamp(1.0 - (t.y - box_y - top) / high, 0.0, 1.0)
+    let fine = if d.shift { 0.1 } else { 1.0 }
+    if index == notefx.STRENGTH_OUT_FROM {
+        let _ = write_setting(mut m, id, notefx.STRENGTH_OUT_FROM, out)
+        let _ = write_setting(mut m, id, notefx.STRENGTH_IN_FROM, inn)
+    } else if index == notefx.STRENGTH_OUT_TO {
+        let _ = write_setting(mut m, id, notefx.STRENGTH_OUT_TO, out)
+        let _ = write_setting(mut m, id, notefx.STRENGTH_IN_TO, inn)
+    } else if index == notefx.STRENGTH_CURVE {
+        let .Some((_, old)) = m.setting(id, index) else { return }
+        let want = std.f64.clamp(old + (d.y - t.y) / high * 2.0 * fine, -1.0, 1.0)
+        let _ = write_setting(mut m, id, index, want)
+        if m.song.device(id) is .Some(now) && now.params[notefx.STRENGTH_FIXED.to_u64()] == 1.0 {
+            let _ = write_setting(mut m, id, notefx.STRENGTH_VALUE, out)
+        }
+    }
+}

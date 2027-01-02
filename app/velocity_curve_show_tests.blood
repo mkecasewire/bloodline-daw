@@ -1,0 +1,29 @@
+/// The Velocity picture against the mapping the effect uses.
+namespace app;
+
+priv fn velocity_defaults() -> Vec<f64> { [p.default for p in catalog.params(catalog.NOTE_VELOCITY)] }
+
+test "without a change the Velocity line is the diagonal" {
+    let p = velocity_defaults()
+    for i in 0..=20u64 {
+        let inn = i.to_f64() / 20.0
+        assert std.f64.abs(velocity_curve_out(p, inn) - inn) < 1.0e-9
+        let (low, high) = velocity_curve_band(p, inn)
+        assert std.f64.abs(low - inn) < 1.0e-9 && std.f64.abs(high - inn) < 1.0e-9
+    }
+}
+
+test "each Velocity dot lies on the line or in the band" {
+    let p = velocity_defaults()
+    p[notefx.STRENGTH_CURVE.to_u64()] = 0.4
+    p[notefx.STRENGTH_OUT_FROM.to_u64()] = 0.1
+    p[notefx.STRENGTH_OUT_TO.to_u64()] = 0.9
+    p[notefx.STRENGTH_RANDOM.to_u64()] = 0.15
+    for inn in [0.0f64, 0.12, 0.37, 0.5, 0.81, 1.0] {
+        let mid = velocity_curve_out(p, inn)
+        assert velocity_dot_fits(p, inn, mid)
+        let (low, high) = velocity_curve_band(p, inn)
+        assert velocity_dot_fits(p, inn, low) && velocity_dot_fits(p, inn, high)
+        assert !velocity_dot_fits(p, inn, std.f64.clamp(high + 0.05, 0.0, 1.0)) || high >= 0.999
+    }
+}
