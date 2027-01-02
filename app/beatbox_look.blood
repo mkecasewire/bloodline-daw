@@ -242,11 +242,28 @@ priv fn beatbox_group(mut v: ui.View<Msg>, m: Model, p: BeatboxPlan, i: u64) {
                     }
                 }
             }
+            let from = v.decl.kind.len()
             poraui.select(mut v, "drum", "Drum", x.picks[i], theme, poraui.Picker { width: inner.to_f32(), menu_width: 132.0, rows: BEATBOX_DRUMS.len(), row_height: 24.0 }) { move event =>
                 Msg.BeatboxPick { group: i, event }
             }
+            beatbox_says_group(mut v, from, i)
         }
     } }
+}
+
+// PoraUI tells a screen reader the chosen drum and whether the list is open, but not of which group. This adds it to what was drawn since the node `from`.
+priv fn beatbox_says_group(mut v: ui.View<Msg>, from: u64, group: u64) {
+    for i in 0..v.decl.marks.len() {
+        let k = v.decl.marks[i]
+        if k.node.to_u64() < from { continue }
+        let at = k.value_at.to_u64()
+        let was = (std.text.from_utf8_slice(v.decl.bytes[at..at + k.value_len.to_u64()]) ?? "").clone()
+        if was != "Collapsed" && was != "Expanded" { continue }
+        let says = "Drum of group ${group + 1}, $was"
+        v.decl.marks[i].value_at = v.decl.bytes.len().to_u32()
+        v.decl.marks[i].value_len = says.len().to_u32()
+        v.decl.bytes.push_bytes(says)
+    }
 }
 
 priv fn beatbox_choice(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool, msg: BeatboxMsg) {

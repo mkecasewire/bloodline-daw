@@ -176,6 +176,17 @@ test "the cards stand where a dropped hit looks for them, and every group has it
     }
 }
 
+test "a screen reader hears of which group a select is the drum" {
+    let (r, id) = beatboxing()
+    assert take_beatbox(mut r.m, id, BEATBOX_WORDS)
+    r.redraw()
+    let bytes = Vec.filled<u8>(30000, 0)
+    let _ = r.s.copy_names(mut bytes)
+    let said = ["${spoken_part(bytes, n.label_at, n.label_len)}: ${spoken_part(bytes, n.value_at, n.value_len)}" for n in r.s.controls]
+    let drums = [s.clone() for s in said if s.contains("Drum of group")]
+    assert drums.len() == 4 && drums[0] == "Kick: Drum of group 1, Collapsed" && drums[3].ends_with("Drum of group 4, Collapsed")
+}
+
 test "the lines in the wave show where the hits go" {
     let (r, id) = beatboxing()
     assert take_beatbox(mut r.m, id, BEATBOX_WORDS)
