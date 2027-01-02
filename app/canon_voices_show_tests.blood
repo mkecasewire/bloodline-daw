@@ -85,6 +85,12 @@ test "the picture of a canon takes the notes of the cell that plays, and none wh
     assert canon_song(r.m).keys.len() == 6
     assert r.m.set_playing([track.to_f64(), -1.0, 0.0, 0.0, 0.0, 0.0])
     assert canon_song(r.m).keys.is_empty()
+    // Half way through a cell of four beats, whatever the song has there.
+    let row = r.m.song.add_row("Row") ?? 0
+    let cell = r.m.song.set_cell_notes(row, track, "Cell", 4.0, [notes.Note { start: i.to_f64(), length: 0.5, pitch: 70 + i.to_i32() } for i in 0..4u64]) ?? 0
+    assert cell != 0 && r.m.set_playing([track.to_f64(), cell.to_f64(), 0.55, 0.0, 0.0, 0.0])
+    let line = canon_line_now(r.m)
+    assert [n.pitch for n in line.keys] == [70, 71, 72] && line.place is .Cell
     assert r.m.set_playing([])
     assert r.m.song.set_track_mute(track, true)
     assert canon_song(r.m).keys.is_empty()
