@@ -1,9 +1,11 @@
-/// The four voices of Drone, each a ring that can be dragged to change its level.
+/// The four voices of Drone, each a ring that can be dragged to change its level, inside the ring of sparks of `drone_show.blood`.
 namespace app;
 
 /// The width and height that it is drawn for.
-pub const DRONE_FACE: (f64, f64) = (860.0, 480.0)
+pub const DRONE_FACE: (f64, f64) = (948.0, 540.0)
 
+// The middle of the rings and of the sparks around them.
+priv const DRONE_CENTRE: (f64, f64) = (220.0, 194.0)
 priv const DRONE_GOLD: u32 = 0xffce79
 priv const DRONE_LETTERS: u32 = 0xe1eaf4
 priv const DRONE_COLOURS: [u32; 4] = [0xffdc89, 0x86d9dc, 0xff9870, 0xb7bdff]
@@ -21,18 +23,17 @@ priv struct DroneRing {
 priv fn drone_ring(p: [f64], layer: u64, seconds: f64) -> DroneRing {
     let wander = p[catalog.DRONE_WANDER.to_u64()]
     let threat = p[catalog.DRONE_THREAT.to_u64()]
-    let period = [31.83f64, 13.71, 54.73, 7.47][layer]
-    let phase = if wander > 0.0 { std.f64.fract(seconds / period) } else { 0.0 }
+    let phase = if wander > 0.0 { std.f64.fract(seconds / DRONE_PERIODS[layer]) } else { 0.0 }
     let angle = std.f64.TAU * (phase + [0.61f64, 0.09, 0.81, 0.38][layer])
     let detune = match layer {
         0 => (0.0022 * wander + 0.0015 * wander * std.f64.sin(std.f64.TAU * seconds / 13.71) + 0.038 * threat * threat) / 0.0417
         3 => (0.73 * threat + 0.018 * wander * std.f64.sin(std.f64.TAU * seconds / 54.73)).abs() / 0.748
         _ => 0.0
     }
-    let shift = 6.0 * wander + 6.0 * detune
+    let shift = 4.0 * wander + 4.0 * detune
     DroneRing {
-        centre: ui.canvas.Pt.new((166.0 + shift * std.f64.cos(angle)).to_f32(), (156.0 + shift * std.f64.sin(angle)).to_f32())
-        radius: 46.0 + 27.0 * layer.to_f32()
+        centre: ui.canvas.Pt.new((DRONE_CENTRE.0 + shift * std.f64.cos(angle)).to_f32(), (DRONE_CENTRE.1 + shift * std.f64.sin(angle)).to_f32())
+        radius: 34.0 + 17.0 * layer.to_f32()
         angle, strength: drone_level(p, layer, seconds)
     }
 }
@@ -54,40 +55,34 @@ priv fn drone_light(mut c: ui.canvas.Ctx, ring: DroneRing, ink: u32, held: bool,
         drone_band(mut c, p, r, 1.5, ink, if held { 0.9 } else { 0.32 })
         return
     }
-    let width = 1.0 + 12.0 * amount
-    drone_band(mut c, p, r, width + 14.0, ink, 0.06)
-    drone_band(mut c, p, r, width + 6.0, ink, 0.12)
+    let width = 1.0 + 7.0 * amount
+    drone_band(mut c, p, r, width + 9.0, ink, 0.06)
+    drone_band(mut c, p, r, width + 4.0, ink, 0.12)
     drone_band(mut c, p, r, width, ink, if held { 0.92 } else { 0.32 + amount * 0.35 })
     drone_band(mut c, p, r + 0.5 * width, 1.25, ink, 1.0)
     c.arc(p, r, (ring.angle - 0.95).to_f32(), ring.angle.to_f32(), ui.canvas.StrokeStyle { width, ink: rgb(ink) })
     let spark = drone_point(p, r, ring.angle)
-    drone_band(mut c, spark, 6.0, 12.0, ink, 0.16)
-    drone_band(mut c, spark, 3.6, 7.2, ink, 1.0)
-    drone_band(mut c, spark, 2.0, 4.0, 0xfff9e6, 1.0)
+    drone_band(mut c, spark, 4.5, 9.0, ink, 0.16)
+    drone_band(mut c, spark, 2.8, 5.6, ink, 1.0)
+    drone_band(mut c, spark, 1.5, 3.0, 0xfff9e6, 1.0)
 }
 
 priv fn drone_display(mut v: ui.View<Msg>, m: Model, x: session.Device) {
-    let seconds = if x.on { m.position() } else { 0.0 }
+    let seconds = if x.on { m.face.drone.at } else { 0.0 }
     let rings = [drone_ring(x.params, i, seconds) for i in 0..4u64]
     let id = x.id
     let over = if m.drag is .Some(d) { d.grab } else { m.hover }
-    v.stack("orbits", ui.Box { w: px(332.0), h: px(312.0) }) { mut v =>
-        write(mut v, "DRONE", 138.0, 147.0, 56.0, 18.0, DRONE_GOLD, ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center))
-        v.canvas_static("rings", ui.Size { w: 332.0, h: 312.0 }, |mut c| {
-            let centre = ui.canvas.Pt.new(166.0, 156.0)
-            drone_band(mut c, centre, 152.0, 1.0, 0x344357, 1.0)
-            for tick in 0..72u64 {
-                let angle = tick.to_f64() * std.f64.TAU / 72.0
-                let major = tick % 6 == 0
-                let inner = drone_point(centre, if major { 142.0 } else { 147.0 }, angle)
-                c.line(inner, drone_point(centre, 150.0, angle), ui.canvas.StrokeStyle { width: 1.0, ink: rgb(if major { DRONE_GOLD } else { 0x526276 }) })
-            }
+    v.stack("orbits", ui.Box { w: px(440.0), h: px(388.0) }) { mut v =>
+        write(mut v, "DRONE", DRONE_CENTRE.0 - 24.0, DRONE_CENTRE.1 - 8.0, 48.0, 16.0, DRONE_GOLD, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
+        drone_show(mut v, m, x, 440.0, 388.0)
+        v.canvas_static("rings", ui.Size { w: 440.0, h: 388.0 }, |mut c| {
+            let centre = ui.canvas.Pt.new(DRONE_CENTRE.0.to_f32(), DRONE_CENTRE.1.to_f32())
             for i in 0..rings.len() {
                 let held = over is .Handle { id: device, up: .Some(index), .. } && device == id && index == DRONE_LAYERS[i].0
                 drone_light(mut c, rings[i], DRONE_COLOURS[i], held, x.on)
             }
-            drone_band(mut c, centre, 29.0, 1.0, DRONE_GOLD, 0.22)
-            sweep(mut c, centre, 29.0, 0.0, m.travel_now(x, catalog.DRONE_LEVEL), 2.0, DRONE_GOLD)
+            drone_band(mut c, centre, 25.0, 1.0, DRONE_GOLD, 0.22)
+            sweep(mut c, centre, 25.0, 0.0, m.travel_now(x, catalog.DRONE_LEVEL), 2.0, DRONE_GOLD)
         })
     }
     // Pick the nearest visible circumference, including the offset of a detuned layer.
@@ -139,39 +134,39 @@ priv fn drone_envelope(mut v: ui.View<Msg>, m: Model, x: session.Device) {
 pub fn draw_drone_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let (w, h) = DRONE_FACE
     block(mut v, 0.0, 0.0, w, h, rgb(0x080e18))
-    for left in [8.0f64, 616.0] {
-        block(mut v, left, 8.0, 236.0, 328.0, rgb(0x111c2b))
+    for left in [8.0f64, 704.0] {
+        block(mut v, left, 8.0, 236.0, 388.0, rgb(0x111c2b))
         block(mut v, left, 8.0, 236.0, 1.0, rgb(0x314055))
     }
-    block(mut v, 8.0, 344.0, 844.0, 128.0, rgb(0x111c2b))
-    block(mut v, 8.0, 344.0, 844.0, 1.0, rgb(0x314055))
-    block(mut v, 430.0, 355.0, 1.0, 106.0, rgb(0x344357))
+    block(mut v, 8.0, 404.0, 932.0, 128.0, rgb(0x111c2b))
+    block(mut v, 8.0, 404.0, 932.0, 1.0, rgb(0x314055))
+    block(mut v, 452.0, 415.0, 1.0, 106.0, rgb(0x344357))
     drone_section_label(mut v, "CHARACTER", 28.0, 24.0, 190.0)
-    drone_section_label(mut v, "LAYERS", 636.0, 24.0, 190.0)
-    drone_section_label(mut v, "ENVELOPE", 28.0, 354.0, 190.0)
-    drone_section_label(mut v, "PLAYING AND OUTPUT", 455.0, 354.0, 300.0)
-    write(mut v, "Drag a ring up or down to set its level", 254.0, 319.0, 352.0, 16.0, 0xaabbd1, ui.Font.aligned(11.0, 0, .Center))
-    at_place(mut v, 1, 264.0, 6.0) { mut v => drone_display(mut v, m, x) }
+    drone_section_label(mut v, "LAYERS", 724.0, 24.0, 190.0)
+    drone_section_label(mut v, "ENVELOPE", 28.0, 414.0, 190.0)
+    drone_section_label(mut v, "PLAYING AND OUTPUT", 478.0, 414.0, 300.0)
+    write(mut v, "Drag a ring up or down to set its level", 704.0, 370.0, 236.0, 16.0, 0xaabbd1, ui.Font.aligned(11.0, 0, .Center))
+    at_place(mut v, 1, 254.0, 8.0) { mut v => drone_display(mut v, m, x) }
     let main: [(u32, str); 4] = [(catalog.DRONE_BRIGHT, "Brightness"), (catalog.DRONE_THREAT, "Threat"), (catalog.DRONE_WANDER, "Wander"), (catalog.DRONE_LEVEL, "Level")]
     for i in 0..4u64 {
-        let y = 117.0 + 134.0 * (i / 2).to_f64()
+        let y = 130.0 + 166.0 * (i / 2).to_f64()
         let dx = 106.0 * (i % 2).to_f64()
         let (index, name) = main[i]
         at_place(mut v, 10 + i, 24.0 + dx, y - 55.0) { mut v =>
             picture_knob(mut v, m, x, index, name, "knob-black-64", 76.0, 100.0, DRONE_LETTERS)
         }
-        at_place(mut v, 20 + i, 630.0 + dx, y - 46.0) { mut v =>
+        at_place(mut v, 20 + i, 718.0 + dx, y - 46.0) { mut v =>
             picture_knob(mut v, m, x, DRONE_LAYERS[i].0, DRONE_LAYERS[i].1, "knob-black-64", 58.0, 100.0, DRONE_COLOURS[i])
         }
     }
-    at_place(mut v, 2, 227.0, 385.0) { mut v => drone_envelope(mut v, m, x) }
+    at_place(mut v, 2, 227.0, 445.0) { mut v => drone_envelope(mut v, m, x) }
     let lower: [(u32, str, f64); 5] = [
         (catalog.DRONE_RISE, "Fade in", 20.0), (catalog.DRONE_FADE, "Fade out", 120.0)
-        (catalog.DRONE_WIDTH, "Width", 462.0), (catalog.DRONE_WHEEL, "Wheel", 596.0), (catalog.DRONE_VELOCITY, "Velocity", 730.0)
+        (catalog.DRONE_WIDTH, "Width", 500.0), (catalog.DRONE_WHEEL, "Wheel", 648.0), (catalog.DRONE_VELOCITY, "Velocity", 796.0)
     ]
     for i in 0..lower.len() {
         let (index, name, left) = lower[i]
-        at_place(mut v, 30 + i, left, 375.0) { mut v =>
+        at_place(mut v, 30 + i, left, 435.0) { mut v =>
             picture_knob(mut v, m, x, index, name, "knob-black-64", 50.0, 96.0, DRONE_LETTERS)
         }
     }

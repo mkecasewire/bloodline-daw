@@ -23,6 +23,9 @@ takes the marks away.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
   a trumpet plays the trumpet part and a flute plays the flute part. If a note is out of reach, Bloodline picks
   a sound that can play the whole part. Songs you already saved keep their sounds. See [Import MIDI](import.md).
+- **Watch the four layers of Drone.** Around its rings turns a ring of sparks. Each layer adds as many as its level, in its own
+  colour. **Wander** moves them off their path, **Threat** makes the ring uneven and **Sparks** fly off. It grows with the loudness of
+  the track and rests in silence. Choose **Window** in the title of [Drone](each-instrument.md).
 - **Make a recorded move easier to edit.** Right-click an [automation lane](automation.md) or a stretch of it and choose
   **Fewer points…**. Compare the two lines and see the largest difference before you apply the change.
 - **Find a sound by ear.** Hold **Alt** and drag along the numbers on the ruler to hear short pieces of your
