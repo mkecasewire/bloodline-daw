@@ -13,8 +13,8 @@ pub struct CanonHand {
     first: Option<f64> = .Some(0.0)
 }
 
-// The beat for keys played by hand. While the song stands still, time goes on at its tempo.
-fn Model.canon_beat(m: Model) -> f64 {
+/// The beat for keys played by hand. While the song stands still, time goes on at its tempo.
+pub fn Model.canon_beat(m: Model) -> f64 {
     if m.clock.playing { m.playhead() } else { m.clock.now.to_f64() / 1000000000.0 * m.bpm().at(m.playhead()) / 60.0 }
 }
 
@@ -28,6 +28,7 @@ pub fn Model.canon_key(mut m: Model, on: bool) -> bool {
     for h in m.live_play.held { if h { down += 1 } }
     let from = if on && (again || (down <= 1 && at - x.up >= notefx.CANON_PAUSE)) { at } else { x.from }
     m.live_play.canon = CanonHand { on: x.on || on, from, up: at, playing: m.clock.playing, first: if on && down <= 1 { .None } else { x.first } }
+    m.canon_remember(at)
     m.dock is .Some(d) && m.song.device(d.device) is .Some(e) && e.kind is catalog.NOTE_CANON | catalog.NOTE_PATTERN
 }
 

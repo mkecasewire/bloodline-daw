@@ -314,3 +314,20 @@ pub fn Session.notes_around(s: Session, track: u32, id: u32) -> Option<(Vec<(f64
     let after = note_rows(s.lists, p, Take {}, ends)
     .Some(([(r[0], r[1], r[2].to_u32()) for r in before[t]], [(r[0], r[1], r[2].to_u32()) for r in after[t]]))
 }
+
+/// Where a line is played that a canon follows: in the song, in a cell, which has no chords, or by hand at a beat where the song stands still.
+@derive(Copy)
+pub enum CanonPlace { Song, Cell, Still { beat: f64 } }
+
+/// What comes out of a canon up to beat `to`, with the key and the chords that it hears in that place.
+pub fn Session.canon_notes(s: Session, xs: [notes.Note], values: [f64], to: f64, place: CanonPlace) -> Vec<notes.Note> {
+    if xs.is_empty() { return [] }
+    let course = harmonies(s.p, !(place is .Cell))
+    if place is .Still { beat } {
+        // The chord that is there holds for every voice.
+        let now = course[0].1
+        for (at, word) in course { if at <= beat { now = word } }
+        course = [(0.0, now)]
+    }
+    play_through(.Canon, xs, values, [(notefx.SONG_HARMONY, course)], 0.0, to, Tempo.steady(120.0))
+}

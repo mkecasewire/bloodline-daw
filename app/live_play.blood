@@ -53,6 +53,7 @@ pub struct LivePlay {
     ornament: OrnamentHand = OrnamentHand {}
     canon: CanonHand = CanonHand {}
     smooth: SmoothHand = SmoothHand {}
+    canon_played: CanonPlayed = CanonPlayed {}
 }
 
 // The track that was chosen last, by itself or by one of its clips.

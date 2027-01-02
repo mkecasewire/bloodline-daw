@@ -75,6 +75,8 @@ takes the marks away.
   its old and new levels. Drag **How much** to hear as little or as much of the change as you want.
 - **Listen before cutting at hits.** Click a piece or press 1 to 9. Drag the top of a line to move a cut,
   double-click to add one, or right-click to take it away. See [The arrangement](arrangement.md).
+- **See the voices of Canon.** Compare your notes with the voices below them. A thicker note is louder. When
+  **Fit the chords** changes a pitch, the small name shows the original note. See [Effects](effects.md).
 
 - **Try real instruments while the song plays.** Choosing another bass, piano or brass section in the panel of a
   [blood-sound instrument](each-instrument.md) no longer interrupts the music.

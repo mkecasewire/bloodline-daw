@@ -1,0 +1,209 @@
+/// Canon: a lane for what is played and one for each voice, with the notes that the effect lets out.
+namespace app;
+
+/// How many beats before the newest note are drawn, and how many after it at least.
+priv const CANON_BEATS: f64 = 4.0
+
+/// The line that the voices follow now. `shown` is where its keys begin: what lies before only says how the line began.
+/// Nothing sounds after `end`. Voices may still follow the lines in `earlier`, although a new one has begun.
+struct CanonKeys { keys: Vec<notes.Note> = [], shown: f64 = 0.0, now: f64 = 0.0, place: session.CanonPlace = .Song, end: f64 = std.f64.INFINITY, earlier: Vec<Vec<notes.Note>> = [] }
+
+/// The notes that the effect has had up to now, in order, and the beat that is now. They are all of them, from the first one of the track:
+/// the plan, too, runs a track through its effects from there, wherever playback begins.
+struct CanonSong { keys: Vec<notes.Note> = [], now: f64 = 0.0, cell: bool = false, end: f64 = std.f64.INFINITY }
+
+/// The notes of the song, or of the cell that the track plays. None while the track is stopped or silent.
+priv fn canon_song(m: Model) -> CanonSong {
+    let out = CanonSong { now: m.key_beat() }
+    let .Some(d) = m.dock else { return out }
+    let .Some(t) = m.song.track(d.track) else { return out }
+    let state = m.playing(d.track)
+    if m.clock.playing && (state.now < 0.0 || !m.song.project().audible(t)) { return out }
+    if m.clock.playing && state.now > 0.0 {
+        out.cell = true
+        if m.song.cell_of(state.now.to_u32()) is .Some(c) && c.clip is .Some(x) {
+            out.now = state.progress * x.dur
+            // A cell is played through its effects up to its end, and every pass begins anew.
+            out.end = x.dur
+            out.keys = m.song.thrown_cell_notes(x)
+        }
+    } else {
+        for c in m.song.project().clips {
+            if c.track == d.track && c.mute.is_none() && c.start <= out.now { out.keys.append_move(m.song.thrown_notes(c)) }
+        }
+    }
+    let now = out.now
+    out.keys.retain({ n => n.start <= now })
+    out.keys.sort_by { a, b => if a.start == b.start { a.pitch.cmp(b.pitch) } else { a.start.cmp(b.start) } }
+    out
+}
+
+priv fn canon_line_now(m: Model) -> CanonKeys {
+    let out = CanonKeys {}
+    let all: Vec<notes.Note> = []
+    let hand: view CanonPlayed = m.live_play.canon_played
+    // Keys that play another track do not go through this effect.
+    if !hand.keys.is_empty() && m.dock is .Some(d) && d.track == hand.track {
+        out.now = m.canon_beat()
+        if !m.clock.playing { out.place = .Still { beat: m.marker } }
+        // A key that is down goes on past the edge of the picture.
+        let open = std.f64.floor(out.now) + CANON_BEATS
+        all = [notes.Note { length: if n.length == std.f64.INFINITY { std.f64.max(1.0, open - n.start) } else { n.length }, ..n } for n in hand.keys]
+    } else {
+        let song = canon_song(m)
+        out.now = song.now
+        out.end = song.end
+        if song.cell { out.place = .Cell }
+        all = song.keys.clone()
+    }
+    let lines = canon_lines(all)
+    if lines.is_empty() { return out }
+    let last = lines.pop() ?? []
+    out.shown = last[0].start
+    out.keys = move last
+    let (p, from) = (canon_settings(m), canon_left(out))
+    lines.retain { x => !p.is_empty() && canon_through(x, p) > from }
+    out.earlier = move lines
+    out
+}
+
+// The first beat that can be in the picture.
+priv fn canon_left(line: CanonKeys) -> f64 {
+    std.f64.max(line.keys[line.keys.len() - 1].start, std.f64.floor(line.now) - CANON_BEATS) - CANON_BEATS
+}
+
+// The keys of a line that a voice still needs to play from beat `from` on, so that a long line costs no more than a short one. The key that
+// the line began with stands in front of them, because the voice may turn around it.
+priv fn canon_needed(keys: [notes.Note], lag: f64, half: bool, from: f64) -> Vec<notes.Note> {
+    if half {
+        // A voice that is half as fast counts from the first beat and takes no more keys after a while, so then it ends. Until then it needs
+        // all of them: a gap would begin a new line.
+        let longest = 0.0f64
+        for n in keys { longest = std.f64.max(longest, n.length) }
+        return if from > keys[0].start + lag + 2.0 * (notefx.CANON_HALF + longest) { [] } else { keys.to_vec() }
+    }
+    let k = keys.find_index({ n => n.start + n.length + lag > from }) ?? keys.len
+    if k == 0 || k == keys.len { return keys[k..].to_vec() }
+    let out = [notes.Note { start: keys[k].start - 0.5, length: 0.5, pitch: keys[0].pitch, velocity: keys[0].velocity }]
+    out.append_move(keys[k..].to_vec())
+    out
+}
+
+// What one voice plays of all lines from beat `from` to beat `to`.
+priv fn canon_all_notes(song: session.Session, line: CanonKeys, p: [f64], voice: u64, fit: bool, from: f64, to: f64) -> Vec<notes.Note> {
+    let out: Vec<notes.Note> = []
+    for keys in line.earlier { out.append_move(canon_voice_notes(song, CanonKeys { shown: keys[0].start, keys: keys.clone(), now: line.now, place: line.place, end: line.end }, p, voice, fit, from, to)) }
+    out.append_move(canon_voice_notes(song, line, p, voice, fit, from, to))
+    out.sort_by { a, b => a.start.cmp(b.start) }
+    out
+}
+
+/// What one voice plays of a line from beat `from` to beat `to`, without what it makes of notes before `shown`.
+priv fn canon_voice_notes(song: session.Session, line: CanonKeys, p: [f64], voice: u64, fit: bool, from: f64, to: f64) -> Vec<notes.Note> {
+    if line.keys.is_empty() || p[voice * 4 + 2] == 0.0 { return [] }
+    let settings = p.to_vec()
+    for i in 0..3u64 { if i != voice { settings[i * 4 + 2] = 0.0 } }
+    if !fit { settings[catalog.CANON_FIT.to_u64()] = 0.0 }
+    let lag = p[voice * 4]
+    let keys = canon_needed(line.keys, lag, p[voice * 4 + 3] == 2.0, from)
+    if keys.is_empty() { return [] }
+    // What stands in front of the keys was no key of this moment. The effect rounds the beat of a voice to its frames, also down.
+    let begin = lag - 0.001 + if keys[0].start == line.keys[0].start { line.shown } else { keys[1].start }
+    let out = song.canon_notes(keys, settings, std.f64.min(to, line.end), line.place)
+    out.retain { x => x.start >= begin && x.start < to && x.start + x.length > from }
+    // Each isolated pass also plays the source. A simultaneous unison only sounds once.
+    let source = [(n.start, n.pitch) for n in line.keys if n.start >= begin]
+    out.retain { x => !source.view_of().any({ n => n.0 == x.start && n.1 == x.pitch }) }
+    out.sort_by { a, b => a.start.cmp(b.start) }
+    out
+}
+
+/// The part of the line that is drawn. It stands still from one note to the next, and goes on by the beat when no more come.
+priv fn canon_window(line: CanonKeys, p: [f64]) -> (f64, f64) {
+    if line.keys.is_empty() { return (0.0, CANON_BEATS) }
+    let left = canon_left(line)
+    let shown = if line.earlier.is_empty() { line.shown } else { line.earlier[0][0].start }
+    let lag = 0.0f64
+    for i in 0..3u64 { if p[i * 4 + 2] > 0.0 { lag = std.f64.max(lag, p[i * 4]) } }
+    (std.f64.max(shown, left), left + lag + 2.0 * CANON_BEATS)
+}
+
+priv fn canon_voices_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let line = canon_line_now(m)
+    let (from, to) = canon_window(line, x.params)
+    let few = if line.keys.len() > 8 { line.keys[line.keys.len() - 8..].to_vec() } else { line.keys.clone() }
+    let stamp = mix(mix(mix(mix(note_picture_stamp(few, x, w, h), m.song.revision()), from.to_bits()), line.keys.len()), line.earlier.len())
+    let .Some(memo) = v.begin_memo("canon", stamp) else { return }
+    let rows: Vec<Vec<notes.Note>> = [[]]
+    for keys in line.earlier { rows[0].append_move(keys.clone()) }
+    rows[0].append_move(line.keys.clone())
+    let plain: Vec<Vec<notes.Note>> = [[]]
+    for i in 0..3u64 {
+        let out = if x.on { canon_all_notes(m.song, line, x.params, i, true, from, to) } else { [] }
+        plain.push(if !out.is_empty() && x.params[catalog.CANON_FIT.to_u64()] == 1.0 && !m.song.chords().is_empty() { canon_all_notes(m.song, line, x.params, i, false, from, to) } else { [] })
+        rows.push(move out)
+    }
+    rows[0].retain({ n => n.start + n.length > from })
+    // When the last voice is through, nothing plays any more.
+    let end = from
+    for row in rows { for n in row { end = std.f64.max(end, n.start + n.length) } }
+    canon_animated_list(mut v, m, rows, plain, from, std.f64.clamp(end - from, CANON_BEATS, to - from), w, h)
+    v.end_memo(move memo)
+}
+
+// The name of the key that a note would have without "Fit the chords", if that changed it.
+priv fn canon_was(n: notes.Note, plain: [notes.Note], fitted: [notes.Note]) -> Option<i32> {
+    let best: Option<i32> = .None
+    for p in plain {
+        if p.start != n.start { continue }
+        if p.pitch == n.pitch { return .None }
+        if fitted.any({ f => f.start == p.start && f.pitch == p.pitch }) { continue }
+        if best is .Some(b) && (b - n.pitch).abs() <= (p.pitch - n.pitch).abs() { continue }
+        best = .Some(p.pitch)
+    }
+    best
+}
+
+// The keys from the bottom of a lane to its top, the same in all lanes: four octaves, and more by the octave where the notes need it.
+priv fn canon_range(rows: Vec<Vec<notes.Note>>) -> (f64, f64) {
+    let (low, high) = (36i32, 84i32)
+    for row in rows { for n in row {
+        while n.pitch < low { low -= 12 }
+        while n.pitch > high { high += 12 }
+    } }
+    (low.to_f64(), high.to_f64())
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+priv fn canon_animated_list(mut v: ui.View<Msg>, m: Model, rows: Vec<Vec<notes.Note>>, plain: Vec<Vec<notes.Note>>, from: f64, span: f64, w: f64, h: f64) {
+    let row_sid = v.style(ui.Style { bg: .Some(rgb(FIELD)), border: .Some(rgb(RULE)), border_w: 1.0, fade_enter: !m.prefs.calm, blocks_input: false })
+    let dot_sid = v.style(ui.Style { bg: .Some(rgb(LINK)), corners: .Capsule, blocks_input: false })
+    let txt_sid = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MEDIUM), color: .Some(rgb(TEXT)) })
+    let high = (h - 12.0) / 4.0
+    let scale = (w - 68.0) / span
+    let (lowest, highest) = canon_range(rows)
+    v.col("voices", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+        for i in 0..rows.len() {
+            v.row_ix(i, ui.Box { w: .Fill, h: px(high), gap: 4.0, align: .Center, style: row_sid }) { mut v =>
+                v.rect("dot", ui.Box { w: px(6.0), h: px(6.0), style: dot_sid })
+                v.decorative()
+                v.text_box("item", if i == 0 { "Played" } else { "Voice $i" }, px(44.0), px(16.0), txt_sid)
+                v.stack("lane", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    block(mut v, 0.0, high / 2.0, w - 68.0, 1.0, rgb(RULE))
+                    let next_label = 0.0f64
+                    for n in rows[i] {
+                        let left = std.f64.max(0.0, n.start - from) * scale
+                        let wide = std.f64.min(n.start + n.length - from, span) * scale - left
+                        let y = 4.0 + (high - 22.0) * (1.0 - (n.pitch.to_f64() - lowest) / (highest - lowest))
+                        let thick = 2.0 + n.velocity * 5.0
+                        block(mut v, left, y, std.f64.max(1.0, wide), thick, rgb(if i == 0 { TEXT } else { LINK }))
+                        if left >= next_label && left + 36.0 < w - 68.0 && canon_was(n, plain[i], rows[i]) is .Some(was) {
+                            write(mut v, "·${m.pitch_text(was)}", left, high - 14.0, 36.0, 13.0, DIM_TEXT, ui.Font.sized(10.0, 0))
+                            next_label = left + 36.0
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

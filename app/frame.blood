@@ -98,6 +98,7 @@ pub fn step_surface(
     if lift_wake is .Some(soon) { h.wakeup = sooner(h.wakeup, soon) }
     if sign_wake is .Some(soon) { h.wakeup = sooner(h.wakeup, soon) }
     if s.model.echo_wake() is .Some(soon) { h.wakeup = sooner(h.wakeup, soon) }
+    if s.model.canon_wake() is .Some(soon) { h.wakeup = sooner(h.wakeup, soon) }
     // The playhead moves on every frame, and so does the view while a drag scrolls it.
     if s.model.starts.heard.is_some() || s.model.starts.queued.is_some() || s.model.clock.playing || s.model.drag_scrolls() || s.model.notes_scroll() || s.model.fades() || s.model.rotor.turns || s.model.space_shines() || s.model.rotary_flies() || s.model.chain_ready() || s.model.drums_show_live() { h.wakeup = .Now }
     if s.model.point_tour(s.surface) { s.model.stale = true; h.wakeup = .Now }
