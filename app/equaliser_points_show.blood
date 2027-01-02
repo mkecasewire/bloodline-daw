@@ -72,20 +72,20 @@ pub fn draw_eq_points_panel(mut v: ui.View<Msg>, m: Model) {
     let heard_db = eq_heard_db(m, x)
     poraui.popover(mut v, "eq-point", theme, eq_points_spec(m, hx, hy), Msg.EqPoints { msg: .Close }) { mut v =>
         poraui.text(mut v, "title", "Band ${band + 1}", theme, poraui.Text { size: 12.0, face: ui.FACE_SEMIBOLD, width: .Fill })
-        poraui.text(mut v, "freq-name", "Frequency", theme, poraui.Text { size: 11.0, muted: true })
+        poraui.text(mut v, "freq-name", "Frequency", theme, poraui.Text { size: 11.0, muted: true, width: .Fill })
         poraui.number_field(mut v, "freq", "Frequency", freq, theme, poraui.Input { size: .Sm }, { move event => Msg.EqPoints { msg: .Freq { event } } })
         if !gain_idle {
-            poraui.text(mut v, "gain-name", "Gain", theme, poraui.Text { size: 11.0, muted: true })
+            poraui.text(mut v, "gain-name", "Gain", theme, poraui.Text { size: 11.0, muted: true, width: .Fill })
             poraui.number_field(mut v, "gain", "Gain", gain, theme, poraui.Input { size: .Sm }, { move event => Msg.EqPoints { msg: .Gain { event } } })
         }
-        poraui.text(mut v, "width-name", "Width", theme, poraui.Text { size: 11.0, muted: true })
+        poraui.text(mut v, "width-name", "Width", theme, poraui.Text { size: 11.0, muted: true, width: .Fill })
         poraui.number_field(mut v, "width", "Width", width, theme, poraui.Input { size: .Sm }, { move event => Msg.EqPoints { msg: .Width { event } } })
         v.row("shape-on", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
             button(mut v, "eq-shape", shape, .Plain, 88.0, 23.0, false, Msg.EqPoints { msg: .NextShape })
             button(mut v, "eq-on", if on { "Band on" } else { "Band off" }, if on { .On } else { .Plain }, 62.0, 23.0, false, Msg.EqPoints { msg: .Toggle })
         }
         if heard_db is .Some(db) {
-            poraui.text(mut v, "heard", "Heard ${short_number(db, 1)} dB", theme, poraui.Text { size: 11.0, muted: true })
+            poraui.text(mut v, "heard", "Heard ${short_number(db, 1)} dB", theme, poraui.Text { size: 11.0, muted: true, width: .Fill })
         }
         v.row("behind", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
             if x.kind == catalog.LARGE_EQ {
