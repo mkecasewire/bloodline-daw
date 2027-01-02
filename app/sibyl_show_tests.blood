@@ -1,0 +1,15 @@
+namespace app;
+
+test "a switched off Sibyl destination has no beam and slow B runs seven octaves lower" {
+    for goal in 3..6u32 { assert sibyl_depth(goal < 3, 1.0) == 0.0 }
+    assert sibyl_depth(true, 0.5) == 0.25
+    assert std.f64.abs(sibyl_b_rate(69.0, 0.0, true) * 128.0 - sibyl_b_rate(69.0, 0.0, false)) < 0.00001
+}
+
+test "a click on the destination half of the pitch beam takes one undo step" {
+    let r = keys_face_rig(catalog.SIBYL)
+    let before = r.m.song.save()
+    r.click(0, 340.0, 85.0)
+    assert turned_to(r, 3) == 1.0
+    assert r.m.song.undo() && r.m.song.save() == before
+}

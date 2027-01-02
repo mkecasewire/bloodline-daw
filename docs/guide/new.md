@@ -11,6 +11,8 @@ takes the marks away.
 
 ## January 2027
 
+- **Trace a sound in Sibyl.** Drag the left half of a line to change its depth or click the right half to switch its
+  destination. The five buttons beside **Wheel** choose which parts of the sound the wheel can change.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
