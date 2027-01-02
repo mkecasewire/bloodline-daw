@@ -12,7 +12,7 @@ You have one file for each microphone, all from the same start. You get a song t
 4. Click a kind on the right until it fits, such as **Drums** for a tambourine.
 5. Click **Open as a song**, then press **W** to see all of it and **Space** to play.
 
-![The files of a band with their kinds, and the tempo.](band-tracks.png)
+![The files of a band with a kind beside each track and the tempo option below.](band-tracks.png)
 
 You should hear the whole band in time, but some of it too loud.
 

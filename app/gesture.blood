@@ -187,10 +187,13 @@ pub fn Model.touch(mut m: Model, area: Area, t: Touch) {
 priv fn press(mut m: Model, area: Area, t: Touch) {
     m.cancel_drag()
     if m.reduced() && area is .Head { id } | .Fold { id } { choose_track(mut m, id); return }
+    // Alt on the loop bar still moves the loop freely. The numbered strip listens.
+    let scrub = area is .Ruler && t.alt && t.y >= RULER_Y + LOOP_H && t.y < RULER_Y + RULER_H
+    if scrub && !m.begin_scrub(t.x, t.shift) { return }
     let grab: Grab = match area {
         .Map => m.grab_map(t.x)
         .Lanes => m.grab_lane(t.x, t.y)
-        .Ruler => m.grab_ruler(t.x, t.y)
+        .Ruler => if scrub { .Ruler } else { m.grab_ruler(t.x, t.y) }
         .Detail => m.grab_detail(t.x, t.y)
         .File { sample } => .File { sample }
         .Builtin { index } => .Builtin { index }
@@ -236,7 +239,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
     if grab is .Body { clip } | .Level { clip, .. } | .AddLevel { clip } | .FadeCurve { clip, .. } | .BendLevel { clip, .. } && t.cmd && t.alt { grab = .Slip { clip } }
     // The second press on a note clip may begin a drag, so the notes open when it is let go.
     let opens = area is .Lanes && t.clicks == 2 && !(grab is .Slip { .. }) && m.clip_under(grab).is_some()
-    if t.clicks == 2 && !(grab is .Slip { .. }) {
+    if !scrub && t.clicks == 2 && !(grab is .Slip { .. }) {
         if grab is .NotesEdge { m.toggle_tall_notes(); return }
         if grab is .InstrumentEdge { m.toggle_tall_instrument(); return }
         if grab is .Handle { id, across, up } { m.reset_handle(id, across, up); return }
@@ -279,7 +282,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
     if grab.clip().is_some() { m.preview.clip = 0 }
     let was_picked = if grab.clip() is .Some(id) { m.is_picked(id) } else { false }
     m.drag = .Some(Drag {
-        grab, x: t.x, y: t.y, beat: if area is .Detail { m.detail_beat(t.x) } else { m.beat_at(t.x) }, row: m.row_at(t.y), left: m.left, zoom: m.zoom, bpm: m.bpm().to_owned()
+        grab, scrub, x: t.x, y: t.y, beat: if area is .Detail { m.detail_beat(t.x) } else { m.beat_at(t.x) }, row: m.row_at(t.y), left: m.left, zoom: m.zoom, bpm: m.bpm().to_owned()
         copy: t.cmd && grab is .Header { .. } | .Device { .. }, shift: t.shift, was_picked, stood: if grab is .Knob { knob } | .Fader { knob } { m.hand_at(knob) } else { 0.0 }, opens
         repeat: t.alt && t.shift && grab is .Edge { right: true, .. }
         // Alt has another meaning with these two.
@@ -289,7 +292,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
         steps: if grab is .Steps { m.open_steps() } else if grab is .Pattern { id, ways } { m.pattern_steps(id, ways) } else if grab is .NotePattern { m.open_pattern(t) } else if grab is .Columns { id, first, count } { m.columns_drawn(id, first, count) } else { [] }
     })
     // A key of the panel changes nothing in the song.
-    if grab is .Key { return }
+    if scrub || grab is .Key { return }
     m.song.begin()
     m.grasp(grab)
     match grab {
@@ -352,6 +355,12 @@ priv fn drag_to(mut m: Model, t: Touch) {
     if d.grab is .NotePattern { m.draw_pattern_path(mut d.steps, d.at, t) }
     let reached = m.on_launch_button(t.x, t.y) && !m.on_launch_button(d.at.x, d.at.y)
     d.at = t
+    if d.scrub {
+        if m.taking() || m.cell_taking() { m.ask(SCRUB_STOP, 0.0); return }
+        m.scrub_to(t.x)
+        m.drag = .Some(move d)
+        return
+    }
     if d.grab is .Key { m.drag = .Some(move d); return }
     d.entered = d.entered || m.on_lanes(t.x, t.y)
     let far = std.f64.abs(t.x - d.x) >= CLICK_PX || std.f64.abs(t.y - d.y) >= CLICK_PX
@@ -781,6 +790,11 @@ priv fn magnet(m: Model, d: Drag, ids: [u32], raw: f64, length: f64, home: f64, 
 priv fn release(mut m: Model, t: Touch) {
     let held = std.mem.replace(mut m.drag, .None)
     let .Some(d) = move held else { return }
+    if d.scrub {
+        m.ask(SCRUB_STOP, 0.0)
+        m.mark(std.f64.clamp(m.beat_at(t.x), 0.0, session.MAX_BEATS))
+        return
+    }
     if d.grab is .ChordPad { .. } { m.lift_chord_pad() }
     if d.moved {
         if d.grab is .Device { id } { m.drop_effects(id, t.cmd) }
@@ -906,6 +920,7 @@ pub fn Model.mark(mut m: Model, beat: f64) {
 pub fn Model.cancel_drag(mut m: Model) {
     let held = std.mem.replace(mut m.drag, .None)
     let .Some(d) = move held else { return }
+    if d.scrub { m.ask(SCRUB_STOP, 0.0); return }
     m.song.cancel()
     m.lifted.clear()
     if d.grab is .ChordPad { .. } { m.lift_chord_pad() }

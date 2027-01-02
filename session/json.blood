@@ -2,7 +2,7 @@
 namespace session
 
 // Rises with every new stored field, because decoding skips unknown ones without a word.
-priv const VERSION: u64 = 146
+priv const VERSION: u64 = 147
 /// Largest project file, in bytes.
 pub const MAX_FILE: u64 = 117440512
 // Added to the version of a song without its long settings, so that nothing opens it as if it were whole.
@@ -108,8 +108,12 @@ pub fn Session.load(mut s: Session, json: [u8]) fails { LoadError } {
     if f.imported is .Some(x) && f.project.imports.is_empty() { f.project.imports = [x.clone()] }
     if version < 9 { add_key_settings(mut f.project) }
     // Sampled instruments got more sliders without a new version.
-    for t in mut f.project.tracks { if version < 53 || t.instrument is .Some(d) && d.kind == catalog.SAMPLED { if t.instrument is .Some(d) { t.instrument = .Some(fill_instrument(d.clone())) } } }
+    for t in mut f.project.tracks { if version < 53 || t.instrument is .Some(d) && (d.kind == catalog.SAMPLED || d.kind == catalog.DRUMS) { if t.instrument is .Some(d) { t.instrument = .Some(fill_instrument(d.clone())) } } }
     if version < 40 { for t in mut f.project.tracks { for d in mut t.effects { extend_arpeggiator(mut d) } } }
+    // Bad line got its output level without a new version.
+    for t in mut f.project.tracks { for d in mut t.effects { extend_bad_line(d.kind, mut d.params) } }
+    for d in mut f.project.main_effects { extend_bad_line(d.kind, mut d.params) }
+    for d in mut f.project.mix_devices { extend_bad_line(d.kind, mut d.params) }
     if version < 82 { stretch_table_macros(mut f.project) }
     // The wavetable got places for two tables of one's own.
     if version < 101 { for t in mut f.project.tracks { if t.instrument is .Some(d) && d.kind == catalog.WAVETABLE { t.instrument = .Some(fill_instrument(d.clone())) } } }
@@ -186,8 +190,8 @@ priv fn settings_before(kind: u32) -> u64 {
 pub fn fill_instrument(move d: Device) -> Device {
     if d.kind == catalog.WAVETABLE && d.samples.is_empty() { d.samples = Vec.filled<u32>(catalog.sample_count(d.kind).to_u64(), 0) }
     let had = settings_before(d.kind)
-    // The synths got Pressure as their last setting after that.
-    let last = catalog.pressure_setting(d.kind) == .Some(d.params.len().to_u32())
+    // The synths got Pressure as their last setting after that, and drums got stop/release after all pads.
+    let last = catalog.pressure_setting(d.kind) == .Some(d.params.len().to_u32()) || (d.kind == catalog.DRUMS && d.params.len() == catalog.PAD_STOP_BASE.to_u64())
     if last || (had > 0 && d.params.len() == had) { for x in catalog.params(d.kind)[d.params.len()..] { d.params.push(x.default) } }
     let own = d.params.len() % multisample.ZONE_WORDS
     if d.kind == catalog.SAMPLED && (own == 4 || own == 13) {
@@ -214,6 +218,11 @@ priv fn extend_compressor(mut d: Device) {
 pub fn extend_arpeggiator(mut d: Device) {
     if d.kind != catalog.NOTE_ARPEGGIATOR || d.params.len() != 9 { return }
     for x in catalog.params(d.kind)[9..] { d.params.push(x.default) }
+}
+
+/// Gives the settings of a Bad line from before it had an output level that level, at 0 dB.
+pub fn extend_bad_line(kind: u32, mut params: Vec<f64>) {
+    if kind == catalog.BADLINE && params.len() == 7 { params.push(0.0) }
 }
 
 // A macro keeps where it moves a slider as shares of its length. The tables of the wavetable synth ended at 20 before
@@ -336,7 +345,7 @@ priv fn check_project(p: Project, samples: Vec<Sample>, lists: Vec<NoteList>) fa
             let (device, pair) = (wire.id, wire.pair)
             check(t.kind == TRACK && t.instrument.is_none() && pair >= 1 && pair < 8 && output_source(p, device).is_some(), "invalid plugin output")?
         }
-        check(t.kind != RETURN || (t.group == 0 && !t.solo), "invalid return")?
+        check(t.kind != RETURN || (t.group == 0 && !t.solo && !t.solo_safe), "invalid return")?
         if t.group != 0 {
             let .Some(g) = track_index(p, t.group) else { fail LoadError { reason: "a track is in a missing group" } }
             check(g < i && p.tracks[g].kind == GROUP, "invalid group")?

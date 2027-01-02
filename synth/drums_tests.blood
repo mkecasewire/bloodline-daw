@@ -117,6 +117,7 @@ test "drum note off releases every overlapping hit even with a long decay" {
     for all in [true, false] {
         let i = pure(DRUMS)
         assert i.set(4, 8.0)
+        if !all { assert i.set(catalog.pad_stop_index(0), 1.0) }
         for k in 0..4 {
             assert i.note_on(36, 1.0)
             let _ = play(mut i, sample, 128)
@@ -282,4 +283,84 @@ test "layers in a blend keep their places, and a wide blend goes through the who
         assert (l2[1000] == 0.0 || r2[1000] == 0.0) == narrow
         sides[0] = 2.0
     }
+}
+
+test "as recorded plays a pad and sixteen slices of a loop sample for sample" {
+    // Each cut is silent on both sides. Using binary fractions makes an exact null possible.
+    let looped = sine(375.0, 48000.0, 32768, 0.5)
+    let i = pure(DRUMS)
+    let words = Vec.filled(catalog.PAD_RECORDED + 16, 0.0f64)
+    for pad in 0..16u32 {
+        let at = pad.to_u64() * 2048
+        looped[at] = 0.0
+        looped[at + 2047] = 0.0
+        words[catalog.PAD_RECORDED + pad.to_u64()] = 1.0
+        let base = pad * PAD_PARAMS
+        set_all(mut i, [(base + 2, pad.to_f64() / 16.0), (base + 3, 1.0 / 16.0), (base + 6, 1.0), (base + 7, 20.0)])
+    }
+    assert catalog.valid_pad_borders(words)
+    i.set_pad_borders(words)
+    let out: Vec<f32> = []
+    for pad in 0..16u32 {
+        assert i.note_on(DRUM_FIRST + pad, 1.0)
+        let heard = play(mut i, looped, 2048)
+        if pad == 0 { assert heard == looped[..2048].to_vec() }
+        out.append_copy(heard)
+    }
+    assert out == looped
+}
+
+test "as recorded ramps only a loud edge, allows twelve dB and keeps the old sound when absent" {
+    let i = pure(DRUMS)
+    let input = Vec.filled(1024, 0.125f32)
+    input[1023] = 0.0
+    let words = Vec.filled(catalog.PAD_RECORDED + 16, 0.0f64)
+    words[catalog.PAD_RECORDED] = 1.0
+    i.set_pad_borders(words)
+    assert i.set(6, catalog.PAD_LOUD) && !i.set(6, 4.0) && i.note_on(36, 1.0)
+    let up = play(mut i, input, 1024)
+    let loud = (0.125 * std.f64.pow(10.0, 12.0 / 20.0)).to_f32()
+    assert up[0] == 0.0 && up[24] == loud / 2.0 && up[48] == loud && up[1022] == loud
+    input[0] = 0.0
+    input[1023] = 0.125
+    assert i.note_on(36, 1.0)
+    let down = play(mut i, input, 1024)
+    assert down[1] == loud && down[975] == loud && down[999] == loud / 2.0 && down[1023] == 0.0
+    // A pre-switch kit has no extra words, even after another kit used the switch.
+    i.set_pad_borders([])
+    input[0] = 0.125
+    let _ = play(mut i, input, 128)
+    assert i.set(6, 0.7) && i.note_on(36, 1.0)
+    let old = play(mut i, input, 1024)
+    let first = 0.125 * (1.0 - std.f64.exp(-std.f64.TAU * 18000.0 / 48000.0)) * 0.7 / 48.0
+    assert (old[0].to_f64() - first).abs() < 1e-8 && old[47] > old[512] && old[1023] < 0.001
+}
+
+test "a pad can stop with the key using its release while another plays to the end" {
+    let sample = Vec.filled(24000, 0.5f32)
+    // Default (0): plays to the end after note_off.
+    let free = pure(DRUMS)
+    assert free.set(4, 8.0) && free.note_on(36, 1.0)
+    let _ = play(mut free, sample, 128)
+    free.note_off(36)
+    let after_free = play(mut free, sample, 2400)
+    assert after_free[2300] > 0.2
+    // Stop with the key (1) with a short release (0.01 s).
+    let short_pad = pure(DRUMS)
+    assert short_pad.set(4, 8.0) && short_pad.set(catalog.pad_stop_index(0), 1.0) && short_pad.set(catalog.pad_release_index(0), 0.01)
+    assert short_pad.note_on(36, 1.0)
+    let before_short = play(mut short_pad, sample, 128)
+    short_pad.note_off(36)
+    let after_short = play(mut short_pad, sample, 2400)
+    assert (before_short[127] - after_short[0]).abs() < 0.01
+    assert largest_step(after_short) < 0.01
+    assert after_short[1000] < 0.01
+    // Longer release (0.2 s) stays louder after note_off.
+    let long_pad = pure(DRUMS)
+    assert long_pad.set(4, 8.0) && long_pad.set(catalog.pad_stop_index(0), 1.0) && long_pad.set(catalog.pad_release_index(0), 0.2)
+    assert long_pad.note_on(36, 1.0)
+    let _ = play(mut long_pad, sample, 128)
+    long_pad.note_off(36)
+    let after_long = play(mut long_pad, sample, 2400)
+    assert after_long[1000] > 0.1
 }

@@ -1,0 +1,121 @@
+/// Fit runs of recorded automation to the same straight and exponential lines the lane can edit.
+namespace app;
+
+// The other controls are linear in the units shown. Runs in dB stay above the fader floor.
+priv fn fewer_distance(gain: bool, scale: f64, old: f64, now: f64) -> f64 {
+    if gain {
+        if now == old { return 0.0 }
+        return 20.0 * std.f64.abs(std.f64.log10(now / old))
+    }
+    scale * std.f64.abs(now - old)
+}
+
+// Check between the old points as well. For a line x and an exponential y, the greatest error
+// inside an interval has y' = x', or in dB, y'x = x'y. Both differences are monotone there:
+// their derivatives are y'' and y''x. One change of sign finds the only possible extremum.
+priv fn fewer_error(xs: [session.Point], bend: f64, gain: bool, scale: f64, limit: f64) -> (f64, u64) {
+    let a = session.Point { bend, ..xs[0] }
+    let last = xs.len - 1
+    let b = xs[last]
+    let worst = 0.0
+    let split = 1u64
+    for i in 1..last {
+        let off = fewer_distance(gain, scale, xs[i].value, a.towards(b, xs[i].beat))
+        if off > worst { worst = off; split = i }
+    }
+    if bend == 0.0 || worst > limit { return (worst, split) }
+    let rate = 12.0 * bend
+    let initial = rate * (b.value - a.value) / std.f64.expm1(rate)
+    let first = a.value
+    for i in 1..xs.len {
+        let x = xs[i - 1]
+        let z = xs[i]
+        let span = (z.beat - x.beat) / (b.beat - a.beat)
+        let delta = z.value - x.value
+        let end = a.towards(b, z.beat)
+        let left = span * (initial + rate * (first - a.value))
+        let right = span * (initial + rate * (end - a.value))
+        let low = if gain { left * x.value - delta * first } else { left - delta }
+        let high = if gain { right * z.value - delta * end } else { right - delta }
+        first = end
+        if low * high >= 0.0 { continue }
+        let lo = 0.0f64
+        let hi = 1.0f64
+        for _ in 0..24u64 {
+            let t = (lo + hi) * 0.5
+            let old = x.value + t * delta
+            let now = a.towards(b, x.beat + t * (z.beat - x.beat))
+            let slope = span * (initial + rate * (now - a.value))
+            let d = if gain { slope * old - delta * now } else { slope - delta }
+            let off = fewer_distance(gain, scale, old, now)
+            if off > worst { worst = off; split = std.num.min(i, last - 1) }
+            if (d < 0.0) == (low < 0.0) { lo = t } else { hi = t }
+        }
+    }
+    (worst, split)
+}
+
+// Ramer–Douglas–Peucker with vertical error in the setting's units. Also try the bend through
+// the middle of the old line. A small explicit stack avoids recursion for very long recordings.
+priv fn fewer_run(xs: [session.Point], gain: bool, scale: f64, limit: f64, mut out: Vec<session.Point>) -> f64 {
+    let worst = 0.0
+    let open: Vec<(u64, u64)> = [(0, xs.len - 1)]
+    while !open.is_empty() {
+        let (a, b) = open.pop() catch { std.NotFound { .. } => break }
+        if b == a + 1 { out.push(xs[a]); continue }
+        let part = xs[a..b + 1]
+        let (error, at) = fewer_error(part, 0.0, gain, scale, limit)
+        let bend = 0.0f64
+        if error > 0.0 && limit > 0.0 && xs[b].value != xs[a].value {
+            let mid = curve_at(part, (xs[a].beat + xs[b].beat) * 0.5, true)
+            let share = (mid - xs[a].value) / (xs[b].value - xs[a].value)
+            if share > 0.0 && share < 1.0 {
+                let candidate = session.bend_through(share)
+                if candidate != 0.0 {
+                    let (off, index) = fewer_error(part, candidate, gain, scale, limit)
+                    if off < error { error = off; at = index; bend = candidate }
+                }
+            }
+        }
+        if error <= limit {
+            out.push(session.Point { bend, ..xs[a] })
+            worst = std.f64.max(worst, error)
+        } else {
+            // A sawtooth can put the largest error at the second point every time. Bound the depth.
+            let margin = (b - a) / 8
+            let split = if at < margin || b - a - at < margin { a + (b - a) / 2 } else { a + at }
+            open.push((split, b))
+            open.push((a, split))
+        }
+    }
+    worst
+}
+
+/// Leave the lines crossing a selection edge intact, so both boundary values and all the music outside stay exact.
+fn AutoLane.fewer_fit(l: AutoLane, amount: f64) -> (Vec<session.Point>, f64) {
+    let xs = l.list.view_of()
+    if xs.len < 3 { return (xs.to_vec(), 0.0) }
+    let (from, to) = if l.has_part() { l.part() ?? return (xs.to_vec(), 0.0) } else { (xs[0].beat, xs[xs.len - 1].beat) }
+    let gain = l.knob is .Gain
+    let steps = !l.knob.bends()
+    let scale = l.knob.fewer_unit(1.0)
+    let limit = std.f64.clamp(amount, 0.0, 1.0) * l.knob.fewer_scale()
+    let out = Vec.with_capacity<session.Point>(xs.len)
+    let worst = 0.0f64
+    let start = 0u64
+    for i in 1..xs.len {
+        let a = xs[i - 1]
+        let b = xs[i]
+        // Never cross a jump or replace a drawn bend. Keep discrete transitions and the edge of silence too.
+        if a.beat >= from && b.beat <= to && b.beat - a.beat >= SAME && a.bend == 0.0 &&
+            (!steps || a.value == b.value) && (!gain || (a.value > 0.000001 && b.value > 0.000001)) { continue }
+        if i - start > 2 { worst = std.f64.max(worst, fewer_run(xs[start..i], gain, scale, limit, mut out)) }
+        else if i - start == 2 { out.push(xs[start]) }
+        out.push(a)
+        start = i
+    }
+    if xs.len - start > 2 { worst = std.f64.max(worst, fewer_run(xs[start..xs.len], gain, scale, limit, mut out)) }
+    else if xs.len - start == 2 { out.push(xs[start]) }
+    out.push(xs[xs.len - 1])
+    (out, worst)
+}

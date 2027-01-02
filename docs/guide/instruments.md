@@ -30,6 +30,15 @@ Point at a knob, a button or a slider, and the line at the bottom says what it d
 to discard those edits when switching presets. **Undo** takes back a whole
 preset change or drag.
 
+## Which one should I take?
+
+| For this part | Try these instruments |
+| --- | --- |
+| Piano | **Piano** lets you place the microphones. In **Pianos**, switch between seven keyboards to hear which one suits your chords. For a tine piano with a pickup you can move, try **Electric keys**. |
+| Strings | Choose **Bowed strings** for a solo cello or violin. Use **String section** to share a chord across a group of players. For a harp or a guitar, open **Plucked strings**. |
+| Organ | Pull the drawbars in **Organ** for a band sound. Choose stops in **Pipe organ** for a church. For a quick comparison of both sounds, try **Organs and accordion**. |
+| Bass | Pick **Upright bass** in **Plucked strings** for a walking part. **Bass guitar** lets you change from fingers to slap as you play. For a sliding synth part, use **Bass line**. |
+
 ## Use the instrument window with the keyboard
 
 Press **Ctrl+K**, search for **Open the window of the instrument** and press **Enter**.
@@ -111,6 +120,7 @@ and [Drums](drums.md) about the drum machine, the drum [synth](words.md#synthesi
 - **Harmonics** builds each note from up to 128 tones. Hold a low note and move **A to B**
   to blend the two colours. Raise **Movement** to travel towards B and back, and set the pace
   with **Speed**. Try **Glass tide** for a slow change.
+  In its window each overtone is a crystal: dim as you set the two colours, lit as far as you hear it now.
   For either colour, raise **Bright** to hear the upper tones. Turn **Even**
   down for a hollow reed or up for a stronger [octave](words.md#octave). **Comb** cuts repeating gaps,
   **Spread** pulls octaves apart for a bell sound and **Noise** adds air.
@@ -153,13 +163,13 @@ and [Drums](drums.md) about the drum machine, the drum [synth](words.md#synthesi
 - **Drip Synth** has 377 small sounds in seven groups, with chords and an [arpeggiator](words.md#arpeggiator).
 - **Junebug** has one oscillator, a filter that whistles and the wide chorus of the eighties, with 64 sounds. It comes from Synthin.
 - **synth-80** has two layers for each key like the big synths of the seventies, for brass and slow pads, with 16 sounds. It comes from Synthin.
-- **Juniper** has two oscillators for each voice and can play two whole and at once, with 16 sounds. It comes from Synthin.
+- **Juniper** has two oscillators for each voice and can layer two sounds or put one on each side of the keyboard, with 16 sounds. It comes from Synthin.
 - **Minnow** has three oscillators and a filter that growls, for basses and leads, with 24 sounds. It comes from Synthin.
 - **Sibyl** has two oscillators that can move each other, for sharp leads, bells and strange noises, with 40 sounds. It comes from Synthin.
 - **Pianos**, **Plucked strings**, **Bowed strings**, **Horns and saxes**, **Woodwinds**, **Mallets and bells** and **Organs and accordion**
-  offer 63 instruments from blood-sound by Anomaly. Choose one under **Instrument** or find it by name in **Sounds**. Try **Jazz grand**
+  offer 64 instruments from blood-sound by Anomaly. Choose one under **Instrument** or look it up in **Find a sound**. Try **Jazz grand**
   and turn **Hammer** down for a softer note. At 0% each setting has its original sound. **Level** starts at 50%.
-  In **Sounds**, the 63 instruments come with 40 variations. Search for **Pizzicato beat** for short plucks, **Breathy flute**
+  In **Find a sound**, choose **All instruments** to search all seven families and their 40 variations. Search for **Pizzicato beat** for short plucks, **Breathy flute**
   for a soft entrance or **Bowed vibraphone pad** for a chord that swells. Choose the plain instrument again to start over.
   You can automate Level and the settings, but the instrument stays the same for the whole track. **Notice** opens the licences and credits.
 - **Six operators** makes sounds from six sine waves that change each other, and opens `.syx` files.
@@ -263,6 +273,28 @@ Layers play in the song, with what you play live, with launcher cells of the sou
   line below the score says so. An AAF file has the finished sound of each layer on its own track.
 
 If you delete the source, the line at the bottom names the tracks that lose its notes. **Undo** brings them back.
+
+## Choose a ready layered sound
+
+Thirty sounds of two to four instruments are ready: a piano with strings, a bass with a soft sine below, bells over a pad.
+
+1. Click the name of the sound in the instrument panel, or press Ctrl+K and type "find a sound".
+2. Click **Layered sounds** at the left, and click one to hear it on your notes.
+3. Press **Use sound**. The track with your notes and the other instruments now stand in a group. One **Undo** takes all of it away.
+
+Choose another layered sound, and its instruments take the place of those that came with the first one. Your notes and clips
+stay. So does a layer on which you put clips, effects or automation: the line at the bottom names it, and you can delete it. If you
+changed the settings or the [fader](words.md#fader) of a layer, Bloodline asks before they are lost. An ordinary sound changes only the instrument that is open.
+
+**Ten of them divide the keyboard,** for example with an upright bass on the left and a piano on the right. The notes then stand on a track
+without an instrument of its own, and each side has its track. To move the place, choose the track with the notes, press Ctrl+K, type
+"keyboard divides" and press Enter. Then use the steps beside **Divide at**. Both sides move together.
+
+Effects on the track with the notes do not reach the other instruments. Put effects on the group to have them on all.
+
+**Keep your own.** Open an instrument that has layers, click the name of its sound, choose **Save sound…** and click **Keep all 2
+instruments on these notes**. This keeps the instruments with their settings, volumes, places and keys, but no effects and no plugins. You
+find it under **My sounds** and under **Layered sounds**, in every song.
 
 ## Make a sampled copy
 

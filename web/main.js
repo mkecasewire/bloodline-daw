@@ -1,5 +1,6 @@
 // Connects app.wasm to the browser. See "Host glue" in docs/architecture.md.
 import { acceptFiles, besideProject, coverOverlays, desktop, desktopCopies, desktopUpdates, download as appDownload, followMenu, followWindow, inputProblem, pathOf, safeForUpdate, windowProgress, windowSong, wording, desktopGuide, desktopNews } from './desktop.js'
+import { createScrub } from './scrub.js'
 import { appModule } from './app-module.js'
 import { copyChapters, copyDetails } from './chapters.js'
 import { openAlbum } from './album.js'
@@ -10,7 +11,7 @@ import { readScore } from './score.js'
 import { available, encode } from './encode.js'
 import { createAtRest } from './at-rest.js'
 import { pluginCopies } from './plugin-sounds.js'
-import { convert, createAudio, LAUNCH_GRIDS, LAUNCHES, loadEngine, loadFamilies, needed, SHED } from './audio.js'
+import { convert, createAudio, exportEngine, familiesForNotes, LAUNCH_GRIDS, LAUNCHES, loadEngine, loadFamilies, needed, SHED } from './audio.js'
 import { createGapLog } from './load.js'
 import { createComparison } from './load-worker.js'
 import { connectBeats } from './beats.js'
@@ -54,7 +55,7 @@ import { convertPluginSettings, decodeSetFile, findOnComputer, unpackSet } from 
 import { canCopy, COPIES, createCopyReminder, createFolderCopies } from './folder-copies.js'
 import { createLiveSets, indexOf, listed, walk } from './live-sets.js'
 import { createHandStyles } from './hand-styles.js'
-import { createHold } from './hold.js'
+import { chooseProject, createHold } from './hold.js'
 import { createLoading } from './loading.js'
 import { apart as layersApart } from './loop-layers.js'
 import { createSongLoading } from './song-loading.js'
@@ -1022,8 +1023,18 @@ const audio = createAudio({
   },
   onRenew: renewed,
   onLoading: () => songLoading.check(),
+  onMissingFamilies(ids) {
+    const names = ids.length && ui && !appFailed && trackNames(projectJson(ui.handle), ids)
+    const text = ids.length ? `Missing instruments keep ${names || 'the blood-sound tracks'} silent. Retrying the download automatically.` : ''
+    if (troubles.get('instruments') !== text) trouble('instruments', text)
+  },
   onTooLoud,
 })
+const scrub = createScrub({
+  context: audio.context, readPlan, store, load: audio.load, report: show,
+  recording: () => !!take || cellTake.active() || liveTake.active() || !!recorder?.recording(),
+})
+addEventListener('blur', scrub.stop)
 arriving = audio.arriving
 audio.guard(settings.get('loudGuard') !== false)
 const harmonies = tool(show, async () => (await import('./harmonies.js')).createHarmonies({
@@ -2028,7 +2039,7 @@ addEventListener('keydown', (event) => {
   ui.wake()
 }, { capture: true })
 
-listenForTunes(() => (ui && !appFailed ? ui : null))
+listenForTunes(() => (ui && !appFailed ? ui : null), globalThis, familiesForNotes)
 
 problems.step('open')
 const saved = await store.project().catch((error) => {
@@ -2134,8 +2145,8 @@ try {
       ui.wake()
     },
   })
-  else if (navigator.serviceWorker && !navigator.serviceWorker.controller) settle(loadEngine().catch(() => {}).then(() => startOffline(offerUpdate, updateNotice)))
-  else startOffline(offerUpdate, updateNotice)
+  else if (navigator.serviceWorker && !navigator.serviceWorker.controller) settle(loadEngine().catch(() => {}).then(() => startOffline(offerUpdate, updateNotice, loadFamilies)))
+  else startOffline(offerUpdate, updateNotice, loadFamilies)
   tellNews(!!saved)
   settle(resumeMidi())
   settle(controls.resume().then(ok => {
@@ -2300,6 +2311,8 @@ function changeNotes(track) {
 }
 
 function perform(effect, argument) {
+  if (effect >= 13690 && effect <= 13695) return scrub.request(effect, argument)
+  if ([EFFECT.play, EFFECT.stop, EFFECT.record, EFFECT.cellTake, EFFECT.preview, EFFECT.newProject].includes(effect)) scrub.stop()
   // Both lists wait for an answer, also after Cancel.
   if (effect === SONGS.open) return hold.replace('Opening the song…', (wanted) => songs(effect, argument, wanted), () => enqueue(() => songs(SONGS.list)))
   if (Object.values(SONGS).includes(effect)) return enqueue(() => songs(effect, argument))
@@ -2617,8 +2630,14 @@ function perform(effect, argument) {
       return saveCopy()
     case EFFECT.catchIdea:
       return argument === 3 ? saveCopy(shareFile) : argument === 1 ? enqueue(() => catchIdea(argument)) : hold.replace('Making a new song…', () => catchIdea(argument), () => tellCaught(''))
-    case EFFECT.chooseFile:
-      return projectPicker.click()
+    case EFFECT.chooseFile: {
+      const text = 'The browser needs another click to open a file.'
+      takeBack(text)
+      return chooseProject(projectPicker, (label, act) => {
+        offers.set(text, [label, act])
+        show(text)
+      })
+    }
     case EFFECT.openFile: {
       cancelDemo()
       const file = projectFile
@@ -2703,7 +2722,7 @@ function perform(effect, argument) {
     case EFFECT.keyNames: return settle(openKeyNames(ui, download, () => runCommand('Playing styles…')))
     case EFFECT.playingStyles: return settle(openPlayingStyles(ui, (on) => settings.set('stylesPlayed', on)))
     case EFFECT.face: return settle(openFace(ui, Math.abs(argument), { automatic: argument < 0,
-      onAppError, update: () => update(true), listen: livePlay.listen,
+      onAppError, say, update: () => update(true), listen: livePlay.listen,
       press(pitch) {
         if (appFailed) return
         if (pitch !== null) { audio.gesture(); aimKeys() }
@@ -3898,9 +3917,9 @@ let inputs = []
 // The name of the open input. Measured delays are kept by it.
 let inputName = ''
 let inputRequest = 0
-// Whether the app wants an input, and what was said when they went away by themselves.
+// Whether the app wants an input, and what was said when it went away by itself, with `cut` if that ended a recording.
 let inputWanted = false
-let inputLost = ''
+let inputLost = null
 let countIn = 4
 // What the next take has of played notes: 0 none, 1 beside audio, 2 nothing else, and 2 more if they join the clips that are there.
 let takeNotes = 0
@@ -3984,7 +4003,7 @@ function makeRecorder() {
     context: audio.context(), driver: audio.driver?.(), onLevel, onProblem: onRecordingProblem, listen: audio.connectInput, listenToSong: audio.connectSong,
     beforeRecord: talkback.record,
     onSolved: takeBack,
-    onLost: () => (inputLost = lastProblem),
+    onLost: (cut) => (inputLost = { text: lastProblem, cut }),
   })
 }
 
@@ -4000,7 +4019,7 @@ function songSources() {
 /** Opens the chosen input, or closes it. */
 async function openInput(wanted) {
   inputWanted = wanted
-  inputLost = ''
+  inputLost = null
   const mine = ++inputRequest
   if (!wanted) return recorder?.close()
   let state = INPUT.refused
@@ -4052,7 +4071,8 @@ async function reopenInput() {
   const { id } = inputSettings()
   if (inputLost !== said || take || !(id ? found.includes(id) : found.length)) return
   await openInput(inputWanted)
-  if (recorder?.opened()) takeBack(said)
+  // Who was recording must still read that it ended.
+  if (recorder?.opened() && !said.cut) takeBack(said.text)
 }
 
 /** The driver reports the trip in frames. A saved browser measurement belongs only to the browser input. */
@@ -4214,6 +4234,7 @@ async function keepTake() {
       for (const [id] of made) ui.exports.app_import_cancel(ui.handle, id)
       endTake([])
     }
+    store.rescue.hold()
     show(`The recording was not kept: ${error.message}.${store.writable() ? ' Restart Bloodline to try once more.' : ''}`)
   }
 }
@@ -4262,6 +4283,7 @@ async function placePiece({ rate, channels, gaps = [], error }, last) {
     else {
       if (!handed) for (const [id] of made) ui.exports.app_import_cancel(ui.handle, id)
       if (last && take === mine) endTake([])
+      store.rescue.hold()
       show(`The recording was not kept: ${problem.message}.${store.writable() ? ' Restart Bloodline to try once more.' : ''}`)
     }
     throw problem
@@ -4318,7 +4340,8 @@ async function keepRecordings(made, ends = true) {
   }
   refreshReload()
   const saved = await saveNow(true)
-  if (saved && ends) store.rescue.end()
+  if (!saved && made.length && store.writable()) store.rescue.hold(made.map(([id]) => id), ends)
+  else if (saved && ends) store.rescue.end()
   return saved
 }
 
@@ -4404,6 +4427,7 @@ async function recover(starting = false) {
     else if (await saveNow(true)) store.rescue.end()
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) return onAppError(error)
+    store.rescue.hold()
     show(`A recording that was cut off could not be brought back: ${error.message}.`)
   }
 }
@@ -4411,31 +4435,29 @@ async function recover(starting = false) {
 /** Hands a MIDI file to the app, which says in the status bar what came of it. */
 async function importMidi(file, x, y) {
   if (file.size > MAX_MIDI_BYTES) throw Error('it is too large')
-  importNotes('app_midi_import', file, new Uint8Array(await file.arrayBuffer()), x, y)
+  await importNotes('app_midi_import', file, new Uint8Array(await file.arrayBuffer()), x, y)
 }
 
 /** Does the same with a Guitar Pro file. */
 async function importGuitarPro(file, x, y) {
-  importNotes('app_guitarpro_import', file, await readGuitarPro(file), x, y)
+  await importNotes('app_guitarpro_import', file, await readGuitarPro(file), x, y)
 }
 
-function importNotes(call, file, bytes, x, y) {
+async function importNotes(call, file, bytes, x, y) {
   const { exports, handle } = ui
+  const available = await familiesForNotes()
+  if (handle !== ui.handle) return
   const name = new TextEncoder().encode(file.name.replace(/\.[^.]+$/, '') || file.name)
   status('')
-  lend(exports, [name, bytes], (...slices) => exports[call](handle, ...slices, x, y))
+  lend(exports, [name, bytes], (...slices) => exports[call](handle, ...slices, x, y, !available))
   ui.wake()
 }
 
 /** Hands sheet music to the app, which shows what is in it, or says in the status bar why it cannot. */
 async function importScore(file, x, y) {
-  const { exports, handle } = ui
   const bytes = await readScore(file)
   await sayFirst(`Reading ${file.name}…`)
-  const name = new TextEncoder().encode(file.name.replace(/\.[^.]+$/, '') || file.name)
-  status('')
-  lend(exports, [name, bytes], (...slices) => exports[/\.abc$/i.test(file.name) ? 'app_abc_open' : 'app_score_open'](handle, ...slices, x, y))
-  ui.wake()
+  await importNotes(/\.abc$/i.test(file.name) ? 'app_abc_open' : 'app_score_open', file, bytes, x, y)
 }
 
 /** Has a worker read sounds made for Vital. The app then shows what comes in and what does not. */
@@ -6234,7 +6256,11 @@ async function finerTrial(settings) {
 /** Has a worker make the files of `settings` from what `takeSong` gave. `job` holds the worker, and its controller stops it. */
 async function renderExport(job, { plan, saved, picture, audio: heard }, settings, progress) {
   const projectRate = audio.sampleRate()
-  const wasm = await loadEngine(plan)
+  const wasm = await exportEngine(plan, (ids) => {
+    job.controller.signal.throwIfAborted()
+    const names = trackNames(saved, ids) || 'the blood-sound tracks'
+    return confirm(`The instruments for ${names} could not be downloaded. Export with those tracks silent?`)
+  })
   job.controller.signal.throwIfAborted()
   const { stems } = settings
   // Copied, so that audio the store still holds is never detached by the transfer.
@@ -6794,6 +6820,7 @@ function enginePlan(material) {
 async function switchSong(enter, title = 'Opening the song…') {
   if (take || cellTake.active()) throw Error('Stop recording before you open another project.')
   window.faceLink?.close()
+  scrub.stop()
   restoring = true
   // Also when nobody asked for it through `hold`. What is changed after this save would be in no song.
   const end = hold.start(title)
@@ -6957,16 +6984,7 @@ async function restore(id, wanted) {
 
 /** A new song: from a template, numbered from 1, or else from the one that a person wants for every new song. */
 async function newSong(template, wanted) {
-  // Jazz quartet and Small orchestra in app/templates.blood. Keep the old song until the instruments arrive.
-  if (template === 19 || template === 20) {
-    hold.tell('Loading the instruments of blood-sound…')
-    try { await loadFamilies() } catch {
-      if (!wanted()) return
-      lend(ui.exports, [new TextEncoder().encode('New from template…')], (p, n) => ui.exports.app_run(ui.handle, p, n))
-      say('The instruments could not be loaded. Choose another template or reconnect and try again.')
-      return
-    }
-  }
+  // Open the full template even offline. Playback fetches any missing instruments when it can.
   const own = template ? null : await ownTemplates.forNewSong()
   if (!wanted()) return
   return own ? openTemplate(own.name, own.checked) : emptySong(template)

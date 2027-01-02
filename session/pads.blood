@@ -11,6 +11,11 @@ pub fn Session.swap_pads(mut s: Session, id: u32, a: u32, b: u32) -> bool {
                 d.params[i] = d.params[j]
                 d.params[j] = x
             }
+            for (i, j) in stop_places(a, b) {
+                let x = d.params[i]
+                d.params[i] = d.params[j]
+                d.params[j] = x
+            }
             for (i, j) in pad_places(a, b, catalog.PAD_LAYERS) {
                 let x = d.samples[i]
                 d.samples[i] = d.samples[j]
@@ -36,6 +41,7 @@ pub fn Session.copy_pad(mut s: Session, id: u32, from: u32, to: u32) -> bool {
         free_pad(mut p, track, id, to)
         change_device(mut p, id) { mut d =>
             for (i, j) in pad_places(from, to, catalog.PAD_PARAMS) { d.params[j] = d.params[i] }
+            for (i, j) in stop_places(from, to) { d.params[j] = d.params[i] }
             for (i, j) in pad_places(from, to, catalog.PAD_LAYERS) { d.samples[j] = d.samples[i] }
             edit_layers(mut d) { mut x => for (i, j) in layer_places(from, to) { x[j] = x[i] } }
             let name = pad_name(d, from)
@@ -57,10 +63,15 @@ pub fn Session.clear_pad(mut s: Session, id: u32, pad: u32) -> bool {
             // The first pad has no tuning, place or group of its own.
             let first = pad * catalog.PAD_PARAMS
             for i in 0..catalog.PAD_PARAMS { if catalog.param(catalog.DRUMS, i) is .Some(x) { d.params[(first + i).to_u64()] = x.default } }
+            for i in 0..catalog.PAD_STOP_PARAMS {
+                let at = catalog.pad_stop_index(pad) + i
+                if catalog.param(catalog.DRUMS, at) is .Some(x) { d.params[at.to_u64()] = x.default }
+            }
             for (i, value) in [(0u32, catalog.PAD_SAMPLE.to_f64()), (4, 8.0), (6, 0.7)] { d.params[(first + i).to_u64()] = value }
             for i in 0..catalog.PAD_LAYERS { d.samples[(pad * catalog.PAD_LAYERS + i).to_u64()] = 0 }
             d.set_layer_borders(pad, [], false)
             d.set_layer_mixes(pad, [])
+            d.set_as_recorded(pad, false)
             name_pad(mut d, pad, "")
         }
     }
@@ -87,6 +98,19 @@ pub fn Session.set_pad_borders(mut s: Session, id: u32, pad: u32, borders: [u32]
 pub fn Session.set_wide_blend(mut s: Session, id: u32, pad: u32, wide: bool) -> bool {
     if !(s.device(id) is .Some(d) && pad_there(s, id, pad) && pad_blends(d, pad)) { return false }
     edit_pads(mut s, id, [pad], { mut p, _ => change_device(mut p, id, { mut d => d.widen_blend(pad, wide) }) })
+}
+
+/// Whether the pad plays its samples without filtering or reshaping them.
+pub fn Device.as_recorded(d: Device, pad: u32) -> bool { (d.pad_borders.get(catalog.PAD_RECORDED + pad.to_u64()) ?? 0.0) == 1.0 }
+
+/// Also used when building a kit from slices.
+pub fn Device.set_as_recorded(mut d: Device, pad: u32, on: bool) {
+    edit_layers(mut d) { mut all => all[catalog.PAD_RECORDED + pad.to_u64()] = if on { 1.0 } else { 0.0 } }
+}
+
+/// Changes how a pad plays its samples, as one undo step.
+pub fn Session.set_as_recorded(mut s: Session, id: u32, pad: u32, on: bool) -> bool {
+    edit_pads(mut s, id, [pad], { mut p, _ => change_device(mut p, id, { mut d => d.set_as_recorded(pad, on) }) })
 }
 
 /// What a layer of a pad has for itself, added to the settings of the pad: its level in dB, its place from -1 to 1 and its tuning in semitones.
@@ -168,8 +192,9 @@ pub fn Device.set_layer_mixes(mut d: Device, pad: u32, mixes: [LayerMix]) {
 // The change sees the words of all pads. Afterwards nothing is stored of what no pad uses.
 priv fn edit_layers(mut d: Device, f: (mut Vec<f64>) -> ()) {
     let borders = mix_place(0)
-    while d.pad_borders.len() < mix_place(catalog.DRUM_PADS) { d.pad_borders.push(0.0) }
+    while d.pad_borders.len() < catalog.PAD_RECORDED + catalog.DRUM_PADS.to_u64() { d.pad_borders.push(0.0) }
     f(mut d.pad_borders)
+    if d.pad_borders[catalog.PAD_RECORDED..].all({ x => x == 0.0 }) { d.pad_borders.truncate(catalog.PAD_RECORDED) }
     if d.pad_borders[borders..].all({ x => x == 0.0 }) { d.pad_borders.truncate(borders) }
     if d.pad_borders.view_of().all({ x => x == 0.0 }) { d.pad_borders = [] }
 }
@@ -199,20 +224,30 @@ priv fn edit_pads(mut s: Session, id: u32, pads: [u32], f: (mut Project, u64) ->
     finish(mut s, move before)
 }
 
-priv fn pad_at(param: u32) -> u32 { param / catalog.PAD_PARAMS }
+priv fn pad_at(param: u32) -> u32 {
+    if param >= catalog.PAD_STOP_BASE { (param - catalog.PAD_STOP_BASE) / catalog.PAD_STOP_PARAMS } else { param / catalog.PAD_PARAMS }
+}
 
 // The number of a setting once these pads have changed places.
 priv fn swapped(param: u32, a: u32, b: u32) -> u32 {
     let pad = pad_at(param)
-    (if pad == a { b } else if pad == b { a } else { pad }) * catalog.PAD_PARAMS + param % catalog.PAD_PARAMS
+    let to = if pad == a { b } else if pad == b { a } else { pad }
+    if param >= catalog.PAD_STOP_BASE { catalog.PAD_STOP_BASE + to * catalog.PAD_STOP_PARAMS + (param - catalog.PAD_STOP_BASE) % catalog.PAD_STOP_PARAMS }
+    else { to * catalog.PAD_PARAMS + param % catalog.PAD_PARAMS }
 }
 
 // The places of two pads in a list that has `each` for a pad.
 priv fn pad_places(a: u32, b: u32, each: u32) -> Vec<(u64, u64)> { [((a * each + i).to_u64(), (b * each + i).to_u64()) for i in 0..each] }
 
+// The places of two pads' stop and release settings after the main pad settings.
+priv fn stop_places(a: u32, b: u32) -> Vec<(u64, u64)> {
+    [((catalog.pad_stop_index(a) + i).to_u64(), (catalog.pad_stop_index(b) + i).to_u64()) for i in 0..catalog.PAD_STOP_PARAMS]
+}
+
 // The same for the borders and the numbers of all their layers.
 priv fn layer_places(a: u32, b: u32) -> Vec<(u64, u64)> {
     let out = pad_places(a, b, catalog.PAD_LAYERS)
+    out.push((catalog.PAD_RECORDED + a.to_u64(), catalog.PAD_RECORDED + b.to_u64()))
     for (i, j) in pad_places(a, b, catalog.PAD_LAYERS * catalog.LAYER_MIX) { out.push((mix_place(0) + i, mix_place(0) + j)) }
     out
 }

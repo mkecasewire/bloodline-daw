@@ -150,7 +150,7 @@ priv fn pad_of(n: notes.Note) -> Option<u32> {
 
 // Whether nothing but the drum machine makes the sound of a track, and nothing else listens to it.
 priv fn is_plain(p: Project, t: Track) -> bool {
-    if !t.effects.is_empty() || !t.sends.is_empty() || !t.motions.is_empty() || t.delay != 0.0 || t.gain != 1.0 || t.pan != 0.0 || t.mute || t.solo { return false }
+    if !t.effects.is_empty() || !t.sends.is_empty() || !t.motions.is_empty() || t.delay != 0.0 || t.gain != 1.0 || t.pan != 0.0 || t.mute || t.solo || t.solo_safe { return false }
     if t.lanes.view_of().any({ l => l.target == 0 }) { return false }
     let heard = false
     each_motions(p) { _, all => for x in all { if x.track == t.id { heard = true } } }

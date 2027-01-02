@@ -233,6 +233,7 @@ priv fn menu_places() -> Vec<(MenuKind, str, str, str)> { [
     (.Track, "Send and delay", "Send to…", "Send track to…")
     (.Track, "Send and delay", "Track delay…", "Track delay…")
     (.Track, "Send and delay", "Listen first", "Listen first to the track")
+    (.Track, "Send and delay", "Always heard with a solo", "Always heard with a solo")
     (.Track, "Send and delay", "Even spread", "Even spread")
     (.Track, "Send and delay", "Tracks in a room…", "Place the tracks in a room…")
     (.Track, "Send and delay", "Crossfader side A", "Put track on side A of the crossfader")
@@ -442,7 +443,10 @@ priv fn clip_entry(m: Model, mut e: Entry) {
         "Web effect…" => if e.why.is_empty() && !can_web(m) { e.why = "Stop recording first." }
         "Colour…" => if m.menu is .Lane { x, y } { e.msg = .Open { menu: .ClipColour { x, y } } }
         "Split at every…" | "Place clips…" => if m.menu is .Lane { x, y } { e.msg = .Open { menu: .ClipLayout { cut: e.label == "Split at every…", x, y } } }
-        "Put on a drum pad…" => if m.menu is .Lane { x, y } { e.msg = .ClipSound { msg: .Pads { x, y } } }
+        "Put on a drum pad…" => {
+            if picked_audio_clips(m).len() > 1 { e.label = "Put on drum pads…" }
+            if m.menu is .Lane { x, y } { e.msg = .ClipSound { msg: .Pads { x, y } } }
+        }
         _ => ()
     }
 }
@@ -460,6 +464,10 @@ priv fn track_entry(m: Model, id: u32, mut e: Entry) {
         "Group" => e.label = "Group$all"
         "Lock" => e.label = "${if m.track_locked(id) { "Unlock" } else { "Lock" }}$all"
         "Listen first" => e.on = m.listens_first(id)
+        "Always heard with a solo" => if m.song.track(id) is .Some(t) {
+            e.on = t.solo_safe
+            if t.kind == session.RETURN { e.why = "Returns already stay on during solos." }
+        }
         "Edit together" => { e.label = "Edit together$all"; e.on = m.is_together(id) }
         "Runs on when time is removed" => e.on = m.views.runs_on.contains(id)
         "Find hits here" => { e.on = m.finds_hits(id); if m.song.joined_tracks(id).is_empty() { e.why = "Choose “Edit together” for this track and others first." } }

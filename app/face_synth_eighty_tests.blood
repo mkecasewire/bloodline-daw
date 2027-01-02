@@ -1,0 +1,32 @@
+namespace app;
+
+test "Synth-80 window reaches all 91 settings and its cutoff knob and horizontal mix edit the song" {
+    let (r, id) = drawn_sound(catalog.SYNTH80)
+    r.s = face_surface(r.m.w.to_f32(), r.m.h.to_f32(), false)
+    r.redraw()
+    assert painted_text(r).contains("https://github.com/binpas/synthin")
+    let before = r.m.song.save()
+    let .Some(old) = r.m.song.device(id) else { assert false; return }
+    let cutoff = old.params[9]
+    let mix = old.params[54]
+    let (x, y, w, h) = r.control("Cutoff I")
+    r.drag(0, (x + w / 2.0, y + h / 2.0), (x + w / 2.0, y + 10.0))
+    assert r.m.song.device(id) is .Some(a) && a.params[9] > cutoff
+    let (left, top, width, high) = r.control("Mix of I and II")
+    let centre = (left + width / 2.0, top + high / 2.0)
+    r.drag(0, centre, (centre.0 + 72.0, centre.1))
+    assert r.m.song.device(id) is .Some(b) && b.params[54] > mix
+    assert r.m.song.undo() && r.m.song.undo() && r.m.song.save() == before
+    let seen = [false; 91]
+    for page in ["Play", "Details"] {
+        r.press_button(page)
+        for i in 0..seen.len() {
+            let assert .Some(p) = catalog.param(catalog.SYNTH80, i.to_u32())
+            for (a, b, cw, ch) in r.controls(p.name) {
+                assert a >= 0.0 && b >= 0.0 && a + cw <= r.m.w && b + ch <= r.m.h
+                seen[i] = true
+            }
+        }
+    }
+    assert seen.all({ yes => yes })
+}

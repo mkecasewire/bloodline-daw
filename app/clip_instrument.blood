@@ -10,6 +10,8 @@ pub enum ClipSoundMsg {
     Pads { x: f64, y: f64 }
     /// Puts the clip on the next free pad of a track, or with 0 on a new drum machine.
     Pad { track: u32 }
+    Replay
+    Fill { first: u32 }
 }
 
 /// A clip on its way into a sampler, while the host listens for its pitch.
@@ -26,6 +28,7 @@ pub struct ClipSound {
     heard: Option<Vec<f64>> = .None
     /// The last sampler that got a recording without a clear pitch.
     unsure: u32 = 0
+    pads: PadChoices = PadChoices {}
 }
 
 priv const FIND_PITCH: u32 = 192
@@ -39,12 +42,28 @@ priv const PADS_SHOWN: u64 = 16
 /// Handles a choice from the clip menu.
 pub fn Model.on_clip_sound(mut m: Model, msg: ClipSoundMsg) {
     if m.taking() { m.notice = stop_first("turn a clip into an instrument"); return }
-    if !one_recording(m) { m.notice = "Select one audio clip first."; return }
-    let clip = m.picked[0]
     match msg {
-        .Play => find_pitch(mut m, clip, .None, 0)
-        .Pads { x, y } => m.menu = .Pads { x, y }
-        .Pad { track } => clip_on_next_pad(mut m, clip, track)
+        .Play => {
+            if !one_recording(m) { m.notice = "Select one audio clip first."; return }
+            find_pitch(mut m, m.picked[0], .None, 0)
+        }
+        .Pads { x, y } => {
+            m.clip_sound.pads = PadChoices {}
+            m.menu = .Pads { x, y }
+        }
+        .Pad { track } => {
+            let clips = picked_audio_clips(m)
+            if m.clip_sound.pads.source.is_some() || clips.len() > 1 {
+                m.clip_sound.pads.track = .Some(track)
+                choose_first_pad(mut m)
+            } else if !clips.is_empty() { clip_on_next_pad(mut m, clips[0], track) }
+            else { m.notice = "Select an audio clip first." }
+        }
+        .Replay => {
+            m.clip_sound.pads.play = !m.clip_sound.pads.play
+            choose_first_pad(mut m)
+        }
+        .Fill { first } => put_on_pads(mut m, first)
     }
 }
 
@@ -197,7 +216,14 @@ priv fn fill_pad(mut m: Model, clip: u32, id: u32, pad: u32) -> bool {
     let .Some(found) = m.song.clip(clip) else { return false }
     let c = found.to_owned()
     let .Some((start, end)) = clip_part(m, c) else { return false }
-    sound_on_pad(mut m, c.sample, id, pad, c.pitch, start, end, c.gain)
+    let pitch = if c.stretch_mode == session.STRETCH_TAPE { 12.0 * std.f64.log2(c.speed(m.bpm())) } else { c.pitch }
+    let level = std.f64.min(c.gain, catalog.PAD_LOUD)
+    if !sound_on_pad(mut m, c.sample, id, pad, pitch, start, end, level) { return false }
+    // Replace the first layer's trim too. A clip can go just above the pad's +12 dB limit.
+    let .Some(d) = m.song.device(id) else { return false }
+    let mixes = session.layer_mixes(d.to_owned(), pad)
+    mixes[0] = session.LayerMix { level: ratio_db(c.gain, level) }
+    m.song.set_layer_mixes(id, pad, mixes) && m.song.set_as_recorded(id, pad, true)
 }
 
 /// Has a pad play a part of a recording, from 0 to 1, as it is.
@@ -214,7 +240,7 @@ fn sound_on_pad(mut m: Model, sample: u32, id: u32, pad: u32, pitch: f64, start:
             // The longest, so that a hit keeps its own decay.
             4 => p.max
             5 => 0.0
-            6 => 0.7 * gain
+            6 => gain
             9 => 0.0
             _ => p.default
         }
@@ -225,20 +251,39 @@ fn sound_on_pad(mut m: Model, sample: u32, id: u32, pad: u32, pitch: f64, start:
 
 priv fn is_drums(t: session.Track) -> bool { t.instrument is .Some(d) && d.kind == catalog.DRUMS }
 
-// The first pad without a recording whose drum no note on the track plays.
+// The first free pad.
 priv fn next_pad(m: Model, track: u32) -> Option<u32> {
-    let .Some(t) = m.song.track(track) else { return .None }
-    let .Some(d) = t.instrument else { return .None }
-    if d.kind != catalog.DRUMS { return .None }
-    let used = [d.params[(pad * catalog.PAD_PARAMS).to_u64()] == catalog.PAD_SAMPLE.to_f64() for pad in 0..catalog.DRUM_PADS]
-    for c in m.song.project().clips {
-        if c.track != track { continue }
-        for n in m.song.clip_notes(c.id) ?? [] {
-            let pad = n.pitch - catalog.DRUM_FIRST.to_i32()
-            if pad >= 0 && pad < catalog.DRUM_PADS.to_i32() { used[pad.to_u64()] = true }
+    let pads = free_pads(m, track)
+    if pads.is_empty() { .None } else { .Some(pads[0]) }
+}
+
+// The pads that hold no recording in any layer and whose drum no note plays: of the song, of the launcher, or of a track that this one layers.
+priv fn free_pads(m: Model, track: u32) -> Vec<u32> {
+    if track == 0 { return [pad for pad in 0..catalog.DRUM_PADS] }
+    let .Some(t) = m.song.track(track) else { return [] }
+    let .Some(d) = t.instrument else { return [] }
+    if d.kind != catalog.DRUMS { return [] }
+    let layers = catalog.PAD_LAYERS.to_u64()
+    let used = [d.samples[pad * layers..(pad + 1) * layers].any({ x => x != 0 }) for pad in 0..catalog.DRUM_PADS.to_u64()]
+    let from: Vec<(u32, i32)> = [(track, 0)]
+    let above = t.layer
+    while above is .Some(l) && from.len() <= m.song.project().tracks.len() {
+        from.push((l.of, from[from.len() - 1].1 + l.transpose))
+        above = if m.song.track(l.of) is .Some(x) { x.layer } else { .None }
+    }
+    for (source, higher) in from {
+        let ids = [c.id for c in m.song.project().clips if c.track == source]
+        for cell in m.song.project().cells {
+            if cell.track == source && cell.clip is .Some(c) { ids.push(c.id) }
+        }
+        for id in ids {
+            for n in m.song.clip_notes(id) ?? [] {
+                let pad = n.pitch + higher - catalog.DRUM_FIRST.to_i32()
+                if pad >= 0 && pad < catalog.DRUM_PADS.to_i32() { used[pad.to_u64()] = true }
+            }
         }
     }
-    if used.find_index({ x => !x }) is .Some(i) { .Some(i.to_u32()) } else { .None }
+    [pad for pad in 0..catalog.DRUM_PADS if !used[pad.to_u64()]]
 }
 
 priv fn clip_on_next_pad(mut m: Model, clip: u32, to: u32) {
@@ -265,6 +310,7 @@ priv fn clip_on_next_pad(mut m: Model, clip: u32, to: u32) {
 /// The entries of the clip menu.
 /// The drum machines a clip can go to.
 priv fn pads_menu(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
+    if m.clip_sound.pads.track is .Some(track) { first_pad_panel(mut v, m, track, x, y); return }
     let all = [(t.id, t.name.clone()) for t in m.song.project().tracks if is_drums(t)]
     let shown = std.num.min(all.len(), PADS_SHOWN)
     panel(mut v, m, x, y, PADS_W, (shown + 1).to_f64() * ITEM_H) { mut v =>

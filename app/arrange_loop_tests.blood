@@ -330,3 +330,12 @@ test "a small backing loop saves the chords for the chorus and plays bass throug
         assert beats.view_of().any({ b => b >= c.start - 0.001 && b < c.end(tempo) - 0.001 })
     }
 }
+
+test "review follow-up: a muted tail does not extend the picked loop" {
+    let r = loop_rig(1)
+    r.m.range = .None
+    r.m.picked = [c.id for c in r.m.song.project().clips]
+    assert r.m.song.set_clip_mute([r.m.picked[1]], true)
+    open_song(mut r)
+    assert r.m.loop_song.long == 4
+}

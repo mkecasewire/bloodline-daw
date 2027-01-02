@@ -384,6 +384,7 @@ pub fn kit_sound(kit: u32, pad: u32) -> str { KITS[kit.to_u64()].pads[pad.to_u64
 
 /// What a kit gives a setting of the drum machine.
 pub fn kit_value(kit: u32, index: u32) -> f64 {
+    if index >= PAD_STOP_BASE { return if (index - PAD_STOP_BASE) % PAD_STOP_PARAMS == 0 { 0.0 } else { 0.04 } }
     let pad = index / PAD_PARAMS
     let (id, pitch, pan, level) = KITS[kit.to_u64()].pads[pad.to_u64()]
     let control = index % PAD_PARAMS
@@ -404,7 +405,7 @@ pub fn kit_value(kit: u32, index: u32) -> f64 {
 
 /// The kit that all these settings belong to.
 pub fn kit_of(values: [f64]) -> Option<u32> {
-    if values.len() != (DRUM_PADS * PAD_PARAMS).to_u64() { return .None }
+    if values.len() != (DRUM_PADS * PAD_PARAMS).to_u64() && values.len() != (DRUM_PADS * (PAD_PARAMS + PAD_STOP_PARAMS)).to_u64() { return .None }
     for kit in 0..KIT_COUNT {
         if for i in 0..values.len() { if values[i] != kit_value(kit, i.to_u32()) { break false } } else { true } { return .Some(kit) }
     }

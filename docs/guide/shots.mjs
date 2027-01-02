@@ -90,7 +90,7 @@ try {
   await shot('launcher', 'Launch', tools)
   await shot('playing', 'Keyboard: play an instrument', tools)
   await shot('sound', 'Open preferences', tools)
-  await shot('shortcuts', '?', tools)
+  await shot('shortcuts', 'Keyboard shortcuts', tools)
   await click('Open preferences')
   const plugins = await button('Plugins').boundingBox()
   await shot('plugins', plugins, { x: plugins.x - 12, y: plugins.y - 144, width: 154, height: 230 })
@@ -101,8 +101,20 @@ try {
   await shot('tunings', 'Tuning of the song…', { x: 440, y: 70, width: 560, height: 94 })
   await press('Escape')
 
+  async function openIdeas() {
+    // Ideas uses the clock when its panel opens to choose the first pattern.
+    // Give that click a fixed time and let the clock run from there afterwards.
+    await page.evaluate(() => { performance.now = () => 60000 })
+    await click('Ideas')
+    await page.evaluate(() => {
+      const now = Performance.prototype.now.bind(performance)
+      const start = now()
+      performance.now = () => 60000 + now() - start
+    })
+  }
+
   // Keep both names of a menu path in view.
-  const menu = { x: 70, y: 0, width: 400, height: 340 }
+  const menu = { x: 0, y: 0, width: 450, height: 340 }
   await click('Project menu')
   await click('Project')
   await shot('templates', 'New from template…', menu)
@@ -115,15 +127,7 @@ try {
   await shot('from-ableton', 'Clip launcher', { ...menu, height: 460 })
   await shot('chords', 'Chord track', { ...menu, height: 418 })
   await shot('ideas-menu', 'Ideas', { ...menu, height: 418 })
-  // Ideas uses the clock when its panel opens to choose the first pattern.
-  // Give that click a fixed time and let the clock run from there afterwards.
-  await page.evaluate(() => { performance.now = () => 60000 })
-  await click('Ideas')
-  await page.evaluate(() => {
-    const now = Performance.prototype.now.bind(performance)
-    const start = now()
-    performance.now = () => 60000 + now() - start
-  })
+  await openIdeas()
   const listen = await button('Listen').boundingBox()
   await shot('ideas', listen, { x: listen.x - 16, y: listen.y - 408, width: 368, height: 444 })
   await click('Listen')
@@ -222,6 +226,13 @@ try {
     return button(name).boundingBox()
   }
 
+  async function command(name) {
+    await press('Control+k')
+    await page.keyboard.insertText(name)
+    await frame()
+    await click(name)
+  }
+
   await fresh()
   const choose = page.waitForEvent('filechooser')
   await click('Import audio')
@@ -236,7 +247,7 @@ try {
     ['Kick', hit([0, 2, 2.5], 60, 0.08, 0.8)], ['Snare', hit([1, 3], 200, 0.06, 0.6)],
     ['Overheads', hit([0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5], 3300, 0.03, 0.3)], ['Bass', hit([0, 1, 2, 3], 110, 0.5, 0.4)],
     ['Guitar', hit([0, 1, 2, 3], 330, 0.4, 0.3)], ['Voice', hit([0, 2], 440, 0.9, 0.2)],
-  ].map(([name, sound]) => wave('Our Song ' + name, 57.6, sound)))
+  ].map(([name, sound]) => wave('Our Song ' + name, 57.6, sound)), { timeout: 60000 })
   await boxOf('Open as the tracks of one song')
   await click('Open as the tracks of one song')
   const open = await boxOf('Open as a song')
@@ -364,6 +375,47 @@ try {
   await page.mouse.move(900, 600)
   await frame()
   await shot('evening-mixing', level, { x: 0, y: 100, width: 652, height: 420 })
+  // Start with the same part for all three pictures. A bass line has pitches
+  // a concert flute cannot play, so Range has real notes to visit.
+  await fresh()
+  await click('Project menu')
+  await click('Play and write')
+  await openIdeas()
+  await click('Add to song')
+  await button('Bass menu').waitFor()
+  await click('Close the ideas')
+  const bassNote = page.getByRole('button', { name: /note clip on Bass, bar / }).first()
+  const bassClip = await bassNote.boundingBox()
+  await page.mouse.click(bassClip.x + 20, bassClip.y + 8, { delay: 50 })
+  await frame()
+  await command('Find a sound…')
+  await click('All instruments')
+  const field = await page.getByLabel('Find a sound by its name or group', { exact: true }).boundingBox()
+  await page.mouse.click(field.x + 16, field.y + 12, { delay: 50 })
+  await page.keyboard.insertText('woodwinds')
+  await frame()
+  const breathy = await boxOf('Breathy flute')
+  await shot('flute-sounds', breathy, { x: 340, y: field.y - 20, width: 760, height: breathy.y - field.y + 62 })
+
+  await click('Concert flute')
+  await click('Use sound')
+  const face = page.frameLocator('iframe#face')
+  const flute = face.getByRole('button', { name: 'Concert flute', exact: true })
+  if (!await page.locator('iframe#face').isVisible()) await command('Open the window of the instrument')
+  await flute.waitFor()
+  await page.waitForTimeout(600) // The picture of the instrument loads on first use.
+  const windowBox = await page.locator('iframe#face').boundingBox()
+  await shot('woodwinds-window', await flute.boundingBox(), { ...windowBox, height: 282 })
+  await press('Escape')
+  const fluteClip = await page.getByRole('button', { name: /note clip on Concert flute/ }).first().boundingBox()
+  await page.mouse.click(fluteClip.x + 20, fluteClip.y + 8, { delay: 50 })
+  await frame()
+  await command('Edit notes')
+  await click('Player range')
+  const octave = await boxOf('Move an octave')
+  const automatic = await boxOf('Automatic')
+  await shot('player-range', octave, { x: automatic.x - 12, y: automatic.y - 60, width: 840, height: 210 })
+
   for (const file of await readdir(new URL('.', import.meta.url))) {
     if (!file.endsWith('.md')) continue
     const text = await readFile(new URL(file, import.meta.url), 'utf8')

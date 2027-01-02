@@ -26,9 +26,11 @@ fn Model.player_range(m: Model, track: u32, r: Roll) -> PlayerRange {
     if !r.drums.is_empty() { return p }
     if t.instrument is .Some(x) {
         if catalog.is_drums(x.kind) || x.kind == catalog.KICK { return p }
-        if catalog.bloodsound_count(x.kind) > 0 && !x.params.is_empty() && catalog.bloodsound_at(x.kind, x.params[catalog.BS_INSTRUMENT.to_u64()].to_u64()) is .Some(s) {
-            p.low = s.low.to_i32()
-            p.high = s.high.to_i32()
+        let voice = key_choice(x).voice
+        let (low, high) = catalog.playable_range(x.kind, voice)
+        p.low = low.to_i32()
+        p.high = high.to_i32()
+        if catalog.bloodsound_at(x.kind, voice.to_u64()) is .Some(s) {
             p.found = notes.player_range(if x.kind == catalog.BS_PIANOS { "Piano" } else if s.id == "fuzz_bass" { "Bass guitar" } else { s.name })
         } else {
             let name = match x.kind {

@@ -160,3 +160,49 @@ test "a wide blend stays wide when a border moves, and needs a blend" {
     assert s.set_wide_blend(id, 0, false) && !wide_blend(all_of(s, id), 0) && pad_blends(all_of(s, id), 0)
     assert s.set_pad_borders(id, 0, [], false) && all_of(s, id).pad_borders.is_empty()
 }
+
+test "as recorded follows the pad, saves and leaves old pad levels and motions alone" {
+    let (s, id) = kit()
+    let level = Control { track: 1, target: id, param: 6 }
+    assert s.set_device_param(id, 6, 0.75) && s.set_lane_points(level, [Point { beat: 0.0, value: 1.0 }])
+    let old = s.save()
+    let copy = Session.new()
+    copy.load(std.bytes.of_str(old))?
+    assert old == copy.save() && !old.contains("pad_borders") && !all_of(copy, id).as_recorded(0)
+    let assert .Some(p) = catalog.param(catalog.DRUMS, 6)
+    assert p.slider().part(0.75).moved(0.75, 0.125) == 0.875 && p.slider().part(1.0).moved(1.0, 0.25) == 1.0
+    assert copy.set_as_recorded(id, 0, true) && copy.set_device_param(id, 6, catalog.PAD_LOUD)
+    let fresh = Session.new()
+    fresh.load(std.bytes.of_str(copy.save()))?
+    assert fresh.save() == copy.save() && all_of(fresh, id).as_recorded(0)
+    assert fresh.swap_pads(id, 0, 1) && fresh.copy_pad(id, 1, 3) && fresh.clear_pad(id, 1)
+    let d = all_of(fresh, id)
+    assert !d.as_recorded(0) && !d.as_recorded(1) && d.as_recorded(3)
+    assert fresh.clear_pad(id, 3) && all_of(fresh, id).pad_borders.is_empty()
+}
+
+test "pad stop and release follow swap, copy and clear, and older songs keep playing to the end" {
+    let (s, id) = kit()
+    assert s.set_device_param(id, catalog.pad_stop_index(0), 1.0)
+    assert s.set_device_param(id, catalog.pad_release_index(0), 0.15)
+    assert s.swap_pads(id, 0, 2)
+    let after_swap = all_of(s, id)
+    assert after_swap.params[catalog.pad_stop_index(2).to_u64()] == 1.0
+    assert after_swap.params[catalog.pad_release_index(2).to_u64()] == 0.15
+    assert after_swap.params[catalog.pad_stop_index(0).to_u64()] == 0.0
+    assert s.copy_pad(id, 2, 5)
+    let after_copy = all_of(s, id)
+    assert after_copy.params[catalog.pad_stop_index(5).to_u64()] == 1.0
+    assert after_copy.params[catalog.pad_release_index(5).to_u64()] == 0.15
+    assert s.clear_pad(id, 5)
+    let after_clear = all_of(s, id)
+    assert after_clear.params[catalog.pad_stop_index(5).to_u64()] == 0.0
+    assert after_clear.params[catalog.pad_release_index(5).to_u64()] == 0.04
+    // An older DRUMS device with only 208 settings loads and defaults to plays-to-the-end.
+    let old = all_of(s, id)
+    old.params.truncate(catalog.PAD_STOP_BASE.to_u64())
+    let filled = fill_instrument(old)
+    assert filled.params.len() == (catalog.DRUM_PADS * (catalog.PAD_PARAMS + catalog.PAD_STOP_PARAMS)).to_u64()
+    assert filled.params[catalog.pad_stop_index(0).to_u64()] == 0.0
+    assert filled.params[catalog.pad_release_index(0).to_u64()] == 0.04
+}

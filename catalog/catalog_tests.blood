@@ -53,9 +53,9 @@ test "instrument names and recording slots follow the saved codes" {
     assert param_count(DRUM_SYNTH) == 192 && param(DRUM_SYNTH, 192) is .None && preset_count(DRUM_SYNTH) == 16
     assert sample_count(DRUMS) == 128 && sample_count(FM) == 0
     assert sample_count(STRINGS) == 0 && sample_count(GRANULAR) == 1
-    assert param_count(DRUMS) == 208 && param_count(FM) == 60
+    assert param_count(DRUMS) == 240 && param_count(FM) == 60
     assert param_count(STRINGS) == 11 && param_count(GRANULAR) == 23
-    assert param(DRUMS, 208) is .None && param(FM, 60) is .None
+    assert param(DRUMS, 240) is .None && param(FM, 60) is .None
     assert param(STRINGS, 11) is .None && param(GRANULAR, 23) is .None
     assert param(DRUMS, std.u32.MAX) is .None
     assert preset_count(DRUMS) == 0 && preset_count(FM) == 51

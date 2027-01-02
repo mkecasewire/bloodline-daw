@@ -71,7 +71,10 @@ pub enum LaneWish {
 pub enum LaneGrab { None, Empty, Point { ix: u64 }, Bend { ix: u64 }, Span, Edge }
 
 @derive(Copy, Eq)
-pub enum LaneMenu { None, Choose { add: bool, group: u64 }, Point { x: f64, y: f64 }, Range { x: f64, y: f64 } }
+pub enum LaneMenu {
+    Lane { x: f64, y: f64 }
+    Fewer { amount: f64, error: f64, sliding: bool }
+    None, Choose { add: bool, group: u64 }, Point { x: f64, y: f64 }, Range { x: f64, y: f64 } }
 
 @derive(Copy, Eq)
 pub enum PointField { Beat, Value }
@@ -108,6 +111,10 @@ pub enum LaneMsg {
     Range { act: RangeAct }
     /// Opens the menu of the selected range.
     RangeMenu
+    Fewer
+    FewerAmount { amount: f64 }
+    FewerDrag { amount: f64 }
+    FewerApply
     /// How long one round of a shape is, in steps of the grid; 0 for the whole range.
     Round { steps: u32 }
     /// Selects time by key.
@@ -214,6 +221,7 @@ pub struct AutoLane {
     priv hover: LaneGrab = .None
     priv near: Option<u64> = .None
     priv menu: LaneMenu = .None
+    priv preview: Vec<session.Point> = []
     priv asking: bool = false
     priv typing: Option<PointTyping> = .None
     // Changes with everything painted in it but the view.
@@ -229,6 +237,7 @@ pub fn AutoLane.new(id: u32, home: ui.Id, head: ui.Id, name: str, knob: LaneKnob
 /// more than two on a beat.
 pub fn AutoLane.show(mut l: AutoLane, xs: [session.Point]) -> bool {
     if !in_order(xs) || xs.any({ p => !l.knob.accepts(p.value) }) { return false }
+    if l.menu is .Fewer { .. } { l.menu = .None; l.preview = [] }
     l.list = xs.to_vec()
     l.picked = Vec.filled(xs.len, false)
     l.span = .None
@@ -962,7 +971,7 @@ pub fn on_lane(mut l: AutoLane, move msg: LaneMsg, move cmds: ui.Cmds<Msg>) -> u
         }
         .Escape => {
             l.notice = ""
-            if l.drag.is_some() { cancel_lane(mut l) } else if l.typing.is_some() { l.typing = .None } else if !(l.menu is .None) { l.menu = .None }
+            if l.drag.is_some() { cancel_lane(mut l) } else if l.typing.is_some() { l.typing = .None } else if !(l.menu is .None) { l.menu = .None; l.preview = [] }
             else if l.asking { l.asking = false } else { l.pick_none() }
             cmds.focus(l.paper_id())
         }
@@ -1014,7 +1023,7 @@ priv fn command_lane(mut l: AutoLane, move msg: LaneMsg) {
                     l.picked[ix] = true
                 }
                 l.menu = .Point { x, y }
-            }
+            } else if l.list.len() >= 3 { l.pick_none(); l.menu = .Lane { x, y } }
         }
         .Enter => if l.lead().is_some() { start_point(mut l, .Beat) } else if l.chosen().is_empty() { l.add_here() }
         .Add => l.add_here()
@@ -1047,6 +1056,16 @@ priv fn command_lane(mut l: AutoLane, move msg: LaneMsg) {
             l.menu = menu
         }
         .Extend { later } => l.extend(later)
+        .Fewer => if l.list.len() >= 3 { l.preview_fewer(0.2, false) } else { l.notice = "There are too few points to simplify." }
+        .FewerAmount { amount } => if menu is .Fewer { .. } { l.preview_fewer(amount, false) }
+        .FewerDrag { amount } => if menu is .Fewer { .. } { l.preview_fewer(amount, true) }
+        .FewerApply => if menu is .Fewer { .. } && !l.preview.is_empty() {
+            l.pick_none()
+            l.list = std.mem.replace(mut l.preview, [])
+            l.picked = Vec.filled(l.list.len(), false)
+            l.hover = .None
+            l.near = .None
+        }
         .RangeMenu => if l.part() is .Some(s) { l.menu = .Range { x: std.f64.clamp(l.x_of(s.0), 0.0, l.w), y: AUTO_PAD } }
         .Delete => if l.span is .Some(s) { l.clear_part(s.0, s.1) } else {
             let picked = l.picked.clone()
@@ -1071,6 +1090,7 @@ priv fn command_lane(mut l: AutoLane, move msg: LaneMsg) {
         }
         _ => ()
     }
+    if !(l.menu is .Fewer { .. }) { l.preview = [] }
     l.finish(before)
 }
 
@@ -1212,7 +1232,11 @@ priv fn paint_curve(mut v: ui.View<Msg>, l: AutoLane) {
         for i in 0..std.f64.ceil(l.w / 10.0).to_u64() { block(mut v, i.to_f64() * 10.0, std.f64.round(l.y_of(p, l.base)) - 1.0, 5.0, 2.0, rgb(SOFT_RULE)) }
         return
     }
-    let line = curve_line(l, p)
+    let previewing = l.menu is .Fewer { .. } && !l.preview.is_empty()
+    let line = if previewing {
+        for (x, w, top, bottom) in columns(curve_line(l, p), l.w) { block(mut v, x, top - 1.0, w, bottom - top + 2.0, rgb(DIM_TEXT)) }
+        line_between(l, p, l.preview, l.left, l.left + l.w / l.zoom)
+    } else { curve_line(l, p) }
     if line.len() <= LINE_MAX {
         v.canvas_static("line", ui.Size { w: l.w.to_f32(), h: tall.to_f32() }, |mut c| {
             for i in 1..line.len() {
@@ -1227,8 +1251,15 @@ priv fn paint_curve(mut v: ui.View<Msg>, l: AutoLane) {
     }
     v.stack("points", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.decorative()
-        paint_points(mut v, l, p, false)
-        if l.chosen_count > 0 { paint_points(mut v, l, p, true) }
+        if previewing {
+            for q in l.preview {
+                let x = l.x_of(q.beat)
+                if x >= 0.0 && x <= l.w { block(mut v, x - 2.0, l.y_of(p, q.value) - 2.0, 4.0, 4.0, rgb(TEXT)) }
+            }
+        } else {
+            paint_points(mut v, l, p, false)
+            if l.chosen_count > 0 { paint_points(mut v, l, p, true) }
+        }
     }
 }
 
@@ -1439,11 +1470,16 @@ priv fn AutoLane.group_now(l: AutoLane) -> u64 {
 pub fn draw_lane_menu(mut v: ui.View<Msg>, l: AutoLane, x: f64, y: f64, w: f64, h: f64) {
     match l.menu {
         .None => ()
-        .Point { x: px, y: py } => lane_popup(mut v, l, x + px, y + py, w, h, 150.0, if l.bent_here() { 4 } else { 3 }) { mut v =>
+        .Fewer { amount, error, sliding } => draw_fewer(mut v, l, x, y, w, h, amount, error, sliding)
+        .Lane { x: px, y: py } => lane_popup(mut v, l, x + px, y + py, w, h, 150.0, 1) { mut v =>
+            item(mut v, "fewer", "Fewer points…", 150.0, false, l.ask(.Fewer))
+        }
+        .Point { x: px, y: py } => lane_popup(mut v, l, x + px, y + py, w, h, 150.0, if l.bent_here() { 5 } else { 4 }) { mut v =>
             v.col("items", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 item(mut v, "jump", "Add jump", 150.0, false, l.ask(.Jump))
                 item(mut v, "type", "Type position and value", 150.0, false, l.ask(.Edit { field: .Beat }))
                 if l.bent_here() { item(mut v, "straighten", "Make line straight", 150.0, false, l.ask(.Straighten)) }
+                item(mut v, "fewer", "Fewer points…", 150.0, false, l.ask(.Fewer))
                 item(mut v, "delete", "Delete", 150.0, false, l.ask(.Delete))
             }
         }

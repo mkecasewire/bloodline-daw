@@ -206,3 +206,22 @@ test "Piccolo starts at C5 with grey keys below and keeps the computer octave un
     assert app_live_octave(h) == 4
     assert close_surface(h)
 }
+
+test "review follow-up: opening skips a switched-off instrument" {
+    let r = Rig.empty()
+    let a = r.m.song.add_track("Off") ?? 0
+    let b = r.m.song.add_track("On") ?? 0
+    let x = r.m.song.set_instrument(a, catalog.PIANO) ?? 0
+    assert r.m.song.set_device_on(x, false)
+    assert r.m.song.set_instrument(b, catalog.PIANO).is_some()
+    assert r.m.load(r.m.song.save()) && r.m.live_track() == b
+}
+
+test "review follow-up: silent kit keys name the two neighbouring sounds" {
+    let r = Rig.empty()
+    let track = r.m.song.add_track("Kit") ?? 0
+    assert r.m.song.set_instrument(track, catalog.ACOUSTIC_KIT).is_some()
+    r.m.track = .Some(track)
+    r.m.explain_silent_key(54)
+    assert r.m.notice.contains(r.m.pitch_text(53)) && r.m.notice.contains(r.m.pitch_text(55))
+}

@@ -60,6 +60,20 @@ priv fn large_eq_set(mut e: LargeEq, i: u64, value: f64, snap: bool) {
         return
     }
     let b = if i >= catalog.LARGE_SLOPE { i - catalog.LARGE_SLOPE } else { i / catalog.BAND_PARAMS }
+    large_eq_band(mut e, b, frames)
+    // Moving one tilt can change the damping of its neighbours. Do not
+    // restart any glide whose destination stayed the same.
+    for other in 0..catalog.LARGE_BANDS {
+        let first = other * catalog.BAND_PARAMS
+        if other == b || e.values[first + catalog.BAND_SHAPE].to_u32() != catalog.LARGE_TILT { continue }
+        if catalog.large_section(e.values, other, 0, e.rate) is .Some((_, k, _, _, _)) {
+            if k != e.bands[other].sections[0].target.k { large_eq_band(mut e, other, frames) }
+        }
+    }
+}
+
+priv fn large_eq_band(mut e: LargeEq, b: u64, frames: u64) {
+    let snap = frames == 0
     let count = 0u64
     for j in 0..4u64 {
         if catalog.large_section(e.values, b, j, e.rate) is .Some((g, k, m0, m1, m2)) {

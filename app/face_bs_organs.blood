@@ -47,6 +47,8 @@ priv fn bso_pull(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, s
             fp_plate(mut v, mid - 13.0, y + 7.0, 26.0, 26.0, BSO_INK, 13.0, 1.0, 0xc59f63)
         } else {
             let y = 193.0 - 168.0 * at
+            // Keep the scale on the pull itself. A child stack suppresses the
+            // parent's painted rod, cap, label and value.
             for step in 0..9u64 {
                 block(mut v, 6.0, 37.0 + 21.0 * step.to_f64(), w - 12.0, 1.0, rgb(if step == 4 { BSO_GOLD } else { 0x584a3c }))
             }
@@ -89,9 +91,12 @@ priv fn bso_crank(mut v: ui.View<Msg>, m: Model, x: session.Device, time: f64) {
         }
         picture(mut v, "knob-brass-64", 0, 102.0, 106.0, 36.0, 36.0)
         picture(mut v, "knob-cream-64", 0, cx - 21.0, cy - 21.0, 42.0, 42.0)
-        v.canvas_static("arm", ui.Size { w: 240.0, h: 225.0 }, |mut c| {
-            c.line(ui.canvas.Pt.new(120.0, 124.0), ui.canvas.Pt.new(cx.to_f32(), cy.to_f32()), ui.canvas.StrokeStyle { width: 12.0, ink: rgb(BSO_GOLD) })
-        })
+        if v.begin_memo("arm", mix(cx.to_bits(), cy.to_bits())) is .Some(memo) {
+            v.canvas_static("arm", ui.Size { w: 240.0, h: 225.0 }, |mut c| {
+                c.line(ui.canvas.Pt.new(120.0, 124.0), ui.canvas.Pt.new(cx.to_f32(), cy.to_f32()), ui.canvas.StrokeStyle { width: 12.0, ink: rgb(BSO_GOLD) })
+            })
+            v.end_memo(move memo)
+        }
         turning(mut v, m, x, p, index, 232.0)
         typing_field(mut v, m, x, p, index, 230.0, 240.0)
     }
@@ -130,16 +135,30 @@ pub fn draw_bs_organs_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     for i in 1..x.params.len() {
         if !catalog.bloodsound_organ_uses(which, i.to_u32()) { placed.push(i.to_u32()) }
     }
-    walnut_case(mut v, BS_ORGANS_FACE.0, BS_ORGANS_FACE.1, if which == 3 { 0x30191d } else { 0x28211d })
-    fp_plate(mut v, 48.0, 92.0, 884.0, 282.0, BSO_WELL, 9.0, 2.0, 0x856846)
-    block(mut v, 54.0, 384.0, 872.0, 1.0, rgb(BSO_GOLD))
+    let case_stamp = if which == 3 { 1u64 } else { 0u64 }
+    if v.begin_memo("case", case_stamp) is .Some(memo) {
+        v.stack("case", ui.Box { w: px(BS_ORGANS_FACE.0), h: px(BS_ORGANS_FACE.1) }) { mut v =>
+            v.decorative()
+            walnut_case(mut v, BS_ORGANS_FACE.0, BS_ORGANS_FACE.1, if which == 3 { 0x30191d } else { 0x28211d })
+            fp_plate(mut v, 48.0, 92.0, 884.0, 282.0, BSO_WELL, 9.0, 2.0, 0x856846)
+            block(mut v, 54.0, 384.0, 872.0, 1.0, rgb(BSO_GOLD))
+        }
+        v.end_memo(move memo)
+    }
     let bank: Vec<u32> = []
     match which {
         0 => {
             let speed = m.travel_now(x, 12)
             let part = std.f64.fract(speed + time * (0.6 + 5.5 * speed))
-            picture(mut v, "keys-speaker-1", 0, 588.0, 123.0, 220.0, 220.0)
-            picture(mut v, "keys-horn-24", std.f64.round(24.0 * part).to_u32() % 24, 593.0, 128.0, 210.0, 210.0)
+            let frame = std.f64.round(24.0 * part).to_u32() % 24
+            if v.begin_memo("front-tonewheel", frame.to_u64()) is .Some(memo) {
+                v.stack("front-tonewheel", ui.Box { w: px(BS_ORGANS_FACE.0), h: px(374.0) }) { mut v =>
+                    v.decorative()
+                    picture(mut v, "keys-speaker-1", 0, 588.0, 123.0, 220.0, 220.0)
+                    picture(mut v, "keys-horn-24", frame, 593.0, 128.0, 210.0, 210.0)
+                }
+                v.end_memo(move memo)
+            }
             for i in 0..9u64 {
                 let index = 3 + i.to_u32()
                 at_place(mut v, 100 + i, 66.0 + 56.0 * i.to_f64(), 111.0) { mut v => bso_pull(mut v, m, x, index, false) }
@@ -150,9 +169,15 @@ pub fn draw_bs_organs_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             bank = [2, 13, 14, 15, 16, 1]
         }
         1 => {
-            bso_pipes(mut v, 88.0, 31, 262.0, level, false)
-            picture(mut v, "keys-chrome-1", 0, 72.0, 250.0, 836.0, 13.0)
-            for x0 in [74.0f64, 342.0, 626.0, 894.0] { picture(mut v, "keys-cheek-1", 0, x0, 98.0, 12.0, 161.0) }
+            if v.begin_memo("front-pipe", level.to_bits()) is .Some(memo) {
+                v.stack("front-pipe", ui.Box { w: px(BS_ORGANS_FACE.0), h: px(374.0) }) { mut v =>
+                    v.decorative()
+                    bso_pipes(mut v, 88.0, 31, 262.0, level, false)
+                    picture(mut v, "keys-chrome-1", 0, 72.0, 250.0, 836.0, 13.0)
+                    for x0 in [74.0f64, 342.0, 626.0, 894.0] { picture(mut v, "keys-cheek-1", 0, x0, 98.0, 12.0, 161.0) }
+                }
+                v.end_memo(move memo)
+            }
             let stops = [3u32, 5, 6, 7, 8, 17]
             for i in 0..stops.len() {
                 at_place(mut v, 120 + i, 111.0 + 130.0 * i.to_f64(), 268.0) { mut v => bso_pull(mut v, m, x, stops[i], true) }
@@ -161,18 +186,31 @@ pub fn draw_bs_organs_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             bank = [18, 19, 20, 1]
         }
         2 => {
-            fp_plate(mut v, 68.0, 108.0, 580.0, 250.0, 0x14504b, 13.0, 4.0, BSO_GOLD)
-            fp_plate(mut v, 116.0, 118.0, 484.0, 184.0, 0x551823, 12.0, 2.0, BSO_GOLD)
-            bso_pipes(mut v, 128.0, 21, 298.0, level, true)
-            for col in 0..5u64 { bso_rosette(mut v, 134.0 + 112.0 * col.to_f64(), 327.0) }
-            for side in [92.0f64, 624.0] { for y in [160.0f64, 222.0, 284.0] { bso_rosette(mut v, side, y) } }
-            picture(mut v, "jewel-4", if level > 0.01 { 2 } else { 0 }, 344.0, 313.0, 28.0, 28.0)
+            if v.begin_memo("front-barrel", level.to_bits()) is .Some(memo) {
+                v.stack("front-barrel", ui.Box { w: px(BS_ORGANS_FACE.0), h: px(374.0) }) { mut v =>
+                    v.decorative()
+                    fp_plate(mut v, 68.0, 108.0, 580.0, 250.0, 0x14504b, 13.0, 4.0, BSO_GOLD)
+                    fp_plate(mut v, 116.0, 118.0, 484.0, 184.0, 0x551823, 12.0, 2.0, BSO_GOLD)
+                    bso_pipes(mut v, 128.0, 21, 298.0, level, true)
+                    for col in 0..5u64 { bso_rosette(mut v, 134.0 + 112.0 * col.to_f64(), 327.0) }
+                    for side in [92.0f64, 624.0] { for y in [160.0f64, 222.0, 284.0] { bso_rosette(mut v, side, y) } }
+                    picture(mut v, "jewel-4", if level > 0.01 { 2 } else { 0 }, 344.0, 313.0, 28.0, 28.0)
+                }
+                v.end_memo(move memo)
+            }
             at_place(mut v, 130, 666.0, 108.0) { mut v => bso_crank(mut v, m, x, time) }
             placed.push(22)
             bank = [6, 24, 13, 18, 19, 21, 23, 25, 1]
         }
         _ => {
-            bso_accordion(mut v, std.f64.min(1.0, 0.6 * m.travel_now(x, 28) + level))
+            let opening = std.f64.min(1.0, 0.6 * m.travel_now(x, 28) + level)
+            if v.begin_memo("front-accordion", opening.to_bits()) is .Some(memo) {
+                v.stack("front-accordion", ui.Box { w: px(BS_ORGANS_FACE.0), h: px(374.0) }) { mut v =>
+                    v.decorative()
+                    bso_accordion(mut v, opening)
+                }
+                v.end_memo(move memo)
+            }
             bank = [3, 6, 26, 27, 28, 29, 30, 13, 25, 1]
         }
     }

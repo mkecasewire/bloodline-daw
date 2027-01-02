@@ -1,0 +1,42 @@
+namespace phrases
+
+// Sounding ranges from the named instruments in catalog/bloodsound.blood.
+test "forty player phrases fit their instruments in all twelve keys without overlapping a key" {
+    let count = 0u64
+    for p in PHRASES {
+        if p.player.is_empty() { continue }
+        count += 1
+        let (low, high): (i32, i32) = match p.player {
+            "Jazz grand" | "Concert grand" | "Felt grand" | "Felt upright" => (21, 108)
+            "Nylon guitar" | "Jazz guitar" | "Steel guitar" => (36, 88)
+            "Concert harp" => (31, 101)
+            "Folk harp" | "Pizzicato strings" => (36, 96)
+            "Solo violin" => (55, 100)
+            "Viola" => (48, 88)
+            "Cello" => (36, 81)
+            "Chamber strings" => (28, 100)
+            "Trumpet" | "Muted trumpet" => (48, 88)
+            "French horn" => (34, 77)
+            "Trombone" => (34, 75)
+            "Brass section" => (42, 84)
+            "Concert flute" => (57, 98)
+            "Clarinet" => (45, 96)
+            "Oboe" => (55, 93)
+            "Bassoon" => (33, 79)
+            "Timpani" => (33, 61)
+            _ => (0, 0)
+        }
+        assert p.beats() == 8.0
+        for tonic in 0..12u32 {
+            let end = [0.0f64; 128]
+            let part = p.notes(tonic, if p.minor { .NaturalMinor } else { .Major })
+            assert !part.is_empty()
+            for n in part {
+                assert n.pitch >= low && n.pitch <= high && n.velocity > 0.0 && n.velocity <= 1.0
+                assert n.length > 0.0 && n.start >= end[n.pitch.to_u64()] && n.start + n.length <= 8.0
+                end[n.pitch.to_u64()] = n.start + n.length
+            }
+        }
+    }
+    assert count == 40
+}

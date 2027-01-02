@@ -1,0 +1,277 @@
+/// The picture of the Kick maker: every hit sends out rings. They leave the middle one after the other, as close together as the waves of
+/// the kick at that moment: dense while the pitch is high, wide apart in the low end. In silence one whole kick stands still as an example.
+namespace app;
+
+/// The width and height of the picture.
+pub const KICK_SHOW: (f64, f64) = (286.0, 372.0)
+
+// How far a ring goes before it is gone. Above and below it just reaches the edge.
+priv const KICK_RING_REACH: f64 = 184.0
+// The distance at 1 Hz. It follows the square root of the wavelength, so that 50 Hz and 1000 Hz both fit in the picture.
+priv const KICK_RING_WIDE: f64 = 140.0
+priv const KICK_RING_LEAST: f64 = 3.5
+// Seconds that a ring flies, at least and at most. Between them it is the length of the kick.
+priv const KICK_RING_FLIGHT: (f64, f64) = (0.25, 0.6)
+// Seconds for a kick that stops with its key to fall by 60 dB, as in `synth/kick_maker.blood`.
+priv const KICK_RING_STOP: f64 = 0.06
+// A canvas has room for 256 strokes.
+priv const KICK_RING_MOST: u64 = 240
+// As many as there are at 300 bpm in sixteenths while the rings of one fly.
+priv const KICK_RING_HITS: u64 = 12
+
+/// A hit that still sounds or whose rings still fly. `end` is when another hit on its key cuts it off, `up` when its key is let go,
+/// both in seconds after `at`.
+@derive(Copy)
+struct KickHit {
+    key: i32 = 0
+    at: u64 = 0
+    strength: f64 = 0.0
+    up: f64 = std.f64.INFINITY
+    end: f64 = std.f64.INFINITY
+}
+
+/// Where one source of notes was read up to: the cell, or 0 for the arrangement, and the beat in it.
+@derive(Copy)
+struct KickRead { cell: u32 = 0, beat: f64 = 0.0 }
+
+/// The hits of the Kick maker in the window, the oldest first, and the keys that are down. The sources are its own track and the one
+/// whose notes it plays along with. They lie in lists of their own, because the compiler refuses a `State` of more than 128 KB.
+pub struct KickShow {
+    held: Vec<i32> = []
+    read: [Option<KickRead>; 2] = [.None; 2]
+    hits: Vec<KickHit> = []
+}
+
+/// What the rings need of the settings.
+@derive(Copy)
+struct KickLook {
+    pitch: catalog.KickCurve
+    shape: catalog.KickCurve
+    from: f64
+    fall: f64
+    length: f64
+    tail: f64
+    fine: f64
+    follow: bool
+    stop: bool
+    click: f64
+    click_time: f64
+    grit: f64
+    /// Nothing is heard at level 0, whatever the curves say.
+    heard: bool
+}
+
+/// One ring: how far it is from the middle, how strong from 0 to 1, and how thick.
+@derive(Copy)
+struct KickRing { radius: f64, strength: f64, thick: f64 }
+
+fn Model.kick_look(m: Model, x: session.Device) -> KickLook {
+    let (length, fall) = (m.value_now(x, catalog.KICK_LENGTH), m.value_now(x, catalog.KICK_FALL))
+    KickLook {
+        pitch: catalog.kick_pitch_curve(kick_four(m, x, catalog.KICK_PITCH), m.value_now(x, catalog.KICK_PITCH_CURVE), fall)
+        shape: catalog.kick_level_curve(kick_four(m, x, catalog.KICK_SHAPE), m.value_now(x, catalog.KICK_SHAPE_CURVE), length)
+        from: m.value_now(x, catalog.KICK_FROM), fall, length
+        tail: m.value_now(x, catalog.KICK_TAIL), fine: m.value_now(x, catalog.KICK_FINE) / 100.0
+        follow: m.value_now(x, catalog.KICK_FOLLOW) == 1.0, stop: m.value_now(x, catalog.KICK_STOP) == 1.0
+        click: m.value_now(x, catalog.KICK_CLICK), click_time: m.value_now(x, catalog.KICK_CLICK_TIME), grit: m.value_now(x, catalog.KICK_DRIVE)
+        heard: m.value_now(x, catalog.KICK_LEVEL) > 0.0
+    }
+}
+
+/// The distance to the next ring for what leaves the middle `t` seconds after the hit.
+fn KickLook.gap(k: KickLook, t: f64, key: i32) -> f64 {
+    let place = if k.follow { key.to_f64() } else { k.tail } + k.fine + k.from * k.pitch.at(t / k.fall)
+    std.f64.max(KICK_RING_LEAST, KICK_RING_WIDE / std.f64.sqrt(440.0 * std.f64.exp2((place - 69.0) / 12.0)))
+}
+
+/// How loud a hit is `t` seconds after it began, without its velocity.
+fn KickLook.level(k: KickLook, h: KickHit, t: f64) -> f64 {
+    if t > h.end || !k.heard { return 0.0 }
+    k.shape.at(t / k.length) * if k.stop && t > h.up { std.f64.exp(-6.9 * (t - h.up) / KICK_RING_STOP) } else { 1.0 }
+}
+
+fn KickLook.flight(k: KickLook) -> f64 { std.f64.clamp(k.length, KICK_RING_FLIGHT.0, KICK_RING_FLIGHT.1) }
+
+/// Seconds that a hit sends out rings.
+fn KickLook.sends(k: KickLook, h: KickHit) -> f64 {
+    std.f64.min(k.length, std.f64.min(h.end, if k.stop { h.up + KICK_RING_STOP } else { std.f64.INFINITY }))
+}
+
+/// The rings of a hit `age` seconds after it began, the outermost first, when each needs `flight` seconds to the edge.
+fn KickLook.rings(k: KickLook, h: KickHit, age: f64, flight: f64) -> Vec<KickRing> {
+    let out: Vec<KickRing> = []
+    let speed = KICK_RING_REACH / flight
+    let last = std.f64.min(age, k.sends(h))
+    let t = 0.0f64
+    while t <= last {
+        let radius = (age - t) * speed
+        if radius < KICK_RING_REACH {
+            let strength = h.strength * k.level(h, t) * std.f64.sqrt(1.0 - radius / KICK_RING_REACH)
+            if strength > 0.02 { out.push(KickRing { radius, strength, thick: 1.2 + 2.0 * k.grit + 4.0 * k.click * std.f64.exp(-6.9 * t / k.click_time) }) }
+        }
+        t += k.gap(t, h.key) / speed
+    }
+    out
+}
+
+// The hits
+
+fn KickShow.strike(mut s: KickShow, key: i32, at: u64, strength: f64, up: f64) {
+    // The same key cuts off the hit before. Its rings are on their way and fly on.
+    for h in mut s.hits { if h.key == key && at >= h.at { h.end = std.f64.min(h.end, (at - h.at).to_f64() / 1.0e9) } }
+    if s.hits.len() == KICK_RING_HITS { s.hits = s.hits[1..].to_vec() }
+    s.hits.push(KickHit { key, at, strength, up })
+}
+
+priv fn Model.kick_still(m: Model) -> bool { m.rotor.still || m.prefs.calm }
+
+/// Finds the hits since the last frame of the Kick maker in the window, and asks for frames only while there are rings.
+fn Model.advance_kick(mut m: Model) {
+    if m.face.device == 0 { return }
+    let .Some(stored) = m.song.device(m.face.device) else { return }
+    if stored.kind != catalog.KICK { return }
+    let x = stored.to_owned()
+    let track = m.track_of(x.id)
+    let k = m.kick_look(x)
+    let soft = m.value_now(x, catalog.KICK_VELOCITY)
+    let now = m.clock.now
+    let s = std.mem.replace(mut m.kick, KickShow {})
+    let before = s.hits.len()
+    let own = session.Layer { of: track }
+    let heard = x.on && m.song.track(track) is .Some(t) && m.song.project().audible(t)
+    let sources: [Option<session.Layer>; 2] = [.Some(own), if m.song.track(track) is .Some(t) { t.layer } else { .None }]
+    let down: [bool; 128] = [false; 128]
+    for i in 0..2u64 {
+        let .Some(by) = sources[i] else { s.read[i] = .None; continue }
+        if m.live_track() == by.of {
+            for key in by.low..std.num.min(by.high, 127) + 1 { if m.live_play.held[key.to_u64()] { light_key(mut down, key.to_i32() + by.transpose) } }
+        }
+        m.kick_notes(mut s, i, by, by == own, soft, heard)
+    }
+    // Only a hit that is held by hand does not know yet when its key goes up.
+    for h in mut s.hits { if h.up == std.f64.INFINITY && !down[h.key.to_u64()] { h.up = std.u64.saturating_sub(now, h.at).to_f64() / 1.0e9 } }
+    let held = [key for key in 0..128i32 if down[key.to_u64()]]
+    for key in held { if x.on && !s.held.contains(key) { s.strike(key, now, 1.0 - soft * (1.0 - m.live_play.velocity), std.f64.INFINITY) } }
+    s.held = held
+    let still = m.kick_still()
+    let most = s.hits.len()
+    s.hits.retain { h => x.on && std.u64.saturating_sub(now, h.at).to_f64() / 1.0e9 <= k.sends(h) + if still { 0.0 } else { k.flight() } }
+    let left = s.hits.len()
+    m.kick = move s
+    if left > 0 { m.rotor.turns = true }
+    // With less motion the picture only gets brighter and darker.
+    if if still { (left > 0) != (before > 0) } else { most > 0 } { m.stale = true }
+}
+
+// The notes of one source that began since it was read last.
+priv fn Model.kick_notes(m: Model, mut s: KickShow, i: u64, by: session.Layer, own: bool, soft: f64, heard: bool) {
+    let was = s.read[i]
+    s.read[i] = .None
+    let state = m.playing(by.of)
+    if !m.clock.playing || state.now < 0.0 { return }
+    let bpm = m.bpm()
+    if state.now > 0.0 {
+        let cell = state.now.to_u32()
+        let .Some(c) = m.song.cell_of(cell) else { return }
+        let .Some(clip) = c.clip else { return }
+        let beats = clip.beats(bpm)
+        let first = clip.offset * beats / std.f64.max(1.0e-9, clip.dur)
+        let to = first + state.progress * beats
+        s.read[i] = .Some(KickRead { cell, beat: to })
+        if !heard { return }
+        let from = if was is .Some(r) && r.cell == cell { r.beat } else { first }
+        let second = bpm.at(m.playhead()) / 60.0
+        for n in m.song.clip_notes(cell) ?? [] {
+            // Beats since the note began, also over the end of the cell.
+            let since = if from <= n.start && n.start < to { to - n.start }
+                else if to < from && n.start >= from && n.start < first + beats { to - first + first + beats - n.start }
+                else if to < from && n.start >= first && n.start < to { to - n.start } else { continue }
+            m.kick_note(mut s, n, by, own, soft, since / second, n.length / second)
+        }
+        return
+    }
+    let to = m.playhead()
+    s.read[i] = .Some(KickRead { beat: to })
+    if !heard { return }
+    let (a, b) = m.song.goes_round()
+    let parts: [(f64, f64); 2] = [(to, to); 2]
+    if was is .Some(r) && r.cell == 0 {
+        let passed = bpm.between(std.f64.min(r.beat, to), std.f64.max(r.beat, to))
+        if to < r.beat && m.song.loops() && r.beat < b && to >= a && bpm.between(r.beat, b) + bpm.between(a, to) < 0.25 { parts = [(r.beat, b), (a, to)] }
+        // A report of the engine may set the time back a little. Its notes have been seen.
+        else if to < r.beat && passed < 0.06 { s.read[i] = was; return }
+        else if to >= r.beat && passed < 0.25 { parts[0].0 = r.beat }
+        else { parts[0].0 = std.f64.min(to, session.seconds_to_beats(m.clock.at, bpm)) }
+    } else { parts[0].0 = std.f64.min(to, session.seconds_to_beats(m.clock.at, bpm)) }
+    for c in m.song.project().clips {
+        if c.track != by.of || c.mute.is_some() { continue }
+        for part in 0..2u64 {
+            let (from, end) = parts[part]
+            if end <= c.start || from >= c.start + c.dur || end <= from { continue }
+            for n in m.song.clip_notes(c.id) ?? [] {
+                let beat = c.start + n.start - c.offset
+                if n.start < c.offset || beat >= c.start + c.dur || beat < from || beat >= end { continue }
+                let rest = if end == to { 0.0 } else { bpm.between(a, to) }
+                m.kick_note(mut s, n, by, own, soft, bpm.between(beat, end) + rest, bpm.between(beat, beat + n.length))
+            }
+        }
+    }
+}
+
+// A note that began `since` seconds ago, if this source takes it.
+priv fn Model.kick_note(m: Model, mut s: KickShow, n: notes.Note, by: session.Layer, own: bool, soft: f64, since: f64, length: f64) {
+    let strength = std.f64.round(n.velocity * 127.0)
+    let key = n.pitch + by.transpose
+    if n.mute || n.pitch < by.low.to_i32() || n.pitch > by.high.to_i32() || key < 0 || key > 127 { return }
+    if !own && (strength < by.soft.to_f64() || strength > by.loud.to_f64()) { return }
+    let ago = (std.f64.clamp(since, 0.0, 10.0) * 1.0e9).to_u64()
+    s.strike(key, std.u64.saturating_sub(m.clock.now, ago), 1.0 - soft * (1.0 - n.velocity), length)
+}
+
+// The picture
+
+/// Draws the rings that fly now, or in silence those of one whole kick.
+fn draw_kick_show(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let (w, h) = KICK_SHOW
+    let k = m.kick_look(x)
+    let sounds = !m.kick.hits.is_empty()
+    let rings: Vec<KickRing> = []
+    let level = 0.0f64
+    if sounds && !m.kick_still() {
+        // The newest hits come first, should there be more rings than a canvas can take.
+        for i in 0..m.kick.hits.len() {
+            let a = m.kick.hits[m.kick.hits.len() - 1 - i]
+            let age = std.u64.saturating_sub(m.clock.now, a.at).to_f64() / 1.0e9
+            level = std.f64.max(level, a.strength * k.level(a, age))
+            for ring in k.rings(a, age, k.flight()) { if rings.len() < KICK_RING_MOST { rings.push(ring) } }
+        }
+    } else {
+        // The whole kick, so that both curves can be seen from their beginning to their end.
+        let bright = if sounds || m.drag.is_some() { 1.0 } else { 0.5 }
+        let whole = KickHit { strength: bright, key: k.tail.to_i32() }
+        for ring in k.rings(whole, k.length, k.length) { if rings.len() < KICK_RING_MOST { rings.push(ring) } }
+        if sounds { level = 1.0 }
+    }
+    v.stack("rings", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        v.decorative()
+        block(mut v, 0.0, 0.0, w, h, rgb(KICK_GLASS))
+        write(mut v, "HITS", 12.0, 10.0, 100.0, 14.0, KICK_GLOW, ui.Font.sized(11.0, ui.FACE_BOLD))
+        if !sounds { write(mut v, "The whole kick", w - 132.0, 10.0, 120.0, 14.0, KICK_INK, ui.Font.aligned(11.0, 0, .Right)) }
+        kick_pulse_rings(mut v, w, h, rings, level, if x.on { KICK_GLOW } else { KICK_EDGE })
+    }
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+// `pulse_rings`: a dot with rings around it. Here they have any size, number, strength and thickness, and the dot follows the level.
+priv fn kick_pulse_rings(mut v: ui.View<Msg>, w: f64, h: f64, rings: [KickRing], level: f64, accent: u32) {
+    v.canvas_static("pulse-rings", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
+        c.set_clip(ui.Rect.new(0.0, 0.0, w.to_f32(), h.to_f32()))
+        let middle = ui.canvas.Pt.new((w / 2.0).to_f32(), (h / 2.0).to_f32())
+        for ring in rings {
+            c.arc(middle, std.f64.max(0.5, ring.radius).to_f32(), 0.0, std.f64.TAU.to_f32(), ui.canvas.StrokeStyle { width: ring.thick.to_f32(), ink: rgb(accent).with_alpha(ring.strength.to_f32()) })
+        }
+        // A ring as thick as it is wide is a disc.
+        let dot = 4.0 + 4.0 * level
+        c.arc(middle, (dot / 2.0).to_f32(), 0.0, std.f64.TAU.to_f32(), ui.canvas.StrokeStyle { width: dot.to_f32(), ink: rgb(accent) })
+    })
+}

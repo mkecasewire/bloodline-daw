@@ -142,7 +142,7 @@ priv fn open_range(mut m: Model) -> str {
         from = r.from
         to = r.to
         ids = r.tracks.clone()
-    } else { for id in m.picked { if m.song.clip(id) is .Some(c) {
+    } else { for id in m.picked { if m.song.clip(id) is .Some(c) && c.mute.is_none() {
         from = std.f64.min(from, c.start)
         to = std.f64.max(to, c.end(m.bpm()))
         ids.push(c.track)
@@ -162,7 +162,7 @@ priv fn open_range(mut m: Model) -> str {
     let found: Vec<(u32, Vec<u32>)> = []
     for t in m.song.project().tracks {
         if t.kind != session.TRACK || !ids.contains(t.id) { continue }
-        let clips = [c.id for c in m.song.project().clips if c.track == t.id && c.start < to - 0.001 && c.end(bpm) > from + 0.001]
+        let clips = [c.id for c in m.song.project().clips if c.track == t.id && c.mute.is_none() && c.start < to - 0.001 && c.end(bpm) > from + 0.001]
         if !clips.is_empty() { found.push((t.id, clips)) }
     }
     let tempo = bpm.at(from)

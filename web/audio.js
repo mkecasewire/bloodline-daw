@@ -2,7 +2,7 @@
 import { LONG_SECONDS, sniffFormat } from './decode.js'
 import { Engine } from './engine.js'
 import { openDriverOutput } from './driver-output.js'
-import { usesFamilies, withFamilies } from './families.js'
+import { familyTracks, usesFamilies, withFamilies, withoutFamilies } from './families.js'
 import { TABLE_RATE } from './own-table.js'
 import { createPreview } from './preview.js'
 import { evenPreviews, guardPreviews, prepareEars } from './to-ears.js'
@@ -55,6 +55,8 @@ function loadModule(file, name) {
   return modules.get(file)
 }
 
+class MissingFamilies extends Error {}
+
 export function loadFamilies() {
   const first = !modules.has('./families.wasm')
   const bytes = loadModule('./families.wasm', 'The instruments of blood-sound')
@@ -63,7 +65,30 @@ export function loadFamilies() {
   if (first && serviceWorker && !serviceWorker.controller) {
     bytes.then(() => serviceWorker.ready).then(() => fetch(new URL('./families.wasm', import.meta.url))).catch(() => {})
   }
-  return bytes
+  return bytes.catch((cause) => {
+    throw new MissingFamilies(`Reconnect to load the instruments of blood-sound. ${cause.message}`, { cause })
+  })
+}
+
+/** A note import can still choose other sounds if the optional instruments cannot be fetched. */
+export async function familiesForNotes() {
+  try {
+    await loadFamilies()
+    return true
+  } catch {
+    return false // A later import retries through the same cache as playback.
+  }
+}
+
+// The worker that has run the instruments. While it lives, the audio thread need not compile them as they first play.
+let heated
+function heat(wasm, rate) {
+  return heated ??= new Promise((resolve) => {
+    if (typeof Worker === 'undefined') return resolve()
+    const worker = new Worker(new URL('./families-worker.js', import.meta.url), { type: 'module' })
+    worker.onmessage = worker.onerror = () => resolve(worker)
+    worker.postMessage({ wasm, rate })
+  })
 }
 
 // A partial update keeps the instruments of the last whole plan of the open song.
@@ -87,6 +112,17 @@ export function loadEngine(plan) {
   whole ??= Promise.all([engine, loadFamilies()]).then((files) => withFamilies(...files))
   whole.catch(() => (whole = undefined))
   return whole
+}
+
+/** A freeze or an analysis still requires every instrument. Only an explicit choice can export without them. */
+export async function exportEngine(plan, allow) {
+  try {
+    return await loadEngine(plan)
+  } catch (error) {
+    if (!(error instanceof MissingFamilies)) throw error
+    if (!allow(familyTracks(plan))) throw new DOMException('Export stopped.', 'AbortError')
+    return withoutFamilies(await loadModule('./engine.wasm', 'The audio engine'))
+  }
 }
 
 /** Gives an engine that was made without knowing the `plan` what that needs. */
@@ -285,7 +321,7 @@ export function planSender(read, post, now = () => performance.now(), later = se
  * that `loading` may have changed. `onTooLoud(true)` hears that the sound was far too loud and has faded out until `goOn`, and
  * `onTooLoud(false)` that this engine is gone.
  */
-export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onMidiKey = () => {}, onLayerKey = () => {}, onPlayed = () => {}, onHits = () => {}, onLate = () => {}, onCells = () => {}, onRenew = () => {}, onLoading = () => {}, onTooLoud = () => {} }) {
+export function createAudio({ store, readPlan, onState, onSound, report, onPreview, onEngineError, processed = () => undefined, onMidiKey = () => {}, onLayerKey = () => {}, onPlayed = () => {}, onHits = () => {}, onLate = () => {}, onCells = () => {}, onRenew = () => {}, onLoading = () => {}, onMissingFamilies = () => {}, onTooLoud = () => {} }) {
   let context = null
   let driver = null, switchNumber = 0, bridge
   // Another sample rate than the output's own, if `renew` got one.
@@ -332,8 +368,10 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   // Whether the engine was started before any gesture asked for sound.
   let prepared = false
   let sender = null
-  // Whether the engine has the instruments of blood-sound: undefined, 'coming' or 'here'.
-  let families
+  // The last whole plan owns these ids. Failed downloads must not hold up Play or retry on every edit.
+  let families, retryTimer
+  let familyIds = []
+  let retryDelay = 2000
   let changed = false
   let seq = 0
   let position = 0
@@ -517,6 +555,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     }
     node.connect(target.destination)
     port = node.port
+    if (families) clearRetry()
     families = undefined
     engineNode = node
     if (!driver) input?.connect(node)
@@ -563,9 +602,15 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
     else if (message.type === 'answer') waiting.shift()?.(message)
     else if (message.type === 'failed') fail(node, Error(message.message))
     else if (message.type === 'families') {
-      if (message.error) return noFamilies(Error(message.error))
+      if (message.error) {
+        modules.delete('./families.wasm')
+        whole = undefined
+        return noFamilies()
+      }
       families = 'here'
+      clearRetry()
       sender.whole()
+      onLoading()
     }
     else if (message.type === 'count') {
       counts.get(message.seq)?.(message)
@@ -699,24 +744,54 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
   /** Gives the engine the instruments of blood-sound, which play from the next plan on. */
   async function sendFamilies() {
     const target = port
-    families = 'coming'
-    onLoading()
+    // A background retry must not put Play on hold again.
+    families = families === 'missing' ? 'retrying' : 'coming'
+    if (families === 'coming') onLoading()
     try {
       const wasm = await loadFamilies()
+      const ready = heat(wasm, context?.sampleRate ?? 48000)
+      // At rest nobody hears the audio thread work, so a song need not wait for it to open.
+      if (playing) await ready
       if (port === target) target.postMessage({ type: 'families', wasm })
-    } catch (error) {
-      if (port === target) noFamilies(error)
+    } catch {
+      if (port === target) noFamilies()
     }
   }
 
-  // The next plan tries again.
-  function noFamilies(error) {
-    families = undefined
-    report(`The instruments of blood-sound are silent, because they could not be loaded: ${error.message}`)
+  function clearRetry() {
+    clearTimeout(retryTimer)
+    globalThis.removeEventListener?.('online', retry)
+    retryDelay = 2000
+    onMissingFamilies([])
+  }
+
+  function retry() {
+    clearTimeout(retryTimer)
+    if (families === 'missing' && familyIds.length && port && globalThis.navigator?.onLine !== false) sendFamilies()
+  }
+
+  function noFamilies() {
+    families = familyIds.length ? 'missing' : undefined
+    onLoading()
+    if (!familyIds.length) return
+    onMissingFamilies(familyIds)
+    // Also recover from an interrupted transfer that did not change the browser's online state.
+    globalThis.addEventListener?.('online', retry)
+    if (globalThis.navigator?.onLine !== false) {
+      retryTimer = setTimeout(retry, retryDelay)
+      retryDelay = Math.min(60_000, retryDelay * 2)
+    }
   }
 
   function sendPlan(plan, serial) {
-    if (!families && wholePlan(plan) && usesFamilies(plan)) sendFamilies()
+    if (wholePlan(plan) && families !== 'here') {
+      familyIds = familyTracks(plan)
+      if (!familyIds.length) {
+        if (families) clearRetry()
+        if (families === 'missing') families = undefined
+      } else if (!families) sendFamilies()
+      else if (families === 'missing' || families === 'retrying') onMissingFamilies(familyIds)
+    }
     // Read before it is sent, because sending may hand its memory over.
     loop = plan[4] ? { start: plan[5], end: plan[6] } : null
     const places = wholePlan(plan) && planPlaces(plan)
@@ -1116,7 +1191,7 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       startsAt = at
       uploads.advance()
       if (opening && !port) return [{ key: 'engine' }]
-      const list = families === 'coming' ? [{ key: 'families', name: 'the instruments' }] : []
+      const list = familyIds.length && families === 'coming' ? [{ key: 'families', name: 'the instruments' }] : []
       for (const { id, there } of uploads.missing(at)) list.push({ key: `sample ${id}`, steps: there })
       if (whole && sender?.waits()) list.push({ key: 'plan' })
       return list

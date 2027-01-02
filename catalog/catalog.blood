@@ -474,7 +474,7 @@ pub fn param(kind: u32, index: u32) -> Option<Param> {
         NOTE_ARPEGGIATOR | NOTE_CHORD | NOTE_SCALE | NOTE_ECHO | NOTE_VELOCITY | NOTE_LENGTH | NOTE_PITCH | NOTE_RANDOM | NOTE_PASS | NOTE_HUMAN | NOTE_PATTERN | NOTE_RHYTHM | NOTE_FOLLOW_CHORDS | NOTE_CANON | NOTE_HOLD | NOTE_ORNAMENTS | NOTE_SMOOTH | NOTE_BASSPLAYER => note_effect_param(kind, index)
         ORGAN | PIANO => keys_param(kind, index)
         SYNTH => if index.to_u64() < SYNTH_PARAMS.len() { .Some(SYNTH_PARAMS[index.to_u64()].clone()) } else { .None }
-        DRUMS => if index < DRUM_PADS * PAD_PARAMS { .Some(pad_param(index)) } else { .None }
+        DRUMS => if index < DRUM_PADS * (PAD_PARAMS + PAD_STOP_PARAMS) { .Some(pad_param(index)) } else { .None }
         WAVETABLE => if index < WT_COUNT { .Some(WT_PARAMS[index.to_u64()].clone()) } else { .None }
         FM => if index.to_u64() < FM_PARAMS.len() { .Some(FM_PARAMS[index.to_u64()].clone()) } else { .None }
         SAMPLED => if index.to_u64() < SAMPLED_PARAMS.len() { .Some(SAMPLED_PARAMS[index.to_u64()].clone()) } else { .None }

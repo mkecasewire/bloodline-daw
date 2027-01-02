@@ -1,6 +1,10 @@
 /// One instrument before a track's effects. The session owns the sound, the dock only chooses what to show.
 namespace app;
 
+// A choice of kind passes through the same replacement question as a
+// numbered sound. Keep the two distinct, including the first factory sound.
+priv const CHOOSE_KIND: u32 = 4294967295
+
 /// Actions from the instrument tab and its menus.
 @derive(Copy, Eq)
 pub enum InstrumentMsg {
@@ -80,8 +84,8 @@ priv fn instrument_command(mut m: Model, msg: InstrumentMsg) {
         .Open { .. } | .SixFile { .. } => {}
         .Choose { kind } => {
             if kind == catalog.SAMPLED { sampled_command(mut m, .Open); return }
-            if d.device == 0 { apply_sound(mut m, d, kind, first_offered(kind)) }
-            else if m.song.device(d.device) is .Some(x) && x.kind != kind { replace_instrument(mut m, d, kind, first_offered(kind)) }
+            if d.device == 0 { apply_sound(mut m, d, kind, CHOOSE_KIND) }
+            else if m.song.device(d.device) is .Some(x) && x.kind != kind { replace_instrument(mut m, d, kind, CHOOSE_KIND) }
             else { m.auto_window() }
         }
         .Sound { index } => {
@@ -174,6 +178,7 @@ priv fn current_sound(x: session.Device) -> Option<u32> {
         if sound(x.kind, index) is .Some(p) && same_settings(x.kind, sound_values(x.kind, p.values, x.params), x.params) { return .Some(index) }
         // Songs from before the sounds had one level.
         if catalog.first_preset(x.kind, index) is .Some(p) && same_settings(x.kind, sound_values(x.kind, p.values, x.params), x.params) { return .Some(index) }
+        if catalog.earlier_presets(x.kind, index).view_of().any({ p => same_settings(x.kind, p.values, x.params) }) { return .Some(index) }
     }
     .None
 }
@@ -197,7 +202,9 @@ pub fn unnamed(name: str) -> bool {
 priv fn apply_sound(mut m: Model, d: Dock, kind: u32, index: u32) {
     let changed = d.instrument && !(m.song.device(d.device) is .Some(x) && x.kind == kind)
     m.song.begin()
-    if !put_sound(mut m, d, kind, index) { m.song.cancel(); return }
+    let bare = index == CHOOSE_KIND
+    if !put_sound(mut m, d, kind, if bare { first_offered(kind) } else { index }) { m.song.cancel(); return }
+    if bare && m.dock is .Some(now) { m.use_start(now.device) }
     m.song.commit()
     if changed { m.auto_window() }
     if kind == catalog.HARDWARE { m.ask(FIND_OUTPUTS, 0.0) }
@@ -221,7 +228,12 @@ priv fn put_sound(mut m: Model, d: Dock, kind: u32, index: u32) -> bool {
     }
     if kind == catalog.DRUMS {
         // Names were for the sounds before.
-        for pad in 0..catalog.DRUM_PADS { let _ = m.song.rename_pad(id, pad, ""); let _ = m.song.set_pad_borders(id, pad, [], false); let _ = m.song.set_layer_mixes(id, pad, []) }
+        for pad in 0..catalog.DRUM_PADS {
+            let _ = m.song.rename_pad(id, pad, "")
+            let _ = m.song.set_pad_borders(id, pad, [], false)
+            let _ = m.song.set_layer_mixes(id, pad, [])
+            if m.song.device(id) is .Some(kit) && kit.as_recorded(pad) { let _ = m.song.set_as_recorded(id, pad, false) }
+        }
         m.fill_kit(id, index)
     }
     // Keep Room outside the organ so a player can move it or turn it off.
@@ -409,7 +421,7 @@ priv fn draw_instrument(mut v: ui.View<Msg>, m: Model, d: Dock) {
     if x.kind == catalog.ACOUSTIC_KIT { pages = m.kit_pages(d) }
     let page = std.num.min(d.page.to_u64(), pages - 1)
     v.row("title", ui.Box { h: px(TITLE_H), align: .Center, gap: 6.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-        button(mut v, "kind", catalog.kind_name(x.kind) ?? "", .Field, 116.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Kinds } })
+        button(mut v, "kind", m.start_title(x.kind, catalog.kind_name(x.kind) ?? ""), .Field, 116.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Kinds } })
         teach_title(mut v, m, .Kind, 0, "")
         device_switch(mut v, m, x, if x.on { .On } else { .Plain }, 23.0, "Instrument")
         button(mut v, "prev", "Previous", .Plain, 70.0, 23.0, false, Msg.Browse { msg: .Skip { down: false } })

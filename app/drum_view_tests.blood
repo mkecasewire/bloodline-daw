@@ -91,11 +91,14 @@ test "every setting of every pad can be reached and stays in the window" {
         let r = pads_rig(w, h)
         for pad in [0u32, 15] {
             r.press_button("Pad ${pad + 1}")
+            let settings = [k for k in 0..catalog.PAD_PARAMS]
+            settings.push(catalog.pad_stop_index(pad))
+            settings.push(catalog.pad_release_index(pad))
             let seen: Vec<str> = []
             for page in 0..2u64 {
                 on(mut r.m, .Instrument { msg: .Page { page } }, ui.Cmds.new())
                 r.redraw()
-                for k in 0..catalog.PAD_PARAMS {
+                for k in settings {
                     let .Some(p) = catalog.param(catalog.DRUMS, k) else { continue }
                     for (x, y, cw, ch) in r.controls(if k == 10 || k == 12 { switch_of(catalog.DRUMS, .Some(k)) } else { p.name }) {
                         // One of the views has the name of a setting.
@@ -105,7 +108,7 @@ test "every setting of every pad can be reached and stays in the window" {
                     }
                 }
             }
-            let hidden = [k for k in 0..catalog.PAD_PARAMS if catalog.param(catalog.DRUMS, k) is .Some(p) && !seen.contains(p.name)]
+            let hidden = [k for k in settings if catalog.param(catalog.DRUMS, k) is .Some(p) && !seen.contains(p.name)]
             assert hidden.is_empty()
         }
     }

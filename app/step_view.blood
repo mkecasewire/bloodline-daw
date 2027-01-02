@@ -94,11 +94,18 @@ pub fn StepRule.count(g: StepRule) -> u64 { std.f64.max(1.0, std.f64.ceil((g.to 
 
 priv fn StepRule.start(g: StepRule, at: u64) -> f64 { g.from + at.to_f64() * g.w }
 
-// The nearest step and how late the note is there. Half a step late, the most that swing makes, still belongs to the step before.
+// A swung eighth can fall two thirds of the way through a beat, past the midpoint between sixteenths.
+priv fn StepRule.latest(g: StepRule, at: u64) -> f64 {
+    if g.w == 0.25 && at % 4 == 2 { 0.8 } else { LATEST }
+}
+
+// The step and how late the note is there. Keep the fourth sixteenth distinct from the swung eighth.
 priv fn StepRule.place(g: StepRule, start: f64) -> (u64, f64) {
     let x = (start - g.from) / g.w
     let k = std.f64.clamp(std.f64.ceil(x - LATEST - 0.000001), 0.0, (g.count() - 1).to_f64())
-    (k.to_u64(), x - k)
+    let at = k.to_u64()
+    if at > 0 && x - (k - 1.0) <= g.latest(at - 1) + 0.000001 { return (at - 1, x - (k - 1.0)) }
+    (at, x - k)
 }
 
 priv fn StepRule.plays(g: StepRule, n: notes.Note) -> bool { n.start >= g.from - 0.000001 && n.start < g.to - 0.000001 }
@@ -180,7 +187,7 @@ pub fn change_step(xs: [notes.Note], g: StepRule, key: i32, at: u64, edit: StepE
         .Hits { n } => {
             if n == 0 { return .None }
             let part = 1.0 / n.to_f64()
-            let most = if n == 1 { LATEST } else { part - TIMING }
+            let most = if n == 1 { g.latest(at) } else { part - TIMING }
             let first = start + std.f64.clamp(off, if at == 0 { 0.0 } else { -most }, most) * g.w
             let length = if n == 1 && mine.len() == 1 { mine[0].length } else { std.f64.max(notes.MIN_LENGTH, g.w * part) }
             // As one of a group, only one hit of the roll would ever play.
@@ -536,7 +543,7 @@ pub fn Model.on_step_grid(mut m: Model, msg: StepGridMsg, mut cmds: ui.Cmds<Msg>
         .Shift { later } => if cell is .Some(c) {
             let to = std.f64.round(c.off / TIMING) * TIMING + if later { TIMING } else { -TIMING }
             let most = if c.even && c.hits.len() > 1 { 1.0 / c.hits.len().to_f64() - TIMING / 2.0 } else { 1.0 }
-            let fits = to >= std.f64.max(EARLIEST, -most) - 0.001 && to <= std.f64.min(LATEST, most) + 0.001
+            let fits = to >= std.f64.max(EARLIEST, -most) - 0.001 && to <= std.f64.min(g.latest(at), most) + 0.001
             if !fits || !m.edit_step(g, key, at, .Shift { to }) { m.notice = "This step can't move further ${if later { "back" } else { "forward" }}." }
         }
         .Length { longer } => {

@@ -98,7 +98,7 @@ pub fn Model.check_keys(mut m: Model) {
     if m.rec.keys.is_none() || m.taking() { return }
     let all = m.rec.more.clone()
     all.push(m.rec.keys ?? 0)
-    for id in all { if !(m.song.track(id) is .Some(t) && t.instrument.is_some()) { m.drop_notes_of(id) } }
+    for id in all { if !m.song.plays_notes(id) { m.drop_notes_of(id) } }
 }
 
 // Whoever has no track of their own plays the first of the armed ones: one that nobody else has, or the chosen one.
@@ -535,6 +535,15 @@ fn Model.explain_silent_key(mut m: Model, pitch: u32) {
     if low == 128 { return }
     while !has[high] { high -= 1 }
     let name = if catalog.bloodsound_at(x.kind, key_choice(x).voice.to_u64()) is .Some(entry) { entry.name } else { device_name(x) }
-    m.notice = "$name plays from ${m.pitch_text(low.to_i32())} to ${m.pitch_text(high.to_i32())}."
+    let here = pitch.to_u64()
+    if low < here && here < high {
+        low = here - 1
+        high = here + 1
+        while !has[low] { low -= 1 }
+        while !has[high] { high += 1 }
+        m.notice = "$name is silent here. Try ${m.pitch_text(low.to_i32())} or ${m.pitch_text(high.to_i32())}."
+    } else {
+        m.notice = "$name plays from ${m.pitch_text(low.to_i32())} to ${m.pitch_text(high.to_i32())}."
+    }
     m.stale = true
 }

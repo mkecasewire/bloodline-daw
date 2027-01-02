@@ -13,10 +13,22 @@ pub fn draw_bs_plucked_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let model = std.f64.clamp(m.value_now(x, catalog.BS_INSTRUMENT), 0.0, 12.0).to_u64()
     let keys = model == 10
     let _ = pluck_stage(mut v, model)
+    let count: u64 = match model { 0 | 1 | 2 | 11 => 4, 7 => 8, 8 => 36, 9 => 24, 10 => 40, 12 => 26, _ => 6 }
+    let lit = if m.dock is .Some(d) { m.lit_keys(d.track) } else { [false; 128] }
+    let active_bits: u64 = 0
+    for key in 0..128u64 {
+        if lit[key] { active_bits |= 1u64 << (key % count) }
+    }
+    let level = if x.on { m.wood_level() } else { 0.0 }
+    let time = if active_bits != 0 || level != 0.0 { m.wood_time() } else { 0.0 }
+    let course_stamp = pluck_course_stamp(model, active_bits, level, time)
     at_place(mut v, 720, 16.0, 81.0) { mut v =>
-        v.canvas_static("courses", ui.Size { w: 948.0, h: 242.0 }, |mut c| {
-            pluck_courses(mut c, m, x, model)
-        })
+        if v.begin_memo("courses", course_stamp) is .Some(memo) {
+            v.canvas_static("courses", ui.Size { w: 948.0, h: 242.0 }, |mut c| {
+                pluck_courses(mut c, model, count, active_bits, level, time)
+            })
+            v.end_memo(move memo)
+        }
     }
     bs_names(mut v, m, x, 16.0, 12.0, 948.0, 7)
     // Bring the settings of this player to the large dials. Leave the rest in saved order below.
@@ -44,6 +56,11 @@ pub fn draw_bs_plucked_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         }
     }
     bs_knobs(mut v, m, x, if keys { 112.0 } else { 28.0 }, 468.0, 924.0, placed)
+}
+
+// Pack the model (0..=12) above the 40-bit active-course mask so distinct instruments never collide via XOR.
+priv fn pluck_course_stamp(model: u64, active_bits: u64, level: f64, time: f64) -> u64 {
+    mix(mix((model << 40) | active_bits, level.to_bits()), time.to_bits())
 }
 
 // Only the selected instrument changes the wood and course label. Return true on a fresh drawing.
@@ -157,17 +174,24 @@ priv fn pluck_pin(model: u64, t: f64) -> f64 {
     else { 40.0 + 134.0 * t + 20.0 * std.f64.sin(t * std.f64.TAU) }
 }
 
-priv fn pluck_courses(mut c: ui.canvas.Ctx, m: Model, x: session.Device, model: u64) {
+// Below this level a string is moved by a fiftieth of a pixel at most.
+priv const PLUCK_REST: f64 = 0.01
+
+/// A number for what the strings show. It stays the same while they are at rest.
+fn Model.pluck_stamp(m: Model, track: u32, on: bool) -> u64 {
+    let level = if on { m.track_level(track) } else { 0.0 }
+    let h = if level > PLUCK_REST { mix(mix(2, level.to_bits()), m.wood_time().to_bits()) } else { 1 }
+    let lit = m.lit_keys(track)
+    for key in 0..128u64 { if lit[key] { h = mix(mix(h, key), m.wood_time().to_bits()) } }
+    h
+}
+
+priv fn pluck_courses(mut c: ui.canvas.Ctx, model: u64, count: u64, active_bits: u64, level: f64, time: f64) {
     let harp = model == 8 || model == 9
     let fan = harp || model == 10 || model == 12
-    let count: u64 = match model { 0 | 1 | 2 | 11 => 4, 7 => 8, 8 => 36, 9 => 24, 10 => 40, 12 => 26, _ => 6 }
-    let lit = if m.dock is .Some(d) { m.lit_keys(d.track) } else { [false; 128] }
-    let level = if x.on { m.wood_level() } else { 0.0 }
-    let time = m.wood_time()
     for i in 0..count {
         let t = i.to_f64() / (count - 1).to_f64()
-        let active = false
-        for key in 0..128u64 { if lit[key] && key % count == i { active = true; break } }
+        let active = (active_bits & (1u64 << i)) != 0
         let motion = if active { 5.0 } else { 0.0 }
         let offset = (motion + 2.0 * level) * std.f64.sin(37.0 * time + i.to_f64())
         let tint: u32 = if active { 0xffdc67 } else if harp && i % 7 == 0 { 0xeb665c } else if model == 4 || model == 10 { 0xf9d799 } else { 0xf5eee0 }

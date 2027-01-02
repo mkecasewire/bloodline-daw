@@ -65,34 +65,48 @@ priv fn juniper_field(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         else { notes.len() }
     let phase = m.face.juniper_phase.to_u64()
     let time = m.wood_time()
-    wood_sheet(mut v, 16.0, 58.0, 360.0, 144.0) { mut v =>
-        fp_plate(mut v, 0.0, 0.0, 360.0, 144.0, 0x0b181f, 7.0, 1.0, look.edge)
-        write(mut v, "L", 12.0, 7.0, 20.0, 16.0, look.dim, ui.Font.sized(11.0, ui.FACE_BOLD))
-        write(mut v, "STEREO VOICES", 80.0, 7.0, 200.0, 16.0, look.dim, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
-        write(mut v, "R", 330.0, 7.0, 18.0, 16.0, look.dim, ui.Font.aligned(11.0, ui.FACE_BOLD, .Right))
-        for i in 0..9u64 { block(mut v, 20.0 + 40.0 * i.to_f64(), 30.0, 1.0, 75.0, rgb(if i == 4 { look.edge } else { look.panel })) }
-        write(mut v, "ARP", 12.0, 117.0, 32.0, 16.0, look.dim, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+    if v.begin_memo("field-bg", 1) is .Some(memo) {
+        wood_sheet(mut v, 16.0, 58.0, 360.0, 144.0) { mut v =>
+            fp_plate(mut v, 0.0, 0.0, 360.0, 144.0, 0x0b181f, 7.0, 1.0, look.edge)
+            write(mut v, "L", 12.0, 7.0, 20.0, 16.0, look.dim, ui.Font.sized(11.0, ui.FACE_BOLD))
+            write(mut v, "STEREO VOICES", 80.0, 7.0, 200.0, 16.0, look.dim, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
+            write(mut v, "R", 330.0, 7.0, 18.0, 16.0, look.dim, ui.Font.aligned(11.0, ui.FACE_BOLD, .Right))
+            for i in 0..9u64 { block(mut v, 20.0 + 40.0 * i.to_f64(), 30.0, 1.0, 75.0, rgb(if i == 4 { look.edge } else { look.panel })) }
+            write(mut v, "ARP", 12.0, 117.0, 32.0, 16.0, look.dim, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+        }
+        v.end_memo(move memo)
+    }
+    let stamp = mix(mix(mix(mix(mix(mix(lanes, mode.to_bits()), split), width.to_bits()), balance.to_bits()), if walking { 1u64 } else { 0u64 }), phase)
+    if lanes > 0 {
+        stamp = mix(stamp, time.to_bits())
+        for i in 0..std.num.min(8u64, lanes) {
+            let key = notes[std.num.min(i, notes.len() - 1)]
+            stamp = mix(stamp, key)
+        }
     }
     at_place(mut v, 8, 16.0, 58.0) { mut v =>
-        v.canvas_static("voices", ui.Size { w: 360.0, h: 144.0 }, |mut c| {
-            for i in 0..8u64 {
-                let on = i < lanes
-                let key = if on { notes[std.num.min(i, notes.len() - 1)] } else { 0u64 }
-                let upper = mode == 0.0 || mode == 1.0 && balance > 0.0 || mode == 2.0 && key >= split
-                let lower = mode == 1.0 && balance < 1.0 || mode == 2.0 && key < split
-                let cx = juniper_position(i, width)
-                let cy = 32.0 + i.to_f64() * 10.0
-                let pt = ui.canvas.Pt.new(cx.to_f32(), cy.to_f32())
-                let r = if on { 7.5 + 2.5 * std.f64.sin(time * 6.0 + i.to_f64()) } else { 3.0 }
-                let ink = if !on { look.edge } else if upper { look.glow } else { JUNIPER_LOWER }
-                c.arc(pt, r.to_f32(), 0.0, std.f32.TAU, ui.canvas.StrokeStyle { width: 1.5, ink: rgb(ink) })
-                if on { c.arc(pt, 1.8, 0.0, std.f32.TAU, ui.canvas.StrokeStyle { width: 3.6, ink: rgb(if lower { JUNIPER_LOWER } else { look.glow }) }) }
-            }
-            for i in 0..16u64 {
-                let a = 53.0 + i.to_f64() * 18.0
-                stretch(mut c, (a, 125.0), (a + 7.0, 125.0), 6.0, if walking && i == phase { look.glow } else if i % 4 == 0 { 0x638884 } else { look.edge })
-            }
-        })
+        if v.begin_memo("voices", stamp) is .Some(memo) {
+            v.canvas_static("voices", ui.Size { w: 360.0, h: 144.0 }, |mut c| {
+                for i in 0..8u64 {
+                    let on = i < lanes
+                    let key = if on { notes[std.num.min(i, notes.len() - 1)] } else { 0u64 }
+                    let upper = mode == 0.0 || mode == 1.0 && balance > 0.0 || mode == 2.0 && key >= split
+                    let lower = mode == 1.0 && balance < 1.0 || mode == 2.0 && key < split
+                    let cx = juniper_position(i, width)
+                    let cy = 32.0 + i.to_f64() * 10.0
+                    let pt = ui.canvas.Pt.new(cx.to_f32(), cy.to_f32())
+                    let r = if on { 7.5 + 2.5 * std.f64.sin(time * 6.0 + i.to_f64()) } else { 3.0 }
+                    let ink = if !on { look.edge } else if upper { look.glow } else { JUNIPER_LOWER }
+                    c.arc(pt, r.to_f32(), 0.0, std.f32.TAU, ui.canvas.StrokeStyle { width: 1.5, ink: rgb(ink) })
+                    if on { c.arc(pt, 1.8, 0.0, std.f32.TAU, ui.canvas.StrokeStyle { width: 3.6, ink: rgb(if lower { JUNIPER_LOWER } else { look.glow }) }) }
+                }
+                for i in 0..16u64 {
+                    let a = 53.0 + i.to_f64() * 18.0
+                    stretch(mut c, (a, 125.0), (a + 7.0, 125.0), 6.0, if walking && i == phase { look.glow } else if i % 4 == 0 { 0x638884 } else { look.edge })
+                }
+            })
+            v.end_memo(move memo)
+        }
     }
 }
 
@@ -141,13 +155,22 @@ pub fn draw_juniper_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let part = page % 2
     let base = JUNIPER_LAYER * part.to_u32()
     let colour = if part == 0 { look.glow } else { JUNIPER_LOWER }
-    block(mut v, 0.0, 0.0, 1040.0, 590.0, rgb(look.ground))
-    write(mut v, "JUNIPER", 20.0, 13.0, 135.0, 28.0, colour, ui.Font.sized(21.0, ui.FACE_BOLD))
-    write(mut v, "From Synthin by binpas   ·   https://github.com/binpas/synthin", 507.0, 19.0, 510.0, 17.0, look.dim, ui.Font.aligned(12.0, 0, .Right))
+    if v.begin_memo("header", part) is .Some(memo) {
+        v.stack("header", ui.Box { w: px(1040.0), h: px(590.0) }) { mut v =>
+            v.decorative()
+            block(mut v, 0.0, 0.0, 1040.0, 590.0, rgb(look.ground))
+            write(mut v, "JUNIPER", 20.0, 13.0, 135.0, 28.0, colour, ui.Font.sized(21.0, ui.FACE_BOLD))
+            write(mut v, "From Synthin by binpas   ·   https://github.com/binpas/synthin", 507.0, 19.0, 510.0, 17.0, look.dim, ui.Font.aligned(12.0, 0, .Right))
+        }
+        v.end_memo(move memo)
+    }
     juniper_tab(mut v, 1, section * 2, "Upper", part == 0, 158.0, 13.0, 106.0)
     juniper_tab(mut v, 2, section * 2 + 1, "Lower", part == 1, 270.0, 13.0, 106.0)
     juniper_field(mut v, m, x)
-    wood_panel(mut v, look, 388.0, 58.0, 636.0, 144.0, if part == 0 { "Upper filter   /   Mix and output" } else { "Lower filter   /   Mix and output" })
+    if v.begin_memo("filter-panel", part) is .Some(memo) {
+        wood_panel(mut v, look, 388.0, 58.0, 636.0, 144.0, if part == 0 { "Upper filter   /   Mix and output" } else { "Lower filter   /   Mix and output" })
+        v.end_memo(move memo)
+    }
     let lead = [(base + 18, "Cutoff"), (base + 19, "Resonance"), (78, "Part balance"), (93, "Width"), (catalog.JUNIPER_LEVEL, "Level")]
     for i in 0..lead.len() {
         let (index, label) = lead[i]

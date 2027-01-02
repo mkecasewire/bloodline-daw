@@ -17,6 +17,8 @@ pub enum Mood { Calm, Happy, Sad, Dark, Driving, Funky }
 /// One phrase in 4/4.
 pub struct Phrase {
     pub name: str
+    /// Preferred instrument on an empty track. Empty for the usual sound of this kind.
+    pub player: str = ""
     pub kind: Kind
     pub mood: Mood
     /// Whether it was written for a minor key, for a song that has no key.

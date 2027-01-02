@@ -374,28 +374,45 @@ priv fn guessed_words(starts: Vec<u32>, letters: u32, from: f64, notes: Vec<f64>
         i -= 1
     }
     let last = from
-    for x in mut out { x = std.f64.max(last, x); last = x }
+    let limit = std.f64.max(from, end)
+    for x in mut out { x = std.f64.clamp(x, last, limit); last = x }
     out
+}
+
+priv fn Model.voice_end(m: Model, track: u32) -> Option<f64> {
+    let bpm = m.bpm()
+    let end: Option<f64> = .None
+    for c in m.song.project().clips {
+        if c.track != track || c.mute == .Some(true) { continue }
+        let ce = c.end(bpm)
+        end = .Some(if end is .Some(prev) { std.f64.max(prev, ce) } else { ce })
+    }
+    end
 }
 
 priv fn Model.guess_words(mut m: Model, all: bool) {
     let track = m.voice_track()
+    let voice_end: Option<f64> = if track is .Some(id) { m.voice_end(id) } else { .None }
     let lines = [x.clone() for x in m.song.lyrics()]
+    let past_voice = false
     let (done, heard, untimed) = (0u64, 0u64, 0u64)
     for (i, from, to) in m.song.lyric_spans() {
         if if all { !lines[i].words.is_empty() } else { m.lyrics.chosen != .Some(i) } { continue }
+        if all && voice_end is .Some(limit) && from >= limit { past_voice = true; continue }
         let (notes, end) = if track is .Some(id) { m.voice_notes(id, from, to) } else { (Vec.filled(0, 0.0f64), from) }
         if !notes.is_empty() { heard += 1 }
         let starts = session.word_starts(lines[i].text)
         let letters: u32 = 0
         for _ in lines[i].text.chars() { letters += 1 }
-        let places = guessed_words(starts, letters, from, notes, if notes.is_empty() { to } else { end })
+        let span_end = if voice_end is .Some(ve) && from < ve { std.f64.min(to, ve) } else { to }
+        let places = guessed_words(starts, letters, from, notes, if notes.is_empty() { span_end } else { end })
         // The line itself stays where somebody set it, and its first word with it.
         lines[i].words = [session.WordTime { at: starts[k], after: if k == 0 { 0.0 } else { std.f64.max(0.0, places[k] - from) } } for k in 0..starts.len()]
         done += 1
     }
     if !all && m.lyrics.chosen is .Some(i) && lines[i].beat.is_none() { untimed = 1 }
     if untimed > 0 { m.notice = "Give the line its time first: tap its first word, or go back to the lines."; return }
+    if done == 0 && past_voice { m.notice = "The remaining lines start at or after the end of the voice."; return }
     if done == 0 { m.notice = "No line with a time is left whose words have none."; return }
     if !m.song.set_lyrics(lines) { return }
     m.lyrics.words.leave_line()

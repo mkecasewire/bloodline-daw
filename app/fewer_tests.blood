@@ -1,0 +1,55 @@
+namespace app;
+
+test "fewer points fits a recorded pan move within the limit and applies it in one undo" {
+    let r = Rig.new()
+    let of = session.Control { track: r.m.song.project().tracks[0].id, target: 0, param: session.PAN }
+    // A recording consists of straight segments, even when the hand followed a curve.
+    let xs = Vec.from_fn(400) { i =>
+        let t = i.to_f64() / 399.0
+        lane_point(8.0 * t, 1.6 * session.bend_course(0.25, t) - 0.8)
+    }
+    assert r.m.song.set_lane_points(of, xs)
+    r.m.show_lane(of, mut ui.Cmds.new())
+    let .Some(row) = r.m.autos.open.find_index({ o => o.of == of }) else { assert false; return }
+    let id = r.m.autos.open[row].auto.id
+    let before = r.m.song.save()
+    let revision = r.m.song.revision()
+    let _ = r.m.on_lane_key(id, .Fewer, ui.Cmds.new())
+    let _ = r.m.on_lane_key(id, .FewerAmount { amount: 0.9 }, ui.Cmds.new())
+    let _ = r.m.on_lane_key(id, .Escape, ui.Cmds.new())
+    assert r.m.song.revision() == revision && r.m.song.save() == before
+    assert r.m.autos.open[row].auto.shows(xs)
+
+    let _ = r.m.on_lane_key(id, .Fewer, ui.Cmds.new())
+    let _ = r.m.on_lane_key(id, .FewerAmount { amount: 0.5 }, ui.Cmds.new())
+    let (preview, error) = r.m.autos.open[row].auto.fewer_fit(0.5)
+    let knob = r.m.autos.open[row].auto.knob
+    assert r.m.song.revision() == revision
+    let _ = r.m.on_lane_key(id, .FewerApply, ui.Cmds.new())
+    let .Some(lane) = r.m.song.lane(of) else { assert false; return }
+    assert lane.points == preview && preview.len() < 20 && session.has_bends(preview)
+    // Check all recorded values and halfway between them, in displayed pan units.
+    let original = session.Lane { target: 0, param: session.PAN, points: xs }
+    let worst = 0.0f64
+    for i in 0..799u64 {
+        let beat = 8.0 * i.to_f64() / 798.0
+        let distance = (original.value_at(beat) - lane.value_at(beat)).abs() * 50.0
+        worst = std.f64.max(worst, distance)
+    }
+    assert worst <= error + 0.000001 && error <= 0.5 * knob.fewer_scale() + 0.000001
+    assert r.m.song.undo() && r.m.song.save() == before
+}
+
+test "fewer points keeps both sides of a jump and changes only the selected time" {
+    let xs = [
+        lane_point(0.0, -0.5), lane_point(1.0, -0.4), lane_point(2.0, -0.3),
+        lane_point(3.0, -0.2), lane_point(4.0, -0.1), lane_point(5.0, 0.0),
+        lane_point(5.0, 0.6), lane_point(6.0, 0.5), lane_point(7.0, 0.4),
+        lane_point(8.0, 0.3), lane_point(9.0, 0.2), lane_point(10.0, 0.1),
+    ]
+    let r = LaneRig.with(.Pan, xs)
+    r.select(2.0, 8.0)
+    let (fit, _) = r.d.lane.fewer_fit(1.0)
+    assert fit.len() < xs.len() && fit[0..3] == xs[0..3] && fit[fit.len() - 3..] == xs[9..]
+    assert [p for p in fit if p.beat == 5.0] == [xs[5], xs[6]]
+}

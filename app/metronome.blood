@@ -86,7 +86,7 @@ pub fn metronome_button(mut v: ui.View<Msg>, m: Model, on: bool) {
         v.button_box("press", "Metronome", .Fill, .Fill, style, Msg.ToggleMetronome)
         v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, m.taught(.Bar { button: .Click }, "Right-click for its sound and level"))
         v.on_input(|move e| { if e.kind is .Down { button: .Right, .. } { .Send(.Click { msg: .Open }) } else { heed(m, e, .Bar { button: .Click }) } })
-        icon_at(mut v, .Metronome, 27.0, 24.0, colours(look).2)
+        icon_on_button(mut v, m.metronome_glyph(), 27.0, 24.0, 16.0, look)
     }
 }
 

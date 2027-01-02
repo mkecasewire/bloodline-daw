@@ -235,7 +235,9 @@ export async function openWindow(bytes, width, height, reduced) {
     // (or detached if Wasm linear memory grows) on the next `step()`, `edit()`, or `close()`.
     step(now, kind = 0, mods = 0, a = 0, b = 0) {
       const nowNs = msToNs(now)
-      return guard(() => {
+      // Bloodline: the window of an instrument shares its surface with the page, and reads a whole frame in one go.
+      const whole = e.together ?? ((read) => read())
+      return guard(() => whole(() => {
         const ok = callExport(() => e.step_surface(
           handle, nowNs, kind, mods, a, b, headerPtr, HEADER_WORDS,
         ))
@@ -322,7 +324,7 @@ export async function openWindow(bytes, width, height, reduced) {
           runBytes: viewBytes(planes.runs, nr),
           runs,
         }
-      })
+      }))
     },
   }
 }

@@ -1,0 +1,23 @@
+namespace app
+
+test "solo safe in the header and mixer agrees with the track menu and the export" {
+    let r = Rig.new()
+    let id = r.m.song.project().tracks[1].id
+    assert r.m.song.add_track("Other").is_some()
+    r.redraw()
+    r.click_on(CTRL, "Solo B")
+    assert r.m.song.track(id) is .Some(t) && t.solo_safe && !t.solo
+    r.click_on(0, "Solo A")
+    assert r.m.export_omissions().others == ["Left out by solo: Other"]
+    r.m.mixer = true
+    r.redraw()
+    r.click_on(CTRL, "Solo B")
+    assert r.m.song.track(id) is .Some(t) && !t.solo_safe && !t.solo
+    r.m.menu = .Track { id }
+    let choices = entries(r.m)
+    let .Some(i) = choices.find_index({ e => e.label == "Always heard with a solo" }) else { assert false; return }
+    assert !choices[i].on && choices[i].msg is .ToggleSoloSafe { id: at } && at == id
+    let _ = on(mut r.m, .ToggleSoloSafe { id }, ui.Cmds.new<Msg>())
+    r.m.menu = .Track { id }
+    assert entries(r.m)[i].on
+}

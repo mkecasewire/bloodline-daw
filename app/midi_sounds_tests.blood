@@ -6,8 +6,31 @@ priv fn gm(name: str, channel: u8, program: u8, xs: [(f64, f64, u8)]) -> midi.Tr
 }
 
 test "the table names a sound that we have for each standard instrument" {
-    for g in GENERAL { assert named_preset(g.kind, g.sound).is_some() && g.level > 0.0 && !g.name.is_empty() }
+    for g in GENERAL {
+        assert named_preset(g.kind, g.sound).is_some() && g.level > 0.0 && !g.name.is_empty()
+        if g.preferred is .Some(v) { assert named_preset(v.kind, v.sound).is_some() && v.level > 0.0 }
+    }
     assert general_name(0) == "Grand piano" && general_name(40) == "Violin" && general_name(127) == "Gunshot" && general_name(255) == "Gunshot"
+}
+
+test "one note outside the flute range chooses a full range sound for that part only" {
+    let r = Rig.empty()
+    let song = midi.Song { tracks: [
+        gm("Fits", 0, 73, [(0.0, 0.5, 57), (1.0, 0.5, 98)])
+        gm("Low", 1, 73, [(0.0, 0.5, 69), (1.0, 0.5, 56)])
+        gm("High", 2, 73, [(0.0, 0.5, 99), (1.0, 0.5, 69)])
+    ] }
+    assert r.m.import_midi("flutes", file_of(song), -1.0, -1.0)
+    assert [if t.instrument is .Some(d) { d.kind } else { 0u32 } for t in r.m.song.project().tracks] == [catalog.BS_WOODWINDS, catalog.WAVETABLE, catalog.WAVETABLE]
+}
+
+test "without the download the trumpet has its old sound but the piano still plays" {
+    let r = Rig.empty()
+    r.m.midi_families_unavailable = true
+    let song = midi.Song { tracks: [gm("Horn", 0, 56, run(4)), gm("Keys", 1, 0, run(4))] }
+    assert r.m.import_midi("duet", file_of(song), -1.0, -1.0)
+    assert r.m.notice.contains("Used built-in sounds")
+    assert [if t.instrument is .Some(d) { d.kind } else { 0u32 } for t in r.m.song.project().tracks] == [catalog.SYNTH, catalog.PIANOFORTE]
 }
 
 test "parts get their instruments, names, volume and pan" {
@@ -24,7 +47,7 @@ test "parts get their instruments, names, volume and pan" {
     assert r.m.import_midi("band", file_of(song), -1.0, -1.0)
     assert r.m.notice == "Imported 4 parts from band at 120 BPM." && track_names(r) == "Violin Low end Drums Fingered bass"
     let p = r.m.song.project()
-    assert [if t.instrument is .Some(d) { d.kind } else { 0u32 } for t in p.tracks] == [catalog.WAVETABLE, catalog.BASSGUITAR, catalog.DRUMS, catalog.BASSGUITAR]
+    assert [if t.instrument is .Some(d) { d.kind } else { 0u32 } for t in p.tracks] == [catalog.BS_BOWED, catalog.BASSGUITAR, catalog.DRUMS, catalog.BASSGUITAR]
     assert p.tracks[0].gain == 0.125 && p.tracks[0].pan == 1.0 && p.tracks[1].pan == 0.0
     assert (p.tracks[1].gain - 0.5 * 1.27 * 1.27 * 64.0 * 64.0 / 127.0 / 127.0).abs() < 0.0001 && p.tracks[3].gain == p.tracks[1].gain
     assert p.tracks[2].gain == 0.5 && p.tracks.view_of().all({ t => t.lanes.is_empty() })

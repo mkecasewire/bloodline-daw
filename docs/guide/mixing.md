@@ -17,6 +17,10 @@ The short slider [pans](words.md#pan) the sound between speakers. **C** is centr
 - **M** [mutes](words.md#mute) a track. Click it again to bring the track back.
 - **S** [solos](words.md#solo) a track. Solo the bass and drums together to check their balance.
   **Clear solo** brings back the other tracks, leaving muted tracks muted.
+- To keep a guide track playing alongside every solo, **Ctrl+click S** on its header, mixer strip or launcher column.
+  You can also open the track menu and choose **Send and delay › Always heard with a solo**.
+  **S+** marks the track. Click it normally to solo it, or Ctrl+click again to remove the mark.
+  On a group the mark includes all its tracks. Muting a track or a group still silences it.
 - To lower just one audio [clip](words.md#clip), select its name strip. Click [**Gain**](words.md#gain) in the
   clip panel, type `-6` and press **Enter** to cut 6 [dB](words.md#db).
 
@@ -36,14 +40,14 @@ the mixer, or draw them in a lane. See [Automation](automation.md).
 Select several tracks with **Shift-click**, **Ctrl-click**, or **Shift+Left** and **Shift+Right** in the mixer.
 Dragging a volume, pan, [send](words.md#send) or header moves all of them together, keeping their distances even if one hits an end.
 A slider that starts at silence moves only those that are silent too. Dragged headers end up side by side.
-Hold **Alt** to move one alone. Press **R** to arm all chosen tracks that have a free input, and no others. Choose
+Hold **Alt** to move one alone. Press **●** to arm all chosen tracks that have a free input, and no others. Choose
 **Send and delay › Even spread** (or search **Even spread**) to fan their pans from left to right.
 
 ## See more of the mixer
 
 - **Narrow** at the top makes all strips narrow, so that about 40 fit on a wide screen. To change just one, click
   the number in its title, or **↔** when it is narrow. Point at anything in a narrow strip to read its full name.
-  A narrow strip has no **R** button. Above a send it shows the beginning of the name of the return, or the level if you never named it.
+  A narrow strip has no **●** button. Above a send it shows the beginning of the name of the return, or the level if you never named it.
 - Click the triangle of a group to hide its tracks, here and in the arrangement.
 - **Show** chooses what the strips show: [**Effects**](words.md#effect), **Effects on notes**, **Sends** and **Track delay**. What you leave out gives its
   room to the faders, and still sounds. These choices last until you close the page.

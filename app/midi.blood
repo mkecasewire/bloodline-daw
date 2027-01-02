@@ -52,6 +52,8 @@ fn Model.place_sung(mut m: Model, name: str, song: midi.Song, fingers: Vec<sessi
     let parts = sound_parts(song)
     if parts.is_empty() { m.notice = "$name was not imported: it has no notes."; return false }
 
+    // Sixteen parts took 13.7 s to render 8 s with the families, 5.5 s with the built-in voices.
+    let large = parts.len() + m.song.project().tracks.len() >= 16
     let at = m.landing(x, y)
     let empty = m.song.project().clips.is_empty()
     m.song.begin()
@@ -73,7 +75,7 @@ fn Model.place_sung(mut m: Model, name: str, song: midi.Song, fingers: Vec<sessi
         let room = std.u64.saturating_sub(session.MAX_NOTES, used)
         if t.notes.len() > room { over += t.notes.len() - room; t.notes.truncate(room) }
         used += t.notes.len()
-        if place_part(mut m, t, fingers, p.program, sound_name_of(song, p, name), at) is .Some((clip, far, unheard, unmoved)) {
+        if place_part(mut m, t, fingers, p.program, sound_name_of(song, p, name), at, large) is .Some((clip, far, unheard, unmoved)) {
             made.push(clip)
             lost += far
             silent += unheard
@@ -104,6 +106,9 @@ fn Model.place_sung(mut m: Model, name: str, song: midi.Song, fingers: Vec<sessi
     m.track = if m.song.clip(made[0]) is .Some(c) { .Some(c.track) } else { .None }
     m.notice = "Imported ${counted(made.len(), "part")} from $name at ${tempo_text(m.bpm().start())}."
     if !left_out.is_empty() { m.notice.push(" Left out: ${std.text.join(left_out, ", ")}.") }
+    if (large || m.midi_families_unavailable) && players.view_of().any({ x => needs_family(x) }) {
+        m.notice.push(if large { " Used lighter built-in sounds for this many parts." } else { " Could not download the instruments of blood-sound. Used built-in sounds instead." })
+    }
     m.picked = made
     m.range = .None
     m.on_track = false
@@ -203,7 +208,7 @@ priv fn part_name(parts: [midi.Track], i: u64, file: str) -> str {
 // Adds a track for one part, with a clip from the bar of its first note to the end of the bar of its last. Returns the
 // clip, how many notes lie beyond the timeline, how many no drum pad plays and whether there was no room for the wheels.
 // `.None`, adding nothing, without room.
-priv fn place_part(mut m: Model, t: midi.Track, fingers: [session.NoteCurves], program: Option<u8>, name: str, at: f64) -> Option<(u32, u64, u64, bool)> {
+priv fn place_part(mut m: Model, t: midi.Track, fingers: [session.NoteCurves], program: Option<u8>, name: str, at: f64, large: bool) -> Option<(u32, u64, u64, bool)> {
     // Bars count from where the file goes.
     let bars = m.bars().bars(at)
     let drums = t.channel == DRUM_CHANNEL
@@ -232,7 +237,8 @@ priv fn place_part(mut m: Model, t: midi.Track, fingers: [session.NoteCurves], p
     let track = m.song.add_track(name) ?? m.song.add_track("MIDI") ?? return .None
     m.row_added(track)
     m.song.set_track_gain(track, BAND_GAIN)
-    if give_general(mut m, track, program, drums) && m.song.add_note_clip(track, name, at + shift, dur, m.song.own_curves(xs, fingers)) is .Some(clip) {
+    let built_in = large || m.midi_families_unavailable
+    if give_general(mut m, track, program, drums, xs, built_in) && m.song.add_note_clip(track, name, at + shift, dur, m.song.own_curves(xs, fingers)) is .Some(clip) {
         let range = bend_reach(t)
         m.song.set_bend_range(track, range)
         return .Some((clip, lost, silent, !m.song.set_clip_wheels(clip, read_wheels(t, shift, range))))

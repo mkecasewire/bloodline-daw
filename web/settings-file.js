@@ -55,7 +55,15 @@ function each(list, most, read, lost) {
 export function favourites(value, most = OWN_CODE - 1) {
   const codes = (list, longest) => (Array.isArray(list) && list.length <= longest ? list.filter((code) => whole(code, 0, most)) : null)
   const [stars, used] = [codes(value?.stars, 2000), codes(value?.used, 30)]
-  return stars && used ? { stars: stars.slice(0, 1000), used } : undefined
+  if (!stars || !used) return undefined
+  const marks = { stars: stars.slice(0, 1000), used }
+  // Each record is checked against the current catalog in the app. Keep
+  // the others when a record has been damaged in transit.
+  if (Array.isArray(value.starts)) {
+    const starts = value.starts.filter((row) => isText(row, MAX_TEXT)).slice(0, 256)
+    if (starts.length && JSON.stringify(starts).length <= 900000) marks.starts = starts
+  }
+  return marks
 }
 
 function clicks(value) {
@@ -265,7 +273,7 @@ export function tells(id, values) {
     return some([`${CLICKS[sound]} at ${`${Math.round(level)}`.replace('-', '−')} dB`, BETWEEN[parts - 1], CLICK_TIMES[time]])
   }
   if (id === 'guard') return some([onOff('fading out', values.loudGuard)])
-  if (id === 'favourites') return [values.sounds?.stars.length && count(values.sounds.stars.length, 'sound'), values.pluginTags?.entries.length && count(values.pluginTags.entries.length, 'plugin')].filter(Boolean).join(', ')
+  if (id === 'favourites') return [values.sounds?.starts?.length && count(values.sounds.starts.length, 'device default'), values.sounds?.stars.length && count(values.sounds.stars.length, 'sound'), values.pluginTags?.entries.length && count(values.pluginTags.entries.length, 'plugin')].filter(Boolean).join(', ')
   if (id === 'controllers') {
     const { assignments = [], surfaces = [], knobs } = values.controllers ?? {}
     const names = new Set([...assignments, ...surfaces, ...(knobs?.list ?? [])].map(({ input }) => input))
@@ -279,7 +287,7 @@ export function tells(id, values) {
 function made(id, here) {
   if (id === 'keys') return !!here.shortcuts
   if (id === 'look') return !!here.ownTheme && !READY_OWN_KEYS.includes(here.ownTheme)
-  if (id === 'favourites') return !!(here.sounds?.stars.length || here.pluginTags?.entries.length)
+  if (id === 'favourites') return !!(here.sounds?.starts?.length || here.sounds?.stars.length || here.pluginTags?.entries.length)
   return id === 'controllers' && !!here.controllers
 }
 
@@ -337,7 +345,7 @@ export function collectSettings({ settings, storage, controls }) {
     language: settings.get('language') ?? 0,
     notes: settings.get('notes') ?? 1,
     trackHues: settings.get('trackHues'),
-    sounds: marks?.stars.length || marks?.used.length ? marks : undefined,
+    sounds: marks?.stars.length || marks?.used.length || marks?.starts?.length ? marks : undefined,
     pluginTags: settings.get('pluginTags')?.entries?.length ? settings.get('pluginTags') : undefined,
     controllers: controls.takeAlong(),
     midiFingers: settings.get('midiFingers') || undefined,

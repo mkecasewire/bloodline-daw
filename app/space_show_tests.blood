@@ -1,0 +1,130 @@
+/// The sphere of Space against its settings, and its light against the effect itself.
+namespace app;
+
+priv fn space_with(changes: [(u64, f64)]) -> Vec<f64> {
+    let v = defaults(catalog.SPACE)
+    for (index, value) in changes { v[index] = value }
+    v
+}
+
+// The light after `seconds`, in steps of a hundredth.
+priv fn space_run(mut s: SpaceLight, v: [f64], seconds: f64) {
+    for _ in 0..std.f64.round(seconds * 100.0).to_u64() { s.advance(v, 120.0, 0.01, false) }
+}
+
+test "the light falls to a thousandth in the time of the decay, after the start" {
+    for (decay, start, in_beats, waits) in [(2.0f64, 0.0f64, 0.0f64, 0.0f64), (8.0, 200.0, 0.0, 0.2), (1.0, 0.0, 5.0, 0.5)] {
+        let v = space_with([(catalog.SPACE_DECAY, decay), (catalog.SPACE_START, start), (catalog.SPACE_START_IN, in_beats)])
+        let s = SpaceLight {}
+        s.hear(0.0)
+        if waits > 0.0 {
+            space_run(mut s, v, waits - 0.02)
+            assert s.shown == 0.0
+            space_run(mut s, v, 0.03)
+        } else { space_run(mut s, v, 0.01) }
+        assert s.shown > 0.93
+        space_run(mut s, v, decay / 2.0)
+        assert std.f64.abs(db_of(s.shown) + 30.0) < 1.5
+        space_run(mut s, v, decay / 2.0)
+        assert std.f64.abs(db_of(s.shown) + 60.0) < 1.9 && space_glow(s.shown) < 0.04
+        space_run(mut s, v, decay / 5.0)
+        assert s.shown == 0.0 && s.sent.is_empty()
+    }
+}
+
+test "the light falls as fast as the sound of the effect" {
+    let v = space_with([(catalog.SPACE_DECAY, 2.0), (catalog.SPACE_START, 0.0), (catalog.SPACE_HIGHS, 0.0), (catalog.SPACE_LOWS, 0.0), (catalog.SPACE_MIX, 100.0), (catalog.SPACE_EARLY, 0.0)])
+    let .Some(d) = move fx.Device.new(catalog.SPACE, 48000.0) else { assert false; return }
+    for i in 0..v.len() { assert d.set(i.to_u32(), v[i]) }
+    d.reset()
+    let seed = 7u64
+    let power: Vec<f64> = []
+    // Tenths of a second; the first is noise.
+    for tenth in 0..20u64 {
+        let sum: f64 = 0.0
+        for _ in 0..10 {
+            let left = [if tenth == 0 { audio.rng_u01(mut seed) - 0.5 } else { 0.0f32 } for _ in 0..480u64]
+            let right = left.clone()
+            d.process(mut left, mut right)
+            for y in left { sum += y.to_f64() * y.to_f64() }
+        }
+        power.push(sum)
+    }
+    let fell = 10.0 * std.f64.log10((power[14] + power[15] + power[16]) / (power[4] + power[5] + power[6]))
+    let s = SpaceLight {}
+    s.hear(0.0)
+    space_run(mut s, v, 0.5)
+    let before = db_of(s.shown)
+    space_run(mut s, v, 1.0)
+    assert std.f64.abs(fell - (db_of(s.shown) - before)) < 3.0
+}
+
+test "Freeze keeps the light and lets new sound in only with Add sound" {
+    let v = space_with([(catalog.SPACE_DECAY, 1.0), (catalog.SPACE_START, 0.0)])
+    let s = SpaceLight {}
+    s.hear(-20.0)
+    space_run(mut s, v, 0.1)
+    let level = s.shown
+    v[catalog.SPACE_FREEZE] = 1.0
+    space_run(mut s, v, 5.0)
+    assert s.shown == level
+    s.hear(0.0)
+    space_run(mut s, v, 0.1)
+    assert s.shown == level
+    v[catalog.SPACE_LET_IN] = 1.0
+    s.hear(0.0)
+    space_run(mut s, v, 0.1)
+    assert s.shown == 1.0
+}
+
+test "a tail that is cut off or swells ends on time" {
+    for (shape, early, late) in [(1.0f64, 0.0f64, -12.0f64), (2.0, -36.0, 0.0)] {
+        let v = space_with([(catalog.SPACE_SHAPE, shape), (catalog.SPACE_LENGTH, 500.0), (catalog.SPACE_START, 0.0)])
+        let s = SpaceLight {}
+        s.hear(0.0)
+        space_run(mut s, v, 0.01)
+        assert std.f64.abs(db_of(s.shown) - early) < 1.0
+        space_run(mut s, v, 0.48)
+        assert std.f64.abs(db_of(s.shown) - late) < 1.0
+        space_run(mut s, v, 0.03)
+        assert s.shown == 0.0
+    }
+}
+
+test "size, dots and colour follow their settings, and less motion stops the turning" {
+    let small = space_with([(catalog.SPACE_SIZE, 25.0), (catalog.SPACE_DENSITY, 0.0), (catalog.SPACE_HIGHS, 100.0), (catalog.SPACE_LOWS, 0.0)])
+    let large = space_with([(catalog.SPACE_SIZE, 300.0), (catalog.SPACE_DENSITY, 100.0), (catalog.SPACE_HIGHS, 0.0), (catalog.SPACE_LOWS, 100.0), (catalog.SPACE_SHIMMER, 100.0), (catalog.SPACE_MOVEMENT, 50.0)])
+    assert space_radius(small) < 0.4 && space_radius(large) == 1.0
+    assert space_dots(small) == 60 && space_dots(large) == 200
+    assert space_brightness(small) == 0.0 && space_brightness(large) == 1.0
+    for still in [true, false] {
+        let s = SpaceLight {}
+        s.hear(0.0)
+        for _ in 0..50 { s.advance(large, 120.0, 0.01, still) }
+        assert s.shown > 0.0 && (s.turned == 0.0 && s.climbed == 0.0) == still
+    }
+}
+
+test "the open effect lights its sphere, asks for frames until the tail is over, and then rests" {
+    let (r, id) = metered("Space")
+    assert !r.m.space_shines()
+    r.m.ring(true)
+    assert r.m.measured_effect(id, report_of(0.0, -6.0, -6.0, -6.0)) && r.m.space_shines()
+    for _ in 0..30 { r.m.fade_space(0.1) }
+    assert r.m.effect_meters.space[0].shown > 0.03
+    r.redraw()
+    // Silence is no new light.
+    for _ in 0..100 {
+        assert r.m.measured_effect(id, report_of(0.0, -120.0, -120.0, -120.0))
+        r.m.fade_space(0.1)
+    }
+    assert !r.m.space_shines()
+    // A frozen space ends when the engine does.
+    assert r.m.song.set_device_param(id, catalog.SPACE_FREEZE.to_u32(), 1.0) && r.m.song.set_device_param(id, catalog.SPACE_LET_IN.to_u32(), 1.0)
+    assert r.m.measured_effect(id, report_of(0.0, -6.0, -6.0, -6.0))
+    for _ in 0..5 { r.m.fade_space(0.1) }
+    assert r.m.space_shines() && r.m.measured_effect(0, [])
+    r.m.ring(false)
+    r.m.fade_space(0.1)
+    assert !r.m.space_shines()
+}

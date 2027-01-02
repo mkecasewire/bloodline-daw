@@ -103,7 +103,7 @@ pub fn explain(kind: u32, index: u32) -> Option<str> {
         DRUM_SYNTH => pick(SYNTH_PAD_TEXTS, i % SYNTH_PAD_PARAMS.to_u64())
         SYNTH => pick(SYNTH_TEXTS, i)
         SAMPLER => pick(SAMPLER_TEXTS, i)
-        DRUMS => pick(DRUM_TEXTS, i % PAD_PARAMS.to_u64())
+        DRUMS => if index < PAD_STOP_BASE { pick(DRUM_TEXTS, i % PAD_PARAMS.to_u64()) } else { pick(DRUM_STOP_TEXTS, (i - PAD_STOP_BASE.to_u64()) % PAD_STOP_PARAMS.to_u64()) }
         FM => explain_fm(i)
         WAVETABLE => explain_wavetable(i)
         ORGAN => pick(ORGAN_TEXTS, i)
@@ -901,6 +901,11 @@ priv const DRUM_TEXTS: [str; 13] = [
     "On, the pad takes its recordings in turn, so that repeated hits do not sound like a machine.",
 ]
 
+priv const DRUM_STOP_TEXTS: [str; 2] = [
+    "Off plays the hit to the end; on stops it when the key is let go.",
+    "How long the hit fades out when the key is let go, so it does not click.",
+]
+
 priv const FM_TEXTS: [str; 6] = [
     "Which of the four tones you hear, and which only colour the others. Two pairs is easy to start with; Additive mixes all four.",
     "Lets the last tone colour itself. A little is brighter, a lot turns into noise; start at 0.05.",
@@ -1279,7 +1284,7 @@ priv const RESONATOR_TEXTS: [str; 4] = [
     "Where this one sits between the left and right speaker. Spread them out for a wide sound.",
 ]
 
-priv const LINE_TEXTS: [str; 7] = [
+priv const LINE_TEXTS: [str; 8] = [
     "Choose a tiny file, a broken phone call or a two-way radio."
     "Turn up to lose more detail in a file, squeeze a call harder or push the radio into a rough buzz."
     "Turn down to bring back the original sound. At zero the signal passes unchanged."
@@ -1287,6 +1292,7 @@ priv const LINE_TEXTS: [str; 7] = [
     "How many milliseconds each missing piece of a call lasts."
     "Leave a hole in the call or play the last short piece over again."
     "Turn up the hiss in the pauses and the click when the speaker lets go of the radio button."
+    "Turns the processed sound up or down to match the level going in."
 ]
 
 priv const WORN_TEXTS: [str; 15] = [

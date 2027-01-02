@@ -6,6 +6,8 @@ import { CTRL_OVERLAY, ROLE } from './abi.js'
 const SLOW_MS = 250
 // Fewer controls that moved are no trouble, and may be what a person is changing.
 const MANY = 8
+// How long a value that goes on changing may be late, as those of meters and automated knobs are while the song plays.
+const VALUES_MS = 250
 
 export const isClip = (control) => !!control.value?.startsWith('\u0001clip')
 
@@ -20,6 +22,14 @@ function mayWait(controls, shown, focus) {
   const now = (list) => list.filter((c) => c.role === ROLE.textField || c.id === focus)
   return alike(now(controls), now(shown))
 }
+
+/** Whether only values differ, and only such that may be late: not what a person types in, what floats above the page or what has
+ * the focus. */
+const valuesDiffer = (controls, shown, focus) => controls.length === shown.length && controls.every((c, i) => {
+  const was = shown[i]
+  return sameControl(c, was) || (sameControl({ ...c, value: was.value }, was) &&
+    c.id !== focus && c.role !== ROLE.textField && !(c.flags & CTRL_OVERLAY))
+})
 
 /** Whether a view scrolls: many controls moved, and most of them by the same way. When a panel opens or the window changes, they
  * go to different places, and a person may press one of them next. */
@@ -70,6 +80,7 @@ export function settling(later, now = () => performance.now()) {
   // The same for the whole page.
   let page = [], last = []
   const clipPace = pace(now), pagePace = pace(now)
+  let valuesAt = -Infinity
   const clipsWait = (controls, nextFocus) => {
     const clips = controls.filter(isClip)
     const moved = !alike(clips, seen)
@@ -99,7 +110,16 @@ export function settling(later, now = () => performance.now()) {
       later(pagePace.rest)
       return page
     }
-    page = clipsWait(controls, nextFocus)
+    const next = clipsWait(controls, nextFocus)
+    if (!resized && nextFocus === focus && !alike(next, page) && valuesDiffer(next, page, nextFocus)) {
+      const left = valuesAt + VALUES_MS - now()
+      if (left > 0) {
+        later(left)
+        return page
+      }
+      valuesAt = now()
+    }
+    page = next
     focus = nextFocus
     return page
   }

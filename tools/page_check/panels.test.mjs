@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { ACCEPTED, LEFT_OUT, PANELS, controlFaults } from './panels.mjs'
-import { contrast, textFaults } from './text.mjs'
+import { contrast, textFaults, watchText } from './text.mjs'
 
 const picture = (grey) => ({ width: 100, height: 100, rgba: Buffer.alloc(40000, grey) })
 const text = (text, box, more) => ({ text, full: box, wanted: box, shown: box, colour: '#000000', cut: false, off: false, ...more })
@@ -27,6 +27,33 @@ test('a text that is cut, outside or under another is a fault, and one beside an
     text('low', [10, 50, 40, 60], { cut: true }),
     text('one', [10, 70, 40, 80]), text('two', [30, 72, 60, 82]), text('three', [60, 72, 90, 82]),
   ], picture(255), 4.5), ['Cut off above or below: "low"', 'Cut off: "cut"', 'Outside the window: "out"', 'Over each other: "one" and "two"'])
+})
+
+test('the overhang of the J in Junebug fits at both scales but a shorter clip still cuts it', () => {
+  for (const scale of [1, 2]) {
+    class Ink {
+      canvas = { width: 100, height: 100 }
+      textAlign = 'left'
+      fillStyle = '#000000'
+      getTransform() { return { a: scale, d: scale, e: 0, f: 0 } }
+      measureText() { return { actualBoundingBoxLeft: 2, actualBoundingBoxRight: 36, actualBoundingBoxAscent: 9, actualBoundingBoxDescent: 3 } }
+      rect() {}
+      clip() {}
+      fillText() {}
+    }
+    const page = {}
+    new Function('window', 'document', 'CanvasRenderingContext2D', `(${watchText})()`)(page, { querySelectorAll: () => [] }, Ink)
+    const check = (left, width) => {
+      const ink = new Ink()
+      ink.rect(left, 0, width, 25)
+      ink.clip()
+      ink.fillText('Junebug', 5, 15)
+      return textFaults(page.watchedText.runs.splice(0), picture(255), 4.5)
+    }
+    assert.deepEqual(check(5, 40), [])
+    assert.deepEqual(check(8, 40), ['Cut off: "Junebug"'])
+    assert.deepEqual(check(5, 30), ['Cut off: "Junebug"'])
+  }
 })
 
 test('every command that opens a panel has a line, or a reason why not', async () => {

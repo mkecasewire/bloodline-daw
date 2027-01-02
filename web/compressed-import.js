@@ -93,9 +93,10 @@ export async function compressedImport(x, blob, kind, targetRate, options) {
   let source
   if (kind === 'flac') source = await flacSource(x, blob)
   else {
-    if (typeof AudioDecoder === 'undefined') return null
     const track = await (kind === 'mp3' ? mp3Source(blob) : m4aSource(blob))
-    if (!track || !(await AudioDecoder.isConfigSupported(track.config)).supported) return null
+    if (!track || typeof globalThis.AudioDecoder?.isConfigSupported !== 'function') return null
+    // Some browsers expose WebCodecs but reject the configuration probe.
+    if (!await AudioDecoder.isConfigSupported(track.config).then(answer => answer.supported, () => false)) return null
     source = { rate: track.config.sampleRate, count: track.config.numberOfChannels, frames: track.frames, blocks: () => decodedPackets(track) }
   }
   if (!source || source.frames <= LONG_SECONDS * source.rate) return null

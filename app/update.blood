@@ -53,7 +53,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         if !(asked is .Toggle) { m.on_explain(asked); return cmds }
     }
     // People mute their own instrument while they practise, so that does not close the panel.
-    let beside = m.practice.open && m.song.practising() && msg is .ToggleMute { .. } | .ToggleSolo { .. }
+    let beside = m.practice.open && m.song.practising() && msg is .ToggleMute { .. } | .ToggleSolo { .. } | .ToggleSoloSafe { .. }
     if !beside && (m.end_clash(msg) || m.end_fill(msg) || m.end_trial(msg) || m.end_voices(msg) || m.end_swells(msg) || m.end_two_songs(msg) || m.end_swap(msg) || m.end_words(msg) || m.end_order(msg) || m.end_speech_trial(msg) || m.end_song_trial(msg) || m.end_fit(msg) || m.end_pauses(msg) || m.end_groove(msg) || m.end_chord_trial(msg) || m.end_mix(msg) || m.end_versions(msg) || m.end_sounds(msg) || m.end_similar(msg) || m.end_practice(msg) || m.end_ears(msg) || m.end_other_key(msg) || m.end_levels(msg) || m.end_alike(msg) || m.end_drums(msg) || m.end_blend(msg)) { return cmds }
     let exporting = m.menu is .Export
     let explained = m.explained_now()
@@ -325,6 +325,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .FirstSteps { msg: asked } => if m.drag.is_none() { m.on_tour(asked) }
         .NoteCheck { msg: asked } => if m.drag.is_none() { m.on_note_check(asked) }
         .Fill { msg: asked } => if m.drag.is_none() { m.notice = ""; m.finish_edit(); m.on_fill(asked) }
+        .Sweep { fit } => if m.drag.is_none() { m.notice = ""; m.finish_edit(); m.on_sweep(fit) }
         .Notepad { msg: asked } => cmds = on_notepad(mut m, move asked, move cmds)
         .StepStrip { right } => if m.drag.is_none() { m.step_strip(right, mut cmds) }
         .StepStripMore { right } => if m.drag.is_none() { m.step_strip_more(right, mut cmds) }
@@ -332,6 +333,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         // Everything else waits for a drag to end.
         .ToggleMute { id } if beside => m.switch_tracks(id, false)
         .ToggleSolo { id } if beside => m.switch_tracks(id, true)
+        .ToggleSoloSafe { id } if beside => m.toggle_solo_safe(id)
         other => if m.drag.is_none() {
             m.notice = ""
             m.finish_edit()
@@ -349,7 +351,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 || m.menu is .Players && other is .Live { .. }
                 || m.menu is .Room && other is .PlayStop | .Undo | .Redo
                 || m.menu is .Drum { menu: .Layers } && other is .Drum { msg: .Mix { .. } | .EvenOut | .Wide { .. } } | .PlayStop | .Undo | .Redo
-                || m.trying_groove() || m.moving_notes() || m.practice.open || m.ears.open || m.other_key.open || m.trying_levels() || m.trying_alike() || m.trying_drums() || m.trying_blend() || m.browse.open || m.similar.open
+                || m.trying_groove() || m.moving_notes() || m.practice.open || m.ears.open || m.other_key.open || m.trying_levels() || m.trying_alike() || m.trying_drums() || m.trying_blend() || m.sounds_here() || m.similar_here()
             if !stays { m.menu = .None }
             let track = m.track
             command(mut m, move other)
@@ -558,6 +560,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Context { area, x, y } => context(mut m, area, x, y)
         .MenuKey => menu_key(mut m)
         .PickClip { id } => m.pick_clip_element(id)
+        .ScrubStep { later } => m.scrub_step(later)
         .Walk { direction, add } => m.walk(direction, add)
         .TrimStep { right, later } => trim_step(mut m, right, later)
         .FadeStep { right, longer } => fade_step(mut m, right, longer)
@@ -684,6 +687,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         }
         .ToggleMute { id } => m.switch_tracks(id, false)
         .ToggleSolo { id } => m.switch_tracks(id, true)
+        .ToggleSoloSafe { id } => m.toggle_solo_safe(id)
         .ClearSolo => {
             m.song.begin()
             for id in [t.id for t in m.song.project().tracks] { m.song.set_track_solo(id, false) }

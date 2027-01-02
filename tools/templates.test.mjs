@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { openWindow } from '../web/blood-ui/window.js'
 import { Engine } from '../web/engine.js'
-import { usesFamilies } from '../web/families.js'
+import { familyTracks, usesFamilies } from '../web/families.js'
 import { mainParts } from './main_parts.mjs'
 import { chunks, lend, pull } from '../web/wasm.js'
 import { measureAudio, renderMix } from '../web/wav.js'
@@ -79,20 +79,26 @@ for (const [i, [name, tracks, sounds]] of TEMPLATES.entries()) {
   })
 }
 
-test('an unavailable ensemble returns to the template list before replacing the song', async () => {
-  const ui = await start(1)
-  const previous = save(ui)
-  const messages = []
-  const { newSong } = mainParts(['newSong'], {
-    ui, lend, hold: { tell: text => messages.push(text) }, say: text => messages.push(text),
-    loadFamilies: async () => { throw Error('offline') },
-  })
-  await newSong(19, () => true)
-  assert.match(messages[0], /Loading/)
-  assert.match(messages[1], /Choose another template/)
-  assert.ok(ui.step(40).controls.some(control => control.name === 'Band template'))
-  assert.equal(save(ui), previous)
-  ui.close()
+test('an offline ensemble keeps its instruments when saved and plays once they arrive', async () => {
+  const { newSong } = mainParts(['newSong'], { emptySong: start })
+  const ui = await newSong(19, () => true)
+  try {
+    const saved = save(ui)
+    assert.ok(load(ui, saved))
+    const plan = planOf(ui)
+    assert.ok(usesFamilies(plan))
+    const engine = new Engine(engineModule, RATE)
+    assert.equal(engine.plan(plan, true), 0)
+    assert.ok(save(ui) === saved, 'the saved song must be identical without the instruments')
+    engine.join(await WebAssembly.compile(await read('families')))
+    await renderMix(engine, plan, RATE, { startSec: 0, endSec: 2, ringOut: false })
+    const levels = engine.meters()
+    const ids = familyTracks(plan)
+    assert.ok(JSON.parse(saved).project.tracks.some(({ id }, k) =>
+      ids.includes(id) && Math.max(levels[2 + 2 * k], levels[3 + 2 * k]) > 0.003))
+  } finally {
+    ui.close()
+  }
 })
 
 test('the templates are about as loud as each other', () => {

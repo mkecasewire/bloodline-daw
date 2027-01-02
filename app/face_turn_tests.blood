@@ -1,0 +1,69 @@
+/// Compare the commands sent to the browser after a change with a first paint.
+/// Keep the model and clock, but give the second paint no previous frame or memos.
+namespace app;
+
+fn check_reopened_face(mut r: Rig) {
+    let fresh = face_surface(r.m.w.to_f32(), r.m.h.to_f32(), false)
+    let _ = step_app(mut r.m, mut fresh, r.t, 0, 0, 0, 0)
+    compare_face_shapes(r.s.shell.core.fb, fresh.shell.core.fb)
+    // Pictures are named by text runs. The same name in a different place is a different picture.
+    assert r.s.runs.len() == fresh.runs.len()
+    for i in 0..r.s.runs.len() {
+        let (x, y) = (r.s.runs[i], fresh.runs[i])
+        assert std.simd.f32x4.to_array(x.rect) == std.simd.f32x4.to_array(y.rect)
+        assert x.byte_off == y.byte_off && x.byte_len == y.byte_len && x.rgba == y.rgba
+    }
+    let bytes = Vec.filled(65536, 0u8)
+    let n = fresh.copy_text(mut bytes).to_u64()
+    assert n <= bytes.len() && painted_text(r) == (std.text.from_utf8_slice(bytes[..n]) ?? "")
+}
+
+// f16 supports scalar comparisons but not array equality in Blood 0.0.28.
+priv fn same_face_lanes(a: simd<f16, 4>, b: simd<f16, 4>) -> bool {
+    let x = std.simd.f16x4.to_array(a)
+    let y = std.simd.f16x4.to_array(b)
+    x[0] == y[0] && x[1] == y[1] && x[2] == y[2] && x[3] == y[3]
+}
+
+priv fn compare_face_shapes(a: ui.engine.FrameBuffers, b: ui.engine.FrameBuffers) {
+    assert !a.quads.is_empty() && a.quads.len() == b.quads.len()
+    for i in 0..a.quads.len() {
+        let (x, y) = (a.quads[i], b.quads[i])
+        assert std.simd.f32x4.to_array(x.rect) == std.simd.f32x4.to_array(y.rect)
+        assert std.simd.f32x4.to_array(x.clip) == std.simd.f32x4.to_array(y.clip)
+        assert same_face_lanes(x.fill, y.fill)
+        assert same_face_lanes(x.radii, y.radii)
+        assert x.kind == y.kind && x.flags == y.flags
+    }
+    assert a.strokes.len() == b.strokes.len()
+    for i in 0..a.strokes.len() {
+        let (x, y) = (a.strokes[i], b.strokes[i])
+        assert std.simd.f32x4.to_array(x.ctrl) == std.simd.f32x4.to_array(y.ctrl)
+        assert std.simd.f32x4.to_array(x.end_w) == std.simd.f32x4.to_array(y.end_w)
+        assert same_face_lanes(x.arc, y.arc)
+        assert same_face_lanes(x.ink, y.ink)
+        assert std.simd.u32x4.to_array(x.meta) == std.simd.u32x4.to_array(y.meta)
+    }
+    assert a.tris.len() == b.tris.len()
+    for i in 0..a.tris.len() {
+        let (x, y) = (a.tris[i], b.tris[i])
+        assert std.simd.f32x2.to_array(x.a) == std.simd.f32x2.to_array(y.a)
+        assert std.simd.f32x2.to_array(x.b) == std.simd.f32x2.to_array(y.b)
+        assert std.simd.f32x2.to_array(x.c) == std.simd.f32x2.to_array(y.c)
+    }
+}
+
+test "turning a face knob gives the same drawing as reopening at that value" {
+    // Level, section width, speaker speed and stereo width.
+    for (kind, knob) in [(catalog.BS_PLUCKED, 1u32), (catalog.BS_BOWED, 10), (catalog.BS_ORGANS, 12), (catalog.JUNIPER, 93)] {
+        let r = keys_face_rig(kind)
+        let id = edited(r)
+        if kind == catalog.BS_BOWED { assert r.m.song.set_device_param(id, catalog.BS_INSTRUMENT, 3.0) }
+        let assert .Some(p) = catalog.param(kind, knob)
+        for fraction in [0.25f64, 0.70] {
+            assert r.m.song.set_device_param(id, knob, p.min + fraction * (p.max - p.min))
+            r.redraw()
+        }
+        check_reopened_face(mut r)
+    }
+}

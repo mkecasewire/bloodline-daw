@@ -1,0 +1,50 @@
+/// Preview the fit without publishing a change to the song until Apply.
+namespace app;
+
+fn AutoLane.preview_fewer(mut l: AutoLane, at: f64, sliding: bool) {
+    let amount = std.f64.clamp(at, 0.0, 1.0)
+    let (points, error) = l.fewer_fit(amount)
+    l.preview = points
+    l.menu = .Fewer { amount, error, sliding }
+}
+
+priv fn draw_fewer(mut v: ui.View<Msg>, l: AutoLane, x: f64, y: f64, w: f64, h: f64, amount: f64, error: f64, sliding: bool) {
+    let wide = 320.0
+    let id = l.id
+    let top = if y >= 5.0 * ITEM_H + 2.0 { y - 5.0 * ITEM_H - 2.0 } else { y + l.h }
+    let count = "From ${l.list.len()} to ${l.preview.len()} points"
+    let off = "Maximum difference ${l.knob.fewer_text(error)}"
+    lane_popup(mut v, l, x, top, w, h, wide, 5) { mut v =>
+        let caption = v.style(ui.Style { font: ui.Font.sized(12.0, 0), color: .Some(rgb(TEXT)) })
+        v.text_box("count", "  $count", .Fill, px(ITEM_H), caption)
+        v.text_box("error", "  $off", .Fill, px(ITEM_H), caption)
+        v.stack("slider", ui.Box { w: px(wide), h: px(ITEM_H) }) { mut v =>
+            block(mut v, 6.0, 9.0, wide - 12.0, 6.0, rgb(TROUGH))
+            block(mut v, 6.0, 9.0, (wide - 12.0) * amount, 6.0, rgb(FILL))
+            block(mut v, 4.0 + (wide - 12.0) * amount, 5.0, 4.0, 14.0, rgb(TEXT))
+            let clear = invisible(mut v)
+            v.button_box("press", "Fewer points", .Fill, .Fill, clear, l.ask(.Hover { grab: .None, near: .None }))
+            describe_placed(mut v, amount, "$count. $off", "Exactly the same to Only the shape")
+            v.on_key(.Left, ui.Mods {}, l.ask(.FewerAmount { amount: amount - 0.05 }))
+            v.on_key(.Right, ui.Mods {}, l.ask(.FewerAmount { amount: amount + 0.05 }))
+            v.on_input(|move e| {
+                let at = (e.x.to_f64() - 6.0) / (wide - 12.0)
+                match e.kind {
+                    .Down { button: .Left, .. } => .Send(Msg.Lane { id, msg: .FewerDrag { amount: at } })
+                    .Move if sliding => .Send(Msg.Lane { id, msg: .FewerDrag { amount: at } })
+                    .Up { .. } if sliding => .Send(Msg.Lane { id, msg: .FewerAmount { amount: at } })
+                    .Cancel if sliding => .Send(Msg.Lane { id, msg: .FewerAmount { amount } })
+                    _ => .Pass
+                }
+            })
+        }
+        v.row("ends", ui.Box { h: px(ITEM_H) }) { mut v =>
+            v.text_box("left", "  Exactly the same", px(220.0), px(ITEM_H), caption)
+            v.text_box("right", "Only the shape", px(100.0), px(ITEM_H), caption)
+        }
+        v.row("actions", ui.Box { h: px(ITEM_H) }) { mut v =>
+            item(mut v, "apply", "Apply", wide / 2.0, false, l.ask(.FewerApply))
+            item(mut v, "cancel", "Cancel", wide / 2.0, false, l.ask(.Escape))
+        }
+    }
+}

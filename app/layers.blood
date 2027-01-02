@@ -10,7 +10,7 @@ priv const LAYER_ROWS: u64 = 10
 
 /// One of the limits of a layer.
 @derive(Copy, Eq)
-pub enum LayerLimit { Low, High, Soft, Loud, Transpose }
+pub enum LayerLimit { Low, High, Soft, Loud, Transpose, Divide }
 
 /// What the panel and the instrument ask for.
 @derive(Copy, Eq)
@@ -21,6 +21,8 @@ pub enum LayersMsg {
     /// Takes the notes from this track, or with 0 from none.
     From { of: u32 }
     Turn { what: LayerLimit, by: i32 }
+    /// Shows a layer beside the place where the keyboard of this track divides.
+    Divide { track: u32 }
     /// All keys at any strength, as they are.
     AllNotes
     /// Adds a track that plays the notes of this one, and opens the choice of its instrument.
@@ -49,7 +51,8 @@ pub fn on_layers(mut m: Model, msg: LayersMsg) {
         .Add { track } => add_layer(mut m, track)
         .Show { first } => m.layers.first = first
         .From { of } => m.take_notes_from(of)
-        .Turn { what, by } => m.turn_limit(what, by)
+        .Turn { what, by } => if what is .Divide { m.move_divide(m.layers.track, by) } else { m.turn_limit(what, by) }
+        .Divide { track } => if m.divided_layer(track) is .Some(id) { on_layers(mut m, .Open { track: id }) } else { m.notice = "The keyboard is not divided here. Choose one of the layered sounds that do, or set keys in Notes from…." }
         .AllNotes => if m.layer() is .Some(l) { let _ = m.song.set_layer(m.layers.track, .Some(session.Layer { of: l.of })) }
     }
 }
@@ -78,6 +81,7 @@ priv fn Model.turn_limit(mut m: Model, what: LayerLimit, by: i32) {
         .Soft => l.soft = limited(l.soft, by, 1, l.loud)
         .Loud => l.loud = limited(l.loud, by, l.soft, 127)
         .Transpose => l.transpose = std.num.clamp(l.transpose + std.num.clamp(by, -127, 127), -session.MAX_LAYER_SHIFT, session.MAX_LAYER_SHIFT)
+        .Divide => ()
     }
     let _ = m.song.set_layer(m.layers.track, .Some(l))
 }
@@ -174,7 +178,10 @@ pub fn draw_layers(mut v: ui.View<Msg>, m: Model) {
                 draw_limit(mut v, "soft", "Softest", "${l.soft}", .Soft, 10)
                 draw_limit(mut v, "loud", "Loudest", "${l.loud}", .Loud, 10)
                 draw_limit(mut v, "shift", "Transpose", if l.transpose > 0 { "+${l.transpose}" } else if l.transpose < 0 { "\u{2212}${-l.transpose}" } else { "0" }, .Transpose, 12)
-                v.stack("about", ui.Box { w: .Fill, h: px(52.0) }) { mut v =>
+                let at = m.divides_at(id)
+                if at is .Some(key) { draw_limit(mut v, "divide", "Divide at", m.pitch_text(key.to_i32()), .Divide, 12) }
+                v.stack("about", ui.Box { w: .Fill, h: px(if at.is_some() { 26.0 } else { 52.0 }) }) { mut v =>
+                    if at.is_some() { write(mut v, "Divide at moves both sides together.", 0.0, 6.0, 230.0, 14.0, DIM_TEXT, small); return }
                     write(mut v, "Two tracks with keys side by side split", 0.0, 8.0, 230.0, 14.0, DIM_TEXT, small)
                     write(mut v, "the keyboard. Loudness goes from 1 to 127.", 0.0, 24.0, 230.0, 14.0, DIM_TEXT, small)
                 }

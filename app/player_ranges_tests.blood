@@ -34,3 +34,15 @@ test "player ranges ignore drums even when named after a player" {
     r.redraw()
     assert r.m.notes is .Some(n) && n.roll.player.mark(36) == .Clear
 }
+
+test "review follow-up: the player uses the selected voice's playable limits" {
+    let r = Rig.empty()
+    let track = r.m.song.add_track("Wind") ?? 0
+    let x = r.m.song.set_instrument(track, catalog.BS_WOODWINDS) ?? 0
+    assert r.m.song.set_device_param(x, catalog.BS_INSTRUMENT, 1.0)
+    let clip = r.m.song.add_note_clip(track, "Tune", 0.0, 4.0, [notes.Note { start: 0.0, length: 0.5, pitch: 60 }]) ?? 0
+    r.m.open_notes(clip)
+    r.redraw()
+    let (low, high) = catalog.playable_range(catalog.BS_WOODWINDS, 1)
+    assert r.m.notes is .Some(n) && n.roll.player.low == low.to_i32() && n.roll.player.high == high.to_i32()
+}

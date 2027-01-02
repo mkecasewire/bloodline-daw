@@ -260,7 +260,7 @@ priv fn Player.find_soonest(mut p: Player) {
 priv fn Player.let_go(mut p: Player, key: u64) {
     p.ends[key] = 0
     p.own[key] = 0
-    if catalog.is_drums(p.kind) { return }
+    if catalog.is_drums(p.kind) && p.kind != catalog.DRUMS { return }
     if p.live[key] {
         p.instrument.hold_as(key.to_u32(), true)
         let _ = p.instrument.touch(key.to_u32(), true, p.hand[key])

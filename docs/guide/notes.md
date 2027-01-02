@@ -62,6 +62,8 @@ Open **Range** above the piano keys to see the usual and easy spans in sounding 
 choose a player yourself. Drum parts get no automatic marks. **Off** hides the marks.
 The choice stays in the editor while you work on that track.
 
+![The Range menu shows how many notes the player cannot reach and offers Next and Move an octave.](player-range.png)
+
 The number beside **Range** counts warnings in the current clip. Pale keys and **!** on a note
 show pitches outside the usual span. A **×** means the built-in sound is silent on that key.
 Choose **Next** to visit the marked notes, silent ones first.

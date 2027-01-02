@@ -145,9 +145,10 @@ priv fn draw_score(mut v: ui.View<Msg>, m: Model, x: ScoreImport) {
 /// Shows what is in sheet music, a MusicXML file that is not packed, before it is imported where it was dropped or at the start
 /// marker for a negative x. False for a file that cannot be read.
 @export("app_score_open")
-pub fn app_score_open(handle: u64, name: [u8], file: [u8], x: f32, y: f32) -> bool {
+pub fn app_score_open(handle: u64, name: [u8], file: [u8], x: f32, y: f32, unavailable: bool = false) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     let text = try { std.text.from_utf8_slice(name)? } catch { std.Malformed => return false }
+    s.model.midi_families_unavailable = unavailable
     s.model.open_score(text, file, x.to_f64(), y.to_f64())
 }

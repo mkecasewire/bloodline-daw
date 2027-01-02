@@ -115,6 +115,7 @@ pub fn commands_on(m: Model, id: u32) -> Vec<Command> {
     all.append_move(similar_commands(m))
     all.append_move(folder_kit_commands(m))
     all.append_move(range_commands())
+    all.push(Command { name: "Automation: Fewer points…", msg: .LaneRange { msg: .Fewer }, reach: .Line, needs: .AutoLane, lanes: true })
     all.push(Command { name: "My chains…", msg: .Chains { msg: .Open }, words: "macro several commands one key" })
     all.push(Command { name: "Take the next steps as a chain", msg: .Chains { msg: .Take }, words: "macro record actions" })
     all.append_move(chain_commands(m))
@@ -534,6 +535,8 @@ priv fn clip_commands(unmix: bool) -> Vec<Command> {
         Command { name: "Rename clip", keys: "F2", msg: .Rename, lanes: true },
         Command { name: "Select all clips", keys: "Ctrl+A", msg: .SelectAll, lanes: true },
         Command { name: "Loop selection", keys: "Ctrl+L", msg: .LoopSelection, lanes: true },
+        Command { name: "Listen a little earlier", keys: "Alt+[", msg: .ScrubStep { later: false }, lanes: true },
+        Command { name: "Listen a little later", keys: "Alt+]", msg: .ScrubStep { later: true }, lanes: true },
         Command { name: "Go to the previous clip", keys: "Left", msg: .Walk { direction: .Left, add: false }, lanes: true },
         Command { name: "Go to the next clip", keys: "Right", msg: .Walk { direction: .Right, add: false }, lanes: true },
         Command { name: "Go to the clip or track above", keys: "Up", msg: .Walk { direction: .Up, add: false }, lanes: true },
@@ -633,7 +636,7 @@ priv fn clip_commands(unmix: bool) -> Vec<Command> {
         Command { name: "Support with a sound…", msg: .Support { msg: .Open { track: 0 } }, needs: .Clips, lanes: true, words: "strengthen reinforce layer replace trigger kick snare" },
         Command { name: "Play as instrument", msg: .ClipSound { msg: .Play }, needs: .Audio, lanes: true },
         Command { name: "Make an instrument of its tones…", msg: .NoteTones { msg: .Open }, needs: .OneNote, lanes: true },
-        Command { name: "Put on a drum pad…", msg: .ClipSound { msg: .Pads { x: 400.0, y: 200.0 } }, needs: .Audio, lanes: true },
+        Command { name: "Put on a drum pad…", msg: .ClipSound { msg: .Pads { x: 400.0, y: 200.0 } }, needs: .AudioClips, lanes: true },
         Command { name: "Stretch: Full", msg: .StretchMode { mode: session.STRETCH_FULL } },
         Command { name: "Stretch: Drums", msg: .StretchMode { mode: session.STRETCH_DRUMS } },
         Command { name: "Stretch: Voice", msg: .StretchMode { mode: session.STRETCH_VOICE } },
@@ -692,6 +695,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Delete track", msg: .DeleteTrack { id }, needs: .Track, track: true },
         Command { name: "Mute track on or off", msg: .ToggleMute { id }, needs: .Track, track: true },
         Command { name: "Solo track on or off", msg: .ToggleSolo { id }, needs: .Track, track: true },
+        Command { name: "Always heard with a solo", msg: .ToggleSoloSafe { id }, needs: .Track, track: true },
         Command { name: "Link to a fader…", msg: .Link { msg: .Make { track: id } }, needs: .Track, track: true },
         Command { name: "Even spread", msg: .SpreadTracks, needs: .Track, track: true },
         Command { name: "Listen first to the track", msg: .Second { msg: .Track { id } }, needs: .Track, track: true },
@@ -725,6 +729,7 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Send track to…", msg: .Open { menu: .Sends { id } }, needs: .Sender, track: true },
         Command { name: "Track delay…", msg: .Open { menu: .Delay { id } }, needs: .Track, track: true },
         Command { name: "Notes from…", msg: .Layers { msg: .Open { track: id } }, needs: .Plain, track: true },
+        Command { name: "Move where the keyboard divides…", msg: .Layers { msg: .Divide { track: id } }, needs: .Plain, track: true, words: "split point" },
         Command { name: "Choose how far the pitch wheel bends…", msg: .BendRange { msg: .Open { track: id } }, needs: .Plain, track: true },
         Command { name: "Add a layer", msg: .Layers { msg: .Add { track: id } }, needs: .Plain, track: true },
         Command { name: "Instrument of the track", msg: .Instrument { msg: .Open { track: id } }, needs: .Plain, track: true },
@@ -751,6 +756,8 @@ priv fn track_commands(id: u32) -> Vec<Command> {
         Command { name: "Duplicate the track without clips", msg: .Chain { msg: .Twice { track: id, what: .Sound } }, needs: .Plain, track: true },
         Command { name: "Switch between settings A and B", msg: .Chain { msg: .Switch }, needs: .Device },
         Command { name: "Find a loop for the Sampler", msg: .FindLoop, needs: .Device },
+        Command { name: "Start with these settings from now on", msg: .MySound { msg: .KeepStart }, needs: .Device },
+        Command { name: "Start as at first again", msg: .MySound { msg: .FactoryStart { kind: 0 } }, needs: .Device },
         Command { name: "Reset settings of the effect or instrument", msg: .Chain { msg: .Reset }, needs: .Device },
         Command { name: "Effects of the track", msg: .ShowEffects { track: id }, track: true },
         Command { name: "Ready chains of effects…", msg: .MySound { msg: .Ready { msg: .Open { track: id } } }, track: true },

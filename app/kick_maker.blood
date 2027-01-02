@@ -142,7 +142,7 @@ priv fn kick_on_pad(mut m: Model, job: KickJob, sample: u32, to: u32) -> bool {
     if pad == catalog.DRUM_PADS { m.notice = "All pads of this drum machine are in use. Choose another one."; return false }
     let track = if to == 0 { track_under(mut m, job.track, "Drums") ?? 0 } else { to }
     let id = if to == 0 { m.song.set_instrument(track, catalog.DRUMS) ?? 0 } else if m.song.track(to) is .Some(t) && t.instrument is .Some(d) { d.id } else { 0 }
-    if id == 0 || !sound_on_pad(mut m, sample, id, pad, 0.0, 0.0, 1.0, 1.0) { return false }
+    if id == 0 || !sound_on_pad(mut m, sample, id, pad, 0.0, 0.0, 1.0, 0.7) { return false }
     let _ = m.song.rename_pad(id, pad, job.name)
     if to == 0 { m.heights.remove(track) }
     show_instrument(mut m, track)

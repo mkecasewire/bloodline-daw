@@ -1,0 +1,248 @@
+/// From the cut panel or an existing selection to a drum machine.
+namespace app
+
+test "slice pads turn sixteen cuts into one editable beat and undo the whole change" {
+    let (r, id) = cutting()
+    let before = r.m.song.save()
+    assert take_hits(mut r.m, id, [0.0, 2.0, 0.0])
+    r.redraw()
+    r.press_button("1/16")
+    r.press_button("Put on drum pads…")
+    r.press_button("New drum machine")
+    r.press_button("Play it as before")
+    assert r.m.song.save() == before
+    r.press_button("Pad 1")
+    let track = r.m.song.project().tracks[1].id
+    let d = player(r, 1)
+    let beats = [c.clone() for c in r.m.song.project().clips if c.track == track]
+    assert beats.len() == 1 && beats[0].start == 8.0 && beats[0].dur == 4.0
+    let hits = r.m.song.clip_notes(beats[0].id) ?? []
+    assert hits.len() == 16
+    for i in 0..16u64 {
+        assert hits[i].pitch == catalog.DRUM_FIRST.to_i32() + i.to_i32()
+        assert hits[i].start == i.to_f64() / 4.0 && hits[i].length == 0.25 && hits[i].velocity == 1.0
+        let k = catalog.PAD_PARAMS.to_u64() * i
+        assert d.samples[i * catalog.PAD_LAYERS.to_u64()] == 1
+        assert d.params[k + 2] == i.to_f64() / 16.0 && d.params[k + 3] == 1.0 / 16.0 && d.params[k + 6] == 1.0
+    }
+    assert [c.id for c in r.m.song.project().clips if c.mute.is_some()].len() == 16
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "slice pads take a reversed selection in time order, leaving occupied pads and spare clips alone" {
+    let r = Rig.new()
+    let ids = r.m.song.slice_clip(second(r), [
+        session.Slice { inside: 0.0, start: 8.0 },
+        session.Slice { inside: 0.0625, start: 8.125 },
+        session.Slice { inside: 1.0, start: 10.0 }
+    ])
+    assert ids.len() == 3
+    assert r.m.song.clip(ids[0]) is .Some(c) && r.m.clip_text(c, .Length) == "62.5 ms"
+    let track = r.m.song.add_track("Kit") ?? 0
+    assert r.m.song.set_instrument(track, catalog.DRUMS).is_some()
+    assert r.m.song.add_note_clip(track, "Keep", 0.0, 1.0, [notes.Note { start: 0.0, length: 0.5, pitch: 50, velocity: 1.0 }]).is_some()
+    let before = r.m.song.save()
+    r.m.picked = [ids[2], ids[1], ids[0]]
+    r.m.menu = .Lane { x: 400.0, y: 200.0 }
+    r.redraw()
+    r.press_button("Put on drum pads…")
+    r.press_button("Kit")
+    r.press_button("Pad 14")
+    let d = player(r, 2)
+    assert d.samples[104] == 1 && d.samples[112] == 0 && d.samples[120] == 1
+    assert d.params[13 * 13 + 2] == 0.0 && d.params[15 * 13 + 2] == 0.03125
+    assert r.m.notice.contains("1 left")
+    for id in ids { assert r.m.song.clip(id) is .Some(c) && c.mute.is_none() }
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "slice pads skip a drum played only by a launcher beat" {
+    let r = Rig.new()
+    let ids = r.m.song.slice_clip(second(r), [
+        session.Slice { inside: 0.0, start: 8.0 },
+        session.Slice { inside: 1.0, start: 10.0 }
+    ])
+    let track = r.m.song.add_track("Kit") ?? 0
+    assert r.m.song.set_instrument(track, catalog.DRUMS).is_some()
+    let row = r.m.song.add_row("Verse") ?? 0
+    let hit = notes.Note { start: 0.0, length: 0.5, pitch: 37, velocity: 1.0 }
+    assert r.m.song.set_cell_notes(row, track, "Beat", 4.0, [hit]).is_some()
+    r.m.picked = [ids[0], ids[1]]
+    r.m.menu = .Lane { x: 400.0, y: 200.0 }
+    r.redraw()
+    r.press_button("Put on drum pads…")
+    r.press_button("Kit")
+    r.press_button("Pad 1")
+    let d = player(r, 2)
+    assert d.samples[0] == 1 && d.samples[8] == 0 && d.samples[16] == 1
+}
+
+test "slice pads replay a boosted hit twice as loud as the same hit at unity" {
+    let r = Rig.new()
+    let source = r.m.song.project().tracks[0].id
+    let ids = [c.id for c in r.m.song.project().clips if c.track == source]
+    assert ids.len() == 2 && r.m.song.set_clip_gain(ids[0], 2.0)
+    let before = r.m.song.save()
+    r.m.picked = ids
+    r.m.menu = .Lane { x: 400.0, y: 200.0 }
+    r.redraw()
+    r.press_button("Put on drum pads…")
+    r.press_button("New drum machine")
+    r.press_button("Play it as before")
+    r.press_button("Pad 1")
+    let track = r.m.song.project().tracks[1].id
+    let d = player(r, 1)
+    let beats = [c.id for c in r.m.song.project().clips if c.track == track]
+    assert beats.len() == 1
+    let hits = r.m.song.clip_notes(beats[0]) ?? []
+    assert hits.len() == 2
+    assert heard_at(d, catalog.PAD_PARAMS + DRUM_PAD_LEVEL) == 1.0 && session.layer_mixes(d, 1)[0].level == 0.0
+
+    // Play the generated notes through the real pads with the same quiet input.
+    let sample = [0.125f32; 1024]
+    let bank = [synth.DrumSample { left: sample, right: [] }; 128]
+    let levels = [0.0f64; 2]
+    for k in 0..2u64 {
+        let .Some(i) = synth.Instrument.new(catalog.DRUMS, 48000.0) else { assert false; return }
+        for p in 0..d.params.len() { assert i.set(p.to_u32(), d.params[p]) }
+        i.set_pad_borders(d.pad_borders)
+        assert i.note_on(hits[k].pitch.to_u32(), hits[k].velocity)
+        let l = [0.0f32; 128]
+        let right = [0.0f32; 128]
+        assert i.render_bank(mut l, mut right, bank)
+        levels[k] = l[100].to_f64()
+    }
+    assert levels[1] > 0.0 && close(levels[0], 2.0 * levels[1])
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "slice pads replay Tape at half speed and leave stretched recordings audible" {
+    let r = Rig.new()
+    let ids = r.m.song.slice_clip(second(r), [
+        session.Slice { inside: 0.0, start: 8.0 },
+        session.Slice { inside: 0.5, start: 9.0 },
+        session.Slice { inside: 1.0, start: 10.0 }
+    ])
+    assert ids.len() == 3
+    for id in ids { assert r.m.song.set_clip_tempo(id, 120.0) }
+    assert r.m.song.set_clip_mode(ids[0], session.STRETCH_TAPE)
+    assert r.m.song.set_clip_mode(ids[1], session.STRETCH_TAPE)
+    assert r.m.song.set_bpm(60.0)
+    let before = r.m.song.save()
+    r.m.picked = ids.clone()
+    r.m.menu = .Lane { x: 400.0, y: 200.0 }
+    r.redraw()
+    r.press_button("Put on drum pads…")
+    r.press_button("New drum machine")
+    r.press_button("Play it as before")
+    r.press_button("Pad 1")
+    let d = player(r, 1)
+    let track = r.m.song.project().tracks[1].id
+    let beats = [c.id for c in r.m.song.project().clips if c.track == track]
+    assert beats.len() == 1
+    let hits = r.m.song.clip_notes(beats[0]) ?? []
+    assert hits.len() == 2
+    for i in 0..2u64 {
+        let base = i.to_u32() * catalog.PAD_PARAMS
+        assert close(heard_at(d, base + DRUM_PAD_PITCH), -12.0)
+        assert heard_at(d, base + DRUM_PAD_LENGTH) == 0.25
+        assert hits[i].start == i.to_f64() && hits[i].length == 1.0
+        assert r.m.song.clip(ids[i]) is .Some(c) && c.mute.is_some()
+    }
+    assert r.m.song.clip(ids[2]) is .Some(c) && c.mute.is_none() && r.m.notice.contains("Skipped 1")
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+// Three clips of one recording, selected: half a second each, at beats 8, 9 and 10 of A.
+priv fn three_slices() -> (Rig, Vec<u32>) {
+    let r = Rig.new()
+    let ids = r.m.song.slice_clip(second(r), [session.Slice { inside: 0.0, start: 8.0 }, session.Slice { inside: 0.5, start: 9.0 }, session.Slice { inside: 1.0, start: 10.0 }])
+    assert ids.len() == 3
+    r.m.picked = ids.clone()
+    r.m.menu = .Lane { x: 400.0, y: 200.0 }
+    r.redraw()
+    r.press_button("Put on drum pads…")
+    (r, ids)
+}
+
+priv fn kit(mut r: Rig) -> (u32, u32) {
+    let track = r.m.song.add_track("Kit") ?? 0
+    (track, r.m.song.set_instrument(track, catalog.DRUMS) ?? 0)
+}
+
+priv fn silent(r: Rig, ids: [u32]) -> Vec<bool> { [r.m.song.clip(id) is .Some(c) && c.mute.is_some() for id in ids] }
+
+test "slice pads count a cleared pad as free, but not a recording in any layer or a drum that a layered track plays" {
+    let (r, _) = three_slices()
+    let (track, device) = kit(mut r)
+    let lead = r.m.song.add_track("Lead") ?? 0
+    assert r.m.song.add_note_clip(lead, "Hit", 0.0, 1.0, [notes.Note { start: 0.0, length: 0.5, pitch: 26, velocity: 1.0 }]).is_some()
+    assert r.m.song.set_layer(track, .Some(session.Layer { of: lead, transpose: 12 }))
+    assert r.m.song.clear_pad(device, 0)
+    // The third layer of the second pad, whose source is still a built-in drum.
+    assert r.m.song.set_device_sample(device, catalog.PAD_LAYERS + 2, 1)
+    assert free_pads(r.m, track) == [0u32, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+}
+
+test "slice pads replay a constant level line in the gain and leave a clip with a moving one audible" {
+    let (r, ids) = three_slices()
+    // The line lies on the recording: half level for the first clip, down to silence and back in the second, and zero throughout the third.
+    assert r.m.song.set_level_line(ids[0], [session.LevelPoint { at: 0.0, level: 0.5 }, session.LevelPoint { at: 0.6, level: 0.5 }, session.LevelPoint { at: 0.7, level: 2.0 }])
+    assert r.m.song.set_level_line(ids[1], [session.LevelPoint { at: 0.5, level: 1.0 }, session.LevelPoint { at: 0.75, level: 0.0 }, session.LevelPoint { at: 1.0, level: 1.0 }])
+    assert r.m.song.set_level_line(ids[2], [session.LevelPoint { at: 1.0, level: 0.0 }])
+    let before = r.m.song.save()
+    r.press_button("New drum machine")
+    r.press_button("Play it as before")
+    r.press_button("Pad 1")
+    let d = player(r, 1)
+    assert silent(r, ids) == [true, false, true] && r.m.notice.contains("Skipped 1")
+    assert heard_at(d, DRUM_PAD_LEVEL) == 0.5 && heard_at(d, catalog.PAD_PARAMS + DRUM_PAD_LEVEL) == 0.0
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}
+
+test "slice pads leave clips with fades and crossfades audible, and the linked copies of those on pads" {
+    let (r, ids) = three_slices()
+    let faded = [c.id for c in r.m.song.project().clips if c.start == 0.0][0]
+    assert r.m.song.set_fade_in(faded, 0.2) && r.m.song.crossfade(ids[0], ids[1], 0.1) == .Done
+    let copies = r.m.song.duplicate_linked([ids[2]])
+    assert copies.len() == 1
+    r.m.picked = [faded, ids[0], ids[1], ids[2]]
+    r.press_button("New drum machine")
+    r.press_button("Play it as before")
+    r.press_button("Pad 1")
+    assert silent(r, [faded, ids[0], ids[1], ids[2], copies[0]]) == [false, false, false, true, false]
+    assert r.m.notice.contains("Skipped 3")
+}
+
+test "slice pads play through the same mix as the clips, or say that it is another" {
+    let (r, ids) = three_slices()
+    let a = r.m.song.project().tracks[0].id
+    assert r.m.song.set_track_gain(a, 0.5) && r.m.song.set_track_pan(a, -0.5) && r.m.song.add_effect(a, catalog.STEREO_TOOL, 0).is_some()
+    let (track, device) = kit(mut r)
+    let plain = r.m.song.save()
+    r.press_button("New drum machine")
+    r.press_button("Play it as before")
+    r.press_button("Pad 1")
+    let t = r.m.song.project().tracks[1]
+    assert t.name == "Drums" && t.gain == 0.5 && t.pan == -0.5 && t.effects.len() == 1 && t.effects[0].kind == catalog.STEREO_TOOL
+    assert !r.m.notice.contains("other levels")
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == plain
+    // An existing machine keeps its mix. What moved the drum on the pad goes.
+    let level = session.Control { track, target: device, param: DRUM_PAD_LEVEL }
+    assert r.m.song.add_point(level, 0.0, 0.0)
+    r.m.picked = ids.clone()
+    r.m.menu = .Lane { x: 400.0, y: 200.0 }
+    r.redraw()
+    r.press_button("Put on drum pads…")
+    r.press_button("Kit")
+    r.press_button("Play it as before")
+    r.press_button("Pad 1")
+    assert r.m.notice.contains("other levels or effects")
+    assert r.m.song.track(track) is .Some(x) && x.lanes.is_empty() && x.gain == 1.0
+}

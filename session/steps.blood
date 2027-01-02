@@ -409,6 +409,7 @@ priv fn compare_track(p: Project, a: Track, b: Track) -> Step {
     }
     if compare_chain(a.effects, b.effects, name) is .Some(x) { return step(x) }
     if a.mute != b.mute { return step(if b.mute { "Mute $name" } else { "Unmute $name" }) }
+    if a.solo_safe != b.solo_safe { return step(if b.solo_safe { "Keep $name with solos" } else { "Leave $name out of other solos" }) }
     if a.solo != b.solo { return step(if b.solo { "Solo $name" } else { "End the solo of $name" }) }
     if a.gain != b.gain { return step("Change the volume of $name") }
     if a.pan != b.pan { return step("Change the pan of $name") }
@@ -450,6 +451,11 @@ priv fn device_change(a: Device, b: Device, of: str) -> str {
         if changed.len() > 1 { return "Change ${changed.len()} settings of $what on $of" }
     }
     if a.pad_names != b.pad_names && a.samples == b.samples && a.params == b.params { return "Rename a pad of $what on $of" }
+    if a.pad_borders != b.pad_borders && a.samples == b.samples {
+        for pad in 0..catalog.DRUM_PADS {
+            if a.as_recorded(pad) != b.as_recorded(pad) { return "Change As recorded of pad ${pad + 1} on $of" }
+        }
+    }
     if a.pad_borders != b.pad_borders && a.samples == b.samples && same_borders(a, b) { return "Balance the layers of $what on $of" }
     if a.pad_borders != b.pad_borders && a.samples == b.samples { return "Change when the layers of $what on $of play" }
     if a.key_names != b.key_names { return "Name the keys of $what on $of" }

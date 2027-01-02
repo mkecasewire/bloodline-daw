@@ -8,7 +8,7 @@ Bloodline suggests some, plays them, and can find those your song already has.
 
 ## Show the line and write chords
 
-![In the project menu, open Play and write and choose Chord track, below Drum steps.](chords.png)
+![In the project menu, open Play and write and choose Chord track, below Percussion beats.](chords.png)
 
 1. Click the project name and choose **Play and write › Chord track**, or press **Ctrl+K** and type chord.
 2. Double-click in the line. A small panel opens for a chord that lasts to the end of the [bar](words.md#bar).

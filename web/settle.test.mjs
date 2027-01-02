@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { CTRL_OVERLAY } from './blood-ui/abi.js'
 import { settling } from './blood-ui/settle.js'
 
 const button = { id: 1n, flags: 0, name: 'Play', value: '', rect: [0, 0, 9, 9] }
@@ -96,4 +97,31 @@ test('a new size is shown at once though the clips were moving before', () => {
   settled([button, clip(2, 0)], 0n, '1000 900')
   for (let x = 5; x < 30; x += 5) settled([button, clip(2, x)], 0n, '1000 900', time += 200)
   assert.equal(settled([button, clip(2, 90)], 0n, '700 900')[1].rect[0], 90)
+})
+
+test('values that go on changing follow four times a second, but at once when they are chosen or have the focus', () => {
+  let time = 1000
+  const waits = []
+  const settled = settling((ms) => waits.push(ms), () => time)
+  const at = (value, focus = 0n, flags = 0, x = 0) =>
+    settled([button, clip(2, x), { ...end, value, flags }, { ...end, id: 10n, value: 'menu ' + value, flags: CTRL_OVERLAY }].slice(0, flags & CTRL_OVERLAY ? 4 : 3), focus)[2].value
+  at('a')
+  assert.equal(at('b'), 'b', 'one change is shown at once')
+  time += 100
+  assert.equal(at('c'), 'b')
+  assert.deepEqual(waits, [150])
+  time += 50
+  assert.equal(at('d', 0n, 0, 5), 'd', 'a clip moves too, so the page changes anyway')
+  assert.equal(at('f', 9n), 'f', 'the focus is never late')
+  assert.equal(at('g', 9n), 'g', 'nor what has it')
+  assert.equal(at('h', 9n, 1), 'h', 'nor what is chosen')
+  assert.equal(at('i', 0n, CTRL_OVERLAY), 'i')
+  assert.equal(at('j', 0n, CTRL_OVERLAY), 'j', 'nor what floats')
+  time += 250
+  at('k')
+  assert.equal(at('l'), 'l')
+  time += 20
+  assert.equal(at('m'), 'l')
+  time += 230
+  assert.equal(at('m'), 'm', 'the last one comes too')
 })

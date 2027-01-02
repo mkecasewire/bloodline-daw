@@ -114,3 +114,15 @@ test "the drum synth is split pad by pad, and is the same song after saving" {
     assert other.project() == s.project() && other.save() == saved
     assert s.undo() && s.save() == before
 }
+
+test "splitting a guide kit keeps its drums audible together during another solo" {
+    let (s, t) = drum_song()
+    assert s.add_note_clip(t, "Beat", 0.0, 8.0, hits_on([36, 38])).is_some()
+    assert s.set_solo_safe(t, true)
+    let voice = s.add_track("Voice") ?? 0
+    assert s.set_track_solo(voice, true)
+    let .Ok(made) = s.split_drums(t, .Some(2), pads_named()) else { assert false; return }
+    assert made.tracks.len() == 2
+    let p = s.project()
+    assert p.tracks.view_of().all({ x => p.audible(x) })
+}

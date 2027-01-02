@@ -54,6 +54,12 @@ export function watchText() {
     if (!text.trim() || !(w > 0 && h > 0)) return true
     const full = place(ink, x - m.actualBoundingBoxLeft, y - m.actualBoundingBoxAscent, w, h)
     const own = state(ink).clip ?? [-1e6, -1e6, 1e6, 1e6]
+    // A left-aligned J can extend before its origin. A clip that starts right at
+    // the origin takes only the overhang. A clip further in still loses letters.
+    if (ink.textAlign === 'left' && m.actualBoundingBoxLeft > 0) {
+      const origin = place(ink, x, y, 0, 0)[0]
+      if (Math.abs(own[0] - origin) < 0.01) full[0] = origin
+    }
     const wanted = meet(own, full), shown = meet([0, 0, ink.canvas.width, ink.canvas.height], wanted)
     if (!(wanted[2] - wanted[0] > 1 && wanted[3] - wanted[1] > 1)) return true
     // A list or a lane may end within a line. The box of the text itself may not.

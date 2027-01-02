@@ -71,6 +71,10 @@ pub fn Model.editor_h(m: Model) -> f64 {
     if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.RESONATORS && m.h < LOW_H {
         return 1.0 + TABS_H + TITLE_H + RESON_ROWS * CELL_H
     }
+    // More rows are fewer columns, which leave room for the picture and the meter.
+    if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.SPACE && m.w >= 1056.0 && (m.w < 1400.0 || m.h < LOW_H) {
+        return 1.0 + TABS_H + TITLE_H + (if m.w < 1400.0 { 6.0 } else { 5.0 }) * CELL_H
+    }
     if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.STEP_FX {
         return 1.0 + TABS_H + TITLE_H + rows_of(step_settings().len(), step_columns(m)).to_f64() * CELL_H + steps_height(m)
     }
@@ -213,6 +217,7 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
             let inside = m.branch_goal(d).is_some()
             m.song.begin()
             let made = m.add_here(d, kind)
+            if made is .Some(id) { m.use_start(id) }
             // The track itself is heard beside a return, so a return holds only what the effect makes of it.
             if made is .Some(id) && m.song.track(d.track) is .Some(t) && t.kind == session.RETURN {
                 let params = catalog.params(kind)
@@ -543,6 +548,7 @@ priv fn choice_text(notes: NoteNames, kind: u32, index: u32, value: f64) -> str 
         else if kind == catalog.DRONE && index == catalog.DRONE_WHEEL { ["Vibrato", "Brightness", "Threat"] }
         else if kind == catalog.KICK && index == catalog.KICK_CLICK_KIND { [x.clone() for x in catalog.KICK_CLICKS] }
         else if kind == catalog.SAMPLER { ["Off", "Low pass", "Band pass", "High pass", "Notch"] }
+        else if kind == catalog.DRUMS && index >= catalog.PAD_STOP_BASE && (index - catalog.PAD_STOP_BASE) % catalog.PAD_STOP_PARAMS == 0 { ["Plays to the end", "Stops with the key"] }
         else if kind == catalog.DRUMS && index % catalog.PAD_PARAMS == 0 { ["Kick", "Snare", "Hat", "Clap", "Tom", "Cymbal", "Sample"] }
         else if kind == catalog.DRUMS && index % catalog.PAD_PARAMS == 9 { ["None"] }
         else if kind == catalog.DRUM_SYNTH && index % catalog.SYNTH_PAD_PARAMS == catalog.PAD_MODEL { [x.clone() for x in catalog.DRUM_MODELS] }
@@ -952,7 +958,7 @@ priv fn room_title(mut v: ui.View<Msg>, m: Model, x: session.Device) {
 priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
     let curve = x.kind == catalog.EQUALISER || x.kind == catalog.LARGE_EQ
     v.row("title", ui.Box { h: px(TITLE_H), align: .Center, justify: .End, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
-        write(mut v, device_name(x), 12.0, 9.0, 200.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+        write(mut v, m.start_title(x.kind, device_name(x)), 12.0, 9.0, 200.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
         if !x.on { write(mut v, "Switched off", if x.kind == session.PLUGIN { 230.0 } else if x.kind == catalog.MULTIBAND { 170.0 } else { 130.0 }, 10.0, 100.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
         if x.kind == catalog.NOTE_PATTERN { draw_pattern_title(mut v, m, d, m.heard(x)) }
         let wide = catalog.preset_count(x.kind) > catalog.effect_preset_count(x.kind)
@@ -1322,7 +1328,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
                     group(mut v, "box") { mut v =>
                         let chosen = note_choice(m.prefs.notes, x, index, value) ?? choice_text(m.prefs.notes, x.kind, index, value)
                         value_button_with(mut v, "value", if x.kind == catalog.NOTE_RHYTHM { p.name } else { name }, chosen, .Field, choice_w, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .Choice { index, x: left, y: top } }) { mut v =>
-                            teach(mut v, m, .Setting { id, index }, 0, chosen)
+                            teach(mut v, m, .Setting { id, index }, 0, m.wood_said(x, index, chosen))
                         }
                     }
                 }
@@ -1334,7 +1340,16 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         write(mut v, name, 0.0, 1.0, w * 0.68, 14.0, ink, ui.Font.sized(11.0, 0))
         let what = Editing.Setting { id, index }
         let typing = m.edit is .Some(e) && e.what == what
-        if !typing { write(mut v, if idle { "Off" } else { setting_text(m.prefs.notes, p, value) }, w * 0.5, 1.0, w * 0.5, 14.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Right)) }
+        if !typing {
+            if idle {
+                // Right-aligned "Off" clips the last letter; a left-aligned box holds the whole word.
+                let font = ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
+                let off_w = v.measure_text("Off", font).to_f64()
+                write(mut v, "Off", w - off_w, 1.0, off_w + 3.0, 14.0, ink, font)
+            } else {
+                write(mut v, setting_text(m.prefs.notes, p, value), w * 0.5, 1.0, w * 0.5, 14.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Right))
+            }
+        }
         let at = std.f64.round(w * travel_of(p, value))
         // A setting with a middle fills from there.
         let zero = if p.min < 0.0 && p.max > 0.0 { std.f64.round(w * travel_of(p, 0.0)) } else { 0.0 }
@@ -1347,7 +1362,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         block(mut v, std.f64.clamp(at - 1.0, 0.0, w - 3.0), 18.0, 3.0, 10.0, rgb(TEXT))
         let clear = invisible(mut v)
         v.button_box("press", said, .Fill, .Fill, clear, Msg.Edit { what })
-        describe_slider_about(mut v, travel_of(p, value), m.with_knob(setting_text(m.prefs.notes, p, value), m.setting_control(id, index)), m.about(.Some(.Setting { id, index })))
+        describe_slider_about(mut v, travel_of(p, value), "${m.with_knob(setting_text(m.prefs.notes, p, value), m.setting_control(id, index))}${m.gate_advice(x, index)}", m.about(.Some(.Setting { id, index })))
         for fine in [false, true] {
             for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
                 v.on_key(key, ui.Mods { shift: fine }, Msg.Device { msg: .Nudge { index, up, fine } })

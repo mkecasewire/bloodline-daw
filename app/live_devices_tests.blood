@@ -610,3 +610,19 @@ test "a pad with a reverb gets a track that plays the pad through it" {
     let (a, b) = (kit.instrument ?? new_device(catalog.LIMITER), snare.instrument ?? new_device(catalog.LIMITER))
     assert a.kind == catalog.DRUMS && b.kind == catalog.DRUMS && a.params[6] > 0.0 && a.params[32] == 0.0 && b.params[6] == 0.0 && b.params[32] > 0.0
 }
+
+test "a Live drum rack brings over gate and trigger pads with their release and no warning" {
+    let gated = simpler_xml(part_xml("g.wav", "0", "127", ""), "<OneShotEnvelope>${knob_xml("SustainMode", "1", "")}${knob_xml("FadeOutTime", "75", "")}</OneShotEnvelope>", "<Globals>${el("PlaybackMode", "1")}</Globals>")
+    let trig = simpler_xml(part_xml("t.wav", "0", "127", ""), "<OneShotEnvelope>${knob_xml("SustainMode", "0", "")}${knob_xml("FadeOutTime", "120", "")}</OneShotEnvelope>", "<Globals>${el("PlaybackMode", "1")}</Globals>")
+    let pads = "${pad_xml("Gate", 36, 0, gated)}${pad_xml("Trig", 38, 0, trig)}"
+    let set = set_with("Kit", rack_xml("DrumGroupDevice", pads), "", "${note_xml(36, 100)}${note_xml(38, 100)}")
+    add_live_recordings(mut set)
+    let x = live_devices_of(set, [1, 2])
+    let d = x.instrument ?? new_device(catalog.LIMITER)
+    assert d.kind == catalog.DRUMS
+    assert d.params[catalog.pad_stop_index(0).to_u64()] == 1.0
+    assert close_to(d.params[catalog.pad_release_index(0).to_u64()], 0.075)
+    assert d.params[catalog.pad_stop_index(2).to_u64()] == 0.0
+    assert close_to(d.params[catalog.pad_release_index(2).to_u64()], 0.12)
+    assert !told(x.changed, "stopped with the note")
+}

@@ -74,6 +74,8 @@ priv struct PatchVoice {
 
 struct Patchwork {
     voices: Vec<PatchVoice>
+    watched: bool = false
+    peaks: [f32; 16] = [0.0; 16]
     /// `PATCH_DELAYS` pieces of memory for each voice, one after the other.
     rings: Vec<f32>
     ring: u64
@@ -544,17 +546,70 @@ priv fn Patchwork.hold_back(mut p: Patchwork, slot: u64, b: u64, x: PatchBox, in
     out
 }
 
+/// Enable a Patchwork report for the open device. Reusing a player across a plan
+/// change keeps the peaks that the host has not read yet.
+pub fn Instrument.watch_patch(mut i: Instrument, on: bool) {
+    for p in mut i.patchworks {
+        if p.watched != on {
+            p.watched = on
+            p.peaks = [0.0; 16]
+        }
+    }
+}
+
+/// Report the peak at each output socket, including those with no cable.
+/// Slow sources show the latest value across active voices. A bipolar control
+/// spans the whole lamp range, with zero in the middle. A size query consumes nothing.
+pub fn Instrument.read_patch(mut i: Instrument, mut out: [f32]) -> u64 {
+    for p in mut i.patchworks {
+        if !p.watched || !i.notes.active() && p.peaks.all({ x => x == 0.0 }) { return 0 }
+        if out.len() < PATCH_BOXES { return PATCH_BOXES }
+        for b in 0..PATCH_BOXES {
+            let kind = p.boxes[b].kind
+            let value = p.peaks[b]
+            if kind == catalog.BOX_SLOW || kind == catalog.BOX_ENVELOPE || kind == catalog.BOX_STEPS || kind == catalog.BOX_CHANCE {
+                value = 0.0
+                let bipolar = p.boxes[b].picks[4] == 0 && (kind == catalog.BOX_SLOW || kind == catalog.BOX_CHANCE && p.boxes[b].picks[3] == 0)
+                if i.at > 0 {
+                    for slot in 0..p.voices.len() {
+                        if !i.notes.slots[slot].used { continue }
+                        let step = p.voices[slot].step % 4
+                        let y = p.voices[slot].past[step][b][i.at - 1]
+                        value = std.f32.max(value, if bipolar { 0.5 + 0.5 * y } else { y })
+                    }
+                }
+            }
+            out[b] = value
+        }
+        p.peaks = [0.0; 16]
+        return PATCH_BOXES
+    }
+    0
+}
+
 fn Patchwork.render(mut p: Patchwork, mut notes: Notes, at: u64, mut left: [f32], mut right: [f32]) {
     let l = [0.0f32; 8]
     let r = [0.0f32; 8]
     for slot in 0..p.voices.len() {
         if !notes.slots[slot].used { continue }
         let n = notes.slots[slot]
+        let count = left.len()
         for k in 0..left.len() {
             let gain = (n.step(p.amp, 1.0, notes.fade_step) * (n.gain + n.gain_step * (at + k).to_f64())).to_f32()
             l[k] += p.voices[slot].left[at + k] * gain
             r[k] += p.voices[slot].right[at + k] * gain
-            if !n.used { break }
+            if !n.used { count = k + 1; break }
+        }
+        // A report can fall in the middle of an eight-frame step. Count only
+        // the part that actually played, before the voice is mixed or panned.
+        if p.watched {
+            let step = p.voices[slot].step % 4
+            for j in 0..p.order.count {
+                let b = p.order.boxes[j].to_u64()
+                let peak = p.peaks[b]
+                for y in p.voices[slot].past[step][b][at..at + count] { peak = std.f32.max(peak, y.abs()) }
+                p.peaks[b] = peak
+            }
         }
         notes.slots[slot] = n
     }

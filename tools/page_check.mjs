@@ -445,6 +445,8 @@ const controlRoles = new Set([
 const property = (node, name) => node.properties?.find(p => p.name === name)?.value?.value
 export function isControl(node) {
   const role = node.role?.value
+  // The face's surface has tabindex=-1 as a focus fallback. Tab visits its controls.
+  if (role === 'group' && node.name?.value === 'Instrument') return false
   return !node.ignored && role !== 'RootWebArea' && (controlRoles.has(role) || Boolean(property(node, 'focusable')))
 }
 

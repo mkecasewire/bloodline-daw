@@ -1,0 +1,51 @@
+/// The levels that sounds of blood-sound had before they were made equally loud. Songs of that time have them, and a sound keeps its name there.
+/// Nothing else uses them.
+namespace catalog
+
+// Kind, place in the list of `preset`, and its trim then.
+priv const EARLIER_TRIMS: [(u32, u32, f64); 32] = [
+    (BS_PIANOS, 0, -1.2), // Jazz grand
+    (BS_PIANOS, 3, -1.0), // Felt upright
+    (BS_PIANOS, 5, 0.7), // Tine piano
+    (BS_PIANOS, 6, 0.9), // Reed piano
+    (BS_PIANOS, 7, 0.5), // Felt piano with a long ring
+    (BS_PIANOS, 9, -0.5), // Worn jazz piano
+    (BS_PIANOS, 12, -1.9), // Gritty reed piano
+    (BS_PLUCKED, 2, -0.2), // Fuzz bass
+    (BS_PLUCKED, 3, -4.9), // Steel guitar
+    (BS_PLUCKED, 4, -6.0), // Nylon guitar
+    (BS_PLUCKED, 5, -5.1), // Jazz guitar
+    (BS_PLUCKED, 6, -4.3), // Warm coil guitar
+    (BS_PLUCKED, 7, -7.9), // Mandolin
+    (BS_PLUCKED, 8, -3.4), // Concert harp
+    (BS_PLUCKED, 9, -5.7), // Folk harp
+    (BS_PLUCKED, 14, -3.2), // Picked electric bass
+    (BS_PLUCKED, 15, -13.2), // Bright steel guitar
+    (BS_PLUCKED, 17, -5.1), // Dark ringing harp
+    (BS_PLUCKED, 17, -2.5), // Dark ringing harp
+    (BS_PLUCKED, 18, -5.6), // Pizzicato beat
+    (BS_BOWED, 0, -2.2), // Solo violin
+    (BS_BOWED, 1, -4.5), // Viola
+    (BS_BOWED, 2, -3.2), // Cello
+    (BS_BOWED, 3, -1.2), // Chamber strings
+    (BS_BOWED, 8, -2.3), // Fast violin vibrato
+    (BS_BOWED, 9, -0.2), // Grainy viola
+    (BS_BOWED, 10, -3.1), // Sliding cello
+    (BS_BOWED, 11, -2.0), // Wide swelling strings
+    (BS_MALLETS, 0, -0.4), // Vibraphone
+    (BS_MALLETS, 9, -13.0), // Timpani
+    (BS_ORGANS, 3, -1.2), // Musette accordion
+    (BS_ORGANS, 8, -0.4), // Wide musette accordion
+]
+
+/// The settings of a factory sound as songs saved them before its level changed.
+pub fn earlier_presets(kind: u32, index: u32) -> Vec<Preset> {
+    let found: Vec<Preset> = []
+    for (of, place, trim) in EARLIER_TRIMS {
+        if of != kind || place != index { continue }
+        let .Some(p) = first_preset(kind, index) else { continue }
+        louder(mut p, kind, BS_LEVEL, trim)
+        found.push(p)
+    }
+    found
+}

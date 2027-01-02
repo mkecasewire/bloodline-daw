@@ -54,6 +54,24 @@ pub fn Session.duplicate_track(mut s: Session, id: u32) -> Option<u32> {
     if finish(mut s, move before) { .Some(new[0]) } else { .None }
 }
 
+/// Adds an ordinary track below another one that sounds like it: with its fader, effects, sends and automation, but no clips, instrument or
+/// effects on notes. `.None` for a group, a return, a blank name or a full project.
+pub fn Session.add_track_beside(mut s: Session, id: u32, name: str) -> Option<u32> {
+    let .Some(i) = track_index(s.p, id) else { return .None }
+    let .Some(clean) = clean_name(name) else { return .None }
+    if s.p.tracks[i].kind != TRACK { return .None }
+    let before = s.p.clone()
+    let made = new_id(mut s.p)
+    let t = Track { id: made, name: clean, instrument: .None, layer: .None, output: .None, frozen: .None, joined: .None, locked: .None, ..s.p.tracks[i].clone() }
+    t.effects.retain { d => !catalog.is_note_effect(d.kind) }
+    for d in mut t.effects { if d.key == id { d.key = made } }
+    rename_followed(mut t, [(x.id, if x.id == id { made } else { x.id }) for x in s.p.tracks])
+    let _ = renew_part_ids(mut s.p, mut t)
+    s.p.tracks.insert(i + 1, move t) catch { NotFound { .. } => return .None }
+    copy_links(mut s.p, [id], [made])
+    if finish(mut s, move before) { .Some(made) } else { .None }
+}
+
 /// Deletes a track with its clips and cells, a group with its members, or a return with every send to it.
 /// False while the track, or one inside the group, is being recorded.
 pub fn Session.delete_track(mut s: Session, id: u32) -> bool {
@@ -131,4 +149,10 @@ pub fn Session.set_track_mute(mut s: Session, id: u32, on: bool) -> bool {
 pub fn Session.set_track_solo(mut s: Session, id: u32, on: bool) -> bool {
     if kind_of(s.p, id) == .Some(RETURN) { return false }
     edit_track(mut s, id) { mut t => t.solo = on }
+}
+
+/// Keeps this track or group audible alongside solos. Returns already stay open.
+pub fn Session.set_solo_safe(mut s: Session, id: u32, on: bool) -> bool {
+    if kind_of(s.p, id) == .Some(RETURN) { return false }
+    edit_track(mut s, id) { mut t => t.solo_safe = on }
 }

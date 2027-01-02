@@ -4,7 +4,8 @@ import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { createAudio, loadEngine } from './audio.js'
 import { Engine } from './engine.js'
-import { withFamilies } from './families.js'
+import { heatFamilies, withFamilies } from './families.js'
+import { stepWork } from '../tools/family_steps.mjs'
 import { renderMix } from './wav.js'
 
 const RATE = 48000
@@ -79,7 +80,20 @@ test('a song that plays goes on while its first instrument of blood-sound loads,
   assert.ok(still.every((x) => Math.abs(x - level) < 1e-6), 'the other track has no gap')
 })
 
-test('an export never leaves them out, and is the same each time', async () => {
+// Counted in instructions, which are the same on every computer. Seven million take about half a millisecond, and a block lasts 2.7.
+test('no step that prepares one of the 64 instruments while a song plays is long, at any rate of the sound card', () => {
+  for (const rate of [44100, RATE, 96000]) {
+    const rows = stepWork(files['families.wasm'], rate)
+    assert.equal(rows.length, 64)
+    assert.deepEqual(rows.map(({ kind, index, steps }) => [kind, index, Math.max(...steps)]).filter(([, , most]) => most > 7e6), [], `at ${rate} Hz`)
+  }
+})
+
+test('all instruments run once beside the audio thread', () => {
+  assert.equal(heatFamilies(new WebAssembly.Module(files['families.wasm']), RATE), 64)
+})
+
+test('an ordinary export requires the instruments and is the same each time', async () => {
   const silent = new Engine(new WebAssembly.Module(files['engine.wasm']), RATE)
   assert.throws(() => silent.plan(song(ORGAN)), /not been loaded/)
   assert.equal(silent.plan(song()), 0)
@@ -94,6 +108,25 @@ test('an export never leaves them out, and is the same each time', async () => {
   assert.deepEqual(mixes[0], mixes[1])
 })
 
+test('an export can leave a missing instrument silent only with permission for that job', async (t) => {
+  const { exportEngine, loadEngine } = await import('./audio.js?no-network')
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (url.pathname.endsWith('families.wasm')) throw Error('offline')
+    return new Response(files['engine.wasm'])
+  })
+  const plan = song(ORGAN)
+  await assert.rejects(exportEngine(plan, () => false), { name: 'AbortError' })
+  const wasm = await exportEngine(plan, ids => {
+    assert.deepEqual(ids, [1])
+    return true
+  })
+  const engine = new Engine(await WebAssembly.compile(wasm), RATE)
+  assert.equal(engine.plan(plan), 0)
+  await assert.rejects(loadEngine(plan), /Reconnect/)
+  const core = new Engine(await WebAssembly.compile(await loadEngine(song())), RATE)
+  assert.throws(() => core.plan(plan), /not been loaded/)
+})
+
 test('the drum kits come in the same file', async () => {
   // The electronic kit, whose drum on key 60 is a bongo.
   const kit = [3, 0.5, 0.8, 0, 0.8, 0, 0.8, 0, 0.8, 0, 0.8, 0, 0, 0.5, 1, 1]
@@ -105,17 +138,33 @@ test('the drum kits come in the same file', async () => {
   assert.ok(Math.max(...blocks.map(([left]) => loudest(left))) > 0.01)
 })
 
-test('only a song with one of them asks for their file, and until it is there the page says that it loads', async (t) => {
+test('an interrupted instrument download releases Play and resumes without an edit on reconnect', async (t) => {
   const asked = []
   const sent = []
+  const notices = []
+  const events = new EventTarget()
+  let interrupted = false
   let arrive
   let port
+  let heater
   const stubs = {
+    Worker: class {
+      constructor(url) { if (url.pathname.endsWith('/families-worker.js')) heater = this }
+      postMessage() {}
+    },
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
     document: { hidden: false },
     fetch: async (url) => {
       const name = new URL(url).pathname.split('/').pop()
       asked.push(name)
-      if (name === 'families.wasm') await new Promise((resolve) => (arrive = resolve))
+      if (name === 'families.wasm') {
+        await new Promise((resolve) => (arrive = resolve))
+        if (!interrupted) {
+          interrupted = true
+          throw Error('connection lost')
+        }
+      }
       return { ok: true, arrayBuffer: async () => bytes(files[name]) }
     },
     AudioContext: class extends EventTarget {
@@ -146,7 +195,7 @@ test('only a song with one of them asks for their file, and until it is there th
   let plan = song()
   const audio = createAudio({
     store: { sample: async () => ({ rate: RATE, channels: [sample] }) }, readPlan: () => plan.slice(),
-    onState() {}, onSound() {}, onPreview() {}, onLoading() {}, onEngineError: assert.fail, report: assert.fail,
+    onState() {}, onSound() {}, onPreview() {}, onLoading() {}, onMissingFamilies: ids => notices.push(ids), onEngineError: assert.fail, report: assert.fail,
   })
   const named = () => audio.loading(0).filter(({ key }) => key === 'families')
   audio.planChanged()
@@ -159,20 +208,33 @@ test('only a song with one of them asks for their file, and until it is there th
   audio.planChanged()
   await settle(() => arrive)
   assert.equal(named().length, 1)
+  arrive()
+  await settle(() => notices.length)
+  assert.deepEqual(notices, [[1]])
+  assert.equal(named().length, 0)
+  arrive = undefined
+  events.dispatchEvent(new Event('online'))
+  await settle(() => arrive)
   let whole
   const render = loadEngine(plan).then((got) => (whole = got))
   await new Promise((resolve) => setTimeout(resolve, 20))
   assert.equal(whole, undefined, 'an export waits')
   const plans = sent.filter((type) => type === 'plan').length
+  port.onmessage({ data: { type: 'state', seq: 0, position: 0, made: 0, playing: true, peaks: new Float32Array(2) } })
   arrive()
+  await settle(() => heater)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.ok(!sent.includes('families'), 'while a song plays the instruments run beside the audio thread first')
+  heater.onmessage({ data: 'done' })
   await settle(() => sent.includes('families'))
-  assert.equal(named().length, 1)
+  assert.equal(named().length, 0, 'a retry does not block Play')
   port.onmessage({ data: { type: 'families' } })
   await settle(() => sent.filter((type) => type === 'plan').length > plans)
   assert.equal(named().length, 0)
   await render
   assert.ok(new Engine(await WebAssembly.compile(whole), RATE).families)
-  assert.deepEqual(asked, ['engine.wasm', 'families.wasm'])
+  assert.deepEqual(notices, [[1], []])
+  assert.deepEqual(asked, ['engine.wasm', 'families.wasm', 'families.wasm'])
 })
 
 test('the other module answers anything that is asked, and a removed instrument gives its memory back', () => {

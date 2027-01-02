@@ -8,6 +8,9 @@ priv const HUES_W: f64 = 440.0
 priv const HUES_ROW: f64 = 28.0
 priv const HUES_H: f64 = 332.0
 
+// An icon beside a name, with the space after it.
+priv const GLYPH_ROOM: f64 = 16.0
+
 /// What a track is to the eye.
 @derive(Copy, Eq, Show)
 pub enum HueKind { Drums, Percussion, Bass, Guitar, Keys, Strings, Wind, Synth, Voice, Effects }
@@ -23,18 +26,6 @@ priv const HUE_WORDS: [(str, HueKind); 24] = [
     ("ukulele", .Guitar), ("banjo", .Guitar), ("mandolin", .Guitar), ("guitars", .Guitar), ("marimba", .Percussion), ("vibraphone", .Percussion)
     ("accordion", .Keys), ("clav", .Keys), ("speech", .Voice), ("speaker", .Voice)
 ]
-
-// The drawings: rectangles in a square of 12 pixels. All are drawn for this app.
-priv const HUE_DRUMS: [(u32, u32, u32, u32); 7] = [(1, 0, 1, 3), (10, 0, 1, 3), (0, 3, 12, 2), (0, 5, 2, 5), (10, 5, 2, 5), (5, 5, 2, 5), (0, 10, 12, 2)]
-priv const HUE_PERCUSSION: [(u32, u32, u32, u32); 4] = [(3, 0, 6, 1), (2, 1, 8, 5), (3, 6, 6, 1), (5, 7, 2, 5)]
-priv const HUE_BASS: [(u32, u32, u32, u32); 6] = [(1, 0, 10, 1), (1, 11, 10, 1), (1, 1, 1, 10), (10, 1, 1, 10), (5, 2, 2, 1), (4, 5, 4, 4)]
-priv const HUE_GUITAR: [(u32, u32, u32, u32); 4] = [(0, 6, 7, 6), (6, 4, 3, 3), (8, 2, 3, 3), (10, 0, 2, 3)]
-priv const HUE_KEYS: [(u32, u32, u32, u32); 6] = [(0, 1, 12, 1), (0, 10, 12, 1), (0, 2, 1, 8), (11, 2, 1, 8), (3, 2, 2, 5), (7, 2, 2, 5)]
-priv const HUE_STRINGS: [(u32, u32, u32, u32); 5] = [(1, 0, 1, 12), (4, 0, 1, 12), (7, 0, 1, 12), (10, 0, 1, 12), (0, 8, 12, 2)]
-priv const HUE_WIND: [(u32, u32, u32, u32); 6] = [(0, 5, 7, 2), (2, 3, 1, 2), (4, 3, 1, 2), (7, 4, 2, 4), (9, 2, 1, 8), (10, 1, 2, 10)]
-priv const HUE_SYNTH: [(u32, u32, u32, u32); 5] = [(0, 2, 2, 9), (2, 2, 3, 2), (5, 2, 2, 9), (7, 9, 3, 2), (10, 2, 2, 9)]
-priv const HUE_VOICE: [(u32, u32, u32, u32); 6] = [(4, 0, 4, 6), (2, 4, 1, 4), (9, 4, 1, 4), (2, 8, 8, 1), (5, 9, 2, 2), (3, 11, 6, 1)]
-priv const HUE_EFFECTS: [(u32, u32, u32, u32); 6] = [(5, 0, 2, 12), (0, 5, 12, 2), (2, 2, 2, 2), (8, 2, 2, 2), (2, 8, 2, 2), (8, 8, 2, 2)]
 
 /// What the panel asks for.
 @derive(Copy)
@@ -244,30 +235,50 @@ pub fn Model.forget_hues(mut m: Model) {
     m.hues.revision = .None
 }
 
-/// The width that the drawing takes before the name of a track in its head: 0 if the name would have to be cut for it.
+/// The width that the icon takes before the name of a track in its head: 0 if the name would have to be cut for it.
 pub fn Model.hue_room(m: Model, t: session.Track, room: f64) -> f64 {
-    if !m.hues.drawings || !m.hues.kinds.view_of().any({ x => x.0 == t.id }) || room - 16.0 < 7.0 * t.name.len().to_f64() { 0.0 } else { 16.0 }
+    // That of a group or a return stands for the word.
+    if t.kind != session.TRACK { return GLYPH_ROOM }
+    if !m.hues.drawings || room - GLYPH_ROOM < 7.0 * t.name.len().to_f64() { 0.0 } else { GLYPH_ROOM }
 }
 
-/// Draws what a track is at a place of its head.
-pub fn draw_track_hue(mut v: ui.View<Msg>, m: Model, id: u32, x: f64, y: f64) {
-    if m.hues.kinds.view_of().find_index({ k => k.0 == id }) is .Some(i) { draw_hue(mut v, m.hues.kinds[i].1, x, y, DIM_TEXT) }
-}
-
-priv fn draw_hue(mut v: ui.View<Msg>, k: HueKind, x: f64, y: f64, ink: u32) {
-    let parts: Vec<(u32, u32, u32, u32)> = match k {
-        .Drums => HUE_DRUMS.to_vec()
-        .Percussion => HUE_PERCUSSION.to_vec()
-        .Bass => HUE_BASS.to_vec()
-        .Guitar => HUE_GUITAR.to_vec()
-        .Keys => HUE_KEYS.to_vec()
-        .Strings => HUE_STRINGS.to_vec()
-        .Wind => HUE_WIND.to_vec()
-        .Synth => HUE_SYNTH.to_vec()
-        .Voice => HUE_VOICE.to_vec()
-        .Effects => HUE_EFFECTS.to_vec()
+/// The icon of a track: what it is, and for an instrument the family that it belongs to.
+pub fn Model.track_glyph(m: Model, t: session.Track) -> str {
+    if t.kind == session.GROUP { return "folder" }
+    if t.kind == session.RETURN { return "arrow-u-turn" }
+    let .Some(x) = t.instrument else { return "waveform" }
+    if x.kind == catalog.HARDWARE { return "plug" }
+    // Colour can follow the name of a track. Its icon describes the player.
+    if hue_of_instrument(x.kind) is .Some(family) { return hue_glyph(family) }
+    match x.kind {
+        catalog.EKEYS | catalog.PIPES | catalog.BS_PIANOS | catalog.BS_ORGANS => return hue_glyph(.Keys)
+        catalog.STRUMMED | catalog.BS_PLUCKED => return hue_glyph(.Guitar)
+        catalog.BASSGUITAR => return hue_glyph(.Bass)
+        catalog.STRINGS_SECTION | catalog.BS_BOWED => return hue_glyph(.Strings)
+        catalog.BS_HORNS | catalog.BS_WOODWINDS => return hue_glyph(.Wind)
+        catalog.BS_DRUMS => return hue_glyph(.Drums)
+        catalog.BS_MALLETS => return hue_glyph(.Percussion)
+        catalog.SYNTH | catalog.FM | catalog.WAVETABLE | catalog.ADDITIVE | catalog.CHIP | catalog.DRONE
+        | catalog.PHASEBEND | catalog.DRIP | catalog.SIX | catalog.VECTOR | catalog.PATCHWORK | catalog.JUNEBUG
+        | catalog.SYNTH80 | catalog.JUNIPER | catalog.MINNOW | catalog.SIBYL => return hue_glyph(.Synth)
+        _ => ()
     }
-    for (a, b, w, h) in parts { block(mut v, x + a.to_f64(), y + b.to_f64(), w.to_f64(), h.to_f64(), rgb(ink)) }
+    if m.hues.kinds.view_of().find_index({ k => k.0 == t.id }) is .Some(i) { hue_glyph(m.hues.kinds[i].1) } else { "piano" }
+}
+
+priv fn hue_glyph(k: HueKind) -> str {
+    match k {
+        .Drums => "drum-kit"
+        .Percussion => "maracas"
+        .Bass => "bass-clef"
+        .Guitar => "guitar"
+        .Keys => "piano"
+        .Strings => "violin"
+        .Wind => "trumpet"
+        .Synth => "synthesizer"
+        .Voice => "microphone"
+        .Effects => "sparkles"
+    }
 }
 
 priv fn hue_tick(mut v: ui.View<Msg>, name: str, note: str, on: bool, msg: HueMsg) {
@@ -296,7 +307,7 @@ pub fn draw_hues(mut v: ui.View<Msg>, m: Model) {
                         v.stack("drawing", ui.Box { w: px(36.0), h: px(24.0) }) { mut v =>
                             v.decorative()
                             block(mut v, 0.0, 0.0, 14.0, 24.0, track_colour(m.hues.colours[at]))
-                            draw_hue(mut v, HUE_KINDS[at], 21.0, 6.0, TEXT)
+                            placed(mut v, "glyph", 20.0, 5.0) { mut v => icon(mut v, "icon", hue_glyph(HUE_KINDS[at]), 14.0, TEXT) }
                         }
                         value_button(mut v, "next", "Another colour for ${HUE_NAMES[at]}", HUE_NAMES[at], .Plain, 150.0, 24.0, ui.Font.sized(11.0, 0), Msg.Hues { msg: .Next { at } })
                     }

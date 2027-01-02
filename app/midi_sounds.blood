@@ -2,157 +2,157 @@
 /// sounds of a SoundFont instead.
 namespace app;
 
-// One of the 128 standard instruments: what we call it, and which of our sounds is nearest. `level` evens out how high
-// our sounds peak: they are made equally loud, and a short one then peaks far above a long one.
-priv struct GeneralSound { name: str, kind: u32, sound: str, level: f64 }
+// The first choice for a new part, when it can play every note. Keep the original preset for the LMMS
+// SF2 player, for large bands, parts outside its range and offline use.
+priv struct MidiVoice { kind: u32, sound: str, level: f64 }
+priv struct GeneralSound { name: str, kind: u32, sound: str, level: f64, preferred: Option<MidiVoice> = .None }
 
-// In the order of the standard numbers, from 0. This table alone decides which instrument a part gets. All these sounds play the
-// written octave.
+// In program order from 0. tools/sound_levels/general.mjs measures the Level multipliers.
 priv const GENERAL: [GeneralSound; 128] = [
     // 0: Pianos
-    GeneralSound { name: "Grand piano", kind: catalog.FM, sound: "Felt piano", level: 0.71 },
-    GeneralSound { name: "Bright piano", kind: catalog.STRINGS, sound: "Bright electric piano", level: 0.71 },
-    GeneralSound { name: "Electric grand piano", kind: catalog.PIANO, sound: "Copper bite", level: 0.98 },
-    GeneralSound { name: "Honky-tonk piano", kind: catalog.FM, sound: "Felt piano", level: 0.71 },
-    GeneralSound { name: "Electric piano 1", kind: catalog.EKEYS, sound: "Velvet tines", level: 0.94 },
-    GeneralSound { name: "Electric piano 2", kind: catalog.EKEYS, sound: "Reed bounce", level: 0.9 },
-    GeneralSound { name: "Harpsichord", kind: catalog.WAVETABLE, sound: "Plucked wire", level: 0.68 },
-    GeneralSound { name: "Clavinet", kind: catalog.STRINGS, sound: "Short pluck", level: 1.44 },
+    GeneralSound { name: "Grand piano", kind: catalog.FM, sound: "Felt piano", level: 1.108, preferred: .Some(MidiVoice { kind: catalog.PIANOFORTE, sound: "Concert grand", level: 1.076 }) },
+    GeneralSound { name: "Bright piano", kind: catalog.STRINGS, sound: "Bright electric piano", level: 1.030, preferred: .Some(MidiVoice { kind: catalog.PIANOFORTE, sound: "Bright pop piano", level: 1.066 }) },
+    GeneralSound { name: "Electric grand piano", kind: catalog.PIANO, sound: "Copper bite", level: 1.002 },
+    GeneralSound { name: "Honky-tonk piano", kind: catalog.FM, sound: "Felt piano", level: 1.108, preferred: .Some(MidiVoice { kind: catalog.PIANOFORTE, sound: "Saloon", level: 1.222 }) },
+    GeneralSound { name: "Electric piano 1", kind: catalog.EKEYS, sound: "Velvet tines", level: 1.081 },
+    GeneralSound { name: "Electric piano 2", kind: catalog.EKEYS, sound: "Reed bounce", level: 1.061 },
+    GeneralSound { name: "Harpsichord", kind: catalog.WAVETABLE, sound: "Plucked wire", level: 1.022, preferred: .Some(MidiVoice { kind: catalog.BS_PLUCKED, sound: "Harpsichord", level: 0.955 }) },
+    GeneralSound { name: "Clavinet", kind: catalog.STRINGS, sound: "Short pluck", level: 1.004 },
     // 8: Bells and bars
-    GeneralSound { name: "Celesta", kind: catalog.STRINGS, sound: "Glass bell", level: 0.66 },
-    GeneralSound { name: "Glockenspiel", kind: catalog.STRINGS, sound: "Glass bell", level: 0.66 },
-    GeneralSound { name: "Music box", kind: catalog.FM, sound: "Glass drops", level: 0.6 },
-    GeneralSound { name: "Vibraphone", kind: catalog.STRINGS, sound: "Metal bars", level: 0.6 },
-    GeneralSound { name: "Marimba", kind: catalog.STRINGS, sound: "Wooden bars", level: 0.76 },
-    GeneralSound { name: "Xylophone", kind: catalog.STRINGS, sound: "Wooden bars", level: 0.76 },
-    GeneralSound { name: "Tubular bells", kind: catalog.FM, sound: "Brass bell", level: 0.73 },
-    GeneralSound { name: "Dulcimer", kind: catalog.STRINGS, sound: "Steel guitar", level: 0.61 },
+    GeneralSound { name: "Celesta", kind: catalog.STRINGS, sound: "Glass bell", level: 0.902, preferred: .Some(MidiVoice { kind: catalog.BS_MALLETS, sound: "Celesta", level: 0.779 }) },
+    GeneralSound { name: "Glockenspiel", kind: catalog.STRINGS, sound: "Glass bell", level: 0.902, preferred: .Some(MidiVoice { kind: catalog.BS_MALLETS, sound: "Glockenspiel", level: 1.104 }) },
+    GeneralSound { name: "Music box", kind: catalog.FM, sound: "Glass drops", level: 0.848, preferred: .Some(MidiVoice { kind: catalog.BS_MALLETS, sound: "Music box", level: 0.748 }) },
+    GeneralSound { name: "Vibraphone", kind: catalog.STRINGS, sound: "Metal bars", level: 0.833, preferred: .Some(MidiVoice { kind: catalog.BS_MALLETS, sound: "Vibraphone", level: 0.482 }) },
+    GeneralSound { name: "Marimba", kind: catalog.STRINGS, sound: "Wooden bars", level: 0.931, preferred: .Some(MidiVoice { kind: catalog.BS_MALLETS, sound: "Marimba", level: 0.662 }) },
+    GeneralSound { name: "Xylophone", kind: catalog.STRINGS, sound: "Wooden bars", level: 0.931, preferred: .Some(MidiVoice { kind: catalog.BS_MALLETS, sound: "Xylophone", level: 0.735 }) },
+    GeneralSound { name: "Tubular bells", kind: catalog.FM, sound: "Brass bell", level: 0.880, preferred: .Some(MidiVoice { kind: catalog.BS_MALLETS, sound: "Tubular bells", level: 0.937 }) },
+    GeneralSound { name: "Dulcimer", kind: catalog.STRINGS, sound: "Steel guitar", level: 0.966, preferred: .Some(MidiVoice { kind: catalog.BS_PLUCKED, sound: "Psaltery", level: 0.902 }) },
     // 16: Organs
-    GeneralSound { name: "Drawbar organ", kind: catalog.ORGAN, sound: "Bright pop", level: 1.09 },
-    GeneralSound { name: "Percussive organ", kind: catalog.ORGAN, sound: "Bright pop", level: 1.09 },
-    GeneralSound { name: "Rock organ", kind: catalog.ORGAN, sound: "Spinning brass", level: 1.08 },
-    GeneralSound { name: "Church organ", kind: catalog.ORGAN, sound: "Open pipes", level: 1.17 },
-    GeneralSound { name: "Reed organ", kind: catalog.ORGAN, sound: "Soft reed", level: 0.95 },
-    GeneralSound { name: "Accordion", kind: catalog.ORGAN, sound: "Soft reed", level: 0.95 },
-    GeneralSound { name: "Harmonica", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 0.6 },
-    GeneralSound { name: "Bandoneon", kind: catalog.ORGAN, sound: "Soft reed", level: 0.95 },
+    GeneralSound { name: "Drawbar organ", kind: catalog.ORGAN, sound: "Bright pop", level: 0.819, preferred: .Some(MidiVoice { kind: catalog.BS_ORGANS, sound: "Tonewheel organ", level: 0.671 }) },
+    GeneralSound { name: "Percussive organ", kind: catalog.ORGAN, sound: "Bright pop", level: 0.819 },
+    GeneralSound { name: "Rock organ", kind: catalog.ORGAN, sound: "Spinning brass", level: 0.824 },
+    GeneralSound { name: "Church organ", kind: catalog.ORGAN, sound: "Open pipes", level: 0.806, preferred: .Some(MidiVoice { kind: catalog.PIPES, sound: "Principal chorus", level: 0.725 }) },
+    GeneralSound { name: "Reed organ", kind: catalog.ORGAN, sound: "Soft reed", level: 0.801 },
+    GeneralSound { name: "Accordion", kind: catalog.ORGAN, sound: "Soft reed", level: 0.801, preferred: .Some(MidiVoice { kind: catalog.BS_ORGANS, sound: "Musette accordion", level: 0.420 }) },
+    GeneralSound { name: "Harmonica", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 0.562, preferred: .Some(MidiVoice { kind: catalog.BS_WOODWINDS, sound: "Harmonica", level: 0.426 }) },
+    GeneralSound { name: "Bandoneon", kind: catalog.ORGAN, sound: "Soft reed", level: 0.801, preferred: .Some(MidiVoice { kind: catalog.BS_ORGANS, sound: "Musette accordion", level: 0.420 }) },
     // 24: Guitars
-    GeneralSound { name: "Nylon guitar", kind: catalog.STRINGS, sound: "Nylon guitar", level: 0.57 },
-    GeneralSound { name: "Steel guitar", kind: catalog.STRINGS, sound: "Steel guitar", level: 0.61 },
-    GeneralSound { name: "Jazz guitar", kind: catalog.STRINGS, sound: "Nylon guitar", level: 0.57 },
-    GeneralSound { name: "Clean electric guitar", kind: catalog.STRINGS, sound: "Steel guitar", level: 0.61 },
-    GeneralSound { name: "Muted electric guitar", kind: catalog.STRINGS, sound: "Short pluck", level: 1.44 },
-    GeneralSound { name: "Overdriven guitar", kind: catalog.SYNTH, sound: "Lead", level: 0.74 },
-    GeneralSound { name: "Distorted guitar", kind: catalog.SYNTH, sound: "Lead", level: 0.74 },
-    GeneralSound { name: "Guitar harmonics", kind: catalog.STRINGS, sound: "Glass bell", level: 0.66 },
+    GeneralSound { name: "Nylon guitar", kind: catalog.STRINGS, sound: "Nylon guitar", level: 0.953, preferred: .Some(MidiVoice { kind: catalog.BS_PLUCKED, sound: "Nylon guitar", level: 0.693 }) },
+    GeneralSound { name: "Steel guitar", kind: catalog.STRINGS, sound: "Steel guitar", level: 0.966, preferred: .Some(MidiVoice { kind: catalog.BS_PLUCKED, sound: "Steel guitar", level: 0.726 }) },
+    GeneralSound { name: "Jazz guitar", kind: catalog.STRINGS, sound: "Nylon guitar", level: 0.953, preferred: .Some(MidiVoice { kind: catalog.BS_PLUCKED, sound: "Jazz guitar", level: 0.716 }) },
+    GeneralSound { name: "Clean electric guitar", kind: catalog.STRINGS, sound: "Steel guitar", level: 0.966, preferred: .Some(MidiVoice { kind: catalog.BS_PLUCKED, sound: "Warm coil guitar", level: 0.615 }) },
+    GeneralSound { name: "Muted electric guitar", kind: catalog.STRINGS, sound: "Short pluck", level: 1.004 },
+    GeneralSound { name: "Overdriven guitar", kind: catalog.SYNTH, sound: "Lead", level: 0.525 },
+    GeneralSound { name: "Distorted guitar", kind: catalog.SYNTH, sound: "Lead", level: 0.525 },
+    GeneralSound { name: "Guitar harmonics", kind: catalog.STRINGS, sound: "Glass bell", level: 0.902 },
     // 32: Basses
-    GeneralSound { name: "Acoustic bass", kind: catalog.STRINGS, sound: "Muted bass", level: 0.61 },
-    GeneralSound { name: "Fingered bass", kind: catalog.BASSGUITAR, sound: "Classic finger", level: 0.61 },
-    GeneralSound { name: "Picked bass", kind: catalog.BASSGUITAR, sound: "Bright pick", level: 0.61 },
-    GeneralSound { name: "Fretless bass", kind: catalog.BASSGUITAR, sound: "Sliding ballad", level: 0.54 },
-    GeneralSound { name: "Slap bass 1", kind: catalog.BASSGUITAR, sound: "Funk slap", level: 0.52 },
-    GeneralSound { name: "Slap bass 2", kind: catalog.BASSGUITAR, sound: "Bright pop", level: 0.52 },
-    GeneralSound { name: "Synth bass 1", kind: catalog.SYNTH, sound: "Bass", level: 0.48 },
-    GeneralSound { name: "Synth bass 2", kind: catalog.WAVETABLE, sound: "Rubber bass", level: 0.45 },
+    GeneralSound { name: "Acoustic bass", kind: catalog.STRINGS, sound: "Muted bass", level: 1.002, preferred: .Some(MidiVoice { kind: catalog.BS_PLUCKED, sound: "Upright bass", level: 0.776 }) },
+    GeneralSound { name: "Fingered bass", kind: catalog.BASSGUITAR, sound: "Classic finger", level: 0.866 },
+    GeneralSound { name: "Picked bass", kind: catalog.BASSGUITAR, sound: "Bright pick", level: 0.868 },
+    GeneralSound { name: "Fretless bass", kind: catalog.BASSGUITAR, sound: "Sliding ballad", level: 0.864 },
+    GeneralSound { name: "Slap bass 1", kind: catalog.BASSGUITAR, sound: "Funk slap", level: 0.851 },
+    GeneralSound { name: "Slap bass 2", kind: catalog.BASSGUITAR, sound: "Bright pop", level: 0.842 },
+    GeneralSound { name: "Synth bass 1", kind: catalog.SYNTH, sound: "Bass", level: 0.551 },
+    GeneralSound { name: "Synth bass 2", kind: catalog.WAVETABLE, sound: "Rubber bass", level: 0.641 },
     // 40: Strings
-    GeneralSound { name: "Violin", kind: catalog.WAVETABLE, sound: "Velvet strings", level: 0.74 },
-    GeneralSound { name: "Viola", kind: catalog.WAVETABLE, sound: "Velvet strings", level: 0.74 },
-    GeneralSound { name: "Cello", kind: catalog.WAVETABLE, sound: "Velvet strings", level: 0.74 },
-    GeneralSound { name: "Double bass", kind: catalog.WAVETABLE, sound: "Velvet strings", level: 0.74 },
-    GeneralSound { name: "Tremolo strings", kind: catalog.SYNTH, sound: "Strings", level: 1.06 },
-    GeneralSound { name: "Plucked strings", kind: catalog.SYNTH, sound: "Pluck", level: 1.11 },
-    GeneralSound { name: "Harp", kind: catalog.STRINGS, sound: "Harp", level: 0.59 },
-    GeneralSound { name: "Timpani", kind: catalog.STRINGS, sound: "Muted bass", level: 0.61 },
+    GeneralSound { name: "Violin", kind: catalog.WAVETABLE, sound: "Velvet strings", level: 1.148, preferred: .Some(MidiVoice { kind: catalog.BS_BOWED, sound: "Solo violin", level: 0.433 }) },
+    GeneralSound { name: "Viola", kind: catalog.WAVETABLE, sound: "Velvet strings", level: 1.148, preferred: .Some(MidiVoice { kind: catalog.BS_BOWED, sound: "Viola", level: 0.432 }) },
+    GeneralSound { name: "Cello", kind: catalog.WAVETABLE, sound: "Velvet strings", level: 1.148, preferred: .Some(MidiVoice { kind: catalog.BS_BOWED, sound: "Cello", level: 0.504 }) },
+    GeneralSound { name: "Double bass", kind: catalog.WAVETABLE, sound: "Velvet strings", level: 2.196, preferred: .Some(MidiVoice { kind: catalog.STRINGS_SECTION, sound: "Deep floor", level: 1.293 }) },
+    GeneralSound { name: "Tremolo strings", kind: catalog.SYNTH, sound: "Strings", level: 1.130, preferred: .Some(MidiVoice { kind: catalog.STRINGS_SECTION, sound: "Shivering", level: 0.540 }) },
+    GeneralSound { name: "Plucked strings", kind: catalog.SYNTH, sound: "Pluck", level: 1.156, preferred: .Some(MidiVoice { kind: catalog.BS_PLUCKED, sound: "Pizzicato strings", level: 0.801 }) },
+    GeneralSound { name: "Harp", kind: catalog.STRINGS, sound: "Harp", level: 0.982, preferred: .Some(MidiVoice { kind: catalog.BS_PLUCKED, sound: "Concert harp", level: 1.27 }) },
+    GeneralSound { name: "Timpani", kind: catalog.STRINGS, sound: "Muted bass", level: 1.002, preferred: .Some(MidiVoice { kind: catalog.BS_MALLETS, sound: "Timpani", level: 0.804 }) },
     // 48: Ensembles
-    GeneralSound { name: "String ensemble 1", kind: catalog.SYNTH, sound: "Strings", level: 1.06 },
-    GeneralSound { name: "String ensemble 2", kind: catalog.SYNTH, sound: "Strings", level: 1.06 },
-    GeneralSound { name: "Synth strings 1", kind: catalog.SYNTH, sound: "Strings", level: 1.06 },
-    GeneralSound { name: "Synth strings 2", kind: catalog.SYNTH, sound: "Pad", level: 1.15 },
-    GeneralSound { name: "Choir", kind: catalog.WAVETABLE, sound: "Choir", level: 0.91 },
-    GeneralSound { name: "Voices", kind: catalog.WAVETABLE, sound: "Choir", level: 0.91 },
-    GeneralSound { name: "Synth voice", kind: catalog.WAVETABLE, sound: "Choir", level: 0.91 },
-    GeneralSound { name: "Orchestra hit", kind: catalog.SYNTH, sound: "Brass", level: 0.95 },
+    GeneralSound { name: "String ensemble 1", kind: catalog.SYNTH, sound: "Strings", level: 1.130, preferred: .Some(MidiVoice { kind: catalog.STRINGS_SECTION, sound: "Whole section", level: 0.432 }) },
+    GeneralSound { name: "String ensemble 2", kind: catalog.SYNTH, sound: "Strings", level: 1.130, preferred: .Some(MidiVoice { kind: catalog.BS_BOWED, sound: "Chamber strings", level: 0.432 }) },
+    GeneralSound { name: "Synth strings 1", kind: catalog.SYNTH, sound: "Strings", level: 1.130 },
+    GeneralSound { name: "Synth strings 2", kind: catalog.SYNTH, sound: "Pad", level: 1.129 },
+    GeneralSound { name: "Choir", kind: catalog.WAVETABLE, sound: "Choir", level: 0.480 },
+    GeneralSound { name: "Voices", kind: catalog.WAVETABLE, sound: "Choir", level: 0.480 },
+    GeneralSound { name: "Synth voice", kind: catalog.WAVETABLE, sound: "Choir", level: 0.480 },
+    GeneralSound { name: "Orchestra hit", kind: catalog.SYNTH, sound: "Brass", level: 0.843 },
     // 56: Brass
-    GeneralSound { name: "Trumpet", kind: catalog.SYNTH, sound: "Brass", level: 0.95 },
-    GeneralSound { name: "Trombone", kind: catalog.SYNTH, sound: "Brass", level: 0.95 },
-    GeneralSound { name: "Tuba", kind: catalog.SYNTH, sound: "Brass", level: 0.95 },
-    GeneralSound { name: "Muted trumpet", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 0.6 },
-    GeneralSound { name: "French horn", kind: catalog.WAVETABLE, sound: "Brass section", level: 0.88 },
-    GeneralSound { name: "Brass section", kind: catalog.WAVETABLE, sound: "Brass section", level: 0.88 },
-    GeneralSound { name: "Synth brass 1", kind: catalog.SYNTH, sound: "Brass", level: 0.95 },
-    GeneralSound { name: "Synth brass 2", kind: catalog.SYNTH, sound: "Brass", level: 0.95 },
+    GeneralSound { name: "Trumpet", kind: catalog.SYNTH, sound: "Brass", level: 0.843, preferred: .Some(MidiVoice { kind: catalog.BS_HORNS, sound: "Trumpet", level: 0.573 }) },
+    GeneralSound { name: "Trombone", kind: catalog.SYNTH, sound: "Brass", level: 0.843, preferred: .Some(MidiVoice { kind: catalog.BS_HORNS, sound: "Trombone", level: 0.545 }) },
+    GeneralSound { name: "Tuba", kind: catalog.SYNTH, sound: "Brass", level: 0.843, preferred: .Some(MidiVoice { kind: catalog.BS_HORNS, sound: "Tuba", level: 0.596 }) },
+    GeneralSound { name: "Muted trumpet", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 0.562, preferred: .Some(MidiVoice { kind: catalog.BS_HORNS, sound: "Muted trumpet", level: 0.450 }) },
+    GeneralSound { name: "French horn", kind: catalog.WAVETABLE, sound: "Brass section", level: 0.862, preferred: .Some(MidiVoice { kind: catalog.BS_HORNS, sound: "French horn", level: 0.535 }) },
+    GeneralSound { name: "Brass section", kind: catalog.WAVETABLE, sound: "Brass section", level: 0.862, preferred: .Some(MidiVoice { kind: catalog.BS_HORNS, sound: "Brass section", level: 0.582 }) },
+    GeneralSound { name: "Synth brass 1", kind: catalog.SYNTH, sound: "Brass", level: 0.843 },
+    GeneralSound { name: "Synth brass 2", kind: catalog.SYNTH, sound: "Brass", level: 0.843 },
     // 64: Reeds
-    GeneralSound { name: "Soprano sax", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 0.6 },
-    GeneralSound { name: "Alto sax", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 0.6 },
-    GeneralSound { name: "Tenor sax", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 0.6 },
-    GeneralSound { name: "Baritone sax", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 0.6 },
-    GeneralSound { name: "Oboe", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 0.6 },
-    GeneralSound { name: "English horn", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 0.6 },
-    GeneralSound { name: "Bassoon", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 0.6 },
-    GeneralSound { name: "Clarinet", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 0.6 },
+    GeneralSound { name: "Soprano sax", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 0.562, preferred: .Some(MidiVoice { kind: catalog.BS_HORNS, sound: "Alto sax", level: 0.341 }) },
+    GeneralSound { name: "Alto sax", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 0.562, preferred: .Some(MidiVoice { kind: catalog.BS_HORNS, sound: "Alto sax", level: 0.341 }) },
+    GeneralSound { name: "Tenor sax", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 0.562, preferred: .Some(MidiVoice { kind: catalog.BS_HORNS, sound: "Tenor sax", level: 0.349 }) },
+    GeneralSound { name: "Baritone sax", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 0.562, preferred: .Some(MidiVoice { kind: catalog.BS_HORNS, sound: "Baritone sax", level: 0.517 }) },
+    GeneralSound { name: "Oboe", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 0.562, preferred: .Some(MidiVoice { kind: catalog.BS_WOODWINDS, sound: "Oboe", level: 0.365 }) },
+    GeneralSound { name: "English horn", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 0.562, preferred: .Some(MidiVoice { kind: catalog.BS_WOODWINDS, sound: "Oboe", level: 0.365 }) },
+    GeneralSound { name: "Bassoon", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 0.562, preferred: .Some(MidiVoice { kind: catalog.BS_WOODWINDS, sound: "Bassoon", level: 0.360 }) },
+    GeneralSound { name: "Clarinet", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 0.562, preferred: .Some(MidiVoice { kind: catalog.BS_WOODWINDS, sound: "Clarinet", level: 0.457 }) },
     // 72: Pipes
-    GeneralSound { name: "Piccolo", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 0.72 },
-    GeneralSound { name: "Flute", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 0.72 },
-    GeneralSound { name: "Recorder", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 0.72 },
-    GeneralSound { name: "Pan flute", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 0.72 },
-    GeneralSound { name: "Blown bottle", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 0.72 },
-    GeneralSound { name: "Shakuhachi", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 0.72 },
-    GeneralSound { name: "Whistle", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 0.72 },
-    GeneralSound { name: "Ocarina", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 0.72 },
+    GeneralSound { name: "Piccolo", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 0.510, preferred: .Some(MidiVoice { kind: catalog.BS_WOODWINDS, sound: "Piccolo", level: 0.327 }) },
+    GeneralSound { name: "Flute", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 0.510, preferred: .Some(MidiVoice { kind: catalog.BS_WOODWINDS, sound: "Concert flute", level: 0.339 }) },
+    GeneralSound { name: "Recorder", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 0.510, preferred: .Some(MidiVoice { kind: catalog.BS_WOODWINDS, sound: "Recorder", level: 0.465 }) },
+    GeneralSound { name: "Pan flute", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 0.510, preferred: .Some(MidiVoice { kind: catalog.BS_WOODWINDS, sound: "Concert flute", level: 0.339 }) },
+    GeneralSound { name: "Blown bottle", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 0.510 },
+    GeneralSound { name: "Shakuhachi", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 0.510, preferred: .Some(MidiVoice { kind: catalog.BS_WOODWINDS, sound: "Concert flute", level: 0.339 }) },
+    GeneralSound { name: "Whistle", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 0.510 },
+    GeneralSound { name: "Ocarina", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 0.510, preferred: .Some(MidiVoice { kind: catalog.BS_WOODWINDS, sound: "Ocarina", level: 0.488 }) },
     // 80: Leads
-    GeneralSound { name: "Square lead", kind: catalog.WAVETABLE, sound: "Ribbon lead", level: 0.78 },
-    GeneralSound { name: "Saw lead", kind: catalog.SYNTH, sound: "Lead", level: 0.74 },
-    GeneralSound { name: "Pipe lead", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 0.72 },
-    GeneralSound { name: "Chiff lead", kind: catalog.WAVETABLE, sound: "Ribbon lead", level: 0.78 },
-    GeneralSound { name: "Guitar lead", kind: catalog.SYNTH, sound: "Lead", level: 0.74 },
-    GeneralSound { name: "Voice lead", kind: catalog.WAVETABLE, sound: "Choir", level: 0.91 },
-    GeneralSound { name: "Fifths lead", kind: catalog.WAVETABLE, sound: "Fifth lead", level: 0.72 },
-    GeneralSound { name: "Bass and lead", kind: catalog.SYNTH, sound: "Bass", level: 0.48 },
+    GeneralSound { name: "Square lead", kind: catalog.WAVETABLE, sound: "Ribbon lead", level: 0.949 },
+    GeneralSound { name: "Saw lead", kind: catalog.SYNTH, sound: "Lead", level: 0.525 },
+    GeneralSound { name: "Pipe lead", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 0.510 },
+    GeneralSound { name: "Chiff lead", kind: catalog.WAVETABLE, sound: "Ribbon lead", level: 0.949 },
+    GeneralSound { name: "Guitar lead", kind: catalog.SYNTH, sound: "Lead", level: 0.525 },
+    GeneralSound { name: "Voice lead", kind: catalog.WAVETABLE, sound: "Choir", level: 0.480 },
+    GeneralSound { name: "Fifths lead", kind: catalog.WAVETABLE, sound: "Fifth lead", level: 0.537 },
+    GeneralSound { name: "Bass and lead", kind: catalog.SYNTH, sound: "Bass", level: 0.551 },
     // 88: Pads
-    GeneralSound { name: "New age pad", kind: catalog.WAVETABLE, sound: "Cloud bank", level: 0.92 },
-    GeneralSound { name: "Warm pad", kind: catalog.SYNTH, sound: "Pad", level: 1.15 },
-    GeneralSound { name: "Polysynth", kind: catalog.SYNTH, sound: "Keys", level: 0.76 },
-    GeneralSound { name: "Choir pad", kind: catalog.WAVETABLE, sound: "Choir", level: 0.91 },
-    GeneralSound { name: "Bowed pad", kind: catalog.WAVETABLE, sound: "Bowed glass", level: 2.17 },
-    GeneralSound { name: "Metallic pad", kind: catalog.WAVETABLE, sound: "Dusk pad", level: 0.8 },
-    GeneralSound { name: "Halo pad", kind: catalog.WAVETABLE, sound: "Cloud bank", level: 0.92 },
-    GeneralSound { name: "Sweeping pad", kind: catalog.SYNTH, sound: "Pad", level: 1.15 },
+    GeneralSound { name: "New age pad", kind: catalog.WAVETABLE, sound: "Cloud bank", level: 0.967 },
+    GeneralSound { name: "Warm pad", kind: catalog.SYNTH, sound: "Pad", level: 1.129 },
+    GeneralSound { name: "Polysynth", kind: catalog.SYNTH, sound: "Keys", level: 1.113 },
+    GeneralSound { name: "Choir pad", kind: catalog.WAVETABLE, sound: "Choir", level: 0.480 },
+    GeneralSound { name: "Bowed pad", kind: catalog.WAVETABLE, sound: "Bowed glass", level: 1.443 },
+    GeneralSound { name: "Metallic pad", kind: catalog.WAVETABLE, sound: "Dusk pad", level: 0.989 },
+    GeneralSound { name: "Halo pad", kind: catalog.WAVETABLE, sound: "Cloud bank", level: 0.967 },
+    GeneralSound { name: "Sweeping pad", kind: catalog.SYNTH, sound: "Pad", level: 1.129 },
     // 96: Moods
-    GeneralSound { name: "Rain", kind: catalog.FM, sound: "Glass drops", level: 0.6 },
-    GeneralSound { name: "Soundtrack", kind: catalog.WAVETABLE, sound: "Dusk pad", level: 0.8 },
-    GeneralSound { name: "Crystal", kind: catalog.FM, sound: "Glass drops", level: 0.6 },
-    GeneralSound { name: "Atmosphere", kind: catalog.WAVETABLE, sound: "Cloud bank", level: 0.92 },
-    GeneralSound { name: "Brightness", kind: catalog.WAVETABLE, sound: "Glass mallet", level: 0.6 },
-    GeneralSound { name: "Goblins", kind: catalog.WAVETABLE, sound: "Dusk pad", level: 0.8 },
-    GeneralSound { name: "Echoes", kind: catalog.WAVETABLE, sound: "Cloud bank", level: 0.92 },
-    GeneralSound { name: "Science fiction", kind: catalog.WAVETABLE, sound: "Dusk pad", level: 0.8 },
+    GeneralSound { name: "Rain", kind: catalog.FM, sound: "Glass drops", level: 0.848 },
+    GeneralSound { name: "Soundtrack", kind: catalog.WAVETABLE, sound: "Dusk pad", level: 0.989 },
+    GeneralSound { name: "Crystal", kind: catalog.FM, sound: "Glass drops", level: 0.848 },
+    GeneralSound { name: "Atmosphere", kind: catalog.WAVETABLE, sound: "Cloud bank", level: 0.967 },
+    GeneralSound { name: "Brightness", kind: catalog.WAVETABLE, sound: "Glass mallet", level: 0.887 },
+    GeneralSound { name: "Goblins", kind: catalog.WAVETABLE, sound: "Dusk pad", level: 0.989 },
+    GeneralSound { name: "Echoes", kind: catalog.WAVETABLE, sound: "Cloud bank", level: 0.967 },
+    GeneralSound { name: "Science fiction", kind: catalog.WAVETABLE, sound: "Dusk pad", level: 0.989 },
     // 104: From around the world
-    GeneralSound { name: "Sitar", kind: catalog.STRINGS, sound: "Steel guitar", level: 0.61 },
-    GeneralSound { name: "Banjo", kind: catalog.STRINGS, sound: "Short pluck", level: 1.44 },
-    GeneralSound { name: "Shamisen", kind: catalog.STRINGS, sound: "Short pluck", level: 1.44 },
-    GeneralSound { name: "Koto", kind: catalog.STRINGS, sound: "Harp", level: 0.59 },
-    GeneralSound { name: "Kalimba", kind: catalog.WAVETABLE, sound: "Marimba", level: 0.73 },
-    GeneralSound { name: "Bagpipe", kind: catalog.ORGAN, sound: "Soft reed", level: 0.95 },
-    GeneralSound { name: "Fiddle", kind: catalog.WAVETABLE, sound: "Velvet strings", level: 0.74 },
-    GeneralSound { name: "Shehnai", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 0.6 },
+    GeneralSound { name: "Sitar", kind: catalog.STRINGS, sound: "Steel guitar", level: 0.966 },
+    GeneralSound { name: "Banjo", kind: catalog.STRINGS, sound: "Short pluck", level: 1.004 },
+    GeneralSound { name: "Shamisen", kind: catalog.STRINGS, sound: "Short pluck", level: 1.004 },
+    GeneralSound { name: "Koto", kind: catalog.STRINGS, sound: "Harp", level: 0.982, preferred: .Some(MidiVoice { kind: catalog.BS_PLUCKED, sound: "Folk harp", level: 1.046 }) },
+    GeneralSound { name: "Kalimba", kind: catalog.WAVETABLE, sound: "Marimba", level: 0.965, preferred: .Some(MidiVoice { kind: catalog.BS_MALLETS, sound: "Kalimba", level: 0.810 }) },
+    GeneralSound { name: "Bagpipe", kind: catalog.ORGAN, sound: "Soft reed", level: 0.801 },
+    GeneralSound { name: "Fiddle", kind: catalog.WAVETABLE, sound: "Velvet strings", level: 1.148, preferred: .Some(MidiVoice { kind: catalog.BS_BOWED, sound: "Solo violin", level: 0.433 }) },
+    GeneralSound { name: "Shehnai", kind: catalog.WAVETABLE, sound: "Narrow reed", level: 0.562, preferred: .Some(MidiVoice { kind: catalog.BS_WOODWINDS, sound: "Oboe", level: 0.365 }) },
     // 112: Struck
-    GeneralSound { name: "Tinkling bell", kind: catalog.STRINGS, sound: "Glass bell", level: 0.66 },
-    GeneralSound { name: "Agogo", kind: catalog.STRINGS, sound: "Metal bars", level: 0.6 },
-    GeneralSound { name: "Steel drums", kind: catalog.STRINGS, sound: "Metal bars", level: 0.6 },
-    GeneralSound { name: "Woodblock", kind: catalog.STRINGS, sound: "Wooden bars", level: 0.76 },
-    GeneralSound { name: "Taiko drum", kind: catalog.FM, sound: "Round bass", level: 0.37 },
-    GeneralSound { name: "Melodic tom", kind: catalog.FM, sound: "Round bass", level: 0.37 },
-    GeneralSound { name: "Synth drum", kind: catalog.FM, sound: "Round bass", level: 0.37 },
-    GeneralSound { name: "Reverse cymbal", kind: catalog.WAVETABLE, sound: "Bowed glass", level: 2.17 },
+    GeneralSound { name: "Tinkling bell", kind: catalog.STRINGS, sound: "Glass bell", level: 0.902, preferred: .Some(MidiVoice { kind: catalog.BS_MALLETS, sound: "Hand chimes", level: 0.789 }) },
+    GeneralSound { name: "Agogo", kind: catalog.STRINGS, sound: "Metal bars", level: 0.833 },
+    GeneralSound { name: "Steel drums", kind: catalog.STRINGS, sound: "Metal bars", level: 0.833 },
+    GeneralSound { name: "Woodblock", kind: catalog.STRINGS, sound: "Wooden bars", level: 0.931 },
+    GeneralSound { name: "Taiko drum", kind: catalog.FM, sound: "Round bass", level: 0.649 },
+    GeneralSound { name: "Melodic tom", kind: catalog.FM, sound: "Round bass", level: 0.649 },
+    GeneralSound { name: "Synth drum", kind: catalog.FM, sound: "Round bass", level: 0.649 },
+    GeneralSound { name: "Reverse cymbal", kind: catalog.WAVETABLE, sound: "Bowed glass", level: 1.443 },
     // 120: Noises
-    GeneralSound { name: "Fret noise", kind: catalog.STRINGS, sound: "Short pluck", level: 1.44 },
-    GeneralSound { name: "Breath noise", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 0.72 },
-    GeneralSound { name: "Seashore", kind: catalog.SYNTH, sound: "Pad", level: 1.15 },
-    GeneralSound { name: "Bird", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 0.72 },
-    GeneralSound { name: "Telephone", kind: catalog.STRINGS, sound: "Glass bell", level: 0.66 },
-    GeneralSound { name: "Helicopter", kind: catalog.SYNTH, sound: "Pad", level: 1.15 },
-    GeneralSound { name: "Applause", kind: catalog.SYNTH, sound: "Pad", level: 1.15 },
-    GeneralSound { name: "Gunshot", kind: catalog.FM, sound: "Round bass", level: 0.37 },
+    GeneralSound { name: "Fret noise", kind: catalog.STRINGS, sound: "Short pluck", level: 1.004 },
+    GeneralSound { name: "Breath noise", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 0.510 },
+    GeneralSound { name: "Seashore", kind: catalog.SYNTH, sound: "Pad", level: 1.129 },
+    GeneralSound { name: "Bird", kind: catalog.WAVETABLE, sound: "Bottle flute", level: 0.510 },
+    GeneralSound { name: "Telephone", kind: catalog.STRINGS, sound: "Glass bell", level: 0.902 },
+    GeneralSound { name: "Helicopter", kind: catalog.SYNTH, sound: "Pad", level: 1.129 },
+    GeneralSound { name: "Applause", kind: catalog.SYNTH, sound: "Pad", level: 1.129 },
+    GeneralSound { name: "Gunshot", kind: catalog.FM, sound: "Round bass", level: 0.649 },
 ]
 
 // A drum kit: how much longer its kick and snares ring, their pitch in semitones, and the level of all pads.
@@ -189,15 +189,32 @@ fn sets_part(number: u8) -> bool {
 /// The name of a standard instrument, counted from 0.
 fn general_name(program: u8) -> str { GENERAL[std.num.min(program, 127).to_u64()].name.clone() }
 
+// Choose once per part, including all notes after a program change. A family instrument drops
+// keys outside its range, so even a single such key calls for the original full-range sound.
+priv fn part_voice(g: GeneralSound, xs: [notes.Note], unavailable: bool) -> MidiVoice {
+    let original = MidiVoice { kind: g.kind, sound: g.sound.clone(), level: g.level }
+    let .Some(v) = g.preferred else { return original }
+    if catalog.bloodsound_count(v.kind) == 0 { return v.clone() }
+    if unavailable { return original }
+    let p = named_preset(v.kind, v.sound) ?? return original
+    let entry = catalog.bloodsound_at(v.kind, p.values[catalog.BS_INSTRUMENT.to_u64()].to_u64()) ?? return original
+    if xs.any({ n => n.pitch < entry.low.to_i32() || n.pitch > entry.high.to_i32() }) { return original }
+    v.clone()
+}
+
+priv fn needs_family(x: MidiPlayer) -> bool {
+    !x.drums && x.program < 128 && GENERAL[x.program.to_u64()].preferred is .Some(v) && catalog.bloodsound_count(v.kind) > 0
+}
+
 /// Gives a track the instrument for a standard number: that of the table, a drum kit, or a plain synth without a number.
 /// False without room.
-fn give_general(mut m: Model, track: u32, program: Option<u8>, drums: bool) -> bool {
+fn give_general(mut m: Model, track: u32, program: Option<u8>, drums: bool, xs: [notes.Note], built_in: bool) -> bool {
     if drums {
         let .Some(id) = m.song.set_instrument(track, catalog.DRUMS) else { return false }
         return give_kit(mut m, id, program ?? 0)
     }
     let .Some(number) = program else { return m.song.set_instrument(track, catalog.SYNTH).is_some() }
-    let g = GENERAL[std.num.min(number, 127).to_u64()]
+    let g = part_voice(GENERAL[std.num.min(number, 127).to_u64()], xs, built_in)
     let .Some(id) = m.song.set_instrument(track, g.kind) else { return false }
     let .Some(p) = named_preset(g.kind, g.sound) else { return true }
     for i in 0..p.values.len() {

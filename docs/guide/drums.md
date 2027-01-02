@@ -8,7 +8,7 @@ drawing it yourself, see [Ideas, drummer and drum steps](ideas.md).
 
 ## Nine drum kits
 
-Try the same beat with **Studio**, **Funk** and **Jazz brushes**. Choose **Style** before playback. It stays in the song
+Choose **Nine drum kits** as the instrument, then change **Style** to hear the same beat with **Studio**, **Funk** or **Jazz brushes** before you start playback. The style stays in the song
 and cannot be automated. With **Jazz brushes**, play the snare on key 38 for a tap and 40 for a sweep. Key 46 lets the
 open hat ring until you close it with 42 or the pedal on 44.
 
@@ -39,6 +39,13 @@ hand percussion, from **Conga and bongos** to **Claves and wood**. See **Play ha
 
 To use a sound of your own, drop a file on a pad, from **Project audio** or from your computer. The source becomes [**Sample**](words.md#sample). In the
 picture, drag the two handles to set where the sound starts and how much of it plays. The line shows how fast it dies away.
+
+Turn on **As recorded** for a pad to keep the sound of a hit or a piece of a loop. The pad skips **Decay**, **Low pass**
+and the usual fades. If the part starts or ends away from silence, the pad fades that end for one millisecond to avoid a click.
+You can still change pitch, pan and level, use layers or have one pad cut another off.
+
+For the original level, set **Level** to 1 and hit the top of the pad, or turn **Velocity** down to 0. For a quiet hit,
+raise **Level** as far as 3.98 (+12 dB). A value of 2 gives about +6 dB.
 
 To make a whole kit from your own sounds, drop a folder on the drum machine, or drop several files on its pads. You can also right-click a
 pad and choose **Kit from a folder…**. The names say what is a kick, a snare or a hat. Where they say nothing, Bloodline listens to the
@@ -74,7 +81,7 @@ rise in even steps from the quietest to the loudest. With **Round robin** on, it
 Changing the number of layers shares evenly as well. Turn on **Round robin** to cycle
 through the layers instead. Give two pads the same **Choke group** to let
 one hit cut off the other, as with a closed and open hi-hat. Pads of a group show its number in the same colour.
-**Cut previous** stops an earlier hit on the same pad.
+**Cut previous** stops an earlier hit on the same pad. Choose **Stops with the key** instead of **Plays to the end** to stop a pad when you let go of the note or key, and set **Release** to fade it out without a click.
 
 Press **All pads** to set the level and [pan](words.md#pan) of all of them side by side.
 

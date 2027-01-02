@@ -1,0 +1,35 @@
+namespace app
+
+test "personal starting settings apply only to manual additions and travel separately from songs" {
+    let r = effects_rig()
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    let kind = catalog.COMPRESSOR
+    let index = catalog.COMP_ATTACK
+    r.m.on_device(.Add { kind }, mut cmds)
+    let first = edited(r)
+    let original = synth(r).params[index]
+    let saved = r.m.song.save()
+    assert r.m.song.set_device_param(first, index.to_u32(), 37.0)
+    let before = r.m.song.save()
+    r.m.on_my_sound(.KeepStart, mut cmds)
+    assert r.m.has_start(kind) && before == r.m.song.save()
+    let marks = r.m.browse.marks()
+    marks.starts.push("not a device")
+    marks.starts.push(std.json.encode(DeviceStart { version: 1, kind: catalog.DELAY, values: [1.0] }))
+    let other = effects_rig()
+    assert other.m.load_sound_marks(std.bytes.of_str(std.json.encode(marks)))
+    assert other.m.browse.starts.len() == 1
+    other.m.song.load(std.bytes.of_str(saved)) catch { _ => assert false }
+    assert other.m.song.save() == saved
+    other.m.target_effects(first_track(other))
+    other.m.on_device(.Add { kind }, mut cmds)
+    assert synth(other).params[index] == 37.0
+    other.m.on_chain(.Reset, mut cmds)
+    assert synth(other).params[index] == original && other.m.has_start(kind)
+    other.m.on_ready(.Put { index: 0, replace: true })
+    let chain = other.m.chain(first_track(other))
+    assert chain[1].kind == kind && chain[1].params[index] == 8.0
+    other.m.on_my_sound(.FactoryStart { kind }, mut cmds)
+    other.m.on_device(.Add { kind }, mut cmds)
+    assert synth(other).params[index] == original && !other.m.has_start(kind)
+}

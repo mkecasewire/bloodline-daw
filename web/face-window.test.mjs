@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
+import { readFileSync, readdirSync } from 'node:fs'
 import test from 'node:test'
-import { close, drag, facing, openFace, resized } from './face-window.js'
+import { beside, cutOut, close, drag, facing, openFace, resized } from './face-window.js'
+
+const storage = () => ({ items: {}, getItem(key) { return this.items[key] ?? null }, setItem(key, value) { this.items[key] = value } })
 
 test('each call of the window puts it in front and the song back, also after a fault', () => {
   const calls = []
@@ -17,6 +20,24 @@ test('each call of the window puts it in front and the song back, also after a f
   assert.deepEqual(calls, ['front 1', 'step', 'front 0', 'front 1', 'front 0'])
   assert.equal(own.open_surface(760, 400), 7n)
   assert.equal(own.app_revision, undefined)
+})
+
+test('a frame that is read together puts the window in front once, also when a part of it fails', () => {
+  const calls = []
+  const own = facing({
+    app_face_front: (handle, on) => { calls.push(on); return true }, app_face_close: () => true,
+    step_surface: () => { calls.push('step'); return 1 }, read_surface_text: () => { calls.push('text'); return 2 },
+    read_surface_quads: () => { throw Error('fault') },
+  }, 7n, 3, false)
+  assert.equal(own.together(() => own.step_surface() + own.read_surface_text()), 3)
+  assert.deepEqual(calls.splice(0), [1, 'step', 'text', 0])
+  assert.throws(() => own.together(() => own.read_surface_quads()), /fault/)
+  assert.deepEqual(calls.splice(0), [1, 0])
+  own.step_surface()
+  assert.deepEqual(calls.splice(0), [1, 'step', 0])
+  own.close_surface()
+  assert.equal(own.together(() => own.step_surface()), 0)
+  assert.deepEqual(calls, [])
 })
 
 test('every surface call gives the page back after an exception, and retired surfaces cannot act', () => {
@@ -81,7 +102,7 @@ test('open, detach, return, detach, close and reopen, with no hidden-page frame 
     app_face_front(h, on) { front = on; return true },
     app_face_open: () => true, app_face_close() { retired++ },
     app_face_size: () => (800 << 16) + 400, app_face_selected: () => 1, app_shortcuts: () => 0,
-    app_page_waits: () => false,
+    app_page_waits: () => false, app_floating_panels: () => 0,
     app_face_waits: () => !!front, app_face_keys: () => 5n, app_face_layout: () => 27n,
     app_face_info(h, ptr) {
       const data = new TextEncoder().encode('1 5 3\nKick maker\nBright')
@@ -147,7 +168,7 @@ test('pinned face key switches the shared live route to A and restores selected 
   const b = { id: 2, effects: ['Chord'], layers: [1], fingers: false }
   let route = b
   const x = {
-    app_page_waits: () => false, app_face_selected: () => b.id, app_face_size: () => (900 << 16) + 520,
+    app_page_waits: () => false, app_floating_panels: () => 0, app_face_selected: () => b.id, app_face_size: () => (900 << 16) + 520,
     app_face_key(h, down) { route = down ? a : b; return true },
   }
   const played = []
@@ -167,10 +188,10 @@ test('automatic windows fit above the panel, respect Pin and leave the keyboard 
   const song = new EventTarget()
   const announces = []
   const track = { isConnected: true, focus() { document.activeElement = this } }
-  let focused = 0, attached = false, available = 250
+  let focused = 0, attached = false, available = 250, selected = 1
   const frame = { style: {}, remove() { attached = false }, contentWindow: { focus() { focused++ } } }
   const setup = {
-    window: song, innerWidth: 1280, innerHeight: 720,
+    window: song, innerWidth: 1280, innerHeight: 900, localStorage: storage(),
     document: { activeElement: track, createElement: () => frame, body: { append() { attached = true } } },
   }
   Object.assign(globalThis, setup)
@@ -178,8 +199,8 @@ test('automatic windows fit above the panel, respect Pin and leave the keyboard 
   const x = {
     memory: { buffer: new ArrayBuffer(512) }, blood_alloc: () => 8, blood_free() {},
     app_face_space: () => 40 * 2 ** 32 + 1032 * 65536 + available,
-    app_page_waits: () => false,
-    app_face_size: () => (1152 << 16) + 700, app_face_selected: () => 1,
+    app_page_waits: () => false, app_floating_panels: () => 0,
+    app_face_size: (_, id) => id === 2 ? (1000 << 16) + 446 : (1152 << 16) + 700, app_face_selected: () => selected,
     app_face_front: () => true, app_shortcuts: () => 0,
     app_face_info(h, ptr) {
       const data = new TextEncoder().encode('1 1 1\nSynth\nSound')
@@ -188,9 +209,12 @@ test('automatic windows fit above the panel, respect Pin and leave the keyboard 
     },
   }
   const ui = { handle: 2n, exports: x, wake() {}, announce(text) { announces.push(text) } }
-  openFace(ui, 1, { automatic: true })
+  const said = []
+  const say = text => said.push(text)
+  for (let i = 0; i < 3; i++) openFace(ui, 1, { automatic: true, say })
   assert.equal(song.faceLink, undefined)
-  available = 348
+  assert.equal(said.length, 2, 'the reason is not repeated for ever')
+  available = 540
   openFace(ui, 1, { automatic: true })
   assert.ok(attached)
   const link = song.faceLink
@@ -200,8 +224,8 @@ test('automatic windows fit above the panel, respect Pin and leave the keyboard 
   assert.equal(document.activeElement, track)
   assert.deepEqual(announces, ['Synth instrument window opened. F6 to enter.'])
   const { left, top, width, height } = frame.style
-  assert.ok(parseFloat(width) >= 360 && parseFloat(left) + parseFloat(width) < 1032)
-  assert.ok(parseFloat(top) > 40 && parseFloat(top) + parseFloat(height) < 388)
+  assert.ok(parseFloat(width) >= 1152 * 0.7 && parseFloat(left) + parseFloat(width) < 1032)
+  assert.ok(parseFloat(top) > 40 && parseFloat(top) + parseFloat(height) < 580)
   openFace(ui, 1, { automatic: true })
   link.pin()
   openFace(ui, 2, { automatic: true })
@@ -220,6 +244,17 @@ test('automatic windows fit above the panel, respect Pin and leave the keyboard 
   assert.ok(!attached && !song.faceLink)
   assert.equal(document.activeElement, track)
   assert.equal(escape(), true)
+
+  available = 450
+  selected = 2
+  openFace(ui, 2, { automatic: true })
+  assert.ok(attached)
+  selected = 1
+  song.faceLink.wake()
+  assert.ok(!attached && !song.faceLink, 'following the taller instrument leaves the panel accessible')
+  openFace(ui, 1)
+  assert.ok(attached, 'Window can still open the taller instrument explicitly')
+  song.faceLink.close()
 })
 
 test('a page question gets focus and Escape without retiring or moving the floating instrument', t => {
@@ -238,6 +273,7 @@ test('a page question gets focus and Escape without retiring or moving the float
   t.after(() => { for (const key of Object.keys(setup)) delete globalThis[key] })
   const x = {
     app_face_size: () => (800 << 16) + 400, app_face_selected: () => 1,
+    memory: { buffer: new ArrayBuffer(1024) }, blood_alloc: () => 8, blood_free() {}, app_floating_panels: () => 0,
     app_page_waits: () => waiting, app_face_key: () => true,
   }
   const notes = []
@@ -261,4 +297,131 @@ test('a page question gets focus and Escape without retiring or moving the float
   assert.equal(escape(), false)
   assert.equal(removed, 1)
   assert.deepEqual(notes, [60, null])
+})
+
+test('each front lies inside a small page with readable texts, and a window put by hand comes back inside', t => {
+  const app = new URL('../app/', import.meta.url)
+  const sizes = readdirSync(app).filter(name => /^face_\w+\.blood$/.test(name) && !name.endsWith('_tests.blood'))
+    .flatMap(name => [...readFileSync(new URL(name, app), 'utf8').matchAll(/_FACE: \(f64, f64\) = \((\d+)\.0, (\d+)\.0\)/g)])
+    .map(([, width, height]) => [Number(width), Number(height)])
+  assert.ok(sizes.length > 40)
+  const song = new EventTarget(), frame = { style: {}, remove() {} }
+  const setup = {
+    window: song, innerWidth: 1280, innerHeight: 600, localStorage: storage(),
+    document: { createElement: () => frame, body: { append() {} } },
+  }
+  Object.assign(globalThis, setup)
+  t.after(() => { for (const key of Object.keys(setup)) delete globalThis[key] })
+  let size
+  const x = {
+    memory: { buffer: new ArrayBuffer(512) }, blood_alloc: () => 8, blood_free() {},
+    app_page_waits: () => false, app_face_size: () => size[0] * 65536 + size[1], app_face_selected: () => 1,
+    app_face_front: () => true, app_shortcuts: () => 0,
+    app_face_info(h, ptr) {
+      const data = new TextEncoder().encode('1 1 1\nSynth\nSound')
+      new Uint8Array(x.memory.buffer, ptr, data.length).set(data)
+      return data.length
+    },
+  }
+  const ui = { handle: 2n, exports: x, wake() {} }
+  const box = () => Object.fromEntries(['left', 'top', 'width', 'height'].map(name => [name, parseFloat(frame.style[name])]))
+  const inside = () => {
+    const { left, top, width, height } = box()
+    assert.ok(left >= 0 && top >= 0 && left + width <= innerWidth && top + height <= innerHeight, `${size} at ${Object.values(box())}`)
+    assert.ok(width >= Math.floor(size[0] * 0.7), `${size} is ${width} wide`)
+  }
+  const show = () => {
+    openFace(ui, 1)
+    song.faceLink.ready({ listenFor() {}, close() {} }, { title() {}, focus() {} })
+  }
+  for (size of sizes) {
+    show()
+    inside()
+    song.faceLink.close()
+  }
+  globalThis.innerHeight = 1000
+  size = [1152, 700]
+  show()
+  song.faceLink.nudge(60, 130)
+  const put = box()
+  for (const [width, height] of [[1280, 600], [1024, 640]]) {
+    Object.assign(globalThis, { innerWidth: width, innerHeight: height })
+    song.dispatchEvent(new Event('resize'))
+    inside()
+  }
+  Object.assign(globalThis, { innerWidth: 1280, innerHeight: 1000 })
+  song.dispatchEvent(new Event('resize'))
+  assert.deepEqual(box(), put)
+  song.faceLink.close()
+})
+
+// Whether a point of the window shows the window and not the hole in it.
+function covers(shape, x, y) {
+  if (!shape) return true
+  const boxes = [...shape.matchAll(/M(-?\d+) (-?\d+)H(-?\d+)V(-?\d+)/g)].map(m => m.slice(1).map(Number))
+  return boxes.filter(([l, t, r, b]) => x >= l && x < r && y >= t && y < b).length % 2 === 1
+}
+
+test('crossing panels are both seen through the window', () => {
+  const box = { width: 400, height: 300, left: 100, top: 50 }
+  const shape = cutOut(box, [{ left: 150, top: 100, right: 300, bottom: 200 }, { left: 250, top: 150, right: 600, bottom: 260 }])
+  for (const [x, y, seen] of [[10, 10, true], [60, 60, false], [170, 120, false], [380, 200, false], [420, 200, false], [60, 180, true]]) assert.equal(covers(shape, x, y), seen)
+  assert.equal(cutOut(box, [{ left: 600, top: 100, right: 700, bottom: 200 }]), '')
+  const page = { top: 60, width: 1000, height: 700 }
+  const keys = [{ left: 50, top: 400, right: 950, bottom: 690 }]
+  assert.deepEqual(beside({ left: 200, top: 200, width: 500, height: 300 }, keys, page), { left: 200, top: 92, right: 700, bottom: 392 })
+  assert.equal(beside({ left: 200, top: 200, width: 500, height: 500 }, keys, page), undefined)
+})
+
+test('what was opened last lies in front, and a press on the window or on a panel changes that', t => {
+  const song = new EventTarget(), inside = new EventTarget()
+  const frame = { style: {}, remove() {}, contentWindow: inside }
+  let drawn = [], film
+  const setup = {
+    window: song, innerWidth: 1280, innerHeight: 720, localStorage: { getItem: () => '{"1":{"left":200,"top":300}}', setItem() {} },
+    document: { activeElement: null, createElement: () => frame, body: { append() {} }, getElementById: id => id === 'film' ? film : null },
+  }
+  Object.assign(globalThis, setup)
+  t.after(() => { for (const key of Object.keys(setup)) delete globalThis[key] })
+  const x = {
+    memory: { buffer: new ArrayBuffer(2048) }, blood_alloc: () => 8, blood_free() {},
+    app_page_waits: () => false, app_face_size: () => (800 << 16) + 300, app_face_selected: () => 1,
+    app_face_front: () => true, app_shortcuts: () => 0, app_face_key: () => true,
+    app_face_keys: () => 0n, app_face_layout: () => 0n, app_face_waits: () => false,
+    app_face_info(h, ptr) {
+      const data = new TextEncoder().encode('1 1 1\nPiano\nSound')
+      new Uint8Array(x.memory.buffer, ptr, data.length).set(data)
+      return data.length
+    },
+    app_floating_panels(h, ptr) {
+      if (ptr) new Float64Array(x.memory.buffer, ptr, drawn.length).set(drawn)
+      return drawn.length
+    },
+  }
+  const notes = []
+  openFace({ exports: x, handle: 2n, wake() {} }, 1, { press: pitch => notes.push(pitch) })
+  const link = song.faceLink
+  link.ready({ listenFor() {}, close() {} }, { title() {}, keys() {}, focus() {} })
+  link.wake()
+  const seen = (px, py) => covers(frame.style.clipPath, px - 200, py - 300)
+  const press = (at, clientX, clientY) => at.dispatchEvent(Object.assign(new Event('pointerdown'), { clientX, clientY }))
+  assert.ok(seen(500, 500))
+  link.play(60)
+  drawn = [0, 190, 430, 900, 260]
+  link.wake()
+  assert.ok(!seen(500, 500) && seen(500, 350), 'the keyboard is in front where it lies')
+  assert.equal(frame.style.left, '200px', 'a window put by hand stays')
+  link.wake()
+  press(inside, 10, 10)
+  assert.ok(seen(500, 500), 'the window is back in front')
+  link.wake()
+  assert.ok(seen(500, 500))
+  press(song, 1050, 500)
+  assert.ok(!seen(500, 500), 'a press on the rest of the keyboard brings it back')
+  drawn = []
+  film = { hidden: false, getBoundingClientRect: () => ({ left: 300, top: 320, right: 600, bottom: 420 }) }
+  link.wake()
+  assert.ok(seen(500, 500) && !seen(500, 350), 'the keyboard is gone and the video is in front')
+  assert.deepEqual(notes, [60], 'the held key still sounds')
+  link.close()
 })

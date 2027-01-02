@@ -130,3 +130,60 @@ pub fn draw_seconds(mut v: ui.View<Msg>, m: Model) {
         draw_changes(mut v, m)
     }
 }
+
+// The host reads one plan on press. Further moves carry only the unsnapped time in seconds.
+priv const SCRUB_BEGIN: u32 = 13690
+priv const SCRUB_AT: u32 = 13691
+priv const SCRUB_STOP: u32 = 13692
+priv const SCRUB_STEP: u32 = 13693
+priv const SCRUB_FROM: u32 = 13694
+priv const SCRUB_UNTIL: u32 = 13695
+
+priv fn Model.can_scrub(mut m: Model) -> bool {
+    if m.taking() || m.cell_taking() || m.capture.on || m.is_writing() {
+        m.notice = stop_first("listen along the ruler")
+        return false
+    }
+    if m.clock.playing && m.loop_at_risk() { m.notice = "Keep your loop before listening along the ruler."; return false }
+    stop(mut m, m.position())
+    if m.preview.playing { m.preview_play(false) }
+    m.notice = "Listening to recordings with their faders. Instruments and effects are left out."
+    true
+}
+
+fn Model.begin_scrub(mut m: Model, x: f64, alone: bool) -> bool {
+    if !m.can_scrub() { return false }
+    if alone && m.sole_clip() is .Some(id) && m.song.clip(id) is .Some(c) {
+        let track = c.track
+        let first = session.beats_to_seconds(c.start, m.bpm())
+        let last = session.beats_to_seconds(c.end(m.bpm()), m.bpm())
+        // The playback plan extends the selected recording at either join.
+        // Use the actual handles, which can be unequal or shorter than requested.
+        if c.cross_in > 0.0 || c.cross_out > 0.0 {
+            for xfade in m.song.crossfades() {
+                if xfade.right == id { first = std.f64.max(0.0, first - xfade.before) }
+                if xfade.left == id { last += xfade.after }
+            }
+        }
+        m.ask(SCRUB_BEGIN, track.to_f64())
+        m.ask(SCRUB_FROM, first)
+        m.ask(SCRUB_UNTIL, last)
+    } else if alone {
+        let .Some(track) = m.track else { m.notice = "Select a track or a clip to listen to it alone."; return false }
+        m.ask(SCRUB_BEGIN, track.to_f64())
+    } else { m.ask(SCRUB_BEGIN, 0.0) }
+    m.scrub_to(x)
+    true
+}
+
+fn Model.scrub_to(mut m: Model, x: f64) {
+    m.mark(std.f64.clamp(m.beat_at(x), 0.0, session.MAX_BEATS))
+    m.ask(SCRUB_AT, session.beats_to_seconds(m.marker, m.bpm()))
+}
+
+fn Model.scrub_step(mut m: Model, later: bool) {
+    if m.drag.is_some() || !m.can_scrub() { return }
+    let at = session.beats_to_seconds(m.marker, m.bpm()) + if later { 0.05 } else { -0.05 }
+    m.jump_to(session.seconds_to_beats(std.f64.max(0.0, at), m.bpm()))
+    m.ask(SCRUB_STEP, session.beats_to_seconds(m.marker, m.bpm()))
+}

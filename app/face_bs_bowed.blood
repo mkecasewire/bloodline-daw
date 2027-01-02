@@ -22,7 +22,7 @@ fn Model.advance_bow(mut m: Model, passed: f64) {
         // A change in loudness affects only the distance travelled in this frame.
         m.face.bow_phase = std.f64.rem_euclid(m.face.bow_phase + passed * (3.0 + 6.0 * level), 2.0 * std.f64.PI)
         m.rotor.turns = true
-        m.stale = true
+        m.face.moved = true
         return
     }
 }
@@ -35,26 +35,37 @@ pub fn draw_bs_bowed_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let which = std.f64.clamp(m.value_now(x, catalog.BS_INSTRUMENT), 0.0, 7.0).to_u32()
     let id = x.id
     let stroke = m.bow_position()
-    block(mut v, 0.0, 0.0, 1060.0, 340.0, rgb(0x151b21))
-    block(mut v, 16.0, 54.0, 1028.0, 280.0, rgb(0x263038))
-    bs_names(mut v, m, x, 16.0, 14.0, 1028.0, 8)
-    at_place(mut v, 11, 160.0, 54.0) { mut v =>
-        v.stack("bowed", ui.Box { w: px(740.0), h: px(280.0) }) { mut v =>
+    if v.begin_memo("backdrop", 1) is .Some(memo) {
+        v.stack("backdrop", ui.Box { w: px(1060.0), h: px(340.0) }) { mut v =>
             v.decorative()
-            picture(mut v, "bs-bowed-stage-8", which, 0.0, 0.0, 740.0, 280.0)
-            if which == 3 {
-                let spacing = 76.0 + 48.0 * m.travel_now(x, BOW_WIDTH)
-                for i in 0..6u64 {
-                    let seat = i.to_f64() - 2.5
-                    let left = 370.0 + seat * spacing
-                    let top = 116.0 - 8.0 * seat * seat
-                    picture(mut v, "bs-bowed-chair-1", 0, left - 36.0, top, 72.0, 90.0)
-                    picture(mut v, "bs-bowed-stick-1", 0, left + 9.0, top + 4.0 + stroke * 0.4, 10.0, 84.0)
+            block(mut v, 0.0, 0.0, 1060.0, 340.0, rgb(0x151b21))
+            block(mut v, 16.0, 54.0, 1028.0, 280.0, rgb(0x263038))
+        }
+        v.end_memo(move memo)
+    }
+    bs_names(mut v, m, x, 16.0, 14.0, 1028.0, 8)
+    let width = if which == 3 { m.travel_now(x, BOW_WIDTH) } else { 0.0 }
+    let bowed_stamp = mix(mix(which.to_u64(), stroke.to_bits()), width.to_bits())
+    at_place(mut v, 11, 160.0, 54.0) { mut v =>
+        if v.begin_memo("bowed", bowed_stamp) is .Some(memo) {
+            v.stack("bowed", ui.Box { w: px(740.0), h: px(280.0) }) { mut v =>
+                v.decorative()
+                picture(mut v, "bs-bowed-stage-8", which, 0.0, 0.0, 740.0, 280.0)
+                if which == 3 {
+                    let spacing = 76.0 + 48.0 * width
+                    for i in 0..6u64 {
+                        let seat = i.to_f64() - 2.5
+                        let left = 370.0 + seat * spacing
+                        let top = 116.0 - 8.0 * seat * seat
+                        picture(mut v, "bs-bowed-chair-1", 0, left - 36.0, top, 72.0, 90.0)
+                        picture(mut v, "bs-bowed-stick-1", 0, left + 9.0, top + 4.0 + stroke * 0.4, 10.0, 84.0)
+                    }
+                    write(mut v, "Drag right to spread the players apart", 80.0, 240.0, 580.0, 18.0, 0xf7dfae, ui.Font.aligned(12.0, 0, .Center))
+                } else {
+                    picture(mut v, "bs-bowed-stick-1", 0, 456.0, 30.0 + stroke, 24.0, 220.0)
                 }
-                write(mut v, "Drag right to spread the players apart", 80.0, 240.0, 580.0, 18.0, 0xf7dfae, ui.Font.aligned(12.0, 0, .Center))
-            } else {
-                picture(mut v, "bs-bowed-stick-1", 0, 456.0, 30.0 + stroke, 24.0, 220.0)
             }
+            v.end_memo(move memo)
         }
         if which == 3 {
             v.on_input(|move e| {

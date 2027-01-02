@@ -1,0 +1,54 @@
+/// Compare the old and new automation in the units beside the lane.
+namespace app;
+
+priv fn fewer_percent(p: catalog.Param) -> bool { p.unit == "fraction" || sample_position(p) }
+
+// Keep silence finite for comparisons. Use one unit across the entire lane, even when
+// a frequency crosses 1 kHz. Plugins give us a number from 0 to 1 and optional words.
+fn LaneKnob.fewer_unit(k: LaneKnob, value: f64) -> f64 {
+    match k {
+        .Gain => 20.0 * std.f64.log10(std.f64.max(value, 1.0e-6))
+        .Pan => value * 50.0
+        .Bend { range } => value * range.to_f64()
+        .Modulation => value * 100.0
+        .Plugin => value
+        .Setting { .. } => if k.param() is .Some(p) && fewer_percent(p) { value * 100.0 } else { value }
+    }
+}
+
+// At Only the shape allow a tenth of the travel, capped for level and pitch.
+fn LaneKnob.fewer_scale(k: LaneKnob) -> f64 {
+    match k {
+        .Gain => 6.0
+        .Pan | .Modulation => 10.0
+        .Bend { range } => std.f64.min(2.0, range.to_f64() * 0.2)
+        .Plugin => 0.1
+        .Setting { .. } => {
+            let .Some(p) = k.param() else { return 0.0 }
+            let amount = (p.max - p.min) * if fewer_percent(p) { 10.0 } else { 0.1 }
+            if p.unit == "dB" { std.f64.min(6.0, amount) }
+            else if p.unit == "st" || p.unit == "semitones" { std.f64.min(2.0, amount) }
+            else { amount }
+        }
+    }
+}
+
+// Round up so the displayed maximum never promises a closer fit than the preview.
+fn LaneKnob.fewer_text(k: LaneKnob, error: f64) -> str {
+    let unit = match k {
+        .Gain => "dB"
+        .Pan | .Plugin => ""
+        .Bend { .. } => "st"
+        .Modulation => "%"
+        .Setting { .. } => {
+            let .Some(p) = k.param() else { return "" }
+            if fewer_percent(p) { "%" }
+            else if p.unit == "key" { "st" }
+            else if p.unit == "or none" || p.unit == "sung vowel" || p.unit == "vowel" || p.unit == "on/off" { "" }
+            else { p.unit }
+        }
+    }
+    let factor = if error < 0.01 { 10000.0 } else if error < 1.0 { 100.0 } else { 10.0 }
+    let number = short_number(std.f64.ceil(error * factor) / factor, 4)
+    if unit.is_empty() || unit == "%" { "$number$unit" } else { "$number $unit" }
+}

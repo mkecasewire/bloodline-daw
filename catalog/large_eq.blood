@@ -55,6 +55,30 @@ priv fn large_eq_param(index: u32) -> Option<Param> {
     })
 }
 
+// Both halves of a tilt have the same pole. In a stack each band
+// multiplies the ringing twice, even if Listen only plays the last change.
+// Count the requested half-shelf boosts in the same direction, tapering
+// the overlap to zero one octave away. Keep ordinary curves exact. Beyond
+// 24 dB combined, blend to Butterworth damping over the next 12 dB.
+priv fn tilt_damping(v: [f64], first: u64, k: f64) -> f64 {
+    let flat = std.f64.sqrt(2.0)
+    if k >= flat { return k }
+    let hz = v[first + BAND_FREQ]
+    let gain = v[first + BAND_GAIN]
+    let stack = 0.0f64
+    for b in 0..LARGE_BANDS {
+        let i = b * BAND_PARAMS
+        if v[i] == 0.0 || v[i + BAND_SHAPE].to_u32() != LARGE_TILT { continue }
+        let db = v[i + BAND_GAIN]
+        if gain * db <= 0.0 { continue }
+        let other = v[i + BAND_FREQ]
+        let ratio = std.num.max(hz, other) / std.num.min(hz, other)
+        stack += 0.5 * db.abs() * std.num.max(0.0, 2.0 - ratio)
+    }
+    if stack <= 24.0 { return k }
+    k + (flat - k) * std.num.min(1.0, (stack - 24.0) / 12.0)
+}
+
 // A section has the transfer dry + (band s + low) / (s² + k s + 1). The two shelves
 // of a tilt use opposite half gains. Cuts use Butterworth conjugate pole pairs, plus
 // one real pole for odd orders. For 12 dB retain the original Equaliser's resonance.
@@ -78,6 +102,7 @@ pub fn large_section(v: [f64], b: u64, stage: u64, rate: f64) -> Option<(f64, f6
     if shape == LARGE_NOTCH { return .Some((w, k, 1.0, -k, 0.0)) }
     let gain = v[first + BAND_GAIN]
     if shape == LARGE_TILT {
+        k = tilt_damping(v, first, k)
         shape = if stage == 0 { LOW_SHELF } else { HIGH_SHELF }
         gain *= if stage == 0 { -0.5 } else { 0.5 }
     }

@@ -9,12 +9,14 @@ priv const STORE_SOUND_MARKS: u32 = 237
 priv const DROP_FILE: u32 = 23
 
 // The groups at the left: these, then `catalog.SOUND_GROUPS`.
-priv const FIRST_GROUPS: [str; 4] = ["All sounds", "Favourites", "Used last", "My sounds"]
+priv const FIRST_GROUPS: [str; 5] = ["All sounds", "Favourites", "Used last", "My sounds", "Layered sounds"]
 priv const ALL_SOUNDS: u64 = 0
 priv const FAVOURITES: u64 = 1
 priv const USED_LAST: u64 = 2
 priv const OWN_SOUNDS: u64 = 3
-priv const GROUP_COUNT: u64 = 19
+/// The ready ones with several instruments, and those among the own sounds.
+priv const LAYERED_SOUNDS: u64 = 4
+priv const GROUP_COUNT: u64 = 20
 
 priv const OWN_CODE: u64 = 1000000000000000
 priv const MOST_STARS: u64 = 1000
@@ -35,14 +37,20 @@ priv const AROUND_H: f64 = 98.0
 pub enum SoundOf { Factory { kind: u32, index: u32 }, Own { id: u32 }, File { index: u32 } }
 
 /// A sound in the list. `low` is what the search looks through, with the name up to `name_end`.
-pub struct ListedSound { pub of: SoundOf, pub name: str, pub kind: u32, pub group: u64, pub low: str, pub name_end: u64, favourite: bool = false }
+pub struct ListedSound { pub of: SoundOf, pub name: str, pub kind: u32, pub group: u64, pub low: str, pub name_end: u64, favourite: bool = false, pub layers: u64 = 0 }
 
 @derive(std.Json)
-priv struct SoundMarks { stars: Vec<u64>, used: Vec<u64> }
+priv struct SoundMarks { stars: Vec<u64>, used: Vec<u64>, starts: Vec<str> = [] }
 
 /// The panel. The search, the group and the instruments stay for Previous and Next once it is closed.
 pub struct SoundBrowser {
     pub open: bool = false
+    /// It is open in the window of an instrument, not in the page.
+    window: bool = false
+    /// The panel below that the page (false) or the window (true) has to get back when it is in front again.
+    due: Option<(bool, Option<Dock>)> = .None
+    /// A message of the other surface took back the sound of the chosen row. Enter tries it again.
+    lifted: bool = false
     /// The song holds the sound `picked` in a gesture.
     pub trying: bool = false
     pub picked: Option<SoundOf> = .None
@@ -58,7 +66,7 @@ pub struct SoundBrowser {
     factory: Vec<ListedSound> = []
     /// Places in `rows` that fit the group and the search, and how many fit the search in each group.
     pub found: Vec<u64> = []
-    pub counts: [u64; 19] = [0; 19]
+    pub counts: [u64; 20] = [0; 20]
     pub at: Option<u64> = .None
     pub top: u64 = 0
     /// How it was before: the panel below, the kind of instrument, and what a sound of the same or another kind destroys.
@@ -69,6 +77,11 @@ pub struct SoundBrowser {
     kind: u32 = 0
     loses_same: bool = false
     loses_other: bool = false
+    /// Whether a layered one destroys work.
+    loses_layers: bool = false
+    /// The track whose notes play the sound that is tried, and the layers that came with it.
+    pub on: u32 = 0
+    pub layers: Vec<u32> = []
     /// The track has a name of its own, so it does not take that of the sound.
     named: bool = false
     /// The recordings the song had, and those that came for a try.
@@ -79,6 +92,7 @@ pub struct SoundBrowser {
     pub bank: Vec<catalog.Preset> = []
     pub bank_name: str = ""
     pub from_bank: bool = false
+    starts: Vec<DeviceStart> = []
     stars: Vec<u64> = []
     // Keep the old finder marks separate until a stored library confirms their migration.
     legacy: Vec<u64> = []
@@ -119,6 +133,16 @@ priv fn group_name(at: u64) -> str {
     if at < FIRST_GROUPS.len() { FIRST_GROUPS[at].clone() } else { catalog.SOUND_GROUPS[at - FIRST_GROUPS.len()].clone() }
 }
 
+// The icon of a group by its place: those of `FIRST_GROUPS`, then those of `catalog.SOUND_GROUPS`.
+priv fn sound_group_glyph(at: u64) -> str {
+    let glyphs: [str; 20] = [
+        "music-notes", "star", "history", "user", "wave-stack",
+        "bass-clef", "treble-clef", "piano-keys", "guitar-pick", "cloud", "violin", "flute", "trombone",
+        "bell", "microphone", "sine-wave", "sparkles", "drum", "synthesizer", "more",
+    ]
+    glyphs[at].clone()
+}
+
 priv fn listed_sound(of: SoundOf, name: str, kind: u32, group: u64) -> ListedSound {
     ListedSound { of, name: name.clone(), kind, group, name_end: std.text.lower(name).len(), low: std.text.lower("$name ${group_name(group)} ${catalog.kind_name(kind) ?? ""}") }
 }
@@ -126,34 +150,74 @@ priv fn listed_sound(of: SoundOf, name: str, kind: u32, group: u64) -> ListedSou
 /// The project to store does not have a sound that is only being tried.
 pub fn Model.trying_sound(m: Model) -> bool { m.browse.open && m.browse.trying && m.song.in_trial() }
 
+// Whether the list is open in the surface that is in front.
+fn Model.sounds_here(m: Model) -> bool { m.browse.open && m.browse.window == m.face.front }
+
 /// Comes before every message, as `end_groove`. Playing and the panel's own controls keep the sound that is tried, anything
 /// else finds the song as it was. True if that was all the message had to do.
+/// A message of the other surface leaves the list open there, with nothing tried. Only another list takes its place.
 pub fn Model.end_sounds(mut m: Model, msg: Msg) -> bool {
-    if !m.browse.open { return false }
-    if msg is .Browse { .. } | .Hover { .. } { return false }
+    if !m.browse.open || msg is .Hover { .. } { return false }
+    let here = m.sounds_here()
+    if here && msg is .Browse { .. } { return false }
     if msg is .PlayStop | .Continue | .Stop { m.hush_phrase(); return false }
     let tried = m.browse.trying
-    m.close_sounds()
-    msg is .Escape || (tried && msg is .Undo)
+    if here || msg is .Browse { .. } { m.close_sounds() } else { m.lift_sound() }
+    (here && msg is .Escape) || (tried && msg is .Undo | .Escape)
 }
 
 // Another song or something of the host may have closed the panel or the gesture.
 fn Model.check_sounds(mut m: Model) {
-    if m.browse.open && (!(m.menu is .SoundBrowser) || (m.browse.trying && !m.song.in_trial())) { m.close_sounds() }
+    if !m.browse.open { return }
+    let gone = !m.browse.adds && m.song.track(m.browse.dock.track).is_none()
+    if gone || (m.sounds_here() && !(m.menu is .SoundBrowser)) || (m.browse.trying && !m.song.in_trial()) { m.close_sounds() }
 }
 
-fn Model.close_sounds(mut m: Model) {
+/// Comes after the page or the window was put in front: it gets its panel back, and a list that was closed meanwhile goes.
+pub fn Model.settle_sounds(mut m: Model) {
+    if m.browse.due is .Some((window, dock)) && window == m.face.front {
+        m.browse.due = .None
+        m.dock = dock
+        m.check_dock()
+        m.stale = true
+    }
+    if m.menu is .SoundBrowser && !m.sounds_here() { m.menu = .None; m.stale = true }
+}
+
+/// Opens this panel below in the surface that has the list, at once or when it is in front again.
+pub fn Model.sounds_dock(mut m: Model, dock: Option<Dock>) {
+    if m.sounds_here() { m.dock = dock } else { m.browse.due = .Some((m.browse.window, dock)) }
+}
+
+// Takes the sound that is tried out of the song.
+priv fn Model.take_back(mut m: Model) {
     m.hush_phrase()
-    if m.menu is .SoundBrowser { m.menu = .None }
     if m.browse.trying {
         // What is still on its way comes too late.
         m.own.goal = .None
         if m.song.in_trial() {
             m.song.cancel()
-            m.dock = m.browse.before
+            m.sounds_dock(m.browse.before)
         }
         m.check_dock()
     }
+    m.browse.trying = false
+    m.browse.asking = false
+    m.browse.picked = .None
+    m.drop_brought()
+}
+
+// The same for the list in the other surface, which stays at its row.
+priv fn Model.lift_sound(mut m: Model) {
+    if !m.browse.trying { return }
+    m.take_back()
+    m.browse.lifted = true
+    m.stale = true
+}
+
+fn Model.close_sounds(mut m: Model) {
+    m.take_back()
+    if m.sounds_here() && m.menu is .SoundBrowser { m.menu = .None }
     m.forget_tries()
 }
 
@@ -162,8 +226,12 @@ priv fn Model.forget_tries(mut m: Model) {
     m.browse.trying = false
     m.browse.asking = false
     m.browse.picked = .None
-    for id in std.mem.replace(mut m.browse.brought, []) { if m.song.drop_sample(id) { m.ask(DROP_FILE, id.to_f64()) } }
+    m.drop_brought()
     m.stale = true
+}
+
+priv fn Model.drop_brought(mut m: Model) {
+    for id in std.mem.replace(mut m.browse.brought, []) { if m.song.drop_sample(id) { m.ask(DROP_FILE, id.to_f64()) } }
 }
 
 /// Handles a message of the panel.
@@ -272,9 +340,13 @@ priv fn Model.show_sounds(mut m: Model) {
     if d.instrument { m.open_sounds_on(d) }
 }
 
-/// The instrument track that was chosen last, if there is one.
+/// The instrument track that was chosen last, if there is one. For a track without an instrument, the first that plays its notes.
 priv fn Model.sound_track(m: Model) -> Option<session.Track> {
-    if chosen_track(m) is .Some(id) && m.song.track(id) is .Some(t) && t.kind == session.TRACK && t.instrument.is_some() { .Some(t.to_owned()) } else { .None }
+    let id = chosen_track(m)?
+    let ids: Vec<u32> = [id]
+    ids.append_move(m.song.layers_of(id))
+    for x in ids { if m.song.track(x) is .Some(t) && t.kind == session.TRACK && t.instrument.is_some() { return .Some(t.to_owned()) } }
+    .None
 }
 
 /// Makes the list once for the search with Ctrl+K, which `sounds_with` then looks through at every letter.
@@ -299,6 +371,7 @@ pub fn Model.sounds_with(m: Model, words: [str], most: u64) -> Vec<Found> {
 }
 
 priv fn ListedSound.as_found(r: ListedSound) -> Found {
+    if r.layers > 0 { return Found { target: .Sound { of: r.of }, name: r.name.clone(), side: "${group_name(r.group)} · ${r.layers} instruments", why: "" } }
     let what = if r.of is .Own { .. } { group_name(OWN_SOUNDS) } else { "Sound" }
     Found { target: .Sound { of: r.of }, name: r.name.clone(), side: "$what · ${catalog.kind_name(r.kind) ?? ""}", why: "" }
 }
@@ -333,23 +406,37 @@ pub fn Model.use_found_sound(mut m: Model, of: SoundOf, text: str, mut cmds: ui.
     m.focus_sounds(mut cmds)
 }
 
+// Whether no sound can be chosen for a track now, which a notice explains.
+priv fn Model.no_choice(mut m: Model, track: u32) -> bool {
+    if m.taking() { m.notice = stop_first("choose a sound"); return true }
+    if !m.song.frozen_tracks(track).is_empty() { m.notice = "This track is frozen. Unfreeze it to choose another sound."; return true }
+    false
+}
+
+// Notes what a sound would destroy on the instrument of the list.
+priv fn Model.note_work(mut m: Model) {
+    let .Some(found) = m.song.device(m.browse.dock.device) else { return }
+    let x = found.to_owned()
+    m.browse.kind = x.kind
+    let (same, other) = m.work_in(x)
+    m.browse.loses_same = same
+    m.browse.loses_other = other
+}
+
 fn Model.open_sounds_on(mut m: Model, d: Dock) {
     m.menu = .None
-    if m.taking() { m.notice = stop_first("choose a sound"); return }
-    if !m.song.frozen_tracks(d.track).is_empty() { m.notice = "This track is frozen. Unfreeze it to choose another sound."; return }
-    let now: Option<SoundOf> = .None
+    if m.no_choice(d.track) { return }
     m.browse.kind = 0
     m.browse.loses_same = false
     m.browse.loses_other = false
-    if m.song.device(d.device) is .Some(found) {
-        let x = found.to_owned()
-        now = m.sound_of(x)
-        m.browse.kind = x.kind
-        let (same, other) = m.work_in(x)
-        m.browse.loses_same = same
-        m.browse.loses_other = other
-    }
+    m.browse.window = m.face.front
+    m.browse.lifted = false
+    m.browse.loses_layers = m.layers_lose(d.track)
     m.browse.dock = d
+    m.note_work()
+    let now: Option<SoundOf> = if m.song.device(d.device) is .Some(found) { m.sound_of(found.to_owned()) } else { .None }
+    if m.browse.group == LAYERED_SOUNDS && m.layered_now(d.track) is .Some(of) { now = .Some(of) }
+    m.browse.on = d.track
     m.browse.before = m.dock
     m.browse.adds = d.track == 0
     m.browse.open = true
@@ -381,7 +468,11 @@ fn Model.list_sounds(mut m: Model) {
     }
     for s in m.own.book.sounds {
         if !s.chain && catalog.is_instrument(s.devices[0].kind) {
-            let row = listed_sound(.Own { id: s.id }, s.name, s.devices[0].kind, OWN_SOUNDS)
+            let row = listed_sound(.Own { id: s.id }, s.name, if s.layers.is_some() { LAYERED_KIND } else { s.devices[0].kind }, OWN_SOUNDS)
+            if s.layers.is_some() {
+                row.layers = s.devices.len()
+                row.low = "${row.low} ${std.text.lower(group_name(LAYERED_SOUNDS))}"
+            }
             row.low = "${row.low} ${s.folder.lower()} ${s.tags.lower()}"
             row.favourite = s.favourite
             rows.push(row)
@@ -408,6 +499,7 @@ priv fn factory_sounds() -> Vec<ListedSound> {
             rows.push(row)
         }
     }
+    rows.append_move(layered_rows(LAYERED_SOUNDS))
     rows
 }
 
@@ -425,23 +517,30 @@ priv fn ListedSound.rank(r: ListedSound, words: [str]) -> Option<u64> {
 pub fn Model.find_sounds(mut m: Model) {
     let words = [w.clone() for w in std.text.lower(m.browse.field.value).split(" ") if !w.is_empty()]
     let all = m.browse.shows_all()
-    let counts: [u64; 19] = [0; 19]
+    let counts: [u64; 20] = [0; 20]
     let ranked: Vec<(u64, u64)> = []
     let group = m.browse.group
     for i in 0..m.browse.rows.len() {
         let r: view ListedSound = m.browse.rows[i]
-        if !all && r.kind != m.browse.kind { continue }
+        // Beside one instrument, the layered ones are listed only in their group.
+        let apart = !all && r.kind != m.browse.kind
+        if apart && r.layers == 0 { continue }
         let .Some(rank) = r.rank(words) else { continue }
         let code = code_of(r.of)
         let star = m.browse.starred(r)
         let used = m.browse.used.view_of().find_index({ x => x == code })
+        if r.layers > 0 {
+            counts[LAYERED_SOUNDS] += 1
+            if group == LAYERED_SOUNDS { ranked.push((rank, i)) }
+            if apart { continue }
+        }
         counts[ALL_SOUNDS] += 1
-        counts[r.group] += 1
+        if r.group != LAYERED_SOUNDS { counts[r.group] += 1 }
         if star { counts[FAVOURITES] += 1 }
         if used.is_some() { counts[USED_LAST] += 1 }
         if group == USED_LAST {
             if used is .Some(k) { ranked.push((k, i)) }
-        } else if group == ALL_SOUNDS || r.group == group || (group == FAVOURITES && star) {
+        } else if group == ALL_SOUNDS || (r.group == group && group != LAYERED_SOUNDS) || (group == FAVOURITES && star) {
             ranked.push((rank, i))
         }
     }
@@ -476,10 +575,17 @@ pub fn Model.wheel_sounds(mut m: Model, dy: f64) -> bool {
 // Puts a sound of the list into the song in place of the one tried before, and lets it be heard.
 fn Model.try_sound(mut m: Model, at: u64) {
     if at >= m.browse.found.len() || (!m.browse.adds && m.song.track(m.browse.dock.track).is_none()) { return }
+    if !m.browse.trying && !m.browse.adds {
+        // The other surface may have recorded, frozen the track or changed the instrument since the list was opened.
+        if m.no_choice(m.browse.dock.track) { return }
+        if m.song.track(m.browse.dock.track) is .Some(t) && t.instrument is .Some(x) { m.browse.dock.device = x.id }
+        m.note_work()
+    }
+    m.browse.lifted = false
     let r: view ListedSound = m.browse.rows[m.browse.found[at]]
     let of = r.of
     let name = r.name.clone()
-    let said = "${r.name}, ${group_name(r.group)}, ${catalog.kind_name(r.kind) ?? ""}"
+    let said = if r.layers > 0 { "${r.name}, ${group_name(r.group)}, ${r.layers} instruments" } else { "${r.name}, ${group_name(r.group)}, ${catalog.kind_name(r.kind) ?? ""}" }
     m.browse.at = .Some(at)
     m.browse.asking = false
     m.browse.macro_conflict = false
@@ -492,6 +598,7 @@ fn Model.try_sound(mut m: Model, at: u64) {
     if m.browse.adds {
         // An own sound brings its track along.
         if of is .Own { id } {
+            m.browse.on = 0
             if m.own_sound(id) is .Some(s) { m.request_sound(s, SoundGoal { id, track: 0, device: 0, insert: .Some(m.song.project().tracks.len()), show: true }) }
             m.stale = true
             m.say(said)
@@ -501,8 +608,10 @@ fn Model.try_sound(mut m: Model, at: u64) {
         m.browse.dock = Dock { track, instrument: true }
     }
     m.dock = .Some(m.browse.dock)
+    m.browse.on = m.browse.dock.track
     m.stale = true
     match of {
+        .Factory { kind, index } if kind == LAYERED_KIND => if m.put_ready_layers(m.browse.on, index, m.browse.adds) { m.hear_phrase() } else { m.no_sound() }
         .Factory { kind, index } => {
             let made = put_sound(mut m, m.browse.dock, kind, index)
             if made { m.hear_phrase() } else { m.no_sound() }
@@ -519,7 +628,7 @@ priv fn Model.no_sound(mut m: Model) {
     m.song.cancel()
     m.browse.trying = false
     m.browse.picked = .None
-    m.dock = m.browse.before
+    m.sounds_dock(m.browse.before)
     m.check_dock()
 }
 
@@ -539,7 +648,10 @@ pub fn Model.own_sound_tried(mut m: Model, fits: bool, pairs: [(u32, u32)]) {
 
 priv fn Model.enter_sound(mut m: Model) {
     if m.browse.at.is_none() && !m.browse.field.value.trim().is_empty() && !m.browse.found.is_empty() { m.try_sound(0); return }
-    if !m.trying_sound() { m.close_sounds(); return }
+    if !m.trying_sound() {
+        if m.browse.lifted && m.browse.at is .Some(at) { m.try_sound(at) } else { m.close_sounds() }
+        return
+    }
     let .Some(of) = m.browse.picked else { return }
     if !m.browse.asking && (m.browse.macro_conflict || m.loses_work(of)) { m.browse.asking = true; return }
     // The next file has other sounds in these places.
@@ -557,11 +669,14 @@ priv fn Model.enter_sound(mut m: Model) {
         m.song.cancel()
         m.dock = m.browse.before
     } else {
+        let layered = m.is_layered(of)
         // A track that nobody has named goes by its sound.
-        if !m.browse.named && m.browse.rows.find_index({ r => r.of == of }) is .Some(i) { name_after(mut m, m.browse.dock.track, m.browse.rows[i].name.clone()) }
+        if !layered && !m.browse.named && m.browse.rows.find_index({ r => r.of == of }) is .Some(i) { name_after(mut m, m.browse.dock.track, m.browse.rows[i].name.clone()) }
         m.song.keep_trial()
-        if m.browse.adds { m.show_new_track(m.browse.dock.track) }
-        if m.browse.adds || (m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind != m.browse.kind) { m.auto_window() }
+        if layered { m.show_layers() }
+        else if m.browse.adds { m.show_new_track(m.browse.dock.track) }
+        if layered {}
+        else if m.browse.adds || (m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind != m.browse.kind) { m.auto_window() }
     }
     m.check_dock()
     m.forget_tries()
@@ -577,6 +692,7 @@ pub fn Model.show_new_track(mut m: Model, id: u32) {
 }
 
 priv fn Model.loses_work(m: Model, of: SoundOf) -> bool {
+    if m.is_layered(of) { return m.browse.loses_layers }
     let kind = match of {
         .Factory { kind, .. } => kind
         .File { .. } => catalog.SIX
@@ -590,6 +706,7 @@ priv fn Model.skip_sound(mut m: Model, down: bool) {
     m.menu = .None
     let .Some(d) = m.dock else { return }
     if !d.instrument { return }
+    if m.browse.group == LAYERED_SOUNDS && m.skip_layers(d.track, down) { return }
     let .Some(found) = m.song.device(d.device) else { return }
     let x = found.to_owned()
     m.browse.kind = x.kind
@@ -636,6 +753,8 @@ priv fn trial_phrase(group: str) -> Vec<(f64, f64, f64, f64)> {
         "Pad" | "Strings" | "Moving" => [(0.0, 3.5, 48.0, 0.7), (0.0, 3.5, 60.0, 0.7), (0.0, 3.5, 63.0, 0.7), (0.0, 3.5, 67.0, 0.7)]
         "Brass" => [(0.0, 0.2, 60.0, 0.9), (0.0, 0.2, 63.0, 0.9), (0.0, 0.2, 67.0, 0.9), (0.4, 0.2, 60.0, 0.75), (0.4, 0.2, 63.0, 0.75), (0.4, 0.2, 67.0, 0.75), (0.8, 1.1, 58.0, 0.95), (0.8, 1.1, 62.0, 0.95), (0.8, 1.1, 65.0, 0.95)]
         "Effect" => [(0.0, 2.8, 60.0, 0.85)]
+        // A low part and chords above it, for both sides of a divided keyboard.
+        "Both hands" => [(0.0, 0.35, 36.0, 0.85), (0.0, 0.7, 60.0, 0.75), (0.0, 0.7, 63.0, 0.7), (0.0, 0.7, 67.0, 0.75), (0.45, 0.15, 36.0, 0.6), (0.65, 0.35, 43.0, 0.8), (0.8, 0.4, 72.0, 0.8), (1.2, 1.1, 34.0, 0.85), (1.2, 1.2, 62.0, 0.75), (1.2, 1.2, 65.0, 0.7), (1.2, 1.2, 70.0, 0.75)]
         // Kick, closed hat and snare of the drum machine.
         "Drums" => [(0.0, 0.15, 36.0, 0.95), (0.25, 0.15, 42.0, 0.6), (0.5, 0.15, 38.0, 0.9), (0.75, 0.15, 42.0, 0.6), (1.0, 0.15, 36.0, 0.9), (1.125, 0.15, 36.0, 0.7), (1.25, 0.15, 42.0, 0.6), (1.5, 0.3, 38.0, 0.95)]
         _ => [(0.0, 0.7, 60.0, 0.8), (0.0, 0.7, 63.0, 0.75), (0.0, 0.7, 67.0, 0.8), (0.8, 0.4, 72.0, 0.85), (1.2, 1.2, 58.0, 0.75), (1.2, 1.2, 62.0, 0.75), (1.2, 1.2, 65.0, 0.8)]
@@ -653,7 +772,7 @@ priv fn Model.phrase_clip(m: Model, track: u32) -> Option<session.Clip> {
 pub fn Model.sound_phrase(m: Model) -> Vec<f64> {
     if m.trying_blend() { return m.phrase_on(m.blend.track, READY_S, trial_phrase(m.blend.group)) }
     if !m.trying_sound() { return m.bloodsynth_note() }
-    let group = if m.browse.picked is .Some(.Factory { kind, index }) { catalog.sound_group(kind, index) } else { "Keys" }
+    let group = if m.browse.picked is .Some(of) && m.is_layered(of) { m.layered_group(of) } else if m.browse.picked is .Some(.Factory { kind, index }) { catalog.sound_group(kind, index) } else { "Keys" }
     let phrase = trial_phrase(group)
     if m.browse.picked is .Some(.Factory { kind, index }) && kind == catalog.DRIP { phrase = drip_phrase(index, phrase) }
     if m.browse.picked is .Some(.Factory { kind, index }) && catalog.bloodsound_preset(kind, index) is .Some(entry) && !phrase.is_empty() {
@@ -663,7 +782,7 @@ pub fn Model.sound_phrase(m: Model) -> Vec<f64> {
         let by = 12.0 * std.f64.round((entry.home.to_f64() - anchor) / 12.0)
         phrase = [(start, length, pitch + by, velocity) for (start, length, pitch, velocity) in phrase]
     }
-    m.phrase_on(m.browse.dock.track, m.browse.delay, phrase)
+    m.phrase_on(m.browse.on, m.browse.delay, phrase)
 }
 
 // The notes of the selected clip, or `phrase`.
@@ -732,7 +851,7 @@ pub fn Model.forget_sound(mut m: Model, id: u32) {
 
 /// Takes back what `app_sound_marks` wrote. False, and no change, if it is damaged.
 pub fn Model.load_sound_marks(mut m: Model, json: [u8]) -> bool {
-    if json.len() > 65536 { return false }
+    if json.len() > 1048576 { return false }
     let x = std.json.decode_bytes<SoundMarks>(json) catch { std.json.Bad { .. } => return false }
     let built = [code for code in x.stars if code < OWN_CODE]
     let legacy = [code for code in x.stars if code >= OWN_CODE]
@@ -740,6 +859,7 @@ pub fn Model.load_sound_marks(mut m: Model, json: [u8]) -> bool {
     m.browse.stars = built
     m.browse.legacy = legacy
     m.browse.used = x.used.clone()
+    m.browse.starts = read_starts(x.starts)
     m.read_old_stars()
     m.stale = true
     true
@@ -807,6 +927,11 @@ priv fn sounds_panel(mut v: ui.View<Msg>, m: Model) {
 
 priv fn browsing_group(b: SoundBrowser) -> bool { b.shows_all() && b.group != ALL_SOUNDS }
 
+// Before the name in a row, filled in the one that is chosen.
+priv fn row_icon(mut v: ui.View<Msg>, glyph: str, on: bool, h: f64, ink: u32) {
+    icon_within(mut v, if on { "$glyph on" } else { glyph }, 28.0, h, 16.0, ink)
+}
+
 priv fn group_row(mut v: ui.View<Msg>, b: SoundBrowser, i: u64, h: f64) {
     let on = b.group == i
     v.stack_at("group", i, ui.Box { w: .Fill, h: px(h) }) { mut v =>
@@ -820,7 +945,8 @@ priv fn group_row(mut v: ui.View<Msg>, b: SoundBrowser, i: u64, h: f64) {
         v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "${b.counts[i]} ${if b.counts[i] == 1 { "sound" } else { "sounds" }}")
         v.on_key(.Down, ui.Mods {}, ask_sounds(move .Group { at: i + 1, stay: true }))
         v.on_key(.Up, ui.Mods {}, ask_sounds(move .Group { at: std.u64.saturating_sub(i, 1), stay: true }))
-        let name = v.style(ui.Style { font: ui.Font.sized(11.0, if i < FIRST_GROUPS.len() { ui.FACE_SEMIBOLD } else { 0 }), color: .Some(rgb(ink)), pad: ui.Insets.xy(8.0, 0.0) })
+        let name = v.style(ui.Style { font: ui.Font.sized(11.0, if i < FIRST_GROUPS.len() { ui.FACE_SEMIBOLD } else { 0 }), color: .Some(rgb(ink)), pad: ui.Insets { left: 28.0, top: 0.0, right: 8.0, bottom: 0.0 } })
+        row_icon(mut v, sound_group_glyph(i), on, h, ink)
         v.text_box("name", group_name(i), .Fill, .Fill, name)
         v.decorative()
         let count = v.style(ui.Style { font: ui.Font.aligned(11.0, 0, .Right), color: .Some(rgb(if on { WHITE } else { DIM_TEXT })), pad: ui.Insets.xy(8.0, 0.0) })
@@ -849,12 +975,13 @@ priv fn sound_row(mut v: ui.View<Msg>, b: SoundBrowser, i: u64, w: f64) {
                 bg: .Some(rgb(if on { ON } else { FIELD })), hover_bg: .Some(rgb(if on { ON } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { PANEL }))
                 border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE))
                 color: .Some(rgb(if on { WHITE } else { TEXT })), corners: .Sharp, font: ui.Font.sized(11.0, 0)
-                pad: ui.Insets { left: 6.0, top: 0.0, right: side.to_f32(), bottom: 0.0 }
+                pad: ui.Insets { left: 28.0, top: 0.0, right: side.to_f32(), bottom: 0.0 }
             })
-            let about = if b.from_bank { b.bank_name.clone() } else { "${group_name(r.group)} · ${catalog.kind_name(r.kind) ?? ""}" }
+            let about = if b.from_bank { b.bank_name.clone() } else if r.layers > 0 { "${group_name(r.group)} · ${r.layers} instruments" } else { "${group_name(r.group)} · ${catalog.kind_name(r.kind) ?? ""}" }
             v.button_box("press", r.name, .Fill, .Fill, style, ask_sounds(move .Pick { at: i }))
             v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, about)
             v.on_input(|move e| { if e.kind is .Down { button: .Left, clicks: 2 } { .Send(ask_sounds(.Keep { at: i })) } else { .Pass } })
+            row_icon(mut v, instrument_glyph(r.kind), on, ITEM_H, if on { WHITE } else { TEXT })
             let place = ui.Insets { left: (w - 26.0 - side).to_f32(), top: 0.0, right: 8.0, bottom: 0.0 }
             v.text_box("side", about, .Fill, .Fill, v.style(ui.Style { font: ui.Font.aligned(11.0, 0, .Right), color: .Some(rgb(if on { WHITE } else { DIM_TEXT })), pad: place }))
             v.decorative()
@@ -902,7 +1029,7 @@ pub fn app_sound_phrase(handle: u64, mut out: [f64]) -> u32 {
 fn SoundBrowser.marks(b: SoundBrowser) -> SoundMarks {
     let stars = b.stars.clone()
     for code in b.legacy { stars.push(code) }
-    SoundMarks { stars, used: b.used.clone() }
+    SoundMarks { stars, used: b.used.clone(), starts: [std.json.encode(s) for s in b.starts] }
 }
 
 /// Writes the favourites and the sounds used last as JSON if `out` is long enough; returns the bytes it needs.

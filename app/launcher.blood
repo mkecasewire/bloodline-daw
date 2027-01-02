@@ -149,7 +149,7 @@ priv fn fill_grid(mut g: Grid, song: session.Session) {
     let bar = p.beats_per_bar.at(0.0)
     g.rows = [GridRow { id: r.id, name: r.name.clone(), sign: row_sign(r, bar), follows: follow_text(r.then, bar) } for r in p.rows]
     g.tracks = [GridTrack {
-        id: t.id, name: t.name.clone(), colour: t.colour, level: gain_text(t.gain).replace(" dB", ""), mute: t.mute, solo: t.solo, side: shown_side(p, t.id).0, own_side: shown_side(p, t.id).1
+        id: t.id, name: t.name.clone(), colour: t.colour, level: gain_text(t.gain).replace(" dB", ""), mute: t.mute, solo: t.solo, solo_safe: t.solo_safe, side: shown_side(p, t.id).0, own_side: shown_side(p, t.id).1
     } for t in p.tracks if t.kind == session.TRACK]
     g.cells = [GridCell {} for _ in 0..g.rows.len() * g.tracks.len()]
     let links = p.links()
@@ -455,6 +455,7 @@ pub fn Model.grid_action(mut m: Model) {
         }
         .Mute => if m.song.track(track) is .Some(t) { let _ = m.song.set_track_mute(track, !t.mute) }
         .Solo => if m.song.track(track) is .Some(t) { let _ = m.song.set_track_solo(track, !t.solo) }
+        .SoloSafe => if track != 0 { m.toggle_solo_safe(track) }
         .Arm | .ArmMore => if track != 0 { m.press_arm(track, action is .ArmMore) }
         .Side => if track != 0 { m.on_crossfader(.NextSide { track }) }
         .Transport => command(mut m, .PlayStop)
@@ -636,7 +637,7 @@ priv const NO_CELL: str = "The project is full or the clip is too short. A cell 
 priv fn Model.new_cell_notes(mut m: Model, to: Place) {
     let .Some(t) = m.song.track(to.track) else { return }
     let name = t.name.clone()
-    let silent = t.instrument.is_none()
+    let silent = !m.song.plays_notes(to.track)
     m.song.begin()
     let bar = m.bars().at(0.0)
     if (silent && m.song.set_instrument(to.track, catalog.SYNTH).is_none()) || m.song.set_cell_notes(to.row, to.track, name, bar, []).is_none() {
@@ -655,7 +656,7 @@ priv fn Model.new_cell_notes(mut m: Model, to: Place) {
 priv fn Model.open_cell(mut m: Model, p: Place) {
     if m.clip_at(.Some(p)) is .Some(id) {
         if m.song.clip_notes(id).is_some() { m.open_cell_notes(id) } else { m.show_cell_details() }
-    } else if m.song.cell(p.row, p.track).is_none() && m.song.track(p.track) is .Some(t) && t.instrument.is_some() {
+    } else if m.song.cell(p.row, p.track).is_none() && m.song.plays_notes(p.track) {
         m.fill_cell(.Notes, p)
     }
 }
