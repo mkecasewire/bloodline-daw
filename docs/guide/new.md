@@ -11,6 +11,8 @@ takes the marks away.
 
 ## January 2027
 
+- **See how sounds are similar.** [Find similar…](sounds.md) now puts the sound in the middle of a map and the others around it. Nearer is
+  more alike, up is brighter and right is longer. Rest the pointer on one to hear it, and click to take it.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
