@@ -96,7 +96,7 @@ If every song starts with the same tracks, keep them:
 Without the tick, tracks, groups, effects, instruments with their recordings, [sends](words.md#send), colours, tempo, [time signature](words.md#time-signature), key, named
 parts, mixes and the rows of the launcher stay. Clips, chords, [automation](words.md#automation), notes in the notepad and the video go.
 
-Your templates stand under the built-in ones in **New from template…**, with a small picture of their tracks. A song made from one is
+Your templates stand on the **Yours** tab of **New from template…**, with a small picture of their tracks. A song made from one is
 a song of its own: what you change there never changes the template. Press **…** beside a template to
 
 - **Rename** it, or **Delete…** it. You can't undo deleting.

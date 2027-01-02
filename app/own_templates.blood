@@ -335,7 +335,7 @@ pub fn own_template_buttons(mut v: ui.View<Msg>) {
 /// The way to the own templates from an empty song.
 pub fn draw_own_line(mut v: ui.View<Msg>, m: Model) {
     if m.templates.rows.is_empty() { return }
-    button(mut v, "own-templates", "Your templates…", .Plain, 130.0, 28.0, false, Msg.Template { msg: .Choose })
+    button(mut v, "own-templates", "Your templates…", .Plain, 130.0, 28.0, false, Msg.Template { msg: .Yours })
 }
 
 /// The panel for a name, or the question before an unsaved song is left.

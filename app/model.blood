@@ -1069,6 +1069,8 @@ pub struct Model {
     pub finish: Finish = Finish {}
     /// The template that plays in the list of templates.
     pub template_heard: Option<Template> = .None
+    /// Which kind of music the list of templates shows.
+    pub template_kind: u64 = 0
     pub starts: PatternStarts = PatternStarts {}
     pub match_song: MatchSong = MatchSong {}
     pub references: References = References {}

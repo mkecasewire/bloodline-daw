@@ -3396,7 +3396,7 @@ that the mix stays below full scale and all are about as loud, which `tools/temp
 `tools/template_speed.mjs` measures how long each takes to play on a slowed down page, and its share of the audio thread.
 
 Effect `238` plays a template while the list is open: arg is its place, or 0 to stop. `web/template-sound.js` fills a hidden app
-with the template and hands its plan to `web/template-worker.js`, which renders the loop of the song (18 seconds at most) in short
+with the template and hands its plan to `web/template-worker.js`, which renders four bars of the song (18 seconds at most) in short
 pieces. The first is heard as soon as it is there. `app_template_heard` says that it has ended. The song and its engine are
 not touched.
 

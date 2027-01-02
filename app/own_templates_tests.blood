@@ -26,6 +26,7 @@ priv fn own_asked(mut r: Rig) -> OwnRequest {
 priv fn open_templates(mut r: Rig) {
     r.click_on(0, "Project menu")
     r.click_on(0, "New from template…")
+    r.click_on(0, "Yours")
 }
 
 test "a song is kept under a name, and a taken name replaces only after a second press" {

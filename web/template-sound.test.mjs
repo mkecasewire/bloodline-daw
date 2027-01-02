@@ -24,7 +24,7 @@ test('a template is heard from the start of its main part, at once, and fades ou
   // House: its main part starts after 16 bars at 122 BPM.
   const song = hidden((app) => readTemplate(x, app, 5))
   assert.ok(Math.abs(song.from - (64 * 60) / 122) < 1e-9)
-  assert.ok(song.seconds > 10 && song.seconds <= 18)
+  assert.ok(Math.abs(song.seconds - (16 * 60) / 122) < 1e-9)
   const all = [...pieces(new Engine(engine, RATE), song, RATE)]
   assert.equal(all.reduce((sum, [left]) => sum + left.length, 0), Math.round(song.seconds * RATE))
   const peak = (data) => data.reduce((top, v) => Math.max(top, Math.abs(v)), 0)

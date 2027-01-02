@@ -91,6 +91,8 @@ takes the marks away.
   and a mark that moves along while a note sounds. Point at a knob and the line that it changes becomes bold. Point at the chart,
   or use the arrow keys there, to read the values of a moment. See [Each instrument](each-instrument.md).
 - **Find a song by looking.** **Songs…** shows each song as a card with a small picture of its tracks, its tempo, key, length and last change. Search by name, tempo, key or a word in its notes, and sort by date, name or length. **Plain list** goes back to the old list. See [Saving and backups](storage.md).
+- **See and hear a template before you start.** **New from template…** shows a card for each one, by kind of music, with its tracks, tempo and instruments. **Listen** plays four bars. Your own templates have a tab of their own, and **Empty song** is always one click away. [New from template…](app) See [Start from a template](templates.md).
+
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on
@@ -156,8 +158,8 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   it. The path in the box shows what is done and what is still to come; click a done step
   to read it again. [First steps…](app) See [Your first song](README.md).
 - **Start in a style.** Begin with a [beat](words.md#beat), a whole song, a voice track, empty [loops](words.md#loop) or one of eight styles, from house
-  and lo-fi to a band to play along to and a podcast. Click **Listen** to hear one first. [New from template…](app)
-  See [Start from a template](templates.md).
+  and lo-fi to a band to play along to and a podcast. Each card shows the tracks, the tempo and the instruments. Click **Listen** to hear four bars first. [New from template…](app)
+  See [Start from a template](templates.md). An empty song is the first choice on that list.
 - **Get drums, chords, a bass and a melody with a button.** Choose a style, listen, and add what you like as notes or
   audio. **More like this** changes a few accents, and **Surprise me** makes a new part. [Ideas](app) See [Ideas,
   drummer and drum steps](ideas.md).
