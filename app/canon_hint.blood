@@ -6,7 +6,7 @@ namespace app
 pub struct CanonHand { on: bool = false, from: f64 = 0.0, up: f64 = 0.0, playing: bool = false }
 
 // The beat for keys played by hand. While the song stands still, time goes on at its tempo.
-priv fn Model.canon_beat(m: Model) -> f64 {
+fn Model.canon_beat(m: Model) -> f64 {
     if m.clock.playing { m.playhead() } else { m.clock.now.to_f64() / 1000000000.0 * m.bpm().at(m.playhead()) / 60.0 }
 }
 

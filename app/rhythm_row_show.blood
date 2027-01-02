@@ -61,7 +61,7 @@ priv fn Model.rhythm_paint(mut m: Model, id: u32, first: u64, last: u64) {
     m.song.commit()
 }
 
-priv fn Model.rhythm_due(mut m: Model) {
+fn Model.rhythm_due(mut m: Model) {
     let .Some(d) = m.dock else { return }
     let .Some((id, choice, beat)) = d.rhythm.queued else { return }
     if m.clock.playing && m.playhead() < beat && m.playhead() >= beat - 1.0 { return }
@@ -73,7 +73,7 @@ priv fn Model.rhythm_due(mut m: Model) {
     }
 }
 
-priv fn Model.rhythm_action(mut m: Model, msg: RhythmRowMsg, mut cmds: ui.Cmds<Msg>) {
+fn Model.rhythm_action(mut m: Model, msg: RhythmRowMsg, mut cmds: ui.Cmds<Msg>) {
     let .Some(d) = m.dock else { return }
     match msg {
         .Page { nav } => d.rhythm.page = .Some(nav.focus(mut cmds))
