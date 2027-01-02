@@ -195,7 +195,7 @@ pub fn Model.lift_chord_pad(mut m: Model) {
 // The track under a dragged pad if it can play notes, and the beat.
 priv fn Model.pad_drop(m: Model, d: Drag) -> (Option<u32>, f64) {
     let track = m.track_at(d.at.y)
-    let plays = track is .Some(id) && m.song.track(id) is .Some(t) && t.instrument.is_some() && t.frozen.is_none()
+    let plays = track is .Some(id) && m.song.track(id) is .Some(t) && m.song.plays_notes(id) && t.frozen.is_none()
     (if plays { track } else { .None }, std.f64.max(0.0, m.snapped(m.beat_at(d.at.x), d.at.alt)))
 }
 

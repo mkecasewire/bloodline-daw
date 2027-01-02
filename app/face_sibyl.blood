@@ -96,6 +96,7 @@ pub fn draw_sibyl_face(mut v: ui.View<Msg>, m: Model, x: session.Device, d: Dock
     write(mut v, "S I B Y L", 20.0, 9.0, 141.0, 24.0, SIB_VIOLET, ui.Font.sized(20.0, ui.FACE_BOLD))
     write(mut v, "Synthin by binpas   /   https://github.com/binpas/synthin", 520.0, 13.0, 496.0, 17.0, SIB_INK, ui.Font.aligned(12.0, 0, .Right))
     write(mut v, "Drag left for depth · Click right to switch", 132.0, 254.0, 246.0, 18.0, SIB_INK, ui.Font.sized(12.0, 0))
+    write(mut v, "LEFT  ×  RIGHT", 797.0, 268.0, 216.0, 17.0, SIB_MINT, ui.Font.aligned(11.0, ui.FACE_BOLD, .Center))
     for i in 0..2u64 {
         at_place(mut v, 1 + i, 6.0, 51.0 + 118.0 * i.to_f64()) { mut v =>
             picture_knob(mut v, m, x, 1 + i.to_u32(), catalog.SIBYL_CONTROLS[1 + i].name, "knob-steel-64", 70.0, 126.0, if i == 0 { SIB_VIOLET } else { SIB_MINT })
@@ -103,6 +104,7 @@ pub fn draw_sibyl_face(mut v: ui.View<Msg>, m: Model, x: session.Device, d: Dock
     }
     at_place(mut v, 3, 133.0, 66.0) { mut v => sibyl_web(mut v, m, x) }
     for i in 0..3u32 { sibyl_switch(mut v, m, x, 3 + i, 384.0, 66.0 + i.to_f64() * 78.0) }
+    sibyl_goals(mut v, m, x)
     sibyl_switch(mut v, m, x, 21, 535.0, 195.0)
     for (index, a, b) in [(36u32, 526.0f64, 62.0f64), (37, 657.0, 62.0), (64, 657.0, 169.0)] {
         at_place(mut v, 100 + index.to_u64(), a, b) { mut v =>
@@ -112,7 +114,6 @@ pub fn draw_sibyl_face(mut v: ui.View<Msg>, m: Model, x: session.Device, d: Dock
     at_place(mut v, 4, 797.0, 49.0) { mut v =>
         v.stack("scope", ui.Box { w: px(216.0), h: px(216.0) }) { mut v => sibyl_scope(mut v, m, d.track) }
     }
-    write(mut v, "LEFT  ×  RIGHT", 797.0, 268.0, 216.0, 17.0, SIB_MINT, ui.Font.aligned(11.0, ui.FACE_BOLD, .Center))
     let names = ["Envelopes and space", "Oscillators and mix", "Motion and expression"]
     for i in 0..3u64 {
         at_place(mut v, 10 + i, 16.0 + i.to_f64() * 194.0, 288.0) { mut v =>

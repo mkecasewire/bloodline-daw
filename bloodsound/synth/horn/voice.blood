@@ -96,24 +96,34 @@ priv fn h2_profile(model: HarmonicModel) -> HornV2Profile {
 
 /// Decodes the fitted [[HornV2Table]] for a v4 `HarmonicModel` (checking [[h4_harmon_table_opt]]
 /// for `.HarmonTrumpet`) and sanitizes leaked harmonic spikes on legacy v2 rows.
-priv fn h2_table_of(model: HarmonicModel) -> HornV2Table {
-    if ww_supports(model) { let wt = ww_table(model); wt.break_midi = ww_profile(model).break_midi; return wt }
-    if bw_supports(model) { let bt = bw_table(model); bt.break_midi = bw_profile(model).break_midi; return bt }
-    if lb_supports(model) { let lt = lb_table(model); lt.break_midi = lb_profile(model).break_midi; return lt }
-    let is_reed = match model { .TenorSax | .AltoSax => true, _ => false }
-    let t = match model {
-        .HarmonTrumpet => {
-            if h4_harmon_table_opt() is .Some(ht) {
-                ht
-            } else {
-                HornV2Table.decode(HT2_TPT_ROWS, HornV2Meta { body: HT2_TPT_BODY, stac: "", click: HT2_TPT_CLICK, breath: HT2_TPT_BREATH })
-            }
-        }
-        .Trumpet => HornV2Table.decode(HT2_TPT_ROWS, HornV2Meta { body: HT2_TPT_BODY, stac: "", click: HT2_TPT_CLICK, breath: HT2_TPT_BREATH })
-        .TenorSax => HornV2Table.decode(HT2_TEN_ROWS, HornV2Meta { body: HT2_TEN_BODY, click: HT2_TEN_CLICK, breath: HT2_TEN_BREATH, ir_b64: HT2_TEN_IR, ir_kind: HT2_TEN_IR_KIND, is_dedicated_mute: HT2_TEN_DEDICATED_MUTE })
-        .AltoSax => HornV2Table.decode(HT2_ALT_ROWS, HornV2Meta { body: HT2_ALT_BODY, click: HT2_ALT_CLICK, breath: HT2_ALT_BREATH, ir_b64: HT2_ALT_IR, ir_kind: HT2_ALT_IR_KIND, is_dedicated_mute: HT2_ALT_DEDICATED_MUTE })
-        _ => HornV2Table {}
+/// One step at a time, each of them short enough for a block of sound. False when `w.table` is complete.
+priv fn h2_table_step(model: HarmonicModel, mut w: HornWarm) -> bool {
+    if w.part is .Polished { return false }
+    if !h2_model_step(model, mut w) {
+        w.table.break_midi = h2_profile(model).break_midi
+        w.part = .Polished
     }
+    true
+}
+
+priv fn h2_model_step(model: HarmonicModel, mut w: HornWarm) -> bool {
+    if ww_supports(model) { return ww_table_step(model, mut w) }
+    if bw_supports(model) { return bw_table_step(model, mut w) }
+    if lb_supports(model) { return lb_table_step(model, mut w) }
+    let is_reed = match model { .TenorSax | .AltoSax => true, _ => false }
+    let more = match model {
+        .HarmonTrumpet => h4_harmon_table_step(mut w)
+        .Trumpet => h2_decode_step(HT2_TPT_ROWS, HornV2Meta { body: HT2_TPT_BODY, stac: "", click: HT2_TPT_CLICK, breath: HT2_TPT_BREATH }, mut w)
+        .TenorSax => h2_decode_step(HT2_TEN_ROWS, HornV2Meta { body: HT2_TEN_BODY, click: HT2_TEN_CLICK, breath: HT2_TEN_BREATH, ir_b64: HT2_TEN_IR, ir_kind: HT2_TEN_IR_KIND, is_dedicated_mute: HT2_TEN_DEDICATED_MUTE }, mut w)
+        .AltoSax => h2_decode_step(HT2_ALT_ROWS, HornV2Meta { body: HT2_ALT_BODY, click: HT2_ALT_CLICK, breath: HT2_ALT_BREATH, ir_b64: HT2_ALT_IR, ir_kind: HT2_ALT_IR_KIND, is_dedicated_mute: HT2_ALT_DEDICATED_MUTE }, mut w)
+        _ => false
+    }
+    if more { return true }
+    h2_polish(mut w.table, model, is_reed)
+    false
+}
+
+priv fn h2_polish(mut t: HornV2Table, model: HarmonicModel, is_reed: bool) {
     if t.is_v4 { h5_fix_body_edges(mut t) }
     if !t.is_v4 {
         hm3_sanitize_atk_noise(mut t, is_reed)
@@ -139,8 +149,6 @@ priv fn h2_table_of(model: HarmonicModel) -> HornV2Table {
             }
         }
     }
-    t.break_midi = h2_profile(model).break_midi
-    t
 }
 
 /// Runtime state of one v2 jazz horn voice (owned inside `HarmonicSource.v2`).
@@ -161,6 +169,8 @@ pub struct HornV2 {
     priv was_cup: bool = false
     priv dt: f32 = 0.0013333333
     priv seed: u64 = 1
+    // Made by h2_warm_step for the `prepare` that follows.
+    priv fresh: bool = false
     // Note & articulation state
     priv held: bool = false
     priv sounding: bool = false
@@ -381,7 +391,9 @@ priv fn h2_coeffs(mut v: HornV2) {
 
 /// Allocates and prepares a new `HornV2` for `spec` and `stream` using the model's built-in table.
 priv fn h2_create(spec: HarmonicSpec, stream: StreamSpec) -> HornV2 {
-    h2_create_with_table(spec, stream, h2_table_of(spec.model))
+    let w = HornWarm {}
+    while h2_table_step(spec.model, mut w) {}
+    h2_create_with_table(spec, stream, move w.table)
 }
 
 /// Allocates and prepares a new `HornV2` from a caller-supplied v2 or v4 [[HornV2Table]].

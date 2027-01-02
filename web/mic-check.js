@@ -162,7 +162,7 @@ export function openMicCheck(context, recorder, track, route, inputName, runComm
   }
 
   if (!track) {
-    text.textContent = 'Press R on an audio track and choose its microphone. Then open this check again.'
+    text.textContent = 'Press ● on an audio track and choose its microphone. Then open this check again.'
   } else if (!recorder?.opened()) {
     text.textContent = wording('The microphone is not open. Allow microphone access in your browser and system settings, then try again.', 'Allow microphone access in your privacy settings, then try again.')
     action('Try opening the microphone again')

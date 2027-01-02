@@ -60,7 +60,7 @@ fn Model.on_wait(mut m: Model, msg: WaitMsg) {
     m.stale = true
     match msg {
         .Ignore => ()
-        .Open => if !m.taking() && m.rec.armed.is_empty() && m.track is .Some(id) && m.song.track(id) is .Some(t) && t.kind == session.TRACK && t.instrument.is_none() { m.arm(id) }
+        .Open => if !m.taking() && m.rec.armed.is_empty() && m.track is .Some(id) && m.song.track(id) is .Some(t) && t.kind == session.TRACK && !m.song.plays_notes(id) { m.arm(id) }
         .Quiet { seconds } => if !m.taking() { m.wait.quiet = seconds }
         .Takes { on } => if !m.taking() { m.wait.takes = on }
         .Mark { at, phase } => {
@@ -82,7 +82,7 @@ fn Model.set_mark(mut m: Model, at: f64) {
 
 priv fn Model.wait_for_sound(mut m: Model) {
     if m.cell_taking() { m.notice = stop_first("wait for sound"); return }
-    if !m.records_input() { m.notice = "Press R on an audio track to choose an input first."; return }
+    if !m.records_input() { m.notice = "Press ● on an audio track to choose an input first."; return }
     if !m.ready_to_record() { return }
     let tracks = [a.track for a in m.rec.armed]
     if !m.song.begin_takes(tracks, 0, m.marker) { return }
@@ -237,7 +237,8 @@ fn record_button(mut v: ui.View<Msg>, m: Model, label: str, on: bool) {
         v.button_box("press", label, .Fill, .Fill, style, Msg.Record)
         v.describe(0, m.taught(.Bar { button: .Record }, "Right-click for more ways to record"))
         v.on_input(|move e| { if e.kind is .Down { button: .Right, .. } { .Send(.Open { menu: .Record }) } else { heed(m, e, .Bar { button: .Record }) } })
-        icon_at(mut v, .Record, 29.0, 24.0, colours(look).2)
+        let glyph = m.record_glyph(on)
+        if on { icon_on_button(mut v, glyph, 29.0, 24.0, 16.0, look) } else { icon_within(mut v, glyph, 29.0, 24.0, 16.0, SIGNAL) }
     }
 }
 
@@ -284,7 +285,7 @@ fn wait_panel(mut v: ui.View<Msg>, m: Model) {
                 v.space()
                 v.row("bottom", ui.Box { h: px(28.0), gap: 8.0, align: .Center }) { mut v =>
                     let tracks = [track_name(m, a.track) for a in m.rec.armed if a.pick.song.is_none()]
-                    let to = if tracks.is_empty() { "Press R on an audio track first." } else if tracks.len() > 2 { "To ${tracks.len()} tracks" } else { "To ${std.text.join(tracks, " and ")}" }
+                    let to = if tracks.is_empty() { "Press ● on an audio track first." } else if tracks.len() > 2 { "To ${tracks.len()} tracks" } else { "To ${std.text.join(tracks, " and ")}" }
                     whole_line(mut v, "to", to, 11.0, 0, DIM_TEXT)
                     button(mut v, "close", "Close", .Plain, 80.0, 28.0, false, Msg.Escape)
                     button(mut v, "go", if busy { "Stop" } else { "Start waiting" }, if busy { .Record } else { .On }, 120.0, 28.0, false, wait_ask(.Toggle))

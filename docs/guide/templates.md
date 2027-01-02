@@ -44,7 +44,7 @@ repeat the main part while you try things.
 
 - Double-click a clip to change its notes. The small keys on a track open its instrument.
 - Mute a track to hear what it does, then write your own part there.
-- For **Voice** and the voice track of **Song**, press **R** on the track to
+- For **Voice** and the voice track of **Song**, press **●** on the track to
   [record](recording.md). Click **FX** to change the effects.
 - In **Loops**, drop your own loops on the cells. The first one sets the [tempo](words.md#tempo) if Bloodline
   recognises it.
@@ -52,13 +52,13 @@ repeat the main part while you try things.
 ## Play with the band
 
 **Band** asks for your microphone, because its tracks are ready to record. The guitar takes input 1 and the voice input 2. If
-your device has only one input, press **R** again on the track that you don't need. The amp shapes what you hear; the
+your device has only one input, press **●** again on the track that you don't need. The amp shapes what you hear; the
 recording itself stays clean, so you can choose another amp later. Use headphones, or the band ends up in your recording.
 
 ## Record a whole band
 
 **Band session** has the voice on input 1, the guitar on 2, the bass on 3, the kick on 4, the snare on 5, and the pair of
-microphones above the drums on 6 and 7. Your device needs that many inputs: press **R** again on each track that you
+microphones above the drums on 6 and 7. Your device needs that many inputs: press **●** again on each track that you
 don't use, or choose another input for it. Every track has a **Channel strip** that suits its instrument.
 
 The song comes with two mixes. **Headphones** has a loud guide and more reverb on the voice, and is on when you start. After
