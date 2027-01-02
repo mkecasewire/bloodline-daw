@@ -1,0 +1,29 @@
+/// The keyboard of Scale against the mapping of the effect.
+namespace app;
+
+priv fn scale_device(tonic: f64, scale: f64) -> session.Device {
+    let params = [p.default for p in catalog.params(catalog.NOTE_SCALE)]
+    params[catalog.SCALE_TONIC.to_u64()] = tonic
+    params[catalog.SCALE_SCALE.to_u64()] = scale
+    session.Device { id: 1, kind: catalog.NOTE_SCALE, on: true, params }
+}
+
+test "C major has the seven white keys" {
+    let x = scale_device(0.0, 0.0)
+    let white = scale_keys_c_major()
+    assert white == [0u32, 2, 4, 5, 7, 9, 11]
+    for class in white { assert scale_keys_in(x, class) }
+    for class in [1u32, 3, 6, 8, 10] { assert !scale_keys_in(x, class) }
+}
+
+test "an arrow goes where the effect sends the tone" {
+    let x = scale_device(0.0, 0.0)
+    // C# is as near to C as to D; Scale takes the lower one.
+    assert scale_keys_to(x, 1) == .Some(0)
+    assert scale_keys_to(x, 3) == .Some(2)
+    assert scale_keys_to(x, 6) == .Some(5)
+    assert scale_keys_to(x, 0) == .Some(0)
+    let drop = scale_device(0.0, 0.0)
+    drop.params[catalog.SCALE_DROP.to_u64()] = 1.0
+    assert scale_keys_to(drop, 1) == .None
+}

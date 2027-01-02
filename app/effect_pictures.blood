@@ -24,6 +24,7 @@ priv const HIT_BEFORE: f64 = 0.03
 priv fn has_drawing(kind: u32) -> bool {
     kind == catalog.DUCKER || has_levels(kind) || kind == catalog.DELAY || kind == catalog.REVERB || kind == catalog.SATURATOR
         || kind == catalog.BITCRUSHER || kind == catalog.TRANSIENT_SHAPER || kind == catalog.STEREO_TOOL || goes_round(kind)
+        || kind == catalog.NOTE_SCALE
 }
 
 /// Whether the picture is the level in against the level out.
