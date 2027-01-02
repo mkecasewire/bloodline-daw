@@ -49,6 +49,9 @@ pub struct StruckTones {
     pub device: u32 = 0
     pub down: [u64; 2] = [0; 2]
     pub age: f64 = 0.0
+    pub pitch: u32 = 69
+    pub velocity: f64 = 0.8
+    pub released: f64 = 0.0
     pub ringing: bool = false
     pub held: bool = false
     pub live: [f64; 48] = [0.0; 48]
@@ -177,11 +180,7 @@ pub fn struck_show_strongest(body: StruckShowBody) -> [StruckShowPartial; 8] {
 
 /// The body of the open Struck, from its settings now.
 fn Model.struck_show_body(m: Model, x: session.Device) -> StruckShowBody {
-    let pitch = 69u32
-    if m.face.device == x.id {
-        let down = m.struck_tones.get().down
-        for k in 0..128u64 { if struck_key_down(down, k) { pitch = k.to_u32() } }
-    }
+    let tones = m.struck_tones.get()
     StruckShowBody {
         shape: std.f64.clamp(m.value_now(x, catalog.STRK_SHAPE), 0.0, 6.0).to_u32()
         shape_b: std.f64.clamp(m.value_now(x, catalog.STRK_SHAPE_B), 0.0, 6.0).to_u32()
@@ -193,9 +192,23 @@ fn Model.struck_show_body(m: Model, x: session.Device) -> StruckShowBody {
         ring: m.value_now(x, catalog.STRK_RING)
         high_damp: m.value_now(x, catalog.STRK_HIGH_DAMP) / 100.0
         bow: m.value_now(x, catalog.STRK_BOW) / 100.0
-        pitch
-        velocity: 0.8
+        pitch: tones.pitch
+        velocity: tones.velocity
     }
+}
+
+// Read the velocity once, on the attack. The same pitch can have a different velocity in each clip.
+priv fn Model.struck_velocity(m: Model, track: u32, pitch: u64) -> f64 {
+    if m.live_track() == track && m.live_play.held[pitch] { return m.live_play.velocity }
+    let beat = m.playhead()
+    for c in m.song.project().clips {
+        if c.track != track || c.mute.is_some() || beat < c.start || beat >= c.start + c.dur { continue }
+        let at = beat - c.start + c.offset
+        for n in m.song.clip_notes(c.id) ?? [] {
+            if !n.mute && n.pitch == pitch.to_i32() && n.start <= at && at < n.start + n.length { return n.velocity }
+        }
+    }
+    return m.live_play.velocity
 }
 
 /// Moves the ringing tones on. In silence they rest and ask for no frame.
@@ -220,23 +233,32 @@ pub fn Model.shake_struck(mut m: Model, seconds: f64) {
     for t in m.song.project().tracks { if t.instrument is .Some(inst) && inst.id == id { track = t.id } }
     let keys = if x.on { m.sounding_on(track) } else { [false; 128] }
     if x.on && m.playing(track).now > 0.0 { m.light_from(session.Layer { of: track }, mut keys) }
-    let body = m.struck_show_body(x)
-    let (amps, t60s) = struck_show_modes(body)
     let hit = false
     let held = false
     for k in 0..128u64 {
         if keys[k] { held = true }
-        if keys[k] && !struck_key_down(tones.down, k) { hit = true }
+        if keys[k] && !struck_key_down(tones.down, k) {
+            hit = true
+            tones.pitch = k.to_u32()
+            tones.velocity = m.struck_velocity(track, k)
+        }
         tones.down = struck_set_key(mut tones.down, k, keys[k])
     }
+    if !hit && !tones.ringing { m.struck_tones.set(tones); return }
+    let body = StruckShowBody { pitch: tones.pitch, velocity: tones.velocity, ..m.struck_show_body(x) }
+    let (amps, t60s) = struck_show_modes(body)
     tones.held = held
     if hit {
         tones.age = 0.0
+        tones.released = 0.0
         tones.live = amps
         tones.ringing = true
         m.stale = true
     } else if tones.ringing {
         tones.age += seconds
+        if !held && m.value_now(x, catalog.STRK_DAMP) >= 0.5 {
+            tones.released += seconds / std.f64.max(0.02, m.value_now(x, catalog.STRK_RELEASE))
+        }
         let bow_hold = held && body.bow > 0.0
         let any = false
         for mode in 0..STRUCK_SHOW_MODES {
@@ -247,7 +269,7 @@ pub fn Model.shake_struck(mut m: Model, seconds: f64) {
                 // Less motion: the hit is seen, then the tones rest without flying.
                 0.0
             } else {
-                amps[mode] * std.f64.exp(-STRUCK_SHOW_T60 * tones.age / std.num.max(t60s[mode], 0.015))
+                amps[mode] * std.f64.exp(-STRUCK_SHOW_T60 * (tones.released + tones.age / std.num.max(t60s[mode], 0.015)))
             }
             tones.live[mode] = if next < STRUCK_SHOW_REST * 0.01 { 0.0 } else { next }
             if tones.live[mode] > 0.0 { any = true }
