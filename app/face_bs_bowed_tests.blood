@@ -12,7 +12,7 @@ test "bs_strings bs_bowed exposes every setting, changes attack and draws the se
     let track = s.model.song.add_track("Strings") ?? 0
     let id = s.model.song.set_instrument(track, catalog.BS_BOWED) ?? 0
     std.hot.box_put<State>(h, move s)
-    assert app_face_open(h, id, 1060.0, 454.0, true) && app_face_front(h, 1)
+    assert app_face_open(h, id, 1060.0, 534.0, true) && app_face_front(h, 1)
     let head = [0u32; 32]
     let _ = step_surface(h, 1, 0, 0, 0, 0, mut head)
     let nodes = Vec.filled<ui.engine.A11yNode>(100, ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 })
@@ -28,12 +28,12 @@ test "bs_strings bs_bowed exposes every setting, changes attack and draws the se
     let first = read_surface_text(h, mut bytes).to_u64()
     assert (std.text.from_utf8_slice(bytes[0..first]) ?? "").contains("bs-bowed-stage-8 0")
     let before = bowed_attack(h, id)
-    let _ = step_surface(h, 2, 4, 0, 972 * 16, 123 * 16, mut head)
-    let _ = step_surface(h, 3, 3, 0, 972 * 16, 83 * 16, mut head)
-    let _ = step_surface(h, 4, 5, 0, 972 * 16, 83 * 16, mut head)
+    let _ = step_surface(h, 2, 4, 0, 972 * 16, 203 * 16, mut head)
+    let _ = step_surface(h, 3, 3, 0, 972 * 16, 163 * 16, mut head)
+    let _ = step_surface(h, 4, 5, 0, 972 * 16, 163 * 16, mut head)
     assert bowed_attack(h, id) > before
-    let _ = step_surface(h, 5, 4, 0, 465 * 16, 27 * 16, mut head)
-    let _ = step_surface(h, 6, 5, 0, 465 * 16, 27 * 16, mut head)
+    let _ = step_surface(h, 5, 4, 0, 465 * 16, 59 * 16, mut head)
+    let _ = step_surface(h, 6, 5, 0, 465 * 16, 59 * 16, mut head)
     let _ = step_surface(h, 7, 0, 0, 0, 0, mut head)
     let second = read_surface_text(h, mut bytes).to_u64()
     assert (std.text.from_utf8_slice(bytes[0..second]) ?? "").contains("bs-bowed-stage-8 3")

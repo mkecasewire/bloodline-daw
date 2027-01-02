@@ -2,7 +2,7 @@
 namespace app;
 
 /// The width and height that it is drawn for.
-pub const BS_PLUCKED_FACE: (f64, f64) = (980.0, 560.0)
+pub const BS_PLUCKED_FACE: (f64, f64) = (980.0, 640.0)
 
 priv const PLUCK_FINISH: [u32; 13] = [
     0xa34e26, 0x23685e, 0x8e3434, 0xc58749, 0xe1ae67, 0x913c25, 0x357580,
@@ -22,7 +22,7 @@ pub fn draw_bs_plucked_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let level = if x.on { m.wood_level() } else { 0.0 }
     let time = if active_bits != 0 || level != 0.0 { m.wood_time() } else { 0.0 }
     let course_stamp = pluck_course_stamp(model, active_bits, level, time)
-    at_place(mut v, 720, 16.0, 81.0) { mut v =>
+    at_place(mut v, 720, 16.0, 161.0) { mut v =>
         if v.begin_memo("courses", course_stamp) is .Some(memo) {
             v.canvas_static("courses", ui.Size { w: 948.0, h: 242.0 }, |mut c| {
                 pluck_courses(mut c, model, count, active_bits, level, time)
@@ -41,7 +41,7 @@ pub fn draw_bs_plucked_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     for i in 0..lead.len() {
         let index = lead[i]
         let .Some(p) = catalog.param(x.kind, index) else { continue }
-        at_place(mut v, 730 + i, 49.0 + i.to_f64() * 188.0, 334.0) { mut v =>
+        at_place(mut v, 730 + i, 49.0 + i.to_f64() * 188.0, 414.0) { mut v =>
             picture_knob(mut v, m, x, index, p.name, if i == 4 { "knob-cream-64" } else { "knob-brass-64" }, 68.0, 130.0, 0xfff3d8)
         }
     }
@@ -50,12 +50,12 @@ pub fn draw_bs_plucked_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         for i in 0..2u64 {
             let index = 15 + i.to_u32()
             placed.push(index)
-            at_place(mut v, 740 + i, 775.0 + 82.0 * i.to_f64(), 130.0) { mut v =>
+            at_place(mut v, 740 + i, 775.0 + 82.0 * i.to_f64(), 210.0) { mut v =>
                 picture_fader(mut v, m, x, index, if i == 0 { "Unison" } else { "Octave" }, "fader-cream-1", 80.0, 168.0, 0xfff3d8, 0x785b39)
             }
         }
     }
-    bs_knobs(mut v, m, x, if keys { 112.0 } else { 28.0 }, 468.0, 924.0, placed)
+    bs_knobs(mut v, m, x, if keys { 112.0 } else { 28.0 }, 548.0, 924.0, placed)
 }
 
 // Pack the model (0..=12) above the 40-bit active-course mask so distinct instruments never collide via XOR.
@@ -74,7 +74,7 @@ priv fn pluck_stage(mut v: ui.View<Msg>, model: u64) -> bool {
         12 => "PSALTERY"
         _ => "SIX STRINGS"
     }
-    wood_sheet(mut v, 16.0, 81.0, 948.0, 368.0) { mut v =>
+    wood_sheet(mut v, 16.0, 161.0, 948.0, 368.0) { mut v =>
         fp_plate(mut v, 0.0, 0.0, 948.0, 368.0, 0x232c2c, 12.0, 1.0, 0x48524f)
         fp_plate(mut v, 6.0, 6.0, 936.0, 236.0, 0x101a1b, 9.0, 1.0, 0x53635e)
         write(mut v, course, 702.0, 19.0, 218.0, 17.0, 0xf2d6a2, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Right))

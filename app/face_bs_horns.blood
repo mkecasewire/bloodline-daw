@@ -1,7 +1,7 @@
 /// Side view of the blood-sound horns, from the mouthpiece to the bell.
 namespace app;
 
-pub const BS_HORNS_FACE: (f64, f64) = (980.0, 560.0)
+pub const BS_HORNS_FACE: (f64, f64) = (980.0, 640.0)
 
 priv const HORN_TONGUE: u32 = 6
 priv const HORN_BREATH: u32 = 7
@@ -16,12 +16,12 @@ pub fn draw_bs_horns_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     // Family.turn applies the bipolar control around each model’s own nominal mute mix.
     let amount = m.value_now(x, HORN_MUTE)
     let mute = if model <= 2 { std.f64.clamp(amount + if model == 1 { 1.0 } else { 0.0 }, 0.0, 1.0) } else { 0.0 }
-    block(mut v, 12.0, 86.0, 956.0, 348.0, rgb(0x101a25))
-    block(mut v, 150.0, 98.0, 680.0, 324.0, rgb(0x192c3c))
-    write(mut v, "MOUTHPIECE", 24.0, 104.0, 112.0, 16.0, 0xf7d289, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
-    write(mut v, "BELL", 844.0, 104.0, 112.0, 16.0, 0xf7d289, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
+    block(mut v, 12.0, 166.0, 956.0, 348.0, rgb(0x101a25))
+    block(mut v, 150.0, 178.0, 680.0, 324.0, rgb(0x192c3c))
+    write(mut v, "MOUTHPIECE", 24.0, 184.0, 112.0, 16.0, 0xf7d289, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
+    write(mut v, "BELL", 844.0, 184.0, 112.0, 16.0, 0xf7d289, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
     bs_names(mut v, m, x, 16.0, 14.0, 948.0, 5)
-    at_place(mut v, 1, 150.0, 110.0) { mut v =>
+    at_place(mut v, 1, 150.0, 190.0) { mut v =>
         v.stack("horn", ui.Box { w: px(680.0), h: px(300.0) }) { mut v =>
             // Only the breath needs the clock. Reuse the brass while turning unrelated knobs.
             let size = ui.Size { w: 680.0, h: 300.0 }
@@ -42,11 +42,11 @@ pub fn draw_bs_horns_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     for i in 0..placed.len() {
         let index = placed[i]
         let .Some((p, _)) = m.setting(x.id, index) else { continue }
-        at_place(mut v, 10 + i, if i < 2 { 24.0 } else { 844.0 }, 145.0 + (i % 2).to_f64() * 140.0) { mut v =>
+        at_place(mut v, 10 + i, if i < 2 { 24.0 } else { 844.0 }, 225.0 + (i % 2).to_f64() * 140.0) { mut v =>
             picture_knob(mut v, m, x, index, p.name.clone(), "knob-brass-64", 68.0, 112.0, 0xffeace)
         }
     }
-    bs_knobs(mut v, m, x, 28.0, 451.0, 932.0, placed)
+    bs_knobs(mut v, m, x, 28.0, 531.0, 932.0, placed)
 }
 
 priv fn horn_line(mut c: ui.canvas.Ctx, x: f64, y: f64, end_x: f64, end_y: f64, width: f64, ink: u32) {

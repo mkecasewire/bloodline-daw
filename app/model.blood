@@ -456,6 +456,8 @@ pub enum Msg {
     Device { msg: DeviceMsg }
     /// For the numbers beside the chosen equaliser point; see `equaliser_points_show.blood`.
     EqPoints { msg: EqPointsMsg }
+    /// Finding an instrument in a blood-sound window; see `face_bloodsound.blood`.
+    Bloodsound { msg: BloodsoundMsg }
     /// For copying effects and for A and B; see `on_chain`.
     Chain { msg: ChainMsg }
     /// For the strips of the mixer; see `on_strips`.
@@ -1212,6 +1214,8 @@ pub struct Model {
     pub point_keys: LineKeys = LineKeys {}
     /// The Bloodsynth or Drip Synth whose sound was chosen last, and the song after that: the next choice joins that undo step.
     pub sound_tour: Option<(u32, u64)> = .None
+    /// Search and group in the window of a blood-sound family.
+    pub bloodsound_find: BloodsoundFind = BloodsoundFind {}
     pub ringing: Ringing = Ringing {}
     pub which: WhichNow = WhichNow {}
     pub drip: DripView = DripView {}

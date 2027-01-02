@@ -252,6 +252,7 @@ takes the marks away.
 - **Find notes a player cannot reach.** Open **Range** in the [note editor](notes.md) and choose **Next** to visit the first warning. **Move an octave** can bring the marked notes within reach.
 
 - **Play a brass section from one keyboard.** In [Horns and saxes](each-instrument.md), choose **Brass section** and play a chord. Notes you strike together go to different players.
+- **Find an instrument in its window.** The windows of the real instruments have a search and groups above the names. Type a few letters, or choose a group, then click a name. The chosen one is shown large, with the keys it can play. Arrow keys go to the next one and play a short phrase.
 
 - **See an effect large while you mix.** Click **Window** in the title of an effect. Its picture, its knobs and the level before and after
   it float above the song, or go to a second screen with **Own window**. See [Effects](effects.md).

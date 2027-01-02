@@ -1,0 +1,78 @@
+/// Finding an instrument in a blood-sound window, and keeping the song when it changes.
+namespace app;
+
+priv fn bloodsound_face(kind: u32) -> Rig {
+    let r = instrument_rig(kind)
+    let (w, h) = face_size(kind)
+    r.m.face.device = edited(r)
+    r.m.face.front = true
+    r.m.w = w
+    r.m.h = h
+    r.s = face_surface(w.to_f32(), h.to_f32(), false)
+    r.redraw()
+    r
+}
+
+test "bs_find every instrument of today can be found by its name" {
+    for kind in [catalog.BS_PIANOS, catalog.BS_PLUCKED, catalog.BS_BOWED, catalog.BS_HORNS, catalog.BS_WOODWINDS, catalog.BS_MALLETS, catalog.BS_ORGANS] {
+        for i in 0..catalog.bloodsound_count(kind) {
+            let .Some(entry) = catalog.bloodsound_at(kind, i) else { assert false; return }
+            assert catalog.bloodsound_matches(kind, i, entry.name, 0)
+            assert catalog.bloodsound_about(kind, i).split(" ").len() >= 3
+            let group = catalog.bloodsound_group(kind, i) ?? 99
+            assert group < catalog.bloodsound_groups(kind).len()
+            assert catalog.bloodsound_matches(kind, i, "", group + 1)
+        }
+        let r = bloodsound_face(kind)
+        for i in 0..catalog.bloodsound_count(kind) {
+            let .Some(entry) = catalog.bloodsound_at(kind, i) else { assert false; return }
+            assert !r.controls(entry.name).is_empty()
+        }
+        assert !r.controls("Find an instrument").is_empty()
+        for i in 0..catalog.bloodsound_count(kind) {
+            let .Some(named) = catalog.bloodsound_at(kind, i) else { assert false; return }
+            let _ = on(mut r.m, .Bloodsound { msg: .Find { query: named.name.clone() } }, ui.Cmds.new())
+            let shown = r.m.bloodsound_shown(kind)
+            assert shown.find_index({ j => j == i }) is .Some(_)
+            r.redraw()
+            assert !r.controls(named.name).is_empty()
+        }
+    }
+}
+
+test "bs_find changing the instrument keeps what the song had set" {
+    let r = bloodsound_face(catalog.BS_PIANOS)
+    let id = edited(r)
+    assert r.m.song.set_device_param(id, catalog.BS_LEVEL, 0.25)
+    r.redraw()
+    r.press_button("Tine piano")
+    assert r.m.sound_phrase().len() == 6
+    assert r.m.song.device(id) is .Some(x) && x.params[0] == 5.0 && x.params[catalog.BS_LEVEL.to_u64()] == 0.25
+}
+
+test "bs_find the eight windows still fit" {
+    for kind in [catalog.BS_PIANOS, catalog.BS_PLUCKED, catalog.BS_BOWED, catalog.BS_HORNS, catalog.BS_WOODWINDS, catalog.BS_MALLETS, catalog.BS_ORGANS, catalog.BS_DRUMS] {
+        let (w, h) = face_size(kind)
+        assert w <= 1280.0 && h <= 720.0
+        let r = bloodsound_face(kind)
+        for (x, y, cw, ch) in r.controls("") {
+            assert x >= 0.0 && y >= 0.0 && x + cw <= w && y + ch <= h
+        }
+    }
+}
+
+test "bs_find stepping through a filtered family auditions the first match on the edited track" {
+    let r = bloodsound_face(catalog.BS_PIANOS)
+    let .Some(d) = r.m.dock else { assert false; return }
+    let _ = on(mut r.m, .Bloodsound { msg: .Find { query: "Felt" } }, ui.Cmds.new())
+    let _ = on(mut r.m, .Bloodsound { msg: .Step { by: 1 } }, ui.Cmds.new())
+    assert r.m.song.device(d.device) is .Some(x) && x.params[0] == 3.0
+    assert r.m.effects.contains((HEAR_PHRASE, 1.0))
+    r.m.dock = .None
+    let words = r.m.sound_phrase()
+    let (low, high) = catalog.playable_range(catalog.BS_PIANOS, 3)
+    assert words.len() == 6 && words[0] == d.track.to_f64()
+    // The engine gets the new instrument after this request, and the swap ends every note that began before it.
+    assert words[1] == 0.2
+    assert words[4] >= low.to_f64() && words[4] <= high.to_f64()
+}

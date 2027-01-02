@@ -2203,3 +2203,83 @@ priv fn explain_patchwork(index: u32) -> Option<str> {
     let .Some((_, part)) = box_of(index) else { return pick(PATCHWORK_TEXTS, index.to_u64()) }
     pick(PATCHWORK_BOX_TEXTS, if part == 0 { 0 } else if part < PATCH_FROM { 1 } else if part < PATCH_AMOUNT { 2 } else { 3 })
 }
+
+/// Groups of a blood-sound family, by kind. Empty for other kinds.
+pub fn bloodsound_groups(kind: u32) -> Vec<str> {
+    match kind {
+        BS_PIANOS => ["Grand", "Upright", "Electric"].to_vec()
+        BS_PLUCKED => ["Bass", "Guitar", "Harp", "Other"].to_vec()
+        BS_BOWED => ["Strings", "Other"].to_vec()
+        BS_HORNS => ["Brass", "Sax"].to_vec()
+        BS_WOODWINDS => ["Flute", "Reed"].to_vec()
+        BS_MALLETS => ["Bars", "Bells", "Other"].to_vec()
+        BS_ORGANS => ["Organ", "Accordion"].to_vec()
+        _ => []
+    }
+}
+
+/// Which group an instrument belongs to, counted from 0. `.None` if it is not in a family.
+pub fn bloodsound_group(kind: u32, index: u64) -> Option<u64> {
+    if index >= bloodsound_count(kind) { return .None }
+    .Some(match kind {
+        BS_PIANOS => if index <= 2 || index == 4 { 0 } else if index == 3 { 1 } else { 2 }
+        BS_PLUCKED => if index <= 2 { 0 } else if index <= 7 { 1 } else if index <= 9 { 2 } else { 3 }
+        BS_BOWED => if index <= 3 { 0 } else { 1 }
+        BS_HORNS => if index <= 4 || index == 9 { 0 } else { 1 }
+        BS_WOODWINDS => if index is 0 | 1 | 5 | 6 { 0 } else { 1 }
+        BS_MALLETS => if index <= 4 { 0 } else if index <= 8 { 1 } else { 2 }
+        BS_ORGANS => if index == 3 { 1 } else { 0 }
+        _ => return .None
+    })
+}
+
+/// Three or four words on what the instrument is good for.
+pub fn bloodsound_about(kind: u32, index: u64) -> str {
+    let texts: [str] = match kind {
+        BS_PIANOS => [
+            "Warm jazz chords", "Bright concert hall", "Clear singing tone", "Soft quiet songs",
+            "Muted felt colour", "Funky tine keys", "Gritty reed keys",
+        ]
+        BS_PLUCKED => [
+            "Walking jazz bass", "Punchy electric bass", "Dirty rock bass", "Bright folk strums",
+            "Soft classical guitar", "Warm jazz chords", "Muted soul guitar", "Fast folk tremolo",
+            "Wide flowing arpeggios", "Small gentle harps", "Baroque bright keys", "Short string stabs",
+            "Ancient plucked colour",
+        ]
+        BS_BOWED => [
+            "Lyrical solo lines", "Warm middle voice", "Deep singing bass", "Wide string chords",
+            "Eerie bowed metal", "Ghostly piano tones", "High glassy drones", "Comic household colour",
+        ]
+        BS_HORNS => [
+            "Bright fanfare leads", "Muted jazz colour", "Bold low brass", "Warm hunting calls",
+            "Deep bass brass", "Pop sax lines", "Soulful tenor lines", "Low sax riffs",
+            "Harsh rock screams", "Wide brass chords",
+        ]
+        BS_WOODWINDS => [
+            "Clear airy melodies", "Bright high lines", "Nasal folk colour", "Warm woody lines",
+            "Deep reed bass", "Simple folk tunes", "Hollow whistling tone", "Blues pocket chords",
+        ]
+        BS_MALLETS => [
+            "Warm jazz vibes", "Soft wooden rolls", "Bright sharp runs", "High sparkling bells",
+            "Delicate bell keys", "Tiny music-box notes", "Plucked thumb piano", "Church tower bells",
+            "Soft hand chimes", "Dramatic low rolls", "Homemade mug notes", "Single mug hits",
+            "Bowed bronze wash", "Scraped piano strings",
+        ]
+        BS_ORGANS => [
+            "Gospel and rock", "Church hymn colour", "Fairground waltz tunes", "Musette dance chords",
+        ]
+        _ => []
+    }
+    if index < texts.len() { texts[index].clone() } else { "" }
+}
+
+/// Whether the search words and the chosen group keep this instrument. Group 0 is all of them.
+pub fn bloodsound_matches(kind: u32, index: u64, query: str, group: u64) -> bool {
+    let .Some(entry) = bloodsound_at(kind, index) else { return false }
+    if group > 0 && bloodsound_group(kind, index) != .Some(group - 1) { return false }
+    let words = [w.clone() for w in std.text.lower(query).split(" ") if !w.is_empty()]
+    if words.is_empty() { return true }
+    let hay = std.text.lower("${entry.name} ${bloodsound_about(kind, index)} ${bloodsound_groups(kind)[bloodsound_group(kind, index) ?? 0]}")
+    for word in words { if !hay.contains(word) { return false } }
+    true
+}
