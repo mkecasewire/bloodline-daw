@@ -73,10 +73,7 @@ pub fn step_surface(
         s.surface.win.invalidate()
         s.tell_other()
     }
-    if s.model.synth_show.moved && !s.model.face.front {
-        s.model.synth_show.moved = false
-        s.tell_other()
-    }
+    if !s.model.face.front && s.model.synth_moved() { s.tell_other() }
     let done = s.model.face.done
     let h = step_app(mut s.model, mut s.surface, now_ns, kind, mods, a, b)
     if s.model.face.done != done { s.tell_other() }

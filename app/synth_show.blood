@@ -172,38 +172,44 @@ priv fn Model.written_note(m: Model, by: session.Layer, ring: f64, mut newest: O
 
 /// Follows the newest note. It asks for another picture only when the lines or the marks change.
 pub fn Model.follow_synth(mut m: Model) {
+    let s = m.synth_show.take()
+    m.follow_note(mut s)
+    m.synth_show.set(move s)
+}
+
+priv fn Model.follow_note(mut m: Model, mut s: SynthShow) {
     let id = m.face.device
-    if id != m.synth_show.device { m.synth_show = SynthShow { device: id } }
+    if id != s.device { s = SynthShow { device: id } }
     if id == 0 { return }
     let .Some(stored) = m.song.device(id) else { return }
     if stored.kind != catalog.SYNTH { return }
     let x = m.heard(stored.to_owned())
     let track = m.track_of(id)
-    if x.on { m.hear_synth(x, track) } else { m.synth_show.note = .None }
-    let note = m.synth_show.note
+    if x.on { m.hear_synth(mut s, x, track) } else { s.note = .None }
+    let note = s.note
     let age = if note is .Some(n) { (m.clock.now - n.began).to_f64() / 1.0e9 } else { 0.0 }
-    let old = m.synth_show.course
+    let old = s.course
     let sketch = x.params[catalog.SYNTH_ATTACK.to_u64()] + 0.5 * x.params[catalog.SYNTH_DECAY.to_u64()] + 0.25
     let (off, slide) = if note is .Some(n) {
         // Nobody knows yet when a key that is held will be let go. The line leaves room, and more when that is used up.
         let off = n.off ?? std.f64.max(sketch, n.since + 0.25)
         if n.off.is_none() { while off <= age { off *= 1.5 } }
         (off, n.slide)
-    } else if old is .Some(c) && m.synth_show.last.is_some() { (c.off, c.slide) } else { (sketch, Slide {}) }
+    } else if old is .Some(c) && s.last.is_some() { (c.off, c.slide) } else { (sketch, Slide {}) }
     let c = m.note_course(x, off, slide)
-    if old != .Some(c) { m.synth_show.draw_course(c) }
+    if old != .Some(c) { s.draw_course(c) }
     let calm = m.rotor.still || m.prefs.calm
     let now: Option<u64> = .None
     if note is .Some(_) {
         let seen = if calm { std.f64.floor(age / SHOW_CALM_S) * SHOW_CALM_S } else { age }
-        if age >= c.end() { m.synth_show.note = .None } else { now = .Some(std.f64.round(seen / m.synth_show.step).to_u64()) }
+        if age >= c.end() { s.note = .None } else { now = .Some(std.f64.round(seen / s.step).to_u64()) }
         m.rotor.turns = true
     }
-    if now != m.synth_show.now { m.synth_show.now = now; m.synth_show.moved = true }
+    if now != s.now { s.now = now; s.moved = true }
 }
 
 // Finds the newest note, and where one voice goes on from key to key.
-priv fn Model.hear_synth(mut m: Model, x: session.Device, track: u32) {
+priv fn Model.hear_synth(m: Model, mut s: SynthShow, x: session.Device, track: u32) {
     let glide = x.params[catalog.SYNTH_GLIDE.to_u64()]
     let one = x.params[catalog.SYNTH_ONE_VOICE.to_u64()] == 1.0
     let down = [false; 128]
@@ -220,9 +226,9 @@ priv fn Model.hear_synth(mut m: Model, x: session.Device, track: u32) {
         }
     }
     let pressed: Option<u32> = .None
-    for key in 0..128u64 { if down[key] && !m.synth_show.down[key] { pressed = .Some(key.to_u32()) } }
-    m.synth_show.down = down
-    if m.synth_show.note is .Some(was) {
+    for key in 0..128u64 { if down[key] && !s.down[key] { pressed = .Some(key.to_u32()) } }
+    s.down = down
+    if s.note is .Some(was) {
         let n = was
         let age = (clock - n.began).to_f64() / 1.0e9
         if !n.written && n.off.is_none() && !down[n.key.to_u64()] {
@@ -230,18 +236,18 @@ priv fn Model.hear_synth(mut m: Model, x: session.Device, track: u32) {
         }
         // Stop lets go of what is written.
         if n.written && written.is_none() && (n.off ?? age) > age { n.off = .Some(age) }
-        m.synth_show.note = .Some(n)
+        s.note = .Some(n)
     }
-    if pressed is .Some(key) { m.synth_show.begin(key, clock, 0.0, .None, one, glide) }
+    if pressed is .Some(key) { s.begin(key, clock, 0.0, .None, one, glide) }
     if written is .Some(w) {
         let start = clock - std.num.min(clock, (w.since * 1.0e9).to_u64())
-        if m.synth_show.note is .Some(n) {
+        if s.note is .Some(n) {
             let own = n.began + (n.since * 1.0e9).to_u64()
             if !n.written && own > start { return }
             // The clock of the song and that of the app differ by a few milliseconds.
             if n.written && n.key == w.key && std.num.max(own, start) - std.num.min(own, start) < 30000000 { return }
         }
-        m.synth_show.begin(w.key, clock, w.since, .Some(w.length), one, glide)
+        s.begin(w.key, clock, w.since, .Some(w.length), one, glide)
     }
 }
 
@@ -322,8 +328,19 @@ fn SynthShow.draw_course(mut s: SynthShow, c: NoteCourse) {
 
 /// What the person does on the chart.
 pub fn Model.on_synth_show(mut m: Model, event: poraui.ChartEvent) {
-    m.synth_show.chart.apply(event)
-    m.synth_show.moved = true
+    let s = m.synth_show.take()
+    s.chart.apply(event)
+    s.moved = true
+    m.synth_show.set(move s)
+}
+
+/// Whether the window has to be drawn again since this was asked last.
+pub fn Model.synth_moved(mut m: Model) -> bool {
+    if !m.synth_show.view().moved { return false }
+    let s = m.synth_show.take()
+    s.moved = false
+    m.synth_show.set(move s)
+    true
 }
 
 /// Which of the three lines a setting changes.
@@ -369,12 +386,12 @@ priv fn show_measure(mut v: ui.View<Msg>, text: str, size: f32) -> f32 {
 
 /// The chart, `w` wide and `h` high.
 pub fn draw_synth_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
-    let .Some(data) = m.synth_show.data else { return }
+    let .Some(data) = m.synth_show.view().data else { return }
     let t = pora_theme(m)
     let calm = m.rotor.still || m.prefs.calm
-    let look = m.synth_show.chart
+    let look = m.synth_show.view().chart
     let own = look.active.is_some()
-    if !own { look.active = m.synth_show.now }
+    if !own { look.active = m.synth_show.view().now }
     let spec = poraui.Chart {
         width: w.to_f32() - 24.0, height: h.to_f32() - 8.0 - SHOW_LEGEND, curve: .Linear, ticks: .Some(4), animate: !calm
         // The marks of a note that sounds need no words. Whoever points at a moment gets them.

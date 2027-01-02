@@ -48,12 +48,12 @@ test "an LFO at zero leaves the pitch of a Synth note straight" {
 }
 
 test "the lines of a Synth note are what the Synth plays" {
-    let changes = [
+    let changes: Vec<(u32, f64)> = [
         (catalog.SYNTH_WAVE_1, 3.0), (catalog.SYNTH_MIX, 0.0), (catalog.SYNTH_CUTOFF, 20000.0), (catalog.SYNTH_RESONANCE, 0.0), (catalog.SYNTH_UNISON, 1.0)
         (catalog.SYNTH_ATTACK, 0.1), (catalog.SYNTH_DECAY, 0.3), (catalog.SYNTH_SUSTAIN, 0.5), (catalog.SYNTH_RELEASE, 0.4)
         (catalog.SYNTH_LFO_RATE, 3.0), (catalog.SYNTH_LFO_LEVEL, 0.6), (catalog.SYNTH_LFO_PITCH, 200.0), (catalog.SYNTH_PITCH_AMOUNT, 12.0), (catalog.SYNTH_PITCH_DECAY, 0.3)
     ]
-    let c = show_course(show_rig(changes), 0.6)
+    let c = show_course(show_rig(changes.view_of()), 0.6)
     let .Some(i) = synth.Instrument.new(catalog.SYNTH, 48000.0) else { assert false; return }
     for k in 0..catalog.param_count(catalog.SYNTH) { if catalog.param(catalog.SYNTH, k) is .Some(p) { let _ = i.set(k, p.default) } }
     for (index, value) in changes { assert i.set(index, value) }
@@ -79,24 +79,24 @@ test "the lines of a Synth note are what the Synth plays" {
 test "a key held on the Synth moves the marks to the end of its release, and then the picture rests" {
     let r = show_rig([(catalog.SYNTH_RELEASE, 0.2)])
     r.wait(3)
-    assert r.m.synth_show.data.is_some() && r.m.synth_show.now.is_none() && !r.m.synth_show.moved == false
-    r.m.synth_show.moved = false
+    assert r.m.synth_show.view().data.is_some() && r.m.synth_show.view().now.is_none()
+    assert r.m.synth_moved()
     r.wait(5)
     // Silence asks for no picture.
-    assert !r.m.synth_show.moved && !r.m.rotor.turns
+    assert !r.m.synth_show.view().moved && !r.m.rotor.turns
     r.m.face.playing = r.m.track_of(edited(r))
     r.m.live_play.held[60] = true
     r.wait(150)
-    let at = (r.m.synth_show.now ?? 0).to_f64() * r.m.synth_show.step
-    assert std.f64.abs(at - 2.4) < 0.1 && r.m.synth_show.moved && r.m.rotor.turns
+    let at = (r.m.synth_show.view().now ?? 0).to_f64() * r.m.synth_show.view().step
+    assert std.f64.abs(at - 2.4) < 0.1 && r.m.synth_show.view().moved && r.m.rotor.turns
     r.m.live_play.held[60] = false
     r.wait(2)
-    let .Some(c) = r.m.synth_show.course else { assert false; return }
+    let .Some(c) = r.m.synth_show.view().course else { assert false; return }
     assert std.f64.abs(c.off - 2.4) < 0.1
     r.wait(5)
-    assert r.m.synth_show.now.is_some()
+    assert r.m.synth_show.view().now.is_some()
     r.wait(20)
-    assert r.m.synth_show.now.is_none() && !r.m.rotor.turns
+    assert r.m.synth_show.view().now.is_none() && !r.m.rotor.turns
 }
 
 test "pointing at a knob of the Synth makes its line bold in the same place, and the chart is heard by name" {

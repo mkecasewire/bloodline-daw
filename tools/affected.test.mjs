@@ -88,6 +88,9 @@ const cases = [
     ['app', 'engine', 'fx', 'multiband'], true],
   ['a package.blood without a name', { 'multiband/package.blood': 'Package {}\n' }, ALL, true],
   ['deps written another way', { 'multiband/package.blood': pkg('multiband', '    deps: [fx]\n') }, ALL, true],
+  ['a dependency from another repository', {
+    'multiband/package.blood': pkg('multiband', '    deps: [Dep { name: "far", source: .Git { url: "https://example.com/far.git", tag: "v1", path: "far" } }]\n'),
+  }, ['multiband'], false],
   ['a dependency that is not here', { 'multiband/package.blood': pkg('multiband', `    deps: [${dep('gone')}]\n`) }, ALL, true],
 ]
 
