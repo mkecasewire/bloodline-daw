@@ -1,0 +1,15 @@
+/// The first period of A at the pickup, before amplification, at a fixed touch.
+namespace app;
+
+priv fn ek_period(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let wave = synth.electric_pickup_period(m.value_now(x, catalog.EK_MODEL).to_u32(), m.value_now(x, catalog.EK_HAMMER),
+        m.value_now(x, catalog.EK_GAP), m.value_now(x, catalog.EK_HEIGHT), 0.8)
+    let labels = ["$i" for i in 0..wave.len()]
+    let data = poraui.ChartData.new(move labels, [poraui.ChartSeries { label: "Pickup", values: move wave, color: .Some(pora(EK_MINT)) }], .Decimal)
+        .with_range(.Some(-2.5), .Some(2.5))
+    placed(mut v, "pickup-period", 117.0, 2.0) { mut v =>
+        poraui.line_chart(mut v, "signal", "Pickup, one period of A at 80 percent velocity", data, poraui.ChartState.new(), pora_theme(m), poraui.Chart {
+            width: 210.0, height: 53.0, axes: false, legend: false, curve: .Linear, animate: false, disabled: true, from_zero: false
+        }) { _ => .Hover { grab: .None } }
+    }
+}
