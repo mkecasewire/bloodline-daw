@@ -43,6 +43,8 @@ pub enum Area {
     Steps
     /// The turn of a motion: drag its height for the amount.
     MotionTurn
+    /// The amount slider of a motion: one drag is one undo step.
+    MotionAmount
     /// The grid of the step pattern.
     NotePattern
     /// Settings beside each other that a drag draws across, such as the wave of the Chip.
@@ -140,6 +142,7 @@ pub enum Grab {
     Taps { id: u32, lane: u64 }
     Steps
     MotionTurn
+    MotionAmount
     NotePattern
     Columns { id: u32, first: u32, count: u32 }
     /// A chord by its first beat, one of its ends, and the line beside them.

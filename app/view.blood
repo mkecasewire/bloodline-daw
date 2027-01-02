@@ -289,6 +289,7 @@ priv fn status_words(m: Model) -> str {
         .Pattern { .. } => "Drag across the steps to draw them. Double-click a step to type, right-click to automate it."
         .Steps => if m.draws_points() { "Drag a point, or press beside the line to add one. Double-click a point to remove it." } else { "Drag across the steps to draw them." }
         .MotionTurn => "Drag up or down to change how far it moves. The point is where the control is now."
+        .MotionAmount => "Drag sideways to change how far it moves."
         .None => if m.launch.open { m.launcher_hint() } else if m.wait_hint() is .Some(text) { text } else if m.launched() { "The launcher plays instead of the song on some tracks. Press ${m.key_or("G", "Launch")}, then All back, to return." } else if m.mixer { "Click a strip to select its track. ${m.key_or("M", "The Mixer button")} goes back to the arrangement." } else if m.reduced() { "Tap to set the start marker. Two fingers zoom." } else if m.fingers.now { "Two fingers zoom. Hold still for a menu." } else { "${m.key_or("Space", "Play")} plays from the start marker. ${m.key_or("Ctrl+K", "The search")} finds any command. Press ? for all shortcuts." }
     }
 }

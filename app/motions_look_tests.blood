@@ -28,6 +28,56 @@ test "dragging the height of the turn is one undo step" {
     assert r.m.song.motion(of) is .Some(now) && now.depth == was
 }
 
+test "dragging the amount slider is one undo step" {
+    let r = effects_rig()
+    add_named(mut r, "Delay")
+    let of = r.m.setting_control(edited(r), catalog.DELAY_MIX.to_u32())
+    r.click_on(RIGHT_BUTTON, "Mix")
+    r.press_button("Move by itself")
+    let was = if r.m.song.motion(of) is .Some(x) { x.depth } else { 0.0 }
+    let (x, y, w, h) = r.control("Amount")
+    r.drag(0, (x + w * 0.25, y + h / 2.0), (x + w * 0.9, y + h / 2.0))
+    assert r.m.song.motion(of) is .Some(now) && now.depth > was
+    r.key(0, 27.0)
+    r.key(CTRL, 122.0)
+    assert r.m.song.motion(of) is .Some(now) && now.depth == was
+}
+
+test "a moving macro and a motion of the control meet where the control is" {
+    let r = effects_rig()
+    add_named(mut r, "Filter")
+    let of = r.m.setting_control(edited(r), catalog.FLT_CUTOFF.to_u32())
+    let .Some(by) = r.m.song.move_by(of, .None, .None) else { assert false; return }
+    assert r.m.song.set_way(of, 0.2, 0.45)
+    assert r.m.song.set_motion(by, session.Motion { param: 0, shape: 0, beats: 4.0, depth: 0.4 })
+    assert r.m.song.set_motion(of, session.Motion { param: 0, shape: 0, beats: 4.0, depth: 0.25 })
+    r.m.place(session.beats_to_seconds(2.0, r.m.bpm()), false)
+    let .Some(here) = r.m.motion_here(of) else { assert false; return }
+    let base = r.m.led(of) ?? 0.0
+    let .Some(way) = r.m.swing(of, base) else { assert false; return }
+    assert std.f64.abs(here.1 - (way.now ?? 0.0)) < 1e-6
+    let drawn = r.m.motion_drawn(of)
+    assert drawn.len() == 33
+    let slider = r.m.song.slider(of) ?? catalog.Slider { min: 20.0, max: 20000.0, whole: false, log: true }
+    assert std.f64.abs(drawn[16] - slider.travel(here.1)) < 1e-6
+    let wrong = slider.travel(here.1) + 0.5
+    assert std.f64.abs(drawn[16] - wrong) > 0.05
+}
+
+test "a filter's turn is drawn on the slider, so a short swing still fills the chart" {
+    let r = effects_rig()
+    add_named(mut r, "Filter")
+    let of = r.m.setting_control(edited(r), catalog.FLT_CUTOFF.to_u32())
+    r.m.set_setting_text(of.target, catalog.FLT_CUTOFF.to_u32(), "400")
+    assert r.m.song.set_motion(of, session.Motion { param: 0, shape: 0, beats: 4.0, depth: 0.35 })
+    let drawn = r.m.motion_drawn(of)
+    assert drawn.len() == 33
+    let mut low = drawn[0]
+    let mut high = drawn[0]
+    for v in drawn { low = std.f64.min(low, v); high = std.f64.max(high, v) }
+    assert high - low > 0.15 && low >= 0.0 && high <= 1.0
+}
+
 test "the running point stands still while the song is stopped" {
     let r = effects_rig()
     add_named(mut r, "Delay")
