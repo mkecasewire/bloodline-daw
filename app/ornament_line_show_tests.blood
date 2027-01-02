@@ -1,0 +1,87 @@
+namespace app;
+
+test "ornament line alternates pitches every sixteenth in a trill" {
+    let s = session.Session.new()
+    let out = s.ornament_output(ornament_a(), [3.0, 0.0, 2.0, 0.0, 0.0, 1.0, 0.8, 36.0, 3.0, 100.0, 0.0], 120.0)
+    assert out.len() == 8
+    for i in 1..out.len() {
+        assert (out[i].pitch - out[i - 1].pitch).abs() == 2
+        assert (out[i].start - i.to_f64() * 0.25).abs() < 0.001
+    }
+}
+
+test "ornament line leaves a soft short note alone" {
+    let s = session.Session.new()
+    let n = notes.Note { start: 0.0, length: 0.5, pitch: 67, velocity: 0.2 }
+    for gate in [1.0f64, 2.0] {
+        let out = s.ornament_output(n, [3.0, 0.0, 2.0, 0.0, gate, 1.0, 0.8, 36.0, 3.0, 100.0, 0.0], 120.0)
+        assert out.len() == 1 && out[0].pitch == 67
+    }
+}
+
+// A track with Ornaments, whose panel is open.
+priv fn ornament_rig() -> (Rig, u32, u32) {
+    let r = Rig.new()
+    let track = r.m.song.project().tracks[0].id
+    r.m.song.set_instrument(track, catalog.SYNTH)
+    let id = r.m.song.add_effect(track, catalog.NOTE_ORNAMENTS, 0) ?? 0
+    r.m.dock = .Some(Dock { track, device: id })
+    (move r, track, id)
+}
+
+test "ornament line sends its finished notes past the effects on notes" {
+    let (r, track, _) = ornament_rig()
+    r.m.live_play.ornament.preview = .Some(3)
+    let words = r.m.sound_phrase()
+    // The track is negative: in the effect each of these notes would get a trill of its own.
+    assert words[0] == -track.to_f64() && words.len() > 10
+}
+
+test "ornament line shows the last note of the cell that plays, not of the song" {
+    let (r, track, id) = ornament_rig()
+    assert r.m.song.add_note_clip(track, "Line", 0.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }]).is_some()
+    let row = r.m.song.add_row("One") ?? 0
+    let cell = r.m.song.set_cell_notes(row, track, "Cell", 4.0, [
+        notes.Note { start: 0.0, length: 1.0, pitch: 72 }
+        notes.Note { start: 2.0, length: 1.0, pitch: 74 }
+    ]) ?? 0
+    r.m.place(0.5, true)
+    let shown: Vec<i32> = []
+    // The song, the cell at its first and second note, and a track that the launcher has stopped.
+    for (now, progress) in [(0.0f64, 0.0f64), (cell.to_f64(), 0.1), (cell.to_f64(), 0.6), (-1.0, 0.0)] {
+        assert r.m.set_playing([track.to_f64(), now, progress, 0.0, 0.0, 0.0])
+        shown.push(if ornament_input(r.m, id) is .Some(n) { n.pitch } else { 0 })
+    }
+    assert shown == [60, 72, 74, 0]
+}
+
+test "ornament line has the scale of lengths from an eighth of a beat to sixteen beats" {
+    assert ornament_long_part(0.125) == 0.0 && ornament_long_part(16.0) == 1.0 && ornament_long_part(0.01) == 0.0
+    assert ornament_long_part(0.5) < ornament_long_part(1.0) && ornament_long_part(1.0) < ornament_long_part(2.0)
+}
+
+test "ornament line measures a key from its press to its end, after a rest without frames" {
+    let (r, track, id) = ornament_rig()
+    r.m.track = .Some(track)
+    r.m.picked = []
+    r.wait(1)
+    // Nothing was drawn for three seconds. The key is down for half a second, which is a beat.
+    r.t += 3_000_000_000
+    r.m.live_play.held[60] = true
+    r.m.ornament_key(60, true)
+    r.wait(1)
+    r.t += 484_000_000
+    r.m.live_play.held[60] = false
+    r.m.ornament_key(60, false)
+    r.wait(1)
+    let .Some(n) = ornament_input(r.m, id) else { assert false; return }
+    assert n.pitch == 60 && (n.length * 60.0 / r.m.bpm().at(0.0) - 0.5).abs() < 0.001
+}
+
+test "ornament line leaves a menu open when the focus goes from an ornament to it" {
+    let (r, _, _) = ornament_rig()
+    r.m.live_play.ornament.preview = .Some(3)
+    r.m.menu = .Choice { index: catalog.ORNAMENT_KIND, x: 300.0, y: 300.0 }
+    let _ = on(mut r.m, Msg.HearOrnament { kind: .None }, ui.Cmds.new())
+    assert r.m.menu is .Choice { .. } && r.m.live_play.ornament.preview.is_none()
+}

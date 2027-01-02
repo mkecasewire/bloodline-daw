@@ -48,6 +48,7 @@ pub struct LivePlay {
     pub held: [bool; 128] = [false; 128]
     pub repeat: Repeat = Repeat {}
     echoes: EchoLights = EchoLights {}
+    ornament: OrnamentHand = OrnamentHand {}
     canon: CanonHand = CanonHand {}
     smooth: SmoothHand = SmoothHand {}
 }
@@ -263,6 +264,7 @@ pub fn app_live_note(handle: u64, pitch: u32, velocity: f64, on: bool) -> bool {
     if pitch > 127 { return false }
     s.model.live_play.held[pitch.to_u64()] = on
     s.model.smooth_key(pitch, on)
+    s.model.ornament_key(pitch, on)
     if on { s.model.start_echo_light() }
     if on { s.model.hear_velocity(s.model.live_track(), velocity); s.model.dice_key(pitch); s.model.press_style(pitch); s.model.explain_silent_key(pitch); s.model.face.phase_live_at = s.model.clock.now }
     if on && pitch >= catalog.DRUM_FIRST && pitch < catalog.DRUM_FIRST + catalog.DRUM_PADS && s.model.open_drums().is_some() {

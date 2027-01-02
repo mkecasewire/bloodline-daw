@@ -241,6 +241,7 @@ pub enum Msg {
     SynthShow { event: poraui.ChartEvent }
     BassPath { msg: BassPathMsg }
     InspectHarmony { event: poraui.ChartEvent }
+    HearOrnament { kind: Option<u64> }
     Spectrum { on: bool }
     Touch { area: Area, t: Touch }
     Hover { grab: Grab, at: ui.Rect = ui.Rect.zero() }

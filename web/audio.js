@@ -900,9 +900,9 @@ export function createAudio({ store, readPlan, onState, onSound, report, onPrevi
       return Promise.all(answers)
     },
 
-    /** Starts or ends a note played by hand, in the next block of the engine. See `bl_live`. */
-    live(track, pitch, velocity, on, outside = false) {
-      sendLive({ type: 'live', track, pitch, velocity, on, midi: outside ? midi : 0 })
+    /** Starts or ends a note played by hand, in the next block of the engine. See `bl_live`. `past` skips the effects on notes. */
+    live(track, pitch, velocity, on, outside = false, past = false) {
+      sendLive({ type: 'live', track, pitch, velocity, on, midi: outside ? midi : 0, ...(past && { past }) })
     },
 
     /** Says that a synth outside the computer plays a note, for the effects that take their notes from its track. */

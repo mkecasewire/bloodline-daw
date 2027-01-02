@@ -1,7 +1,7 @@
 // Plays a few notes on a track while somebody looks for a sound. The app writes them with `app_sound_phrase`.
 
 /**
- * `read()` gives the track, the seconds to wait, and rows of start and length in seconds, pitch and velocity by their start.
+ * `read()` gives the track (negative for notes that are to go past its effects on notes), the seconds to wait, and rows of start and length in seconds, pitch and velocity by their start.
  * `play(track, pitch, velocity, on)` starts or ends a note.
  */
 export function createPhrase({ read, play, now = () => performance.now(), later = setTimeout, cancel = clearTimeout }) {

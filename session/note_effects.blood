@@ -225,6 +225,11 @@ pub fn play_notes(kind: notefx.Kind, xs: [notes.Note], values: [f64], origin: f6
     play_through(kind, xs, values, [], origin, to, Tempo.steady(120.0))
 }
 
+/// Play one key at the local tempo in the song's scale for the Ornaments panel.
+pub fn Session.ornament_output(s: Session, n: notes.Note, values: [f64], bpm: f64) -> Vec<notes.Note> {
+    play_through(.Ornaments, [n], values, [(notefx.SONG_HARMONY, harmonies(s.p, false))], 0.0, n.length, Tempo.steady(bpm))
+}
+
 // The same with settings that follow the song.
 priv fn play_through(kind: notefx.Kind, xs: [notes.Note], values: [f64], courses: [(u32, Vec<(f64, f64)>)], origin: f64, to: f64, pace: Tempo) -> Vec<notes.Note> {
     let .Some(fx) = notefx.Effect.new(kind, FRAMES) else { return [] }

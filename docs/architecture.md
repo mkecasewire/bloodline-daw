@@ -2041,7 +2041,7 @@ app_escape(h)                                    does what Escape does, for Canc
 app_samples(h, json: [u8]) -> bool               news of the person's sample folders; false and no change if it is damaged
 app_samples_marks(h, mut out: [u8]) -> u32       JSON of the stars and the sounds used last; bytes needed, writes only if `out` is large enough
 app_samples_marks_load(h, json: [u8]) -> bool    takes it back; false and no change if it is damaged
-app_sound_phrase(h, mut out: [f64]) -> u32        the notes for request `236`: track, seconds to wait, then rows of start and length in seconds, pitch, velocity; without a tried sound, the home key of the open Bloodsynth, and 0 for any other
+app_sound_phrase(h, mut out: [f64]) -> u32        the notes for request `236`: track, seconds to wait, then rows of start and length in seconds, pitch, velocity; without a tried sound, the home key of the open Bloodsynth, or the ornament that is pointed at, and 0 for any other. A negative track: the notes are finished and go past its effects on notes
 app_ear_best(h, packed: f64) -> bool             the best results of the ear games, as request 385 sent them; false and no change for another number
 app_ear_rounds(h, mut out: [u8]) -> u32         JSON of the last ten finished rounds of each ear game; bytes needed, writes only if `out` is large enough
 app_ear_rounds_load(h, json: [u8]) -> bool      takes it back; false and no change if it is damaged
