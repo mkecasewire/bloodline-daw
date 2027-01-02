@@ -115,3 +115,21 @@ test "releasing Bright restores the exact Forge curve and the panel value" {
     assert forge_columns(h) == exact
     assert close_surface(h)
 }
+
+test "a corner of the star in the window of Bloodsynth goes along with the pointer" {
+    let h = open_surface(1280.0, 720.0, false)
+    let id = forge_add(h)
+    let header = [0u32; 32]
+    assert app_face_open(h, id, BLOODSYNTH_FACE.0.to_f32(), BLOODSYNTH_FACE.1.to_f32(), true) && app_face_front(h, 1)
+    let _ = step_surface(h, 1, 0, 0, 0, 0, mut header)
+    let (x0, y0) = bloodsynth_star_at(1, forge_value(h, id, catalog.BLOODSYNTH_BRIGHT))
+    let (x1, y1) = bloodsynth_star_at(1, 0.9)
+    let (a0, b0) = (((BLOODSYNTH_STAR_X + x0) * 16.0).to_i32(), ((BLOODSYNTH_STAR_Y + y0) * 16.0).to_i32())
+    let (a1, b1) = (((BLOODSYNTH_STAR_X + x1) * 16.0).to_i32(), ((BLOODSYNTH_STAR_Y + y1) * 16.0).to_i32())
+    let _ = step_surface(h, 2, 4, 0, a0, b0, mut header)
+    let _ = step_surface(h, 3, 3, 0, a1, b1, mut header)
+    let _ = step_surface(h, 4, 5, 0, a1, b1, mut header)
+    let bright = forge_value(h, id, catalog.BLOODSYNTH_BRIGHT)
+    assert std.f64.abs(bright - 0.9) < 0.01
+    assert close_surface(h)
+}

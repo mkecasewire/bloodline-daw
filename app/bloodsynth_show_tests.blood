@@ -20,6 +20,8 @@ priv fn star_touch(mut m: Model, id: u32, phase: Phase, index: u64, value: f64) 
 test "a corner of the Bloodsynth star equals its setting" {
     let (x, y) = bloodsynth_star_at(1, 0.75)
     assert std.f64.abs(bloodsynth_star_value(1, x, y) - 0.75) < 0.0001
+    // PoraUI draws the rim 6 px from the edge of the chart, and the names stand outside it.
+    assert bloodsynth_star_chart() * 0.5 - 6.0 == std.f64.hypot(bloodsynth_star_at(0, 1.0).0 - BLOODSYNTH_STAR_W * 0.5, bloodsynth_star_at(0, 1.0).1 - BLOODSYNTH_STAR_H * 0.5)
     let made = bloodsynth_star_made()
     assert made[0] == catalog.BLOODSYNTH_PARAMS[catalog.BLOODSYNTH_TIGHT.to_u64()].default
     assert made[1] == catalog.BLOODSYNTH_PARAMS[catalog.BLOODSYNTH_BRIGHT.to_u64()].default

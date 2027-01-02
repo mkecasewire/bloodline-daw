@@ -68,8 +68,11 @@ pub fn bloodsynth_star_reach() -> f64 {
         if across > 0.02 { r = std.f64.min(r, (BLOODSYNTH_STAR_W * 0.5 - beside) / across - STAR_NAME_GAP) }
         r = std.f64.min(r, (BLOODSYNTH_STAR_H * 0.5 - STAR_TICK_H) / std.f64.max(0.2, std.f64.abs(y)) - STAR_NAME_GAP * 0.4)
     }
-    std.f64.max(16.0, r)
+    std.f64.floor(std.f64.max(16.0, r))
 }
+
+/// The side of the chart. Without names of its own PoraUI draws the rim 6 px from the edge, and that has to be `bloodsynth_star_reach`.
+pub fn bloodsynth_star_chart() -> f64 { 2.0 * (bloodsynth_star_reach() + 6.0) }
 
 // Spoke names in the Forge's light ink. PoraUI's own names follow the light theme and vanish on this dark face.
 priv fn star_names(mut v: ui.View<Msg>) {
@@ -147,22 +150,25 @@ pub fn draw_bloodsynth_star(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         ]
         poraui.core.ChartFormat.Fixed { places: 2 }
     ).with_range(.Some(0.0), .Some(1.0))
+    let side = bloodsynth_star_chart()
     let spec = poraui.Radar {
-        size: BLOODSYNTH_STAR_H.to_f32(), width: BLOODSYNTH_STAR_W.to_f32(), levels: 4, fill: true, points: true
+        size: side.to_f32(), width: side.to_f32(), levels: 4, fill: true, points: true
         axes: false, legend: false, tooltip: true, animate: false, ground: .Some(pora(FORGE_PANEL))
     }
     v.col("star", ui.Box { w: px(BLOODSYNTH_STAR_W), gap: 8.0 }) { mut v =>
         v.stack("plot", ui.Box { w: px(BLOODSYNTH_STAR_W), h: px(BLOODSYNTH_STAR_H) }) { mut v =>
             // Texts of this plot stand before its parts: what comes after a part is not painted.
             star_names(mut v)
-            poraui.radar_chart(mut v, "radar", "Character of the sound", data, m.forge.radar, pora_theme(m), spec, { event =>
-                Msg.Instrument { msg: .Bloodsynth { msg: .Chart { event } } }
-            })
-            v.stack("hold", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                v.describe(0, "Character of the sound")
-                let id = x.id
-                v.on_input(|move e| { if e.kind is .Down { button: .Right, .. } { .Pass } else { pointer(m, e, .Star { id }) } })
+            at_place(mut v, 0, (BLOODSYNTH_STAR_W - side) * 0.5, (BLOODSYNTH_STAR_H - side) * 0.5) { mut v =>
+                poraui.radar_chart(mut v, "radar", "Character of the sound", data, m.forge.radar, pora_theme(m), spec, { event =>
+                    Msg.Instrument { msg: .Bloodsynth { msg: .Chart { event } } }
+                })
             }
+            // Above the chart, which is there for the eyes, the keyboard and screen readers.
+            let id = x.id
+            v.rect("hold", ui.Box { w: .Fill, h: .Fill })
+            v.decorative()
+            v.on_input(|move e| { if e.kind is .Down { button: .Right, .. } { .Pass } else { pointer(m, e, .Star { id }) } })
         }
         forge_button(mut v, "made", "As made", star_is_made(now, made), 100.0, 26.0, Msg.Instrument { msg: .Bloodsynth { msg: .AsMade } })
         v.describe(ui.SELECTABLE, "Put Tight, Bright, Warm, Grit and Punch back as the sound was made")
