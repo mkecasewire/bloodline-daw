@@ -28,16 +28,21 @@ priv fn sort_label(name: str, order: SetsOrder, now: SetsOrder) -> str {
     if now == order { "Sorted by $name. Click to turn the order round" } else { "Sort by $name" }
 }
 
-/// What a screen reader hears after the name of a set.
-priv fn row_said(r: LiveRow, brought: bool) -> str {
-    let audio = if !r.read { "" } else if !r.why.is_empty() { "" } else if r.there + r.missing == 0 { "none" } else if r.missing == 0 { "all ${r.there}" } else { "${r.missing} of ${r.there + r.missing} missing" }
-    let plugins = if !r.read || !r.why.is_empty() { "" } else if !r.plugins.is_empty() { "${r.plugins.len()} missing" } else if r.unchecked > 0 { "${r.unchecked} not checked" } else { "" }
+// Why a set cannot be read, or what it lacks.
+priv fn live_row_notes(r: LiveRow, brought: bool) -> str {
     let notes: Vec<str> = []
     if !r.why.is_empty() { notes.push("Not readable: ${r.why}.") }
     if !r.plugins.is_empty() { notes.push("Missing: ${some_names(r.plugins)}.") }
     if !r.lost.is_empty() { notes.push("Left out: ${std.text.join(r.lost, " ")}") }
     if brought { notes.push("Imported.") }
-    let more = std.text.join(notes, " ")
+    std.text.join(notes, " ")
+}
+
+/// What a screen reader hears after the name of a set.
+priv fn row_said(r: LiveRow, brought: bool) -> str {
+    let audio = if !r.read { "" } else if !r.why.is_empty() { "" } else if r.there + r.missing == 0 { "none" } else if r.missing == 0 { "all ${r.there}" } else { "${r.missing} of ${r.there + r.missing} missing" }
+    let plugins = if !r.read || !r.why.is_empty() { "" } else if !r.plugins.is_empty() { "${r.plugins.len()} missing" } else if r.unchecked > 0 { "${r.unchecked} not checked" } else { "" }
+    let more = live_row_notes(r, brought)
     std.text.join([y.clone() for y in [r.day.clone(), audio, plugins, more] if !y.is_empty()], ", ")
 }
 
@@ -66,6 +71,13 @@ priv fn name_table(mut v: ui.View<Msg>, m: Model) {
                 let at = x.shown[pos]
                 let r: view LiveRow = x.rows[at]
                 v.stack_ix(at, ui.Box { w: .Fill, h: px(SET_H) }) { mut v =>
+                    // The table of PoraUI draws no second line. The folder gives way to what is wrong. What a box paints itself comes before what is in it.
+                    let ink = if x.ticks.contains("$at") { TEXT } else { DIM_TEXT }
+                    let more = live_row_notes(r, x.brought.contains(at))
+                    let wide = sets_w(m) - 40.0
+                    let folder_w = if more.is_empty() { wide } else { wide * 0.4 }
+                    write(mut v, r.folder, 12.0, 32.0, folder_w - 8.0, 13.0, ink, ui.Font.sized(10.5, 0))
+                    if !more.is_empty() { write(mut v, more, 12.0 + folder_w, 32.0, wide - folder_w, 13.0, ink, ui.Font.sized(10.5, 0)) }
                     v.button_box("open", "Import ${r.name}", .Fill, .Fill, clear, Msg.LiveSets { msg: .Table { event: .Pick { index: pos } } })
                     v.describe(0, row_said(x.rows[at], x.brought.contains(at)))
                 }
@@ -79,12 +91,7 @@ fn live_item(r: LiveRow, at: u64, brought: bool) -> poraui.Item {
     let name = "${r.name}${if r.copies == 0 { "" } else { "  + ${ableton.count(r.copies, "backup")}" }}"
     let audio = if !r.read { "" } else if !r.why.is_empty() { "" } else if r.there + r.missing == 0 { "none" } else if r.missing == 0 { "all ${r.there}" } else { "${r.missing} of ${r.there + r.missing} missing" }
     let plugins = if !r.read || !r.why.is_empty() { "" } else if !r.plugins.is_empty() { "${r.plugins.len()} missing" } else if r.unchecked > 0 { "${r.unchecked} not checked" } else { "" }
-    let notes: Vec<str> = []
-    if !r.why.is_empty() { notes.push("Not readable: ${r.why}.") }
-    if !r.plugins.is_empty() { notes.push("Missing: ${some_names(r.plugins)}.") }
-    if !r.lost.is_empty() { notes.push("Left out: ${std.text.join(r.lost, " ")}") }
-    if brought { notes.push("Imported.") }
-    let more = std.text.join(notes, " ")
+    let more = live_row_notes(r, brought)
     let detail = if more.is_empty() { r.folder.clone() } else { "${r.folder}  $more" }
     let status: Option<poraui.core.Color> = if !r.why.is_empty() || r.missing > 0 || !r.plugins.is_empty() { .Some(.Danger) } else if r.complete() { .Some(.Success) } else { .None }
     poraui.Item {

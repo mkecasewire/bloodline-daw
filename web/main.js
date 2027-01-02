@@ -2574,8 +2574,16 @@ function perform(effect, argument) {
       return settle(liveSets.stop(!!argument))
     case EFFECT.openFoundSet:
       return enqueue(trackCard.around(async () => {
-        const found = await liveSets.open(argument)
-        if (found) await openLiveSet(found.file, found.search)
+        const { exports, handle } = ui
+        try {
+          const found = await liveSets.open(argument)
+          if (found) await openLiveSet(found.file, found.search)
+        } catch (error) {
+          // The app goes on with the next ticked set.
+          exports.app_live_missed(handle, false)
+          ui.wake()
+          throw error
+        }
       }))
     case EFFECT.readSetCopies:
       return liveSets.readCopies()
@@ -5506,7 +5514,10 @@ async function openLiveSet(file, beside, point) {
         progress: (share) => trackCard.tell(`Reading ${file.name} · ${Math.floor(share * 100)}%`),
       })
       if (handle !== ui.handle) return
-      if (cancel.signal.aborted) return status(`Stopped reading ${file.name}. Nothing was imported.`)
+      if (cancel.signal.aborted) {
+        exports.app_live_missed(handle, true)
+        return status(`Stopped reading ${file.name}. Nothing was imported.`)
+      }
     }
   } catch (error) {
     if (error instanceof WebAssembly.RuntimeError) return onAppError(error)

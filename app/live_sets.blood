@@ -11,7 +11,7 @@ priv const READ_COPIES: u32 = 203
 // More than anybody has, and still quick to sort.
 priv const MAX_SETS: u64 = 20000
 priv const MAX_SETS_JSON: u64 = 16777216
-priv const SET_H: f64 = 40.0
+priv const SET_H: f64 = 48.0
 priv const SETS_TOP: f64 = 156.0
 priv const SETS_FOOT: f64 = 44.0
 
@@ -233,6 +233,13 @@ pub fn Model.next_live_set(mut m: Model, imported: bool) {
     m.open_found_set(next)
 }
 
+/// The host could not read the set it was asked for: goes on with the next ticked one, or forgets the rest if the person stopped it.
+pub fn Model.miss_live_set(mut m: Model, stopped: bool) {
+    if stopped { m.live_sets.queue.clear() }
+    m.next_live_set(false)
+    m.stale = true
+}
+
 /// Whether nothing that was looked for is missing.
 pub fn LiveRow.complete(r: LiveRow) -> bool { r.read && r.why.is_empty() && r.missing == 0 && r.plugins.is_empty() }
 
@@ -345,6 +352,14 @@ pub fn app_live_sets(handle: u64, json: [u8]) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     s.model.live_sets_news(json)
+}
+
+/// The host could not read the set of request 202, or the person stopped it.
+@export("app_live_missed")
+pub fn app_live_missed(handle: u64, stopped: bool) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.miss_live_set(stopped)
 }
 
 // Reading one set

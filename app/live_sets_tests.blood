@@ -169,6 +169,12 @@ test "a broken set is a line with its reason" {
     let .Some(row) = r.m.live_sets.table.view().item(at) else { assert false; return }
     assert row.detail.contains("the file is damaged")
     assert r.controls("Import Broken").len() == 1
+    // Painted as well as read aloud, like what other sets lack. Only the painted line has the folder.
+    let bytes = Vec.filled<u8>(200000, 0)
+    let n = r.s.copy_text(mut bytes).to_u64()
+    let text = std.text.from_utf8_lossy(bytes[0..n])
+    assert text.contains("D:/Sets/Broken Project")
+    for part in ["Not readable: the file is damaged.", "Missing: Serum."] { assert text.split(part).len() == 3 }
 }
 
 test "ticked sets are imported one after the other" {
@@ -215,4 +221,16 @@ test "a refused set advances the queue and only a finished import counts" {
     assert r.m.live_sets.brought.is_empty()
     assert r.m.build_live([])
     assert r.m.live_sets.brought == [1u64] && r.m.live_sets.ticks == ["0"]
+}
+
+test "a set that the host cannot read is skipped, and after a stop no other one opens" {
+    let r = some_sets()
+    r.m.live_sets.ticks = ["0", "1", "2"]
+    r.m.import_ticked_sets()
+    r.m.miss_live_set(false)
+    assert asked_of(r.m, OPEN_FOUND_SET) == [0.0, 2.0]
+    r.m.miss_live_set(true)
+    assert asked_of(r.m, OPEN_FOUND_SET) == [0.0, 2.0] && r.m.live_sets.queue.is_empty() && r.m.live_sets.brought.is_empty()
+    assert r.m.open_live("Dropped", std.bytes.of_str("<Ableton><LiveSet><Tracks><MidiTrack/></Tracks></LiveSet></Ableton>")) && r.m.build_live([])
+    assert asked_of(r.m, OPEN_FOUND_SET) == [0.0, 2.0] && r.m.live_sets.brought.is_empty()
 }
