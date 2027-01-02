@@ -79,12 +79,12 @@ pub fn harsh_strongest(bars: [HarshBar]) -> Vec<HarshBar> {
         if left && right { found.push(bars[i].clone()) }
     }
     found.sort_by { a, b => b.stick.cmp(a.stick) }
-    if found.len() > 3 { found = found[..3].to_vec() }
     // One whistle is one bar: keep a neighbour only if it is another peak.
     let kept: Vec<HarshBar> = []
     for b in found {
         let near = kept.any { k => std.f64.abs(std.f64.log2(k.hz / b.hz)) < 0.45 }
         if !near { kept.push(b.clone()) }
+        if kept.len() == 3 { break }
     }
     move kept
 }
@@ -120,9 +120,9 @@ pub fn Model.hear_harsh(mut m: Model, x: session.Device, values: [f32]) {
     let heard = m.heard(x)
     let bars = harsh_bars(values, heard.params[catalog.SOFT_OVER], heard.params[catalog.SOFT_FROM_HZ], heard.params[catalog.SOFT_TO_HZ])
     if bars.is_empty() { return }
-    if harsh_unchanged(m, bars) { return }
-    let (labels, series, notes) = harsh_series(bars)
     let names = [ "${std.f64.round(b.hz).to_u32()} Hz ${b.name}" for b in harsh_strongest(bars) ]
+    if harsh_unchanged(m, bars, names) { return }
+    let (labels, series, notes) = harsh_series(bars)
     if m.harsh is .Some(_) {
         let .Some(kept) = std.mem.replace(mut m.harsh, .None) else { return }
         let h = std.Box.into_inner(move kept)
@@ -142,11 +142,11 @@ pub fn Model.hear_harsh(mut m: Model, x: session.Device, values: [f32]) {
     }
 }
 
-priv fn harsh_unchanged(m: Model, bars: [HarshBar]) -> bool {
+priv fn harsh_unchanged(m: Model, bars: [HarshBar], names: [str]) -> bool {
     let .Some(kept) = m.harsh else { return false }
     let h = kept.view()
     let .Some(data) = h.data else { return false }
-    if data.len() != bars.len() { return false }
+    if data.len() != bars.len() || h.names.view_of() != names { return false }
     for i in 0..bars.len() {
         let b = bars[i]
         let want_around = if b.sticks { std.f64.NAN } else { std.f64.max(0.0, b.stick - b.cut) }

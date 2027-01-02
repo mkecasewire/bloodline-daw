@@ -54,3 +54,20 @@ test "Strength at 0 cuts nothing" {
     let bars = harsh_bars(values, 8.0, 200.0, 16_000.0)
     for b in bars { assert b.cut < 0.05 }
 }
+
+test "Harshness fills all three labels after suppressing a neighbour" {
+    let bars = [HarshBar { hz: harsh_bar_hz(i), stick: 0.0, cut: 0.0, name: "", sticks: false } for i in 0..fx.SOFTEN_BARS]
+    for i in [25u64, 27, 34, 40] { bars[i].sticks = true; bars[i].stick = 50.0 - i.to_f64() }
+    let peaks = harsh_strongest(bars)
+    assert peaks.len() == 3 && peaks[0].hz == bars[25].hz && peaks[1].hz == bars[34].hz && peaks[2].hz == bars[40].hz
+}
+
+test "a peak changing pitch within its bar invalidates its cached name" {
+    let r = Rig.empty()
+    let bars: Vec<HarshBar> = [HarshBar { hz: 1000.0, stick: 12.0, cut: 2.0, name: "B5", sticks: true }]
+    let (labels, series, _) = harsh_series(bars)
+    let data = poraui.ChartData.new(labels, series, .Decimal)
+    r.m.harsh = .Some(std.Box.new(HarshChart { names: ["1000 Hz B5"], data: .Some(move data) }))
+    assert harsh_unchanged(r.m, bars, ["1000 Hz B5"])
+    assert !harsh_unchanged(r.m, bars, ["1100 Hz C#6"])
+}
