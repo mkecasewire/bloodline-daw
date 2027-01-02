@@ -307,6 +307,9 @@ test('versions are named, compared, copied, backed up and brought back, with the
   await addVersions(from)
   await from.app()
   await from.versionList()
+  // Only the newest day is open.
+  await from.page.getByRole('button', { name: /^\d+\/\d+\/\d+$/ }).click({ force: true })
+  await expect(from.page.locator('button[aria-label="Name…"]')).toHaveCount(3)
   // The oldest is the last in the list.
   await from.page.locator('button[aria-label="Name…"]').last().click({ force: true })
   await from.page.getByRole('textbox', { name: 'Name of the version' }).fill('Slow one')
@@ -367,7 +370,10 @@ test('versions are named, compared, copied, backed up and brought back, with the
   }
   await to.press('Close')
   await to.versionList()
-  await to.page.locator('button[aria-label="Restore"]').last().click({ force: true })
+  await to.page.getByRole('button', { name: /^\d+\/\d+\/\d+$/ }).click({ force: true })
+  // The named one stands over the other of its day.
+  await expect(to.page.locator('button[aria-label="Rename…"]')).toHaveCount(1)
+  await to.page.locator('button[aria-label="Restore"]').nth(-2).click({ force: true })
   await expect(to.page.locator('button[aria-label="Restore"]')).toHaveCount(0)
   await to.press('Play (Space)')
   await expect(to.page.locator('button[aria-label^="Stop"], button[aria-label^="Pause"]').first()).toBeAttached()
