@@ -6,7 +6,7 @@ priv fn reed_advance(turn: f64, dt: f64, pressure: f64, down: bool) -> f64 {
     std.f64.fract(turn + dt * pressure / 6.0)
 }
 
-priv fn Model.tick_reeds(mut m: Model, elapsed: f64) {
+fn Model.tick_reeds(mut m: Model, elapsed: f64) {
     if m.rotor.still || m.face.device == 0 { return }
     let .Some(x) = m.song.device(m.face.device) else { return }
     if x.kind != catalog.REEDBOX || !x.on || !m.grand_keys_down(x).any({ key => key }) { return }
