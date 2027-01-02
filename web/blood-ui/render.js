@@ -1,5 +1,5 @@
 import {
-  STRIDE, QUAD, QUAD_KIND, STROKE, STROKE_KIND, TRI, CAP_ROUND, CAP_DASH, RUN, CLIP, BINDING, FACE, ROLE,
+  STRIDE, QUAD, QUAD_KIND, STROKE, STROKE_KIND, TRI, TRI_SHARP, CAP_ROUND, CAP_DASH, RUN, CLIP, BINDING, FACE, ROLE,
   CTRL_OVERLAY, QUAD_OVERLAY, QUAD_CLIP_INDEX, QUAD_FIELD_MARK, QUAD_OVERLAY_BAND_SHIFT, QUAD_OVERLAY_BAND_MASK, RUN_BANDED, RUN_CLIP_INDEX, RUN_OVERLAY, NO_CLIP,
 } from './abi.js'
 import { createChanges } from './changes.js' // Bloodline
@@ -1249,22 +1249,27 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
             ctx.fillStyle = col
             ctx.strokeStyle = col
           } else {
-            const mx = (bx + cx) / 2, my = (by + cy) / 2
-            const gradient = ctx.createLinearGradient?.(ax, ay, mx, my)
-            if (gradient) {
-              const [from, to] = decodeGradientStops(data, p + TRI.inkA, p + TRI.inkB)
-              gradient.addColorStop(0, from)
-              gradient.addColorStop(1, to)
-              ctx.fillStyle = gradient
-              ctx.strokeStyle = gradient
-            } else {
-              const col = inkA ? formatRgba(inkA) : formatRgba(inkB ?? inkC)
-              ctx.fillStyle = col
-              ctx.strokeStyle = col
-            }
+            // The corners differ along one direction across the whole triangle, so neighbours agree at the edge they share.
+            const corners = [[ax, ay, inkA, TRI.inkA], [bx, by, inkB, TRI.inkB], [cx, cy, inkC, TRI.inkC]]
+              .sort((a, b) => (a[2]?.[3] ?? 0) - (b[2]?.[3] ?? 0))
+            const [low, , high] = corners
+            const ua = inkA?.[3] ?? 0, ub = (inkB?.[3] ?? 0) - ua, uc = (inkC?.[3] ?? 0) - ua
+            const area = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay)
+            const gx = (ub * (cy - ay) - uc * (by - ay)) / area, gy = (uc * (bx - ax) - ub * (cx - ax)) / area
+            const far = ((high[2]?.[3] ?? 0) - (low[2]?.[3] ?? 0)) / (gx * gx + gy * gy)
+            const [endX, endY] = [low[0] + gx * far, low[1] + gy * far]
+            // Corners that differ only in colour have no such direction: from the first corner to the middle of the other two.
+            const planar = Number.isFinite(endX) && Number.isFinite(endY)
+            const gradient = planar ? ctx.createLinearGradient(low[0], low[1], endX, endY) : ctx.createLinearGradient(ax, ay, (bx + cx) / 2, (by + cy) / 2)
+            const [from, to] = planar ? decodeGradientStops(data, p + low[3], p + high[3]) : decodeGradientStops(data, p + TRI.inkA, p + TRI.inkB)
+            gradient.addColorStop(0, from)
+            gradient.addColorStop(1, to)
+            ctx.fillStyle = gradient
+            ctx.strokeStyle = gradient
           }
           ctx.fill()
-          ctx.stroke()
+          // Inner edges of a mesh are sharp. A line around them would be painted twice, which shows as stripes in a pale fill.
+          if ((flags & TRI_SHARP) !== TRI_SHARP) ctx.stroke()
         } finally {
           ctx.restore()
         }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { NO_CLIP, QUAD, QUAD_OVERLAY, STRIDE, TRI } from './blood-ui/abi.js'
+import { NO_CLIP, QUAD, QUAD_OVERLAY, STRIDE, TRI, TRI_SHARP } from './blood-ui/abi.js'
 import { labels, renderer } from './blood-ui/render.js'
 
 /** Replaces a global for one test. Node 20 has no `navigator`, and no Node has a `location`. */
@@ -273,4 +273,33 @@ test('a triangle of a canvas is filled on Canvas 2D', async (t) => {
     strokes: new Uint8Array(0), strokeCount: 0, tris: new Uint8Array(data.buffer), triCount: 1, runs: [],
   }, 500, 500, 1, { baseInk, overlayInk })
   assert.equal([back, baseInk].some((ink) => ink.calls.some(([name]) => name === 'fill')), true, 'the triangle is painted')
+})
+
+test('a pale mesh has no lines at its inner edges, and its fade runs on from one triangle to the next', async (t) => {
+  set(t, 'location', { search: '' })
+  const fades = []
+  const fade = (...at) => { fades.push(at.map(Math.round)); return { addColorStop() {} } }
+  const pen = () => new Proxy(ink(), { get: (target, name) => name === 'createLinearGradient' ? fade : target[name] })
+  const [back, over, baseInk, overlayInk] = [pen(), pen(), pen(), pen()]
+  const canvas = (context) => ({ getContext: () => context, cloneNode: () => canvas(context), replaceWith() {} })
+  const [, draw] = await renderer(canvas(back), () => {}, canvas(over))
+  const data = new DataView(new ArrayBuffer(2 * STRIDE.tri))
+  // A square in two triangles, half opaque at the top and clear at the bottom.
+  const [top, clear] = [0x3800, 0]
+  ;[[10, 10, 30, 10, 30, 40, [top, top, clear]], [10, 10, 30, 40, 10, 40, [top, clear, clear]]].forEach((tri, i) => {
+    const at = i * STRIDE.tri
+    tri.slice(0, 6).forEach((v, k) => data.setFloat32(at + TRI.a + 4 * k, v, true))
+    ;[TRI.inkA, TRI.inkB, TRI.inkC].forEach((off, k) => data.setUint16(at + off + 6, tri[6][k], true))
+    data.setUint32(at + TRI.meta, NO_CLIP, true)
+    data.setUint32(at + TRI.meta + 4, TRI_SHARP, true)
+  })
+  draw({
+    quads: new Uint8Array(0), count: 0, clips: new Uint8Array(0), clipCount: 0,
+    strokes: new Uint8Array(0), strokeCount: 0, tris: new Uint8Array(data.buffer), triCount: 2, runs: [],
+  }, 500, 500, 1, { baseInk, overlayInk })
+  const calls = [back, baseInk].flatMap((ink) => ink.calls.map(([name]) => name))
+  assert.equal(calls.filter((name) => name === 'fill').length, 2)
+  assert.equal(calls.includes('stroke'), false)
+  assert.deepEqual(fades.map(([, from, , to]) => [from, to]), [[40, 10], [40, 10]])
+  assert.ok(fades.every(([left, , right]) => left === right), 'straight up')
 })

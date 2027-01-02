@@ -1,9 +1,9 @@
 namespace app;
 
 test "without modulation Filter has no sweep band and either sign of envelope extends one side" {
-    assert sweep_band(1000.0, 0.0, 0.0) == (1000.0, 1000.0)
-    assert sweep_band(1000.0, 1.0, 2.0) == (500.0, 8000.0)
-    assert sweep_band(1000.0, -1.0, -2.0) == (125.0, 2000.0)
+    assert filter_sweep_band(1000.0, 0.0, 0.0) == (1000.0, 1000.0)
+    assert filter_sweep_band(1000.0, 1.0, 2.0) == (500.0, 8000.0)
+    assert filter_sweep_band(1000.0, -1.0, -2.0) == (125.0, 2000.0)
 }
 
 test "the Filter chart takes a cutoff drag and a resonance drag" {
@@ -21,4 +21,10 @@ test "the Filter chart takes a cutoff drag and a resonance drag" {
     let bottom = c.y + c.h
     r.drag(0, (x, bottom), (x, bottom - 20.0))
     assert shown_value(r, catalog.FLT_RESONANCE) > 0.0 && shown_value(r, catalog.FLT_CUTOFF) == cutoff
+}
+
+test "the Filter chart names its cutoff below the curve" {
+    let r = effects_rig()
+    add_named(mut r, "Filter")
+    assert painted_text(r).contains("1000 Hz")
 }
