@@ -3,6 +3,7 @@ namespace app;
 
 priv const CLICK_W: f64 = 340.0
 priv const CLICK_H: f64 = 360.0
+priv const CLICK_BAR_W: f64 = 320.0
 priv const CLICK_LOW_DB: f64 = -24.0
 priv const CLICK_HIGH_DB: f64 = 12.0
 
@@ -82,11 +83,31 @@ priv fn click_dots(mut v: ui.View<Msg>, m: Model) {
 }
 
 priv fn click_level(mut v: ui.View<Msg>, m: Model) {
-    let t = pora_theme(m)
-    v.stack("level", ui.Box { w: .Fill, h: px(52.0) }) { mut v =>
-        poraui.slider(mut v, "slider", "Metronome level", m.clicks.level.to_f32(), t, poraui.Slider {
-            min: CLICK_LOW_DB.to_f32(), max: CLICK_HIGH_DB.to_f32(), step: 1.0, width: 320.0, show_label: true
+    let level = m.clicks.level
+    let text = "${if level > 0.0 { "+" } else if level < 0.0 { "\u{2212}" } else { "" }}${level.abs().to_u32()} dB"
+    v.stack("level-label", ui.Box { w: .Fill, h: px(18.0) }) { mut v =>
+        write(mut v, "Metronome level: $text", 0.0, 2.0, CLICK_BAR_W, 14.0, TEXT, ui.Font.sized(12.0, 0))
+    }
+    v.stack("level", ui.Box { w: px(CLICK_BAR_W), h: px(24.0) }) { mut v =>
+        // PoraUI draws the slider. It tells neither a double click nor a screen reader what the level is, so the control above it does, and
+        // a control without a name is passed over by the keyboard.
+        poraui.slider(mut v, "slider", "", level.to_f32(), pora_theme(m), poraui.Slider {
+            min: CLICK_LOW_DB.to_f32(), max: CLICK_HIGH_DB.to_f32(), step: 1.0, width: CLICK_BAR_W.to_f32(), show_label: false
+            preview: if v.is_hovered(v.scope_id().child("press")) { .Hover } else { .Rest }
         }, |db| Msg.Click { msg: .Level { db: db.to_f64() } })
+        let clear = invisible(mut v)
+        v.button_box("press", "Metronome level", .Fill, .Fill, clear, Msg.Click { msg: .Level { db: level } })
+        // The middle of the handle stays 12 points away from either end.
+        let share = (level - CLICK_LOW_DB) / (CLICK_HIGH_DB - CLICK_LOW_DB)
+        describe_placed(mut v, (12.0 + share * (CLICK_BAR_W - 24.0)) / CLICK_BAR_W, text, "")
+        for (key, by) in [(ui.KeyIn.Right, 1.0f64), (.Up, 1.0), (.Left, -1.0), (.Down, -1.0), (.PageUp, 10.0), (.PageDown, -10.0), (.Home, -100.0), (.End, 100.0)] {
+            v.on_key(key, ui.Mods {}, Msg.Click { msg: .Level { db: level + by } })
+        }
+        v.on_drag(|e| {
+            if e.kind is .Cancel { return .None }
+            let at = std.f32.clamp((e.x - e.rect.x - 12.0) / std.f32.max(1.0, e.rect.w - 24.0), 0.0, 1.0).to_f64()
+            .Some(Msg.Click { msg: .Level { db: CLICK_LOW_DB + at * (CLICK_HIGH_DB - CLICK_LOW_DB) } })
+        })
         v.on_input(|move e| { if e.kind is .Down { button: .Left, clicks: 2 } { .Send(Msg.Click { msg: .Plain }) } else { .Pass } })
     }
 }

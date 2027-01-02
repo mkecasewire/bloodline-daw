@@ -8,7 +8,7 @@ priv fn choose_click(mut r: Rig, name: str) {
 }
 
 // The select keeps each choice in the value of its row, so a test finds it there.
-priv fn press_spoken(mut r: Rig, text: str) {
+priv fn spoken_place(r: Rig, text: str) -> (f64, f64, f64, f64) {
     let nodes = Vec.filled<ui.engine.A11yNode>(500, ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 })
     let names = Vec.filled<u8>(20000, 0)
     let count = r.s.copy_controls(mut nodes).to_u64()
@@ -17,11 +17,16 @@ priv fn press_spoken(mut r: Rig, text: str) {
         let label = std.text.from_utf8_slice(names[n.label_at.to_u64()..n.label_at.to_u64() + n.label_len.to_u64()]) ?? ""
         let value = std.text.from_utf8_slice(names[n.value_at.to_u64()..n.value_at.to_u64() + n.value_len.to_u64()]) ?? ""
         if label == text || value == text {
-            r.click(0, n.x.to_f64() + n.w.to_f64() / 2.0, n.y.to_f64() + n.h.to_f64() / 2.0)
-            return
+            return (n.x.to_f64(), n.y.to_f64(), n.w.to_f64(), n.h.to_f64())
         }
     }
-    assert false
+    (-1.0, -1.0, 0.0, 0.0)
+}
+
+priv fn press_spoken(mut r: Rig, text: str) {
+    let (x, y, w, h) = spoken_place(r, text)
+    assert w > 0.0
+    r.click(0, x + w / 2.0, y + h / 2.0)
 }
 
 priv fn choose_when(mut r: Rig, name: str) {
@@ -138,4 +143,29 @@ test "the settings stay those of today, and a change while the song plays does n
     assert r.m.clicks.level == -6.0
     r.m.on_click(.Plain)
     assert r.m.clicks.level == 0.0 && r.m.clock.playing
+}
+
+test "a double click on the level sets the usual one, and single presses, drags and keys still change it" {
+    let r = Rig.new()
+    r.m.on_click(.Open)
+    r.redraw()
+    let (x, y, w, h) = r.control("Metronome level")
+    r.click(0, x + w * 0.1, y + h / 2.0)
+    let low = r.m.clicks.level
+    assert low < -15.0
+    r.drag(0, (x + w * 0.1, y + h / 2.0), (x + w * 0.9, y + h / 2.0))
+    assert r.m.clicks.level > 6.0
+    r.redraw()
+    r.m.effects.clear()
+    r.press(0, x + w * 0.1, y + h / 2.0)
+    assert r.m.clicks.level == low
+    r.send(5, 0, x + w * 0.1, y + h / 2.0)
+    r.click(0, x + w * 0.1, y + h / 2.0)
+    assert r.m.clicks.level == 0.0 && heard_choice(r)
+    // The arrow keys go on from there.
+    r.key(0, 63235.0)
+    assert r.m.clicks.level == 1.0
+    // A screen reader hears a slider and its dB.
+    let place: f64 = (12.0 + 25.0 / 36.0 * 296.0) / 320.0
+    assert spoken_place(r, "\u{1}slider\u{1}${std.f64.round(place * 100.0).to_u32()}\u{1}+1 dB\u{1}\u{1}$place").2 > 0.0
 }

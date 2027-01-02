@@ -6,6 +6,7 @@ import { copyChapters, copyDetails } from './chapters.js'
 import { openAlbum } from './album.js'
 import { convertApp, createConvertFiles } from './convert-files.js'
 import { createChordSound } from './chord-sound.js'
+import { toEars } from './to-ears.js'
 import { liveStems } from './stems.js'
 import { readScore } from './score.js'
 import { available, encode } from './encode.js'
@@ -4069,7 +4070,9 @@ function useClicks() {
 /** One click of the sound under the pointer, without changing the metronome. */
 function hearClickSound(sound) {
   const context = audio.context()
-  if (!context) return
+  // Clicks asked for while the output still waits would all sound at once later.
+  if (context.state !== 'running') return void context.resume().catch(() => {})
+  const ears = toEars(context)
   const from = context.currentTime
   const osc = context.createOscillator()
   const gain = context.createGain()
@@ -4079,7 +4082,7 @@ function hearClickSound(sound) {
   gain.gain.setValueAtTime(0.0001, from)
   gain.gain.exponentialRampToValueAtTime(0.2, from + 0.004)
   gain.gain.exponentialRampToValueAtTime(0.0001, from + (beep ? 0.08 : 0.05))
-  osc.connect(gain).connect(context.destination)
+  osc.connect(gain).connect(ears)
   osc.start(from)
   osc.stop(from + 0.1)
   if (wood) {
@@ -4088,7 +4091,7 @@ function hearClickSound(sound) {
     over.frequency.value = 1150 * 2.57
     overGain.gain.setValueAtTime(0.08, from)
     overGain.gain.exponentialRampToValueAtTime(0.0001, from + 0.04)
-    over.connect(overGain).connect(context.destination)
+    over.connect(overGain).connect(ears)
     over.start(from)
     over.stop(from + 0.05)
   }
