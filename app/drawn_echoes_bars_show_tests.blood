@@ -33,3 +33,39 @@ test "drawn echoes: silence hides a bar and the light follows the snapped delay"
     p[catalog.TAPS_LEVELS.to_u64()] = 50.0
     assert taps_there(p).len() == 5
 }
+
+test "drawn echoes: the light counts from the beginning of a sound, however long it is" {
+    let (r, id) = taps_rig()
+    r.m.check_watch()
+    let values = taps_params(r, id)
+    let loud = report_of(0.0, -6.0, -6.0, -6.0)
+    loud[PEAK_IN] = -3.0
+    // Each time in milliseconds: the peak of the report, and whether the echo after 0.375 s is lit.
+    let begin = 1000000000u64
+    for (ms, peak, lit) in [(0u64, -3.0f32, false), (100, -3.0, false), (200, -4.0, false), (380, -3.0, true), (480, -12.0, false), (600, -3.0, false), (980, -3.0, true), (1100, -3.0, false)] {
+        r.m.clock.now = begin + ms * 1000000
+        loud[PEAK_IN] = peak
+        assert r.m.measured_effect(id, loud)
+        assert echo_lit(r.m, values, 0, 120.0) == lit
+    }
+    // The held sound and the one that jumped up at 600 ms.
+    assert r.m.effect_meters.echo_starts.len() == 2
+}
+
+test "drawn echoes: a bar drawn to the bottom stays and can be drawn up again" {
+    let (r, id) = taps_rig()
+    r.m.w = 1800.0
+    r.redraw()
+    press_on(mut r, "Growing", 0)
+    let (left, top, _, _) = r.control("Side")
+    let w = echo_room(r.m) - 24.0
+    let h = taps_height(r.m) + CELL_H - 50.0
+    let x = left - 59.0 + 6.0
+    let y = top + 34.0
+    r.drag(0, (x + 1.0, y + h), (x + w - 1.0, y + h))
+    let low = taps_params(r, id)
+    assert taps_there(low).len() == 8
+    for k in taps_there(low) { assert low[catalog.TAPS_LEVELS.to_u64() + k] == 1.0 }
+    r.drag(0, (x + 1.0, y), (x + w - 1.0, y))
+    for k in taps_there(low) { assert taps_params(r, id)[catalog.TAPS_LEVELS.to_u64() + k] > 95.0 }
+}

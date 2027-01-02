@@ -1,0 +1,30 @@
+/// What the vocoder tells of its bands while someone looks.
+namespace vocoder
+
+priv fn band_hz(i: f64, count: f64) -> f64 { 80.0 * std.f64.pow(9000.0 / 80.0, i / (count - 1.0)) }
+
+test "the levels of the bands are those of the voice, moved by the shift, and of the sound to shape" {
+    for (count, at, other) in [(16.0f64, 3u64, 14u64), (32.0, 10, 30), (8.0, 2, 7)] {
+        let d = make(RATE, count)
+        assert d.set(4, 0.0)
+        let voice = sine(24_000, band_hz(at.to_f64(), count))
+        let sound = sine(24_000, band_hz(other.to_f64(), count))
+        // The voice goes up and down with the wave, so its shape stays a little below the peak of 0.5.
+        let _ = mono(mut d, sound, voice)
+        let seen: [f32; 64] = [0.0; 64]
+        d.watch(mut seen)
+        assert (seen[at] - 0.46).abs() < 0.03 && (seen[32 + other] - 0.5).abs() < 0.03
+        for i in 0..32u64 {
+            assert seen[i] <= seen[at] && seen[32 + i] <= seen[32 + other]
+            if i >= count.to_u64() { assert seen[i] == 0.0 && seen[32 + i] == 0.0 }
+        }
+    }
+    let d = make(RATE, 16.0)
+    // Two bands up.
+    assert d.set(3, 24.0 * std.f64.ln(112.5) / std.f64.ln(2.0) / 15.0)
+    let tone = sine(24_000, band_hz(4.0, 16.0))
+    let _ = mono(mut d, tone, tone)
+    let seen: [f32; 64] = [0.0; 64]
+    d.watch(mut seen)
+    assert (seen[6] - 0.46).abs() < 0.03 && seen[4] < 0.2 && (seen[36] - 0.5).abs() < 0.03
+}

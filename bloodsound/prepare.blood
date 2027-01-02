@@ -9,6 +9,14 @@ pub struct Tables {
     priv opening: Vec<Player> = []
     priv source: Vec<Family> = []
     priv noise: HvWarm = HvWarm {}
+    priv horn: HornWarm = HornWarm {}
+    priv ubs_noise: UbsNoiseWarm = UbsNoiseWarm {}
+    priv jazz_book: Vec<JazzBook> = []
+    priv piano_book: Vec<PianoBook> = []
+    priv book_chunk: u64 = 0
+    priv book_key: u64 = 0
+    priv book_at: u64 = 0
+    priv book_ready: bool = false
     priv key: u64 = 0
     priv ready: bool = false
     priv failed: bool = false
@@ -29,18 +37,65 @@ pub fn Waiting.new() -> Waiting { Waiting {} }
 /// Whether this player already has the requested choice.
 pub fn Family.chosen(i: Family) -> u64 { i.chosen }
 
-// A measured string or bar needs 350 ms of simulated noise. Run only part of it in each step.
+// A measured string or bar needs 350 ms of simulated noise. Run only part of it in each step, then read one table in each.
 priv fn noise_step(mut p: Player, mut work: HvWarm) -> bool {
     for s in mut p.patch {
         let rate = s.play.inner_rate()
         for v in mut s.play.inner.poly.voices {
             for c in mut v.contacts {
-                if c.tag is .Struck { return hv_prepare_step(mut c.struck.bank, rate, mut work) }
+                if c.tag is .Struck {
+                    let model = c.struck.spec.model
+                    return bank_step(mut c.struck.bank, rate, mut work) || struck_tables_step(model, mut c.struck.tables)
+                }
             }
         }
     }
-    for s in mut p.mandolin { let rate = s.play.inner_rate(); return hv_prepare_step(mut s.play.inner.bank, rate, mut work) }
-    for s in mut p.harpsichord { let rate = s.play.inner_rate(); return hv_prepare_step(mut s.play.inner.bank, rate, mut work) }
+    for s in mut p.mandolin {
+        let rate = s.play.inner_rate()
+        return bank_step(mut s.play.inner.bank, rate, mut work) || struck_tables_step(.Mandolin, mut s.play.inner.tables)
+    }
+    for s in mut p.harpsichord {
+        let rate = s.play.inner_rate()
+        return bank_step(mut s.play.inner.bank, rate, mut work) || struck_tables_step(.Harpsichord, mut s.play.inner.tables)
+    }
+    false
+}
+
+priv fn bank_step(mut bank: HvBank, rate: SampleRate, mut work: HvWarm) -> bool {
+    if bank.prepared { return false }
+    let _ = hv_prepare_step(mut bank, rate, mut work)
+    true
+}
+
+priv fn bass_step(mut p: Player, mut work: UbsNoiseWarm) -> bool {
+    for s in mut p.bass {
+        let rate = s.play.inner_rate()
+        if !s.play.inner.noise.prepared { let _ = ubs_noise_prepare_step(mut s.play.inner.noise, rate, mut work); return true }
+        s.play.inner.rate = rate
+        return s.play.inner.body_step()
+    }
+    false
+}
+
+// The measured tables of horns, winds, bowed strings and organs.
+priv fn horn_step(mut p: Player, mut w: HornWarm) -> bool {
+    for s in mut p.patch { let rate = s.play.inner_rate(); return s.play.inner.warm_step(StreamSpec { rate, seed: s.spec.seed, trace_s: 0.0 }, mut w) }
+    for s in mut p.accordion { return s.play.inner.table_step(mut w) }
+    for s in mut p.barrel { return s.play.inner.table_step(mut w) }
+    for s in mut p.pipes { return s.play.inner.table_step(mut w) }
+    false
+}
+
+// The filter between the clock of the model and that of the sound card.
+priv fn filter_step(mut p: Player) -> bool {
+    filter_part(mut p.patch) || filter_part(mut p.bass) || filter_part(mut p.harpsichord) || filter_part(mut p.organ)
+        || filter_part(mut p.chamber) || filter_part(mut p.accordion) || filter_part(mut p.barrel) || filter_part(mut p.pipes)
+        || filter_part(mut p.music_box) || filter_part(mut p.mandolin) || filter_part(mut p.jazz) || filter_part(mut p.felt)
+        || filter_part(mut p.modal) || filter_part(mut p.waveguide) || filter_part(mut p.rhodes) || filter_part(mut p.wurli)
+}
+
+priv fn filter_part<P>(mut streams: Vec<Stream<Resampled<P>>>) -> bool {
+    for s in mut streams { return s.play.table_step(s.spec.rate) }
     false
 }
 
@@ -57,29 +112,58 @@ priv fn piano_step(mut p: Player, first: u64) -> bool {
     false
 }
 
-priv fn waiting_player(id: str, hz: u32) -> Option<Player> {
+priv fn book_step(mut t: Tables, id: str) -> bool {
+    if t.book_ready { return false }
+    if id == "jazz_grand" {
+        if t.jazz_book.is_empty() { t.jazz_book.push(steinway_empty()); return true }
+        if steinway_step(mut t.jazz_book[0], mut t.book_chunk, mut t.book_key, mut t.book_at) { return true }
+        t.book_ready = true
+        return true
+    }
+    if id == "modal_grand" || id == "waveguide_grand" {
+        if t.piano_book.is_empty() { t.piano_book.push(concert_empty()); return true }
+        if concert_step(mut t.piano_book[0], mut t.book_chunk, mut t.book_key, mut t.book_at) { return true }
+        t.book_ready = true
+        return true
+    }
+    if id == "felt_upright" {
+        if t.piano_book.is_empty() { t.piano_book.push(upright_empty()); return true }
+        if upright_step(mut t.piano_book[0], mut t.book_chunk, mut t.book_key, mut t.book_at) { return true }
+        t.book_ready = true
+        return true
+    }
+    t.book_ready = true
+    false
+}
+
+priv fn waiting_player(mut t: Tables, id: str, hz: u32) -> Option<Player> {
     let rate = SampleRate.from_hz(hz) catch { RateError { .. } => return .None }
     let knobs = if id == "jazz_grand" { PhysKnobs.jazz_club() } else { PhysKnobs.nominal() }
     knobs.room_mix = 0.0
     let p = Player { rate, piano_limit: piano_limit(id), gain: player_gain(id) }
     let ok = match id {
+        "brass_section" => { p.section.push(LiveSection {}); true }
         "jazz_grand" => {
-            let core = ps2_unvoiced(JazzBook.steinway(), ps2_jazz_base())
+            let book = t.jazz_book.pop() catch { std.NotFound { .. } => return .None }
+            let core = ps2_unvoiced(move book, ps2_jazz_base())
             core.knobs = knobs
             piano_stream(JazzGrand { core: move core }, knobs, rate, mut p.jazz)
         }
         "modal_grand" => {
-            let core = pg_unvoiced(PianoBook.concert(), pg_concert_base(-3.0), false)
+            let book = t.piano_book.pop() catch { std.NotFound { .. } => return .None }
+            let core = pg_unvoiced(move book, pg_concert_base(-3.0), false)
             core.knobs = knobs
             piano_stream(ModalGrand { core: move core }, knobs, rate, mut p.modal)
         }
         "waveguide_grand" => {
-            let core = pg_unvoiced(PianoBook.concert(), pg_concert_base(1.1), true)
+            let book = t.piano_book.pop() catch { std.NotFound { .. } => return .None }
+            let core = pg_unvoiced(move book, pg_concert_base(1.1), true)
             core.knobs = knobs
             piano_stream(WaveguideGrand { core: move core }, knobs, rate, mut p.waveguide)
         }
         "felt_upright" => {
-            let core = pg_unvoiced(PianoBook.upright(), pg_upright_base(), false)
+            let book = t.piano_book.pop() catch { std.NotFound { .. } => return .None }
+            let core = pg_unvoiced(move book, pg_upright_base(), false)
             core.knobs = knobs
             piano_stream(FeltUpright { core: move core }, knobs, rate, mut p.felt)
         }
@@ -102,8 +186,8 @@ priv fn open_tables(mut t: Tables) -> bool {
     let .Some(entry) = catalog.bloodsound_at(t.kind, t.index) else { return false }
     // Build the instrument and bind its controls in separate callbacks.
     if t.opening.is_empty() {
-        let .Some(p) = waiting_player(entry.id, t.hz) else { return false }
-        if entry.id == "concert_harp" || entry.id == "folk_harp" || entry.id == "felt_grand" { t.noise.frames = 256 }
+        if book_step(mut t, entry.id) { return true }
+        let .Some(p) = waiting_player(mut t, entry.id, t.hz) else { return false }
         t.opening.push(move p)
         return true
     }
@@ -153,9 +237,16 @@ pub fn Waiting.step(mut w: Waiting, mut t: Tables) -> bool {
     if !t.ready {
         if piano_step(mut t.source[0].player[0], t.key) { t.key += 1; return true }
         if noise_step(mut t.source[0].player[0], mut t.noise) { return true }
+        if bass_step(mut t.source[0].player[0], mut t.ubs_noise) { return true }
+        if filter_step(mut t.source[0].player[0]) { return true }
+        if horn_step(mut t.source[0].player[0], mut t.horn) { return true }
+        let host = t.source[0].player[0].rate
+        for s in mut t.source[0].player[0].section {
+            if s.open_section_step(host, mut t.horn) { return true }
+        }
         for s in mut t.source[0].player[0].chamber {
             let rate = s.play.inner_rate()
-            if chs_prepare_step(mut s.play.inner, StreamSpec { rate, seed: s.spec.seed, trace_s: 0.0 }) { return true }
+            if chs_prepare_step(mut s.play.inner, StreamSpec { rate, seed: s.spec.seed, trace_s: 0.0 }, mut t.horn) { return true }
             let _ = s.play.prepare_rate(s.spec)
             s.reset(s.spec.seed)
             t.ready = true

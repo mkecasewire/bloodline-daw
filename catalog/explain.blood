@@ -1284,7 +1284,7 @@ priv const RESONATOR_TEXTS: [str; 4] = [
     "Where this one sits between the left and right speaker. Spread them out for a wide sound.",
 ]
 
-priv const LINE_TEXTS: [str; 7] = [
+priv const LINE_TEXTS: [str; 8] = [
     "Choose a tiny file, a broken phone call or a two-way radio."
     "Turn up to lose more detail in a file, squeeze a call harder or push the radio into a rough buzz."
     "Turn down to bring back the original sound. At zero the signal passes unchanged."
@@ -1292,6 +1292,7 @@ priv const LINE_TEXTS: [str; 7] = [
     "How many milliseconds each missing piece of a call lasts."
     "Leave a hole in the call or play the last short piece over again."
     "Turn up the hiss in the pauses and the click when the speaker lets go of the radio button."
+    "Turns the processed sound up or down to match the level going in."
 ]
 
 priv const WORN_TEXTS: [str; 15] = [
