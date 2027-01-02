@@ -601,6 +601,7 @@ pub enum Msg {
     PhaseLook { event: poraui.ChartEvent }
     /// The pointer or the keyboard is at a frequency in the picture of Deep end; see `draw_deep_line`.
     DeepLine { event: poraui.ChartEvent }
+    WidthSpoke { event: poraui.ChartEvent }
     /// For the panel that finishes a mix; see `on_finish`.
     Finish { action: FinishAction }
     /// For the panel that matches a song; see `on_match`.
@@ -1116,6 +1117,8 @@ pub struct Model {
     pub glue_seen: std.Box<GlueSeen> = std.Box.new(GlueSeen.new())
     // In a box: the compiler for the browser refuses a `State` that is much larger.
     pub deep_line: std.Box<DeepLine> = std.Box.new(DeepLine.new())
+    // In a box: the compiler for the browser refuses a `State` that is much larger.
+    pub width_seen: std.Box<WidthSeen> = std.Box.new(WidthSeen.new())
     /// The picture of the open Sampler or Granular.
     pub sample_view: SampleView = SampleView {}
     /// One while the window of a sampled instrument is open, else none. In a list, because the whole state must stay small.

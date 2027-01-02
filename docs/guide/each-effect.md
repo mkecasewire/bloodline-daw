@@ -591,6 +591,10 @@ After you stop, the last of a long tail fades out within 30 seconds.
 5. Look at **Mono loses** at the top of the panel. It says how much quieter the sound is on one speaker than on two. Around 3 dB is common for a wide
    sound. If it is much more, turn up **Narrow if too wide**, which turns the sides down whenever they are louder than the middle.
 
+The picture beside the settings has a spoke for each range, from **Bass** at the top to **Air**. In the middle a range is mono, and
+the further out it reaches, the wider it is: grey before the effect, blue after it. A red spoke means that left and right work
+against each other, and the sentence below says how much of it mono loses.
+
 **Pitch difference** and **Time difference** set how far apart the two sides are. **Widen up to** leaves the highest sounds as they were.
 
 ## Around the head: place a sound for headphones

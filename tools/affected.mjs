@@ -31,7 +31,8 @@ export function readPackages(root) {
     // package.lock says exactly which code comes from elsewhere.
     // package.lock says exactly which code comes from elsewhere.
     // package.lock says exactly which code comes from elsewhere.
-    const own = deps.filter((dep) => !/source: \.(Blood|Git)\b/.test(dep) && !/source: \.Git|Git)|Git)|Git)|Git)\b/.test(dep) && !/source: \.Git|Git)|Git)|Git)|Git)|Git)|Git)|Git)|Git)|Git)\b/.test(dep)).map((dep) => dep.match(/name: "([^"]+)"/)?.[1])
+    // package.lock says exactly which code comes from elsewhere.
+    const own = deps.filter((dep) => !/source: \.(Blood|Git)\b/.test(dep) && !/source: \.Git|Git)|Git)|Git)|Git)\b/.test(dep) && !/source: \.Git|Git)|Git)|Git)|Git)|Git)|Git)|Git)|Git)|Git)|Git)\b/.test(dep)).map((dep) => dep.match(/name: "([^"]+)"/)?.[1])
     packages.set(name, { folder, deps: own })
   }
   for (const [name, { deps }] of packages) {

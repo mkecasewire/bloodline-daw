@@ -1745,7 +1745,7 @@ dB; and 31 bands of the spectrum from 20 Hz to 20 kHz in dB. −120 is silence. 
 after it are measured, after the main fader and without the metronome. Playing from 0 s starts again, by a play, a seek or a count-in; loops and other seeks
 continue. `bl_measure` allocates, `bl_render` does not. Without a measurement there is only a check in each render step.
 
-`bl_watched` writes 70 numbers (937 for Phase fit, 134 for a Vocoder, 74 for Rotating speaker, 79 for Sing back, 72 for the gate, 71 for Bad line, 71 for Wooden body, 71 for Chorus, Flanger and Phaser, 101 for Bass and air, 263 for a Transient shaper, 118 for Make room, 72 for Glue, 73 for Distortion, 72 for Deep end, 74 for Throw) about the effect that is open in the app: the most it turned down since the last call, in dB,
+`bl_watched` writes 70 numbers (937 for Phase fit, 134 for a Vocoder, 74 for Rotating speaker, 79 for Sing back, 72 for the gate, 71 for Bad line, 71 for Wooden body, 71 for Chorus, Flanger and Phaser, 101 for Bass and air, 263 for a Transient shaper, 118 for Make room, 72 for Glue, 73 for Distortion, 72 for Deep end, 74 for Throw, 94 for Width) about the effect that is open in the app: the most it turned down since the last call, in dB,
 and the peak of the sound it goes by, which is another track's if it follows one; the level before and after it over 300 ms, and the
 loudness before and after over three seconds, −120 until those have passed; then 31 bands from 20 Hz to 20 kHz before it
 and 31 after it, and the peaks before and after it since the last call. Levels are in dB, −120 for silence. Only one effect is watched; the app asks the host for it with request 227 when
@@ -1789,6 +1789,8 @@ tone after the bend and with the level match, output and mix. `app/distortion_ba
 For Throw (63) four more follow, since the last call: how far it was open, from 0 to 1, by hand, automation or notes; the peak of its echo and
 room as they are heard, in dB; and for the word that it threw by itself, how many seconds ago that ended and how long it was, 0 for none.
 `app/throw_moments_show.blood` draws the last eight seconds from them.
+For Width (46) 24 more follow: for six ranges the mean power of half the sum and of half the difference of left and right since the last
+call, first before the effect and then after it (`fx.WidthEar`, split at 120, 400, 1,200, 3,500 and 8,000 Hz). `app/width_show.blood` draws them.
 For a Sampler or Granular whose panel is open, `bl_watched` writes instead where each voice or grain is in the recording, from 0 to 1. Behind each
 voice of a Sampler stands how loud its note is now, by its envelope, velocity and **Level**, also from 0 to 1.
 Nothing is written while it is silent.
