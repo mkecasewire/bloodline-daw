@@ -132,3 +132,21 @@ test "one voice of the Synth without glide starts each key anew, and a key let g
         assert r.m.synth_show.view().now.is_some() == joined
     }
 }
+
+test "one voice of the Synth without glide does not go back to a longer written note under a short one" {
+    for (glide, back) in [(0.0f64, false), (0.1, true)] {
+        let r = show_rig([(catalog.SYNTH_ONE_VOICE, 1.0), (catalog.SYNTH_GLIDE, glide), (catalog.SYNTH_RELEASE, 0.1)])
+        let two = [notes.Note { start: 0.0, length: 8.0, pitch: 60 }, notes.Note { start: 1.0, length: 0.5, pitch: 64 }]
+        assert r.m.song.add_note_clip(r.m.track_of(edited(r)), "Two", 0.0, 8.0, two).is_some()
+        r.m.place(0.0, true)
+        r.wait(20)
+        assert r.m.synth_show.view().now.is_some()
+        // The short one is over now, with its release.
+        for _ in 0..90 { r.m.transport(r.m.position(), true); r.wait(1) }
+        assert r.m.synth_show.view().now.is_some() == back
+        // After a jump into the long one it is the newest.
+        r.m.transport(2.5, true)
+        r.wait(3)
+        assert r.m.synth_show.view().now.is_some()
+    }
+}

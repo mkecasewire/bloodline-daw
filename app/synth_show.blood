@@ -111,6 +111,10 @@ pub struct SynthShow {
     note: Option<ShownNote> = .None
     /// The key before, for a slide.
     last: Option<u32> = .None
+    /// When the note that was started last began, on the clock of the app.
+    newest: u64 = 0
+    /// Where the song began on that clock, in seconds. It changes when the playhead jumps.
+    zero: f64 = 0.0
     /// The value that the marks are on while a note sounds.
     now: Option<u64> = .None
     /// The window has to be drawn again. The page below it does not.
@@ -216,6 +220,10 @@ priv fn Model.hear_synth(m: Model, mut s: SynthShow, x: session.Device, track: u
     let down = [false; 128]
     if m.live_track() == track { down = m.live_play.held }
     let clock = m.clock.now
+    // After a stop, a jump or a loop the notes begin again.
+    let zero = clock.to_f64() / 1.0e9 - m.position()
+    if !m.clock.playing || std.f64.abs(zero - s.zero) > 0.05 { s.newest = 0 }
+    s.zero = zero
     let mine = session.Layer { of: track }
     let written: Option<WrittenNote> = .None
     let ring = x.params[catalog.SYNTH_RELEASE.to_u64()]
@@ -242,6 +250,9 @@ priv fn Model.hear_synth(m: Model, mut s: SynthShow, x: session.Device, track: u
     if pressed is .Some(key) { s.begin(key, clock, 0.0, .None, one, glide) }
     if written is .Some(w) {
         let start = clock - std.num.min(clock, (w.since * 1.0e9).to_u64())
+        // One voice without glide has ended an older note for a newer one, and does not go back to it.
+        let single = x.params[catalog.SYNTH_ONE_VOICE.to_u64()] == 1.0 && !one
+        if single && start + 30000000 < s.newest { return }
         if s.note is .Some(n) {
             let own = n.began + (n.since * 1.0e9).to_u64()
             if !n.written && own > start { return }
@@ -258,6 +269,7 @@ priv fn SynthShow.begin(mut s: SynthShow, key: u32, clock: u64, since: f64, leng
     let start = clock - std.num.min(clock, (since * 1.0e9).to_u64())
     let by = if s.last is .Some(last) && glide > 0.0 { last.to_f64() - key.to_f64() } else { 0.0 }
     s.last = .Some(key)
+    s.newest = start
     if one && s.note is .Some(n) && start >= n.began {
         let at = (start - n.began).to_f64() / 1.0e9
         if n.off.is_none() || (n.off ?? 0.0) >= at {
