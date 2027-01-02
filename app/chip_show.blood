@@ -1,0 +1,382 @@
+/// The display of Chip in its window: a field of coarse pixels that draws the wave of every note that sounds, the quick list as it
+/// runs, and how loud each note is. See `face_chip.blood`.
+///
+/// It follows the keys that sound and the settings, by the same rules as `synth/chip.blood`. Vibrato, glide and velocity are not
+/// in the picture. Without a note it rests, and nothing is drawn again.
+namespace app;
+
+/// Pixels across and down, and how far apart they are.
+priv const CHIP_COLS: u64 = 114
+priv const CHIP_ROWS: u64 = 24
+priv const CHIP_PIXEL: f64 = 8.0
+/// The first two rows are left free for the headings.
+priv const CHIP_TOP: u64 = 2
+/// As many notes have a place in the picture. Of more, the latest count.
+priv const CHIP_TONES: u64 = 8
+priv const CHIP_NS: f64 = 1000000000.0
+/// A note this far down is not drawn any more.
+priv const CHIP_GONE: f64 = 0.02
+priv const CHIP_GROUND: u32 = 0x171628
+priv const CHIP_FAINT: u32 = 0x232239
+
+/// A note that sounds: since when, and since when its key is up, on the clock of the app.
+@derive(Copy)
+struct ChipTone { key: u32 = 0, since: u64 = 0, up: Option<u64> = .None }
+
+/// A key that is down, and when its latest note began.
+@derive(Copy)
+struct ChipKey { key: u32 = 0, hit: u64 = 0 }
+
+/// What the window knows of the notes, and the picture that was drawn last.
+// In lists, which take little room in `State`; see there.
+pub struct ChipShow {
+    device: u32 = 0
+    /// The keys that were down at the last look, also those whose tone has ended.
+    held: Vec<ChipKey> = []
+    tones: Vec<ChipTone> = []
+    stamp: u64 = 0
+}
+
+/// One pass of a quick list, as in `chip_list` of `synth/chip.blood`. `back` is the step after the last one; without it the last one stays.
+priv struct ChipSteps { pitch: Vec<f64>, level: Vec<f64>, pulse: Vec<u32>, back: Option<u64> }
+
+priv fn chip_steps(x: session.Device) -> ChipSteps {
+    let pitch = pocket_steps(x)
+    let n = pitch.len()
+    let which = x.params[catalog.CHIP_LIST.to_u64()].to_u32()
+    let full = [15.0f64 for _ in 0..n]
+    let as_set = [0u32 for _ in 0..n]
+    match which {
+        7 => ChipSteps { pitch, level: [15.0, 15.0, 14.0, 12.0], pulse: [1, 1, 2, 0], back: .None }
+        8 => ChipSteps { pitch, level: [15.0, 15.0, 13.0, 11.0, 4.0, 3.0, 9.0, 9.0, 7.0, 6.0, 2.0, 2.0, 5.0, 4.0, 3.0, 1.0], pulse: as_set, back: .None }
+        9 => ChipSteps { pitch, level: full, pulse: [1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 2, 2, 2, 2], back: .Some(0) }
+        10 => ChipSteps { pitch, level: [15.0, 15.0, 15.0, 14.0, 13.0, 11.0, 9.0, 7.0, 5.0, 3.0, 1.0, 0.0], pulse: as_set, back: .None }
+        11 => ChipSteps { pitch, level: [15.0, 14.0, 13.0, 11.0, 9.0, 8.0, 6.0, 5.0, 4.0, 3.0, 2.0, 1.0, 1.0, 0.0], pulse: as_set, back: .None }
+        12 => ChipSteps { pitch, level: [13.0, 8.0, 4.0, 1.0, 0.0], pulse: as_set, back: .None }
+        13 => {
+            let back = x.params[catalog.CHIP_OWN_BACK.to_u64()].to_u64()
+            ChipSteps {
+                pitch, level: [x.params[catalog.CHIP_OWN_LEVEL.to_u64() + i] for i in 0..n], pulse: [x.params[catalog.CHIP_OWN_PULSE.to_u64() + i].to_u32() for i in 0..n]
+                back: if back > 0 { .Some(std.num.min(back, n) - 1) } else { .None }
+            }
+        }
+        _ => ChipSteps { pitch, level: full, pulse: as_set, back: .Some(0) }
+    }
+}
+
+/// The step that sounds `seconds` after the start of a note.
+priv fn chip_step_at(x: session.Device, s: ChipSteps, seconds: f64) -> u64 {
+    let clock = if x.params[catalog.CHIP_CLOCK.to_u64()] == 0.0 { 50.0f64 } else { 60.0f64 }
+    // The small part makes up for rounding, as in the sound.
+    let n = std.f64.max(0.0, seconds * clock / std.f64.max(1.0, x.params[catalog.CHIP_HOLD.to_u64()]) + 1.0e-6).to_u64()
+    let count = s.pitch.len()
+    if n < count { return n }
+    if s.back is .Some(k) { k + (n - count) % (count - k) } else { count - 1 }
+}
+
+/// How loud the envelope is, from 0 to 1.
+priv fn chip_loud(x: session.Device, held: f64, up: f64) -> f64 {
+    let (attack, decay) = (std.f64.max(0.001, x.params[catalog.CHIP_ATTACK.to_u64()]), std.f64.max(0.005, x.params[catalog.CHIP_DECAY.to_u64()]))
+    let sustain = x.params[catalog.CHIP_SUSTAIN.to_u64()]
+    let now = if held < attack { held / attack } else { sustain + (1.0 - sustain) * std.f64.pow(0.001, (held - attack) / decay) }
+    now * std.f64.pow(0.001, up / std.f64.max(0.005, x.params[catalog.CHIP_RELEASE.to_u64()]))
+}
+
+priv fn ChipTone.held_s(t: ChipTone, now: u64) -> f64 { std.u64.saturating_sub(t.up ?? now, t.since).to_f64() / CHIP_NS }
+priv fn ChipTone.up_s(t: ChipTone, now: u64) -> f64 { if t.up is .Some(at) { std.u64.saturating_sub(now, at).to_f64() / CHIP_NS } else { 0.0 } }
+
+/// Follows the keys that sound. Only a picture that changed is drawn again.
+fn Model.advance_chip(mut m: Model) {
+    let id = m.face.device
+    if id == 0 { return }
+    let now = m.clock.now
+    let (x, keys, began) = {
+        let .Some(d) = m.song.device(id) else { return }
+        if d.kind != catalog.CHIP { return }
+        let down = m.guitar_keys(d)
+        let keys: Vec<u32> = [k for k in 0..128u32 if down[k.to_u64()]]
+        if m.chip_show.device == id && m.chip_show.tones.is_empty() && m.chip_show.held.is_empty() && keys.is_empty() { return }
+        (m.heard(d.to_owned()), keys, m.chip_began(d))
+    }
+    let still = m.rotor.still
+    let one = x.params[catalog.CHIP_ONE_VOICE.to_u64()] == 1.0
+    // Only with a glide does one voice go on from key to key. Without it each note starts anew.
+    let slides = one && x.params[catalog.CHIP_GLIDE.to_u64()] > 0.0
+    let same = m.chip_show.device == id
+    let tones: Vec<ChipTone> = if same { m.chip_show.tones.clone() } else { [] }
+    for t in mut tones {
+        if t.up.is_some() || keys.contains(t.key) { continue }
+        if slides && keys.len() > 0 { t.key = keys[keys.len() - 1] } else { t.up = .Some(now) }
+    }
+    let held: Vec<ChipKey> = []
+    let fresh: Vec<ChipKey> = []
+    for key in keys {
+        let ago = began[key.to_u64()]
+        if same && m.chip_show.held.view_of().find_index({ h => h.key == key }) is .Some(i) {
+            let h = m.chip_show.held[i]
+            // The next note on a key may follow without a gap, also when the tone of the last one has ended.
+            let again = if ago is .Some(s) { s + 0.03 < std.u64.saturating_sub(now, h.hit).to_f64() / CHIP_NS } else { false }
+            if !again { held.push(h); continue }
+        }
+        // A note of the song began a little before this frame. One that plays from its middle begins now.
+        let late = if ago is .Some(s) && s < 0.1 { s } else { 0.0 }
+        fresh.push(ChipKey { key, hit: std.u64.saturating_sub(now, (late * CHIP_NS).to_u64()) })
+    }
+    for k in fresh {
+        let t = ChipTone { key: k.key, since: k.hit }
+        if one {
+            // Beside a key that was down before, the voice slides and its list runs on.
+            if slides && held.len() > 0 && tones.len() > 0 && tones[0].up.is_none() { t.since = tones[0].since }
+            tones.clear()
+        } else { tones.retain { a => a.key != k.key } }
+        if tones.len() == CHIP_TONES { tones = tones[1..].to_vec() }
+        tones.push(t)
+    }
+    for k in fresh { held.push(k) }
+    let steps = chip_steps(x)
+    let moves = false
+    let left: Vec<ChipTone> = []
+    for t in tones {
+        let (down, up) = (t.held_s(now), t.up_s(now))
+        let loud = chip_loud(x, down, up)
+        let step = chip_step_at(x, steps, down + up)
+        let settled = down > x.params[catalog.CHIP_ATTACK.to_u64()] + x.params[catalog.CHIP_DECAY.to_u64()]
+        let ended = steps.back.is_none() && step + 1 == steps.pitch.len() && steps.level[step] == 0.0
+        if t.up.is_some() && (still || loud < CHIP_GONE) || ended || settled && loud < CHIP_GONE { continue }
+        left.push(t)
+        if t.up.is_some() || !settled || x.params[catalog.CHIP_WAVE.to_u64()] == 2.0 || steps.pitch.len() > 1 && (steps.back.is_some() || step + 1 < steps.pitch.len()) { moves = true }
+    }
+    if moves && !still { m.rotor.turns = true }
+    m.chip_show = ChipShow { device: id, held, tones: left, stamp: m.chip_show.stamp }
+    let stamp = chip_stamp(m.chip_picture(x))
+    if stamp != m.chip_show.stamp {
+        m.chip_show.stamp = stamp
+        m.stale = true
+    }
+}
+
+/// How many seconds ago the latest note of the song on each key began, for the clips of the track itself.
+priv fn Model.chip_began(m: Model, x: session.Device) -> [Option<f64>; 128] {
+    let out: [Option<f64>; 128] = [.None; 128]
+    let track = m.track_of(x.id)
+    if !m.clock.playing || m.playing(track).now != 0.0 { return out }
+    let p = m.song.project()
+    let (beat, now) = (m.playhead(), m.position())
+    for c in p.clips {
+        if c.track != track || c.mute.is_some() || beat < c.start || beat >= c.start + c.dur { continue }
+        for n in m.song.clip_notes(c.id) ?? [] {
+            let start = c.start + n.start - c.offset
+            if n.mute || start > beat || beat >= start + n.length || n.pitch < 0 || n.pitch > 127 { continue }
+            let ago = std.f64.max(0.0, now - session.beats_to_seconds(start, m.bpm()))
+            let k = n.pitch.to_u64()
+            out[k] = .Some(if out[k] is .Some(other) { std.f64.min(other, ago) } else { ago })
+        }
+    }
+    out
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+priv fn chip_bayer4(x: u64, y: u64) -> u64 {
+    match (y % 4) * 4 + (x % 4) {
+        0 => 0
+        1 => 8
+        2 => 2
+        3 => 10
+        4 => 12
+        5 => 4
+        6 => 14
+        7 => 6
+        8 => 3
+        9 => 11
+        10 => 1
+        11 => 9
+        12 => 15
+        13 => 7
+        14 => 13
+        _ => 5
+    }
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi. Of its palette two inks are left: 0 is off, 1 the paler ink and 2 the bright one.
+priv fn chip_dither(x: u64, y: u64, val: f64) -> u8 {
+    let threshold = (chip_bayer4(x, y).to_f64() + 0.5) / 16.0
+    if val <= threshold { 0 } else if val > 0.72 { 2 } else { 1 }
+}
+
+priv fn chip_put(mut cells: Vec<u8>, x: u64, y: u64, val: f64) {
+    if x >= CHIP_COLS || y >= CHIP_ROWS { return }
+    let to = chip_dither(x, y, val)
+    let at = y * CHIP_COLS + x
+    if to > cells[at] { cells[at] = to }
+}
+
+// A column that is `height` pixels high above `base`: its crest is full, and below it the field gets thinner.
+priv fn chip_column(mut cells: Vec<u8>, x: u64, base: u64, height: u64, most: u64, crest: f64, body: f64) {
+    for k in 0..height + 1 {
+        if k > base { return }
+        chip_put(mut cells, x, base - k, if k == height { crest } else { body * (0.35 + 0.65 * (k + 1).to_f64() / std.num.max(1, most).to_f64()) })
+    }
+}
+
+/// Pixels of one cycle. Eight go into it at least, so that an eighth of a pulse can be seen; each octave up halves them.
+priv fn chip_cycle(pitch: f64) -> u64 { 8 * std.f64.clamp(std.f64.round(4.0 * std.f64.exp2((60.0 - pitch) / 12.0)), 1.0, 8.0).to_u64() }
+
+// The next state of the noise.
+priv fn chip_shift(bits: u32, short: bool) -> u32 { (bits >> 1) | (((bits ^ (bits >> 1)) & 1) << if short { 6 } else { 14 }) }
+
+/// How high the wave is at a pixel of its lane, from 0 to 1. `beat` moves the long noise on.
+priv fn chip_heights(x: session.Device, pulse: u32, pitch: f64, wide: u64, beat: u64) -> Vec<f64> {
+    let cycle = chip_cycle(pitch)
+    let wave = x.params[catalog.CHIP_WAVE.to_u64()].to_u32()
+    if wave == 2 {
+        // The shift register of the sound. The short pattern stands still, as it repeats with the pitch.
+        let short = x.params[catalog.CHIP_NOISE.to_u64()] == 1.0
+        let bits = if short { 89u32 } else { 23089u32 }
+        let each = std.num.max(1, cycle / 16)
+        if !short { for _ in 0..beat % 512 * 32 { bits = chip_shift(bits, short) } }
+        let out: Vec<f64> = []
+        for k in 0..wide {
+            if k % each == 0 { bits = chip_shift(bits, short) }
+            out.push((bits & 1).to_f64())
+        }
+        return out
+    }
+    let up = [1u64, 2, 4, 6][(std.num.clamp(pulse, 1, 4) - 1).to_u64()]
+    [{
+        let at = k % cycle
+        match wave {
+            0 => if at * 8 < up * cycle { 1.0 } else { 0.0 }
+            1 => { let p = at * 32 / cycle; (if p < 16 { p } else { 31 - p }).to_f64() / 15.0 }
+            _ => x.params[catalog.CHIP_DRAWN.to_u64() + at * 32 / cycle] / 15.0
+        }
+    } for k in 0..wide]
+}
+
+/// The pixels, line by line: 0 off, 1 pale, 2 bright.
+fn Model.chip_picture(m: Model, x: session.Device) -> Vec<u8> {
+    let cells = Vec.filled(CHIP_COLS * CHIP_ROWS, 0u8)
+    let now = m.clock.now
+    let still = m.rotor.still
+    let drawn = x.params[catalog.CHIP_WAVE.to_u64()] == 3.0
+    // The sliders of the drawn wave stand in the left half.
+    let (left, wide) = if drawn { (40u64, 32u64) } else { (1u64, 72u64) }
+    let s = chip_steps(x)
+    let set = x.params[catalog.CHIP_PULSE.to_u64()].to_u32() + 1
+    let tones: Vec<ChipTone> = if m.chip_show.device == x.id { m.chip_show.tones.clone() } else { [] }
+    tones.sort_by { a, b => if a.key < b.key { .Less } else if a.key > b.key { .Greater } else { .Equal } }
+    let running = [false; 16]
+    let n = tones.len()
+    if n == 0 {
+        // At rest: one wave as it is set, in the pale ink.
+        let heights = chip_heights(x, if s.pulse[0] == 0 { set } else { s.pulse[0] }, 60.0, wide, 0)
+        for k in 0..wide { chip_column(mut cells, left + k, CHIP_ROWS - 2, std.f64.round(heights[k] * 19.0).to_u64(), 19, 0.7, 0.3) }
+    } else {
+        let room = CHIP_ROWS - CHIP_TOP
+        // An empty row parts the lanes. Eight of them need it for the wave, which takes two rows at least.
+        let lane = room / n
+        let tall = std.num.max(1, std.u64.saturating_sub(lane, 2))
+        for i in 0..n {
+            let t = tones[i]
+            let seconds = t.held_s(now) + t.up_s(now)
+            let step = if still { 0u64 } else { chip_step_at(x, s, seconds) }
+            let loud = if still { 1.0 } else { chip_loud(x, t.held_s(now), t.up_s(now)) * s.level[step] / 15.0 }
+            if !still { running[step] = true }
+            let pulse = if s.pulse[step] == 0 { set } else { s.pulse[step] }
+            let heights = chip_heights(x, pulse, t.key.to_f64() + s.pitch[step], wide, if still { 0 } else { (seconds * 60.0).to_u64() })
+            // The list Echo strikes three times. What comes back lies further behind and is paler.
+            let echo = if x.params[catalog.CHIP_LIST.to_u64()] != 8.0 || step < 6 { 0u64 } else if step < 12 { 1u64 } else { 2u64 }
+            let base = CHIP_ROWS - 2 - i * lane
+            for k in 4 * echo..wide {
+                let up = std.f64.round(heights[k - 4 * echo] * loud * tall.to_f64()).to_u64()
+                // In a low lane a quiet wave stays a wave.
+                if up == 0 && loud > CHIP_GONE && heights[k - 4 * echo] >= 0.5 { up = 1 }
+                chip_column(mut cells, left + k, base, up, tall, if echo == 0 { 1.0 } else { 0.7 }, [0.66f64, 0.3, 0.15][echo])
+            }
+        }
+    }
+    chip_draw_steps(mut cells, s, running)
+    if still { tones.clear() }
+    chip_draw_loud(mut cells, m, x, tones)
+    cells
+}
+
+// The steps of the list beside each other, as high as their pitch and as dense as they are loud. Those that sound are bright.
+priv fn chip_draw_steps(mut cells: Vec<u8>, s: ChipSteps, running: [bool; 16]) {
+    let count = s.pitch.len()
+    let each = std.num.min(4, 36 / count)
+    let (low, high) = (0.0f64, 0.0f64)
+    for p in s.pitch { low = std.f64.min(low, p); high = std.f64.max(high, p) }
+    let span = std.f64.max(12.0, high - low)
+    for i in 0..count {
+        let up = 1 + std.f64.round(7.0 * (s.pitch[i] - low) / span).to_u64()
+        for k in 0..each - if each > 2 { 1 } else { 0 } {
+            chip_column(mut cells, 77 + i * each + k, 10, up, up, if running[i] { 1.0 } else { 0.7 }, if running[i] { 3.0 } else { 0.5 * s.level[i] / 15.0 })
+        }
+    }
+}
+
+// The envelope, and a bright line where each note is in it.
+priv fn chip_draw_loud(mut cells: Vec<u8>, m: Model, x: session.Device, tones: [ChipTone]) {
+    let a = 1 + std.f64.round(8.0 * m.travel_now(x, catalog.CHIP_ATTACK)).to_u64()
+    let d = 1 + std.f64.round(8.0 * m.travel_now(x, catalog.CHIP_DECAY)).to_u64()
+    let r = 1 + std.f64.round(8.0 * m.travel_now(x, catalog.CHIP_RELEASE)).to_u64()
+    let sustain = m.travel_now(x, catalog.CHIP_SUSTAIN)
+    let level: Vec<f64> = [
+        if k < a { (k + 1).to_f64() / a.to_f64() }
+        else if k < a + d { 1.0 - (1.0 - sustain) * (k + 1 - a).to_f64() / d.to_f64() }
+        else if k < 26 { sustain }
+        else { sustain * std.f64.max(0.0, 1.0 - (k - 25).to_f64() / r.to_f64()) }
+        for k in 0..36u64
+    ]
+    for k in 0..36u64 { chip_column(mut cells, 77 + k, CHIP_ROWS - 2, std.f64.round(7.0 * level[k]).to_u64(), 7, 0.7, 0.35) }
+    let (attack, decay, release) = (x.params[catalog.CHIP_ATTACK.to_u64()], x.params[catalog.CHIP_DECAY.to_u64()], x.params[catalog.CHIP_RELEASE.to_u64()])
+    for t in tones {
+        let (held, up) = (t.held_s(m.clock.now), t.up_s(m.clock.now))
+        let at = if t.up.is_some() { 26.0 + r.to_f64() * std.f64.min(1.0, up / release) }
+            else if held < attack { a.to_f64() * held / attack }
+            else { a.to_f64() + d.to_f64() * std.f64.min(1.0, (held - attack) / decay) }
+        let k = std.num.min(35, at.to_u64())
+        chip_column(mut cells, 77 + k, CHIP_ROWS - 2, std.f64.round(7.0 * level[k]).to_u64(), 7, 1.0, 3.0)
+    }
+}
+
+priv fn chip_stamp(cells: [u8]) -> u64 {
+    let h: u64 = 1469598103934665603
+    for c in cells { h = (h ^ c.to_u64()).wrapping_mul(1099511628211) }
+    h
+}
+
+/// The bright and the pale ink. The wave chooses them.
+priv fn chip_inks(x: session.Device) -> (u32, u32) {
+    match x.params[catalog.CHIP_WAVE.to_u64()].to_u32() {
+        0 => (0xffc46b, 0xa8703f)
+        1 => (0x8fe3d2, 0x4a8a8c)
+        2 => (0xff9fb8, 0xa3567c)
+        _ => (0xbcc4ff, 0x6d72b8)
+    }
+}
+
+/// Paints the field at a place of the container just opened. Pixels beside each other are one rectangle, and the lines of the grid
+/// over all of them part them.
+priv fn chip_field(mut v: ui.View<Msg>, m: Model, x: session.Device, left: f64, top: f64) {
+    let (w, h) = (CHIP_COLS.to_f64() * CHIP_PIXEL, CHIP_ROWS.to_f64() * CHIP_PIXEL)
+    let head = CHIP_TOP.to_f64() * CHIP_PIXEL
+    block(mut v, left, top, w, h, rgb(CHIP_GROUND))
+    block(mut v, left, top + head, w, h - head, rgb(CHIP_FAINT))
+    let (bright, pale) = chip_inks(x)
+    let cells = m.chip_picture(x)
+    for y in CHIP_TOP..CHIP_ROWS {
+        let from = 0u64
+        for k in 1..CHIP_COLS + 1 {
+            let was = cells[y * CHIP_COLS + from]
+            if k < CHIP_COLS && cells[y * CHIP_COLS + k] == was { continue }
+            if was > 0 { block(mut v, left + CHIP_PIXEL * from.to_f64(), top + CHIP_PIXEL * y.to_f64(), CHIP_PIXEL * (k - from).to_f64(), CHIP_PIXEL, rgb(if was == 2 { bright } else { pale })) }
+            from = k
+        }
+    }
+    for k in 1..CHIP_COLS + 1 { block(mut v, left + CHIP_PIXEL * k.to_f64() - 1.0, top + head, 1.0, h - head, rgb(CHIP_GROUND)) }
+    for k in CHIP_TOP + 1..CHIP_ROWS + 1 { block(mut v, left, top + CHIP_PIXEL * k.to_f64() - 1.0, w, 1.0, rgb(CHIP_GROUND)) }
+    // Between the three pictures, and the row of the heading above the envelope.
+    block(mut v, left + 74.0 * CHIP_PIXEL, top, 2.0 * CHIP_PIXEL, h, rgb(CHIP_GROUND))
+    block(mut v, left + 74.0 * CHIP_PIXEL, top + 11.0 * CHIP_PIXEL, 40.0 * CHIP_PIXEL, 3.0 * CHIP_PIXEL, rgb(CHIP_GROUND))
+}

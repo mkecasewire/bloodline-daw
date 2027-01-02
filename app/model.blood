@@ -1074,6 +1074,8 @@ pub struct Model {
     pub kick: KickShow = KickShow {}
     /// Only while the window of a Drum synth is open.
     pub drum_light: Option<std.Box<DrumLight>> = .None
+    /// The notes in the picture of Chip's window.
+    pub chip_show: ChipShow = ChipShow {}
     pub chord_pads: ChordPads = ChordPads {}
     pub gamepad: Gamepad = Gamepad {}
     /// The keyboards and controllers that are connected.

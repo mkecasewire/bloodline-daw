@@ -29,6 +29,8 @@ takes the marks away.
 - **Follow a beat on the pads of the Drum synth.** Open its [window](each-instrument.md): a light runs to the pad that was hit last, brighter for
   louder hits, and goes out as the drum dies away. The row below the pads shows the hits of the last two bars, the newest on the
   right. See [Drums](drums.md).
+- **See what the chip plays.** In the window of [Chip](each-instrument.md), a field of coarse pixels draws the wave of every note
+  that sounds. The quick list runs along beside it, and a bright line shows where each note is in its envelope.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on
