@@ -70,7 +70,7 @@ test "a plugin skipped by maker folding is not selected and another file cannot 
     r.click_on(0, "+ Add")
     r.click_on(0, "Plugin…")
     let items = plugin_look_items(r.m)
-    assert items[0].key == "A1" && !items[0].disabled && items[0].detail.is_empty()
+    assert items[0].key == "A1" && plugin_pickable(items[0]) && !plugin_pickable(items[2]) && items[0].detail.is_empty()
     assert items[2].key == "fail:Airwindows" && items[2].detail == "did not load: error 5"
     r.click_on(0, "By maker")
     r.click_on(0, "▾ A")

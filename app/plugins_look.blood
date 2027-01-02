@@ -11,7 +11,7 @@ pub fn plugins_filter_id() -> ui.Id { filter_id().child("edit") }
 
 // The selection is an index into exactly what the list shows, including its heading rows.
 priv fn plugin_pickable(item: poraui.Item) -> bool {
-    !item.heading && !item.disabled && !item.key.starts_with("fold:")
+    !item.heading && !item.key.starts_with("fold:") && !item.key.starts_with("fail:")
 }
 
 fn Model.choose_plugin_row(mut m: Model, index: u64, count: u64) {
@@ -129,8 +129,10 @@ priv fn plugin_look_list(mut v: ui.View<Msg>, m: Model, t: poraui.theme.Theme, l
     let n = look.len()
     let count = std.num.max(1u64, std.num.min(LOOK_ROWS, n))
     let height = count.to_f64() * LOOK_ROW_H.to_f64()
+    // PoraUI mixes the chosen row from the accent, and blue on blue is hard to read in the dark themes.
+    let calm = poraui.theme.Theme { accent: t.foreground, ..t }
     v.stack("plugins", ui.Box { w: .Fill, h: px(height) }) { mut v =>
-        poraui.list_box(mut v, "rows", look, t, poraui.ListBox { width: px(width - 190.0), rows: count, row_height: LOOK_ROW_H, checkmarks: false, highlight_active: false, surface: false }) { event => Msg.Plugin { msg: .Look { event } } }
+        poraui.list_box(mut v, "rows", look, calm, poraui.ListBox { width: px(width - 190.0), rows: count, row_height: LOOK_ROW_H, checkmarks: false, highlight_active: false, surface: false }) { event => Msg.Plugin { msg: .Look { event } } }
         v.decorative()
         plugin_look_hits(mut v, m, count, look, t)
     }
@@ -155,7 +157,7 @@ priv fn plugin_look_hits(mut v: ui.View<Msg>, m: Model, count: u64, look: poraui
                 if item.heading { return }
                 v.button_box("open", item.label, .Fill, px(LOOK_ROW_H.to_f64()), clear, Msg.Plugin { msg: .Look { event: .Pick { index } } })
                 v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { 0 }, if plugin_pickable(item) { plugin_format(item.key) } else { item.detail })
-                if item.disabled {
+                if item.key.starts_with("fail:") {
                     plugin_badge(mut v, "failed", "Failed", t, .Danger, 54.0)
                     v.describe(0, item.detail)
                 } else if plugin_pickable(item) {
@@ -239,7 +241,7 @@ priv fn plugin_failed_rows(m: Model) -> Vec<poraui.Item> {
         let parts = [p.clone() for p in line.split(": ")]
         let file = parts[0].trim().clone()
         let why = if parts.len() > 1 { line[parts[0].len() + 2..line.len()].trim().clone() } else { "This plugin failed to load." }
-        rows.push(poraui.Item { key: "fail:$file", label: file, detail: why, disabled: true })
+        rows.push(poraui.Item { key: "fail:$file", label: file, detail: why })
     }
     rows
 }
