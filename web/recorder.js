@@ -39,6 +39,8 @@ const KEEPS_LAG = /Linux.*Firefox\//
 const STALL_MS = 10
 // Opened sooner than this after it was closed, it is still the old one with its lag.
 const CLOSING_MS = 500
+// Opening it can stall the sound as well, even for two seconds, but leaves no lag. Stalls count after this much sound.
+const SETTLING_SECONDS = 1
 
 // The latency test: sweeps at uneven distances, so that no echo, rhythm or late sweep fits all of them.
 const SWEEP_SECONDS = 0.15
@@ -526,7 +528,7 @@ export function createRecorder({ context: browser, driver = null, onLevel, onPro
     const node = createNode(channels)
     const monitor = new GainNode(context, { gain: monitoring ? 1 : 0, ...as })
     listen(monitor)
-    const opened = attach({ deviceId, node, monitor, nodes: [node, monitor], channels, slip: KEEPS_LAG.test(navigator.userAgent) && new Slip(rate), stalled: false })
+    const opened = attach({ deviceId, node, monitor, nodes: [node, monitor], channels, keepsLag: KEEPS_LAG.test(navigator.userAgent), stalled: false })
     plug(opened, track, source)
     return opened
   }
@@ -535,7 +537,7 @@ export function createRecorder({ context: browser, driver = null, onLevel, onPro
   function plug(opened, track, source) {
     source.connect(opened.node)
     source.connect(opened.monitor)
-    Object.assign(opened, { track, source })
+    Object.assign(opened, { track, source, slip: null })
     track.onended = () =>
       lose(opened, 'The input stopped: it was unplugged, or permission to use it was withdrawn.')
     track.onmute = () => {
@@ -562,8 +564,6 @@ export function createRecorder({ context: browser, driver = null, onLevel, onPro
       stream = await ask(opened.deviceId)
       if (opened === input) {
         plug(opened, stream.getAudioTracks()[0], context.createMediaStreamSource(stream))
-        // Opening it can stall the sound as well, which must not open it once more.
-        opened.slip = new Slip(rate)
         opened.reopening = false
         return
       }
@@ -601,12 +601,21 @@ export function createRecorder({ context: browser, driver = null, onLevel, onPro
   /** The time a message was sent, on a clock that nobody sets. A frozen page may receive it much later. */
   const sentAt = ({ clock }) => performance.now() - (Date.now() - clock)
 
+  /** Whether the sound stalled since the last window, once an input that was opened has settled. */
+  function stalls(opened, message) {
+    if (!opened.slip) {
+      opened.slip = new Slip(rate)
+      opened.settled = message.at + SETTLING_SECONDS * rate
+    }
+    return message.at >= opened.settled && opened.slip.hear(message.at, sentAt(message)) > STALL_MS
+  }
+
   function receive(from, message) {
     if (message.type === 'level') {
       if (from !== input) return
       onLevel(message.peaks, message.song)
       if (take && !take.over) for (const lost of take.audio.reach(Math.min(message.at, take.to))) reportLoss(lost)
-      if (from.slip && !from.reopening && from.slip.hear(message.at, sentAt(message)) > STALL_MS) from.stalled = true
+      if (from.keepsLag && !from.reopening && stalls(from, message)) from.stalled = true
       if (from.stalled && !take) freshen(from)
       return
     }
@@ -670,7 +679,7 @@ export function createRecorder({ context: browser, driver = null, onLevel, onPro
     take.longest = frames
     const length = `about ${seconds(frames / rate)}`
     // See `KEEPS_LAG`.
-    const rest = input?.slip ? 'What follows can be up to 0.2 seconds late.' : 'What follows is in time.'
+    const rest = input?.keepsLag ? 'What follows can be up to 0.2 seconds late.' : 'What follows is in time.'
     const text = silent
       ? `The input went completely silent for ${length}, ${place}. If that was not you, the computer was too busy.`
       : `The computer was too busy and lost ${length} of sound ${place}. ${rest}`

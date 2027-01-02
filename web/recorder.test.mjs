@@ -669,6 +669,7 @@ test('after a stall Firefox on Linux gets its input opened again, but never duri
     nodes.length = 0
     const first = (track = { ...track, stopped: false, stop: () => (first.stopped = true) })
     await recorder.open('a')
+    render(RATE)
     recorder.start()
     render(RATE)
     late += 60
@@ -697,13 +698,39 @@ test('after a stall Firefox on Linux gets its input opened again, but never duri
   // An input that does not come back is gone.
   Object.assign(navigator, { userAgent: 'X11; Linux x86_64 Firefox/162.0' })
   await recorder.open()
-  render(RATE)
+  render(RATE * 2)
   refuse = new DOMException('', 'NotReadableError')
   late += 60
   render(RATE)
   await wait(500)
   assert.equal(recorder.opened(), false)
   assert.match(problems[0][0], /Another program may be using it/)
+})
+
+test('a stall that comes from opening the input does not open it again and again', async (t) => {
+  let opened = 0
+  context.createMediaStreamSource = () => (opened++, new FakeNode())
+  let late = 0
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  followClock(t, { slow: () => late })
+  Object.assign(navigator, { userAgent: 'X11; Linux x86_64 Firefox/162.0' })
+  // Each opening holds the sound up for two seconds, as measured with Firefox 162 and PulseAudio, a little after the input is there.
+  let heard = 0
+  const go = async () => {
+    for (let i = 0; i < 20; i++) {
+      render(RATE / 4)
+      if (opened > heard) [heard, late] = [opened, late + 1900]
+      render(RATE / 4)
+      t.mock.timers.tick(500)
+      await new Promise(setImmediate)
+    }
+  }
+  await recorder.open()
+  await go()
+  assert.equal(opened, 1)
+  late += 60
+  await go()
+  assert.equal(opened, 2)
 })
 
 test('a stall while an input is opened again does not open it a second time beside the first', async (t) => {
