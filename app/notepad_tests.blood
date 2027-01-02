@@ -160,7 +160,7 @@ test "notes warn near the length limit and refuse edits past MAX_NOTEPAD" {
 
 test "enter splits lines and backspace at column zero joins them" {
     let r = Rig.new()
-    notepad_apply(mut r, .Toggle)
+    notepad_open(mut r)
     notepad_type(mut r, "hello world")
     notepad_apply(mut r, .Typed { change: ui.FieldChange { operation: .Select, selection: ui.doc.Selection { anchor: 5, caret: 5 } } })
     r.key(0, 13.0)
