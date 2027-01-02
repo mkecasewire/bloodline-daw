@@ -1,0 +1,138 @@
+/// The ring of the panel "Space": what each kind of thing takes, how much is free, and what can go first. Drawn with
+/// `donut_chart` and `meter` of PoraUI.
+namespace app;
+
+priv const SPACE_RING: f32 = 200.0
+/// Width of the column with the ring.
+pub const SPACE_RING_W: f64 = 220.0
+// A part below this share of the sum cannot be seen or pointed at.
+priv const LEAST_SHARE: f64 = 0.02
+// Below this share of the room, the ring says what can go.
+priv const LITTLE_ROOM: f64 = 0.1
+
+/// A kind of thing that takes space. Each has a line in the list, and the songs have one each.
+@derive(Copy, Eq)
+pub enum SpacePart { Songs, Shared, Plugins, Videos, Temporary, Library, Others }
+
+/// The ring as it is drawn: one slice each, without the parts that are unknown or nothing.
+pub struct SpaceRing {
+    data: poraui.ChartData
+    state: poraui.ChartState = poraui.ChartState.new()
+    sizes: Vec<(SpacePart, f64)>
+    /// Parts that are in "Others" here because they are too small to see.
+    joined: Vec<SpacePart>
+    pub sum: f64
+}
+
+priv fn SpacePart.name(p: SpacePart) -> str {
+    match p {
+        .Songs => "Songs", .Shared => "Shared recordings", .Plugins => "Plugins", .Videos => "Videos"
+        .Temporary => "Temporary files", .Library => "For all songs", .Others => "Others"
+    }
+}
+
+/// The colour of a part, in the ring and beside its line.
+pub fn SpacePart.colour(p: SpacePart) -> u32 {
+    TRACK_COLOURS[match p { .Songs => 10u64, .Shared => 4, .Plugins => 6, .Videos => 0, .Temporary => 2, .Library => 3, .Others => 9 }]
+}
+
+/// Prepares the ring from the size of each part. A negative size is unknown and has no slice.
+pub fn SpaceRing.of(parts: [(SpacePart, f64)]) -> SpaceRing {
+    let sum: f64 = 0.0
+    let others: f64 = 0.0
+    for (_, bytes) in parts { if bytes > 0.0 { sum += bytes } }
+    let sizes: Vec<(SpacePart, f64)> = []
+    let joined: Vec<SpacePart> = []
+    for (part, bytes) in parts {
+        if bytes <= 0.0 { continue }
+        if part == .Others || bytes < sum * LEAST_SHARE {
+            others += bytes
+            joined.push(part)
+        } else { sizes.push((part, bytes)) }
+    }
+    if others > 0.0 { sizes.push((.Others, others)) }
+    let (unit, suffix): (f64, str) = if sum < 1.0e9 { (1.0e6, " MB") } else { (1.0e9, " GB") }
+    let data = poraui.ChartData.new([part.name() for (part, _) in sizes], [poraui.ChartSeries { label: "Size", values: [bytes / unit for (_, bytes) in sizes] }], .Decimal)
+        .with_unit("", suffix).with_colors([.Some(pora(part.colour())) for (part, _) in sizes])
+    SpaceRing { data, sizes, joined, sum }
+}
+
+/// The slice that holds a part.
+pub fn SpaceRing.slice(r: SpaceRing, part: SpacePart) -> Option<u64> {
+    let in_ring: SpacePart = if r.joined.view_of().any({ x => x == part }) { .Others } else { part }
+    r.sizes.view_of().find_index({ x => x.0 == in_ring })
+}
+
+/// Whether the slice of this part is the one that is pointed at.
+pub fn SpaceRing.lit(r: SpaceRing, part: SpacePart) -> bool { r.state.active is .Some(at) && r.slice(part) == .Some(at) }
+
+/// Lights the slice of a part, or none.
+pub fn SpaceRing.point(mut r: SpaceRing, part: Option<SpacePart>) {
+    r.state.active = if part is .Some(p) { r.slice(p) } else { .None }
+}
+
+/// The ring was pointed at or moved through with the arrow keys.
+pub fn SpaceRing.apply(mut r: SpaceRing, event: poraui.ChartEvent) { r.state.apply(event) }
+
+/// The bytes that are still free, if the browser says so.
+pub fn Model.space_free(m: Model) -> Option<f64> {
+    if m.prefs.used < 0.0 || m.prefs.room <= 0.0 { .None } else { .Some(std.f64.max(0.0, m.prefs.room - m.prefs.used)) }
+}
+
+/// Whether so little is free that something should go.
+pub fn Model.space_low(m: Model) -> bool { m.space_free() is .Some(free) && free < m.prefs.room * LITTLE_ROOM }
+
+/// Draws the ring, with how much is free in its middle. `first` is what can go first, with its button.
+pub fn draw_space_ring(mut v: ui.View<Msg>, m: Model, r: SpaceRing, first: Option<(str, SpaceMsg)>) {
+    v.col("ring", ui.Box { w: px(SPACE_RING_W), h: .Fill, gap: 8.0, align: .Center, pad: ui.Insets { left: 0.0, top: 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+        let free = if m.space_free() is .Some(x) { size_text(x) } else { "Unknown" }
+        v.stack("chart", ui.Box { w: .Fixed(SPACE_RING), h: .Fixed(SPACE_RING) }) { mut v =>
+            // The chart writes the sum in its middle. What is free belongs there, so its own words are clear.
+            let clear = poraui.core.rgba32(0)
+            let look = poraui.theme.Theme { foreground: clear, muted: clear, ..pora_theme(m) }
+            let spec = poraui.Pie { size: SPACE_RING, width: SPACE_RING, thickness: 0.32, legend: false, tooltip: false, ground: .Some(pora(FIELD)) }
+            if r.sum > 0.0 { poraui.donut_chart(mut v, "donut", "What takes space: ${size_text(r.sum)}. Free: $free", r.data, r.state, look, spec) { event => Msg.Space { msg: .Ring { event } } } }
+            let (big, small) = if r.state.active is .Some(at) && at < r.sizes.len() { (size_text(r.sizes[at].1), r.sizes[at].0.name()) } else { (free, "free") }
+            v.col("middle", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                v.decorative()
+                let strong = v.style(ui.Style { font: ui.Font.aligned(18.0, ui.FACE_SEMIBOLD, .Center), color: .Some(rgb(TEXT)) })
+                let quiet = v.style(ui.Style { font: ui.Font.aligned(11.0, 0, .Center), color: .Some(rgb(DIM_TEXT)) })
+                v.text_box("big", big, px(110.0), px(24.0), strong)
+                v.text_box("small", small, px(110.0), px(16.0), quiet)
+            }
+        }
+        let line = v.style(ui.Style { font: ui.Font.aligned(11.0, 0, .Center), color: .Some(rgb(DIM_TEXT)) })
+        v.text_box("sum", "${size_text(r.sum)} in the parts of the ring", .Fill, px(16.0), line)
+        // Not beside a question, or while something is being removed.
+        if !m.space_low() || m.space.busy || m.space.asking.is_some() { return }
+        let strong = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center), color: .Some(rgb(TEXT)) })
+        v.text_box("low", if first.is_some() { "Little is free. Remove this first:" } else { "Little is free. Delete a song." }, .Fill, px(16.0), strong)
+        if first is .Some((what, msg)) {
+            v.text_box("what", what, .Fill, px(16.0), line)
+            button(mut v, "first", if msg is .Song { .. } { "Show the song" } else { "Remove this first…" }, .On, 130.0, 24.0, false, Msg.Space { msg })
+        }
+    }
+}
+
+/// A line of the list that lights up together with its slice. A square shows the colour of the slice.
+pub fn part_line(mut v: ui.View<Msg>, key: str, r: SpaceRing, part: SpacePart, body: |mut ui.View<Msg>| -> ()) {
+    let lit = r.lit(part)
+    let style = v.style(ui.Style { bg: .Some(rgb(if lit { ROW_PICKED } else { FIELD })) })
+    v.row(key, ui.Box { w: .Fill, h: px(36.0), gap: 8.0, align: .Center, style }) { mut v =>
+        v.rect("colour", ui.Box { w: px(8.0), h: px(24.0), style: v.style(ui.Style { bg: .Some(rgb(part.colour())) }) })
+        body(mut v)
+    }
+    v.on_input { move e =>
+        match e.kind {
+            .Move if !lit => .Send(Msg.Space { msg: .Point { part: .Some(part) } })
+            .Leave if lit => .Send(Msg.Space { msg: .Point { part: .None } })
+            _ => .Pass
+        }
+    }
+}
+
+/// How large a song is beside the largest one. The button of its line says the number.
+pub fn song_meter(mut v: ui.View<Msg>, m: Model, bytes: f64, largest: f64) {
+    poraui.meter(mut v, "meter", "", if largest > 0.0 { (bytes / largest).to_f32() } else { 0.0 }, pora_theme(m), poraui.Progress { width: 110.0, height: 8.0, show_value: false })
+    v.decorative()
+}

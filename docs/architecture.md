@@ -2696,7 +2696,7 @@ its audio. Nothing in the app opens it: it is there for a repair.
 Effect `254` serves the panel **Space**: 0 asks for the sums, 1 clears the sound from plugins, 5 the videos, 7 the files that large exports leave in private storage (`web/export-files.js`), and a song times 8 plus 2 removes the
 unused files of the open song, plus 3 deletes the versions without a name of any song, plus 4 its stretched audio, and plus 6 joins its doubles. The
 host answers each with `app_space` and `{ open, writable, note, plugins, videos, library, temporary, shared, other, songs: [{ id, name, project, steps, recordings, frozen,
-unused, stretched, versions, shared, unnamed, alike }] }` in bytes, the largest song first. `alike` counts recordings that are
+unused, stretched, versions, shared, unnamed, alike }] }` in bytes, the largest song first. `library` is -1 if it could not be counted. `alike` counts recordings that are
 as long as another of the song.
 
 `store.space` weighs each stored sound once and keeps the size while the page is open; `web/song-space.js` adds them up. A sound

@@ -101,6 +101,26 @@ try {
   await shot('tunings', 'Tuning of the song…', { x: 440, y: 70, width: 560, height: 94 })
   await press('Escape')
 
+  // Songs that would take hours to record, for the ring of what takes space.
+  await page.evaluate(() => {
+    const MB = 1e6
+    const song = (id, name, kinds) => ({ id, name, project: 0.4 * MB, steps: 0.3 * MB, recordings: 0, frozen: 0, unused: 0, stretched: 0, versions: 0, shared: 0, unnamed: 0, ...kinds })
+    const songs = [song(1, 'Night drive', { recordings: 310 * MB, stretched: 40 * MB, shared: 64 * MB }), song(2, 'Paper boats', { recordings: 150 * MB, versions: 30 * MB, shared: 64 * MB }), song(3, 'Harbour', { recordings: 42 * MB })]
+    const stringify = JSON.stringify
+    JSON.stringify = (x, ...more) => stringify(x?.songs && 'library' in x ? { ...x, songs, shared: 64 * MB, plugins: 120 * MB, videos: 210 * MB, library: 88 * MB, temporary: 9 * MB } : x, ...more)
+    navigator.storage.estimate = async () => ({ usage: 1100 * MB, quota: 8000 * MB })
+  })
+  await press('Control+k')
+  await page.keyboard.type('Space: what the songs take')
+  await frame()
+  await press('Enter')
+  const ring = page.getByRole('button', { name: /^What takes space/ })
+  await ring.waitFor()
+  await page.waitForTimeout(1500)
+  const around = await ring.boundingBox()
+  await shot('space', around, { x: around.x - 26, y: around.y - 50, width: 842, height: 350 })
+  await press('Escape')
+
   async function openIdeas() {
     // Ideas uses the clock when its panel opens to choose the first pattern.
     // Give that click a fixed time and let the clock run from there afterwards.

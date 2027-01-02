@@ -122,3 +122,76 @@ test "the temporary files of large exports can be removed after a question, and 
     r.press_button("Remove files")
     assert asked(mut r) == "254:7"
 }
+
+test "the parts of the ring add up to the sum that is shown, and the small ones are joined" {
+    let r = Rig.new()
+    r.m.prefs.used = 70.0e6
+    r.m.prefs.room = 1000.0e6
+    r.space()
+    // Songs 40.4, shared 7, plugins 3, videos 9 and library 8 MB.
+    assert r.m.space.ring[0].sum == 67400000.0
+    let all: f64 = 0.0
+    for (_, bytes) in r.m.space.ring[0].sizes { all += bytes }
+    assert all == 67400000.0 && r.m.space.ring[0].sizes.len() == 5
+    assert r.controls("What takes space: 67 MB. Free: 930 MB").len() == 1
+    // 1 MB of exports is too small to see. It is in the ring as "Others", and its line lights that.
+    assert r.m.show_space(std.bytes.of_str(std.text.replace(SUMS, "\"other\":0", "\"other\":500000,\"temporary\":1000000")))
+    let ring = r.m.space.ring[0]
+    let sizes = ring.sizes.view_of()
+    assert sizes.len() == 6 && sizes[5] == (.Others, 1500000.0) && ring.slice(.Temporary) == .Some(5) && ring.slice(.Others) == .Some(5)
+    r.redraw()
+    assert r.controls("Remove…").len() == 1
+}
+
+test "an unknown size is not drawn as zero" {
+    let r = Rig.new()
+    r.space()
+    assert r.controls("What takes space: 67 MB. Free: Unknown").len() == 1
+    assert r.m.show_space(std.bytes.of_str(std.text.replace(SUMS, "\"library\":8000000", "\"library\":-1")))
+    r.redraw()
+    assert r.m.space.ring[0].slice(.Library).is_none() && r.m.space.ring[0].sum == 59400000.0
+    let bytes = Vec.filled(65536, 0u8)
+    let n = r.s.copy_text(mut bytes).to_u64()
+    assert std.text.from_utf8_slice(bytes[..n])?.contains("Unknown")
+}
+
+test "a line and its slice light up together, and the names have the number" {
+    let r = Rig.new()
+    r.space()
+    assert r.has_control_value("Details…", "Night: 38 MB") && r.has_control_value("Details…", "Day: 2.1 MB")
+    let (x, y, _, _) = r.controls("Details…")[0]
+    r.move_to(0, x + 2.0, y + 2.0)
+    assert r.m.space.ring[0].lit(.Songs) && !r.m.space.ring[0].lit(.Videos)
+    // The first slice begins at the top and goes to the right.
+    let (rx, ry, rw, rh) = r.controls("What takes space: 67 MB. Free: Unknown")[0]
+    r.move_to(0, rx + rw / 2.0, ry + rh / 2.0)
+    assert !r.m.space.ring[0].lit(.Songs)
+    r.move_to(0, rx + rw * 0.9, ry + rh / 2.0)
+    assert r.m.space.ring[0].lit(.Songs)
+}
+
+test "when little is free, the ring offers first what comes back by itself" {
+    let r = Rig.new()
+    r.m.prefs.used = 905.0e6
+    r.m.prefs.room = 1000.0e6
+    r.space()
+    // Night has more, but it is open and keeps what it plays.
+    r.press_button("Show the song")
+    assert r.m.space.song == .Some(3) && asked(mut r) == ""
+    r.m.on_space(.Back)
+    r.m.prefs.used = 890.0e6
+    r.redraw()
+    assert r.controls("Show the song").is_empty()
+    r.m.prefs.used = 905.0e6
+    let none = std.text.replace(SUMS, "\"stretched\":600000", "\"stretched\":0")
+    assert r.m.show_space(std.bytes.of_str(none))
+    r.redraw()
+    // The next are the videos, and removing asks as always.
+    r.press_button("Remove this first…")
+    assert asked(mut r) == "" && r.m.space.asking == .Some(.Videos)
+    // Beside the question is no other advice.
+    r.redraw()
+    let bytes = Vec.filled(65536, 0u8)
+    let n = r.s.copy_text(mut bytes).to_u64()
+    assert !std.text.from_utf8_slice(bytes[..n])?.contains("Little is free")
+}

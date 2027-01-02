@@ -205,3 +205,9 @@ test('the files of large exports are counted and removed, except one that is bei
   await clearExportFiles()
   assert.deepEqual([Object.keys(packs.entries), gone.mock.calls.map((call) => call.arguments[0])], [['b.zip'], ['1-a']])
 })
+
+test('what is kept for all songs is unknown, not nothing, if a part of it cannot be read', async () => {
+  const disk = browser({ 'bloodline-sounds': { list: new Map([['list', new Uint8Array(10)]]) } })
+  disk.full = true
+  assert.equal(await weighLibrary(), -1)
+})
