@@ -3,9 +3,9 @@
 namespace app;
 
 /// One report: the peaks before and after the effect, and how much it turned down, in dB. For a gate also how often it opened
-/// and for which part of the time it was open.
+/// and for which part of the time it was open. With the beat of the song if it played.
 @derive(Copy)
-pub struct Passed { pub before: f64, pub after: f64, pub cut: f64, pub openings: f64 = 0.0, pub open: f64 = 0.0, pub gap: bool = false }
+pub struct Passed { pub before: f64, pub after: f64, pub cut: f64, pub openings: f64 = 0.0, pub open: f64 = 0.0, pub gap: bool = false, pub beat: Option<f64> = .None }
 
 // With its gap on the left and at the edge.
 priv const METER_BARS_W: f64 = 126.0
@@ -69,6 +69,7 @@ pub fn meter_line(x: session.Device) -> Option<(str, f64)> {
     if x.kind == catalog.CLIPPER { return .Some(("Ceiling", x.params[catalog.CLIP_CEILING.to_u64()])) }
     if x.kind == catalog.GATE { return .Some(("Threshold", x.params[catalog.GATE_THRESHOLD])) }
     if x.kind == catalog.COMPRESSOR && x.key == 0 { return .Some(("Threshold", x.params[catalog.COMP_THRESHOLD])) }
+    if x.kind == catalog.BUS_GLUE && x.key == 0 { return .Some(("Threshold", x.params[catalog.GLUE_THRESHOLD])) }
     .None
 }
 
@@ -86,7 +87,7 @@ priv fn draw_moving_meter(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let h = m.editor_h() - TABS_H - TITLE_H - 11.0
     let high = h - METER_NAMES_H
     let e = m.effect_meters
-    let passed: Vec<Passed> = if e.device == x.id { e.passed[std.u64.saturating_sub(e.passed.len(), KEPT_CUTS)..].to_vec() } else { [] }
+    let passed: Vec<Passed> = if e.device == x.id { e.newest(KEPT_CUTS) } else { [] }
     let cuts = catalog.turns_down(x.kind)
     let bars: u64 = if cuts { 3 } else { 2 }
     let bar_w: f64 = if slim { METER_SLIM_BAR - 5.0 } else if cuts { 18.0 } else { 27.0 }
@@ -96,10 +97,12 @@ priv fn draw_moving_meter(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let scale: f64 = if slim { 0.0 } else { METER_SCALE_W }
     let graph = w - bars_w - scale
     let small = ui.Font.sized(10.0, 0)
-    v.col("moving meter", ui.Box { w: px(whole), h: .Fill, pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+    let history = graph >= 96.0 && shows_history(x.kind)
+    let limited = history && x.kind == catalog.LIMITER
+    v.stack("moving meter", ui.Box { w: px(whole), h: .Fill, pad: ui.Insets { left: 12.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         v.stack("box", ui.Box { w: px(w), h: px(h) }) { mut v =>
             v.decorative()
-            if graph >= 60.0 { draw_passed(mut v, passed, x, graph, high, cuts) }
+            if graph >= 60.0 && !history { draw_passed(mut v, passed, x, graph, high, cuts) }
             if !slim { for db in [0.0f64, -12.0, -24.0, -36.0, -48.0] {
                 write(mut v, level_name(db), std.f64.max(0.0, graph), meter_y(db, high) - 7.0, METER_SCALE_W - 6.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
             } }
@@ -128,10 +131,14 @@ priv fn draw_moving_meter(mut v: ui.View<Msg>, m: Model, x: session.Device) {
                 write(mut v, ["In", "Out", "Cut"][i], at - 3.0, high + 3.0, bar_w + 6.0, 13.0, TEXT, ui.Font.aligned(10.0, 0, .Center))
             }
             if meter_line(x) is .Some((_, db)) && db > METER_LOW_DB { block(mut v, left - 4.0, meter_y(db, high), 2.0 * pitch - 2.0, 1.0, rgb(METER_PEAK)) }
-            if graph >= 150.0 {
+            if graph >= 150.0 && !limited {
                 write(mut v, if cuts { "Grey in, line out, blue cut" } else { "Grey in, line out" }, 0.0, high + 3.0, graph, 13.0, DIM_TEXT, small)
             }
+            // Last, because nothing can be painted here after a box of its own.
+            if history && !limited { draw_compressor_show(mut v, m, x, graph, high) }
         }
+        // Apart from the bars, which no screen reader gets: this has a button.
+        if limited { draw_limiter_show(mut v, m, x, graph, h) }
     }
 }
 

@@ -16,28 +16,26 @@ priv const ECHO_LOW: f64 = -48.0
 priv const TAIL_LOW: f64 = -60.0
 /// How near a press must be to take a handle.
 priv const HANDLE_NEAR: f64 = 10.0
-/// The time that the picture of the transient shaper shows, and what of it lies before the hit, in seconds.
-priv const HIT_S: f64 = 0.25
-priv const HIT_BEFORE: f64 = 0.03
+/// Dynamic EQ has six columns, so they yield more.
+priv fn picture_cell(kind: u32) -> f64 { if kind == catalog.DYNAMIC_EQ { 88.0 } else { PICTURE_CELL } }
 
 /// Whether a drawing stands right of the settings.
 priv fn has_drawing(kind: u32) -> bool {
-    kind == catalog.DUCKER || kind == catalog.GATE || has_levels(kind) || kind == catalog.DELAY || kind == catalog.ECHO || kind == catalog.REVERB || kind == catalog.SATURATOR
-        || kind == catalog.BITCRUSHER || kind == catalog.TRANSIENT_SHAPER || kind == catalog.STEREO_TOOL || kind == catalog.SPACE || kind == catalog.VOCODER || kind == catalog.ROTARY || kind == catalog.BODY || kind == catalog.LOOPER || kind == catalog.LEVELLER || goes_round(kind)
-        || kind == catalog.GRAINS
-        || kind == catalog.SPECTRAL
-        || kind == catalog.AROUND
-        || kind == catalog.SINGBACK
-        || kind == catalog.BADLINE
-        || has_amp_glow(kind)
-        || kind == catalog.ENDLESS
-        || kind == catalog.NOTE_SCALE
-        || kind == catalog.STRIP
+    has_levels(kind) || has_amp_glow(kind) || goes_round(kind)
+        || kind == catalog.DUCKER || kind == catalog.MAKE_ROOM || kind == catalog.GATE || kind == catalog.DE_ESSER
+        || kind == catalog.DELAY || kind == catalog.ECHO || kind == catalog.REVERB || kind == catalog.SATURATOR
+        || kind == catalog.BITCRUSHER || kind == catalog.TRANSIENT_SHAPER || kind == catalog.STEREO_TOOL || kind == catalog.SPACE
+        || kind == catalog.VOCODER || kind == catalog.ROTARY || kind == catalog.BODY || kind == catalog.LOOPER || kind == catalog.LEVELLER
+        || kind == catalog.GRAINS || kind == catalog.SPECTRAL || kind == catalog.AROUND || kind == catalog.SINGBACK
+        || kind == catalog.BADLINE || kind == catalog.ENDLESS || kind == catalog.STRIP || kind == catalog.WARMTH
+        || kind == catalog.RESONATORS || kind == catalog.BUS_GLUE || kind == catalog.DISTORTION || kind == catalog.DEEP
+        || kind == catalog.THROW || kind == catalog.SURROUND_WIDTH || kind == catalog.MICROPHONE || kind == catalog.GLITCH
+        || kind == catalog.DYNAMIC_EQ || kind == catalog.NOTE_SCALE || kind == catalog.NOTE_VELOCITY
 }
 
 /// Whether the picture is the level in against the level out.
 priv fn has_levels(kind: u32) -> bool {
-    kind == catalog.COMPRESSOR || kind == catalog.LIMITER || kind == catalog.DE_ESSER
+    kind == catalog.COMPRESSOR || kind == catalog.LIMITER
 }
 
 priv fn goes_round(kind: u32) -> bool { kind == catalog.CHORUS || kind == catalog.FLANGER || kind == catalog.PHASER }
@@ -50,7 +48,9 @@ pub fn Model.beside_picture(m: Model, kind: u32, columns: u64) -> Option<f64> {
     if !has_drawing(kind) { return .None }
     let room = m.w - FILES_W - 24.0 - m.moving_meter_w()
     let n = columns.to_f64()
-    let each = std.f64.clamp(std.f64.floor((room - PICTURE_WISH) / n) - CELL_GAP, PICTURE_CELL, CELL_W)
+    // Three ranges need more width than one curve.
+    let wish = if kind == catalog.DISTORTION { PICTURE_MOST } else { PICTURE_WISH }
+    let each = std.f64.clamp(std.f64.floor((room - wish) / n) - CELL_GAP, picture_cell(kind), CELL_W)
     if room - n * (each + CELL_GAP) < PICTURE_LEAST { .None } else { .Some(each) }
 }
 
@@ -71,11 +71,10 @@ priv const PLOT_Y: f64 = 6.0
 
 // Levels
 
-/// How much a compressor, gate, limiter or de-esser with these settings turns down a steady level, in dB. The tests hold it
+/// How much a compressor, gate or limiter with these settings turns down a steady level, in dB. The tests hold it
 /// to what `fx/` does.
 pub fn steady_cut(kind: u32, v: [f64], db: f64) -> f64 {
     if kind == catalog.LIMITER { return std.f64.max(0.0, db - v[catalog.LIMIT_CEILING]) }
-    if kind == catalog.DE_ESSER { return std.f64.min(v[catalog.DE_ESS_RANGE], std.f64.max(0.0, db - v[catalog.DE_ESS_THRESHOLD]) * DE_ESS_SLOPE) }
     if kind == catalog.GATE {
         return std.f64.min(-v[catalog.GATE_FLOOR], std.f64.max(0.0, v[catalog.GATE_THRESHOLD] - db) * (v[catalog.GATE_RATIO] - 1.0))
     }
@@ -85,8 +84,6 @@ pub fn steady_cut(kind: u32, v: [f64], db: f64) -> f64 {
     if over >= half { slope * over } else if over <= -half { 0.0 } else { slope * (over + half) * (over + half) / (4.0 * half) }
 }
 
-priv const DE_ESS_SLOPE: f64 = 0.75
-
 /// The lowest and the highest level of the picture, in dB. A limiter mostly gets sound that is too loud.
 priv fn level_range(kind: u32) -> (f64, f64) {
     if kind == catalog.LIMITER { return (-36.0, 12.0) }
@@ -95,14 +92,12 @@ priv fn level_range(kind: u32) -> (f64, f64) {
 
 /// The setting a line across the picture stands for: the threshold or the ceiling.
 priv fn threshold_of(kind: u32) -> u32 {
-    (if kind == catalog.GATE { catalog.GATE_THRESHOLD } else if kind == catalog.LIMITER { catalog.LIMIT_CEILING }
-        else if kind == catalog.DE_ESSER { catalog.DE_ESS_THRESHOLD } else { catalog.COMP_THRESHOLD }).to_u32()
+    (if kind == catalog.GATE { catalog.GATE_THRESHOLD } else if kind == catalog.LIMITER { catalog.LIMIT_CEILING } else { catalog.COMP_THRESHOLD }).to_u32()
 }
 
 /// The setting of the other handle: how strongly the effect turns down. A limiter has none.
 priv fn strength_of(kind: u32) -> Option<u32> {
     if kind == catalog.COMPRESSOR { return .Some(catalog.COMP_RATIO.to_u32()) }
-    if kind == catalog.DE_ESSER { return .Some(catalog.DE_ESS_RANGE.to_u32()) }
     .None
 }
 
@@ -119,7 +114,10 @@ pub fn Model.grab_handle(m: Model, x: f64, y: f64) -> Grab {
     if found.kind == catalog.DELAY || found.kind == catalog.ECHO { return m.grab_delay(x, y) }
     if d.instrument { return .None }
     if found.kind == catalog.AROUND { return m.grab_around_head(x, y) }
-    if !(has_levels(found.kind) || found.kind == catalog.GATE) || found.kind == catalog.LEVELLER) { return .None }
+    if found.kind == catalog.NOTE_VELOCITY { return m.grab_velocity(x, y) }
+    if found.kind == catalog.DISTORTION { return m.grab_border(m.heard(found.to_owned()), x, y) }
+    if !(has_levels(found.kind) || found.kind == catalog.GATE || found.kind == catalog.LEVELLER || found.kind == catalog.TRANSIENT_SHAPER
+        || found.kind == catalog.DE_ESSER || found.kind == catalog.THROW || found.kind == catalog.MICROPHONE) { return .None }
     let device = m.heard(found.to_owned())
     let .Some(c) = m.picture_plot(device) else { return .None }
     if device.kind == catalog.LEVELLER {
@@ -128,6 +126,10 @@ pub fn Model.grab_handle(m: Model, x: f64, y: f64) -> Grab {
         return .PictureHandle { id: device.id, index: catalog.LVL_GOAL.to_u32() }
     }
     if x < c.x - HANDLE_NEAR || x > c.x + c.w + HANDLE_NEAR || y < c.y - HANDLE_NEAR || y > c.y + c.h + HANDLE_NEAR { return .None }
+    if device.kind == catalog.TRANSIENT_SHAPER { return m.grab_hit(device, x, y) }
+    if device.kind == catalog.DE_ESSER { return m.grab_marks(device, x, y) }
+    if device.kind == catalog.THROW { return .PictureHandle { id: device.id, index: catalog.THROW_THRESHOLD } }
+    if device.kind == catalog.MICROPHONE { return .PictureHandle { id: device.id, index: catalog.MIC_DISTANCE } }
     if device.kind == catalog.GATE { return .PictureHandle { id: device.id, index: gate_handle(device.params, c, x, y) } }
     if strength_of(device.kind) is .Some(index) {
         let (low, high) = level_range(device.kind)
@@ -145,6 +147,13 @@ pub fn Model.drag_picture(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) 
     let x = found.to_owned()
     if x.kind == catalog.AROUND { m.drag_around_head(id, d, t); return }
     if x.kind == catalog.DELAY || x.kind == catalog.ECHO { m.drag_delay(id, index, d, t); return }
+    if x.kind == catalog.NOTE_VELOCITY { m.drag_velocity(id, index, d, t); return }
+    if x.kind == catalog.MAKE_ROOM { m.drag_make_room_border(id, index, d, t); return }
+    if x.kind == catalog.MICROPHONE { m.drag_microphone_singer(id, t); return }
+    if x.kind == catalog.PHASEFIT { m.drag_wave(id, d, t); return }
+    if x.kind == catalog.DISTORTION { m.drag_border(id, index, d, t); return }
+    if x.kind == catalog.TRANSIENT_SHAPER { m.drag_hit(x, index, d, t); return }
+    if x.kind == catalog.DE_ESSER { m.drag_marks(x, index, d, t); return }
     let .Some(c) = m.picture_plot(x) else { return }
     let .Some((p, stored)) = m.setting(id, index) else { return }
     if x.kind == catalog.LEVELLER {
@@ -155,6 +164,12 @@ pub fn Model.drag_picture(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) 
         return
     }
     let old = m.held_from(m.setting_control(id, index)) ?? stored
+    if x.kind == catalog.THROW {
+        if t.y == d.y { return }
+        let want = old - (t.y - d.y) * (if d.shift { 0.1 } else { 1.0 }) * -THROW_LOW / throw_levels_h(c.h + PLOT_Y + 20.0)
+        let _ = write_setting(mut m, id, index, std.f64.clamp(three_digits(want), p.min, p.max))
+        return
+    }
     let v = m.heard(x).params.clone()
     v[index.to_u64()] = old
     if x.kind == catalog.GATE {
@@ -174,16 +189,14 @@ pub fn Model.drag_picture(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) 
     } else {
         if down == 0.0 { return }
         let cut = steady_cut(x.kind, v, high)
-        if x.kind == catalog.DE_ESSER { cut + down } else {
-            // What the threshold and the knee let through to be turned down.
-            let over = cut / std.f64.max(1.0e-9, 1.0 - 1.0 / old)
-            if old <= 1.0 {
-                v[index.to_u64()] = 2.0
-                over = 2.0 * steady_cut(x.kind, v, high)
-            }
-            if over <= 0.0 { return }
-            1.0 / std.f64.max(1.0 / p.max, 1.0 - std.f64.max(0.0, cut + down) / over)
+        // What the threshold and the knee let through to be turned down.
+        let over = cut / std.f64.max(1.0e-9, 1.0 - 1.0 / old)
+        if old <= 1.0 {
+            v[index.to_u64()] = 2.0
+            over = 2.0 * steady_cut(x.kind, v, high)
         }
+        if over <= 0.0 { return }
+        1.0 / std.f64.max(1.0 / p.max, 1.0 - std.f64.max(0.0, cut + down) / over)
     }
     let _ = write_setting(mut m, id, index, std.f64.clamp(three_digits(want), p.min, p.max))
 }
@@ -193,7 +206,15 @@ pub fn Model.picture_hint(m: Model, index: u32) -> str {
     let kind = if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) { x.kind } else { 0 }
     if kind == catalog.AROUND { return "Drag to place the sound around the head. Hold Shift first for fine changes." }
     let name = if catalog.param(kind, index) is .Some(p) { std.text.lower(p.name) } else { "" }
-    "Drag ${if kind == catalog.LEVELLER || (index != threshold_of(kind) && kind != catalog.GATE) { "up or down" } else { "sideways" }} for the $name. Hold Shift first for fine changes."
+    if kind == catalog.NOTE_VELOCITY && (index == notefx.STRENGTH_OUT_FROM || index == notefx.STRENGTH_OUT_TO) {
+        return "Drag sideways for how hard you play, up or down for how loud it comes out. Hold Shift first for fine changes."
+    }
+    if kind == catalog.PHASEFIT { return "Drag the wave sideways to delay this track. Hold Shift first for fine changes." }
+    if kind == catalog.DISTORTION { return "Drag sideways to move the border between two ranges. Hold Shift first for fine changes." }
+    let sideways = if kind == catalog.DE_ESSER { index == catalog.DE_ESS_FREQ.to_u32() }
+        else if kind == catalog.LEVELLER || kind == catalog.TRANSIENT_SHAPER || kind == catalog.THROW { false }
+        else { index == threshold_of(kind) || kind == catalog.GATE || kind == catalog.MAKE_ROOM }
+    "Drag ${if sideways { "sideways" } else { "up or down" }} for the $name. Hold Shift first for fine changes."
 }
 
 // Drawing
@@ -231,31 +252,44 @@ priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Devic
     v.col("picture", ui.Box { w: px(g.w + 12.0), h: .Fill }) { mut v =>
         let bg = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(RULE)), corners: .Sharp, clip_children: true })
         v.stack("box", ui.Box { w: px(g.w), h: px(g.h), style: bg }) { mut v =>
+            // These have parts that a screen reader gets.
             if x.kind == catalog.VOCODER { draw_vocoder_show(mut v, m, x, g.w, g.h); return }
             if has_amp_glow(x.kind) { m.amp_glow_show(mut v, stored, g.w, g.h); return }
             if goes_round(x.kind) { draw_moving_copies(mut v, m, x, g.w, g.h); return }
-            if x.kind != catalog.BADLINE && x.kind != catalog.ENDLESS { if x.kind == catalog.LOOPER { draw_looper_show(mut v, m, x, g.w, g.h); return }
-            if x.kind != catalog.DELAY && x.kind != catalog.ECHO { if x.kind == catalog.LEVELLER { draw_steady_level_ride_show(mut v, m, x, g.w, g.h); return }
-            v.decorative() }
+            if x.kind == catalog.LOOPER { draw_looper_show(mut v, m, x, g.w, g.h); return }
+            if x.kind == catalog.LEVELLER { draw_steady_level_ride_show(mut v, m, x, g.w, g.h); return }
+            if x.kind == catalog.TRANSIENT_SHAPER { draw_transient_hits(mut v, m, x, g.w, g.h); return }
+            if x.kind == catalog.DE_ESSER { draw_de_esser_marks(mut v, m, x, stored, g.w, g.h); return }
+            if x.kind == catalog.WARMTH { draw_bass_air_bars(mut v, m, x, g.w, g.h); return }
+            if x.kind == catalog.RESONATORS { resonator_rings_show(mut v, m, stored, g.w, g.h); return }
+            if x.kind == catalog.BUS_GLUE { draw_glue_needle(mut v, m, x, g.w, g.h); return }
+            if x.kind == catalog.DISTORTION { draw_distortion_bands(mut v, m, x, g.w, g.h); return }
+            if x.kind == catalog.DEEP { draw_deep_line(mut v, m, x, g.w, g.h); return }
+            if x.kind == catalog.THROW { draw_throw_moments(mut v, m, stored, g.w, g.h); return }
+            if x.kind == catalog.SURROUND_WIDTH { draw_width_show(mut v, m, x, g.w, g.h); return }
+            if x.kind == catalog.DELAY || x.kind == catalog.ECHO { delay_show(mut v, m, stored, g.w, g.h); return }
+            if x.kind == catalog.BADLINE { bad_line_words_show(mut v, m, m.heard(stored), g.w, g.h); return }
+            if x.kind == catalog.ENDLESS { draw_endless_ring(mut v, m, stored, g.w, g.h); return }
+            if x.kind == catalog.NOTE_VELOCITY { velocity_curve_show(mut v, m, x, g.w, g.h); return }
+            if x.kind == catalog.MICROPHONE { microphone_pattern_show(mut v, m, stored, g.w, g.h); return }
+            if x.kind == catalog.GLITCH { glitch_show(mut v, m, stored, g.w, g.h); return }
+            if x.kind == catalog.DYNAMIC_EQ { draw_dynamic_eq_curve_show(mut v, m, stored, g.w, g.h); return }
+            v.decorative()
             if x.kind == catalog.BODY { draw_wooden_body(mut v, m, x, g.w, g.h); return }
             if x.kind == catalog.SPACE { draw_space_show(mut v, m, x, g.w, g.h); return }
             if x.kind == catalog.GATE { draw_gate_marks(mut v, m, stored, g.w, g.h) }
             else if has_levels(x.kind) { draw_levels(mut v, m, g, x, stored) }
-            else if x.kind == catalog.DELAY || x.kind == catalog.ECHO { delay_show(mut v, m, stored, g.w, g.h) }
             else if x.kind == catalog.REVERB { draw_tail(mut v, m, g, x.params) }
             else if x.kind == catalog.BITCRUSHER { draw_bitcrusher(mut v, m, x, g.w, g.h) }
             else if x.kind == catalog.SATURATOR { draw_wave(mut v, g, x) }
-            else if x.kind == catalog.TRANSIENT_SHAPER { draw_hit(mut v, g, x.params) }
             else if x.kind == catalog.GRAINS { draw_grain_cloud(mut v, m, x, g.w, g.h) }
             else if x.kind == catalog.ROTARY { draw_rotary(mut v, m, x, g.w, g.h) }
             else if x.kind == catalog.SPECTRAL { freeze_field_show(mut v, m, m.heard(stored), g.w, g.h) }
             else if x.kind == catalog.AROUND { around_head_show(mut v, m, stored, g.w, g.h) }
             else if x.kind == catalog.SINGBACK { draw_sing_back(mut v, m, x, g.w, g.h) }
-            else if x.kind == catalog.BADLINE { bad_line_words_show(mut v, m, m.heard(stored), g.w, g.h) }
-            else if x.kind == catalog.ENDLESS { draw_endless_ring(mut v, m, stored, g.w, g.h) }
             else { draw_width(mut v, g, x.params) }
         }
-        if has_levels(x.kind) || x.kind == catalog.AROUND || x.kind == catalog.GATE || x.kind == catalog.LEVELLER { v.on_input(|move e| { pointer(m, e, .Curve) }) }
+        if has_levels(x.kind) || x.kind == catalog.AROUND || x.kind == catalog.GATE || x.kind == catalog.LEVELLER || x.kind == catalog.MICROPHONE || x.kind == catalog.DYNAMIC_EQ { v.on_input(|move e| { pointer(m, e, .Curve) }) }
     }
 }
 
@@ -300,9 +334,6 @@ priv fn draw_levels(mut v: ui.View<Msg>, m: Model, g: Plot, x: session.Device, s
     }
     write(mut v, "Out", g.x + 4.0, g.y + 2.0, 40.0, 13.0, DIM_TEXT, ui.Font.sized(10.0, 0))
     write(mut v, "In, dB", g.x, g.h - 17.0, 40.0, 13.0, DIM_TEXT, ui.Font.sized(10.0, 0))
-    if x.kind == catalog.DE_ESSER {
-        write(mut v, "At ${short_number(x.params[catalog.DE_ESS_FREQ] / 1000.0, 1)} kHz", g.x + 30.0, g.y + 2.0, 70.0, 13.0, DIM_TEXT, ui.Font.sized(10.0, 0))
-    }
     let threshold = std.f64.round(g.level_at(x.kind, stored.params[threshold_of(x.kind).to_u64()], low).0)
     block(mut v, threshold, g.y, 1.0, g.high, rgb(TEXT))
     block(mut v, threshold - 4.0, g.y + g.high - 8.0, 9.0, 8.0, rgb(TEXT))
@@ -336,12 +367,6 @@ pub fn Model.level_now(m: Model, x: session.Device) -> Option<(f64, f64)> {
     if e.device != x.id { return .None }
     let (low, high) = level_range(x.kind)
     let cut = e.at(CUT)
-    // The de-esser goes by the level at its frequency, which is not measured; what it turns down tells it.
-    if x.kind == catalog.DE_ESSER {
-        if cut < 0.05 { return .None }
-        let now = x.params[catalog.DE_ESS_THRESHOLD] + cut / DE_ESS_SLOPE
-        return .Some((std.f64.min(high, now), std.f64.max(low, now - cut)))
-    }
     // The sound it goes by, which is that of another track if it follows one.
     let now = std.f64.min(high, e.at(FOLLOWED))
     if now <= low { return .None }
@@ -414,25 +439,6 @@ priv fn draw_wave(mut v: ui.View<Msg>, g: Plot, x: session.Device) {
     let last = n - 1
     effect_line(mut v, "before", g, [(g.across(i.to_f64() / 200.0), g.down(wave_part(fx.picture_wave(2.0 * i.to_f64() / 200.0)))) for i in 0..201u64], FILL, 1.0)
     effect_line(mut v, "after", g, [(g.across(i.to_f64() / last.to_f64()), g.down(wave_part(wave[i]))) for i in 0..n], g.ink(LINK), 2.0)
-    legend(mut v, g, "Before", "After")
-}
-
-// From this many decibels over the peak of the hit, 60 down.
-priv const HIT_HIGH: f64 = 15.0
-priv fn hit_part(level: f64) -> f64 { (HIT_HIGH - db_of(level / fx.PICTURE_PEAK)) / 60.0 }
-
-/// The level of a hit before and after the transient shaper, in dB.
-priv fn draw_hit(mut v: ui.View<Msg>, g: Plot, p: [f64]) {
-    for db in [HIT_HIGH, 0.0, -15.0, -30.0, -45.0] { rung(mut v, g, (HIT_HIGH - db) / 60.0, level_name(db)) }
-    for i in 0..5 {
-        let ms = i.to_f64() * 50.0
-        post(mut v, g, (HIT_BEFORE + ms / 1000.0) / HIT_S, if i == 4 { "200 ms" } else if g.wide < 220.0 && i % 2 == 1 { "" } else { short_number(ms, 0) })
-    }
-    let frames = (HIT_S * fx.HIT_RATE).to_u64()
-    let after = fx.picture_shaped_hit(p, HIT_BEFORE, frames)
-    let at = [i * (frames - 1) / STROKES for i in 0..STROKES + 1]
-    effect_line(mut v, "before", g, [(g.across(i.to_f64() / frames.to_f64()), g.down(hit_part(fx.picture_hit(i.to_f64() / fx.HIT_RATE - HIT_BEFORE)))) for i in at], FILL, 1.5)
-    effect_line(mut v, "after", g, [(g.across(i.to_f64() / frames.to_f64()), g.down(hit_part(after[i]))) for i in at], g.ink(LINK), 2.0)
     legend(mut v, g, "Before", "After")
 }
 

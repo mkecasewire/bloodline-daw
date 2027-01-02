@@ -25,6 +25,12 @@ https://github.com/Abaans/hemoglyph
   The icons of the app come from its library, or from recipes of our own in `art/icons/own.gly` that it draws. `web/blood-ui/icon-shapes.js`
   has their shapes, with the licence at its head. Its program is not here: only `tools/icons.mjs` uses it.
 
+PoraUI 0.4.0
+Copyright 2026 Porabuild / PoraUI contributors, Apache License 2.0
+https://github.com/Porabuild/PoraUI
+  `app/` is built with its packages `poraui`, `poraui.core` and `poraui.theme`, unchanged. `poraui/` has its licence and its NOTICE, which go
+  into the site as `dist/poraui/`.
+
 SerumUI (commits 784d1c2b933269817c002be8c4ddd15ef72f3361 and 4f99e51, December 2026 and January 2027)
 Copyright (c) 2026 Rishabh Tripathi, MIT licence
 https://github.com/rishabhx29/serumui
@@ -50,6 +56,8 @@ https://github.com/rishabhx29/serumui
   - `app/bad_line_words_show.blood`: the character scramble of `ascii_glitch_ripple`.
   - `app/wooden_body_shape_show.blood`: the ribs of `src/components/fluted_glass.blood`.
   - `app/moving_copies_show.blood`: the petals of `src/components/hypnotic_pattern.blood`.
+  - `app/glitch_blocks_show.blood`: the cell with a falling flap of `split_flap_board`.
+  - `app/organ_show.blood`: the dot with three rings of `pulse_rings`.
   - `app/endless_ring_show.blood`: the particles of `particle_glyph` and `src/particles.blood`, with the size, settings and colours of Endless.
   - Also: `app/choir_show.blood`, `app/face_drone_show.blood`, `app/face_drum_synth_show.blood`, `app/rotary_show.blood`, `app/sing_back_loop_show.blood`.
   Its licence:

@@ -4,14 +4,34 @@ namespace engine;
 /// Values `Engine.read_watch` writes, in the order of docs/architecture.md.
 pub const WATCHED: u64 = 8 + 2 * meter.SPECTRUM_BANDS
 
+/// What comes behind them for Deep end: the level of the added tone in dB, and its frequency in Hz.
+pub const DEEP_HEARD: u64 = 2
+/// And for Resonators: how loud each one rang.
+pub const RESON_RINGS: u64 = 6
+/// How long the levels of the bands of Distortion take to follow, in seconds.
+priv const BANDS_HEARD_S: f64 = 0.15
+
 priv struct Watch {
     id: u64
     before: meter.Meter
     after: meter.Meter
     /// Hears the sound of Phase fit beside the track that it follows. Other effects give it nothing.
     pair: fx.PhaseEar
+    /// Hears each hit before and after a Transient shaper. Other effects give it nothing.
+    hits: fx.HitEar
+    /// Hears only what Bass and air adds. Other effects give it nothing.
+    added: meter.Meter
+    /// Hear the sound before and after Width. Other effects give them nothing.
+    wide: [fx.WidthEar; 2]
     /// The most that each band of a Vocoder had since the last read.
     bands: [f32; 64] = [0.0; 64]
+    /// How loud each resonator rang since the last read, for Resonators only.
+    rings: [f32; 6] = [0.0; 6]
+    /// For Glue, the most that the middle and the sides lost since the last read, in dB.
+    glue: [f32; 2] = [0.0; 2]
+    /// How loud each band of Distortion made the sound lately, as a mean square. 0 for other effects.
+    ranges: [f64; 3] = [0.0; 3]
+    rate: f64
     /// The most it turned down since the last read, in dB, and the peak of the sound it goes by.
     cut: f32 = 0.0
     peak: f32 = 0.0
@@ -35,9 +55,14 @@ pub fn Engine.set_watch(mut e: Engine, id: u64) {
     let .Some(before) = move meter.Meter.new(rate) else { return }
     let .Some(after) = move meter.Meter.new(rate) else { return }
     let .Some(pair) = move fx.PhaseEar.new(rate) else { return }
-    // What a gate did before nobody looked at.
-    for u in mut e.units { if u.id == id { let _ = u.device.gate_marks() } }
-    e.watch.push(Watch { id, before: move before, after: move after, pair: move pair })
+    let .Some(hits) = move fx.HitEar.new(rate) else { return }
+    let .Some(added) = move meter.Meter.new(rate) else { return }
+    // What a gate or Throw did before nobody looked at.
+    for u in mut e.units { if u.id == id { let _ = u.device.gate_marks(); let _ = u.device.throw_marks() } }
+    e.watch.push(Watch {
+        id, before: move before, after: move after, pair: move pair, hits: move hits, added: move added
+        wide: [fx.WidthEar.new(e.rate), fx.WidthEar.new(e.rate)], rate: e.rate
+    })
     e.watch_patch(true)
 }
 
@@ -71,6 +96,26 @@ priv fn watched_peak(left: [f32], right: [f32]) -> f32 {
     most
 }
 
+/// Hears what Bass and air added in a run of `n` frames, at most `STEP`.
+@budget(max_heap_allocs: 0)
+priv fn watch_added(mut w: Watch, d: fx.Device, n: u64) {
+    let left: [f32; 64] = [0.0; 64]
+    let right = left
+    let count = std.num.min(n, STEP)
+    if d.warmth_added(mut left[0..count], mut right[0..count]) { let _ = w.added.feed(left[0..count], right[0..count]) }
+}
+
+/// Hears the bands of Distortion over `n` frames, in which each had this sum of squares.
+@budget(max_heap_allocs: 0)
+priv fn watch_bands(mut w: Watch, sums: [f64; 3], n: u64) {
+    let frames = std.num.max(n, 1).to_f64()
+    let part = std.num.min(1.0, frames / (BANDS_HEARD_S * w.rate))
+    for i in 0..3u64 {
+        let x = w.ranges[i] + part * (sums[i] / frames - w.ranges[i])
+        w.ranges[i] = if x > 1.0e-20 && x.is_finite() { x } else { 0.0 }
+    }
+}
+
 /// Ends a run of `n` frames, at most `STEP`. What did not go through the effect counts as silence.
 @budget(max_heap_allocs: 0)
 priv fn settle_watch(mut w: Watch, n: u64) {
@@ -81,6 +126,8 @@ priv fn settle_watch(mut w: Watch, n: u64) {
     let count = std.num.min(missing, STEP)
     let _ = w.before.feed(silence[0..count], silence[0..count])
     let _ = w.after.feed(silence[0..count], silence[0..count])
+    let _ = w.added.feed(silence[0..count], silence[0..count])
+    watch_bands(mut w, [0.0; 3], count)
 }
 
 @budget(max_heap_allocs: 0)
@@ -89,7 +136,13 @@ priv fn rest_watch(mut w: Watch) {
     w.before.reset()
     w.after.reset()
     w.pair.reset()
+    w.hits.reset()
+    w.added.reset()
+    for ear in mut w.wide { ear.reset() }
     w.bands = [0.0; 64]
+    w.rings = [0.0; 6]
+    w.glue = [0.0; 2]
+    w.ranges = [0.0; 3]
     w.cut = 0.0
     w.peak = 0.0
     w.peak_in = 0.0
@@ -110,11 +163,20 @@ priv fn peak_db(peak: f32) -> f32 {
 // How many numbers of its own an effect writes behind the others.
 priv fn numbers_behind(kind: u32) -> u64 {
     match kind {
-        catalog.PHASEFIT => fx.PHASE_HEARD
+        catalog.PHASEFIT => fx.PHASE_HEARD + fx.PHASE_SEEN
         catalog.VOCODER => fx.VOCODER_SHOWN
         catalog.ROTARY => fx.ROTORS
         catalog.SINGBACK => fx.SUNG
-        catalog.GATE => 2
+        catalog.TRANSIENT_SHAPER => fx.HITS_HEARD
+        catalog.WARMTH => meter.SPECTRUM_BANDS
+        catalog.RESONATORS => RESON_RINGS
+        catalog.MAKE_ROOM => fx.MAKE_ROOM_HEARD
+        catalog.DYNAMIC_EQ => fx.DYNEQ_HEARD
+        catalog.DISTORTION => 3
+        catalog.DEEP => DEEP_HEARD
+        catalog.THROW => fx.THROW_HEARD
+        catalog.SURROUND_WIDTH => 2 * fx.WIDTH_HEARD
+        catalog.GATE | catalog.BUS_GLUE => 2
         catalog.BADLINE | catalog.BODY | catalog.CHORUS | catalog.FLANGER | catalog.PHASER => 1
         _ => 0
     }
@@ -124,7 +186,12 @@ priv fn numbers_behind(kind: u32) -> u64 {
 /// Behind them come for Phase fit what `fx.PhaseEar` heard since the last read; for a Vocoder the levels of its bands in dB,
 /// see `vocoder.Device.watch`; for the rotating speaker `Device.rotors`; for Sing back `Device.sung`; for a gate how often it
 /// opened since then and for which part of that time it was open; for Bad line 1 when a packet was missing since then, else 0;
-/// for a chorus, flanger or phaser the place in its round, from 0 to 1; for Wooden body the frequency that it takes out now.
+/// for a chorus, flanger or phaser the place in its round, from 0 to 1; for Wooden body the frequency that it takes out now;
+/// for a Transient shaper what `fx.HitEar` heard; for Bass and air the spectrum of what it adds; for Resonators how loud each
+/// rang; for Make room the key of each of its bands and how far that band is turned down; for Dynamic EQ the level and gain of
+/// each band; for Glue what the middle and the sides lost; for Distortion the level of each of its three bands in dB; for Deep
+/// end the tone that it adds; for Throw what `fx.Device.throw_marks` says, with the echo in dB; for Width what the two
+/// `fx.WidthEar` heard, before and after it.
 /// For a sampler or a granular instrument it writes where each voice or grain is in the recording, from 0 to 1. See `synth.Instrument.heads`.
 /// For an instrument from an SF2, SFZ or other file it writes the zones that sound, see `synth.Instrument.zones_now`.
 pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
@@ -145,7 +212,41 @@ pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
     if kind == catalog.PHASEFIT { e.watch[0].pair.read(mut out[WATCHED..]) }
     if kind == catalog.VOCODER { for i in 0..fx.VOCODER_SHOWN { out[WATCHED + i] = peak_db(std.mem.replace(mut e.watch[0].bands[i], 0.0)) } }
     if kind == catalog.BADLINE { out[WATCHED] = std.mem.replace(mut e.watch[0].gap, 0.0) }
+    if kind == catalog.TRANSIENT_SHAPER { e.watch[0].hits.read(mut out[WATCHED..]) }
+    if kind == catalog.WARMTH {
+        let added = e.watch[0].added.read()
+        for i in 0..meter.SPECTRUM_BANDS { out[WATCHED + i] = added.spectrum[i] }
+    }
+    if kind == catalog.RESONATORS { for i in 0..RESON_RINGS { out[WATCHED + i] = std.mem.replace(mut e.watch[0].rings[i], 0.0) } }
+    if kind == catalog.BUS_GLUE {
+        for i in 0..2u64 { out[WATCHED + i] = if e.watch[0].glue[i].is_finite() { std.num.max(0.0, e.watch[0].glue[i]) } else { 0.0 } }
+        e.watch[0].glue = [0.0; 2]
+    }
+    if kind == catalog.DISTORTION { for i in 0..3u64 { out[WATCHED + i] = peak_db(std.f64.sqrt(e.watch[0].ranges[i]).to_f32()) } }
+    if kind == catalog.SURROUND_WIDTH { for i in 0..2u64 { e.watch[0].wide[i].read(mut out[WATCHED + i * fx.WIDTH_HEARD..]) } }
     if unit is .Some(i) {
+        if kind == catalog.MAKE_ROOM {
+            if e.watch[0].rested {
+                for k in 0..fx.MAKE_ROOM_BANDS {
+                    out[WATCHED + k] = meter.FLOOR_DB
+                    out[WATCHED + fx.MAKE_ROOM_BANDS + k] = 0.0
+                }
+            } else { e.units[i].device.make_room_heard(mut out[WATCHED..]) }
+        }
+        if kind == catalog.DYNAMIC_EQ {
+            if e.watch[0].rested {
+                for b in 0..6u64 { out[WATCHED + 2 * b] = meter.FLOOR_DB; out[WATCHED + 2 * b + 1] = 0.0 }
+            } else { let _ = e.units[i].device.dyneq_heard(mut out[WATCHED..]) }
+        }
+        if kind == catalog.DEEP {
+            let (gain, hz) = if e.watch[0].rested { (0.0f64, 0.0f64) } else { e.units[i].device.deep_tone() }
+            out[WATCHED] = peak_db(gain.to_f32())
+            out[WATCHED + 1] = hz.to_f32()
+        }
+        if kind == catalog.THROW {
+            let marks = e.units[i].device.throw_marks()
+            for k in 0..fx.THROW_HEARD { out[WATCHED + k] = if k == 1 { peak_db(marks[1]) } else { marks[k] } }
+        }
         // It keeps its speed for the next sound, but while everything rests it does not turn.
         if e.units[i].device.rotors() is .Some(now) { for k in 0..fx.ROTORS { out[WATCHED + k] = if k >= 2 && e.watch[0].rested { 0.0 } else { now[k].to_f32() } } }
         // While everything rests nothing sounds.

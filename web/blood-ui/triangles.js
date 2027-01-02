@@ -3,9 +3,8 @@
 // Each corner has a colour and an opacity of its own, and Canvas can only fill a path with one gradient. So neighbours of one
 // colour whose opacity runs evenly across all of them, as in the area of a chart, become one path: then no seams show between
 // them. Any others are painted one by one, each in the mean colour of its corners.
-import { NO_CLIP, QUAD_OVERLAY, QUAD_OVERLAY_BAND_MASK, STRIDE } from './abi.js'
+import { NO_CLIP, QUAD_OVERLAY, QUAD_OVERLAY_BAND_MASK, STRIDE, TRI } from './abi.js'
 
-export const TRI = Object.freeze({ corners: 0, inks: 24, meta: 48 })
 /** How far an opacity may lie beside the even slope. */
 const NEAR = 0.006
 
@@ -19,8 +18,8 @@ export function triangleBox(floats, i) {
 
 /** The flags of the triangle at `off`, or -1 if its clip is not in the frame. */
 export function triangleFlags(data, off, clips) {
-  const clip = data.getUint32(off + TRI.meta, true)
-  return clip === NO_CLIP || clip < clips ? data.getUint32(off + TRI.meta + 4, true) : -1
+  const clip = data.getUint32(off + TRI.clip, true)
+  return clip === NO_CLIP || clip < clips ? data.getUint32(off + TRI.flags, true) : -1
 }
 
 /** `[x, y, alpha]` of points to the even slope `[a, b, c]` with alpha = a x + b y + c that is closest to all, or null if one is off. */
@@ -90,7 +89,7 @@ export function createTrianglePainter(ctx, data, clips, rgba, clipTo) {
   const near = (a, b) => a === b || Math.abs(a[0] - b[0]) <= 2 && Math.abs(a[1] - b[1]) <= 2 && Math.abs(a[2] - b[2]) <= 2
   const read = (off) => {
     if (triangleFlags(data, off, clips) < 0) return null
-    const inks = [inkAt(off + TRI.inks), inkAt(off + TRI.inks + 8), inkAt(off + TRI.inks + 16)]
+    const inks = [inkAt(off + TRI.inkA), inkAt(off + TRI.inkB), inkAt(off + TRI.inkC)]
     const points = inks.map((ink, k) => [data.getFloat32(off + 8 * k, true), data.getFloat32(off + 8 * k + 4, true), ink?.[3] ?? 0])
     const [[ax, ay], [bx, by], [cx, cy]] = points
     const side = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
@@ -101,7 +100,7 @@ export function createTrianglePainter(ctx, data, clips, rgba, clipTo) {
     const same = seen.every((ink) => near(ink, seen[0]))
     const ink = same ? seen.reduce((a, b) => b[3] > a[3] ? b : a) : [0, 1, 2].map((k) => Math.round(seen.reduce((sum, one) => sum + one[k], 0) / seen.length))
     // All turn the same way, so that what two of them share is filled once.
-    return { clip: data.getUint32(off + TRI.meta, true), same, ink, points: side > 0 ? points : [points[0], points[2], points[1]] }
+    return { clip: data.getUint32(off + TRI.clip, true), same, ink, points: side > 0 ? points : [points[0], points[2], points[1]] }
   }
   const fill = (list, slope) => {
     const [a, b, c] = slope

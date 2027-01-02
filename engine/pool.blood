@@ -324,21 +324,14 @@ priv fn run_chain(
             units[slot].cut = std.num.max(units[slot].cut, units[slot].device.reduction())
             if watched {
                 leave_watch(mut watch[0], left[at..to], right[at..to], units[slot].device.reduction())
-                if units[slot].device.bad_line_gap() { watch[0].gap = 1.0
+                if units[slot].device.bad_line_gap() { watch[0].gap = 1.0 }
                 watch_added(mut watch[0], units[slot].device, to - at)
-            }
-            }
-            if shapes { watch[0].hits.after(left[at..to], right[at..to], units[slot].device.shaped())
                 let parts = units[slot].device.glue_cuts()
-                for k in 0..2u64 { watch[0].glue[k] = std.num.max(watch[0].glue[k], parts[k])
+                for k in 0..2u64 { watch[0].glue[k] = std.num.max(watch[0].glue[k], parts[k]) }
                 if units[slot].device.distortion_bands() is .Some(sums) { watch_bands(mut watch[0], sums, to - at) }
-            if watched && units[slot].kind == catalog.RESONATORS {
-                if units[slot].device.resonator_rings() is .Some(now) {
-                    for i in 0..6u64 { watch[0].rings[i] = std.num.max(watch[0].rings[i], now[i]) }
-                }
+                if units[slot].device.resonator_rings() is .Some(now) { for i in 0..6u64 { watch[0].rings[i] = std.num.max(watch[0].rings[i], now[i]) } }
             }
-            }
-            }
+            if shapes { watch[0].hits.after(left[at..to], right[at..to], units[slot].device.shaped()) }
             if widens { watch[0].wide[1].feed(left[at..to], right[at..to]) }
         }
         if !forks.is_empty() { end_fork(mut forks, c.limit, slots, mut units, mut watch, mut left[at..to], mut right[at..to]) }

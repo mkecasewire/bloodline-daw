@@ -270,7 +270,7 @@ priv fn audio_lines(m: Model) -> Vec<PrefLine> {
 priv fn appearance_lines(m: Model) -> Vec<PrefLine> {
     [
         .Set { of: .Theme }, .Set { of: .Own }
-        .Buttons { all: [PrefButton { label: "Edit and share…", msg: Msg.UseTheme { theme: 8 } }, PrefButton { label: "Colours of tracks…", msg: Msg.Hues { msg: .Open } }] }
+        .Buttons { all: [PrefButton { label: "Choose…", msg: Msg.Colours { msg: .Open } }, PrefButton { label: "Edit and share…", msg: Msg.UseTheme { theme: 8 } }, PrefButton { label: "Colours of tracks…", msg: Msg.Hues { msg: .Open } }] }
         .Set { of: .Size }, .Set { of: .Language }, .Set { of: .Windows }, .Set { of: .Motion }, .Set { of: .Notes }, .Set { of: .Middle }
         .Note { text: tr(m.prefs.lang, "prefs.appearance.note") }
     ]

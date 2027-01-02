@@ -197,24 +197,26 @@ test('plain quads skip clipped-out draws and transparent borders and reuse ident
   assert.equal(back.calls.filter(([name]) => name === 'fillRect').length, 6)
 })
 
-test('Canvas 2D fills a triangle and strokes its edge so neighbouring fills meet', async (t) => {
+test('Canvas 2D fills two triangles of one colour that share an edge as one shape, so no seam shows', async (t) => {
   set(t, 'location', { search: '' })
-  const { NO_CLIP } = await import('./blood-ui/abi.js')
   const back = trackingInk()
   const canvas = { getContext: () => back, cloneNode: () => canvas, replaceWith() {} }
   const [, draw] = await renderer(canvas, () => {})
-  const tris = new Uint8Array(STRIDE.tri)
+  const tris = new Uint8Array(2 * STRIDE.tri)
   const d = new DataView(tris.buffer)
-  ;[10, 10, 40, 10, 10, 40].forEach((v, k) => d.setFloat32(4 * k, v, true))
-  ;[1, 0, 0, 1].forEach((v, k) => d.setUint16(24 + 2 * k, encodeHalf(v), true))
-  d.setUint32(48, NO_CLIP, true)
+  ;[[10, 10, 40, 10, 10, 40], [40, 10, 40, 40, 10, 40]].forEach((points, i) => {
+    const at = i * STRIDE.tri
+    points.forEach((v, k) => d.setFloat32(at + TRI.a + 4 * k, v, true))
+    for (const ink of [TRI.inkA, TRI.inkB, TRI.inkC]) [1, 0, 0, 1].forEach((v, k) => d.setUint16(at + ink + 2 * k, encodeHalf(v), true))
+    d.setUint32(at + TRI.clip, NO_CLIP, true)
+  })
   draw({
     quads: new Uint8Array(0), count: 0, clips: new Uint8Array(0), clipCount: 0,
-    strokes: new Uint8Array(0), strokeCount: 0, tris, triCount: 1, runs: [],
+    strokes: new Uint8Array(0), strokeCount: 0, tris, triCount: 2, runs: [],
   }, 500, 500, 1)
   assert.equal(back.calls.filter(([name]) => name === 'fill').length, 1)
-  assert.equal(back.calls.filter(([name]) => name === 'stroke').length, 1)
-  assert.deepEqual(back.calls.find(([name]) => name === 'moveTo'), ['moveTo', 10, 10])
+  const path = back.calls.filter(([name]) => name === 'moveTo' || name === 'lineTo')
+  assert.deepEqual(path.map(([, x, y]) => `${x} ${y}`).sort(), ['10 10', '10 40', '40 10', '40 40'])
 })
 
 test('Canvas 2D fills a triangle from its three corners', async (t) => {
@@ -227,10 +229,13 @@ test('Canvas 2D fills a triangle from its three corners', async (t) => {
   const d = new DataView(tris.buffer)
   ;[10, 30, 30, 30, 20, 10].forEach((v, k) => d.setFloat32(TRI.a + 4 * k, v, true))
   ;[0, 0, 1, 1].forEach((v, k) => d.setUint16(TRI.inkA + 2 * k, encodeHalf(v), true))
-  d.setUint32(TRI.meta, NO_CLIP, true)
+  d.setUint32(TRI.clip, NO_CLIP, true)
   draw({ quads: new Uint8Array(0), count: 0, clips: new Uint8Array(0), clipCount: 0, strokes: new Uint8Array(0), strokeCount: 0, tris, triCount: 1, runs: [] }, 500, 500, 1)
   assert.equal(back.calls.filter(([name]) => name === 'fill').length, 1)
-  assert.deepEqual(back.calls.filter(([name]) => name === 'moveTo' || name === 'lineTo'), [['moveTo', 10, 30], ['lineTo', 30, 30], ['lineTo', 20, 10]])
+  // Either way around is the same triangle.
+  const path = back.calls.filter(([name]) => name === 'moveTo' || name === 'lineTo')
+  assert.deepEqual(path.map(([name]) => name), ['moveTo', 'lineTo', 'lineTo'])
+  assert.deepEqual(path.map(([, x, y]) => `${x} ${y}`).sort(), ['10 30', '20 10', '30 30'])
 })
 
 test('a filled triangle is painted', async (t) => {
@@ -286,8 +291,8 @@ test('Canvas 2D draws a filled triangle', async (t) => {
   d.setFloat32(TRI.b + 4, 10, true)
   d.setFloat32(TRI.c, 25, true)
   d.setFloat32(TRI.c + 4, 40, true)
-  ;[1, 0, 0, 1].forEach((v, k) => d.setUint16(TRI.ink + 2 * k, encodeHalf(v), true))
-  d.setUint32(TRI.meta, NO_CLIP, true)
+  ;[1, 0, 0, 1].forEach((v, k) => d.setUint16(TRI.inkA + 2 * k, encodeHalf(v), true))
+  d.setUint32(TRI.clip, NO_CLIP, true)
   draw({ quads: new Uint8Array(0), count: 0, clips: new Uint8Array(0), clipCount: 0, strokes: new Uint8Array(0), strokeCount: 0, tris, triCount: 1, runs: [] }, 500, 500, 1)
   assert.equal(back.calls.filter(([name]) => name === 'fill').length, 1)
   assert.deepEqual(back.calls.find(([name]) => name === 'moveTo'), ['moveTo', 10, 10])
@@ -396,7 +401,7 @@ test('a triangle of a canvas is filled on Canvas 2D', async (t) => {
     data.setUint16(off + 4, 0x3c00, true)
     data.setUint16(off + 6, 0x3c00, true)
   }
-  data.setUint32(TRI.meta, NO_CLIP, true)
+  data.setUint32(TRI.clip, NO_CLIP, true)
   draw({
     quads: new Uint8Array(0), count: 0, clips: new Uint8Array(0), clipCount: 0,
     strokes: new Uint8Array(0), strokeCount: 0, tris: new Uint8Array(data.buffer), triCount: 1, runs: [],

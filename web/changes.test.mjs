@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { QUAD, QUAD_OVERLAY, STRIDE, STROKE, STROKE_KIND, TRI, TRI, NO_CLIP } from './blood-ui/abi.js'
+import { QUAD, QUAD_OVERLAY, STRIDE, STROKE, STROKE_KIND, TRI, NO_CLIP } from './blood-ui/abi.js'
 import { createChanges } from './blood-ui/changes.js'
 
 /** A frame of rectangles `[x, y, w, h, ink, shadow]`, texts `[x, y, w, h, text]`, strokes `[kind, numbers from the first point to half the width]` and triangles `[ax, ay, bx, by, cx, cy]`. */
@@ -47,7 +47,7 @@ test('an unchanged frame paints nothing', () => {
   assert.deepEqual(after(frame(wave), frame(wave)), [])
 })
 
-test('a moved triangle is painted where it was and where it is', () => {
+test('a moved triangle is painted where it was and where it is (one box)', () => {
   const tri = (x) => {
     const data = new DataView(new ArrayBuffer(STRIDE.tri))
     ;[x, 10, x + 20, 10, x, 30].forEach((v, k) => data.setFloat32(4 * k, v, true))
@@ -58,7 +58,7 @@ test('a moved triangle is painted where it was and where it is', () => {
   assert.deepEqual(rects, [[39, 9, 71, 31]])
 })
 
-test('a moved triangle is painted where it was and where it is', () => {
+test('a moved triangle is painted where it was and where it is (any boxes)', () => {
   const tri = (x) => {
     const data = new DataView(new ArrayBuffer(STRIDE.tri))
     data.setFloat32(TRI.a, x, true); data.setFloat32(TRI.a + 4, 10, true)
@@ -127,7 +127,7 @@ test('a changed triangle is painted in the box around it', () => {
   assert.deepEqual(after(page(10), page(14)), [[9, 19, 25, 31]])
 })
 
-test('a moved triangle is painted where it was and where it is', () => {
+test('a moved triangle is painted where it was and where it is (two boxes)', () => {
   const rects = after(frame(wave, [], [], [[10, 20, 18, 20, 14, 28]]), frame(wave, [], [], [[30, 20, 38, 20, 34, 28]]))
   assert.deepEqual(rects, [[9, 19, 19, 29], [29, 19, 39, 29]])
 })
@@ -208,7 +208,7 @@ test('the page and what floats above it are compared apart', () => {
   assert.equal(changes.inside(whole, 0, [0, 0, 500, 9], 1).count, 1)
 })
 
-test('a changed triangle is painted in the box around it', () => {
+test('a changed triangle is painted in the box around it, also far away', () => {
   const face = (x, y) => {
     const data = new DataView(new ArrayBuffer(STRIDE.tri))
     ;[x, y, x + 20, y, x + 10, y + 16].forEach((v, k) => data.setFloat32(4 * k, v, true))

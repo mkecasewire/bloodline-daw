@@ -56,7 +56,8 @@ export const TRI = Object.freeze({
   inkA: 24,
   inkB: 32,
   inkC: 40,
-  meta: 48,
+  clip: 48,
+  flags: 52,
 })
 
 export const EDIT_OP = Object.freeze({
@@ -143,35 +144,6 @@ export const STROKE = Object.freeze({
   endW: 16,
   arc: 32,
   ink: 40,
-  meta: 48,
-})
-
-export const TRI = Object.freeze({
-  a: 0,
-  b: 8,
-  c: 16,
-  inkA: 24,
-  inkB: 32,
-  inkC: 40,
-  meta: 48,
-})
-
-export const TRI = Object.freeze({
-  a: 0,
-  b: 8,
-  c: 16,
-  inkA: 24,
-  inkB: 32,
-  inkC: 40,
-  clip: 48,
-  flags: 52,
-})
-
-export const TRI = Object.freeze({
-  a: 0,
-  b: 8,
-  c: 16,
-  ink: 24,
   meta: 48,
 })
 

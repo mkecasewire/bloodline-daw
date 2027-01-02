@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { NO_CLIP, QUAD_OVERLAY, STRIDE } from './blood-ui/abi.js'
+import { NO_CLIP, QUAD_OVERLAY, STRIDE, TRI } from './blood-ui/abi.js'
 import { createChanges } from './blood-ui/changes.js'
-import { TRI, createTrianglePainter, outline, slopeOf, sortTriangles } from './blood-ui/triangles.js'
+import { createTrianglePainter, outline, slopeOf, sortTriangles } from './blood-ui/triangles.js'
 
 // Numbers of half size for the opacities used here.
 const HALF = { 0: 0, 0.25: 0x3400, 0.5: 0x3800, 1: 0x3c00 }
@@ -12,9 +12,9 @@ function triangles(list) {
   list.forEach(([ax, ay, bx, by, cx, cy, alphas, flags = 0], i) => {
     const off = i * STRIDE.tri
     ;[ax, ay, bx, by, cx, cy].forEach((v, k) => data.setFloat32(off + 4 * k, v, true))
-    alphas.forEach((a, k) => data.setUint16(off + TRI.inks + 8 * k + 6, HALF[a], true))
-    data.setUint32(off + TRI.meta, NO_CLIP, true)
-    data.setUint32(off + TRI.meta + 4, flags, true)
+    alphas.forEach((a, k) => data.setUint16(off + TRI.inkA + 8 * k + 6, HALF[a], true))
+    data.setUint32(off + TRI.clip, NO_CLIP, true)
+    data.setUint32(off + TRI.flags, flags, true)
   })
   return data
 }

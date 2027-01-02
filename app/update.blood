@@ -160,7 +160,6 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Layers { msg: asked } => if m.drag.is_none() { m.clear_notice(); on_layers(mut m, asked) }
         .EffectBars { event } => { m.effect_meters.chart.apply(event); m.stale = true }
         .EffectTab { to } => if m.dock is .Some(d) { m.dock = .Some(Dock { band: to.focus(mut cmds), ..d }); m.stale = true }
-        .EffectBars { event } => { m.effect_meters.chart.apply(event); m.stale = true }
         .BendRange { msg: asked } => if m.drag.is_none() { m.clear_notice(); on_bend_range(mut m, asked) }
         .ClipEffect { msg: act } => on_clip_effect(mut m, move act)
         .Cleanup { msg: act } => on_cleanup(mut m, act)

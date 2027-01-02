@@ -523,8 +523,6 @@ pub enum Msg {
     BendRange { msg: BendRangeMsg }
     /// Reads a bar in the picture of the open effect.
     EffectBars { event: poraui.ChartEvent }
-    /// Reads a bar in the picture of the open effect.
-    EffectBars { event: poraui.ChartEvent }
     /// Opens the settings of a range of Distortion, or those that all share.
     EffectTab { to: poraui.Navigation }
     /// For tracks edited as one; see `on_together`.
