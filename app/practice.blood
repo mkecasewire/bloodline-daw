@@ -53,10 +53,16 @@ priv const PRACTICE_MIN_PCT: u32 = 50
 priv const PRACTICE_MAX_PCT: u32 = 100
 /// Tracks that the list shows at once, and the height of each.
 priv const PRACTICE_ROWS: u64 = 6
-priv const PRACTICE_ROW_H: f64 = 34.0
+priv const PRACTICE_ROW_H: f64 = 26.0 + LOOK_GAP
 
-/// How many tracks the practice list shows in a window of this height.
-pub fn practice_rows_shown(h: f64) -> u64 { if h < 700.0 { 3 } else { PRACTICE_ROWS } }
+/// Leave room for navigation if all tracks do not fit on one page.
+priv fn practice_rows_shown(m: Model) -> u64 {
+    let count = m.song.project().tracks.len()
+    let room = m.h - 16.0 - practice_fixed_height(m)
+    let slots = std.f64.floor(std.f64.max(1.0, room / PRACTICE_ROW_H)).to_u64()
+    if count <= slots && count <= PRACTICE_ROWS { return count }
+    std.num.min(PRACTICE_ROWS, std.num.max(1, slots - 1))
+}
 
 /// Computes the playback speed percentage after `completed_rounds` loop passes.
 pub fn next_practice_speed(from: u32, to: u32, step: u32, rounds_per_step: u32, completed_rounds: u32, ramp: bool) -> u32 {
@@ -97,7 +103,7 @@ priv fn quiet_state(m: Model, t: session.Track) -> (f64, bool) {
 
 /// Scrolls the list of tracks.
 pub fn Model.scroll_practice(mut m: Model, rows: i64) {
-    m.practice.top = std.num.min(scrolled(m.practice.top, rows), std.u64.saturating_sub(m.song.project().tracks.len(), practice_rows_shown(m.h)))
+    m.practice.top = std.num.min(scrolled(m.practice.top, rows), std.u64.saturating_sub(m.song.project().tracks.len(), practice_rows_shown(m)))
     m.stale = true
 }
 
@@ -306,7 +312,7 @@ pub fn on_practice(mut m: Model, action: PracticeAction) {
             m.stale = true
         }
         .Turn { down } => {
-            let shown = practice_rows_shown(m.h).to_i64()
+            let shown = practice_rows_shown(m).to_i64()
             m.scroll_practice(if down { shown } else { -shown })
         }
         .OnceAgain => {

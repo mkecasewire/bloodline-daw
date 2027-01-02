@@ -298,7 +298,24 @@ test "a message in the practice panel has room above the buttons" {
     let (_, last, _, high) = r.controls("Solo")[5]
     let (_, close, _, tall) = r.controls("Close")[0]
     // The stair, the large buttons and the speeds lie above Loop. The report and the recording line lie above Close.
-    assert y > 46.0 && close - last - high >= 54.0 && close + tall + 14.0 <= r.m.h
+    let h = practice_fixed_height(r.m) + 6.0 * PRACTICE_ROW_H
+    assert y > 46.0 && close - last - high >= 54.0 && close + tall + LOOK_PAD <= (r.m.h + h) / 2.0 + 1.0
+}
+
+test "a full practice report keeps Close inside the panel on a small screen" {
+    let r = Rig.new()
+    for i in 3..7 { assert r.m.song.add_track("Track $i").is_some() }
+    r.m.h = 600.0
+    open_practice(mut r.m)
+    let n = PracticeNote { beat: 1.0, pitch: 60 }
+    r.m.practice.ear.last = .Some(PracticeRound { notes: 3, missed: [n], early: [(n, -0.04)], late: [(n, 0.05)] })
+    r.m.practice.status = "Check your tempo."
+    r.redraw()
+    let rows = practice_rows_shown(r.m)
+    assert rows > 0 && rows < 6 && r.controls("Later tracks").len() == 1
+    let h = practice_fixed_height(r.m) + (rows + 1).to_f64() * PRACTICE_ROW_H
+    let (_, close, _, tall) = r.controls("Close")[0]
+    assert h <= r.m.h - 16.0 && close + tall + LOOK_PAD <= (r.m.h + h) / 2.0 + 1.0
 }
 
 test "settings from a plugin window stay after an ear game, which closes first" {

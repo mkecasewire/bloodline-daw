@@ -7,18 +7,28 @@ priv const LOOK_BTN_H: f64 = 40.0
 priv const LOOK_STAIR_H: f64 = 32.0
 priv const LOOK_SPEED_H: f64 = 52.0
 
+// Eight rows through the ramp, then Count, up to four report lines, the recording note,
+// the flexible space and the controls. Reserve the full report so buttons stay put between rounds.
+priv fn practice_fixed_height(m: Model) -> f64 {
+    let head = 28.0 + LOOK_SPEED_H + LOOK_STAIR_H + LOOK_BTN_H + 24.0 + 28.0 + 26.0 + 26.0
+    let foot = 26.0 + 4.0 * 15.0 + 15.0 + 26.0
+    let voice = if find_single_stereo_clip(m).is_some() { PRACTICE_ROW_H } else { 0.0 }
+    let status = if m.practice.status.is_empty() { 0.0 } else { 15.0 + LOOK_GAP }
+    2.0 * LOOK_PAD + head + foot + 15.0 * LOOK_GAP + voice + status
+}
+
 /// Draws Practise… so that the speed of now, the stair and the three large buttons can be read from two metres.
 pub fn practice_look(mut v: ui.View<Msg>, m: Model) {
     let pr = m.practice
     let p = m.song.project()
     let count = p.tracks.len()
     let room_h = std.f64.max(240.0, m.h - 16.0)
-    let rows = std.num.min(count, practice_rows_shown(m.h))
+    let rows = practice_rows_shown(m)
     let top = std.num.min(pr.top, std.u64.saturating_sub(count, rows))
     let has_stereo = find_single_stereo_clip(m).is_some()
     let w = std.f64.clamp(m.w - 24.0, 320.0, 640.0)
-    let extra = (if count > rows { 28.0 } else { 0.0 }) + (if has_stereo { 28.0 } else { 0.0 }) + (if pr.status.is_empty() { 0.0 } else { 20.0 })
-    let h = std.f64.min(room_h, 180.0 + LOOK_SPEED_H + LOOK_STAIR_H + LOOK_BTN_H + rows.to_f64() * 26.0 + extra + PRACTICE_REPORT_H)
+    let entries = rows + if count > rows { 1 } else { 0 }
+    let h = std.f64.min(room_h, practice_fixed_height(m) + entries.to_f64() * PRACTICE_ROW_H)
     let theme = pora_theme(m)
     let stair = practice_stair_rounds(pr.from_speed, pr.to_speed, pr.step_pct, pr.rounds_per_step, pr.completed_rounds, pr.ramp)
     let place = practice_round_place(m)
