@@ -358,7 +358,50 @@ function triInk(data, p) {
 
 // Bloodline: Canvas 2D draws the triangles that WebGPU would, including the fills of a sparkline and of the tape reels.
 function createTriPainter(ctx, frame, data, clipCount, scale) {
-  return (p) => {
+  const batch = []
+  let batchInk = ''
+  let batchClip = NO_CLIP
+  let batchAlpha = 1
+  const flush = () => {
+    if (!batch.length) return
+    ctx.save()
+    try {
+      reset2dPaintState(ctx)
+      if (batchClip !== NO_CLIP) {
+        const slot = readClipSlot(frame.clips, clipCount, batchClip)
+        clip(ctx, slot.rect, slot.radii)
+      }
+      // Neighbours of one colour become one path, so a see-through fill has no seams.
+      ctx.beginPath()
+      for (const t of batch) {
+        ctx.moveTo(t.ax, t.ay)
+        ctx.lineTo(t.bx, t.by)
+        ctx.lineTo(t.cx, t.cy)
+        ctx.closePath()
+      }
+      ctx.fillStyle = batchInk
+      ctx.fill()
+      // Opaque neighbours can take a hairline of the same ink. A translucent stroke would darken the shared edge.
+      if (batchAlpha >= 0.99) {
+        ctx.strokeStyle = batchInk
+        ctx.lineWidth = 1 / Math.max(scale, 1)
+        ctx.lineJoin = 'miter'
+        for (const t of batch) {
+          if (!(t.flags & (TRI_SHARP_AB | TRI_SHARP_BC | TRI_SHARP_CA))) continue
+          ctx.beginPath()
+          ctx.moveTo(t.ax, t.ay)
+          ctx.lineTo(t.bx, t.by)
+          ctx.lineTo(t.cx, t.cy)
+          ctx.closePath()
+          ctx.stroke()
+        }
+      }
+    } finally {
+      ctx.restore()
+    }
+    batch.length = 0
+  }
+  const draw = (p) => {
     const ax = data.getFloat32(p + TRI.a, true), ay = data.getFloat32(p + TRI.a + 4, true)
     const bx = data.getFloat32(p + TRI.b, true), by = data.getFloat32(p + TRI.b + 4, true)
     const cx = data.getFloat32(p + TRI.c, true), cy = data.getFloat32(p + TRI.c + 4, true)
@@ -368,31 +411,14 @@ function createTriPainter(ctx, frame, data, clipCount, scale) {
     const ink = formatRgba(rgba)
     const clipIx = data.getUint32(p + TRI.meta, true)
     const flags = data.getUint32(p + TRI.meta + 4, true)
-    ctx.save()
-    try {
-      reset2dPaintState(ctx)
-      if (clipIx !== NO_CLIP) {
-        const slot = readClipSlot(frame.clips, clipCount, clipIx)
-        clip(ctx, slot.rect, slot.radii)
-      }
-      ctx.beginPath()
-      ctx.moveTo(ax, ay)
-      ctx.lineTo(bx, by)
-      ctx.lineTo(cx, cy)
-      ctx.closePath()
-      ctx.fillStyle = ink
-      ctx.fill()
-      // Opaque neighbours can take a hairline of the same ink. A translucent stroke would darken the shared edge.
-      if (rgba[3] >= 0.99 && (flags & (TRI_SHARP_AB | TRI_SHARP_BC | TRI_SHARP_CA))) {
-        ctx.strokeStyle = ink
-        ctx.lineWidth = 1 / Math.max(scale, 1)
-        ctx.lineJoin = 'miter'
-        ctx.stroke()
-      }
-    } finally {
-      ctx.restore()
-    }
+    if (batch.length && (ink !== batchInk || clipIx !== batchClip)) flush()
+    batchInk = ink
+    batchClip = clipIx
+    batchAlpha = rgba[3]
+    batch.push({ ax, ay, bx, by, cx, cy, flags })
   }
+  draw.flush = flush
+  return draw
 }
 
 function hasRunBox(r) {
@@ -1351,6 +1377,7 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
         for (let k = 0; k < n; k++) {
           drawTri(tOrder ? tOrder[start + k] : (start + k) * STRIDE.tri)
         }
+        drawTri.flush()
       }
       const emitStrokes = (sOrder, start, n) => {
         for (let k = 0; k < n; k++) {

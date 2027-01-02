@@ -142,30 +142,99 @@ pub fn picture_first_echo(v: [f64]) -> f64 { v[REVERB_PRE_DELAY] / 1000.0 + LINE
 
 /// Hundredths of a semitone that Tape machine or Worn tape and vinyl bend the pitch at `t` seconds.
 /// Uses the same wow and flutter as the effect. Mix of Tape machine scales the delay, so it scales the bend.
-pub fn tape_waver_cents(kind: u32, v: [f64], seed: u64, t: f64) -> f64 {
-    let speed = tape_waver_speed(kind, v, seed, t)
+/// `run` is how far a Worn tape stop has gone, 1 while it plays and 0 once it has halted.
+pub fn tape_waver_cents(kind: u32, v: [f64], seed: u64, t: f64, run: f64) -> f64 {
+    let speed = tape_waver_speed(kind, v, seed, t) * std.f64.clamp(run, 0.0, 1.0)
     if speed <= 0.0001 { return -2400.0 }
     1200.0 * std.f64.log2(speed)
 }
 
-/// How fast the tape runs at `t`, 1 being even. Worn tape falls to 0 while it stops.
+/// How fast the tape runs at `t` from wow and flutter, 1 being even. A stop is `run`, not this.
 pub fn tape_waver_speed(kind: u32, v: [f64], seed: u64, t: f64) -> f64 {
     if kind == catalog.TAPE_MACHINE { return tape_machine_speed(v, t) }
     if kind == catalog.WORN { return worn_speed(v, seed, t) }
     1.0
 }
 
-/// How far a Worn tape dropout has faded the sound at `t`, 0 to 1. Tape machine has none.
-pub fn tape_waver_drop(kind: u32, v: [f64], seed: u64, t: f64) -> f64 {
-    if kind != catalog.WORN { return 0.0 }
-    worn_drop_at(v, seed, t)
+/// How far a stop or a start has gone after `since` seconds. `from` is the speed when Stop last changed.
+pub fn tape_waver_run(stop: bool, stop_time: f64, since: f64, from: f64) -> f64 {
+    let time = std.f64.max(0.1, stop_time)
+    let start = std.f64.clamp(from, 0.0, 1.0)
+    if stop { std.f64.max(0.0, start - since / time) } else { std.f64.min(1.0, start + since / time) }
 }
 
-/// How fast the reels turn, 0 when nothing is heard or Worn tape has stopped.
-pub fn tape_waver_reel(kind: u32, v: [f64], seed: u64, t: f64, heard: bool) -> f64 {
+/// How far a Worn tape dropout has faded the sound after `t` seconds from a reset, 0 to 1. Tape machine has none.
+/// Walks the same two random numbers a frame as `fx/worn.blood`.
+pub fn tape_waver_drop(kind: u32, v: [f64], seed: u64, t: f64) -> f64 {
+    if kind != catalog.WORN { return 0.0 }
+    let w = tape_worn_drop_begin(seed)
+    let frames = std.f64.round(std.f64.max(0.0, t) * PICTURE_RATE).to_u64()
+    tape_worn_drop_now(tape_worn_drop_advance(w, v, frames), v)
+}
+
+/// How fast the reels turn. 0 when nothing is heard. `run` is the stop of Worn tape.
+pub fn tape_waver_reel(kind: u32, v: [f64], seed: u64, t: f64, heard: bool, run: f64) -> f64 {
     if !heard { return 0.0 }
-    if kind == catalog.WORN && v.len() > 8 && v[8] >= 0.5 { return 0.0 }
-    tape_waver_speed(kind, v, seed, t)
+    tape_waver_speed(kind, v, seed, t) * std.f64.clamp(run, 0.0, 1.0)
+}
+
+/// The dropout state of Worn tape, as `worn_begin` and each frame of `worn_process` leave it.
+@derive(Copy)
+pub struct TapeWornDrop {
+    pub random: u64 = 0
+    pub drop_due: f64 = 1.0
+    pub drop_left: u64 = 0
+    pub dropped: f64 = 0.0
+}
+
+/// Puts the noise at its beginning, with the seed of the device.
+pub fn tape_worn_drop_begin(seed: u64) -> TapeWornDrop {
+    // Worn tape keeps the counter, and each draw returns the scatter of the counter after one step.
+    let start = worn_scatter_pic(seed.wrapping_add(1))
+    let (after_click, _) = tape_worn_draw(start)
+    let (after_drop, drop_bits) = tape_worn_draw(after_click)
+    let drop_due = worn_wait_pic(drop_bits)
+    let (after_wow, _) = tape_worn_draw(after_drop)
+    let (random, _) = tape_worn_draw(after_wow)
+    TapeWornDrop { random, drop_due, drop_left: 0, dropped: 0.0 }
+}
+
+/// One frame of the dropouts, then the second random number of that frame, as the effect takes them.
+pub fn tape_worn_drop_step(w: TapeWornDrop, v: [f64]) -> TapeWornDrop {
+    let make = WORN_DROPS[worn_kind_of(v)]
+    let share = std.num.min(1.0, (if v.len() > 11 { v[11] } else { 0.0 }) / 100.0 * (if v.len() > 1 { v[1] } else { 100.0 }) / 100.0)
+    let drops = share * make.0 / PICTURE_RATE
+    let edge = std.f64.max(1.0e-6, make.2)
+    let drop_step = 1.0 / (edge * PICTURE_RATE)
+    let (drawn, dice) = tape_worn_draw(w.random)
+    let drop_due = w.drop_due - drops
+    let drop_left = w.drop_left
+    if drop_due <= 0.0 {
+        drop_due = worn_wait_pic(dice)
+        drop_left = frames_in(make.1 * (0.5 + worn_unit_pic(dice >> 32)), PICTURE_RATE)
+    }
+    let dropped = w.dropped
+    if drop_left > 0 {
+        drop_left -= 1
+        dropped = std.num.min(1.0, dropped + drop_step)
+    } else if dropped > 0.0 { dropped = std.num.max(0.0, dropped - drop_step) }
+    // The noise of the same frame takes the next number, whether or not a click follows.
+    let (random, _) = tape_worn_draw(drawn)
+    TapeWornDrop { random, drop_due, drop_left, dropped }
+}
+
+/// `frames` steps of the dropouts.
+pub fn tape_worn_drop_advance(w: TapeWornDrop, v: [f64], frames: u64) -> TapeWornDrop {
+    let out = w
+    for _ in 0..frames { out = tape_worn_drop_step(out, v) }
+    out
+}
+
+/// How far the current dropout has faded the sound, 0 to 1, as `kept` in the effect.
+pub fn tape_worn_drop_now(w: TapeWornDrop, v: [f64]) -> f64 {
+    if w.dropped <= 0.0 { return 0.0 }
+    let share = std.num.min(1.0, (if v.len() > 11 { v[11] } else { 0.0 }) / 100.0 * (if v.len() > 1 { v[1] } else { 100.0 }) / 100.0)
+    share * w.dropped * w.dropped * (3.0 - 2.0 * w.dropped)
 }
 
 priv fn tape_machine_speed(v: [f64], t: f64) -> f64 {
@@ -204,59 +273,27 @@ priv fn worn_speed(v: [f64], seed: u64, t: f64) -> f64 {
     let wow_r = std.f64.exp2(wow_c / 1200.0) - 1.0
     let flt_r = std.f64.exp2(flt_c / 1200.0) - 1.0
     let bend = wow_r * std.f64.sin(TAU_F64 * (wow0 + wow_hz * t)) + flt_r * std.f64.sin(TAU_F64 * (flt0 + flt_hz * t))
-    let run = worn_run(v, t)
-    run * (1.0 - bend)
+    1.0 - bend
 }
 
-priv fn worn_run(v: [f64], _t: f64) -> f64 {
-    if v.len() > 8 && v[8] >= 0.5 { 0.0 } else { 1.0 }
+/// One step of the Worn tape counter, and the bits that step gives back.
+priv fn tape_worn_draw(counter: u64) -> (u64, u64) {
+    let next = counter.wrapping_add(0x9e3779b97f4a7c15)
+    (next, worn_scatter_pic(next))
 }
 
-priv fn tape_worn_next(random: u64) -> u64 { worn_scatter_pic(random.wrapping_add(0x9e3779b97f4a7c15)) }
+priv fn worn_unit_pic(bits: u64) -> f64 { (bits & 0xffffffff).to_f64() / 4294967296.0 }
+
+priv fn worn_wait_pic(bits: u64) -> f64 { -std.f64.ln(1.0 - worn_unit_pic(bits)) }
 
 priv fn worn_phases(seed: u64) -> (f64, f64) {
-    let random = worn_scatter_pic(seed.wrapping_add(1))
-    random = tape_worn_next(random)
-    random = tape_worn_next(random)
-    random = tape_worn_next(random)
-    let wow = (random & 0xffffffff).to_f64() / 4294967296.0
-    random = tape_worn_next(random)
-    (wow, (random & 0xffffffff).to_f64() / 4294967296.0)
-}
-
-/// Dropouts as the waits of `fx/worn.blood`, walked by events so a picture of four seconds stays cheap.
-priv fn worn_drop_at(v: [f64], seed: u64, t: f64) -> f64 {
-    let share = std.num.min(1.0, (if v.len() > 11 { v[11] } else { 0.0 }) / 100.0 * (if v.len() > 1 { v[1] } else { 100.0 }) / 100.0)
-    if share <= 0.0 { return 0.0 }
-    let (drops, drop_s, edge_s) = WORN_DROPS[worn_kind_of(v)]
-    let rate = drops * share
-    if rate <= 0.0 { return 0.0 }
-    let random = worn_scatter_pic(seed.wrapping_add(1))
-    random = tape_worn_next(random)
-    random = tape_worn_next(random)
-    let due = -std.f64.ln(1.0 - (random & 0xffffffff).to_f64() / 4294967296.0)
-    let at = 0.0
-    let now = std.f64.max(0.0, t)
-    let guard = 0u64
-    while at < now + drop_s + edge_s && guard < 400 {
-        guard += 1
-        random = tape_worn_next(random)
-        let wait = due / rate
-        let len = drop_s * (0.5 + ((random >> 32) & 0xffffffff).to_f64() / 4294967296.0)
-        let start = at + wait
-        let end = start + len
-        if now >= start - edge_s && now <= end + edge_s {
-            let fade = if now < start { (now - (start - edge_s)) / edge_s }
-                else if now > end { 1.0 - (now - end) / edge_s }
-                else { 1.0 }
-            let x = std.f64.clamp(fade, 0.0, 1.0)
-            return share * x * x * (3.0 - 2.0 * x)
-        }
-        at = start
-        random = tape_worn_next(random)
-        due = -std.f64.ln(1.0 - (random & 0xffffffff).to_f64() / 4294967296.0)
-    }
-    0.0
+    let start = worn_scatter_pic(seed.wrapping_add(1))
+    let (after_click, _) = tape_worn_draw(start)
+    let (after_drop, _) = tape_worn_draw(after_click)
+    let (after_wow, wow_bits) = tape_worn_draw(after_drop)
+    let (_, flutter_bits) = tape_worn_draw(after_wow)
+    let wow = (wow_bits & 0xffffffff).to_f64() / 4294967296.0
+    (wow, (flutter_bits & 0xffffffff).to_f64() / 4294967296.0)
 }
 
 priv fn worn_scatter_pic(x: u64) -> u64 {

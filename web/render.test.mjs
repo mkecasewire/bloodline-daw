@@ -273,3 +273,27 @@ test('Canvas 2D fills a triangle and covers its sharp edges', async (t) => {
   assert.equal(target.calls.some(([name]) => name === 'fill'), true, 'the triangle is filled')
   assert.equal(target.calls.some(([name]) => name === 'stroke'), true, 'sharp edges are covered')
 })
+
+test('neighbours of one see-through colour are filled as one path', async (t) => {
+  set(t, 'location', { search: '' })
+  const target = trackingInk()
+  const canvas = (context) => ({ getContext: () => context, cloneNode: () => canvas(context), replaceWith() {} })
+  const [, draw] = await renderer(canvas(target), () => {})
+  const data = new DataView(new ArrayBuffer(STRIDE.tri * 2))
+  const put = (i, points) => {
+    points.forEach((v, k) => data.setFloat32(i * STRIDE.tri + TRI.a + 4 * k, v, true))
+    for (const at of [TRI.inkA, TRI.inkB, TRI.inkC]) {
+      ;[1, 0, 0, 0.4].forEach((v, k) => data.setUint16(i * STRIDE.tri + at + 2 * k, encodeHalf(v), true))
+    }
+    data.setUint32(i * STRIDE.tri + TRI.meta, 0xffffffff, true)
+    data.setUint32(i * STRIDE.tri + TRI.meta + 4, TRI_SHARP_AB | TRI_SHARP_BC | TRI_SHARP_CA, true)
+  }
+  put(0, [10, 10, 40, 10, 25, 40])
+  put(1, [40, 10, 55, 40, 25, 40])
+  draw({
+    quads: new Uint8Array(0), count: 0, tris: new Uint8Array(data.buffer), triCount: 2,
+    clips: new Uint8Array(0), clipCount: 0, strokes: new Uint8Array(0), strokeCount: 0, runs: [],
+  }, 100, 100, 1)
+  assert.equal(target.calls.filter(([name]) => name === 'fill').length, 1, 'one fill for both')
+  assert.equal(target.calls.some(([name]) => name === 'stroke'), false, 'a see-through fill is not stroked')
+})

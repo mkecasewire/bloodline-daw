@@ -10,8 +10,8 @@ test "wow and flutter at 0 draw a straight line" {
     tape[7] = 0.0
     for i in 0..40 {
         let t = i.to_f64() * 0.1
-        assert fx.tape_waver_cents(catalog.TAPE_MACHINE, tape, 64, t) == 0.0
-        assert fx.tape_waver_reel(catalog.TAPE_MACHINE, tape, 64, t, true) == 1.0
+        assert fx.tape_waver_cents(catalog.TAPE_MACHINE, tape, 64, t, 1.0) == 0.0
+        assert fx.tape_waver_reel(catalog.TAPE_MACHINE, tape, 64, t, true, 1.0) == 1.0
     }
     let worn = worn_defaults()
     worn[catalog.WORN_WOW] = 0.0
@@ -19,21 +19,40 @@ test "wow and flutter at 0 draw a straight line" {
     worn[catalog.WORN_STOP] = 0.0
     for i in 0..40 {
         let t = i.to_f64() * 0.1
-        assert fx.tape_waver_cents(catalog.WORN, worn, 7, t) == 0.0
+        assert fx.tape_waver_cents(catalog.WORN, worn, 7, t, 1.0) == 0.0
     }
 }
 
-test "during a stop the reels stand still" {
+test "during a stop the reels slow down and then stand still" {
     let worn = worn_defaults()
     worn[catalog.WORN_STOP] = 1.0
-    for i in 0..20 {
-        let t = i.to_f64() * 0.2
-        assert fx.tape_waver_reel(catalog.WORN, worn, 3, t, true) == 0.0
-        assert fx.tape_waver_speed(catalog.WORN, worn, 3, t) == 0.0
-    }
+    worn[catalog.WORN_STOP_TIME] = 1.0
+    // Halfway through a one-second stop the tape still runs.
+    assert fx.tape_waver_run(true, 1.0, 0.5, 1.0) == 0.5
+    assert fx.tape_waver_reel(catalog.WORN, worn, 3, 0.5, true, 0.5) > 0.4
+    assert fx.tape_waver_cents(catalog.WORN, worn, 3, 0.0, 1.0) != -2400.0
+    // After Stop time the reels stand still.
+    assert fx.tape_waver_run(true, 1.0, 1.0, 1.0) == 0.0
+    assert fx.tape_waver_reel(catalog.WORN, worn, 3, 1.2, true, 0.0) == 0.0
+    assert fx.tape_waver_speed(catalog.WORN, worn, 3, 1.2) != 0.0 || worn[catalog.WORN_WOW] == 0.0
     // Silence holds them too.
     worn[catalog.WORN_STOP] = 0.0
-    assert fx.tape_waver_reel(catalog.WORN, worn, 3, 1.0, false) == 0.0
+    assert fx.tape_waver_reel(catalog.WORN, worn, 3, 1.0, false, 1.0) == 0.0
+}
+
+test "the picture remembers a stop and lets the past stay" {
+    let r = effects_rig()
+    let id = r.m.song.add_effect(r.m.song.project().tracks[0].id, catalog.WORN, 0) ?? 0
+    r.m.check_dock()
+    assert r.m.song.set_device_param(id, catalog.WORN_STOP_TIME.to_u32(), 1.0)
+    r.m.place(0.0, true)
+    r.m.tick_tape_waver(0.2)
+    assert r.m.tape_waver.run == 1.0
+    assert r.m.song.set_device_param(id, catalog.WORN_STOP.to_u32(), 1.0)
+    r.m.tick_tape_waver(0.5)
+    assert r.m.tape_waver.run < 0.7 && r.m.tape_waver.run > 0.3
+    r.m.tick_tape_waver(0.6)
+    assert r.m.tape_waver.run == 0.0
 }
 
 test "the tape picture opens beside Tape machine and Worn tape and vinyl" {

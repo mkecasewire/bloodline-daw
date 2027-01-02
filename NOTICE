@@ -16,7 +16,7 @@ Stem Fission (version 5f4ab8b5 of 30 December 2026)
 Copyright (c) Meta Platforms, Inc. and affiliates, MIT licence
 https://github.com/facebookresearch/stem-fission
   `unmix/` was written for Bloodline from its code around the model (`encoder.py`, `separator.py`, `pipeline.py`): how a song is cut,
-  mirrored, turned into spectra and joined again.   `unmix/reference_tests.blood` has numbers that this code calculated. No code or weights of
+  mirrored, turned into spectra and joined again. `unmix/reference_tests.blood` has numbers that this code calculated. No code or weights of
   it are here.
 
 PoraUI 0.4.0

@@ -137,3 +137,53 @@ test "the tail of the reverb starts and dies as its picture says" {
         assert std.f64.abs(level[0] - level[1] - 15.0) < 2.5
     }
 }
+
+
+test "dropouts of the picture are the ones Worn tape plays" {
+    let worn = new_worn(48000.0)
+    let begun = tape_worn_drop_begin(0)
+    assert begun.drop_due == worn.drop_due
+    assert begun.random == worn.random
+    let (wow, flutter) = worn_phases(0)
+    assert wow == worn.wow_phase && flutter == worn.flutter_phase
+    let seed = 7u64
+    let quiet: [(u64, f64)] = [
+        (catalog.WORN_KIND, 0.0), (catalog.WORN_WOW, 0.0), (catalog.WORN_FLUTTER, 0.0), (catalog.WORN_SATURATION, 0.0), (catalog.WORN_HIGHS, 0.0)
+        (catalog.WORN_CRACKLE, 0.0), (catalog.WORN_HISS, 0.0), (catalog.WORN_HUM, 0.0), (catalog.WORN_DROPOUTS, 0.0)
+        (catalog.WORN_MIX, 100.0)
+    ]
+    let (dry_d, _) = effect_with(catalog.WORN, 48000.0, quiet)
+    let wet_changes: [(u64, f64)] = [
+        (catalog.WORN_KIND, 0.0), (catalog.WORN_WOW, 0.0), (catalog.WORN_FLUTTER, 0.0), (catalog.WORN_SATURATION, 0.0), (catalog.WORN_HIGHS, 0.0)
+        (catalog.WORN_CRACKLE, 0.0), (catalog.WORN_HISS, 0.0), (catalog.WORN_HUM, 0.0), (catalog.WORN_DROPOUTS, 100.0)
+        (catalog.WORN_MIX, 100.0)
+    ]
+    let (wet_d, v) = effect_with(catalog.WORN, 48000.0, wet_changes)
+    dry_d.set_seed(seed)
+    wet_d.set_seed(seed)
+    let sound = [0.4f32 * std.f64.sin(TAU_F64 * 400.0 * i.to_f64() / 48000.0).to_f32() for i in 0..144_000]
+    let (dry, _) = ran(mut dry_d, sound)
+    let (wet, _) = ran(mut wet_d, sound)
+    let walk = tape_worn_drop_begin(seed)
+    let hits = 0u64
+    let miss = 0u64
+    let first_heard = sound.len()
+    let first_shown = sound.len()
+    for i in 0..sound.len() {
+        let next = tape_worn_drop_step(walk, v)
+        walk = next
+        if dry[i].abs() < 0.12 { continue }
+        let fade = 1.0 - wet[i].abs().to_f64() / dry[i].abs().to_f64()
+        let shown = tape_worn_drop_now(walk, v)
+        if first_heard == sound.len() && fade > 0.5 { first_heard = i }
+        if first_shown == sound.len() && shown > 0.5 { first_shown = i }
+        let faded = fade > 0.25
+        let seen = shown > 0.25
+        if faded && seen { hits += 1 }
+        if faded != seen { miss += 1 }
+    }
+    assert first_heard < sound.len() && first_shown < sound.len()
+    assert first_shown + 400 > first_heard && first_heard + 400 > first_shown
+    assert hits > 20
+    assert miss * 2 < hits
+}
