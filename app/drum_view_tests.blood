@@ -161,9 +161,10 @@ test "level and pan of all pads are in one view, each with a name of its own" {
             last = x + cw
             // The handle stays under the pointer.
             let rail = ch - 26.0
-            let from = y + 4.0 + rail * (1.0 - drum_value(r, pad, 6))
+            let .Some(p) = catalog.param(catalog.DRUMS, pad * 13 + 6) else { assert false; return }
+            let from = y + 4.0 + rail * (1.0 - travel_of(p, drum_value(r, pad, 6)))
             r.drag(0, (x + cw / 2.0, from), (x + cw / 2.0, from - rail * 0.25))
-            assert std.f64.abs(drum_value(r, pad, 6) - (if catalog.param(catalog.DRUMS, pad * 13 + 6) is .Some(p) { p.default } else { 0.0 }) - 0.25) < 0.02
+            assert std.f64.abs(travel_of(p, drum_value(r, pad, 6)) - travel_of(p, p.default) - 0.25) < 0.02
             one_step(mut r, before)
             r.tab_to(pan)
             r.key(0, END_KEY)
