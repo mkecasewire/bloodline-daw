@@ -31,14 +31,19 @@ priv fn Effect.lot(e: Effect, step: f64, which: u64) -> u64 { draw(e.value(catal
 
 // The setting of the pattern that a step of the song plays.
 priv fn Effect.pattern_at(e: Effect, step: f64) -> catalog.PatternStep {
-    let n = e.value(catalog.PATTERN_COUNT)
-    let direction = e.value(catalog.PATTERN_DIRECTION)
-    let at = if direction == 3.0 { (e.lot(step, 1) % n.to_u64()).to_f64() } else if direction == 2.0 && n > 1.0 {
+    let at = pattern_index(e.value(catalog.PATTERN_COUNT), e.value(catalog.PATTERN_DIRECTION), e.value(catalog.PATTERN_SEED), step)
+    catalog.pattern_step(e.value(catalog.PATTERN_STEP + at.to_u32()))
+}
+
+/// The step selected by the transport, shared with the wheel in the editor.
+pub fn pattern_index(n: f64, direction: f64, seed: f64, step: f64) -> u64 {
+    if n < 1.0 { return 0 }
+    let at = if direction == 3.0 { (draw(seed, 2 * (step + EARLIEST).to_u64() + 1) % n.to_u64()).to_f64() } else if direction == 2.0 && n > 1.0 {
         let x = std.f64.rem_euclid(step, 2.0 * n - 2.0)
         if x < n { x } else { 2.0 * n - 2.0 - x }
     } else { std.f64.rem_euclid(step, n) }
     if direction == 1.0 { at = n - 1.0 - at }
-    catalog.pattern_step(e.value(catalog.PATTERN_STEP + at.to_u32()))
+    at.to_u64()
 }
 
 fn Effect.play_pattern(mut e: Effect, due: f64, frame: u64) {

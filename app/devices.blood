@@ -315,7 +315,7 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
             m.song.commit()
         }
         .Pattern { msg: asked } => m.on_pattern(asked)
-        .Starts { msg: asked } => m.on_starts(asked)
+        .Starts { msg: asked } => m.on_starts(asked, mut cmds)
         .Taps { msg: asked } => m.on_taps(d.device, asked)
         .ReadRepeat { at } => m.delay_read = if at is .Some(i) { .Some(DelayRead { device: d.device, at: i }) } else { .None }
         .InKey => m.tune_to_key(d.device)

@@ -69,6 +69,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.stamp_drum_hits()
     // No further than a tenth of a second at once, should a frame take longer.
     let passed = std.f64.min(0.1, (m.clock.now - before).to_f64() / 1000000000.0)
+    m.tick_starts()
     m.scroll_drag(passed)
     m.scroll_notes(passed)
     m.list_files()
