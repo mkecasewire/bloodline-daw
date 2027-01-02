@@ -382,14 +382,17 @@ keeps the ringing below the maximum level when a sound hits the notes exactly.
 
 Put **Step effect** on a pad, a chord or a drum loop and choose a pattern under **Choose sound**. Then make it your own.
 
-- Drag across the upper lane to draw the level of the steps. **Steps** and **Length** set how many there are and how long each is.
-  The pattern keeps to the [bars](words.md#bar) of the song, wherever you start.
+- Drag across the large bars to draw the level of the steps. **Steps** and **Length** set how many there are and how long each is.
+  Steps that you cut off come back when you make the pattern longer again. The pattern keeps to the [bars](words.md#bar) of the song,
+  wherever you start, and a red light shows the step that sounds.
+- **Copy first half** repeats the first half in the second. **Turn around** plays the steps backwards, **Move by one** starts them one
+  step later, and **By chance** makes a new pattern. Each is one step to undo.
 - **Attack**, **Hold** and **Release** follow each other within a step, in percent of its length. With all of it in **Hold** the steps
   are hard, with a long **Attack** and **Release** they flow. **Depth** lets some of the sound through between them.
-- **Tied** joins a step to the one before, so that both are one long step. **Swing** delays every second one.
-- **Moves** chooses what the lower lane does: **Cutoff**, **Pan**, **Pitch** or **Echo**. Drag up or down from its middle.
+- **Tied** joins a step to the one before, so that both are one wide bar. **Swing** delays every second one.
+- The buttons above the bars choose what the signs below them do: **Cutoff**, **Pan**, **Pitch** or **Echo**. Drag a sign up or down.
   **Range** says how far a full move goes. That is five octaves of cutoff, an octave of pitch, or all the way to one side.
-  Only steps above the middle go to the echo, which goes on after them. **Echo gap** is the time between two echoes in steps.
+  Only steps that are dragged up go to the echo, which goes on after them. **Echo gap** is the time between two echoes in steps.
 - With the keyboard, **Left** and **Right** go from step to step and **Up** and **Down** change one, with **Shift** a little at a time.
   Double-click a step to type its value, or right-click it to automate it.
 

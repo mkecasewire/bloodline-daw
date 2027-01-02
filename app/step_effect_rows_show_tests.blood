@@ -1,0 +1,134 @@
+/// The picture of the step effect with real events: its four buttons, its bars and its light.
+namespace app;
+
+priv fn step_settings_of(r: Rig, id: u32, first: u32, n: u64) -> Vec<f64> {
+    let .Some(d) = r.m.song.device(id) else { return [] }
+    d.params[first.to_u64()..first.to_u64() + n].to_vec()
+}
+
+test "step effect rows: drawing over eight steps is one undo step" {
+    let (r, id) = steps_rig()
+    let old = step_settings_of(r, id, catalog.STEP_LEVELS, 32)
+    let (x, y, _, h) = r.control("Step 1 level")
+    let (left, _, w, _) = r.control("Step 8 level")
+    r.press(0, x + 2.0, y + h * 0.25)
+    for i in 1..8u64 { r.move_to(0, x + w * (i.to_f64() + 0.5), y + h * 0.25) }
+    r.lift(0, left + w / 2.0, y + h * 0.25)
+    assert step_settings_of(r, id, catalog.STEP_LEVELS, 8).view_of().all({ v => std.f64.abs(v - 75.0) <= 1.0 })
+    r.key(CTRL, 122.0)
+    assert step_settings_of(r, id, catalog.STEP_LEVELS, 32) == old
+}
+
+test "step effect rows: a shorter pattern hides the steps after it and a longer one shows them as they were" {
+    let (r, id) = steps_rig()
+    assert r.m.song.set_device_param(id, catalog.STEP_LEVELS + 12, 35.0) && r.m.song.set_device_param(id, catalog.STEP_TIES + 13, 1.0)
+    let old = step_settings_of(r, id, catalog.STEP_LEVELS, 96)
+    assert r.m.song.set_device_param(id, catalog.STEP_COUNT, 4.0)
+    r.redraw()
+    assert r.controls("Step 4 level").len() == 1 && r.controls("Step 13 level").is_empty()
+    // Nor does a button reach what is hidden.
+    r.press_button("Turn around")
+    r.key(CTRL, 122.0)
+    assert r.m.song.set_device_param(id, catalog.STEP_COUNT, 16.0)
+    r.redraw()
+    assert r.controls("Step 13 level").len() == 1 && step_settings_of(r, id, catalog.STEP_LEVELS, 96) == old
+}
+
+test "step effect rows: each of the four buttons changes the steps in use in one undo step" {
+    let (r, id) = steps_rig()
+    for (index, value) in [(catalog.STEP_COUNT, 6.0f64), (catalog.STEP_LEVELS, 10.0), (catalog.STEP_LEVELS + 1, 20.0), (catalog.STEP_LEVELS + 2, 30.0), (catalog.STEP_LEVELS + 3, 40.0),
+        (catalog.STEP_LEVELS + 4, 50.0), (catalog.STEP_LEVELS + 5, 60.0), (catalog.STEP_TIES + 1, 1.0), (catalog.STEP_WAYS + 2, -50.0)] {
+        assert r.m.song.set_device_param(id, index, value)
+    }
+    r.redraw()
+    let old = step_settings_of(r, id, catalog.STEP_LEVELS, 96)
+    let cases: [(str, [f64; 6], [f64; 6], u64); 3] = [
+        ("Copy first half", [10.0, 20.0, 30.0, 10.0, 20.0, 30.0], [0.0, 1.0, 0.0, 0.0, 1.0, 0.0], 5)
+        // The first two were one bar, and now the last two are.
+        ("Turn around", [60.0, 50.0, 40.0, 30.0, 20.0, 10.0], [0.0, 0.0, 0.0, 0.0, 0.0, 1.0], 3)
+        ("Move by one", [60.0, 10.0, 20.0, 30.0, 40.0, 50.0], [0.0, 0.0, 1.0, 0.0, 0.0, 0.0], 3)
+    ]
+    for (name, levels, ties, way) in cases {
+        r.press_button(name)
+        assert step_settings_of(r, id, catalog.STEP_LEVELS, 6).view_of() == levels[0..] && step_settings_of(r, id, catalog.STEP_TIES, 6).view_of() == ties[0..]
+        assert step_settings_of(r, id, catalog.STEP_WAYS, 6)[way] == -50.0
+        assert step_settings_of(r, id, catalog.STEP_LEVELS, 96)[6..32] == old[6..32]
+        r.key(CTRL, 122.0)
+        assert step_settings_of(r, id, catalog.STEP_LEVELS, 96) == old
+    }
+    r.press_button("By chance")
+    let thrown = step_settings_of(r, id, catalog.STEP_LEVELS, 96)
+    // Without a movement the moves stay.
+    assert thrown[0..6] != old[0..6] && thrown[6..64] == old[6..64]
+    r.key(CTRL, 122.0)
+    assert step_settings_of(r, id, catalog.STEP_LEVELS, 96) == old
+}
+
+test "step effect rows: an odd pattern keeps its last step when the first half is copied, and chance stays on semitones" {
+    let values = [p.default for p in catalog.params(catalog.STEP_FX)]
+    values[catalog.STEP_COUNT.to_u64()] = 5.0
+    values[catalog.STEP_MOVES.to_u64()] = catalog.STEP_PITCH.to_f64()
+    let first = catalog.STEP_LEVELS.to_u64()
+    for i in 0..5u64 { values[first + i] = 10.0 * i.to_f64() }
+    assert changed_steps(values, .CopyHalf, 0)[first..first + 5] == [0.0, 10.0, 0.0, 10.0, 40.0]
+    for seed in 0..50u64 {
+        let thrown = changed_steps(values, .ByChance, seed)
+        assert thrown[first] > 0.0 && thrown[catalog.STEP_TIES.to_u64()] == 0.0
+        for i in 0..5u64 {
+            let way = thrown[catalog.STEP_WAYS.to_u64() + i]
+            assert way == settled_way(values, way)
+        }
+    }
+    values[catalog.STEP_COUNT.to_u64()] = 1.0
+    for change in [StepFxChange.CopyHalf, .TurnAround, .MoveOn] { assert changed_steps(values, change, 0) == values }
+}
+
+test "step effect rows: the buttons choose what the steps move" {
+    let (r, id) = steps_rig()
+    r.press_button("Pan")
+    assert step_value_of(r, id, catalog.STEP_MOVES) == catalog.STEP_PAN.to_f64()
+    // A second press keeps it.
+    r.press_button("Pan")
+    assert step_value_of(r, id, catalog.STEP_MOVES) == catalog.STEP_PAN.to_f64()
+}
+
+// The first place between the middles of two steps that does not have the colour of the bars, in steps. None if they are one bar.
+priv fn step_seam(mut r: Rig, from: u64, to: u64) -> Option<f64> {
+    let (x, y, w, h) = r.control("Step $from level")
+    let quads = r.s.shell.core.fb.quads.clone()
+    for i in 0..(2.0 * w * (to - from).to_f64()).to_u64() {
+        if under(quads, (x + w / 2.0 + i.to_f64() / 2.0).to_f32(), (y + h - 6.0).to_f32(), false) != LINK { return .Some(i.to_f64() / 2.0 / w) }
+    }
+    .None
+}
+
+test "step effect rows: tied steps are one wide bar without a seam, and each bar stands over its step" {
+    let (r, id) = steps_rig()
+    for i in 0..catalog.STEP_MOST { assert r.m.song.set_device_param(id, catalog.STEP_LEVELS + i, 100.0) }
+    r.redraw()
+    // Untied bars end at the same distance from their middles, from the first step to the last.
+    for i in 1..16u64 { assert step_seam(mut r, i, i + 1) is .Some(at) && std.f64.abs(at - 0.38) < 0.04 }
+    for i in 1..catalog.STEP_MOST { assert r.m.song.set_device_param(id, catalog.STEP_TIES + i, 1.0) }
+    let seams: Vec<(u64, f64)> = []
+    for n in [2u64, 3, 5, 7, 11, 16, 23, 32] {
+        assert r.m.song.set_device_param(id, catalog.STEP_COUNT, n.to_f64())
+        r.redraw()
+        if step_seam(mut r, 1, n) is .Some(at) { seams.push((n, at)) }
+    }
+    std.test.assert_eq_str("seams", "$seams", "[]")
+}
+
+test "step effect rows: the light keeps to the swing and rests in silence" {
+    let (r, id) = steps_rig()
+    assert r.m.song.set_device_param(id, catalog.STEP_SWING, 100.0)
+    let x = if r.m.song.device(id) is .Some(d) { d.to_owned() } else { return }
+    // Sixteenths with full swing: the second begins half a sixteenth late.
+    r.m.place(session.beats_to_seconds(0.3, r.m.bpm()), true)
+    assert r.m.step_light(x).is_none()
+    r.m.effect_meters = EffectMeters { device: id, passed: [Passed { before: -12.0, after: -12.0, cut: 0.0 }] }
+    assert r.m.step_light(x) is .Some((step, part)) && step == 0 && std.f64.abs(part - 0.8) < 0.001
+    r.m.place(session.beats_to_seconds(4.4375, r.m.bpm()), true)
+    assert r.m.step_light(x) is .Some((step, part)) && step == 1 && std.f64.abs(part - 0.5) < 0.001
+    for _ in 0..HEARD_REPORTS { r.m.effect_meters.passed.push(Passed { before: SILENT, after: SILENT, cut: 0.0 }) }
+    assert r.m.step_light(x).is_none()
+}

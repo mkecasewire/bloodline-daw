@@ -11,6 +11,9 @@ takes the marks away.
 
 ## January 2027
 
+- **Draw a beat in Step effect.** Drag across the large bars to draw how loud each step is. Tied steps are one wide bar, and a sign
+  below each step shows where it moves the sound. Copy the first half, turn the pattern around, move it by one step or let chance
+  make a new one. See [Each effect](each-effect.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
