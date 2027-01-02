@@ -1,0 +1,22 @@
+# The heads of the tracks and the strips of the mixer.
+arrow-u-turn
+bass-clef
+chevron-down
+chevron-right
+drum-kit
+folder
+guitar
+headphones
+link
+maracas
+microphone
+piano
+plug
+record
+snowflake
+sparkles
+speaker
+synthesizer
+trumpet
+violin
+waveform

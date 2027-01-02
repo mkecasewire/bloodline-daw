@@ -680,9 +680,11 @@ tempo and uses a session trial for Listen. Neither the worker nor the editor wri
   strings can be taken by other notes, and bells, harps or a music box ring on after the key.
 - **Building** an instrument takes up to a quarter of a second, and up to 12 MB for a harp. A kept plan alone would still
   run the whole constructor on the audio thread. Instead, `engine/family_work.blood` holds the plan before even the first
-  dip. `bl_warm_step` advances one job per block. It builds a silent player, runs the noise filters 1,024 frames at a time,
-  voices one piano key or one chair of the chamber strings, and copies prepared voices in small groups. Reset seeds them as in `Stream.open`. At rest, including
-  export and freeze, the same steps finish in `set_plan` before the first frame.
+  dip. `bl_warm_step` advances one job per block. It builds a silent player, runs the noise filters 256 frames at a time,
+  reads 24 rows of a measured table, two keys of a piano's book or one pitch of a string or bar, voices one piano key, and copies
+  prepared voices in small groups. No step takes more than seven million WebAssembly instructions, about half a millisecond, which
+  `web/families.test.mjs` counts for every instrument. `node tools/family_steps.mjs` lists them, and with `--live` it measures in Chrome.
+  Reset seeds them as in `Stream.open`. At rest, including export and freeze, the same steps finish in `set_plan` before the first frame.
 - **Memory.** Unlike the small tables in `synth.SLOW_KINDS`, the seven families are too large to keep ready all the time.
   The engine keeps one silent template per choice in the current or waiting plan. Every track has independent voices and
   controls. An edit that arrives while a choice waits can keep the unfinished work. Activation exchanges the finished
@@ -719,6 +721,9 @@ and `families.wasm` is 2.5 MB.
 - **While it is not there,** `Instrument.missing` is true and the instrument silent. `web/audio.js` looks at the plans it sends. The first
   with one of the kinds fetches the file, and the worklet compiles it on the side. Then `sender.whole()` sends a whole plan, for which the
   engine makes the missing instruments. Meanwhile "the instruments" are among the things that a song loads; see [Play waits](#play-waits).
+- **The first time.** Chrome prepares each function of a module when it first runs, up to 5 ms at once. It shares them with every module of the
+  same bytes on the page while one is kept. So `web/families-worker.js` runs all instruments once beside the audio thread and keeps its
+  module. While a song plays, `web/audio.js` sends the file to the worklet only after that, about half a second later.
 - **Exports and workers** get `loadEngine(plan)`: the bytes of both modules in one, with the second in a section that browsers skip
   (`withFamilies`). Whoever makes an engine of these bytes has the instruments. `Engine.plan` throws where they are missing, so that no
   file is made without them. For an engine that exists already there is `prepareEngine`.
@@ -988,6 +993,24 @@ transposition. The follower gets what leaves the source's effects on notes, then
 - `prune_layers` in `finish` clears links to tracks that are gone. Circles are refused by `set_layer`, and a file with one does not load.
 - A follower without a cell in a row of the launcher gets one in the plan, with an id from `LAYER_CELL` on. `layer_cells` names them for a cell that is
   launched by itself. They are not in the project.
+
+A track without an instrument whose notes others play counts as one that plays notes: ask `Session.plays_notes`, not for its instrument,
+before notes are recorded, drawn or played by hand on it.
+
+### Layered sounds
+
+`app/layered_sounds.blood` puts two or more instruments on the notes of a track. The ready ones are in `catalog/layered_sounds.blood`, by the
+names of factory sounds; `SoundOf.Factory` with the kind `LAYERED_KIND` and a place names one. An own sound is a layered one if it has
+`layers`: a part with name, volume, pan and limits for each of its devices.
+
+- It makes what "Add a layer" makes: a group with the track that has the notes and a follower for each other part. One that divides the keyboard leaves
+  the track with the notes without an instrument, because limits count only for what a track takes from another one.
+- The volume of a part is that of its track, times the fader of the track with the notes. The group has `level`, which brings the whole to the
+  level of the other sounds. `node tools/sound_levels.mjs --only layered` measures it, and the number is changed by hand.
+- Nothing in a song says where its layers came from. `found_layers` recognises them by names, kinds of instruments and limits, and needs all
+  parts or the name of the group. The next layered sound deletes those that hold no more than a sound brings (`has_own_things`): one with clips, cells,
+  effects, automation, sends or something that depends on it stays, and a notice names it. Changed settings or faders are asked about.
+- `move_divide` moves the limits on both sides of the place where the keyboard divides, as one undo step.
 
 ## Key of the song in `session`
 
@@ -1539,6 +1562,11 @@ Chrome offers two channels at most, and Firefox what the system gives it. When a
 take does not start and the app says so. Eight channels for ten minutes are 922 MB, held once by the recorder and once by
 the engine. The recorder lets go of its blocks channel by channel while it joins them, so there is never a second copy.
 
+Firefox on Linux keeps what came from an input while the computer was too busy, and from then on all of it arrives later: measured
+up to 180 ms, against which a measured delay does not help. So after a stall of more than 10 ms `freshen` in `web/recorder.js` closes the device and opens it again
+half a second later, which asks nobody. Opened at once it kept the lag. Opening can itself stall the sound,
+measured up to two seconds, so stalls count only after one second of sound. A recording under way is left alone, and what follows the stall in it is late.
+
 Request `271` opens the microphone check for the armed track named by its argument, or shows how to arm one for 0.
 It uses the same input and test sweeps as delay measurement. The ten seconds stay in memory for one playback and
 never go to recovery storage. The dialog uses `app_run` for changes to the recording setup and the track.
@@ -1638,7 +1666,9 @@ lead-in comes to the app as none. `end_takes` cuts it to the marks and blends it
 
 While it records, `web/recorder.js` hands over a copy of the sound every half second, and `rescue` in `web/store.js` keeps it
 among the samples, one entry for each channel, where the clean-up leaves it alone. It is deleted once the project is saved with the recording. If the
-page finds one when it starts, it imports it, reading one channel at a time, and calls `app_rescue`, which makes a track
+browser has no room for that, `rescue.hold(ids)` keeps the copy until a save has those samples: the next recording then goes on without a copy,
+and says so. The song is saved without audio that finds no room. After a write that found the disk full, Firefox lets the next
+transaction only delete, so `pastFull` in the store does it again. If the page finds one when it starts, it imports it, reading one channel at a time, and calls `app_rescue`, which makes a track
 for each recording. `app_idea_track` names the track of an idea when it begins; if that is still empty, it goes in the same undo step. `web/live-take.js` hands over the
 played notes in the same way, a quarter of a second after they were played, and `app_rescue_notes` puts them on their track.
 
@@ -1715,16 +1745,31 @@ dB; and 31 bands of the spectrum from 20 Hz to 20 kHz in dB. −120 is silence. 
 after it are measured, after the main fader and without the metronome. Playing from 0 s starts again, by a play, a seek or a count-in; loops and other seeks
 continue. `bl_measure` allocates, `bl_render` does not. Without a measurement there is only a check in each render step.
 
-`bl_watched` writes 70 numbers (456 for Phase fit) about the effect that is open in the app: the most it turned down since the last call, in dB,
+`bl_watched` writes 70 numbers (456 for Phase fit, 134 for a Vocoder, 74 for Rotating speaker, 79 for Sing back, 72 for the gate, 71 for Bad line, 71 for Wooden body, 71 for Chorus, Flanger and Phaser) about the effect that is open in the app: the most it turned down since the last call, in dB,
 and the peak of the sound it goes by, which is another track's if it follows one; the level before and after it over 300 ms, and the
 loudness before and after over three seconds, −120 until those have passed; then 31 bands from 20 Hz to 20 kHz before it
 and 31 after it, and the peaks before and after it since the last call. Levels are in dB, −120 for silence. Only one effect is watched; the app asks the host for it with request 227 when
 another effect is opened, and with 0 when none is. `bl_watch` allocates, `bl_render` does not. At rest every level
 goes to −120. `web/worklet.js` sends the numbers with its reports, about 30 times a second.
+For Bad line (60) one more follows: 1 when a packet was missing since the last call, else 0.
 For Phase fit (53) 386 more follow, added up since the last call and only while it follows a track (`fx.PhaseEar`): the seconds in which both could be heard,
 the distance between two frequencies in Hz, then for 96 frequencies from the fourth on the energy of its sound, that of the other
 track, and the real and imaginary part of the two together. `app/phase_fit.blood` adds them up over eight seconds, and `fx.best_phase_fit`
 finds the settings with the most low end from them, without any audio in the app.
+For a Vocoder (21) 64 more follow, the most since the last call in dB: 32 bands of the shape that the voice gives after **Shift** and
+**Hold**, then 32 of the sound that gets it, −120 beyond the bands in use (`vocoder.Device.watch`). Only filter memories are read, so
+the sound is the same. Both are silent while it follows no track. `app/vocoder_show.blood` draws them.
+For Rotating speaker (36) 4 more follow: where the horn and the drum point, in turns from halfway between the microphones towards the
+left one, and how fast each turns now, in turns a second, 0 at rest. `app/rotary_show.blood` draws them.
+For Sing back (58) 9 more follow: 0 while no note is held, 1 while one sings and 2 while it fades; its frequency in Hz; how many cents
+Wild moves it; the multiple it climbs to; and the levels of its first five multiples as they are added, against the level of the note.
+`app/sing_back_loop_show.blood` draws them.
+For the gate (11) two more follow: how often it opened since the last call, and for which part of that time it was open, from 0 to 1.
+`app/gate_marks_show.blood` draws the last four seconds from them.
+For Wooden body (48) one more follows: the frequency in Hz that its notch takes out now, also one that it found by itself, or 0.
+For Chorus, Flanger and Phaser one more follows: where the left side is in its round, from 0 to 1. `app/moving_copies_show.blood` draws
+the picture at that place, goes on by the rate for at most a tenth of a second until the next report, and rests in silence. Above 8 rounds
+a second it shows both ends and does not move.
 For a Sampler or Granular whose panel is open, `bl_watched` writes instead where each voice or grain is in the recording, from 0 to 1.
 Nothing is written while it is silent.
 For an open Patchwork it returns 16 linear levels in box order, or nothing at rest. Each audio box gives its largest absolute
@@ -2426,6 +2471,9 @@ own, which repeats the formula of `fx/equaliser.blood`.
 The pictures of the other effects are in `app/effect_pictures.blood`. What they show comes from `fx/pictures.blood`, which runs an effect on
 a short sound or uses its formulas, so `app` depends on `fx` for these functions only. Its tests hold them to what the effects do.
 Handles go through `write_setting`, like the sliders.
+`app/space_show.blood` draws the sphere of Space in any size. `EffectMeters.space` keeps its light: reports of the effect feed it, `fade_space`
+lets it fade before every frame by the time of the decay, and `space_shines` asks for frames only while there is light.
+`app/wooden_body_shape_show.blood` draws the front of Wooden body in any size from the newest report alone, so it asks for no frames.
 
 `app/moving_meter.blood` draws the meter at the right of every built-in effect from the last 90 reports; whatever else lies beside
 the settings must leave it `moving_meter_w()`. A picture comes first, and the meter stands beside it where there is room.
@@ -2503,6 +2551,18 @@ is made once when the search opens; Enter on one tries and keeps it as that pane
 - An entry never disappears because it does not suit the selection. It stays in its place, grey, and gives its reason.
 - A new effect goes into `effect_group`. Without that it is under "More".
 - In tests, `click_on` opens the group by itself, and `listed` tells whether an entry can be used.
+
+### Icons
+
+`icon` in `app/icons.blood` paints an icon in a colour of the theme, `icon_within` in the middle of a box and `icon_on_button` on a
+button, filled while that is on. The page has the shapes in `web/blood-ui/icon-shapes.js` and paints them (`icons.js`). To add one:
+
+- Install [Hemoglyph](https://github.com/Abaans/hemoglyph/releases/tag/v0.7.2) 0.7.2. `hemoglyph list bundled metronome` searches its library.
+- Write the name into the list of your part of the app in `art/icons/`, such as `bar.txt`. The same name may be in several lists.
+- If the library has none, draw one with `hemoglyph apply art/icons/own.gly --strict`. Look at it with `hemoglyph sheet`.
+- Run `node tools/icons.mjs`, which writes the shapes sorted by name. After a conflict in that file, run it again.
+- Name the icon in a call, or in a function whose name ends in `_glyph`, and run `node --test tools/icons.test.mjs`: it fails for a name
+  without a shape. The button keeps its name for screen readers and its hint. Icons that move have a name for each picture.
 
 ## Keyboard and screen readers
 
@@ -3202,13 +3262,18 @@ are open.
 
 All sounds have one level. The lists in `catalog/` hold a sound as it was written (`catalog.first_preset`), and `catalog.preset`
 moves only its output level, by the trim in `catalog/sound_levels.blood`. `node tools/sound_levels.mjs --write` measures the
-sounds and writes these trims. A song keeps the level that it saved, and its sound keeps its name. The trims of Drip Synth stand
+sounds and writes these trims. The families of blood-sound are compared by one line at three strengths, since they answer to the
+strength far more than others. A song keeps the level that it saved, and its sound keeps its name: `catalog/earlier_levels.blood`
+knows the levels that were changed later. The trims of Drip Synth stand
 there too, but `drip/` applies them while it plays, because its Sound control chooses a sound without touching the Level. So a
 changed trim is heard in songs that have the sound already.
 
 - A chosen sound is in the song at once, in an open gesture as with [Groove](#groove). Each try starts again from the song as
   it was, `Model.saved` leaves it out, and whatever is not a control of the panel or of playing takes it back. **Enter** makes
   all tries one undo step. It asks first if it would discard settings or files.
+- The page and the window of an instrument have a `menu` and a `dock` each, and share `Model.browse`, which knows in which of them
+  the list is open. A message of the other one takes back what is tried, as a controller does, but the list stays open at its row.
+  `settle_sounds` gives each its panel back when it comes to the front, and removes a list that was closed meanwhile.
 - An own sound with recordings goes through effect `175` as always. `place_sound` puts it into the open gesture. Recordings
   that came for a try and are not used leave the song again. If the person keeps the sound before they have come, it is
   placed later by itself.
@@ -3341,7 +3406,7 @@ not touched.
 frame. It reads from the song which steps are done, so an undone step comes back; only steps such as playing are remembered. Values
 are compared with those that the tour first saw for the same id. After a frame, `Model.point_tour` looks for the next thing to use
 among the controls by its name, so renaming a control needs its name changed in `Model.tour_step` too. A step can name several controls:
-the first one on the screen gets the frame, and the project menu comes last. The page keeps `app_tours` in the setting `tours`.
+the first one on the screen gets the light (`app/tour_path.blood`), and the project menu comes last. The page keeps `app_tours` in the setting `tours`.
 
 A person's own templates are whole `.bloodline` files. `web/own-templates.js` keeps them in the database `bloodline-templates`,
 apart from the songs, so that no change to a song or its audio can reach one. `app/own_templates.blood` shows them.
