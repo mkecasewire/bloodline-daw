@@ -24,6 +24,7 @@ priv const HIT_BEFORE: f64 = 0.03
 priv fn has_drawing(kind: u32) -> bool {
     kind == catalog.DUCKER || has_levels(kind) || kind == catalog.DELAY || kind == catalog.REVERB || kind == catalog.SATURATOR
         || kind == catalog.BITCRUSHER || kind == catalog.TRANSIENT_SHAPER || kind == catalog.STEREO_TOOL || kind == catalog.SPACE || goes_round(kind)
+        || kind == catalog.GRAINS
 }
 
 /// Whether the picture is the level in against the level out.
@@ -207,6 +208,7 @@ priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Devic
             else if x.kind == catalog.SATURATOR || x.kind == catalog.BITCRUSHER { draw_wave(mut v, m, g, x) }
             else if x.kind == catalog.TRANSIENT_SHAPER { draw_hit(mut v, g, x.params) }
             else if x.kind == catalog.STEREO_TOOL { draw_width(mut v, g, x.params) }
+            else if x.kind == catalog.GRAINS { draw_grain_cloud(mut v, m, x, g.w, g.h) }
             else { draw_rounds(mut v, m, g, x) }
         }
         if has_levels(x.kind) { v.on_input(|move e| { pointer(m, e, .Curve) }) }

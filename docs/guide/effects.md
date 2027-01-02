@@ -210,6 +210,9 @@ Beside the settings, a picture shows what they do. It changes while you drag:
 - **Delay** shows the echoes over the beats of the song and how loud they are, **Reverb** how fast the lows and the highs die away.
 - **Saturator** and **Bitcrusher** show a wave before and after, **Transient shaper** the level of a drum hit.
 - **Chorus** and **Flanger** show how late each side is over time, **Phaser** the frequencies it takes away.
+- **Grain cloud** shows each grain of the last seconds as a spark. They fly to the right, and those that play backwards to the
+  left. They rise when they are pitched up and sink when pitched down. Long grains are large, loud sound makes them bright, and **Pan
+  spread** scatters them. **Freeze** holds them where they are.
 - **Stereo tool** shows sound from all sides as a circle, and what becomes of it: a line up is mono, a wide shape is wide.
 
 In a narrow window the pictures go first, then some of the numbers. All settings stay.

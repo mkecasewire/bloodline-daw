@@ -41,6 +41,8 @@ pub struct EffectMeters {
     pub steady: u64 = 0
     /// What lights the picture of Space, one or none: in the list it takes no room in the state, whose size is limited.
     pub space: Vec<SpaceLight> = []
+    /// What the picture of a grain cloud shows.
+    pub grains: std.Box<GrainShow> = std.Box.new(GrainShow {})
 }
 
 priv fn watch_instrument(kind: u32) -> bool { kind == catalog.PATCHWORK || has_sample_view(kind) }
@@ -73,6 +75,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
             m.effect_meters.values = []
             m.effect_meters.recent = []
             m.effect_meters.steady = 0
+            m.effect_meters.grains = std.Box.new(GrainShow {})
             m.stale = true
         }
         return true
@@ -103,6 +106,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     m.effect_meters.values = values[..WATCHED].to_vec()
     if x.kind == catalog.SPACE { m.light_space(values[PEAK_IN].to_f64()) }
     m.hear_noise(device, values)
+    m.hear_grains(x, values[PEAK_IN].to_f64())
     m.measured_ears(device)
     m.hear_phase(x, values[WATCHED..])
     m.effect_meters.passed.push(Passed { before: values[PEAK_IN].to_f64(), after: values[PEAK_OUT].to_f64(), cut: values[CUT].to_f64() })
