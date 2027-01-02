@@ -1,0 +1,106 @@
+/// What an open Vocoder does, band by band: upwards the shape that the voice gives, downwards the sound that gets it, and bright
+/// as far as both reach, which is what one hears. The engine measures the bands; see `Engine.read_watch`.
+namespace app;
+
+/// The levels of a bar that is not there and of one that reaches the edge, in dB. One band of a loud sound stays far below 0.
+priv const VOCODER_LOW: f64 = -60.0
+priv const VOCODER_TOP: f64 = -12.0
+/// Reports until a silent side is named, about three seconds, and how many of them one that was never heard is ahead.
+priv const VOCODER_PATIENCE: u64 = 90
+priv const VOCODER_AHEAD: u64 = 75
+/// The lines above and below the bars.
+priv const VOCODER_LINE: f64 = 18.0
+
+/// The newest levels of the bands, and for how many reports one side was silent while the other sounded.
+pub struct VocoderSeen {
+    /// The layout of `vocoder.Device.watch` in dB, empty until the engine has reported.
+    pub bands: Vec<f32> = []
+    pub no_voice: u64 = VOCODER_AHEAD
+    pub no_sound: u64 = VOCODER_AHEAD
+}
+
+/// Takes what the engine measured of the bands; see `Model.measured_effect`.
+fn Model.see_vocoder(mut m: Model, x: session.Device, more: [f32]) {
+    if x.kind != catalog.VOCODER || more.len() != fx.VOCODER_SHOWN { return }
+    let (voice, sound) = (more[..32].any({ db => band_part(db) > 0.0 }), more[32..].any({ db => band_part(db) > 0.0 }))
+    let seen = VocoderSeen { bands: more.to_vec(), no_voice: m.effect_meters.vocoder.no_voice, no_sound: m.effect_meters.vocoder.no_sound }
+    if voice { seen.no_voice = 0 } else if sound { seen.no_voice = std.num.min(VOCODER_PATIENCE, seen.no_voice + 1) }
+    if sound { seen.no_sound = 0 } else if voice { seen.no_sound = std.num.min(VOCODER_PATIENCE, seen.no_sound + 1) }
+    m.effect_meters.vocoder = move seen
+}
+
+/// How far up and down the bars of a band reach, from 0 to 1. Both are 0 at rest.
+pub fn Model.vocoder_reach(m: Model, x: session.Device, band: u64) -> (f64, f64) {
+    let seen = m.effect_meters.vocoder.bands
+    if m.effect_meters.device != x.id || seen.is_empty() { return (0.0, 0.0) }
+    (band_part(seen[band]), band_part(seen[32 + band]))
+}
+
+priv fn band_part(db: f32) -> f64 { std.f64.clamp((db.to_f64() - VOCODER_LOW) / (VOCODER_TOP - VOCODER_LOW), 0.0, 1.0) }
+
+/// The side that is missing and what to say about it: true for the voice.
+pub fn Model.vocoder_lacks(m: Model, x: session.Device) -> Option<(bool, str)> {
+    if !x.on { return .None }
+    if x.key == 0 { return .Some((true, "No voice. Choose its track under Sidechain.")) }
+    if m.effect_meters.device != x.id { return .None }
+    let seen = m.effect_meters.vocoder
+    if seen.no_voice >= VOCODER_PATIENCE { return .Some((true, "No sound from \"${track_name(m, x.key)}\", which should bring the voice.")) }
+    if seen.no_sound >= VOCODER_PATIENCE { return .Some((false, "No sound from \"${m.vocoder_sound(x)}\", which should get the shape of the voice.")) }
+    .None
+}
+
+// What the voice shapes.
+priv fn Model.vocoder_sound(m: Model, x: session.Device) -> str {
+    if x.params[catalog.VOC_BUILT_IN.to_u64()] != 0.0 { "Built-in synth" } else { track_name(m, m.track_of(x.id)) }
+}
+
+/// Draws the bands of a Vocoder in a box of this size. A press on it opens the menu with the tracks for the voice.
+pub fn draw_vocoder_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let bands = x.params[catalog.VOC_BANDS.to_u64()].to_u64()
+    let reach = [m.vocoder_reach(x, i) for i in 0..bands]
+    let high = h - 2.0 * VOCODER_LINE
+    let half = std.f64.floor(high / 2.0)
+    let wide = w - 16.0
+    let lacks = m.vocoder_lacks(x)
+    let voice = if x.key == 0 { "no track" } else { track_name(m, x.key) }
+    let sound = m.vocoder_sound(x)
+    let dull = rgb(SOFT_RULE)
+    v.stack("vocoder", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        let small = ui.Font.sized(10.0, 0)
+        let right = ui.Font.aligned(10.0, 0, .Right)
+        let aside = std.f64.min(110.0, w / 2.0)
+        write(mut v, "Voice: $voice", 8.0, 3.0, w - aside - 20.0, 13.0, TEXT, small)
+        write(mut v, "80 Hz to 9 kHz", w - aside - 8.0, 3.0, aside, 13.0, DIM_TEXT, right)
+        write(mut v, "Sound: $sound", 8.0, h - 16.0, w - aside - 20.0, 13.0, TEXT, small)
+        write(mut v, "Bright: both", w - aside - 8.0, h - 16.0, aside, 13.0, if x.on { LINK } else { DIM_TEXT }, right)
+        block(mut v, 8.0, VOCODER_LINE + half, wide, 1.0, rgb(MAP_VIEW))
+        if lacks is .Some((of_voice, text)) {
+            // In the half that stays empty.
+            let lines = in_lines(text, wide - 12.0)
+            let top = VOCODER_LINE + (if of_voice { 0.0 } else { half }) + (half - 15.0 * lines.len().to_f64()) / 2.0
+            for i in 0..lines.len() { write(mut v, lines[i], 8.0, top + 15.0 * i.to_f64(), wide, 14.0, TEXT, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center)) }
+        }
+        // Words after the first child would not be painted.
+        vocoder_bars(mut v, "voice", [up for (up, _) in reach], VOCODER_LINE, .End, wide, half, dull)
+        vocoder_bars(mut v, "sound", [down for (_, down) in reach], VOCODER_LINE + half, .Start, wide, half, dull)
+        vocoder_bars(mut v, "both", [std.f64.min(up, down) for (up, down) in reach], VOCODER_LINE, .Center, wide, 2.0 * half, rgb(if x.on { LINK } else { BUTTON_EDGE }))
+        // A press chooses the voice, which is what most silent ones need.
+        let clear = invisible(mut v)
+        v.button_box("choose", "Bands of the voice and the sound", .Fill, .Fill, clear, Msg.Open { menu: .Key })
+        teach_title(mut v, m, .Sidechain, 0, if lacks is .Some((_, text)) { text } else { "Voice: $voice. Sound: $sound. Bright where both meet." })
+    }
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi: `equaliser`, with any number of bars in a given size, place and colour.
+priv fn vocoder_bars(mut v: ui.View<Msg>, key: str, levels: [f64], top: f64, side: ui.Align, w: f64, max_h: f64, colour: ui.Color) {
+    let gap = std.f64.max(1.0, std.f64.round(w / levels.len().to_f64() * 0.25))
+    let bar_w = (w - gap * (levels.len() - 1).to_f64()) / levels.len().to_f64()
+    v.row(key, ui.Box { w: .Fill, h: px(top + max_h), gap: gap.to_f32(), align: side, pad: ui.Insets { left: 8.0, top: top.to_f32(), right: 8.0, bottom: 0.0 } }) { mut v =>
+        v.decorative()
+        let bar_st = v.style(ui.Style { bg: .Some(colour), corners: .Capsule })
+        for i in 0..levels.len() {
+            v.rect("bar$i", ui.Box { w: px(bar_w), h: px(levels[i] * max_h), style: bar_st })
+            v.spring_size()
+        }
+    }
+}

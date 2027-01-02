@@ -31,7 +31,13 @@ priv fn minnow_depth(m: Model, p: [f64]) -> f64 {
     0.0
 }
 
-// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+// How far the third pane swings. Faster than the eye can follow, it would only flicker, so then just the lines bend.
+priv fn minnow_sway(p: [f64], hz: f64, time: f64, depth: f64) -> f64 {
+    if hz > 8.0 { return 0.0 }
+    depth * (1.0 - p[3]) * minnow_shape(p[11].to_u64(), hz * time, true)
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi.
 // glass_folder_cards: keep each coloured back, tab and translucent glass front.
 // Fan the sheets vertically so their waveforms share a time axis.
 priv fn minnow_glass_folder(mut v: ui.View<Msg>, i: u64, w: f64, h: f64, top: f64, ink: u32) {
@@ -47,7 +53,7 @@ priv fn minnow_glass_folder(mut v: ui.View<Msg>, i: u64, w: f64, h: f64, top: f6
 
 priv fn minnow_layers(mut v: ui.View<Msg>, p: [f64], time: f64, hz: [f64], base: f64, volume: [f64], depth: f64) {
     let offset = [minnow_drift(hz[i], base, time) for i in 0..3u64]
-    let sway = depth * (1.0 - p[3]) * minnow_shape(p[11].to_u64(), hz[2] * time, true)
+    let sway = minnow_sway(p, hz[2], time, depth)
     let feedback = if p[23] > 0.5 { p[24] * p[24] } else { 0.0 }
     let colours = [MINNOW_LAMP, MINNOW_INK, MINNOW_MINT, MINNOW_MINT]
     let tops = [24.0f64, 45.0, 66.0 + 3.0 * sway, 87.0]
@@ -69,21 +75,26 @@ priv fn minnow_layers(mut v: ui.View<Msg>, p: [f64], time: f64, hz: [f64], base:
             y += value
         }
         if p[12] > 0.5 { bend += (std.f64.exp2(modulation) - 1.0) / 48.0 }
-        let cutoff = p[28] * if p[25] > 0.5 { std.f64.exp2(modulation) } else { 1.0 }
+        let cutoff = p[28] * if p[25] > 0.5 { std.f64.exp2(3.0 * modulation) } else { 1.0 }
         let pass = 1.0 - std.f64.exp(-std.f64.TAU * cutoff / (48.0 * base))
         low += pass * (y + feedback * low / (1.0 + low.abs()) - low)
         paths[3].push((a, 100.0 - 9.0 * std.f64.clamp(low * std.f64.sqrt(p[60]), -1.0, 1.0)))
     }
-    v.canvas_static("traces", ui.Size { w: 340.0, h: 118.0 }, |mut c| {
-        for i in 0..4u64 {
-            if paths[i].is_empty() { continue }
-            let width = if i == 3 { 1.8 + feedback * 3.0 } else { 1.5 }
-            let pen = ui.canvas.StrokeStyle { width: width.to_f32(), ink: rgb(colours[i]) }
-            for j in 1..paths[i].len() {
-                let (a, b) = paths[i][j - 1]
-                let (x, y) = paths[i][j]
-                c.line(ui.canvas.Pt.new(a.to_f32(), b.to_f32()), ui.canvas.Pt.new(x.to_f32(), y.to_f32()), pen)
-            }
+    // One canvas holds no more than 256 lines and leaves out the rest, so each wave has its own.
+    for i in 0..4u64 {
+        if paths[i].is_empty() { continue }
+        let width = if i == 3 { 1.8 + feedback * 3.0 } else { 1.5 }
+        let pen = ui.canvas.StrokeStyle { width: width.to_f32(), ink: rgb(colours[i]) }
+        let path = paths[i].view_of()
+        v.stack_at("trace", i, ui.Box { w: px(340.0), h: px(118.0) }) { mut v =>
+            v.decorative()
+            v.canvas_static("wave", ui.Size { w: 340.0, h: 118.0 }, |mut c| {
+                for j in 1..path.len() {
+                    let (a, b) = path[j - 1]
+                    let (x, y) = path[j]
+                    c.line(ui.canvas.Pt.new(a.to_f32(), b.to_f32()), ui.canvas.Pt.new(x.to_f32(), y.to_f32()), pen)
+                }
+            })
         }
-    })
+    }
 }

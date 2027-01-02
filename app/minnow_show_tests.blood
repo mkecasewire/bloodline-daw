@@ -18,3 +18,13 @@ test "Minnow detuned oscillators drift one cycle each beat period" {
     assert (minnow_drift(b, a, 0.25 * period) - 0.25).abs() < 0.0001
     assert (minnow_drift(b, a, 1.25 * period) - 0.25).abs() < 0.0001
 }
+
+test "the third pane of Minnow swings with a slow oscillator and rests with a fast one" {
+    let p = [c.default for c in catalog.MINNOW_CONTROLS]
+    p[3] = 0.0
+    p[11] = 0.0
+    // The triangle is at its highest in the middle of a cycle.
+    assert (minnow_sway(p, 2.0, 0.25, 0.5) - 0.5).abs() < 0.0001
+    assert minnow_sway(p, 2.0, 0.25, 0.0) == 0.0
+    assert minnow_sway(p, 220.0, 0.25, 0.5) == 0.0
+}

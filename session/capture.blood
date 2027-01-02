@@ -38,7 +38,7 @@ pub fn Session.capture_tempo(mut s: Session, spans: [PlayedTempo]) -> bool {
 /// Returns the clips that changed or are new. `.None` changes nothing.
 pub fn Session.add_played(mut s: Session, track: u32, played: [notes.Note]) -> Option<Vec<u32>> {
     let t = s.track(track)?
-    if t.kind != TRACK || t.instrument.is_none() || played.is_empty() { return .None }
+    if !s.plays_notes(track) || played.is_empty() { return .None }
     let name = t.name.clone()
     let (from, to) = (MAX_BEATS, 0.0f64)
     let xs: Vec<notes.Note> = []

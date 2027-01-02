@@ -1,0 +1,71 @@
+/// Ribs of the Phase synth glass, and the wave that the two lines make together.
+namespace app;
+
+test "phase show bend 0 has equal ribs" {
+    for shape in 0..catalog.PHASE_WAVES.len().to_u32() {
+        let edges = phase_rib_times(shape, 0.0, 16)
+        assert edges.len() == 17
+        let each = 1.0 / 16.0
+        for i in 0..edges.len() {
+            assert std.f64.abs(edges[i] - i.to_f64() * each) < 0.02
+        }
+        for i in 1..edges.len() {
+            assert std.f64.abs((edges[i] - edges[i - 1]) - each) < 0.02
+        }
+    }
+}
+
+test "phase show the wave below equals one period of the instrument" {
+    let p = [q.default for q in catalog.params(catalog.PHASEBEND)]
+    p[catalog.PHASE_NOISE.to_u64()] = 0.0
+    p[catalog.PHASE_MIX.to_u64()] = 0.35
+    p[catalog.PHASE_RING.to_u64()] = 0.25
+    p[catalog.PHASE_BEND_A.to_u64()] = 0.72
+    p[catalog.PHASE_BEND_B.to_u64()] = 0.56
+    for step in 0..6u32 {
+        p[(catalog.PHASE_VOLUME_ENV + 2 * step).to_u64()] = 0.001
+        p[(catalog.PHASE_BEND_ENV + 2 * step).to_u64()] = 0.001
+        p[(catalog.PHASE_BEND_ENV + 2 * step + 1).to_u64()] = 1.0
+        if step < 5 { p[(catalog.PHASE_VOLUME_ENV + 2 * step + 1).to_u64()] = 1.0 }
+    }
+    let pitch = 45u32
+    let rate = 48000.0f64
+    let freq = 440.0 * std.f64.exp2((pitch.to_f64() - 69.0) / 12.0)
+    let period = rate / freq
+    let heard = newer_sound(catalog.PHASEBEND, p, rate.to_f32(), pitch, 8192)
+    let drawn = phase_heard_cycle(p, 1.0, 256)
+    let n = 64u64
+    let picture: Vec<f64> = []
+    for k in 0..n {
+        let u = k.to_f64() / n.to_f64() * 256.0
+        let j = u.to_u64()
+        let g = u - j.to_f64()
+        picture.push(drawn[j] + (drawn[std.num.min(j + 1, drawn.len() - 1)] - drawn[j]) * g)
+    }
+    let best = 1.0e9
+    let steps = 32u64
+    for s in 0..steps {
+        let shift = s.to_f64() * period / steps.to_f64()
+        let own: Vec<f64> = []
+        for k in 0..n {
+            let at = shift + k.to_f64() * period / n.to_f64()
+            let i = at.to_u64()
+            let f = at - i.to_f64()
+            let a = heard[std.num.min(i, heard.len() - 1)]
+            let b = heard[std.num.min(i + 1, heard.len() - 1)]
+            own.push(a + (b - a) * f)
+        }
+        let (sum_o, sum_p) = (0.0f64, 0.0f64)
+        for x in own { sum_o += x * x }
+        for x in picture { sum_p += x * x }
+        let scale_o = std.f64.sqrt(std.f64.max(sum_o, 1.0e-12))
+        let scale_p = std.f64.sqrt(std.f64.max(sum_p, 1.0e-12))
+        let err = 0.0f64
+        for k in 0..n { err += std.f64.abs(own[k] / scale_o - picture[k] / scale_p) }
+        best = std.f64.min(best, err / n.to_f64())
+        let flip = 0.0f64
+        for k in 0..n { flip += std.f64.abs(own[k] / scale_o + picture[k] / scale_p) }
+        best = std.f64.min(best, flip / n.to_f64())
+    }
+    assert best < 0.12
+}

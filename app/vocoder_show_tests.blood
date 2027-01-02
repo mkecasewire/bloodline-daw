@@ -1,0 +1,66 @@
+/// The picture of the Vocoder's bands. The test plays the host's part.
+namespace app;
+
+// A report in which the voice and the sound have these levels in every band in use.
+priv fn vocoder_report(voice: f64, sound: f64) -> Vec<f32> {
+    let out = report_of(0.0, voice, sound, sound)
+    for side in [voice, sound] { for i in 0..32u64 { out.push(if i < 16 { side.to_f32() } else { -120.0 }) } }
+    out
+}
+
+// A Vocoder on track A that takes its voice from track B.
+priv fn vocoder_rig() -> (Rig, u32) {
+    let (r, id) = metered("Vocoder")
+    let b = r.m.song.project().tracks[1].id
+    assert r.m.song.set_device_key(id, b, true)
+    r.redraw()
+    (move r, id)
+}
+
+test "bands with only a voice stay dull, and the picture names the track that should sound" {
+    let (r, id) = vocoder_rig()
+    let .Some(found) = r.m.song.device(id) else { assert false; return }
+    let x = found.to_owned()
+    hear_reports(mut r, x.id, vocoder_report(-24.0, -120.0), 30)
+    for i in 0..16u64 {
+        let (up, down) = r.m.vocoder_reach(x, i)
+        // Bright as far as both reach: not at all.
+        assert std.f64.abs(up - 0.75) < 0.001 && down == 0.0
+    }
+    assert r.m.vocoder_lacks(x) is .Some((voice, text)) && !voice && text.contains("\"A\"")
+    assert spoken_value(r, "Bands of the voice and the sound").starts_with("No sound from")
+    assert painted_text(r).contains("No sound from \"A\"")
+    // Both sound, and nothing is missing any more.
+    hear_reports(mut r, x.id, vocoder_report(-24.0, -36.0), 1)
+    assert r.m.vocoder_reach(x, 0).1 == 0.5 && r.m.vocoder_lacks(x).is_none() && !painted_text(r).contains("No sound from")
+    // A breath of a second is no reason to ask for the voice, three seconds are.
+    hear_reports(mut r, x.id, vocoder_report(-120.0, -30.0), 30)
+    assert r.m.vocoder_lacks(x).is_none()
+    hear_reports(mut r, x.id, vocoder_report(-120.0, -30.0), 60)
+    assert r.m.vocoder_lacks(x) is .Some((voice, text)) && voice && text.contains("\"B\"")
+}
+
+test "without a track for the voice the picture asks for one, and at rest nothing moves" {
+    let (r, id) = metered("Vocoder")
+    r.redraw()
+    assert painted_text(r).contains("No voice.")
+    // A press on the picture opens the tracks to choose from.
+    press_on(mut r, "Bands of the voice and the sound", 0)
+    assert r.m.menu is .Key
+    r.m.menu = .None
+    let b = r.m.song.project().tracks[1].id
+    assert r.m.song.set_device_key(id, b, true)
+    let .Some(found) = r.m.song.device(id) else { assert false; return }
+    let x = found.to_owned()
+    hear_reports(mut r, id, vocoder_report(-24.0, -30.0), 2)
+    assert r.m.vocoder_reach(x, 3).0 > 0.0
+    assert r.m.measured_effect(0, []) && r.m.vocoder_reach(x, 3) == (0.0, 0.0) && r.m.vocoder_lacks(x).is_none()
+    // A second empty report asks for no new picture.
+    r.redraw()
+    r.m.stale = false
+    assert r.m.measured_effect(0, []) && !r.m.stale
+    // Reports of a wrong length or with bad numbers change nothing.
+    let bad = vocoder_report(-24.0, -30.0)
+    bad[WATCHED + 3] = std.f32.NAN
+    assert !r.m.measured_effect(id, bad) && !r.m.measured_effect(id, vocoder_report(-24.0, -30.0)[..WATCHED + 5]) && r.m.effect_meters.vocoder.bands.is_empty()
+}
