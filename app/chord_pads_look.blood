@@ -54,11 +54,11 @@ fn pad_card(mut v: ui.View<Msg>, m: Model, index: u64, name: str, key: str, widt
                     }
                 }
                 v.row("legend", ui.Box { w: .Fill, h: px(24.0), align: .Center }) { mut v =>
-                    poraui.kbd(mut v, "key", key, t)
+                    poraui.kbd(mut v, "key", "$key\u{a0}", t)
                     if borrowed {
                         v.space()
                         let word = if chord.kind == 1 { "sad" } else if w < 86.0 { "bold" } else { "surprising" }
-                        poraui.chip(mut v, "mood", word, t, poraui.Chip { size: .Sm, color: .Accent })
+                        poraui.chip(mut v, "mood", word, t, poraui.Chip { size: .Sm })
                     }
                 }
             }
