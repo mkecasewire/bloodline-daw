@@ -127,6 +127,9 @@ takes the marks away.
   onto the grey one, and two numbers say how well they go together now and before. See [Each effect](each-effect.md).
 - **See the low tone that Deep end adds.** Its panel shows the lows of the sound and the added tone in colour, with its note and
   frequency, and says if small speakers leave it out. See [Deep end](each-effect.md).
+- **See which words flew into the echo.** [Throw](mixing.md) draws the last eight seconds of the sound, what was thrown in
+  colour and its echo behind it. Drag the line for the threshold, and see how long it waits after each phrase. The button
+  to hold is larger now.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

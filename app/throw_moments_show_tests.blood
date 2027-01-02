@@ -1,0 +1,101 @@
+/// The picture of Throw. The test plays the host's part.
+namespace app;
+
+// A report of Throw: the peak of the sound and of the echo in dB, how far it was open, and the word it threw by itself.
+priv fn throw_report(sound: f64, echo: f64, open: f64, ago: f64, long: f64) -> Vec<f32> {
+    let out = report_of(0.0, sound, sound, sound)
+    out[PEAK_IN] = sound.to_f32()
+    for x in [open, echo, ago, long] { out.push(x.to_f32()) }
+    out
+}
+
+// One letter for each report of the picture: T for thrown sound, s for other sound, and a dot for silence. Then how many have an echo.
+priv fn throw_drawn(r: Rig) -> (str, u64) {
+    let seen = r.m.throwing.seen.view()
+    let .Some(data) = seen.chart else { return ("", 0) }
+    let text: str = ""
+    let echoes: u64 = 0
+    for i in THROW_KEPT - seen.steps.len()..THROW_KEPT {
+        text.push(if data.value(2, i).is_finite() { "T" } else if data.value(1, i) > THROW_LOW { "s" } else { "." })
+        if data.value(0, i).is_finite() { echoes += 1 }
+    }
+    (text, echoes)
+}
+
+test "a thrown word has colour from press to release, and its echo comes behind it" {
+    let (r, id) = metered("Throw")
+    hear_reports(mut r, id, throw_report(-12.0, SILENT, 0.0, 0.0, 0.0), 3)
+    hear_reports(mut r, id, throw_report(-12.0, SILENT, 1.0, 0.0, 0.0), 4)
+    hear_reports(mut r, id, throw_report(-12.0, -20.0, 0.0, 0.0, 0.0), 2)
+    hear_reports(mut r, id, throw_report(SILENT, -30.0, 0.0, 0.0, 0.0), 1)
+    assert throw_drawn(r) == ("sssTTTTss.", 3)
+}
+
+test "the word that Throw threw by itself gets its colour once the pause is over" {
+    let (r, id) = metered("Throw")
+    hear_reports(mut r, id, throw_report(-12.0, SILENT, 0.0, 0.0, 0.0), 8)
+    hear_reports(mut r, id, throw_report(SILENT, SILENT, 0.0, 0.0, 0.0), 4)
+    assert throw_drawn(r).0 == "ssssssss...."
+    let each = 8.0 / THROW_KEPT.to_f64()
+    hear_reports(mut r, id, throw_report(SILENT, -14.0, 0.0, 5.0 * each, 3.0 * each), 1)
+    assert throw_drawn(r) == ("sssssTTT.....", 1)
+}
+
+test "without a throw there is no echo in the picture, and in silence nothing is drawn" {
+    let (r, id) = metered("Throw")
+    hear_reports(mut r, id, throw_report(SILENT, SILENT, 0.0, 0.0, 0.0), 2)
+    assert painted_text(r).contains("Play to see it")
+    r.m.stale = false
+    assert r.m.measured_effect(id, throw_report(SILENT, SILENT, 0.0, 0.0, 0.0)) && !r.m.stale
+    hear_reports(mut r, id, throw_report(-12.0, SILENT, 0.0, 0.0, 0.0), 5)
+    assert throw_drawn(r) == ("sssss", 0) && !painted_text(r).contains("Play to see it")
+    // The sound leaves the picture at the left. From then on it rests.
+    hear_reports(mut r, id, throw_report(SILENT, SILENT, 0.0, 0.0, 0.0), THROW_KEPT)
+    r.m.stale = false
+    assert r.m.measured_effect(id, throw_report(SILENT, SILENT, 0.0, 0.0, 0.0)) && !r.m.stale
+    // Damaged numbers are refused.
+    assert !r.m.measured_effect(id, throw_report(-12.0, std.f64.NAN, 0.0, 0.0, 0.0))
+}
+
+test "a pause is as long as it waits for, and shorter where the voice goes on" {
+    let steps = [ThrowStep { sound: if i < 4 || i == 5 || (i >= 9 && i < 12) { -12.0 } else { -80.0 }, echo: SILENT, thrown: false } for i in 0..30u64]
+    let each = 8.0 / THROW_KEPT.to_f64()
+    // One silent report is no pause.
+    assert throw_pauses(steps, -36.0, 10.0 * each - 0.001) == [(6, 3, false), (12, 10, true)]
+    assert throw_pauses(steps, -90.0, 0.35).is_empty()
+}
+
+test "the threshold is a line to drag, as one step to undo, and the switch and the large button work" {
+    let (r, id) = metered("Throw")
+    r.redraw()
+    let at = catalog.THROW_THRESHOLD.to_u64()
+    assert shown_value(r, at) == -36.0
+    let c = plot_of(r)
+    let h = c.h + PLOT_Y + 20.0
+    let (x, top) = (c.x + c.w / 2.0, c.y - PLOT_Y)
+    r.drag(0, (x, top + throw_level_y(h, -36.0)), (x, top + throw_level_y(h, -20.0)))
+    assert std.f64.abs(shown_value(r, at) + 20.0) < 0.6
+    r.key(CTRL, 122.0)
+    assert shown_value(r, at) == -36.0
+    r.press_button("By itself")
+    assert shown_value(r, catalog.THROW_AUTO.to_u64()) == 1.0
+    assert r.controls("Hold to throw").len() == 1 && r.controls("Hold to throw")[0].3 >= 32.0
+    assert r.m.effect_meters.device == id
+}
+
+test "after the panel was closed, the picture of Throw begins anew" {
+    let (r, id) = metered("Throw")
+    hear_reports(mut r, id, throw_report(-12.0, -20.0, 1.0, 0.0, 0.0), 5)
+    let dock = r.m.dock.take()
+    r.m.check_watch()
+    r.m.dock = move dock
+    r.m.check_watch()
+    hear_reports(mut r, id, throw_report(-12.0, SILENT, 0.0, 0.0, 0.0), 2)
+    assert throw_drawn(r) == ("ss", 0)
+}
+
+test "the echo of Throw can be told from the ground in every theme" {
+    for theme in [Theme.Light, Theme.Dark, Theme.Contrast] {
+        assert wcag_contrast(theme_colour(theme, THROW_ECHO_INK), theme_colour(theme, FIELD)) >= 3.0
+    }
+}

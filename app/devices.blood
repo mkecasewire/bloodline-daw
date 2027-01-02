@@ -1013,7 +1013,8 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         }
         if x.kind == catalog.DRUM_BUS { boom_button(mut v, m, x) }
         if x.kind == catalog.DEEP { deep_button(mut v, m, x) }
-        if x.kind == catalog.THROW { throw_button(mut v, m) }
+        // Its picture has the button too, and larger.
+        if x.kind == catalog.THROW && m.picture_plot(x).is_none() { throw_button(mut v, m, 104.0, 23.0) }
         if m.has_sidechain() { draw_key(mut v, m, x) }
         if m.played_open() { draw_notes_from(mut v, m, x) }
         if x.kind != session.PLUGIN { original_button(mut v, m, x) }
