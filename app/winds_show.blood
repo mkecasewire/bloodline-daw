@@ -2,7 +2,7 @@
 namespace app;
 
 // Read only the open track. The strongest tone includes changes of register and any effects on the track.
-priv fn Model.winds_hz(m: Model, track: u32) -> f64 {
+fn Model.winds_hz(m: Model, track: u32) -> f64 {
     for seen in m.mix_view.seen {
         if seen.source == track && seen.values.len() == VIEWED { return seen.values[V_TONE].to_f64() }
     }
