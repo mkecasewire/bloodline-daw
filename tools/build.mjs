@@ -255,6 +255,12 @@ export function collectSite(folder) {
       paths.push('drip/' + to)
     }
   }
+  if (existsSync(join(folder, 'poraui'))) {
+    for (const file of ['LICENSE', 'NOTICE']) {
+      cpSync(join(folder, 'poraui', file), join(dist, 'poraui', file + '.txt'))
+      paths.push('poraui/' + file + '.txt')
+    }
+  }
 
 
   if (existsSync(join(folder, 'bloodsound'))) {

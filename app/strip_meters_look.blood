@@ -1,0 +1,103 @@
+/// How the meters of the mixer's strips look: small steps in three colours, a line at the peak, and a scale.
+namespace app;
+
+// One step of a bar, with a gap of one point under it.
+priv const STRIP_STEP_H: f64 = 3.0
+// Left and right stand side by side without a gap.
+priv const STRIP_BAR_W: f64 = 7.0
+// From here it is loud, and above 0 dB too loud.
+priv const LOUD_GAIN: f64 = 0.501187
+// How long the line stays at a peak, and how fast it falls then.
+priv const LINE_RESTS_S: f64 = 2.0
+priv const LINE_FALLS_DB: f64 = 24.0
+// About this long the filled part looks back.
+priv const AVERAGE_S: f64 = 0.3
+// Below this a meter shows nothing.
+priv const UNSEEN: f64 = 0.0005
+priv const STRIP_SCALE: [(f64, f64); 4] = [(0.501187, 6.0), (0.251189, 12.0), (0.063096, 24.0), (0.003981, 48.0)]
+
+/// What a bar shows.
+@derive(Copy)
+pub struct StripMark {
+    /// The average of the last moments, as a power.
+    pub power: f64 = 0.0
+    /// Where the line is, and how long it still stays there.
+    pub line: f64 = 0.0
+    pub rest: f64 = 0.0
+}
+
+/// The mark `passed` seconds later, while the peak is `level`.
+pub fn StripMark.moved(x: StripMark, level: f64, passed: f64) -> StripMark {
+    let power = x.power + (level * level - x.power) * (1.0 - std.f64.exp(-passed / AVERAGE_S))
+    if level >= x.line && level > UNSEEN { return StripMark { power, line: level, rest: LINE_RESTS_S } }
+    let rest = x.rest - passed
+    let line = if rest > 0.0 { x.line } else { std.f64.max(level, x.line * std.f64.pow(10.0, std.f64.max(rest, -passed) * LINE_FALLS_DB / 20.0)) }
+    StripMark { power: if power < UNSEEN * UNSEEN { 0.0 } else { power }, line: if line < UNSEEN { 0.0 } else { line }, rest: std.f64.max(0.0, rest) }
+}
+
+// How many steps of a bar that is `long` a gain reaches.
+priv fn steps_to(gain: f64, long: f64) -> f64 { std.f64.round(long * fader_at(gain) / STRIP_STEP_H) }
+
+// One bar that stands on `bottom`.
+priv fn draw_strip_bar(mut v: ui.View<Msg>, mark: StripMark, x: f64, bottom: f64, long: f64) {
+    let high = steps_to(std.f64.sqrt(mark.power), long)
+    let from: f64 = 0.0
+    for (top, colour) in [(steps_to(LOUD_GAIN, long), METER_LEVEL), (steps_to(1.0, long), METER_OTHER), (steps_to(2.0, long), SIGNAL)] {
+        let to = std.f64.min(high, top)
+        if to > from { block(mut v, x, bottom - STRIP_STEP_H * to, STRIP_BAR_W, STRIP_STEP_H * (to - from), rgb(colour)) }
+        from = std.f64.max(from, to)
+    }
+}
+
+priv fn draw_strip_line(mut ctx: ui.canvas.Ctx, x: f64, y: f64, w: f64, thick: f64, colour: u32) {
+    let middle = (y + thick / 2.0).to_f32()
+    ctx.line(ui.canvas.Pt.new(x.to_f32(), middle), ui.canvas.Pt.new((x + w).to_f32(), middle), ui.canvas.StrokeStyle { width: thick.to_f32(), ink: rgb(colour) })
+}
+
+/// Both bars of a strip, which are `long` and begin at `top`.
+pub fn draw_strip_bars(mut v: ui.View<Msg>, marks: [StripMark; 2], x: f64, top: f64, long: f64) {
+    let bottom = top + long
+    block(mut v, x, top, 2.0 * STRIP_BAR_W, long, rgb(METER))
+    for i in 0..2u64 { draw_strip_bar(mut v, marks[i], x + STRIP_BAR_W * i.to_f64(), bottom, long) }
+    // What lies on the bars is lines, because these are painted after all blocks. One dashed line cuts both bars into steps, which
+    // is far cheaper than painting every step.
+    v.canvas_static("lines", ui.Size { w: (x + 2.0 * STRIP_BAR_W).to_f32(), h: bottom.to_f32() }) { mut ctx =>
+        if marks[0].power > 0.0 || marks[1].power > 0.0 {
+            let at = (x + STRIP_BAR_W).to_f32()
+            ctx.line(ui.canvas.Pt.new(at, (bottom - 2.0).to_f32()), ui.canvas.Pt.new(at, top.to_f32()), ui.canvas.StrokeStyle { width: (2.0 * STRIP_BAR_W).to_f32(), ink: rgb(METER), dash_period: STRIP_STEP_H.to_f32(), dash_duty: 1.0f32 / 3.0, caps: ui.CAP_DASH })
+        }
+        // Where it gets too loud.
+        draw_strip_line(mut ctx, x, top - FADER_PAD + fader_y(long, 1.0), 2.0 * STRIP_BAR_W, 1.0, METER_PEAK)
+        for i in 0..2u64 {
+            let line = marks[i].line
+            let at = steps_to(line, long)
+            if at >= 1.0 { draw_strip_line(mut ctx, x + STRIP_BAR_W * i.to_f64(), bottom - STRIP_STEP_H * at + 1.0, STRIP_BAR_W, 2.0, if line > 1.0 { SIGNAL } else { METER_PEAK }) }
+        }
+    }
+}
+
+/// The marks beside the bars, at the same heights in all strips. Without room for numbers they are only lines.
+pub fn draw_strip_scale(mut v: ui.View<Msg>, x: f64, top: f64, long: f64, narrow: bool) {
+    for (gain, db) in STRIP_SCALE {
+        let y = top + fader_y(long, gain) - FADER_PAD
+        block(mut v, x, y, 3.0, 1.0, rgb(DIM_TEXT))
+        // On a short fader the numbers would touch.
+        if narrow || (long < 110.0 && db != 12.0 && db != 48.0) { continue }
+        write(mut v, short_number(db, 0), x + 2.0, y - 6.5, 15.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
+    }
+}
+
+/// How far over 0 dB a peak went, as in "+2.3". From ten on there is no room for a decimal.
+pub fn over_text(held: f64) -> str {
+    let db = std.f64.max(0.1, 20.0 * std.f64.log10(std.f64.max(held, 1.0)))
+    "+${std.text.fmt_f64_fixed(db, if db < 9.95 { 1 } else { 0 })}"
+}
+
+/// A thin bar under the number of the highest peak. What is empty in it is the room left up to 0 dB.
+pub fn draw_strip_room(mut v: ui.View<Msg>, m: Model, held: f64, w: f64, h: f64) {
+    v.col("room", ui.Box { w: px(w), h: px(h), pad: ui.Insets { left: 0.0, top: (h - 2.0).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.decorative()
+        let color: poraui.core.Color = if held > 1.0 { .Danger } else if held > LOUD_GAIN { .Warning } else { .Success }
+        poraui.meter(mut v, "used", "", (fader_at(held) / fader_at(1.0)).to_f32(), pora_theme(m), poraui.Progress { width: w.to_f32(), height: 2.0, color, show_value: false })
+    }
+}
