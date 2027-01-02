@@ -36,10 +36,37 @@ test "each held note has a chip that lets go of this one, and all go at once" {
     r.click_on(0, "Let all go")
     assert r.m.effects == [(LET_HELD_GO, 128.0), (LET_HELD_GO, 129.0)]
     hold_says(mut r, [], -1.0)
-    assert r.m.hold_notes_now().is_empty() && !r.listed("Let go of E4")
+    assert r.m.hold_notes_now().is_empty() && r.controls("Let go of E4").is_empty()
     // Another place, and numbers that the engine never says.
     let bad = Vec.filled(129, 3.0f64)
     assert !r.m.take_held(1, Vec.filled(129, 0.0f64)) && !r.m.take_held(0, bad) && !r.m.take_held(0, [1.0])
+}
+
+test "a held note that does not fit is reached and let go alone" {
+    let (r, _) = hold_rig()
+    hold_says(mut r, [(k, 2.0) for k in 30..90u64], -1.0)
+    assert r.controls("Let go of F6").is_empty()
+    let pages = 0u64
+    while r.controls("Let go of F6").is_empty() && pages < 60 {
+        let more = [n for n in 1..61u64 if !r.controls("+ $n more").is_empty()]
+        assert more.len() == 1
+        r.click_on(0, "+ ${more[0]} more")
+        pages += 1
+    }
+    r.m.effects.clear()
+    r.click_on(0, "Let go of F6")
+    assert r.m.effects == [(LET_HELD_GO, 89.0)]
+    // From the end it goes back to the lowest, and with fewer notes there is always a page with some.
+    r.click_on(0, "First")
+    assert !r.controls("Let go of F#1").is_empty()
+    r.m.hold_shown.page = pages
+    hold_says(mut r, [(60, 2.0)], -1.0)
+    assert !r.controls("Let go of C4").is_empty() && r.controls("First").is_empty()
+}
+
+test "a page of Hold is never empty" {
+    assert hold_page(5, 6, 3) == (0, 5) && hold_page(6, 6, 0) == (0, 6) && hold_page(7, 6, 0) == (0, 5) && hold_page(7, 6, 1) == (5, 7)
+    assert hold_page(7, 6, 9) == (5, 7) && hold_page(3, 2, 2) == (2, 3)
 }
 
 test "the border of Hold is dragged on its keyboard, and one undo takes it back" {

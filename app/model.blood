@@ -567,6 +567,8 @@ pub enum Msg {
     Looper { msg: LooperMsg }
     /// Ends a note that the open Hold plays, by the number of `bl_let_held_go`.
     LetHeldGo { key: u32 }
+    /// Goes on to another page of the notes that Hold keeps.
+    HoldPage { page: u64 }
     /// Fits the open Phase fit to this track. For 0 it asks which one, or stops listening.
     FitPhase { track: u32 }
     /// For the panel that finishes a mix; see `on_finish`.

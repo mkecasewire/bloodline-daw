@@ -709,6 +709,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .LearnNoise => m.learn_noise()
         .Looper { msg: asked } => m.on_looper(asked)
         .LetHeldGo { key } => m.let_held_go(key)
+        .HoldPage { page } => m.show_hold_page(page)
         .FitPhase { track } => m.fit_phase(track)
         .Finish { action } => m.on_finish(action)
         .Match { action } => m.on_match(action)

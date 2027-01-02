@@ -121,7 +121,7 @@ With **Only below**, one hand holds and the other plays freely. At **C3**, keys 
 leave the chord alone. At the top, every key holds.
 
 The picture shows every note that sounds: strong while you press it, pale when the effect holds it. Press a note to let go of this one, or
-**Let all go**. On the small keyboard, drag the line of **Only below**. Notes of clips are shown too, but only **Stop** ends them.
+**Let all go**. If not all of them fit, **+ 8 more** goes on to the others. On the small keyboard, drag the line of **Only below**. Notes of clips are shown too, but only **Stop** ends them.
 
 **Stop**, turning the effect off and choosing another track end all that is held. Changing **Kind of hold** does too. In the
 [arrangement](words.md#arrangement), held notes go on at most to the end of the track's last clip, and in the launcher to the end of their clip.

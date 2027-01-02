@@ -33,6 +33,8 @@ pub struct HoldShown {
     seen: u32 = 0
     /// Those that sound at the playhead.
     now: Vec<(u32, HoldBy)> = []
+    /// Which page of the notes is shown, if there are more than fit.
+    page: u64 = 0
 }
 
 // The open Hold with its track, if it is on.
@@ -117,6 +119,19 @@ pub fn Model.hold_notes_now(m: Model) -> Vec<(u32, HoldBy)> {
 /// Ends a note of the open Hold, or all of them.
 pub fn Model.let_held_go(mut m: Model, key: u32) { if m.hold_shown.device != 0 && key <= HOLD_ALL { m.ask(LET_HELD_GO, key.to_f64()) } }
 
+// The notes of a page, from and up to. Without room for all, the last of the places is for the button to the next page.
+priv fn hold_page(count: u64, fits: u64, page: u64) -> (u64, u64) {
+    if count <= fits { return (0, count) }
+    let each = fits - 1
+    let from = std.num.min(page, (count - 1) / each) * each
+    (from, std.num.min(count, from + each))
+}
+
+priv fn hold_slot(i: u64, across: u64) -> (f64, f64) { (HOLD_EDGE + (i % across).to_f64() * HOLD_CHIP_W, HOLD_TOP_H + (i / across).to_f64() * HOLD_CHIP_H) }
+
+/// Shows another page of the held notes.
+pub fn Model.show_hold_page(mut m: Model, page: u64) { m.hold_shown.page = page }
+
 /// Draws Hold in a box of this size.
 pub fn hold_keys_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
     let t = pora_theme(m)
@@ -129,23 +144,28 @@ pub fn hold_keys_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, 
     v.stack("hold", ui.Box { w: px(w), h: px(h) }) { mut v =>
         let room = h - HOLD_TOP_H - HOLD_PIANO_H - 22.0
         let across = std.num.max(1, ((w - 2.0 * HOLD_EDGE) / HOLD_CHIP_W).to_u64())
-        let fits = across * std.num.max(1, (std.f64.max(0.0, room) / HOLD_CHIP_H).to_u64())
-        // The last place says how many more there are.
-        let shown = if notes.len() > fits { fits - 1 } else { notes.len() }
+        let fits = std.num.max(2, across * std.num.max(1, (std.f64.max(0.0, room) / HOLD_CHIP_H).to_u64()))
+        let (from, to) = hold_page(notes.len(), fits, m.hold_shown.page)
         let y = h - HOLD_PIANO_H - 18.0
         if notes.is_empty() {
             write(mut v, if !x.on { "Switched off" } else if m.live_track() != m.track_of(x.id) { "Choose this track to play it" } else { "Nothing is held. Play a chord and let go." }, HOLD_EDGE, HOLD_TOP_H + 6.0, w - 2.0 * HOLD_EDGE, 15.0, DIM_TEXT, small)
         }
-        if shown < notes.len() { write(mut v, "+ ${notes.len() - shown} more", HOLD_EDGE + (shown % across).to_f64() * HOLD_CHIP_W, HOLD_TOP_H + (shown / across).to_f64() * HOLD_CHIP_H + 5.0, HOLD_CHIP_W - 4.0, 15.0, TEXT, small) }
         write(mut v, if split { "Below ${names.pitch(below.to_i32())} holds, the rest plays freely" } else { "Every key holds" }, HOLD_EDGE, h - 16.0, w - 2.0 * HOLD_EDGE, 14.0, DIM_TEXT, ui.Font.sized(10.0, 0))
         at_place(mut v, 0, HOLD_EDGE, 6.0) { mut v =>
             poraui.switch(mut v, "split", "Only below\u{a0}", split, t, poraui.Choice { size: .Sm }, Msg.Device { msg: .Set { index: catalog.HOLD_BELOW, value: if split { 127.0 } else { HOLD_HALF } } })
         }
         at_place(mut v, 1, w - HOLD_EDGE - 84.0, 5.0) { mut v => button(mut v, "all", "Let all go", if free { .Plain } else { .Off }, 84.0, 22.0, false, Msg.LetHeldGo { key: HOLD_ALL }) }
-        for i in 0..shown {
+        for i in from..to {
             let (pitch, by) = notes[i]
-            at_place(mut v, 10 + i, HOLD_EDGE + (i % across).to_f64() * HOLD_CHIP_W, HOLD_TOP_H + (i / across).to_f64() * HOLD_CHIP_H) { mut v =>
-                hold_chip(mut v, t, names.pitch(pitch.to_i32()), pitch, by)
+            at_place(mut v, 10 + i, hold_slot(i - from, across).0, hold_slot(i - from, across).1) { mut v => hold_chip(mut v, t, names.pitch(pitch.to_i32()), pitch, by) }
+        }
+        if to - from < notes.len() {
+            // The last place goes on to the other notes, and from the end back to the first.
+            let (x, y) = hold_slot(fits - 1, across)
+            let left = notes.len() - to
+            at_place(mut v, 3, x, y) { mut v =>
+                button(mut v, "more", if left > 0 { "+ $left more" } else { "First" }, .Plain, HOLD_CHIP_W - 4.0, 24.0, false, Msg.HoldPage { page: if left > 0 { from / (to - from) + 1 } else { 0 } })
+                v.describe(0, if left > 0 { "Show more of the held notes" } else { "Show the lowest held notes again" })
             }
         }
         at_place(mut v, 2, HOLD_EDGE, y) { mut v => hold_piano(mut v, m, notes, below, w - 2.0 * HOLD_EDGE) }
