@@ -69,6 +69,7 @@ pub fn Model.check_watch(mut m: Model) {
     m.effect_meters = EffectMeters { device: open }
     m.learning = NoiseLearning {}
     m.fitting = PhaseFitting {}
+    m.ride_seen.set(RideSeen.new())
     m.ask(WATCH, open.to_f64())
 }
 
@@ -93,6 +94,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
             m.effect_meters.grains = std.Box.new(GrainShow {})
             m.effect_meters.vocoder = VocoderSeen {}
             m.effect_meters.sung = []
+            m.ride_seen.set(RideSeen.new())
             m.stale = true
         }
         return true
@@ -145,6 +147,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     m.hear_rotary(x, values[WATCHED..])
     m.effect_meters.sung = if x.kind == catalog.SINGBACK { values[WATCHED..].to_vec() } else { [] }
     let gap = line && values[WATCHED] > 0.5
+    m.see_ride(x, values)
     m.effect_meters.passed.push(Passed { before: values[PEAK_IN].to_f64(), after: values[PEAK_OUT].to_f64(), cut: values[CUT].to_f64(), openings: if gate { more[0].to_f64() } else { 0.0 }, open: if gate { more[1].to_f64() } else { 0.0 }, gap })
     let most = if x.kind == catalog.GATE { GATE_KEPT } else { KEPT_CUTS }
     if m.effect_meters.passed.len() > most { m.effect_meters.passed = m.effect_meters.passed[m.effect_meters.passed.len() - most..].to_vec() }

@@ -104,6 +104,7 @@ takes the marks away.
   keys, loudness, loop and release. Filters for loudness, playing style and group turn the others pale, and a key whose recordings take turns
   shows what it chose. See [SF2, SFZ and other sampled instruments](soundfonts.md).
 - **See the numbers of an equaliser point beside it.** Click a point on the curve of **Equaliser** or **Equaliser 8**. Frequency, gain, width, shape and on or off sit next to the point, to type or to step. On **Equaliser 8**, **Listen** plays that range only. **Remove** turns the band off. Escape closes only that panel. See [Each effect in detail](each-effect.md).
+- **See the hand on the fader.** **Steady level** now draws the last ten seconds: how far it turned the sound up or down, the loudness before and after, and the goal as a line you can drag. Pauses are shaded, and a sentence says if it has stood at **Raise at most** or **Lower at most**. See [Each effect](each-effect.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on
