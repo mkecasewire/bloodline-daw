@@ -45,6 +45,10 @@ pub struct EffectMeters {
     pub grains: std.Box<GrainShow> = std.Box.new(GrainShow {})
     /// What the bands of a Vocoder do.
     pub vocoder: VocoderSeen = VocoderSeen {}
+    /// Columns of the 31 bands after Freeze and blur, oldest first. Empty until that effect is heard.
+    pub freeze_cols: Vec<f64> = []
+    /// True while Freeze holds the field that was last heard.
+    pub freeze_held: bool = false
 }
 
 priv fn watch_instrument(kind: u32) -> bool { kind == catalog.PATCHWORK || has_sample_view(kind) }
@@ -118,6 +122,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     m.hear_rotary(x, values[WATCHED..])
     m.effect_meters.passed.push(Passed { before: values[PEAK_IN].to_f64(), after: values[PEAK_OUT].to_f64(), cut: values[CUT].to_f64() })
     if m.effect_meters.passed.len() > KEPT_CUTS { m.effect_meters.passed = m.effect_meters.passed[m.effect_meters.passed.len() - KEPT_CUTS..].to_vec() }
+    if x.kind == catalog.SPECTRAL { m.keep_freeze_field(x) }
     m.stale = true
     true
 }

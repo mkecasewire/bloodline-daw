@@ -49,6 +49,9 @@ takes the marks away.
   fast it turns, so you can watch them speed up and slow down between **Slow** and **Fast**. See [Effects](effects.md).
 
 - **See how Phase synth bends a wave.** Its window shows each line behind ribbed glass. The ribs lie close where the phase runs fast, and the wave below is what Mix, Ring and Noise make. See [Each instrument](each-instrument.md).
+- **See Freeze and blur as a picture that stands still.** Beside its settings, a field of time and pitch shows the sound
+  after the effect. **Freeze** holds it, **Blur** and **Smear** soften it, and **Tones to keep** leaves the strongest rows.
+  See [Each effect in detail](each-effect.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on
