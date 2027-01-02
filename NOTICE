@@ -67,6 +67,19 @@ https://github.com/rishabhx29/serumui
   - `app/strings_show.blood`: the end caps, the track and the dot of `animated_beam`.
   - `app/strummed_guitar_show.blood`: `highlight_grid`, with one plate for each string.
   - `app/tremolo_light_show.blood`: the wash of light of `magic_card`, with the place and brightness of the tremolo.
+  - `app/shifter_beam_show.blood`: `animated_beam`, turned down the page.
+  - `app/random_dice_show.blood`: `random_number_ticker` is `number_ticker`, with a size, a name and the colours of the theme.
+  - `app/reed_show.blood`: the overlapping cards of `folder_stack` as the pleats of a bellows.
+  - `app/minnow_show.blood`: the sheets of `glass_folder_cards`, one behind the other, with a size and the colours of Minnow.
+  - `app/synth_eighty_show.blood`: the frame and the light of `glow_border`.
+  - `app/bass_guitar_show.blood`: the chosen cells of `highlight_grid`, one in each row, placed on the frets.
+  - `app/bass_show.blood`: the drops of `liquid_button`, drawn as triangles.
+  - `app/electric_show.blood`: the halo of `backlight`, along a tine.
+  - `app/kit_show.blood`: `spotlight_card`, lit by the mix.
+  - `app/piano_show.blood`: the bars of `sparkline` as the strings.
+  - `app/pipe_organ_show.blood`: the bars of `equaliser`, one row for each stop.
+  - `app/sibyl_show.blood`: the travelling dot of `animated_beam`.
+  - `app/winds_show.blood`: the bars of `equaliser` along the bore.
   - Also: `app/choir_show.blood`, `app/face_drone_show.blood`, `app/face_drum_synth_show.blood`, `app/rotary_show.blood`, `app/sing_back_loop_show.blood`.
   Its licence:
 
