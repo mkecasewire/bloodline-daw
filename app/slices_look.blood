@@ -186,7 +186,7 @@ priv fn slice_tools(mut v: ui.View<Msg>, m: Model, count: u64, w: f64) {
     let theme = pora_theme(m)
     // The choice on its tint must stay easy to read in the dark themes too, so its blue is a deep one.
     let deep = pora_theme(m)
-    deep.accent = pora(0x0A1830)
+    deep.accent = pora(CHOSEN_TOOL)
     let x = m.slicing
     let items: Vec<poraui.Item> = [poraui.Item { key: "Hits", label: "Hits" }]
     for beats in SLICE_STEPS { items.push(poraui.Item { key: grid_label(beats), label: grid_label(beats) }) }
