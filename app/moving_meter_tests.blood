@@ -15,7 +15,7 @@ test "the moving meter keeps the last three seconds, and starts empty for anothe
     let id = edited(r)
     for i in 0..100u64 { assert r.m.measured_effect(id, meter_report(-6.0, -10.0, i.to_f64() / 10.0)) }
     r.redraw()
-    let passed = r.m.effect_meters.passed.clone()
+    let passed = r.m.effect_meters.newest(KEPT_CUTS)
     assert passed.len() == 90 && passed[89].before == -6.0 && passed[89].after == -10.0 && (passed[89].cut - 9.9).abs() < 1.0e-6
     add_named(mut r, "Reverb")
     assert r.m.effect_meters.passed.is_empty()

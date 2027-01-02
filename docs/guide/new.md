@@ -111,6 +111,8 @@ takes the marks away.
 - **See how Velocity turns what you play into what the instrument gets.** The picture beside its settings is the line from in to out, with the last notes as dots. Drag the ends or the middle. See [Effects on notes](note-effects.md).
 - **See what the Transient shaper does to each hit.** Open it while the drums play: the newest hit is drawn before and after, with a
   colour for **Attack** and one for **Sustain**. Drag its start or its end to change them. See [Effects](effects.md).
+- **See every S that the De-esser caught.** Marks in the last four seconds show when it worked and how much. Drag the threshold, the
+  range and the frequency in the picture, and press **Listen** beside it to hear what is taken away. See [Effects](effects.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

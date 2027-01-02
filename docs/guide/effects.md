@@ -203,10 +203,13 @@ Behind the curve of the **Equaliser** you see the sound itself: areas for before
 
 Beside the settings, a picture shows what they do. It changes while you drag:
 
-- **Compressor**, **Gate**, **Limiter** and **De-esser** draw level in against level out, and the dark square is the sound now. The
-  de-esser shows it only while it turns something down. Drag the black line sideways for the threshold or the ceiling. Drag the
-  white square for the **Ratio**, or the **Range** of the de-esser: up or down, and for the gate sideways. Hold Shift for fine
-  changes, double-click to type a value and right-click for [automation](words.md#automation), as on the sliders.
+- **Compressor**, **Gate** and **Limiter** draw level in against level out, and the dark square is the sound now. Drag the black
+  line sideways for the threshold or the ceiling. Drag the white square for the **Ratio**: up or down, and for the gate sideways.
+  Hold Shift for fine changes, double-click to type a value and right-click for [automation](words.md#automation), as on the sliders.
+- **De-esser** shows the last four seconds of the sound as a line. Every S that it caught has a mark, as high as it was turned down.
+  Drag the **Threshold** up or down, and the white square at the right for the **Range**. Above it is the sound now with the part
+  that the effect listens to: drag that sideways for the **Frequency**. Press **Listen** to hear only what is taken away.
+  The threshold is for the sound at that frequency, so the line can be over it without a mark.
 - **Delay** shows the echoes over the beats of the song and how loud they are, **Reverb** how fast the lows and the highs die away.
 - **Saturator** and **Bitcrusher** show a wave before and after.
 - **Transient shaper** shows the newest hit while the song plays, pale as it came in and dark as it comes out. Blue is what **Attack**
