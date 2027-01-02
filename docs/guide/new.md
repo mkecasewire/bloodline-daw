@@ -70,6 +70,9 @@ takes the marks away.
   The record mark **●** in place of **R** arms a track, and a snowflake stands beside a frozen one.
 - **See Endless climb.** The picture beside **Endless** is a ring of sparks. Each copy is brightest at the top and fades out at the bottom.
   **Apart** moves the clusters closer or further apart. The ring turns with **One turn** or **Turn time**. See [Each effect in detail](each-effect.md).
+- **See from across the room when your loop begins again.** In the **Looper**, a large ring goes round once for each loop, with a
+  mark at every bar. It is red while you record, amber while you add and green while it plays. Each layer has a thin ring inside,
+  and before a recording that waits for the bar, the ring counts down.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

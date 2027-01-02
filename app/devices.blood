@@ -1057,7 +1057,7 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
             if x.kind == catalog.STEP_FX { draw_pattern(mut v, m, x) }
             if x.kind == catalog.TAPS { draw_taps(mut v, m, x) }
             if x.kind == catalog.NOTE_RHYTHM { draw_rhythm_steps(mut v, m, x) }
-            if x.kind == catalog.LOOPER { draw_looper_note(mut v, m) }
+            if x.kind == catalog.LOOPER { draw_looper_note(mut v, m, x) }
         }
         if x.kind == catalog.NOTE_PATTERN { draw_note_pattern(mut v, m, d, x) }
         if x.kind == catalog.DUCKER { draw_ducking(mut v, m, x) } else { draw_effect_picture(mut v, m, x) }
@@ -1314,7 +1314,8 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
             v.row("choice", ui.Box { w: px(w), h: px(30.0), align: .Center, justify: .End }) { mut v =>
                 if catalog.is_press(x.kind, index) {
                     button(mut v, "press", m.press_label(x, index), .Plain, 62.0, 23.0, false, Msg.Looper { msg: .Press { device: id, index } })
-                    teach(mut v, m, .Setting { id, index }, 0, p.name)
+                    // What the ring shows, for who cannot see it.
+                    teach(mut v, m, .Setting { id, index }, 0, if index == catalog.LOOP_PEDAL { "${p.name}. ${m.loop_show(x, true).word}" } else { p.name.clone() })
                 } else if switch {
                     let on = value != 0.0
                     on_off_with(mut v, "press", setting_switch_name(device_name(x), p.name), on, if on { .On } else { .Plain }, 44.0, 23.0, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } }) { mut v =>

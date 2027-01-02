@@ -1,0 +1,54 @@
+/// The ring of a looper. The test plays the engine's part.
+namespace app;
+
+// What the ring shows for a report of the engine: what it does, the seconds of the loop, the place in it and its layers.
+priv fn ring_of(mut r: Rig, id: u32, doing: f64, seconds: f64, at: f64, back: f64) -> LoopShow {
+    assert r.m.set_loops([id.to_f64(), doing, seconds, at, back, 0.0])
+    let .Some(x) = r.m.song.device(id) else { assert false; return LoopShow { word: "" } }
+    r.m.loop_show(x.to_owned(), false)
+}
+
+test "the ring of a looper is at the top when the loop begins, goes round once and has a mark for each bar" {
+    let (r, id) = metered("Looper")
+    let bar = session.beats_to_seconds(4.0, r.m.bpm())
+    assert ring_of(mut r, id, 2.0, 4.0 * bar, 0.0, 0.0).part == 0.0
+    let half = ring_of(mut r, id, 2.0, 4.0 * bar, 2.0 * bar, 0.0)
+    assert (half.part - 0.5).abs() < 1.0e-9 && half.more == "bar 3 of 4" && half.bars.len() == 3 && (half.bars[0] - 0.25).abs() < 1.0e-9
+    // Backwards it begins at the end of the recording.
+    let _ = r.m.song.set_device_param(id, catalog.LOOP_BACK, 1.0)
+    assert ring_of(mut r, id, 2.0, 4.0 * bar, 4.0 * bar, 0.0).part == 0.0
+}
+
+test "the ring of a looper is red, amber or green as the effect says, and has a ring for each layer" {
+    let (r, id) = metered("Looper")
+    for (doing, word, role) in [(0.0f64, "Ready", poraui.core.Color.Default), (1.0, "Recording", poraui.core.Color.Danger), (2.0, "Playing", poraui.core.Color.Success), (3.0, "Adding", poraui.core.Color.Warning), (4.0, "Stopped", poraui.core.Color.Default)] {
+        let show = ring_of(mut r, id, doing, 2.0, 1.0, 0.0)
+        assert show.word == word && show.role == role
+    }
+    assert ring_of(mut r, id, 3.0, 2.0, 1.0, 4.0).layers == 4
+    assert ring_of(mut r, id, 2.0, 2.0, 1.0, 3.0).layers == 3
+}
+
+test "the ring of a looper counts down to the bar that it waits for" {
+    let (r, id) = metered("Looper")
+    r.m.place(session.beats_to_seconds(1.5, r.m.bpm()), true)
+    let show = ring_of(mut r, id, 5.0, 0.0, 0.0, 0.0)
+    assert show.word == "In 3" && show.more == "then record" && (show.part - 0.625).abs() < 1.0e-6
+}
+
+test "a looper at rest asks for no frames" {
+    let (r, id) = metered("Looper")
+    let _ = ring_of(mut r, id, 4.0, 2.0, 1.0, 1.0)
+    r.m.ticked = false
+    let _ = ring_of(mut r, id, 4.0, 2.0, 1.0, 1.0)
+    assert !r.m.ticked
+    let _ = ring_of(mut r, id, 2.0, 2.0, 1.1, 1.0)
+    assert r.m.ticked
+}
+
+test "the pedal of a looper says what its ring shows" {
+    let (r, id) = metered("Looper")
+    let _ = ring_of(mut r, id, 3.0, 2.0, 1.0, 4.0)
+    r.redraw()
+    assert r.has_control_value("Stop", r.m.taught(.Setting { id, index: catalog.LOOP_PEDAL }, "Record, play, add. Adding"))
+}
