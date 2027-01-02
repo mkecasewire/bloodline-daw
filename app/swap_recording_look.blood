@@ -1,0 +1,116 @@
+/// Compare the two recordings on the same clock, before committing the change.
+namespace app
+
+priv fn move_swap(mut m: Model, at: f64) {
+    if m.swap_sound.choosing || !at.is_finite() { return }
+    quiet_swap(mut m)
+    let .Some(a) = m.song.sample(m.swap_sound.old) else { return }
+    let .Some(b) = m.song.sample(m.swap_sound.new) else { return }
+    let from = std.f64.clamp(at, -b.seconds(), a.seconds())
+    let flipped = if m.swap_sound.shift is .Found { flipped, .. } { flipped } else { false }
+    m.swap_sound.shift = .Found { from, flipped }
+    m.swap_sound.lined = from.abs() >= LEAST_SHIFT
+    work_out_swap(mut m)
+    m.scroll_swap(0)
+}
+
+// The id of an audible place, or zero for an explanation.
+priv fn swap_rows(m: Model) -> Vec<(str, u32)> {
+    let rows: Vec<(str, u32)> = []
+    if m.swap_sound.report is .Some(x) {
+        for ids in [x.clips.clone(), x.cells.clone()] {
+            for id in ids {
+                let status = for (cut, by) in x.cut {
+                    if cut == id { break "${short_number(by, 2)} s shorter" }
+                } else { "fits" }
+                rows.push(("${swap_place(m, id)} · $status", id))
+            }
+        }
+        for id in x.devices {
+            let status = if x.moved.contains(id) { "window moves" } else { "fits" }
+            rows.push(("${swap_device(m, id)} · $status", id))
+        }
+        if x.waiting > 0 { rows.push((counted(x.waiting, "kept setting"), 0)) }
+    }
+    for warning in swap_troubles(m) { rows.push((warning.clone(), 0)) }
+    rows
+}
+
+priv fn swap_mark(mut v: ui.View<Msg>, start: f64, dur: f64, width: f64, span: f64, shift: f64, length: f64) {
+    let left = std.f64.clamp(start / span * width, 0.0, width)
+    let right = std.f64.clamp((start + dur) / span * width, left, width)
+    if right <= left { return }
+    block(mut v, left, 0.0, right - left, 4.0, rgb(LINK))
+    let first = std.f64.clamp(shift / span * width, left, right)
+    let last = std.f64.clamp((shift + length) / span * width, left, right)
+    if first > left { block(mut v, left, 0.0, first - left, 4.0, rgb(RED)) }
+    if last < right { block(mut v, last, 0.0, right - last, 4.0, rgb(RED)) }
+}
+
+priv fn swap_compare(mut v: ui.View<Msg>, m: Model) {
+    let x: view SwapSound = m.swap_sound
+    let .Some(a) = m.song.sample(x.old) else { return }
+    let .Some(b) = m.song.sample(x.new) else { return }
+    let span = std.f64.max(0.001, std.f64.max(a.seconds(), b.seconds()))
+    let shift = swap_from(x)
+    let w = std.f64.max(1.0, std.f64.min(SWAP_W, m.w) - 32.0)
+    let held = x.grab.is_some()
+    for newer in [false, true] {
+        v.stack(if newer { "lower" } else { "upper" }, ui.Box { w: px(w), h: px(36.0) }) { mut v =>
+            block(mut v, 0.0, 0.0, w, 36.0, rgb(TROUGH))
+            let offset = if newer { -shift } else { 0.0 }
+            let peaks = std.Vec.filled(w.to_u64(), session.Peak { min: 0.0, max: 0.0 })
+            if m.song.peaks(if newer { x.new } else { x.old }, offset, offset + span, mut peaks[..]) {
+                for i in 0..peaks.len() {
+                    let top = 19.0 - std.f64.clamp(peaks[i].max.to_f64(), -1.0, 1.0) * 14.0
+                    let bottom = 19.0 - std.f64.clamp(peaks[i].min.to_f64(), -1.0, 1.0) * 14.0
+                    if bottom > top { block(mut v, i.to_f64(), top, 1.0, bottom - top, rgb(if newer { LINK } else { TEXT })) }
+                }
+            }
+            for c in m.song.project().clips {
+                if c.sample == x.old { swap_mark(mut v, c.offset, c.dur, w, span, shift, b.seconds()) }
+            }
+            if x.report is .Some(report) {
+                for id in report.cells {
+                    if m.song.cell_of(id) is .Some(cell) && cell.clip is .Some(c) { swap_mark(mut v, c.offset, c.dur, w, span, shift, b.seconds()) }
+                }
+            }
+            if newer {
+                let clear = invisible(mut v)
+                v.button_box("drag", "Move new recording", .Fill, .Fill, clear, Msg.SwapSound { msg: .Ignore })
+                describe_drawn(mut v, 0, "${short_number(shift, 3)} s")
+                for later in [false, true] {
+                    v.on_key(if later { .Right } else { .Left }, ui.Mods {}, Msg.SwapSound { msg: .Nudge { by: if later { 0.01 } else { -0.01 } } })
+                }
+                v.on_input(|move e| {
+                    let at = (e.x / std.f32.max(1.0, e.rect.w)).to_f64() * span
+                    match e.kind {
+                        .Down { button: .Left, .. } => .Send(Msg.SwapSound { msg: .Pull { at, first: true } })
+                        .Move if held => .Send(Msg.SwapSound { msg: .Pull { at, first: false } })
+                        .Up { .. } | .Cancel if held => .Send(Msg.SwapSound { msg: .Release })
+                        _ => .Pass
+                    }
+                })
+            }
+        }
+    }
+    let rows = swap_rows(m)
+    let fits = swap_troubles(m).is_empty()
+    let places = if x.report is .Some(r) { swap_places(r) } else { "no place" }
+    poraui.alert(mut v, "summary", pora_theme(m), poraui.Alert {
+        title: if fits { "Everything fits · $places" } else { "Check the changes · $places" }
+        color: if fits { .Default } else { .Warning }
+    }, .None)
+    let top = std.num.min(x.top, std.u64.saturating_sub(rows.len(), SWAP_ROWS))
+    let last = std.num.min(rows.len(), top + SWAP_ROWS)
+    let items = [poraui.Item { key: "$i", label: rows[i].0.clone(), disabled: rows[i].1 == 0 } for i in top..last]
+    if !items.is_empty() {
+        let choices = poraui.Collection.new(move items, .Single)
+        poraui.list_box(mut v, "places", choices, pora_theme(m), poraui.ListBox { width: px(w), rows: last - top, row_height: 24.0, checkmarks: false, surface: false }) { event =>
+            if event is .Pick { index } { Msg.SwapSound { msg: .Listen { index: top + index } } }
+            else if event is .Navigate { target, .. } { Msg.SwapSound { msg: .Focus { target } } }
+            else { Msg.SwapSound { msg: .Ignore } }
+        }
+    }
+    swap_pages(mut v, top, rows.len())
+}

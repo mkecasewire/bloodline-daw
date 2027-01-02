@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, beforeEach, test } from 'node:test'
 import { controlRole, forKeys, keyText, panelTitle, readShortcuts, shortcutCode, worksWhileTyping } from './blood-ui/host.js'
-import { ROLE } from './blood-ui/abi.js'
+import { A11Y_FLAG, ROLE } from './blood-ui/abi.js'
 import {
   createNoteInput,
   explainMidiError,
@@ -986,6 +986,13 @@ test('a list row without a name is named by its value', () => {
   const [row] = forKeys([{ role: ROLE.button, name: '', value: 'Voice', flags: 16 }, { role: ROLE.button, name: '', value: 'Edge', flags: 0 }])
   assert.equal(row.name, 'Voice')
   assert.equal(forKeys([{ role: ROLE.button, name: '', value: 'Edge', flags: 0 }]).length, 0)
+})
+
+test('a line of a list that has only a text is reached by the keyboard under that text', () => {
+  const line = { id: 1n, role: ROLE.listItem, name: '', value: '“Chords” at 1.1.1 · fits', flags: A11Y_FLAG.selectable }
+  const [heard, ...rest] = forKeys([line, { ...line, id: 2n, role: ROLE.button }, { ...line, id: 3n, value: '' }])
+  assert.deepEqual(rest, [])
+  assert.deepEqual([heard.id, heard.name, heard.value], [1n, '“Chords” at 1.1.1 · fits', ''])
 })
 
 test('a panel over the page is named after its title, and a menu has none', () => {

@@ -15,6 +15,11 @@ pub enum SwapMsg {
     Another
     Page { down: bool }
     LineUp
+    Pull { at: f64, first: bool }
+    Release
+    Nudge { by: f64 }
+    Listen { index: u64 }
+    Focus { target: ui.Id }
     Hear
     Keep
 }
@@ -35,6 +40,7 @@ pub struct SwapSound {
     reading: bool = false
     shift: SwapShift = .Unknown
     lined: bool = false
+    grab: Option<f64> = .None
     /// What the swap does, for the song at `revision`.
     report: Option<session.Swapped> = .None
     revision: u64 = 0
@@ -48,8 +54,8 @@ pub struct SwapSound {
 /// Asks the host to stop and drop what it read at 0, for a file at 1, and to compare the two recordings at 2.
 priv const SWAP_SOUND: u32 = 979
 priv const SWAP_W: f64 = 480.0
-priv const SWAP_H: f64 = 392.0
-priv const SWAP_ROWS: u64 = 8
+priv const SWAP_H: f64 = 468.0
+priv const SWAP_ROWS: u64 = 5
 priv const SWAP_ROW_H: f64 = 24.0
 // A smaller shift cannot be heard and may be a guess.
 priv const LEAST_SHIFT: f64 = 0.002
@@ -125,7 +131,19 @@ pub fn Model.on_swap(mut m: Model, msg: SwapMsg) {
             m.swap_sound.top = 0
             work_out_swap(mut m)
         }
-        .Hear => hear_swap(mut m)
+        .Pull { at, first } => {
+            if first { m.swap_sound.grab = .Some(at - swap_from(m.swap_sound)) }
+            else if m.swap_sound.grab is .Some(origin) { move_swap(mut m, at - origin) }
+        }
+        .Release => m.swap_sound.grab = .None
+        .Nudge { by } => move_swap(mut m, swap_from(m.swap_sound) + by)
+        .Focus { .. } => ()
+        .Listen { index } => {
+            quiet_swap(mut m)
+            let places = swap_rows(m)
+            if index < places.len() && places[index].1 != 0 { hear_swap(mut m, places[index].1) }
+        }
+        .Hear => hear_swap(mut m, 0)
         .Keep => keep_swap(mut m)
     }
 }
@@ -159,6 +177,7 @@ priv fn take_swap(mut m: Model, sample: u32) {
     m.swap_sound.choosing = false
     m.swap_sound.top = 0
     m.swap_sound.lined = false
+    m.swap_sound.grab = .None
     m.swap_sound.shift = .Looking
     work_out_swap(mut m)
     m.ask(SWAP_SOUND, 2.0)
@@ -182,7 +201,7 @@ priv fn swap_choices(m: Model) -> Vec<u32> {
 
 /// Scrolls the rows of the panel.
 pub fn Model.scroll_swap(mut m: Model, by: i64) {
-    let rows = if m.swap_sound.choosing { swap_choices(m).len() } else { swap_troubles(m).len() }
+    let rows = if m.swap_sound.choosing { swap_choices(m).len() } else { swap_rows(m).len() }
     m.swap_sound.top = std.num.clamp(m.swap_sound.top.to_i64() + by, 0, std.num.max(0, rows.to_i64() - SWAP_ROWS.to_i64())).to_u64()
     m.stale = true
 }
@@ -203,7 +222,7 @@ priv fn swap_heard_at(m: Model, x: session.Swapped) -> (Option<f64>, Option<u32>
     (if x.devices.is_empty() { .None } else { .Some(0.0) }, .None)
 }
 
-priv fn hear_swap(mut m: Model) {
+priv fn hear_swap(mut m: Model, place: u32) {
     if m.swap_sound.trial { quiet_swap(mut m); return }
     if m.taking() { m.notice = stop_first("listen to this"); return }
     if m.swap_sound.choosing || m.swap_sound.new == 0 { return }
@@ -212,7 +231,13 @@ priv fn hear_swap(mut m: Model) {
     m.song.begin_practice()
     m.swap_sound.trial = true
     let .Some(x) = m.song.swap_recording(m.swap_sound.old, m.swap_sound.new, from) else { quiet_swap(mut m); m.notice = SWAP_REFUSED; return }
-    let (beat, cell) = swap_heard_at(m, x)
+    let (beat, cell): (Option<f64>, Option<u32>) = if place != 0 && x.clips.contains(place) && m.song.clip(place) is .Some(c) {
+        (.Some(c.start), .None)
+    } else if place != 0 && x.cells.contains(place) {
+        (.None, .Some(place))
+    } else if place != 0 && x.devices.contains(place) {
+        swap_heard_at(m, session.Swapped { devices: [place] })
+    } else { swap_heard_at(m, x) }
     if beat is .Some(at) {
         let _ = m.song.set_loop_on(false)
         play(mut m, session.beats_to_seconds(at, m.bpm()))
@@ -306,7 +331,8 @@ priv fn swap_panel(mut v: ui.View<Msg>, m: Model) {
     let x: view SwapSound = m.swap_sound
     let .Some(old) = m.song.sample(x.old) else { return }
     let ready = !x.choosing && !x.reading && x.report is .Some(r) && r.places() > 0
-    panel(mut v, m, std.f64.floor((m.w - SWAP_W) / 2.0), std.f64.floor((m.h - SWAP_H) / 2.0), SWAP_W, SWAP_H) { mut v =>
+    let width = std.f64.min(SWAP_W, m.w)
+    panel(mut v, m, std.f64.floor((m.w - width) / 2.0), std.f64.floor((m.h - SWAP_H) / 2.0), width, SWAP_H) { mut v =>
         v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.rect("inside", ui.Box { w: .Fill, h: .Fill })
             v.on_click(Msg.SwapSound { msg: .Ignore })
@@ -340,7 +366,7 @@ priv fn swap_choosing(mut v: ui.View<Msg>, m: Model) {
     v.col("rows", ui.Box { w: .Fill, h: px(SWAP_ROWS.to_f64() * SWAP_ROW_H) }) { mut v =>
         for i in x.top..std.num.min(ids.len(), x.top + SWAP_ROWS) {
             let .Some(s) = m.song.sample(ids[i]) else { continue }
-            v.row_at("choice", i, ui.Box { w: .Fill, h: px(SWAP_ROW_H) }) { mut v => item(mut v, "take", "${s.name}, ${clock_text(s.seconds(), 1)}", SWAP_W - 32.0, false, Msg.SwapSound { msg: .Pick { sample: s.id } }) }
+            v.row_at("choice", i, ui.Box { w: .Fill, h: px(SWAP_ROW_H) }) { mut v => item(mut v, "take", "${s.name}, ${clock_text(s.seconds(), 1)}", std.f64.min(SWAP_W, m.w) - 32.0, false, Msg.SwapSound { msg: .Pick { sample: s.id } }) }
         }
     }
     swap_pages(mut v, x.top, ids.len())
@@ -353,22 +379,12 @@ priv fn swap_chosen(mut v: ui.View<Msg>, m: Model) {
         button(mut v, "another", "Choose another…", .Plain, 110.0, 24.0, false, Msg.SwapSound { msg: .Another })
         if x.shift is .Found { from, flipped } {
             if from.abs() >= LEAST_SHIFT {
-                button(mut v, "line up", "Line them up", if x.lined { .On } else { .Plain }, 90.0, 24.0, false, Msg.SwapSound { msg: .LineUp })
-                v.describe(if x.lined { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-                line(mut v, "shift", "The new one begins ${short_number(from.abs(), 3)} s ${if from > 0.0 { "later" } else { "earlier" }}.", 11.0, 0, TEXT)
+                poraui.switch(mut v, "line up", "Line them up", x.lined, pora_theme(m), poraui.Choice { size: .Sm }, Msg.SwapSound { msg: .LineUp })
+                line(mut v, "shift", "${short_number(from.abs(), 3)} s ${if from > 0.0 { "later" } else { "earlier" }}", 11.0, 0, TEXT)
             } else { line(mut v, "shift", if flipped { "Both begin together. The new one is upside down." } else { "Both begin at the same moment." }, 11.0, 0, DIM_TEXT) }
         } else if x.shift is .Looking { line(mut v, "shift", "Comparing where they begin…", 11.0, 0, DIM_TEXT) }
     }
-    let rows = swap_troubles(m)
-    let places = if x.report is .Some(r) { swap_places(r) } else { "no place" }
-    whole_line(mut v, "places", "It will play in $places. ${if rows.is_empty() { "Everything fits." } else { "Please note:" }}", 11.0, ui.FACE_SEMIBOLD, TEXT)
-    v.col("rows", ui.Box { w: .Fill, h: px(SWAP_ROWS.to_f64() * 19.0) }) { mut v =>
-        if rows.is_empty() { whole_line(mut v, "fits", "Edges, fades, stretch marks and level lines stay as they are.", 11.0, 0, DIM_TEXT) }
-        for i in x.top..std.num.min(rows.len(), x.top + SWAP_ROWS) {
-            v.row_at("trouble", i, ui.Box { w: .Fill, h: px(19.0) }) { mut v => whole_line(mut v, "text", rows[i], 11.0, 0, TEXT) }
-        }
-    }
-    swap_pages(mut v, x.top, rows.len())
+    swap_compare(mut v, m)
 }
 
 priv fn swap_pages(mut v: ui.View<Msg>, top: u64, count: u64) {
