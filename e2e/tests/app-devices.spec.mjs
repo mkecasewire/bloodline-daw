@@ -163,7 +163,8 @@ test('the microphone goes during a recording and opens again when it returns', a
   await kept(page)
   await page.evaluate(() => seen.plugIn())
   await expect.poll(() => page.evaluate(() => seen.mics.length)).toBe(2)
-  await expect(notice(page)).toBeHidden()
+  // Why the recording is shorter stays to be read.
+  await expect(notice(page)).toContainText('unplugged')
   await press(page, 'Start recording')
   await expect(control(page, 'Stop recording')).toBeAttached()
 })
