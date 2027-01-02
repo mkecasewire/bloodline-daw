@@ -24,11 +24,12 @@ export function hearBeatbox(x, { rate, channels: [left, right = NONE] }) {
   })
 }
 
-/** The first hits of one group of `words`, one after another. */
-export function groupSound({ rate, channels }, words, group) {
+/** The first hits of `words` that `wanted` takes, one after another. It gets the number of a hit, counted from 0, and the group that was heard. */
+export function hitSound({ rate, channels }, words, wanted) {
   const parts = []
-  for (let i = 3 + words[2]; i < words.length; i += 4) {
-    if (words[i + 3] !== group || parts.length === MOST_HEARD) continue
+  const first = 3 + words[2]
+  for (let i = first; i < words.length && parts.length < MOST_HEARD; i += 4) {
+    if (!wanted((i - first) / 4, words[i + 3])) continue
     // The next hit, of any group, must not be heard.
     const next = i + 4 < words.length ? words[i + 4] - words[i] - 0.01 : Infinity
     const from = Math.max(0, Math.round((words[i] - 0.005) * rate))
@@ -54,8 +55,11 @@ export function groupSound({ rate, channels }, words, group) {
 /** `read(id)` resolves to a recording of the project, `select()` has the preview ask again what to play. */
 export function createBeatbox({ ui, read, report, preview, select, start = () => new Worker(new URL(import.meta.url), { type: 'module' }) }) {
   let current
-  // Ids of the preview between -1 and -0.9 are the groups.
+  // Ids of the preview between -1 and -0.9 are hits. Each press takes the next one, because the preview keeps what it loaded for an id.
   let playing = 0
+  let presses = 0
+  // What was asked for: a group counted from 1, or below zero a hit counted from -1.
+  let asked = 0
 
   function stop() {
     current?.worker?.terminate()
@@ -102,15 +106,22 @@ export function createBeatbox({ ui, read, report, preview, select, start = () =>
 
   return {
     listen: (clip) => clip ? listen(clip) : stop(),
-    /** Plays a group, counted from 1. */
-    hear(group) {
-      if (!current?.words || !(group > 0)) return
-      playing = -1 + group / 100
+    /** Plays a group, counted from 1, or one hit, counted from -1 down. */
+    hear(argument) {
+      if (!current?.words || !argument) return
+      asked = argument
+      presses = presses % 9 + 1
+      playing = -1 + presses / 100
       select()
       preview().play()
     },
     playing: () => playing,
-    sample: (id) => id && id === playing && current?.words ? groupSound(current.audio, current.words, Math.round((id + 1) * 100) - 1) : undefined,
+    sample(id) {
+      if (!id || id !== playing || !current?.words) return
+      // A person may have moved a hit to another group, which only the app knows.
+      const { exports: x, handle } = ui()
+      return hitSound(current.audio, current.words, asked < 0 ? (hit) => hit === -asked - 1 : (hit) => x.app_beatbox_group(handle, hit) >>> 0 === asked - 1)
+    },
     stop,
   }
 }

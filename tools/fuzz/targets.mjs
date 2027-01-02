@@ -746,6 +746,7 @@ const CALLS = {
     app_similar_found: ['h', 'id', 'map'],
     app_speech_notes: ['h', 'id', 'map'],
     app_beatbox_hits: ['h', 'id', 'map'],
+    app_beatbox_group: ['h', 'id'],
     app_table_sound: ['h', 'text', 'rate', 'frames', 'f32'],
     app_table_over: ['h', 'px', 'px'],
     app_table_made: ['h', 'id', 'out'],

@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
-import { createBeatbox, groupSound, hearBeatbox } from './beatbox.js'
+import { createBeatbox, hearBeatbox, hitSound } from './beatbox.js'
 import { instantiate } from './wasm.js'
 
 const x = await instantiate(new WebAssembly.Module(await readFile(new URL('../dist/listen.wasm', import.meta.url))))
@@ -40,15 +40,17 @@ test('the sounds of the mouth come apart, and silence has none', () => {
 
 test('a group plays only its own hits', () => {
   const audio = take()
-  const { channels: [kicks] } = groupSound(audio, hearBeatbox(x, audio), 0)
+  const { channels: [kicks] } = hitSound(audio, hearBeatbox(x, audio), (_, group) => group === 0)
   // Five booms of about 0.24 seconds and their pauses.
   assert.ok(Math.abs(kicks.length / RATE - 5 * 0.36) < 0.05)
-  assert.equal(groupSound(audio, hearBeatbox(x, audio), 7).channels[0].length, 0)
+  assert.equal(hitSound(audio, hearBeatbox(x, audio), () => false).channels[0].length, 0)
 })
 
 test('the page answers once, plays groups while the panel is open and is silent afterwards', async () => {
   const calls = []
+  let groupOf = (hit) => hit % 2
   const app = {
+    app_beatbox_group: (h, hit) => groupOf(hit),
     memory: x.memory, blood_alloc: x.blood_alloc, blood_free: x.blood_free,
     app_clip_source: (h, clip, ptr, room) => { if (room >= 3) new Float64Array(x.memory.buffer, ptr, 3).set([5, 0, 3]); return 3 },
     app_beatbox_hits: (h, clip, ptr, n) => calls.push([clip, n]),
@@ -68,7 +70,17 @@ test('the page answers once, plays groups while the panel is open and is silent 
   assert.deepEqual(calls.splice(0), ['ended', [9, 45]])
   beatbox.hear(2)
   assert.deepEqual(calls.splice(0), ['select', 'play'])
-  assert.ok(beatbox.sample(beatbox.playing()).channels[0].length > 0)
+  const length = () => beatbox.sample(beatbox.playing()).channels[0].length
+  const group = length()
+  assert.ok(group > 0)
+  // The fourth hit alone, and then the group without the hits that a person moved away.
+  const before = beatbox.playing()
+  beatbox.hear(-4)
+  assert.ok(beatbox.playing() !== before && length() > 0 && length() < group / 3)
+  groupOf = (hit) => hit === 3 ? 1 : 0
+  beatbox.hear(2)
+  assert.ok(length() > 0 && length() < group / 3)
+  calls.length = 0
   beatbox.listen(0)
   assert.deepEqual(calls.splice(0), ['select'])
   assert.equal(beatbox.playing(), 0)

@@ -2388,7 +2388,8 @@ See “Supporting a recorded drum”.
 
 Similar sounds: `400` starts the search with the number in its argument, as `app_similar_ask` describes it, or stops (0). See “Similar sounds”.
 
-Turn into drums: `390` listens to the clip in its argument (0 stops and forgets it); `391` plays the group in its argument, counted from 1.
+Turn into drums: `390` listens to the clip in its argument (0 stops and forgets it); `391` plays the group in its argument, counted from 1, or below zero one hit,
+counted from -1 down.
 See “Drums from the mouth”.
 
 Own tables: `297` with 0 chooses a file, with a sample id stores the table that `app_table_made` gives (an import of sounds made for Vital asks once for each table), and with a negative id wants the audio of
@@ -3040,7 +3041,9 @@ It writes the spoken tempo (0 if none), a time in seconds on its grid of sixteen
 (0 kick, 1 snare, 2 clap, 3 closed and 4 open hat), then seconds, length, peak and group for each hit. It returns the numbers needed,
 0 if refused, and writes only if `out` holds them. `beatbox/` finds the hits in 14 bands together, so "ka" is one hit, and joins
 those that sound alike until the next join would be much wider than the last. Groups are named by comparing them from dark to bright.
-`app_beatbox_hits` takes the answer; an empty one says that the recording could not be heard. The page keeps the sound to play a group.
+`app_beatbox_hits` takes the answer; an empty one says that the recording could not be heard. The page keeps the sound to play a group or
+a hit, and asks `app_beatbox_group(handle, hit) -> u32` for the group a hit is in now (0xffffffff if there is none), because a person can
+move it. `app/beatbox_look.blood` draws the panel: the wave with its hits, and a card for each group.
 With the spoken tempo, the beats of the hits are counted in it and the clip then follows the song.
 
 ## A new beat from a loop

@@ -81,12 +81,16 @@ Say "boom ts ka ts" into the microphone, or tap on a table, and get a drum clip.
 
 1. [Record](recording.md) a few bars. Use the same three or four sounds throughout and leave a short gap between them.
 2. Right-click the clip and choose **Edit audio › Turn into drums…**.
-3. Hits that sound alike are in one row. Click **Listen** to hear a few of them, and choose what they become: **Kick**, **Snare**,
-   **Clap**, **Closed hat** or **Open hat**. **Leave out** is for breaths. Two rows can become the same drum.
-4. Choose a **Tempo**. **Of the song** is for a take along with the [metronome](words.md#metronome). **As spoken** finds the tempo you kept, and makes
+3. Hits that sound alike are on one card, which has the number and the colour they have in the wave above. Click **Listen** to hear a
+   few of them, or **1**, **2** and **3** for one at a time. Choose what they become: **Kick**, **Snare**, **Clap**, **Closed hat** or
+   **Open hat**. **Leave out** is for breaths. Two cards can become the same drum.
+4. Is a hit on the wrong card? Click it in the wave to hear it, and drag it to the right card. With the keyboard, Left and Right
+   choose a hit in the wave, Up and Down move it to another card, and Enter plays it.
+5. Choose a **Tempo**. **Of the song** is for a take along with the [metronome](words.md#metronome). **As spoken** finds the tempo you kept, and makes
    the beat fit the tempo of the song.
-5. Lower **On the grid** to keep more of your own timing. At 100% every hit is on a sixteenth.
-6. Click **Add drums**. A drum track with a note clip appears below the recording, which stays as it was. One **Undo** takes it away.
+6. Lower **On the grid** to keep more of your own timing. At 100% every hit is on a sixteenth. The dark lines in the wave show where
+   each hit goes.
+7. Click **Add drums**. A drum track with a note clip appears below the recording, which stays as it was. One **Undo** takes it away.
 
 Each hit is as loud as you made it. You can change the [notes](notes.md) and the [sounds](instruments.md) afterwards.
 

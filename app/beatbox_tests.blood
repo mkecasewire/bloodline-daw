@@ -22,6 +22,25 @@ priv fn beatboxing() -> (Rig, u32) {
     (r, id)
 }
 
+// Chooses a drum in the select on a card, which carries the drum that it has now.
+priv fn choose_beatbox(mut r: Rig, group: u64, drum: str) {
+    let (left, top) = beatbox_card(beatbox_plan(r.m), group)
+    r.click(0, left + 30.0, top + 84.0)
+    r.redraw()
+    let found = [p for p in r.controls(drum) if p.1 > top + 90.0]
+    assert !found.is_empty()
+    let (x, y, w, h) = found[found.len() - 1]
+    r.click(0, x + w / 2.0, y + h / 2.0)
+    r.redraw()
+}
+
+// The place of a hit in the wave.
+priv fn beatbox_spot(mut r: Rig, hit: u64) -> (f64, f64) {
+    let (x, y, w, h) = r.control("Hits in the recording")
+    let .Some(c) = r.m.beatboxing.of else { assert false; return (0.0, 0.0) }
+    (x + r.m.beatboxing.hits[hit].inside / c.dur * w + 1.0, y + h / 2.0)
+}
+
 priv fn beatbox_made(r: Rig) -> Vec<(f64, i32, f64)> {
     [(std.f64.round(n.start * 1000.0) / 1000.0, n.pitch, std.f64.round(n.velocity * 100.0) / 100.0) for n in (r.m.song.clip_notes(r.m.picked[0]) ?? [])]
 }
@@ -37,8 +56,8 @@ test "beatboxing at its own tempo becomes a corrected beat on the grid in one un
     r.press_button("As spoken, 100")
     r.press_button("Listen to group 2")
     assert asked(mut r) == "391:2"
-    r.press_button("Clap for group 3")
-    r.press_button("Leave out for group 4")
+    choose_beatbox(mut r, 2, "Clap")
+    choose_beatbox(mut r, 3, "Leave out")
     r.press_button("Add drums")
     assert r.m.menu is .None && asked(mut r).contains("390:0")
     let p = r.m.song.project()
@@ -80,4 +99,75 @@ test "an empty recording says so and a late or damaged answer changes nothing" {
         assert !take_beatbox(mut q.m, of, words) && q.m.notice.contains("Could not listen") && q.m.menu is .None
     }
     assert r.m.song.save() == before
+}
+
+test "a hit dragged to another card plays the drum of that card, and a click only plays it" {
+    let (r, id) = beatboxing()
+    assert take_beatbox(mut r.m, id, BEATBOX_WORDS)
+    r.redraw()
+    let from = beatbox_spot(mut r, 1)
+    r.click(0, from.0, from.1)
+    assert asked(mut r) == "391:-2" && r.m.beatboxing.hits[1].group == 1
+    let (left, top) = beatbox_card(beatbox_plan(r.m), 2)
+    r.drag(0, from, (left + 20.0, top + 20.0))
+    assert r.m.beatboxing.hits[1].group == 2 && r.m.beatboxing.carried.is_none()
+    // Away from every card it stays where it was.
+    r.drag(0, from, (left + 20.0, top - 20.0))
+    assert r.m.beatboxing.hits[1].group == 2
+    r.press_button("Add drums")
+    assert beatbox_made(r) == [(0.0, 36, 1.0), (0.5, 38, 0.4), (1.0, 38, 1.0), (1.5, 42, 1.0), (2.0, 46, 1.0)]
+}
+
+test "a hit moves to another group with the keyboard alone" {
+    let (r, id) = beatboxing()
+    assert take_beatbox(mut r.m, id, BEATBOX_WORDS)
+    r.redraw()
+    r.tab_to("Hits in the recording")
+    for _ in 0..9 { r.key(0, 63235.0) }
+    assert r.m.beatboxing.chosen == 4
+    r.key(0, 63233.0)
+    assert r.m.beatboxing.hits[4].group == 3
+    r.key(0, 63232.0)
+    let _ = asked(mut r)
+    r.key(0, 13.0)
+    assert r.m.beatboxing.hits[4].group == 2 && asked(mut r) == "391:-5" && r.m.menu is .Beatbox
+}
+
+test "two groups can be the same drum" {
+    let (r, id) = beatboxing()
+    assert take_beatbox(mut r.m, id, BEATBOX_WORDS)
+    r.redraw()
+    choose_beatbox(mut r, 1, "Kick")
+    r.press_button("Add drums")
+    assert [n.1 for n in beatbox_made(r)] == [36, 36, 38, 36, 46]
+}
+
+test "the cards stand where a dropped hit looks for them, and every group has its number, also in a narrow window" {
+    for (w, h) in [(1440.0f64, 900.0f64), (800.0, 500.0), (390.0, 844.0)] {
+        let (r, id) = beatboxing()
+        (r.m.w, r.m.h) = (w, h)
+        r.s = ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false)
+        assert take_beatbox(mut r.m, id, BEATBOX_WORDS)
+        r.redraw()
+        for i in 0..4 {
+            let (x, y, bw, bh) = r.control("Listen to group ${i + 1}")
+            assert beatbox_card_at(r.m, x + bw / 2.0, y + bh / 2.0) == .Some(i)
+            let (left, top) = beatbox_card(beatbox_plan(r.m), i)
+            assert (x - left - 6.0).abs() < 1.5 && (y - top - 32.0).abs() < 1.5
+        }
+        let (_, y, _, bh) = r.control("Add drums")
+        assert y + bh <= h
+        let text = painted_text(r)
+        for i in 0..4 { assert text.contains("Group ${i + 1}") }
+    }
+}
+
+test "the lines in the wave show where the hits go" {
+    let (r, id) = beatboxing()
+    assert take_beatbox(mut r.m, id, BEATBOX_WORDS)
+    let .Some(c) = r.m.beatboxing.of else { assert false; return }
+    // 100 beats a minute from 0.1 seconds: the second hit belongs on the eighth at 0.4 seconds.
+    assert (beatbox_goes(r.m, c, r.m.beatboxing.hits[1]) - 0.4).abs() < 0.0001
+    set_beatbox_strict(mut r.m, 0.0)
+    assert (beatbox_goes(r.m, c, r.m.beatboxing.hits[1]) - 0.42).abs() < 0.0001
 }
