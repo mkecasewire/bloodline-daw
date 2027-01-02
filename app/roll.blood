@@ -1306,7 +1306,7 @@ pub fn on_roll(mut r: Roll, move msg: RollMsg, move cmds: ui.Cmds<Msg>) -> ui.Cm
     // Without a list there is nothing to work on.
     if r.zoom <= 0.0 { return cmds }
     match move msg {
-        .Hover { grab } => {
+        .Hover { grab, .. } => {
             r.hover = grab
             return cmds
         }

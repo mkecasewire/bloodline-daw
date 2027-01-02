@@ -74,6 +74,7 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
         draw_menu(mut v, m)
         draw_first_steps(mut v, m)
         draw_held(mut v, m)
+        draw_explain_look(mut v, m)
     }
 }
 

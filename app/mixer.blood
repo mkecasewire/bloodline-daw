@@ -90,7 +90,7 @@ pub fn narrow_send(name: str, level: str, w: f64) -> str { if without_number(nam
 priv fn send_pointer(m: Model, e: ui.InputEvent, knob: Knob) -> ui.Reply<Msg> {
     let here = Grab.Knob { knob }
     match e.kind {
-        .Move => if m.drag.is_some() || m.hover == here { .Pass } else { .Send(.Hover { grab: here }) }
+        .Move => if m.drag.is_some() || m.hover == here { .Pass } else { .Send(.Hover { grab: here, at: e.rect }) }
         .Leave => if m.hover == here && m.drag.is_none() { .Send(.Hover { grab: .None }) } else { .Pass }
         _ => .Pass
     }

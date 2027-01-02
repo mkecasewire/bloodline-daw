@@ -131,7 +131,7 @@ pub fn draw_preferences(mut v: ui.View<Msg>, m: Model, page: Page) {
                 audio_page(mut v, m.prefs, m.driver, h)
                 v.stack("driver", ui.Box { w: .Fill, h: .Fill }) { mut v => draw_sound_driver(mut v, m.driver, m.clock.playing, TEXT_X, W - TEXT_X - 16.0, h - GUARD_H) }
                 loud_guard_button(mut v, m.prefs, TEXT_X, h - 38.0)
-            }, .Second => draw_second_page(mut v, m.second, m.driver.running is .Some(_), TEXT_X, W - TEXT_X - 16.0), .Appearance => appearance_page(mut v, m.prefs), .Files => files_page(mut v, m), .Plugins => plugins_page(mut v, m.prefs), .Controllers => draw_controllers_page(mut v, m, W, TEXT_X, PAGES_W), .Sync => sync_page(mut v, m.sync), .Keyboard => keys_page(mut v, m, preferences_w(m)) }
+            }, .Second => draw_second_page(mut v, m.second, m.driver.running is .Some(_), TEXT_X, W - TEXT_X - 16.0), .Appearance => appearance_page(mut v, m), .Files => files_page(mut v, m), .Plugins => plugins_page(mut v, m.prefs), .Controllers => draw_controllers_page(mut v, m, W, TEXT_X, PAGES_W), .Sync => sync_page(mut v, m.sync), .Keyboard => keys_page(mut v, m, preferences_w(m)) }
         }
         if page is .Files { desktop_update_row(mut v, m.desktop_updates, TEXT_X, preferences_h(m) - 78.0) }
         placed(mut v, "close", preferences_w(m) - 96.0, preferences_h(m) - 38.0) { mut v => button(mut v, "press", tr(lang, "prefs.close"), .Plain, 80.0, 24.0, false, Msg.Escape) }
@@ -152,7 +152,7 @@ pub fn preferences_h(m: Model) -> f64 {
     if m.menu is .Preferences { page: .Appearance } {
         let rows = (all_languages().len() + 1) / 2
         let extra = if rows > 1 { (rows - 1).to_f64() * 30.0 } else { 0.0 }
-        return H + 96.0 + NAMES_OF_NOTES_H + extra
+        return H + 128.0 + NAMES_OF_NOTES_H + extra
     }
     if m.menu is .Preferences { page: .Files } { return H + (if m.unmix.available { 36.0 } else { 0.0 }) + (if m.desktop_updates.version.is_empty() { 0.0 } else { 34.0 }) + (if m.desktop_updates.missing.is_empty() { 0.0 } else { 20.0 }) + if m.prefs.settings_kept { 94.0 } else { 62.0 } }
     std.f64.max(std.f64.max(std.f64.max(H, 130.0 + ITEM_H * (m.prefs.names.len() + 1).to_f64()), controllers_page_h(m)), sync_h(m.sync))
@@ -218,7 +218,8 @@ priv fn audio_page(mut v: ui.View<Msg>, p: Prefs, d: SoundDriver, h: f64) {
 priv const THEME_KEYS: [str; 4] = ["prefs.theme.light", "prefs.theme.dark", "prefs.theme.contrast", "prefs.theme.system"]
 priv const SIZES: [u32; 8] = [80, 90, 100, 110, 120, 130, 140, 150]
 
-priv fn appearance_page(mut v: ui.View<Msg>, p: Prefs) {
+priv fn appearance_page(mut v: ui.View<Msg>, m: Model) {
+    let p = m.prefs
     let lang = p.lang
     let size_label = tr(lang, "prefs.appearance.size")
     let langs = all_languages()
@@ -270,8 +271,11 @@ priv fn appearance_page(mut v: ui.View<Msg>, p: Prefs) {
         } }
     } }
     placed(mut v, "auto-windows", TEXT_X, H + NAMES_OF_NOTES_H + 64.0 + extra - 6.0) { mut v =>
-        // Close lies on the same line.
         choice(mut v, "switch", "Open instrument windows by themselves", W - TEXT_X - 108.0, p.auto_windows, FIELD, Msg.AutoWindows)
+    }
+    placed(mut v, "explain-beside", TEXT_X, H + NAMES_OF_NOTES_H + 96.0 + extra - 6.0) { mut v =>
+        // Close lies on the same line.
+        choice(mut v, "switch", "Help beside a control", W - TEXT_X - 108.0, m.explain.beside, FIELD, Msg.ExplainBeside)
     }
     placed(mut v, "notes", TEXT_X, 382.0 + extra) { mut v => group(mut v, "box") { mut v =>
         for i in 0..NOTE_WAYS.len() { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>

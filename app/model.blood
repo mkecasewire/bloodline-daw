@@ -222,7 +222,7 @@ pub struct Edit {
 pub enum Msg {
     Spectrum { on: bool }
     Touch { area: Area, t: Touch }
-    Hover { grab: Grab }
+    Hover { grab: Grab, at: ui.Rect = ui.Rect.zero() }
     Typed { change: ui.FieldChange }
     Filter { change: ui.FieldChange }
     Version { action: VersionAction }
@@ -577,6 +577,8 @@ pub enum Msg {
     News { read: bool }
     /// Explains controls; see app/explain.blood.
     Explain { msg: ExplainMsg }
+    /// Help beside a control, on or off; see app/explain_look.blood.
+    ExplainBeside
     /// Opens the preferences at a page.
     Preferences { page: Page }
     /// For MIDI clock and timecode; see `on_sync`.

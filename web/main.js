@@ -2102,6 +2102,7 @@ try {
   usePluginTags(opened, settings.get('pluginTags'))
   // Controls are explained until somebody turns that off.
   opened.exports.app_explain(opened.handle, settings.get('explain') === false ? 0 : 1)
+  opened.exports.app_explain_beside(opened.handle, settings.get('explainBeside') === false ? 0 : 1)
   opened.exports.app_room(opened.handle, rooms.state())
   opened.exports.app_loud_guard(opened.handle, settings.get('loudGuard') === false ? 0 : 1)
   const standIns = settings.get('standIns')
@@ -3688,6 +3689,7 @@ function keepChoices() {
   // Under the name `carry`, earlier versions could store false without being asked.
   settings.set('carryLanes', !!exports.app_carry(handle, 2))
   settings.set('explain', !!exports.app_explain(handle, 2))
+  settings.set('explainBeside', !!exports.app_explain_beside(handle, 2))
   settings.set('loopStays', !!exports.app_loop_stays(handle, 2))
   settings.set('notesHeight', exports.app_notes_height(handle, -1))
   settings.set('instrumentHeight', exports.app_instrument_height(handle, -1))
@@ -7539,6 +7541,7 @@ async function bringBack({ songs, all, templates, sounds, settings: values }, pr
     if (MOTION.includes(values.motion)) appearance.useMotion(MOTION.indexOf(values.motion))
     if ('carryLanes' in values) ui.exports.app_carry(ui.handle, values.carryLanes ? 1 : 0)
     if ('explain' in values) ui.exports.app_explain(ui.handle, values.explain ? 1 : 0)
+    if ('explainBeside' in values) ui.exports.app_explain_beside(ui.handle, values.explainBeside ? 1 : 0)
     if ('notesHeight' in values) ui.exports.app_notes_height(ui.handle, values.notesHeight)
   }
   const text = [await broughtSummary(all, added), ...problems].join(' ')
