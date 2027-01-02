@@ -49,6 +49,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.note_step(msg)
     if !(msg is .Hover { .. }) { m.face.done = m.face.done.wrapping_add(1) }
     // Looking at a control closes, ends and clears nothing.
+    if msg is .NoisePrint { .. } { command(mut m, move msg); return cmds }
     if msg is .Explain { msg: asked } {
         if !(asked is .Toggle) { m.on_explain(asked); return cmds }
     }

@@ -67,8 +67,10 @@ test "the bands can be read with the keyboard, and silence rests" {
     let (r, id) = metered("Noise remover")
     hear_reports(mut r, id, print_report(-20.0, -28.0), 10)
     press_on(mut r, "What comes in, the noise, and what goes out", 0)
-    command(mut r.m, Msg.NoisePrint { event: poraui.ChartEvent.Inspect { index: 8 } })
-    r.redraw()
+    r.key(0, 63273.0) // Home
+    assert r.m.noise_print.view().state.active == .Some(0)
+    for _ in 0..8u64 { r.key(0, 63235.0) } // Right
+    assert r.m.noise_print.view().state.active == .Some(8)
     assert painted_text(r).contains("1 kHz:")
     hear_reports(mut r, id, print_report(-120.0, -120.0), 4)
     let (inn, noise, out) = noise_print_of(r.m.noise_print.view().heard, 8)
@@ -101,4 +103,22 @@ test "with Follow on the picture shows the noise that the effect reports, not th
         hear_reports(mut r, id, report, 2)
         assert (noise_print_of(r.m.noise_print.view().heard, 3).1 - level.to_f64()).abs() < 0.01
     }
+}
+
+test "inspecting a noise band keeps the learning instructions and the name being typed" {
+    let (r, id) = metered("Noise remover")
+    press_on(mut r, "Learn noise", 0)
+    let name = "What comes in, the noise, and what goes out"
+    let (x, y, w, h) = r.controls(name)[0]
+    r.move_to(0, x + w * 0.25, y + h * 0.5)
+    let first = r.m.noise_print.view().state.active
+    assert first.is_some() && r.m.learning.device == id
+    assert r.m.notice.contains("Let a second of the noise alone")
+    let _ = run_command(mut r.m, "Rename track", ui.Cmds.new())
+    r.redraw()
+    assert r.m.edit is .Some(e) && e.what is .Track { .. }
+    let (left, top, wide, high) = r.controls(name)[0]
+    r.move_to(0, left + wide * 0.75, top + high * 0.5)
+    assert r.m.noise_print.view().state.active.is_some() && r.m.noise_print.view().state.active != first
+    assert r.m.edit is .Some(field) && field.what is .Track { .. }
 }
