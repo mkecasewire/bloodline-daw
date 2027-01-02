@@ -152,6 +152,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .BendRange { msg: asked } => if m.drag.is_none() { m.notice = ""; on_bend_range(mut m, asked) }
         .ClipEffect { msg: act } => on_clip_effect(mut m, move act)
         .Cleanup { msg: act } => on_cleanup(mut m, act)
+        .SwapSound { msg: .Focus { target } } => cmds.focus(target)
         .Ride { msg: act } => on_ride(mut m, act)
         .Speakers { msg: act } => on_speakers(mut m, act)
         .Support { msg: act } => on_support(mut m, act)
@@ -325,6 +326,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .FirstSteps { msg: asked } => if m.drag.is_none() { m.on_tour(asked) }
         .NoteCheck { msg: asked } => if m.drag.is_none() { m.on_note_check(asked) }
         .Fill { msg: asked } => if m.drag.is_none() { m.notice = ""; m.finish_edit(); m.on_fill(asked) }
+        .Sweep { fit } => if m.drag.is_none() { m.notice = ""; m.finish_edit(); m.on_sweep(fit) }
         .Notepad { msg: asked } => cmds = on_notepad(mut m, move asked, move cmds)
         .StepStrip { right } => if m.drag.is_none() { m.step_strip(right, mut cmds) }
         .StepStripMore { right } => if m.drag.is_none() { m.step_strip_more(right, mut cmds) }
@@ -350,7 +352,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 || m.menu is .Players && other is .Live { .. }
                 || m.menu is .Room && other is .PlayStop | .Undo | .Redo
                 || m.menu is .Drum { menu: .Layers } && other is .Drum { msg: .Mix { .. } | .EvenOut | .Wide { .. } } | .PlayStop | .Undo | .Redo
-                || m.trying_groove() || m.moving_notes() || m.practice.open || m.ears.open || m.other_key.open || m.trying_levels() || m.trying_alike() || m.trying_drums() || m.trying_blend() || m.browse.open || m.similar.open
+                || m.trying_groove() || m.moving_notes() || m.practice.open || m.ears.open || m.other_key.open || m.trying_levels() || m.trying_alike() || m.trying_drums() || m.trying_blend() || m.sounds_here() || m.similar_here()
             if !stays { m.menu = .None }
             let track = m.track
             command(mut m, move other)
@@ -656,10 +658,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Swell { msg: asked } => m.on_swell(asked)
         .WaitSound { msg: asked } => m.on_wait(asked)
         .TwoSongs { msg: asked } => m.on_two_songs(asked)
-        .SwapSound { msg: asked } => {
-            if asked is .Focus { target } { cmds.focus(target) }
-            m.on_swap(asked)
-        }
+        .SwapSound { msg: asked } => m.on_swap(asked)
         .PartOrder { msg: asked } => m.on_order(asked)
         .FitLength { msg: asked } => m.on_fit_length(asked)
         .Instrument { msg: choice } => instrument_command(mut m, choice)

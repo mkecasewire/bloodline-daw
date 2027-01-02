@@ -7,7 +7,8 @@ priv fn move_swap(mut m: Model, at: f64) {
     let .Some(a) = m.song.sample(m.swap_sound.old) else { return }
     let .Some(b) = m.song.sample(m.swap_sound.new) else { return }
     let from = std.f64.clamp(at, -b.seconds(), a.seconds())
-    m.swap_sound.shift = .Found { from, flipped: false }
+    let flipped = if m.swap_sound.shift is .Found { flipped, .. } { flipped } else { false }
+    m.swap_sound.shift = .Found { from, flipped }
     m.swap_sound.lined = from.abs() >= LEAST_SHIFT
     work_out_swap(mut m)
     m.scroll_swap(0)

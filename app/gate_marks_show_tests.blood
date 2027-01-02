@@ -1,0 +1,97 @@
+/// The picture of the gate, driven with real events and reports as the host sends them.
+namespace app;
+
+priv fn gate_rig() -> (Rig, u32) {
+    let r = effects_rig()
+    add_named(mut r, "Gate")
+    let id = edited(r)
+    (move r, id)
+}
+
+priv fn gate_report(before: f64, cut: f64, openings: f64, open: f64) -> Vec<f32> {
+    let out = meter_report(before, before - cut, cut)
+    out.push(openings.to_f32())
+    out.push(open.to_f32())
+    out
+}
+
+priv fn gate_hears(mut r: Rig, id: u32, values: Vec<f32>, times: u64) {
+    for _ in 0..times { assert r.m.measured_effect(id, values) }
+    r.redraw()
+}
+
+priv fn gate_shown(r: Rig, id: u32) -> Vec<(f64, Option<f64>)> {
+    let .Some(x) = r.m.song.device(id) else { return [] }
+    gate_bars(r.m.effect_meters.passed, x.params)
+}
+
+test "a hit just below the line stays grey, and one over it is coloured until its release is over" {
+    let (r, id) = gate_rig()
+    // Half a decibel below the threshold of -40.
+    gate_hears(mut r, id, gate_report(-40.5, 4.5, 0.0, 0.0), 3)
+    assert gate_shown(r, id).view_of().all({ b => b.1.is_none() })
+    // It opens, is held, and the release turns down more and more of a sound that will be lowered by 80 dB.
+    for (before, cut, openings, open) in [(-10.0f64, 20.0f64, 1.0f64, 0.8f64), (-50.0, 0.0, 0.0, 1.0), (-50.0, 10.0, 0.0, 0.0), (-50.0, 25.0, 0.0, 0.0), (-50.0, 79.5, 0.0, 0.0), (-50.0, 79.5, 0.0, 0.0)] {
+        gate_hears(mut r, id, gate_report(before, cut, openings, open), 1)
+    }
+    assert gate_shown(r, id)[3..] == [(-10.0, .Some(-10.0)), (-50.0, .Some(-50.0)), (-50.0, .Some(-60.0)), (-50.0, .Some(-75.0)), (-50.0, .None), (-50.0, .None)]
+    // Four seconds are kept.
+    gate_hears(mut r, id, gate_report(-60.0, 80.0, 0.0, 0.0), 200)
+    assert gate_shown(r, id).len() == GATE_KEPT
+}
+
+priv fn gate_told(r: Rig, id: u32) -> str {
+    if r.m.song.device(id) is .Some(x) { r.m.gate_advice(x.to_owned(), catalog.GATE_HOLD.to_u32()) } else { "" }
+}
+
+test "a fluttering gate brings the sentence, and a hold that ends it takes the sentence away" {
+    let (r, id) = gate_rig()
+    let hold = catalog.GATE_HOLD.to_u32()
+    assert r.m.song.set_device_param(id, hold, 5.0)
+    // Twenty in a second are none yet.
+    for i in 0..58u64 { gate_hears(mut r, id, gate_report(-20.0, 30.0, if i % 29 < 20 { 1.0 } else { 0.0 }, 0.5), 1) }
+    assert gate_told(r, id) == ""
+    gate_hears(mut r, id, gate_report(-20.0, 30.0, 1.0, 0.5), 29)
+    assert gate_told(r, id) == ". It flutters: it opened 29 times in a second. Set Hold to 50 ms or more."
+    assert r.m.song.set_device_param(id, hold, 50.0)
+    r.redraw()
+    assert gate_told(r, id) == ""
+}
+
+test "both lines and the ratio of the gate can be dragged, each as one undo step" {
+    let (r, id) = gate_rig()
+    let c = plot_of(r)
+    let (x, each) = (c.x + 40.0, c.h / 80.0)
+    let (ratio_x, ratio_y) = gate_ratio_spot(defaults(catalog.GATE), c.w, c.h)
+    // Where it is pressed, how far it goes down, and the setting with its value after that.
+    for (at, y, down, index, want) in [
+        (x, c.y + 40.0 * each, 10.0 * each, catalog.GATE_THRESHOLD, -50.0f64),
+        (x, c.y + 43.0 * each, 4.0 * each, catalog.GATE_HYSTERESIS, 7.0),
+        // Far from both lines the press brings the threshold.
+        (x, c.y + 20.0 * each, 0.0, catalog.GATE_THRESHOLD, -20.0),
+        // At 10 to 1 the handle is 2 dB below the threshold, at 2 to 1 it is 10.
+        (c.x + ratio_x, c.y + ratio_y, 8.0 * each, catalog.GATE_RATIO, 2.0),
+    ] {
+        let old = shown_value(r, index)
+        r.press(0, at, y)
+        if down > 0.0 { assert shown_value(r, index) == old }
+        r.move_to(0, at, y + down)
+        r.lift(0, at, y + down)
+        assert std.f64.abs(shown_value(r, index) - want) < 0.1
+        r.key(CTRL, 122.0)
+        assert shown_value(r, index) == old
+        // Beyond the ends it stops at a value that the setting takes.
+        for far in [-900.0f64, 900.0] {
+            r.drag(0, (at, y), (at, y + far))
+            assert r.m.setting(id, index.to_u32()) is .Some((p, now)) && p.accepts(now)
+            if shown_value(r, index) != old { r.key(CTRL, 122.0) }
+            assert shown_value(r, index) == old
+        }
+    }
+}
+
+test "numbers that no gate has are refused" {
+    let (r, id) = gate_rig()
+    for (openings, open) in [(-1.0f64, 0.5f64), (1.0, 1.5), (std.f64.NAN, 0.0)] { assert !r.m.measured_effect(id, gate_report(-20.0, 0.0, openings, open)) }
+    assert r.m.effect_meters.passed.is_empty()
+}

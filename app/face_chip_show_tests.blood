@@ -1,0 +1,153 @@
+namespace app;
+
+// A Chip with its window open, and nothing in the song but its track.
+priv fn chip_show_rig(settings: [(u32, f64)]) -> (Rig, u32) {
+    let r = Rig.empty()
+    let track = r.m.song.add_track("Chip") ?? 0
+    let device = r.m.song.set_instrument(track, catalog.CHIP) ?? 0
+    for (index, value) in settings { assert r.m.song.set_device_param(device, index, value) }
+    r.m.face.device = device
+    (r, track)
+}
+
+priv fn chip_show_at(mut r: Rig, ms: u64) {
+    r.m.clock.now = ms * 1000000
+    r.m.rotor.turns = false
+    r.m.stale = false
+    r.m.advance_chip()
+}
+
+priv fn chip_show_cells(r: Rig) -> Vec<u8> {
+    let assert .Some(x) = r.m.song.device(r.m.face.device)
+    r.m.chip_picture(x)
+}
+
+test "a pulse of 25% has a quarter of the pixels up in the window of Chip" {
+    for (pulse, share) in [(0.0f64, 8u64), (1.0, 16), (2.0, 32), (3.0, 48)] {
+        let (r, track) = chip_show_rig([(catalog.CHIP_PULSE, pulse), (catalog.CHIP_SUSTAIN, 1.0)])
+        r.m.face.playing = track
+        r.m.live_play.held[72] = true
+        chip_show_at(mut r, 1000)
+        chip_show_at(mut r, 1100)
+        let cells = chip_show_cells(r)
+        let up = 0u64
+        // 64 pixels are four whole cycles.
+        for k in 1..65u64 { if cells[CHIP_TOP * CHIP_COLS + k] == 2 { up += 1 } }
+        assert up == share
+    }
+}
+
+test "the step that Chip shows is the one that sounds" {
+    let (r, track) = chip_show_rig([(catalog.CHIP_LIST, 1.0), (catalog.CHIP_HOLD, 3.0), (catalog.CHIP_SUSTAIN, 1.0)])
+    r.m.face.playing = track
+    r.m.live_play.held[60] = true
+    // Each of the three steps lasts 50 ms, and the list goes round.
+    for (ms, step) in [(1000u64, 0u64), (1049, 0), (1051, 1), (1099, 1), (1101, 2), (1149, 2), (1151, 0), (1201, 1)] {
+        chip_show_at(mut r, ms)
+        assert r.m.rotor.turns
+        let cells = chip_show_cells(r)
+        // The lowest line of the steps, each four pixels apart.
+        for i in 0..3u64 { assert (cells[10 * CHIP_COLS + 77 + 4 * i] == 2) == (i == step) }
+    }
+    // Hard front stays on its last step, and a list of its own goes back to where it says.
+    let assert .Some(x) = r.m.song.device(r.m.face.device)
+    let y = x.to_owned()
+    y.params[catalog.CHIP_LIST.to_u64()] = 7.0
+    assert chip_step_at(y, chip_steps(y), 9.0) == 3
+    y.params[catalog.CHIP_LIST.to_u64()] = 13.0
+    y.params[catalog.CHIP_OWN_BACK.to_u64()] = 3.0
+    for (n, step) in [(3.0f64, 3u64), (4.0, 2), (5.0, 3), (6.0, 2)] { assert chip_step_at(y, chip_steps(y), (n + 0.5) * 0.05) == step }
+}
+
+test "the field of Chip rests in silence and holds still with less motion" {
+    let (r, track) = chip_show_rig([(catalog.CHIP_LIST, 1.0)])
+    chip_show_at(mut r, 1000)
+    chip_show_at(mut r, 1016)
+    assert !r.m.stale && !r.m.rotor.turns
+    r.m.face.playing = track
+    r.m.live_play.held[60] = true
+    chip_show_at(mut r, 1032)
+    assert r.m.stale && r.m.rotor.turns
+    r.m.live_play.held[60] = false
+    chip_show_at(mut r, 1048)
+    assert r.m.rotor.turns
+    chip_show_at(mut r, 1400)
+    assert r.m.stale && !r.m.rotor.turns
+    chip_show_at(mut r, 1416)
+    assert !r.m.stale && !r.m.rotor.turns
+    r.m.rotor.still = true
+    r.m.live_play.held[60] = true
+    chip_show_at(mut r, 1500)
+    assert r.m.stale && !r.m.rotor.turns
+    chip_show_at(mut r, 1600)
+    assert !r.m.stale && !r.m.rotor.turns
+}
+
+test "Chip begins its list again for the same key and goes on with it in one voice" {
+    let (r, track) = chip_show_rig([(catalog.CHIP_LIST, 1.0), (catalog.CHIP_ONE_VOICE, 1.0), (catalog.CHIP_GLIDE, 0.05)])
+    r.m.face.playing = track
+    r.m.live_play.held[60] = true
+    chip_show_at(mut r, 1000)
+    r.m.live_play.held[64] = true
+    chip_show_at(mut r, 1100)
+    chip_show_at(mut r, 1116)
+    let t = r.m.chip_show.tones[0]
+    assert r.m.chip_show.tones.len() == 1 && t.key == 64 && t.since == 1000000000
+    r.m.live_play.held[64] = false
+    chip_show_at(mut r, 1200)
+    assert r.m.chip_show.tones[0].key == 60 && r.m.chip_show.tones[0].up.is_none()
+    // Without a glide the second key begins the list, and nothing goes back to the first one.
+    let (u, solo) = chip_show_rig([(catalog.CHIP_LIST, 1.0), (catalog.CHIP_ONE_VOICE, 1.0)])
+    u.m.face.playing = solo
+    u.m.live_play.held[60] = true
+    chip_show_at(mut u, 1000)
+    u.m.live_play.held[64] = true
+    chip_show_at(mut u, 1100)
+    assert u.m.chip_show.tones.len() == 1 && u.m.chip_show.tones[0].key == 64 && u.m.chip_show.tones[0].since == 1100000000
+    u.m.live_play.held[64] = false
+    chip_show_at(mut u, 1116)
+    assert u.m.chip_show.tones[0].key == 64 && u.m.chip_show.tones[0].up.is_some()
+    // Two notes of the song on one key, with no gap between them.
+    let (s, lane) = chip_show_rig([(catalog.CHIP_LIST, 1.0)])
+    assert s.m.song.add_note_clip(lane, "Notes", 0.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }, notes.Note { start: 1.0, length: 1.0, pitch: 60 }]).is_some()
+    for (at, ms) in [(0.0f64, 1000u64), (0.52, 1520)] {
+        s.m.clock.now = ms * 1000000
+        s.m.place(at, true)
+        chip_show_at(mut s, ms)
+    }
+    assert s.m.chip_show.tones.len() == 1 && s.m.chip_show.tones[0].since >= 1499000000
+}
+
+test "Chip shows each hit of a drum that repeats on one key" {
+    // A list that ends in silence, the same in one voice, and a sustain of nothing.
+    for settings in [[(catalog.CHIP_LIST, 12.0f64), (catalog.CHIP_ONE_VOICE, 0.0)], [(catalog.CHIP_LIST, 12.0), (catalog.CHIP_ONE_VOICE, 1.0)], [(catalog.CHIP_SUSTAIN, 0.0), (catalog.CHIP_DECAY, 0.1)]] {
+        let (r, track) = chip_show_rig(settings)
+        assert r.m.song.add_note_clip(track, "Hats", 0.0, 4.0, [notes.Note { start: k.to_f64(), length: 1.0, pitch: 60 } for k in 0..3u64]).is_some()
+        // At 120 beats a minute one begins every half second.
+        for (ms, shown) in [(0u64, 1u64), (300, 0), (520, 1), (540, 1), (800, 0), (980, 0), (1020, 1), (1300, 0)] {
+            r.m.clock.now = (1000 + ms) * 1000000
+            r.m.place(ms.to_f64() / 1000.0, true)
+            chip_show_at(mut r, 1000 + ms)
+            assert r.m.chip_show.tones.len() == shown
+        }
+    }
+}
+
+test "the most notes at once still show their waves in Chip" {
+    // Loud, and so quiet that less than half a pixel would be up.
+    for sustain in [1.0f64, 0.3] {
+        let (r, track) = chip_show_rig([(catalog.CHIP_PULSE, 1.0), (catalog.CHIP_SUSTAIN, sustain), (catalog.CHIP_DECAY, 0.01)])
+        r.m.face.playing = track
+        for k in 0..8u64 { r.m.live_play.held[72 + k] = true }
+        chip_show_at(mut r, 1000)
+        chip_show_at(mut r, 1100)
+        assert r.m.chip_show.tones.len() == 8
+        let cells = chip_show_cells(r)
+        for lane in 0..8u64 {
+            let cycle = chip_cycle(72.0 + lane.to_f64())
+            let up = 0u64
+            for k in 0..cycle { if cells[(CHIP_ROWS - 3 - 2 * lane) * CHIP_COLS + 1 + k] == 2 { up += 1 } }
+            assert up * 4 == cycle
+        }
+    }
+}

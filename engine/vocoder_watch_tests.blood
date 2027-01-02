@@ -1,0 +1,38 @@
+/// An open Vocoder in a song: its bands reach the app, and the sound does not change for it.
+namespace engine
+
+test "an open vocoder reports its bands, sounds the same as a closed one and takes no memory" {
+    for block in [128u64, 4096] {
+        let closed = voice_engine(voice_plan(3.0, false, false))
+        let (l, r) = render(mut closed, 3500, block)
+        let e = voice_engine(voice_plan(3.0, false, false))
+        e.set_watch(13)
+        assert render(mut e, 3500, block) == (l, r)
+        let small: Vec<f32> = [1.0]
+        assert e.read_watch(mut small) == WATCHED + fx.VOCODER_SHOWN && small[0] == 1.0
+        let out: Vec<f32> = Vec.filled(WATCHED + fx.VOCODER_SHOWN, 9.0)
+        assert e.read_watch(mut out) == out.len()
+        // The tone is loudest in the band nearest to it, and the noise is in all of them.
+        let voice = out[WATCHED..WATCHED + 16]
+        let top = std.f64.min(9000.0, 0.375 * e.rate)
+        let at = std.f64.round(15.0 * std.f64.ln(0.6 * e.rate / std.f64.TAU / 80.0) / std.f64.ln(top / 80.0)).to_u64()
+        assert voice[at] > -16.0 && voice[at] < 0.0 && voice[at - 6] < voice[at] - 20.0
+        for db in out[WATCHED + 32..WATCHED + 48] { assert db > -50.0 && db < 0.0 }
+        for db in out[WATCHED + 48..] { assert db == meter.FLOOR_DB }
+        assert render_without_heap(mut e, 10) == 1280
+        // Nothing has come since the last read.
+        assert e.read_watch(mut out) == out.len() && e.read_watch(mut out) == out.len()
+        for db in out[WATCHED..] { assert db == meter.FLOOR_DB }
+    }
+}
+
+test "without a voice the bands of the shape stay silent" {
+    let words = voice_plan(3.0, false, false)
+    words[32 + 2] = 0.0
+    let e = voice_engine(words)
+    e.set_watch(13)
+    let _ = render(mut e, 3500, 128)
+    let out: Vec<f32> = Vec.filled(WATCHED + fx.VOCODER_SHOWN, 9.0)
+    assert e.read_watch(mut out) == out.len()
+    for db in out[WATCHED..WATCHED + 32] { assert db == meter.FLOOR_DB }
+}

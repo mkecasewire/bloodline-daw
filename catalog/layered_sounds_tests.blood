@@ -1,0 +1,23 @@
+/// Tests for the ready layered sounds.
+namespace catalog
+
+test "thirty layered sounds have two to four instruments that exist, and ten divide the keyboard without a gap" {
+    let names: Vec<str> = []
+    let split: u32 = 0
+    for i in 0..LAYERED_COUNT {
+        let s = layered_sound(i) ?? return
+        assert !names.contains(s.name) && s.name.len() <= 40
+        names.push(s.name.clone())
+        assert s.parts.len() >= 2 && s.parts.len() <= 4
+        for p in s.parts {
+            assert p.index().is_some() && !p.name.is_empty() && p.low <= p.high && p.soft <= p.loud
+            assert p.level <= 0.0 && p.level >= -20.0 && p.pan.abs() <= 0.5
+        }
+        if s.divided {
+            split += 1
+            let at = s.parts[s.parts.len() - 1].low
+            assert at > 0 && s.parts.view_of().all({ p => (p.low == 0 && p.high == at - 1) || (p.low == at && p.high == 127) }) && s.parts[0].low == 0
+        } else { assert s.parts[0].low == 0 && s.parts[0].high == 127 && s.parts[0].soft == 1 && s.parts[0].loud == 127 && s.parts[0].level == 0.0 && s.parts[0].pan == 0.0 && s.parts[0].transpose == 0 }
+    }
+    assert names.len() == LAYERED_COUNT.to_u64() && split == DIVIDED_COUNT && layered_sound(LAYERED_COUNT).is_none()
+}

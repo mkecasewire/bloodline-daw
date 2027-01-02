@@ -306,3 +306,32 @@ test "a macro in a kept mix from before version 82 picks the same table once the
     again.load(std.bytes.of_str(s.save())) catch { LoadError { .. } => assert false }
     assert again.use_mix(mix, false, .None) is .Some(_) && again.moved_to(table, 0.5) == .Some(10.0)
 }
+
+test "drum pad macro keeps the old level through recall and reversed automation" {
+    let s = Session.new()
+    let track = s.add_track("Kit") ?? 0
+    let target = s.set_instrument(track, catalog.DRUMS) ?? 0
+    let level = Control { track, target, param: 6 }
+    let assert .Some(knob) = s.move_by(level, .None, .None)
+    assert s.set_way(level, 0.0, 1.0) && s.set_macro(knob, 0.0)
+    let saved = s.save()
+    let modern = Session.new()
+    modern.load(std.bytes.of_str(saved)) catch { LoadError { .. } => assert false }
+    assert modern.moved_to(level, 1.0) == .Some(catalog.PAD_LOUD)
+
+    // Before the upper limit changed, the endpoints were also 0 and 1.
+    let legacy = saved.replace(",\"pad_boost\":true", "")
+    assert !legacy.contains("pad_boost")
+    let old = Session.new()
+    old.load(std.bytes.of_str(legacy)) catch { LoadError { .. } => assert false }
+    for at in [0.0f64, 0.5, 1.0] { assert old.moved_to(level, at) == .Some(at) }
+    assert old.set_macro(knob, 0.5) && old.control_value(level) == .Some(0.5)
+    assert old.set_way(level, 1.0, 0.0)
+    assert old.set_lane_points(knob, [Point { beat: 0.0, value: 0.0 }, Point { beat: 4.0, value: 1.0 }])
+    let again = Session.new()
+    again.load(std.bytes.of_str(old.save())) catch { LoadError { .. } => assert false }
+    let assert .Some(t) = again.track(track)
+    let lanes = track_heard_lanes(t)
+    let assert .Some(i) = lanes.find_index({ l => l.target == target && l.param == level.param })
+    assert lanes[i].value_at(0.0) == 1.0 && lanes[i].value_at(2.0) == 0.5 && lanes[i].value_at(4.0) == 0.0
+}
