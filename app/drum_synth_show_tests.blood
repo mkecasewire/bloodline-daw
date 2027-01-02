@@ -105,3 +105,20 @@ test "a jump while playing lights only the notes from there on" {
     let Option.Some(l) = r.m.drum_light else { assert false; return }
     assert l.view().count(0) == 2 && l.view().count(6) == 0
 }
+
+// Plays round the loop of beats 36 to 52 with a report for each frame, and takes `gap` seconds for the frame that turns.
+priv fn drum_light_after_turn(gap: f64) -> u64 {
+    let r = drum_light_rig([(8.0, 0, 1.0), (10.0, 0, 1.0), (12.0, 0, 1.0)])
+    assert r.m.song.set_loop(36.0, 52.0) && r.m.song.set_loop_on(true)
+    r.m.tick(r.m.clock.now)
+    r.m.place(session.beats_to_seconds(50.0, r.m.bpm()), true)
+    while r.m.playhead() > 49.0 && r.m.playhead() < 51.9 { r.m.transport(r.m.position(), true); r.m.tick(r.m.clock.now + 10000000) }
+    r.m.tick(r.m.clock.now + (gap * 1.0e9).to_u64())
+    while r.m.playhead() < 47.0 { r.m.transport(r.m.position(), true); r.m.tick(r.m.clock.now + 10000000) }
+    let Option.Some(l) = r.m.drum_light else { assert false; return 0 }
+    l.view().count(0)
+}
+
+test "the light goes on after a short, a slow and a hidden frame at the turn of a loop" {
+    for gap in [0.06f64, 0.25, 1.0] { assert drum_light_after_turn(gap) == 3 }
+}

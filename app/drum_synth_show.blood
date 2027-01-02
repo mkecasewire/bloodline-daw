@@ -176,11 +176,13 @@ priv fn Model.follow_drum_head(m: Model, mut l: DrumLight) {
     let off = at - l.head - std.u64.saturating_sub(m.clock.now, l.seen).to_f64() / 1.0e9
     let (a, _) = m.song.goes_round()
     let first = session.beats_to_seconds(a, m.bpm())
-    if l.head < 0.0 { l.begins = m.clock.at }
+    // Only the turn of the loop puts the playhead before the clock's last place.
+    let turned = at < m.clock.at
+    if l.head < 0.0 { l.begins = if turned { first } else { m.clock.at } }
     // A late report moves the clock a little too, and the notes in between did sound.
     else if off < -0.05 || off > 0.25 {
         // The engine may say so a moment after the turn or the jump.
-        l.begins = if m.song.loops() && at >= first && at < first + LIT_S { first } else { m.clock.at - 0.02 }
+        l.begins = if turned || m.song.loops() && at >= first && at < first + LIT_S { first } else { m.clock.at - 0.02 }
     }
     l.head = at
     l.seen = m.clock.now
