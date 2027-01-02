@@ -37,3 +37,50 @@ test "a closed hi-hat ends the ring of the open one" {
     assert !r.m.drums_shown()[10].live && r.m.drums_shown()[10].cut
     assert r.m.drums_shown()[6].live
 }
+
+test "a manual closed hat cuts off the earlier hat from a clip" {
+    let r = hit_rig(catalog.DRUMS)
+    let track = id_of(r, "A")
+    let row = r.m.song.add_row("Hats") ?? 0
+    let cell = r.m.song.set_cell_notes(row, track, "Open", 4.0, [
+        notes.Note { start: 0.0, length: 0.25, pitch: catalog.DRUM_FIRST.to_i32() + 10 }
+    ]) ?? 0
+    r.m.clock.now = 1_000_000_000
+    r.m.place(0.5, true)
+    assert r.m.set_playing([track.to_f64(), cell.to_f64(), 0.025, 0.0, 0.0, 0.0])
+    assert r.m.drums_shown()[10].live
+    r.m.on_drum(.Hit { pad: 6, velocity: 1.0 })
+    r.m.clock.now = 1_010_000_000
+    assert r.m.drums_shown()[10].cut && !r.m.drums_shown()[10].live
+    assert r.m.drums_shown()[6].live
+}
+
+test "switching kits leaves the rings with the kit that was struck" {
+    let r = hit_rig(catalog.DRUMS)
+    r.m.on_drum(.Hit { pad: 0, velocity: 1.0 })
+    assert r.m.drums_shown()[0].live
+    let track = r.m.song.add_track("Second kit") ?? 0
+    let id = r.m.song.set_instrument(track, catalog.DRUMS) ?? 0
+    r.m.dock = .Some(Dock { track, device: id, instrument: true })
+    assert !r.m.drums_shown()[0].live
+}
+
+test "a sampled pad rings for the layer chosen in turn or by velocity" {
+    let r = hit_rig(catalog.DRUMS)
+    let id = edited(r)
+    let short = sample(mut r.m, "Short", 0.05)
+    let long = sample(mut r.m, "Long", 0.5)
+    assert r.m.song.clear_pad(id, 0)
+    assert r.m.song.set_device_param(id, DRUM_PAD_LAYERS_USED, 2.0)
+    assert r.m.song.set_device_sample(id, 0, short) && r.m.song.set_device_sample(id, 1, long)
+    assert r.m.song.set_device_param(id, DRUM_PAD_TURNS, 1.0)
+    r.m.on_drum(.Hit { pad: 0, velocity: 1.0 })
+    assert r.m.drums_shown()[0].seconds == 0.05
+    r.m.on_drum(.Hit { pad: 0, velocity: 1.0 })
+    assert r.m.drums_shown()[0].seconds == 0.5
+    assert r.m.song.set_device_param(id, DRUM_PAD_TURNS, 0.0)
+    r.m.on_drum(.Hit { pad: 0, velocity: 0.1 })
+    assert r.m.drums_shown()[0].seconds == 0.05
+    r.m.on_drum(.Hit { pad: 0, velocity: 1.0 })
+    assert r.m.drums_shown()[0].seconds == 0.5
+}

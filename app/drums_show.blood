@@ -64,11 +64,11 @@ pub fn Model.drums_shown(m: Model) -> [DrumShow; 16] {
         let p = x.params[first.to_u64()..(first + catalog.PAD_PARAMS).to_u64()]
         let group = p[DRUM_PAD_CHOKE.to_u64()].to_u32()
         let decay = p[DRUM_PAD_DECAY.to_u64()]
-        let source = p[0].to_u32()
-        let taped = source == catalog.PAD_SAMPLE
-        let id = x.samples[(pad.to_u32() * catalog.PAD_LAYERS).to_u64()]
-        let sample_s = if taped && m.song.sample(id) is .Some(s) { s.seconds() } else { 0.0 }
-        let seconds = drums_ring_seconds(decay, p[DRUM_PAD_PITCH.to_u64()], p[DRUM_PAD_START.to_u64()], p[DRUM_PAD_LENGTH.to_u64()], sample_s, taped)
+        let seconds = if p[0].to_u32() == catalog.PAD_SAMPLE {
+            m.drum_sample_ring(x, pad, p, hits.vel[pad], hits.counts[pad])
+        } else {
+            drums_ring_seconds(decay, p[DRUM_PAD_PITCH.to_u64()], p[DRUM_PAD_START.to_u64()], p[DRUM_PAD_LENGTH.to_u64()], 0.0, false)
+        }
         out[pad] = DrumShow { group, seconds, ..DrumShow {} }
         if hits.seq[pad] == 0 { continue }
         let ends = hits.at[pad] + seconds
@@ -78,7 +78,7 @@ pub fn Model.drums_shown(m: Model) -> [DrumShow; 16] {
                 if other == pad || hits.seq[other] == 0 { continue }
                 let og = x.params[(other.to_u32() * catalog.PAD_PARAMS + DRUM_PAD_CHOKE).to_u64()].to_u32()
                 if og != group { continue }
-                if hits.seq[other] > hits.seq[pad] || hits.seq[other] == hits.seq[pad] && hits.at[other] > hits.at[pad] {
+                if hits.at[other] > hits.at[pad] || hits.at[other] == hits.at[pad] && hits.seq[other] > hits.seq[pad] {
                     let stop = hits.at[other] + DRUMS_CHOKE_S
                     if stop < ends { ends = stop; cut = true }
                 }
@@ -102,6 +102,29 @@ pub fn Model.drums_shown(m: Model) -> [DrumShow; 16] {
     out
 }
 
+// Use the synth's velocity selection. In round robin the app can count only hits it observes.
+fn Model.drum_sample_ring(m: Model, x: session.Device, pad: u64, p: [f64], velocity: f64, count: u64) -> f64 {
+    let first = pad * catalog.PAD_LAYERS.to_u64()
+    let layers = p[DRUM_PAD_LAYERS_USED.to_u64()].to_u32()
+    let row: [f64; 8] = [0.0; 8]
+    if !x.pad_borders.is_empty() {
+        for i in 0..8u64 { row[i] = x.pad_borders[first + i] }
+    }
+    let (layer, beside, _) = synth.drum_layers_for(row, layers, velocity)
+    let turns = p[DRUM_PAD_TURNS.to_u64()] == 1.0
+    let chosen = if turns && count > 0 { (count - 1) % layers.to_u64() } else { layer.to_u64() }
+    let mixes = session.layer_mixes(x, pad.to_u32())
+    let seconds = 0.001
+    for i in [chosen, beside] {
+        if i >= layers.to_u64() || turns && i != chosen { continue }
+        let .Some(s) = m.song.sample(x.samples[first + i]) else { continue }
+        let pitch = p[DRUM_PAD_PITCH.to_u64()] + mixes[i].tune
+        let ring = drums_ring_seconds(p[DRUM_PAD_DECAY.to_u64()], pitch, p[DRUM_PAD_START.to_u64()], p[DRUM_PAD_LENGTH.to_u64()], s.seconds(), true)
+        seconds = std.f64.max(seconds, ring)
+    }
+    seconds
+}
+
 /// Whether any pad of the open Drum machine still sounds, so the window keeps drawing.
 pub fn Model.drums_show_live(m: Model) -> bool {
     m.drums_shown().any({ s => s.live })
@@ -119,7 +142,10 @@ pub fn Model.note_drum_hit_later(mut m: Model, pad: u32, velocity: f64) {
 
 fn Model.note_drum_hit_at(mut m: Model, pad: u32, velocity: f64, wait: bool) {
     if pad >= catalog.DRUM_PADS { return }
+    let .Some((_, kit)) = m.drums_kit() else { return }
     let log = m.take_drum_hits()
+    if log.device != kit.id { log = DrumHitLog { device: kit.id } }
+    log.counts[pad.to_u64()] = log.counts[pad.to_u64()].wrapping_add(1)
     log.hit_seq = log.hit_seq.wrapping_add(1)
     log.struck[pad.to_u64()] = true
     log.struck_at[pad.to_u64()] = m.clock.now
@@ -156,6 +182,7 @@ fn Model.drum_hit_log(m: Model) -> DrumHitLog {
 }
 
 struct DrumHits {
+    counts: [u64; 16] = [0; 16]
     at: [f64; 16]
     vel: [f64; 16]
     seq: [u64; 16]
@@ -167,10 +194,11 @@ fn Model.drums_last_hits(m: Model, track: u32, x: session.Device) -> DrumHits {
     let now = m.clock.now.to_f64() / 1000000000.0
     let log = m.drum_hit_log()
     for pad in 0..16u64 {
-        if log.struck[pad] {
+        if log.device == x.id && log.struck[pad] {
+            hits.counts[pad] = log.counts[pad]
             hits.at[pad] = if log.struck_wait[pad] { now } else { log.struck_at[pad].to_f64() / 1000000000.0 }
             hits.vel[pad] = log.struck_vel[pad]
-            hits.seq[pad] = log.struck_seq[pad]
+            hits.seq[pad] = log.struck_seq[pad] + 1
         }
     }
     if m.live_track() == track {
@@ -180,6 +208,7 @@ fn Model.drums_last_hits(m: Model, track: u32, x: session.Device) -> DrumHits {
                 hits.at[pad] = now
                 hits.vel[pad] = m.live_play.velocity
                 hits.seq[pad] = 1
+                hits.counts[pad] = 1
             }
         }
     }
@@ -217,16 +246,19 @@ fn Model.drums_hits_from(m: Model, by: session.Layer, x: session.Device, now: f6
 }
 
 priv fn take_drum_hit(m: Model, mut hits: DrumHits, n: notes.Note, by: session.Layer, since: f64, long: f64, now: f64) {
-    if n.mute || since < 0.0 || since >= long { return }
+    if n.mute || since < 0.0 { return }
     let key = n.pitch + by.transpose
     if key < catalog.DRUM_FIRST.to_i32() || key >= (catalog.DRUM_FIRST + catalog.DRUM_PADS).to_i32() { return }
     if n.pitch < by.low.to_i32() || n.pitch > by.high.to_i32() { return }
     let strength = std.f64.round(n.velocity * 127.0)
     if !(strength >= by.soft.to_f64() && strength <= by.loud.to_f64() || by == (session.Layer { of: by.of })) { return }
     let pad = (key - catalog.DRUM_FIRST.to_i32()).to_u64()
+    hits.counts[pad] += 1
+    if since > long { return }
     let elapsed = session.beats_to_seconds(since, m.bpm())
     let at = now - elapsed
-    let seq = 1 + (at * 1000.0).to_u64()
+    // A manual hit at this same instant follows the scheduled hit.
+    let seq = 1u64
     if hits.seq[pad] == 0 || at > hits.at[pad] + 1.0e-6 {
         if hits.seq[pad] != 0 { hits.again[pad] = hits.at[pad] }
         hits.at[pad] = at

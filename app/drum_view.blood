@@ -40,6 +40,8 @@ pub struct DrumView {
 
 /// Hits of the pads, kept off `Model` so that the browser compiler can still swap it.
 pub struct DrumHitLog {
+    pub device: u32 = 0
+    pub counts: [u64; 16] = [0; 16]
     pub struck: [bool; 16] = [false; 16]
     pub struck_at: [u64; 16] = [0; 16]
     pub struck_vel: [f64; 16] = [0.0; 16]
