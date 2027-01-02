@@ -62,9 +62,9 @@ priv fn picture_run(kind: u32, v: [f64], rate: f64, mut left: [f32], mut right: 
     }
 }
 
-/// Two periods of the wave of `picture_wave` after a bitcrusher in a song at `rate`, one value for each frame.
-pub fn picture_crushed(v: [f64], rate: f64) -> Vec<f64> {
-    let left = [picture_wave(i.to_f64() * PICTURE_HZ / rate).to_f32() for i in 0..frames_in(2.0 / PICTURE_HZ, rate)]
+/// Two periods of a sine that is `peak` high after a bitcrusher in a song at `rate`, one value for each frame.
+pub fn picture_crushed(v: [f64], rate: f64, peak: f64) -> Vec<f64> {
+    let left = [(peak * std.f64.sin(TAU_F64 * (i.to_f64() * PICTURE_HZ / rate))).to_f32() for i in 0..frames_in(2.0 / PICTURE_HZ, rate)]
     let right = left.clone()
     picture_run(catalog.BITCRUSHER, v, rate, mut left, mut right)
     [x.to_f64() for x in left]
@@ -114,6 +114,23 @@ pub fn picture_notches(v: [f64], turn: f64, rate: f64) -> Vec<f64> {
         let x = std.f64.tan(PI_F64 * (2.0 * k.to_f64() + 1.0) / (2.0 * stages))
         std.f64.atan(x * c / (1.0 - c)) * rate / PI_F64
     } for k in 0..(stages / 2.0).to_u64()]
+}
+
+/// How loud a phaser lets a frequency through at a place in its round, as a gain: what goes in and what it makes of it, mixed.
+pub fn picture_phased(v: [f64], hz: f64, turn: f64, rate: f64) -> f64 {
+    let c = phaser_coeff(v[PHASER_CENTER], v[PHASER_DEPTH] / 100.0, turn, PHASER_MAX_FC_RATIO * rate, 1.0 / rate)
+    let stages = [4.0f64, 6.0, 8.0, 12.0][v[PHASER_STAGES].to_u64()]
+    let angle = -2.0 * stages * std.f64.atan(std.f64.tan(PI_F64 * hz / rate) * (1.0 - c) / c)
+    // What comes back is a sample late.
+    let back = angle - TAU_F64 * hz / rate
+    let feedback = v[PHASER_FEEDBACK] / 100.0
+    let (x, y) = (1.0 - feedback * std.f64.cos(back), -feedback * std.f64.sin(back))
+    let size = x * x + y * y
+    let mix = v[PHASER_MIX] / 100.0
+    let (sin, cos) = std.f64.sin_cos(angle)
+    let real = 1.0 - mix + mix * (cos * x + sin * y) / size
+    let other = mix * (sin * x - cos * y) / size
+    std.f64.sqrt(real * real + other * other)
 }
 
 /// How long the highs of a reverb, at 8 kHz, take to fall by 60 dB, in seconds.

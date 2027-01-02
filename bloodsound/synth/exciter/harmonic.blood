@@ -540,9 +540,27 @@ priv fn eh_step(mut e: HarmonicSource) {
     e.zr = zr; e.zi = zi; e.gr = gr; e.gi = gi
 }
 
+// Does a part of `prepare` for a horn, wind or bowed string. False when nothing is left but that call.
+fn HarmonicSource.warm_step(mut e: HarmonicSource, spec: StreamSpec, mut w: HornWarm) -> bool {
+    if !h2_supports(e.spec.model) || !e.v2.is_empty() { return false }
+    if h2_table_step(e.spec.model, mut w) { return true }
+    let done = HornWarm {}
+    std.mem.swap(mut done, mut w)
+    let v = h2_create_with_table(e.spec, spec, move done.table)
+    h2_set_ctrl(mut v, e.ctrl)
+    v.fresh = true
+    e.v2.push(move v)
+    true
+}
+
 impl Module for HarmonicSource {
     fn prepare(mut e: Self, spec: StreamSpec) {
         e.rate = spec.rate
+        if e.v2.len() == 1 && e.v2[0].fresh && e.v2[0].rate == spec.rate {
+            e.v2[0].fresh = false
+            h2_reset(mut e.v2[0], spec.seed)
+            return
+        }
         if h2_supports(e.spec.model) { e.v2.clear(); e.v2.push(h2_create(e.spec, spec)); h2_set_ctrl(mut e.v2[0], e.ctrl); return }
         e.table = HarmonicTable.of(e.spec.model)
         e.base = Vec.filled(HARMONIC_MAX, -140.0)
