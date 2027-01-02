@@ -158,7 +158,8 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Similar { msg: asked } => if m.drag.is_none() { m.on_similar(asked, mut cmds) }
         .SpeechMusic { msg: act } => on_speech(mut m, act)
         .Beatbox { msg: act } => on_beatbox(mut m, act)
-        .MidiIn { msg: act } => if m.drag.is_none() { on_midi_in(mut m, act) }
+        // The seconds go on during a drag.
+        .MidiIn { msg: act } => if m.drag.is_none() || act is .Second { .. } { on_midi_in(mut m, act, mut cmds) }
         .OwnTable { msg: act } => on_own_table(mut m, act)
         .ChooseCapture => choose_capture(mut m)
         .PaintOut { msg: act } => on_paint(mut m, act)

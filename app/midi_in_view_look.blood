@@ -2,7 +2,23 @@
 namespace app
 
 priv fn midi_in_look_w(m: Model) -> f64 { std.f64.min(MIDI_IN_W, std.f64.max(280.0, m.w - 16.0)) }
-priv fn midi_in_look_h(m: Model) -> f64 { std.f64.min(520.0, std.f64.max(320.0, m.h - 16.0)) }
+priv fn midi_in_look_h(m: Model) -> f64 { std.f64.min(660.0, std.f64.max(320.0, m.h - 16.0)) }
+
+/// How many lines fit between what stands above and below them.
+priv fn midi_in_rows(m: Model) -> u64 {
+    let chips = midi_in_channel_rows(m.midi_in, midi_in_look_w(m))
+    let room = midi_in_look_h(m) - 316.0 - 48.0 - 28.0 * (chips - 1).to_f64()
+    std.num.max(MIDI_IN_TOP, (std.f64.max(0.0, room) / MIDI_IN_LINE_H).to_u64())
+}
+
+// Up to six channels are written in full, and more as numbers, which an MPE keyboard needs.
+priv fn midi_in_channels_across(count: u64, w: f64) -> u64 { std.num.max(1, ((w - 28.0 - 100.0) / (if count > 6 { 42.0 } else { 88.0 })).to_u64()) }
+
+priv fn midi_in_channel_rows(x: MidiInView, w: f64) -> u64 {
+    let count = midi_in_seen_channels(x).len()
+    let across = midi_in_channels_across(count, w)
+    std.num.max(1, (count + across - 1) / across)
+}
 
 priv fn midi_in_look_panel(mut v: ui.View<Msg>, m: Model) {
     let x: view MidiInView = m.midi_in
@@ -10,12 +26,14 @@ priv fn midi_in_look_panel(mut v: ui.View<Msg>, m: Model) {
     let h = midi_in_look_h(m)
     let theme = pora_theme(m)
     panel(mut v, m, (m.w - w) / 2.0, std.f64.max(0.0, (m.h - h) / 2.0), w, h) { mut v =>
-        v.col("midi-in", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
+        // A click on a pale line or beside one would reach what lies behind and close the view.
+        let hold = v.style(ui.Style { overlay: true, blocks_input: true })
+        v.col("midi-in", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(14.0), gap: 8.0, style: hold }) { mut v =>
             whole_line(mut v, "title", "What comes in", 13.0, ui.FACE_SEMIBOLD, TEXT)
             let about = if x.devices.is_empty() && x.seen.is_empty() { "No MIDI device is connected. Plug one in, and allow MIDI if asked." } else if x.plain { "Press a key, a pedal or a knob. The newest message is first. What you play sounds and is recorded as always." } else { "Each key, knob and pedal is one line, with its value now and when it last moved." }
             whole_line(mut v, "about", about, 11.0, 0, DIM_TEXT)
             v.stack("keys", ui.Box { w: .Fill, h: px(46.0) }) { mut v => paint_midi_in_keys(mut v, x.keys, w - 28.0, 46.0) }
-            midi_in_look_filters(mut v, m, theme)
+            midi_in_look_filters(mut v, m, theme, w)
             v.row("plain", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
                 poraui.switch(mut v, "plain-list", "Plain list", x.plain, theme, poraui.Choice { size: .Sm }, Msg.MidiIn { msg: .Plain { on: !x.plain } })
                 // PoraUI names the switch by its On/Off value; keep the words a person looks for.
@@ -25,13 +43,13 @@ priv fn midi_in_look_panel(mut v: ui.View<Msg>, m: Model) {
             v.stack("said", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 if x.trying { midi_in_test(mut v, x, x.trial) }
                 else if x.plain { midi_in_said(mut v, x) }
-                else { midi_in_glance(mut v, m, theme) }
+                else { midi_in_glance(mut v, m, theme, w - 28.0) }
             }
             if x.at < x.devices.len() { midi_in_settings(mut v, x, x.devices[x.at]) }
             v.row("buttons", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
                 if x.trying { button(mut v, "list", "Back to the messages", .Plain, 150.0, 26.0, false, Msg.MidiIn { msg: .EndTest }) }
                 else if !x.devices.is_empty() { button(mut v, "test", "Test my keyboard", .On, 130.0, 26.0, false, Msg.MidiIn { msg: .Test }) }
-                if midi_in_can_give(m) { button(mut v, "give", "Give this knob to the volume", .Plain, 190.0, 26.0, false, Msg.MidiIn { msg: .Give }) }
+                if midi_in_can_give(m) { button(mut v, "give", "Assign a knob to the volume", .Plain, 190.0, 26.0, false, Msg.MidiIn { msg: .Give }) }
                 v.space()
                 button(mut v, "close", "Close", .Plain, 80.0, 26.0, false, Msg.Escape)
             }
@@ -39,30 +57,36 @@ priv fn midi_in_look_panel(mut v: ui.View<Msg>, m: Model) {
     }
 }
 
-priv fn midi_in_look_filters(mut v: ui.View<Msg>, m: Model, theme: poraui.theme.Theme) {
+priv fn midi_in_look_filters(mut v: ui.View<Msg>, m: Model, theme: poraui.theme.Theme, w: f64) {
     let x: view MidiInView = m.midi_in
     v.row("devices", ui.Box { w: .Fill, h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
-        midi_in_filter_chip(mut v, "all-devices", "All devices", x.filter_device < 0, theme, Msg.MidiIn { msg: .FilterDevice { at: -1 } })
+        midi_in_filter_chip(mut v, "all-devices", "All devices", "All devices", x.filter_device < 0, theme, Msg.MidiIn { msg: .FilterDevice { at: -1 } })
         for i in 0..x.seen.len() {
             let name = midi_in_short(x.seen[i], 14)
             let pale = !midi_in_device_here(x, x.seen[i])
-            midi_in_filter_chip(mut v, "device$i", if pale { "$name, unplugged" } else { name }, x.filter_device == i.to_i32(), theme, Msg.MidiIn { msg: .FilterDevice { at: i.to_i32() } })
+            let label = if pale { "$name, unplugged" } else { name }
+            midi_in_filter_chip(mut v, "device$i", label, label, x.filter_device == i.to_i32(), theme, Msg.MidiIn { msg: .FilterDevice { at: i.to_i32() } })
         }
     }
-    v.row("channels", ui.Box { w: .Fill, h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
-        midi_in_filter_chip(mut v, "all-channels", "All channels", x.filter_channel < 0, theme, Msg.MidiIn { msg: .FilterChannel { channel: -1 } })
-        for channel in midi_in_seen_channels(x) {
-            midi_in_filter_chip(mut v, "channel$channel", "Channel ${channel + 1}", x.filter_channel == channel, theme, Msg.MidiIn { msg: .FilterChannel { channel } })
+    let channels = midi_in_seen_channels(x)
+    let across = midi_in_channels_across(channels.len(), w)
+    for row in 0..midi_in_channel_rows(x, w) {
+        v.row_ix(row, ui.Box { w: .Fill, h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
+            if row == 0 { midi_in_filter_chip(mut v, "all-channels", "All channels", "All channels", x.filter_channel < 0, theme, Msg.MidiIn { msg: .FilterChannel { channel: -1 } }) }
+            for i in row * across..std.num.min(channels.len(), (row + 1) * across) {
+                let channel = channels[i]
+                midi_in_filter_chip(mut v, "channel$channel", "Channel ${channel + 1}", if channels.len() > 6 { "${channel + 1}" } else { "Channel ${channel + 1}" }, x.filter_channel == channel, theme, Msg.MidiIn { msg: .FilterChannel { channel } })
+            }
         }
     }
 }
 
-priv fn midi_in_filter_chip(mut v: ui.View<Msg>, key: str, label: str, on: bool, theme: poraui.theme.Theme, move msg: Msg) {
+priv fn midi_in_filter_chip(mut v: ui.View<Msg>, key: str, label: str, text: str, on: bool, theme: poraui.theme.Theme, move msg: Msg) {
     v.stack(key, ui.Box { w: .Hug, h: px(24.0) }) { mut v =>
         let clear = invisible(mut v)
         v.button_box("press", label, .Fill, .Fill, clear, move msg)
         v.describe(pressed(on), "")
-        poraui.chip(mut v, "chip", label, theme, poraui.Chip { variant: if on { .Primary } else { .Soft }, size: .Md })
+        poraui.chip(mut v, "chip", text, theme, poraui.Chip { variant: if on { .Primary } else { .Soft }, size: .Md })
         v.decorative()
     }
 }
@@ -72,6 +96,7 @@ priv fn midi_in_seen_channels(x: MidiInView) -> Vec<i32> {
     for t in x.things {
         if t.channel >= 0 && !channels.contains(t.channel) { channels.push(t.channel) }
     }
+    channels.sort()
     channels
 }
 
@@ -79,27 +104,46 @@ priv fn midi_in_short(name: str, most: u64) -> str {
     if name.len() <= most { name.clone() } else { "${name[0..name.floor_char_boundary(most - 1)]}…" }
 }
 
-priv fn midi_in_glance(mut v: ui.View<Msg>, m: Model, theme: poraui.theme.Theme) {
-    let items: Vec<poraui.Item> = []
-    for t in m.midi_in.things {
-        if !midi_in_thing_shown(m.midi_in, t) { continue }
-        let pale = !midi_in_device_here(m.midi_in, t.device)
-        let channel = if t.channel < 0 { "" } else { ", channel ${t.channel + 1}" }
-        items.push(poraui.Item {
-            key: midi_in_thing_key(t)
-            label: "${t.words}$channel"
-            detail: if pale { "${t.device}, unplugged" } else { t.device.clone() }
-            cells: [midi_in_bar(t.value), midi_in_ago(m.midi_in.now, t.time)]
-            disabled: pale
-        })
+// A thing as a line of the table.
+priv fn midi_in_line(x: MidiInView, t: MidiInThing) -> poraui.Item {
+    let pale = !midi_in_device_here(x, t.device)
+    let channel = if t.channel < 0 { "" } else { ", channel ${t.channel + 1}" }
+    poraui.Item {
+        key: midi_in_thing_key(t)
+        label: "${t.words}$channel"
+        detail: if pale { "${t.device}, unplugged" } else { t.device.clone() }
+        cells: ["${t.value}", midi_in_ago(x.now, t.time)]
+        disabled: pale
     }
-    let c = poraui.Collection.new(move items, .Single)
+}
+
+priv fn midi_in_glance(mut v: ui.View<Msg>, m: Model, theme: poraui.theme.Theme, w: f64) {
+    let x: view MidiInView = m.midi_in
+    if x.things.is_empty() { write(mut v, "Nothing has come in yet.", 0.0, 4.0, w, 15.0, DIM_TEXT, ui.Font.sized(11.0, 0)); return }
+    let .Some(lines) = x.glance else { return }
+    let (value_w, ago_w): (f64, f64) = (if w < 600.0 { 110.0 } else { 210.0 }, 110.0)
     let columns = [
         poraui.TableColumn { title: "Thing", sortable: false }
-        poraui.TableColumn { title: "Value", sortable: false }
-        poraui.TableColumn { title: "Last moved", sortable: false }
+        poraui.TableColumn { title: "Value", sortable: false, width: px(value_w) }
+        poraui.TableColumn { title: "Last moved", sortable: false, width: px(ago_w) }
     ]
-    poraui.table(mut v, "glance", c, columns, theme, poraui.ListBox { rows: 6, row_height: 40.0, checkmarks: false, highlight_active: true }, { event => Msg.MidiIn { msg: .Table { event } } })
+    let rows = midi_in_rows(m)
+    poraui.table(mut v, "glance", lines.view(), columns, theme, poraui.ListBox { rows, row_height: MIDI_IN_LINE_H.to_f32(), checkmarks: false }, { event => Msg.MidiIn { msg: .Table { event } } })
+    let wide = value_w - 64.0
+    let high = std.num.min(rows, lines.view().len()).to_f64() * MIDI_IN_LINE_H
+    // The bars lie over the cells, which hold only text. The table has a head of 40 and an edge of 4, twice.
+    let over = v.style(ui.Style { overlay: true, blocks_input: false })
+    v.stack("bars", ui.Box { style: over, w: px(w), h: px(44.0 + high) }) { mut v =>
+        v.decorative()
+        let shown = midi_in_shown_things(x)
+        for i in 0..shown.len() {
+            let y = 44.0 + i.to_f64() * MIDI_IN_LINE_H - lines.view().scroll_offset().to_f64() + 16.0
+            let (from, to) = (std.f64.max(44.0, y), std.f64.min(44.0 + high, y + 8.0))
+            let left = w - 8.0 - ago_w - value_w + 46.0
+            block(mut v, left, from, wide, to - from, rgb(TROUGH))
+            block(mut v, left, from, wide * std.num.clamp(shown[i].value, 0, 127).to_f64() / 127.0, to - from, rgb(if midi_in_device_here(x, shown[i].device) { LINK } else { BUTTON_EDGE }))
+        }
+    }
 }
 
 priv fn midi_in_thing_shown(x: MidiInView, t: MidiInThing) -> bool {
@@ -111,18 +155,9 @@ priv fn midi_in_thing_shown(x: MidiInView, t: MidiInThing) -> bool {
     true
 }
 
-priv fn midi_in_bar(value: i32) -> str {
-    let n = std.num.clamp(value, 0, 127)
-    let filled = (n * 8 + 63) / 127
-    let bar = ""
-    for i in 0..8 { bar.push(if i < filled.to_u64() { "#" } else { "-" }) }
-    "$bar $n"
-}
-
 priv fn midi_in_ago(now: f64, time: f64) -> str {
-    if !(now >= time) { return "just now" }
-    let ms = now - time
-    if ms < 1000.0 { "just now" } else { "${short_number(ms / 1000.0, 1)} s ago" }
+    let seconds = (now - time) / 1000.0
+    if !(seconds >= 1.0) { "just now" } else if seconds < 60.0 { "${std.f64.floor(seconds).to_u64()} s ago" } else if seconds < 3600.0 { "${std.f64.floor(seconds / 60.0).to_u64()} min ago" } else { "over an hour ago" }
 }
 
 priv fn midi_in_can_give(m: Model) -> bool {
