@@ -144,3 +144,14 @@ test "Remove while listening turns the band off and plays everything again" {
     let x = r.m.song.project().tracks[0].effects[0].clone()
     assert x.params[on] == 0.0 && x.params[catalog.LARGE_LISTEN.to_u64()] == 0.0 && !r.m.eq_points_open()
 }
+
+test "opening a band in the mixer leaves the effects and mixer at the same height" {
+    let r = eq_points_rig()
+    r.m.mixer = true
+    r.redraw()
+    let before = r.control("Turn into Equaliser 8")
+    open_eq_point(mut r, 1)
+    assert r.m.eq_points_open()
+    r.redraw()
+    assert r.control("Turn into Equaliser 8") == before
+}
