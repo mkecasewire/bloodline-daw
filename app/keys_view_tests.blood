@@ -71,7 +71,7 @@ test "a drawbar takes the keys, the wheel, a double click and a typed number" {
     let b = r.control("Drawbar 16′")
     r.click(0, b.0 + b.2 / 2.0, b.1 + b.3 - 8.0)
     write_in(mut r, "4.5")
-    assert turned_to(r, 0) == 4.5 && r.has_control_value("Drawbar 16′", "\u{1}slider\u{1}56\u{1}4.5")
+    assert turned_to(r, 0) == 4.5 && r.has_control_value("Drawbar 16′", "\u{1}slider\u{1}56\u{1}4.5\u{1}one octave lower")
 }
 
 test "a registration is written as numbers, and typing one sets all nine bars in one undo step" {
@@ -176,7 +176,7 @@ test "a drawbar with a lane follows it and refuses the hand, and its menu is tha
     let of = r.m.setting_control(edited(r), 3)
     assert r.m.song.set_lane_points(of, [session.Point { beat: 0.0, value: 4.0 }])
     r.redraw()
-    assert r.has_control_value("Drawbar 4′", "\u{1}slider\u{1}50\u{1}4") && r.m.registration(edited(r)) == "00 8400 000"
+    assert r.has_control_value("Drawbar 4′", "\u{1}slider\u{1}50\u{1}4\u{1}one octave higher") && r.m.registration(edited(r)) == "00 8400 000"
     let before = r.m.song.save()
     let (x, y, way) = bar_at(mut r, "4′")
     r.drag(0, (x, y + way / 2.0), (x, y + way))
@@ -191,7 +191,7 @@ test "a macro moves a drawbar, which shows where it is" {
     let .Some(macro) = r.m.song.move_by(of, .None, .None) else { assert false; return }
     assert r.m.song.set_macro(macro, 0.75)
     r.redraw()
-    assert turned_to(r, 3) == 6.0 && r.has_control_value("Drawbar 4′", "\u{1}slider\u{1}75\u{1}6")
+    assert turned_to(r, 3) == 6.0 && r.has_control_value("Drawbar 4′", "\u{1}slider\u{1}75\u{1}6\u{1}one octave higher")
     assert r.m.registration(edited(r)) == "00 8600 000"
 }
 

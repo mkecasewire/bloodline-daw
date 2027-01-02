@@ -3,7 +3,7 @@
 namespace app;
 
 /// The width and height that it is drawn for.
-pub const ORGAN_FACE: (f64, f64) = (900.0, 520.0)
+pub const ORGAN_FACE: (f64, f64) = (900.0, 640.0)
 
 /// The light ink of the three faces, and the ground of their pictures.
 priv const WALNUT_INK: u32 = 0xefe6d6
@@ -16,6 +16,8 @@ priv const ORGAN_MARK: u32 = 0x4b4138
 priv const ORGAN_BAR_W: f64 = 44.0
 priv const ORGAN_BARS_H: f64 = 330.0
 priv const ORGAN_CAP_H: f64 = 24.0
+/// Where the drawbars begin. Above them is the picture of the tone.
+priv const ORGAN_TOP: f64 = 176.0
 
 /// A case of walnut around a coloured ground, with a strip of felt below its top.
 pub fn walnut_case(mut v: ui.View<Msg>, w: f64, h: f64, ground: u32) {
@@ -45,15 +47,16 @@ pub fn rocker(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, labe
 pub fn draw_organ_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let (w, h) = ORGAN_FACE
     walnut_case(mut v, w, h, ORGAN_GROUND)
-    block(mut v, 40.0, 56.0, 9.0 * ORGAN_BAR_W + 8.0, ORGAN_BARS_H + 8.0, rgb(WALNUT_GLASS))
+    block(mut v, 40.0, ORGAN_TOP, 9.0 * ORGAN_BAR_W + 8.0, ORGAN_BARS_H + 8.0, rgb(WALNUT_GLASS))
     // What the container itself paints has to come before the parts in it.
-    write(mut v, "Speaker", 700.0, 60.0, 160.0, 15.0, WALNUT_INK, ui.Font.aligned(11.0, 0, .Center))
-    write(mut v, "Percussion", 464.0, 316.0, 72.0, 15.0, WALNUT_INK, ui.Font.aligned(11.0, 0, .Center))
-    for i in 0..DRAWBARS { at_place(mut v, 1 + i.to_u64(), 44.0 + ORGAN_BAR_W * i.to_f64(), 60.0) { mut v => organ_bar(mut v, m, x, i) } }
-    at_place(mut v, 20, 44.0, 408.0) { mut v => organ_numbers(mut v, m, x) }
+    write(mut v, "Speaker", 700.0, ORGAN_TOP + 4.0, 160.0, 15.0, WALNUT_INK, ui.Font.aligned(11.0, 0, .Center))
+    write(mut v, "Percussion", 464.0, ORGAN_TOP + 260.0, 72.0, 15.0, WALNUT_INK, ui.Font.aligned(11.0, 0, .Center))
+    at_place(mut v, 40, 40.0, 54.0) { mut v => organ_show(mut v, m, x, 820.0, 112.0) }
+    for i in 0..DRAWBARS { at_place(mut v, 1 + i.to_u64(), 44.0 + ORGAN_BAR_W * i.to_f64(), ORGAN_TOP + 4.0) { mut v => organ_bar(mut v, m, x, i) } }
+    at_place(mut v, 20, 44.0, ORGAN_TOP + 352.0) { mut v => organ_numbers(mut v, m, x) }
     // The speaker: a case with a round opening, and the horn that turns in it.
     let size = 216.0f64
-    at_place(mut v, 21, 468.0, 60.0) { mut v => v.stack("speaker", ui.Box { w: px(size), h: px(size) }) { mut v =>
+    at_place(mut v, 21, 468.0, ORGAN_TOP + 4.0) { mut v => v.stack("speaker", ui.Box { w: px(size), h: px(size) }) { mut v =>
         v.decorative()
         let at = if m.rotor.device == x.id { m.rotor.at } else { 0.0 }
         picture(mut v, "keys-speaker-1", 0, 0.0, 0.0, size, size)
@@ -61,15 +64,15 @@ pub fn draw_organ_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         let inner = 0.955 * size
         picture(mut v, "keys-horn-24", (std.f64.round(at * 24.0).to_u32()) % 24, (size - inner) / 2.0, (size - inner) / 2.0, inner, inner)
     } }
-    at_place(mut v, 22, 744.0, 80.0) { mut v => rocker(mut v, m, x, catalog.ORGAN_SPEED, "Rotor speed", ("Slow", "Fast"), 1.0) }
-    at_place(mut v, 23, 700.0, 172.0) { mut v => picture_knob(mut v, m, x, ROTOR_DEPTH, "Rotor depth", "knob-cream-64", 60.0, 80.0, WALNUT_INK) }
-    at_place(mut v, 24, 780.0, 172.0) { mut v => picture_knob(mut v, m, x, ROTOR_TIME, "Spin time", "knob-cream-64", 60.0, 80.0, WALNUT_INK) }
+    at_place(mut v, 22, 744.0, ORGAN_TOP + 24.0) { mut v => rocker(mut v, m, x, catalog.ORGAN_SPEED, "Rotor speed", ("Slow", "Fast"), 1.0) }
+    at_place(mut v, 23, 700.0, ORGAN_TOP + 116.0) { mut v => picture_knob(mut v, m, x, ROTOR_DEPTH, "Rotor depth", "knob-cream-64", 60.0, 80.0, WALNUT_INK) }
+    at_place(mut v, 24, 780.0, ORGAN_TOP + 116.0) { mut v => picture_knob(mut v, m, x, ROTOR_TIME, "Spin time", "knob-cream-64", 60.0, 80.0, WALNUT_INK) }
     // Percussion on at once, and beside it how much.
-    at_place(mut v, 25, 464.0, 336.0) { mut v => rocker(mut v, m, x, 9, "Percussion on or off", ("Off", "On"), 1.0) }
+    at_place(mut v, 25, 464.0, ORGAN_TOP + 280.0) { mut v => rocker(mut v, m, x, 9, "Percussion on or off", ("Off", "On"), 1.0) }
     let knobs: [(u32, str)] = [(9, "Strength"), (10, "Key click"), (11, "Overdrive"), (catalog.ORGAN_LEVEL, "Level")]
     for i in 0..knobs.len() {
         let (index, name) = knobs[i]
-        at_place(mut v, 30 + i, 540.0 + 80.0 * i.to_f64(), 316.0) { mut v => picture_knob(mut v, m, x, index, name, "knob-cream-64", 72.0, 80.0, WALNUT_INK) }
+        at_place(mut v, 30 + i, 540.0 + 80.0 * i.to_f64(), ORGAN_TOP + 260.0) { mut v => picture_knob(mut v, m, x, index, name, "knob-cream-64", 72.0, 80.0, WALNUT_INK) }
     }
 }
 

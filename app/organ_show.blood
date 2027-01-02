@@ -1,0 +1,173 @@
+/// The tone of the Organ above its drawbars: a wave for each of them, as high as it is pulled, and one period of their sum. A key
+/// lights the sum and sends out rings that turn with the speaker.
+namespace app;
+
+/// Pitches of the nine drawbars against the key, as `RATIOS` in `organ/organ.blood` has them.
+const ORGAN_RATIOS: [f64; 9] = [0.5, 1.5, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0]
+/// What is written on them.
+priv const ORGAN_FEET: [str; 9] = ["16′", "5⅓′", "8′", "4′", "2⅔′", "2′", "1⅗′", "1⅓′", "1′"]
+/// The colour of a sum that sounds, and of the wave of the drawbar under the pointer.
+priv const ORGAN_LIT: u32 = 0xffb84d
+priv const ORGAN_POINTED: u32 = 0x8fdcff
+priv const ORGAN_QUIET: u32 = 0xa3947f
+/// Seconds that the rings take to their places.
+priv const ORGAN_RING_S: f64 = 0.4
+/// Lines of the sum. The third harmonic of the highest drawbar gets five to a swing.
+priv const ORGAN_LINES: u64 = 240
+
+/// What the window of the Organ shows of the keys.
+@derive(Copy)
+pub struct OrganLight {
+    device: u32 = 0
+    /// The keys that sound, a bit for each.
+    keys: [u64; 2] = [0; 2]
+    /// How far the rings are on their way out, from 0 to 1.
+    out: f64 = 0.0
+}
+
+/// The pitch of a drawbar against the key, in plain words.
+pub fn organ_pitch(index: u32) -> str {
+    match index {
+        0 => "one octave lower"
+        1 => "a fifth higher"
+        2 => "the pitch of the key"
+        3 => "one octave higher"
+        4 => "an octave and a fifth higher"
+        5 => "two octaves higher"
+        6 => "two octaves and a third higher"
+        7 => "two octaves and a fifth higher"
+        _ => "three octaves higher"
+    }
+}
+
+/// The wave of one drawbar that is pulled by `pulled`, from 0 to 8, with its overdrive. `at` goes from 0 to 1 in two periods of
+/// the key, after which all nine repeat. It is the law of `wheels` in `organ/organ.blood`.
+fn organ_wave(index: u64, pulled: f64, drive: f64, at: f64) -> f64 {
+    let turn = std.f64.TAU * 2.0 * ORGAN_RATIOS[index] * at
+    pulled / 8.0 * (std.f64.sin(turn) + 0.32 * drive * std.f64.sin(3.0 * turn))
+}
+
+/// The sum of the nine: the tone of a held key, without the percussion and the click at its start.
+fn organ_sum(pulled: [f64], drive: f64, at: f64) -> f64 {
+    let sum = 0.0f64
+    for i in 0..9u64 { sum += organ_wave(i, pulled[i], drive, at) }
+    sum
+}
+
+// The keys of a track that sound, also those of a clip in the launcher.
+fn Model.keys_sounding(m: Model, track: u32) -> [bool; 128] {
+    let keys = m.sounding_on(track)
+    if m.playing(track).now > 0.0 { m.light_from(session.Layer { of: track }, mut keys) }
+    keys
+}
+
+/// Follows the keys of the Organ in the window. Only rings on their way out need another frame; the speaker asks for its own.
+pub fn Model.follow_organ(mut m: Model, passed: f64) {
+    let id = m.face.device
+    let on = if m.song.device(id) is .Some(x) && x.kind == catalog.ORGAN { x.on } else {
+        if m.organ_light.device != 0 { m.organ_light = OrganLight {} }
+        return
+    }
+    let was = if m.organ_light.device == id { m.organ_light } else { OrganLight { device: id } }
+    let now = OrganLight { device: id, out: was.out }
+    if on {
+        let keys = m.keys_sounding(m.track_of(id))
+        for k in 0..128u64 { if keys[k] { now.keys[k / 64] |= 1u64 << (k % 64).to_u32() } }
+    }
+    let struck = (now.keys[0] & ~was.keys[0]) != 0 || (now.keys[1] & ~was.keys[1]) != 0
+    if now.keys[0] == 0 && now.keys[1] == 0 { now.out = 0.0 }
+    else if m.rotor.still { now.out = 1.0 }
+    else if struck { now.out = 0.0; m.rotor.turns = true }
+    else if was.out < 1.0 { now.out = std.f64.min(1.0, was.out + passed / ORGAN_RING_S); m.rotor.turns = true }
+    if now.keys[0] != was.keys[0] || now.keys[1] != was.keys[1] || now.out != was.out { m.stale = true }
+    m.organ_light = now
+}
+
+// The drawbar that the hand is on.
+fn Model.organ_pointed(m: Model, id: u32) -> Option<u32> {
+    let grab = if m.drag is .Some(d) { d.grab } else { m.hover }
+    if grab is .Drawbar { id: of, index } && of == id { .Some(index) } else { .None }
+}
+
+// Lines through `count` places of a wave. `high` is the way from the middle for 1.
+priv fn organ_line(mut c: ui.canvas.Ctx, count: u64, left: f64, w: f64, middle: f64, high: f64, style: ui.canvas.StrokeStyle, wave: |f64| -> f64) {
+    let from = ui.canvas.Pt.new(left.to_f32(), (middle - high * wave(0.0)).to_f32())
+    for i in 1..count + 1 {
+        let part = i.to_f64() / count.to_f64()
+        let to = ui.canvas.Pt.new((left + w * part).to_f32(), (middle - high * wave(part)).to_f32())
+        c.line(from, to, style)
+        from = to
+    }
+}
+
+/// The picture above the drawbars: each wave is over its own bar.
+fn organ_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let pulled = [value_shown(m, x, i) for i in 0..DRAWBARS]
+    let drive = value_shown(m, x, 11)
+    let pointed = m.organ_pointed(x.id)
+    let light = if m.organ_light.device == x.id { m.organ_light } else { OrganLight {} }
+    let lit = light.keys[0] != 0 || light.keys[1] != 0
+    let bars = 9.0 * ORGAN_BAR_W + 8.0
+    let left = bars + 24.0
+    let sum_w = w - left - h
+    let silent = pulled.view_of().all({ p => p == 0.0 })
+    v.stack("tone", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        v.decorative()
+        block(mut v, 0.0, 0.0, bars, h, rgb(WALNUT_GLASS))
+        block(mut v, left, 0.0, w - left, h, rgb(WALNUT_GLASS))
+        let text = if pointed is .Some(i) { "Drawbar ${ORGAN_FEET[i.to_u64()]}: ${organ_pitch(i)}" } else if silent { "All drawbars are in: no tone" } else { "All together: one period of the tone" }
+        write(mut v, text, left + 10.0, h - 20.0, sum_w, 15.0, if pointed.is_some() { ORGAN_POINTED } else { WALNUT_INK }, ui.Font.sized(11.0, 0))
+        // The shapes stay while only the rings move, so that a turning speaker draws no wave again.
+        let stamp = mix(mix(x.id.to_u64(), if lit { 1 } else { 0 }), if pointed is .Some(i) { i.to_u64() + 1 } else { 0 })
+        for p in pulled { stamp = mix(stamp, p.to_bits()) }
+        stamp = mix(stamp, drive.to_bits())
+        if v.begin_memo("waves", stamp) is .Some(memo) {
+            for i in 0..9u64 {
+                let strong = pointed is .Some(p) && p.to_u64() == i
+                let style = ui.canvas.StrokeStyle { width: if strong { 2.5 } else { 1.5 }, ink: rgb(if strong { ORGAN_POINTED } else { WALNUT_INK }) }
+                // One period of the key, which is half of what the sum shows.
+                let count = if pulled[i] == 0.0 { 1 } else { std.num.max(24, (ORGAN_RATIOS[i] * if drive > 0.0 { 24.0 } else { 12.0 }).to_u64()) }
+                at_place(mut v, i, 4.0 + ORGAN_BAR_W * i.to_f64(), 0.0) { mut v =>
+                    v.canvas_static("wave", ui.Size { w: ORGAN_BAR_W.to_f32(), h: h.to_f32() }, |mut c| {
+                        organ_line(mut c, count, 4.0, ORGAN_BAR_W - 8.0, h / 2.0, h / 2.0 / 1.32 - 4.0, style, |at| organ_wave(i, pulled[i], drive, at / 2.0))
+                    })
+                }
+            }
+            // A tone higher than one full drawbar is drawn smaller, to fit.
+            let most = 1.0f64
+            for i in 0..ORGAN_LINES { most = std.f64.max(most, std.f64.abs(organ_sum(pulled, drive, i.to_f64() / ORGAN_LINES.to_f64()))) }
+            let high = (h - 24.0) / 2.0 - 6.0
+            at_place(mut v, 20, left, 0.0) { mut v =>
+                v.canvas_static("sum", ui.Size { w: sum_w.to_f32(), h: h.to_f32() }, |mut c| {
+                    let style = ui.canvas.StrokeStyle { width: if lit { 2.5 } else { 1.5 }, ink: rgb(if lit { ORGAN_LIT } else { ORGAN_QUIET }) }
+                    organ_line(mut c, if silent { 1 } else { ORGAN_LINES }, 10.0, sum_w - 20.0, (h - 24.0) / 2.0, high / most, style, |at| organ_sum(pulled, drive, at))
+                })
+                if pointed is .Some(i) {
+                    v.canvas_static("part", ui.Size { w: sum_w.to_f32(), h: h.to_f32() }, |mut c| {
+                        let style = ui.canvas.StrokeStyle { width: 2.5, ink: rgb(ORGAN_POINTED) }
+                        organ_line(mut c, if pulled[i.to_u64()] == 0.0 { 1 } else { ORGAN_LINES }, 10.0, sum_w - 20.0, (h - 24.0) / 2.0, high / most, style, |at| organ_wave(i.to_u64(), pulled[i.to_u64()], drive, at))
+                    })
+                }
+            }
+            v.end_memo(move memo)
+        }
+        at_place(mut v, 21, w - h, 0.0) { mut v => organ_rings(mut v, h, lit, light.out, if m.rotor.device == x.id { m.rotor.at } else { 0.0 }) }
+    }
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi: the dot with three rings of its `pulse_rings`. Here a key sends them
+// out, and each has a gap that is where the horn of the speaker points.
+priv fn organ_rings(mut v: ui.View<Msg>, size: f64, lit: bool, out: f64, at: f64) {
+    v.canvas_static("rings", ui.Size { w: size.to_f32(), h: size.to_f32() }, |mut c| {
+        let middle = ui.canvas.Pt.new((size / 2.0).to_f32(), (size / 2.0).to_f32())
+        c.arc(middle, 3.5, 0.0, std.f64.TAU.to_f32(), ui.canvas.StrokeStyle { width: 7.0, ink: rgb(if lit { ORGAN_LIT } else { ORGAN_QUIET }) })
+        if !lit { return }
+        for i in 0..3u64 {
+            let far = 7.0 + (21.0 + 10.0 * i.to_f64()) * (1.0 - (1.0 - out) * (1.0 - out))
+            let strength: f32 = if i == 0 { 1.0 } else if i == 1 { 0.7 } else { 0.45 }
+            let ink = ui.Color.mix_srgb(rgb(WALNUT_GLASS), rgb(ORGAN_LIT), strength)
+            let start = std.f64.TAU * at + 0.45
+            c.arc(middle, far.to_f32(), start.to_f32(), (start + std.f64.TAU - 0.9).to_f32(), ui.canvas.StrokeStyle { width: 2.0, ink })
+        }
+    })
+}
