@@ -11,6 +11,9 @@ takes the marks away.
 
 ## January 2027
 
+- **Duck to the beat shows one cycle.** Drag the first square up or down for depth, the next sideways for hold,
+  the middle one up or down for shape and the last sideways for recovery. Vertical lines mark beats.
+
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

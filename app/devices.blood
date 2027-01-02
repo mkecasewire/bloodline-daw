@@ -1113,30 +1113,13 @@ pub fn key_menu(mut v: ui.View<Msg>, m: Model) {
     }
 }
 
-// Four beats of the level that the ducker leaves.
+// One cycle of the ducker.
 priv fn draw_ducking(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let (columns, each) = m.columns(x)
     let w = std.f64.min(480.0, m.w - FILES_W - 24.0 - m.moving_meter_w() - columns.to_f64() * (each + CELL_GAP))
     if w < 120.0 { return }
     let h = m.editor_h() - TABS_H - TITLE_H - 11.0
-    let p = x.params
-    let round = catalog.DUCK_BEATS[p[catalog.DUCK_EVERY].to_u64()]
-    let levels = [{
-        let at = 4.0 * i.to_f64() / 240.0 / round
-        catalog.duck_level(at - std.f64.floor(at), p[catalog.DUCK_DEPTH], p[catalog.DUCK_HOLD], p[catalog.DUCK_RECOVER], p[catalog.DUCK_SHAPE])
-    } for i in 0..240u64]
-    v.col("ducking", ui.Box { w: px(w + 12.0), h: .Fill }) { mut v =>
-        let bg = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(RULE)), corners: .Sharp, clip_children: true })
-        v.stack("box", ui.Box { w: px(w), h: px(h), style: bg }) { mut v =>
-            v.decorative()
-            for beat in 1..4 { block(mut v, std.f64.round(w * beat.to_f64() / 4.0), 0.0, 1.0, h, rgb(MAP_VIEW)) }
-            let step = w / 240.0
-            for i in 0..240u64 {
-                let top = std.f64.round((h - 8.0) * (1.0 - levels[i])) + 4.0
-                block(mut v, step * i.to_f64(), top, step + 0.5, h - top, rgb(if x.on { LINK } else { BUTTON_EDGE }))
-            }
-        }
-    }
+    duck_to_beat_show(mut v, m, x, w, h)
 }
 
 // Visible settings in display order. The saved order never changes.
