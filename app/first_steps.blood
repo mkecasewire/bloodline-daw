@@ -10,6 +10,8 @@ pub enum TourMsg {
     /// Opens the list of tours.
     Choose
     Start { tour: Tour }
+    /// Shows the text of a step that is done again, or of the one to do now.
+    Read { step: u64 }
     Close
     /// Takes the button out of the empty song. The menu keeps it.
     Hide
@@ -20,10 +22,13 @@ pub struct FirstSteps {
     pub tour: Option<Tour> = .None
     /// The step to do now, counted from 0; the number of steps at the end.
     pub at: u64 = 0
+    /// A step done that is read again.
+    pub read: Option<u64> = .None
     /// What the box says.
     pub text: str = ""
     /// Where the thing to use is on the screen: left, top, width and height.
     pub place: Option<(f64, f64, f64, f64)> = .None
+    pub light: TourLight = TourLight {}
     /// The controls that lead there, the nearest first.
     priv names: Vec<str> = []
     /// Steps that count once they were done, such as playing. The others are read from the song.
@@ -115,6 +120,16 @@ priv fn tour_words(key: str) -> str {
         "list.cancel" => "Cancel"
         "list.done" => "Done"
         "close" => "Close the tour"
+        "beat.path" => "Open Add Play Repeat Tempo"
+        "sound.path" => "Get Move Fade Play"
+        "melody.path" => "Track Sound Clip Notes Play"
+        "mix.path" => "Song Mixer Level Effect Export"
+        "path.step" => "Step {0}: {1}"
+        "path.done" => "done"
+        "path.now" => "now"
+        "path.later" => "to come"
+        "path.back" => "Go on with step {0}"
+        "path.end" => "Back to the end"
         "count" => "Step {0} of {1}"
         "finished" => "Finished"
         _ => key.clone()
@@ -144,6 +159,7 @@ pub fn Model.on_tour(mut m: Model, msg: TourMsg) {
             m.notice = ""
             m.tours = FirstSteps { tour: .Some(tour), marks: m.tours.marks, before: m.counted() }
         }
+        .Read { step } => if m.tours.tour.is_some() && step <= m.tours.at { m.tours.read = if step < m.tours.at { .Some(step) } else { .None } }
         .Close => {
             if m.tours.tour.is_none() { m.notice = "No tour is open." }
             m.tours = FirstSteps { marks: m.tours.marks }
@@ -163,7 +179,11 @@ pub fn Model.check_tour(mut m: Model) {
     let .Some(tour) = m.tours.tour else { return }
     let steps = tour_length(tour)
     // Until a drag ends, its change may still be taken back.
-    if m.tours.at == steps || m.drag.is_some() { m.tell_tour(steps); return }
+    if m.tours.at == steps || m.drag.is_some() {
+        if m.drag.is_none() { m.show_step(tour, steps) }
+        m.tell_tour(steps)
+        return
+    }
     m.look_at_values()
     if m.export_ui.is_running() { m.tours.exporting = true }
     let now = m.counted()
@@ -176,24 +196,28 @@ pub fn Model.check_tour(mut m: Model) {
         }
         at += 1
     }
+    if at != m.tours.at { m.tours.read = .None; m.stale = true }
     m.tours.at = at
-    let (text, names): (str, Vec<str>) = if at == steps {
-        m.tours.marks |= tour_bit(tour)
-        (tour_words("${tour_key(tour)}.end"), [])
-    } else { m.tour_step(tour, at) }
-    m.tours.names = names
-    if text != m.tours.text {
-        m.stale = true
-        m.tours.place = .None
-        m.tours.text = text
-    }
+    if at == steps { m.tours.marks |= tour_bit(tour) }
+    m.show_step(tour, steps)
     m.tell_tour(steps)
+}
+
+/// The step that the box is about: the one to do now, or one that is read again.
+fn FirstSteps.shown(t: FirstSteps) -> u64 { t.read ?? t.at }
+
+// Takes the text of that step, as things are now, and the names of what it needs.
+priv fn Model.show_step(mut m: Model, tour: Tour, steps: u64) {
+    let shown = m.tours.shown()
+    let (text, names): (str, Vec<str>) = if shown == steps { (tour_words("${tour_key(tour)}.end"), []) } else { m.tour_step(tour, shown) }
+    m.tours.names = names
+    if text != m.tours.text { m.stale = true; m.tours.text = text }
 }
 
 // Announces a new text. While the song plays nothing is announced, so it waits for the end of that.
 priv fn Model.tell_tour(mut m: Model, steps: u64) {
     if m.tours.told == m.tours.text || m.clock.playing && !m.access.playing { return }
-    let at = m.tours.at
+    let at = m.tours.shown()
     let count = if at == steps { tour_words("finished") } else { tour_words2("count", "${at + 1}", "$steps") }
     let before = if m.access.said.is_empty() { "" } else { "${m.access.said}. " }
     let text = m.tours.text.clone()
@@ -314,7 +338,8 @@ priv fn Model.tour_step(m: Model, tour: Tour, at: u64) -> (str, Vec<str>) {
     let play = m.with_key(tr(lang, if m.clock.playing { "bar.pause" } else { "bar.play" }), "Space")
     match tour {
         .Beat => match at {
-            0 => (tour_words1("beat.open", group_label(lang, "Play and write")), ["Drum steps", group_label(lang, "Play and write"), menu])
+            // A beat on the tracks is called Drum steps too, so that name only counts in the menu.
+            0 => (tour_words1("beat.open", group_label(lang, "Play and write")), if m.menu is .None { [menu] } else { ["Drum steps", group_label(lang, "Play and write"), menu] })
             1 => (tour_words("beat.add"), [])
             2 => (tour_words1("beat.play", play_key), [play])
             3 => {
@@ -446,14 +471,16 @@ priv fn Model.own_place(m: Model, name: str) -> Option<(f64, f64, f64, f64)> {
 /// Finds the thing to use among the controls on the screen. True if it is somewhere else than before.
 pub fn Model.point_tour(mut m: Model, s: ui.web.Surface<Msg>) -> bool {
     if m.tours.tour.is_none() { return false }
-    let place = m.find_place(s)
+    let (place, name, in_menu) = m.find_place(s)
     if place == m.tours.place { return false }
-    m.tours.place = place
+    m.aim_light(place, name, in_menu)
     true
 }
 
-priv fn Model.find_place(m: Model, s: ui.web.Surface<Msg>) -> Option<(f64, f64, f64, f64)> {
-    if m.tours.names.is_empty() { return .None }
+// The place, the name that was found there, and whether that is in the open menu: while one is open, only
+// what is in it is among the controls.
+priv fn Model.find_place(m: Model, s: ui.web.Surface<Msg>) -> (Option<(f64, f64, f64, f64)>, str, bool) {
+    if m.tours.names.is_empty() { return (.None, "", false) }
     let no_nodes: Vec<ui.engine.A11yNode> = []
     let no_bytes: Vec<u8> = []
     let nodes = Vec.filled<ui.engine.A11yNode>(s.copy_controls(mut no_nodes).to_u64(), ui.engine.A11yNode {
@@ -463,7 +490,7 @@ priv fn Model.find_place(m: Model, s: ui.web.Surface<Msg>) -> Option<(f64, f64, 
     let _ = s.copy_controls(mut nodes)
     let _ = s.copy_names(mut bytes)
     for name in m.tours.names {
-        if m.own_place(name) is .Some(at) { return .Some(at) }
+        if m.own_place(name) is .Some(at) { return (.Some(at), name.clone(), false) }
         let wanted = std.bytes.of_str(name)
         for n in nodes {
             let (from, to) = (n.label_at.to_u64(), n.label_at.to_u64() + n.label_len.to_u64())
@@ -471,10 +498,10 @@ priv fn Model.find_place(m: Model, s: ui.web.Surface<Msg>) -> Option<(f64, f64, 
             // What is left of it inside the window.
             let (x, y) = (std.f64.max(0.0, n.x.to_f64()), std.f64.max(0.0, n.y.to_f64()))
             let (w, h) = (std.f64.min(m.w, n.x.to_f64() + n.w.to_f64()) - x, std.f64.min(m.h, n.y.to_f64() + n.h.to_f64()) - y)
-            if w > 0.0 && h > 0.0 { return .Some((x, y, w, h)) }
+            if w > 0.0 && h > 0.0 { return (.Some((x, y, w, h)), name.clone(), !(m.menu is .None)) }
         }
     }
-    .None
+    (.None, "", false)
 }
 
 // The corner for a box of this size that leaves the thing to use free. It stays above the panels at the bottom.
@@ -494,7 +521,7 @@ priv fn Model.tour_corner(m: Model, w: f64, h: f64) -> (f64, f64) {
 /// Whether a point lies under the box of a tour, taken as large as it can be.
 fn Model.tour_covers(m: Model, x: f64, y: f64) -> bool {
     if m.tours.tour.is_none() { return false }
-    let (w, h) = (std.f64.min(TOUR_W, m.w - 8.0), 76.0 + 6.0 * TOUR_LINE_H)
+    let (w, h) = (std.f64.min(TOUR_W, m.w - 8.0), 76.0 + TOUR_PATH_H + 6.0 * TOUR_LINE_H)
     let (left, top) = m.tour_corner(w, h)
     x >= left && x < left + w && y >= top && y < top + h
 }
@@ -515,47 +542,41 @@ priv fn tour_lines(mut v: ui.View<Msg>, text: str, w: f64, font: ui.Font) -> Vec
     out
 }
 
-/// Draws the box of the open tour and a frame around the thing to use. All around them stays in use.
+/// Draws the box of the open tour, and the light if it lies in an open menu. All around them stays in use.
 pub fn draw_first_steps(mut v: ui.View<Msg>, m: Model) {
     let .Some(tour) = m.tours.tour else { return }
     let steps = tour_length(tour)
-    let ended = m.tours.at == steps
+    let shown = m.tours.shown()
+    let ended = shown == steps
+    let more = ended || m.tours.read.is_some()
     let font = ui.Font.sized(12.0, 0)
     let w = std.f64.min(TOUR_W, m.w - 8.0)
     let lines = tour_lines(mut v, m.tours.text, w - 28.0, font)
-    let h = 44.0 + lines.len().to_f64() * TOUR_LINE_H + if ended { 32.0 } else { 0.0 }
+    let h = 44.0 + TOUR_PATH_H + lines.len().to_f64() * TOUR_LINE_H + if more { 32.0 } else { 0.0 }
     let (x, y) = m.tour_corner(w, h)
+    draw_tour_light(mut v, m, true)
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
     let pad = ui.Insets { left: x.to_f32(), top: y.to_f32(), right: 0.0, bottom: 0.0 }
     v.stack("tour", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
-        if m.tours.place is .Some((px_, py, pw, ph)) {
-            frame_around(mut v, m, px_ - 4.0, py - 4.0, pw + 8.0, ph + 8.0, 1.0, WHITE)
-            frame_around(mut v, m, px_ - 3.0, py - 3.0, pw + 6.0, ph + 6.0, 3.0, LINK)
-        }
         let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 2.0, border: .Some(rgb(LINK)), corners: .Sharp, overlay: true, blocks_input: true })
         v.stack("box", ui.Box { w: px(w), h: px(h), style: frame }) { mut v =>
             write(mut v, tour_words(tour_key(tour)), 14.0, 10.0, w - 130.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-            let count = if ended { tour_words("finished") } else { tour_words2("count", "${m.tours.at + 1}", "$steps") }
+            let count = if ended { tour_words("finished") } else { tour_words2("count", "${shown + 1}", "$steps") }
             write(mut v, count, w - 118.0, 10.0, 80.0, 16.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
-            for i in 0..lines.len() { write(mut v, lines[i], 14.0, 34.0 + i.to_f64() * TOUR_LINE_H, w - 24.0, 16.0, TEXT, font) }
+            for i in 0..lines.len() { write(mut v, lines[i], 14.0, 34.0 + TOUR_PATH_H + i.to_f64() * TOUR_LINE_H, w - 24.0, 16.0, TEXT, font) }
             v.row("top", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: (w - 32.0).to_f32(), top: 6.0, right: 0.0, bottom: 0.0 } }) { mut v =>
                 value_button(mut v, "close", tour_words("close"), "×", .Plain, 24.0, 24.0, ui.Font.aligned(13.0, 0, .Center), Msg.FirstSteps { msg: .Close })
             }
-            if ended { v.row("bottom", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 14.0, top: (h - 34.0).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
-                button(mut v, "more", tour_words("list.more"), .On, 90.0, 24.0, false, Msg.FirstSteps { msg: .Choose })
+            v.row("steps", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 14.0, top: 32.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+                let labels = tour_words("${tour_key(tour)}.path").split(" ")
+                tour_path(mut v, labels, m.tours.at, shown, w - 32.0)
+            }
+            if more { v.row("bottom", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 14.0, top: (h - 34.0).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+                if ended { button(mut v, "more", tour_words("list.more"), .On, 90.0, 24.0, false, Msg.FirstSteps { msg: .Choose }) }
+                else { button(mut v, "back", if m.tours.at == steps { tour_words("path.end") } else { tour_words1("path.back", "${m.tours.at + 1}") }, .On, 130.0, 24.0, false, Msg.FirstSteps { msg: .Read { step: m.tours.at } }) }
             } }
         }
     }
-}
-
-// The lines of a rectangle, inside the window.
-priv fn frame_around(mut v: ui.View<Msg>, m: Model, x: f64, y: f64, w: f64, h: f64, thick: f64, colour: u32) {
-    let (left, top) = (std.f64.max(0.0, x), std.f64.max(0.0, y))
-    let (right, bottom) = (std.f64.min(m.w, x + w), std.f64.min(m.h, y + h))
-    block(mut v, left, top, right - left, thick, rgb(colour))
-    block(mut v, left, bottom - thick, right - left, thick, rgb(colour))
-    block(mut v, left, top, thick, bottom - top, rgb(colour))
-    block(mut v, right - thick, top, thick, bottom - top, rgb(colour))
 }
 
 /// The list of tours.
