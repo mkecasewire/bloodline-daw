@@ -375,7 +375,7 @@ priv fn edit_id(m: Model, what: Editing) -> ui.Id {
         .Mix { id } => ui.Id.root().child("root").child("mixes").child("box").child("content").child("list").child("mix-$id").child("footer").index(id.to_u64())
         .MacroPlace { number, .. } => ui.Id.root().child("root").child("positions").child("box").child("content").child("list").index(number.to_u64())
         .Tidy { id } => m.tidy_field(id)
-        .TakeName { take, .. } => ui.Id.root().child("root").child("take-panel").child("box").child("content").child("list").index(take.to_u64())
+        .TakeName { take, .. } => ui.Id.root().child("root").child("take-panel").child("box").child("content").child("list").index(take.to_u64()).child("take").child("tools")
         .Box { .. } => page.child("middle").child("timeline").child("lanes-box").child("box-name")
         .ClipName { .. } => page.child("middle").child("timeline").child("lanes-box").child("clip-name")
         .Clip { id, field } if m.song.cell_of(id).is_some() => cell_settings_id().child(if field is .Tempo | .Pitch { "tempo" } else { "part" })

@@ -52,6 +52,8 @@ takes the marks away.
   its arpeggio, or follow a test wave through the effects. **Back to front** returns to the original controls.
 - **Trace a sound in Sibyl.** Drag the left half of a line to change its depth or click the right half to switch its
   destination. The five buttons beside **Wheel** choose which parts of the sound the wheel can change.
+- **Compare takes while you listen.** In **Takes**, press **Ctrl+Up** or **Ctrl+Down** to change the selected part.
+  **Y** marks a good place above the wave and **N** a bad one below. Read each proposed cut before choosing **Use the best**.
 - **Try real instruments while the song plays.** Choosing another bass, piano or brass section in the panel of a
   [blood-sound instrument](each-instrument.md) no longer interrupts the music.
 - **Play a piano with strings, or a bass on the left and a piano on the right.** Thirty ready sounds put two to four instruments on your
