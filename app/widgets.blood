@@ -436,11 +436,11 @@ pub fn pointer(m: Model, e: ui.InputEvent, area: Area) -> ui.Reply<Msg> {
                 .Chords => m.grab_chords(t.x)
                 .Lyrics => m.grab_lyrics(t.x)
             }
-            if over == m.hover { .Pass } else { .Send(.Hover { grab: over }) }
+            if over == m.hover { .Pass } else { .Send(.Hover { grab: over, at: e.rect }) }
         }
         .Up { .. } => .Send(.Touch { area, t: Touch { phase: .Up, ..t } })
-        .Focus => heed_focus(m, area, true)
-        .Blur => heed_focus(m, area, false)
+        .Focus => heed_focus_at(m, area, true, e.rect)
+        .Blur => heed_focus_at(m, area, false, e.rect)
         .Cancel => .Send(.Touch { area, t: Touch { phase: .Cancel, ..t } })
         .Leave => if m.hover is .None || m.drag.is_some() { .Pass } else { .Send(.Hover { grab: .None }) }
         _ => .Pass

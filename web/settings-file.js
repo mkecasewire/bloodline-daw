@@ -113,7 +113,7 @@ export const PARTS = [
   { id: 'work', name: 'Heights of the editors, ruler and explanations', values: {
     stripPartsOpen: ['open parts of the channel strip', (value) => Number.isInteger(value) && value >= 0 && value <= 63 ? value : undefined],
     notesHeight: ['the height of the note editor', height], instrumentHeight: ['the height of instruments', height],
-    carryLanes: ['automation that goes along', flag], explain: ['explanations', flag], panelKeys: ['keys below an instrument', flag],
+    carryLanes: ['automation that goes along', flag], explain: ['explanations', flag], explainBeside: ['help beside a control', flag], panelKeys: ['keys below an instrument', flag],
     ruler: ['the ruler', oneOf([0, 1, 2])],
   } },
   { id: 'favourites', name: 'Favourite sounds and plugins', values: { sounds: ['favourite sounds', (value) => favourites(value)], pluginTags: ['favourite plugins', pluginTags] } },
@@ -265,9 +265,9 @@ export function tells(id, values) {
       { less: 'less motion', full: 'full motion' }[values.motion], LANGUAGES.find(({ code }) => code === values.language)?.name])
   }
   if (id === 'work') {
-    const { notesHeight, instrumentHeight, ruler, explain, carryLanes, panelKeys } = values
+    const { notesHeight, instrumentHeight, ruler, explain, explainBeside, carryLanes, panelKeys } = values
     return some([values.stripPartsOpen !== undefined && 'channel strip parts', high('notes', notesHeight), high('instruments', instrumentHeight),
-      RULERS[ruler] && `ruler with ${RULERS[ruler]}`, onOff('explanations', explain), onOff('automation with clips', carryLanes), onOff('keys below an instrument', panelKeys)])
+      RULERS[ruler] && `ruler with ${RULERS[ruler]}`, onOff('explanations', explain), onOff('help beside a control', explainBeside), onOff('automation with clips', carryLanes), onOff('keys below an instrument', panelKeys)])
   }
   if (id === 'record' && values.clicks) {
     const { level, sound, parts, time } = values.clicks
@@ -336,7 +336,7 @@ export function collectSettings({ settings, storage, controls }) {
   const get = (...names) => Object.fromEntries(names.map((name) => [name, settings.get(name)]))
   const marks = sounds(settings.get('sounds'))
   return {
-    ...get('stripPartsOpen', 'notesHeight', 'instrumentHeight', 'carryLanes', 'explain', 'panelKeys', 'ruler', 'clicks'),
+    ...get('stripPartsOpen', 'notesHeight', 'instrumentHeight', 'carryLanes', 'explain', 'explainBeside', 'panelKeys', 'ruler', 'clicks'),
     shortcuts: settings.get('shortcuts') || undefined,
     theme: settings.get('theme') ?? 'light',
     ownTheme: settings.get('ownTheme') ?? '',
@@ -391,6 +391,7 @@ export function bringSettings(parts, host) {
     instrumentHeight: (value) => void settings.set('instrumentHeight', x.app_instrument_height(handle, value)),
     carryLanes: (on) => void settings.set('carryLanes', !!x.app_carry(handle, on ? 1 : 0)),
     explain: (on) => void settings.set('explain', !!x.app_explain(handle, on ? 1 : 0)),
+    explainBeside: (on) => void settings.set('explainBeside', !!x.app_explain_beside(handle, on ? 1 : 0)),
     panelKeys: (on) => void settings.set('panelKeys', !!x.app_panel_keys(handle, on ? 1 : 0)),
     ruler: (mode) => void settings.set('ruler', x.app_ruler_mode(handle, mode)),
     sounds(marks) {

@@ -4,11 +4,11 @@ namespace app;
 
 /// Each setting with a control of its own. `Section` is the choice of a page in a narrow window.
 @derive(Copy, Eq)
-pub enum Setting { Section, Driver, Output, DriverRate, DriverBuffer, DriverPair, Guard, Theme, Own, Size, Motion, Language, Notes, Middle, Windows, Daily }
+pub enum Setting { Section, Driver, Output, DriverRate, DriverBuffer, DriverPair, Guard, Theme, Own, Size, Motion, Language, Notes, Middle, Windows, Beside, Daily }
 
 /// All but `Section`, in the order of the pages.
-pub const SETTINGS: [Setting; 15] = [
-    .Driver, .Output, .DriverRate, .DriverBuffer, .DriverPair, .Guard, .Theme, .Own, .Size, .Motion, .Language, .Notes, .Middle, .Windows, .Daily
+pub const SETTINGS: [Setting; 16] = [
+    .Driver, .Output, .DriverRate, .DriverBuffer, .DriverPair, .Guard, .Theme, .Own, .Size, .Motion, .Language, .Notes, .Middle, .Windows, .Beside, .Daily
 ]
 
 /// The pages in the order of the sections.
@@ -88,6 +88,7 @@ pub fn pref_name(m: Model, s: Setting) -> str {
         .Notes => "Names of notes"
         .Middle => "Name of middle C"
         .Windows => "Open instrument windows by themselves"
+        .Beside => "Help beside a control"
         .Daily => "Look for updates daily"
     }
 }
@@ -110,6 +111,7 @@ priv fn pref_about(m: Model, s: Setting) -> str {
         .Notes => "How notes and chords are written everywhere."
         .Middle => "Other programs may count the octaves differently."
         .Windows => "When you click the instrument of a track."
+        .Beside => "A card says what a control does when the pointer rests on it."
         .Daily => "Asks once a day whether there is a new Bloodline."
     }
 }
@@ -132,7 +134,7 @@ pub fn pref_choices(m: Model, s: Setting) -> Vec<str> {
         .DriverRate => if m.driver.running is .Some(r) { [rate_text(x) for x in r.rates] } else { [] }
         .DriverBuffer => if m.driver.running is .Some(r) { ["$x" for x in r.buffers] } else { [] }
         .DriverPair => if m.driver.running is .Some(r) { ["${2 * i + 1} + ${2 * i + 2}: ${r.pairs[i]}" for i in 0..r.pairs.len()] } else { [] }
-        .Guard | .Windows | .Daily => ["Off", "On"]
+        .Guard | .Windows | .Beside | .Daily => ["Off", "On"]
         .Theme => [tr(p.lang, k) for k in THEME_KEYS]
         .Own => [x.name.clone() for x in READY_OWN]
         .Size => ["$x%" for x in SIZES]
@@ -162,6 +164,7 @@ pub fn pref_now(m: Model, s: Setting) -> Option<u64> {
         .Notes => NOTE_WAYS.find_index({ x => x == p.notes.way })
         .Middle => .Some((p.notes.middle - 3).to_u64())
         .Windows => .Some(if p.auto_windows { 1 } else { 0 })
+        .Beside => .Some(if m.explain.beside { 1 } else { 0 })
         .Daily => .Some(if m.desktop_updates.automatic { 1 } else { 0 })
     }
 }
@@ -186,6 +189,7 @@ pub fn pref_msg(m: Model, s: Setting, at: u64) -> Option<Msg> {
         .Notes => Msg.UseNotes { code: (NoteNames { way: NOTE_WAYS[at], ..m.prefs.notes }).code() }
         .Middle => Msg.UseNotes { code: (NoteNames { middle: at.to_i32() + 3, ..m.prefs.notes }).code() }
         .Windows => Msg.AutoWindows
+        .Beside => Msg.ExplainBeside
         .Daily => Msg.AutoUpdate
     })
 }
@@ -194,7 +198,7 @@ pub fn pref_msg(m: Model, s: Setting, at: u64) -> Option<Msg> {
 priv fn pref_first(m: Model, s: Setting) -> Option<u64> {
     match s {
         .Section | .DriverRate | .DriverBuffer | .DriverPair => .None
-        .Guard | .Windows | .Daily | .Middle => .Some(1)
+        .Guard | .Windows | .Beside | .Daily | .Middle => .Some(1)
         .Size => .Some(2)
         // Without own colours the theme is on that was chosen before them.
         .Own => .None
@@ -271,7 +275,7 @@ priv fn appearance_lines(m: Model) -> Vec<PrefLine> {
     [
         .Set { of: .Theme }, .Set { of: .Own }
         .Buttons { all: [PrefButton { label: "Choose…", msg: Msg.Colours { msg: .Open } }, PrefButton { label: "Edit and share…", msg: Msg.UseTheme { theme: 8 } }, PrefButton { label: "Colours of tracks…", msg: Msg.Hues { msg: .Open } }] }
-        .Set { of: .Size }, .Set { of: .Language }, .Set { of: .Windows }, .Set { of: .Motion }, .Set { of: .Notes }, .Set { of: .Middle }
+        .Set { of: .Size }, .Set { of: .Language }, .Set { of: .Windows }, .Set { of: .Beside }, .Set { of: .Motion }, .Set { of: .Notes }, .Set { of: .Middle }
         .Note { text: tr(m.prefs.lang, "prefs.appearance.note") }
     ]
 }
@@ -401,7 +405,7 @@ pub fn draw_pref_lines(mut v: ui.View<Msg>, m: Model, page: Page, x: f64, y: f64
                         .Buttons { all } => draw_pref_buttons(mut v, all, x, at)
                         .Set { of } => {
                             // A switch leaves more room beside the name.
-                            draw_back(mut v, m, of, x, at, w - (if of is .Guard | .Windows | .Daily { 52.0 } else { CONTROL_W + 12.0 }))
+                            draw_back(mut v, m, of, x, at, w - (if of is .Guard | .Windows | .Beside | .Daily { 52.0 } else { CONTROL_W + 12.0 }))
                             draw_control(mut v, m, of, t, x + w - CONTROL_W, at, panel_y)
                         }
                         _ => ()
@@ -449,7 +453,7 @@ priv fn draw_control(mut v: ui.View<Msg>, m: Model, s: Setting, t: poraui.theme.
     // Neutral parts of a switch and a slider need an edge that stands out from the page.
     let strong = poraui.theme.Theme { default: pora(BUTTON_EDGE), default_hover: .Some(pora(BUTTON_EDGE)), ..t.clone() }
     match s {
-        .Guard | .Windows | .Daily => {
+        .Guard | .Windows | .Beside | .Daily => {
             let on = pref_now(m, s) == .Some(1)
             let .Some(msg) = pref_msg(m, s, 0) else { return }
             placed(mut v, "switch", x + CONTROL_W - 40.0, y + 6.0) { mut v => poraui.switch(mut v, "turn", name, on, strong, poraui.Choice { compact: true }, msg.clone()) }
@@ -541,7 +545,7 @@ priv const OTHER_PLACES: [(str, str, Page); 17] = [
 
 priv fn page_of(s: Setting) -> Page {
     match s {
-        .Theme | .Own | .Size | .Motion | .Language | .Notes | .Middle | .Windows => .Appearance
+        .Theme | .Own | .Size | .Motion | .Language | .Notes | .Middle | .Windows | .Beside => .Appearance
         .Daily => .Files
         _ => .Audio
     }

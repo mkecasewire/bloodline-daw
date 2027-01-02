@@ -1230,6 +1230,7 @@ const CALLS = {
     app_view: ['h', 'channel'],
     app_carry: ['h', 'channel'],
     app_explain: ['h', 'channel'],
+    app_explain_beside: ['h', 'channel'],
     app_room: ['h', 'channel'],
     app_clicks: ['h', 'out64'],
     app_use_clicks: ['h', 'time', 'channel', 'channels', 'channel'],

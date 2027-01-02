@@ -1515,8 +1515,10 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   with the version, your browser and the last steps, but no names, words or notes. You read it, change it, and copy or
   save it yourself. [Something went wrong…](app) See [Your first song](README.md).
 - **Ask what a knob or button does.** Point at a control, and the line at the bottom says what you hear when it goes up.
-  The buttons in the title of an instrument or effect say what they do, with their keys if you gave them any. **Explain**
-  at the bottom right turns it off. [Explain controls on or off](app) See [Your first song](README.md).
+  After a moment a card beside the control also shows its name, that sentence, the value and the shortcut. The card leaves
+  with the pointer, and **Help beside a control** in Preferences: Appearance turns it off. The buttons in the title of an
+  instrument or effect say what they do, with their keys if you gave them any. **Explain** at the bottom right turns both
+  off. [Explain controls on or off](app) See [Your first song](README.md).
 - **Find any command by typing.** Press **Ctrl+K** and type what you want to do. See [Keyboard and mouse
   shortcuts](shortcuts.md).
 - **Do several commands with one key.** Put them in order under a name, or let Bloodline write down what you do next. One
