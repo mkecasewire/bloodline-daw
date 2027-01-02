@@ -12,7 +12,7 @@ takes the marks away.
 ## January 2027
 
 - **Follow a Split through its branches.** Click an effect in a lane to open it. Scroll down a long lane to reach the rest.
-  **On** unmutes a branch and **Alone** solos it. The number is the branch gain. Drag **Border** in the settings to move a crossover.
+  **On** unmutes a branch and **Alone** solos it. The number is the branch gain. Drag a square between two lanes sideways to move a crossover.
 
 - **Try real instruments while the song plays.** Choosing another bass, piano or brass section in the panel of a
   [blood-sound instrument](each-instrument.md) no longer interrupts the music.

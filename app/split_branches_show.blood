@@ -81,4 +81,30 @@ priv fn draw_split_branches(mut v: ui.View<Msg>, m: Model, stored: session.Devic
             }
         } }
     }
+    if x.params[catalog.SPLIT_BY] == catalog.BY_FREQUENCY { draw_split_borders(mut v, m, x, w, step) }
+}
+
+// Where a border lies across the picture, from the lowest frequency to the highest.
+priv fn split_border_x(w: f64, part: f64) -> f64 { 20.0 + (w - 40.0) * part }
+
+// The borders in their order, which need not be that of the settings.
+priv fn split_borders(x: session.Device) -> Vec<u64> {
+    let all = [catalog.SPLIT_BORDERS + i for i in 0..catalog.split_branches(x.params) - 1]
+    all.sort_by { a, b => x.params[a].cmp(x.params[b]) }
+    all
+}
+
+// Between two lanes a line over all frequencies, with a handle where the border is.
+priv fn draw_split_borders(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, step: f64) {
+    let all = split_borders(x)
+    for i in 0..all.len() {
+        let index = all[i].to_u32()
+        let y = 38.0 + step * (i + 1).to_f64()
+        // The key is that of the setting, so a handle stays held while it passes another.
+        v.stack_at("border", all[i], ui.Box { w: px(w), h: .Fill }) { mut v =>
+            v.decorative()
+            block(mut v, 20.0, y, w - 40.0, 1.0, rgb(SOFT_RULE))
+            picture_handle(mut v, m, x.id, 0, split_border_x(w, m.travel_now(x, index)), y, .Some(index), .None, w - 40.0, 1.0)
+        }
+    }
 }

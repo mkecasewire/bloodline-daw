@@ -36,3 +36,27 @@ test "the tabs of Split choose how it divides" {
     r.click(0, g.x - PLOT_X + 4.0 + 3.5 * SPLIT_TAB_W, g.y - PLOT_Y + 18.0)
     assert r.m.song.device(id) is .Some(x) && x.params[catalog.SPLIT_BY] == 3.0
 }
+
+test "a border of Split is dragged sideways in the picture, in a single undo step" {
+    let r = split_rig()
+    let id = edited(r)
+    assert r.m.song.divide_split(id, catalog.SPLIT_BY.to_u32(), catalog.BY_FREQUENCY)
+    assert r.m.song.divide_split(id, catalog.SPLIT_COUNT.to_u32(), 3.0)
+    r.redraw()
+    let before = r.m.song.save()
+    let .Some(found) = r.m.song.device(id) else { assert false; return }
+    let x = found.to_owned()
+    let all = split_borders(x)
+    assert all.len() == 2 && x.params[all[0]] < x.params[all[1]]
+    let .Some(g) = r.m.picture_plot(x) else { assert false; return }
+    let (w, h) = (g.w + PLOT_X + 8.0, g.h + PLOT_Y + 20.0)
+    let y = g.y - PLOT_Y + 38.0 + (h - 38.0) / 3.0
+    let part = r.m.travel_now(x, all[0].to_u32())
+    let at = g.x - PLOT_X + split_border_x(w, part)
+    r.drag(0, (at, y), (at + 0.1 * (w - 40.0), y))
+    let .Some(now) = r.m.song.device(id) else { assert false; return }
+    let moved = now.to_owned()
+    assert std.f64.abs(r.m.travel_now(moved, all[0].to_u32()) - part - 0.1) < 0.02
+    assert moved.params[all[1]] == x.params[all[1]]
+    assert r.m.song.undo() && r.m.song.save() == before
+}
