@@ -13,6 +13,17 @@ test "the usual tuning lies on all twelve marks" {
     }
 }
 
+test "the usual fifth is the key a fifth above the root" {
+    let tones = octave_tones(plain_places(), 60)
+    assert tones.len() == 12 && tones[0].key == 60 && tones[7].key == 67
+    for i in 0..tones.len() {
+        for j in (i + 1)..tones.len() {
+            let heard = (tones[j].key.to_f64() - tones[i].key.to_f64()) * 100.0
+            assert (heard - step_cents(tones[i].cents, tones[j].cents)).abs() < 0.05
+        }
+    }
+}
+
 test "a pure fifth says 3:2" {
     let m = Model.new(1440.0, 900.0)
     on_tuning(mut m, .Choose { index: 5 })

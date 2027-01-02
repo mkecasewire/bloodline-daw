@@ -76,9 +76,12 @@ pub fn octave_tones(places: [f64], root: u32) -> Vec<TuningTone> {
         if place < 0.0 { continue }
         let cents = folded_cents(place, base)
         if out.view_of().find_index({ t => (t.cents - cents).abs() < 0.05 }) is .Some(i) {
-            if (key.to_i32() - start.to_i32()).abs() < (out[i].key.to_i32() - start.to_i32()).abs() {
-                out[i] = TuningTone { cents: out[i].cents, key }
-            }
+            // The octave begins at the root: the first key at or above it, and only then one below.
+            let held = out[i].key
+            let take = if key >= start {
+                held < start || key < held
+            } else { held < start && (key.to_i32() - start.to_i32()).abs() < (held.to_i32() - start.to_i32()).abs() }
+            if take { out[i] = TuningTone { cents: out[i].cents, key } }
             continue
         }
         out.push(TuningTone { cents, key })
@@ -186,6 +189,12 @@ pub fn Model.sync_tuning_look(mut m: Model) {
 
 /// Asks the host for the tones that are chosen, once for each change. The panel must be open.
 pub fn Model.sound_tuning(mut m: Model) {
+    if !(m.menu is .Tuning) {
+        if m.tuning_look.heard == -1.0 { return }
+        m.tuning_look.heard = -1.0
+        m.ask(HEAR_TUNING, -1.0)
+        return
+    }
     m.sync_tuning_look()
     let tones = octave_tones(m.tuning_places(), m.tuning_root_key())
     let now = if m.menu is .Tuning && m.live_track() != 0 {
