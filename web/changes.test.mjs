@@ -81,6 +81,13 @@ test('a playhead stays thin where it crosses a clip that changed', () => {
   assert.deepEqual(rects, [[300, 0, 301, 500], [0, 200, 901, 250], [302, 0, 303, 500]])
 })
 
+test('places close together are one rectangle if asked, and far ones are not', () => {
+  const changes = createChanges(undefined, 2000)
+  changes.next(frame([[300, 0, 1, 100], [700, 0, 5, 5]]), ['a', 'a'], 1000, 500, 1)
+  const [rects] = changes.next(frame([[310, 0, 1, 100], [700, 0, 5, 6]]), ['a', 'a'], 1000, 500, 1)
+  assert.deepEqual(rects, [[300, 0, 311, 100], [700, 0, 705, 6]])
+})
+
 test('a long waveform that moved is painted in its own place', () => {
   const page = (x) => frame([...wave, ...Array.from({ length: 700 }, (_, i) => [x + i / 2, 200, 0.5, 20 + i % 30]), ...wave])
   const rects = after(page(100), page(110))

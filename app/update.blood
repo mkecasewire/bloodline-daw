@@ -753,6 +753,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Idea { action } => on_idea(mut m, action)
         .Drummer { msg: asked } => m.on_drummer(asked)
         .Live { msg: asked } => m.on_live(asked)
+        .SynthShow { event } => m.on_synth_show(event)
         .PanelKeys { msg: asked } => m.on_panel_keys(asked)
         .ChordPads { msg: asked } => m.on_pads(asked)
         .Gamepad { msg: asked } => m.on_gamepad(asked)

@@ -76,6 +76,7 @@ pub fn step_surface(
         if stale || s.model.face.front || s.face_differs() { s.tell_other() }
     }
     if !s.model.face.front && std.mem.replace(mut s.model.face.moved, false) { s.tell_other() }
+    if !s.model.face.front && s.model.synth_moved() { s.tell_other() }
     let done = s.model.face.done
     let h = step_app(mut s.model, mut s.surface, now_ns, kind, mods, a, b)
     if s.model.face.done != done { s.tell_other() }

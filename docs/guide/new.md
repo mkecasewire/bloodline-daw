@@ -87,6 +87,9 @@ takes the marks away.
   recordings](repair.md).
 - **See how to begin in an empty place.** A new song, the launcher, the mixer, the effects of a track, notes, lyrics, songs and
   searches without a hit now say what belongs there, with a button that starts it. See [Your first song](README.md).
+- **See one note of the Synth from its start to its end.** Its window now has a chart with the level, the cutoff and the pitch,
+  and a mark that moves along while a note sounds. Point at a knob and the line that it changes becomes bold. Point at the chart,
+  or use the arrow keys there, to read the values of a moment. See [Each instrument](each-instrument.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

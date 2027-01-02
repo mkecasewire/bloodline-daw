@@ -1,0 +1,152 @@
+/// The picture of one note in the window of the Synth, against what the Synth plays and what the person does.
+namespace app;
+
+// A window with the Synth at its first settings, except for those given.
+priv fn show_rig(changes: [(u32, f64)]) -> Rig {
+    let r = synth_panel_rig(SYNTH_FACE.0, SYNTH_FACE.1, false)
+    let id = edited(r)
+    for (index, value) in changes { assert r.m.song.set_device_param(id, index, value) }
+    r.m.face = FaceNow { front: true, device: id }
+    r.redraw()
+    r
+}
+
+priv fn show_course(r: Rig, off: f64) -> NoteCourse {
+    let all: Vec<NoteCourse> = []
+    if r.m.song.device(edited(r)) is .Some(x) { all.push(r.m.note_course(x.to_owned(), off, Slide {})) }
+    all[0]
+}
+
+priv fn show_level(c: NoteCourse, t: f64) -> f64 { if c.at(t) is .Some(a) { a.level } else { 0.0 } }
+
+test "the line of a Synth note ends with the release, and the sustain lasts as long as the note" {
+    let r = show_rig([(catalog.SYNTH_ATTACK, 0.1), (catalog.SYNTH_DECAY, 0.2), (catalog.SYNTH_SUSTAIN, 0.5), (catalog.SYNTH_RELEASE, 0.4)])
+    for off in [1.5f64, 4.0] {
+        let c = show_course(r, off)
+        assert std.f64.abs(show_level(c, off) - 0.5) < 0.001 && std.f64.abs(show_level(c, 1.4) - 0.5) < 0.001
+        assert std.f64.abs(c.end() - off - 0.4) < 1.0e-9 && show_level(c, c.end()) < 0.001
+        let s = SynthShow {}
+        s.draw_course(c)
+        let .Some(data) = s.data else { assert false; return }
+        let last = data.len() - 1
+        assert last.to_f64() * s.step >= c.end() - 1.0e-9 && (last - 1).to_f64() * s.step < c.end()
+        assert data.value(SHOW_LEVEL, last) < 0.001 && data.value(SHOW_LEVEL, last / 2) > 0.45
+    }
+}
+
+test "an LFO at zero leaves the pitch of a Synth note straight" {
+    let r = show_rig([])
+    for (depth, straight) in [(0.0f64, true), (50.0, false)] {
+        assert depth == 0.0 || r.m.song.set_device_param(edited(r), catalog.SYNTH_LFO_PITCH, depth)
+        let s = SynthShow {}
+        s.draw_course(show_course(r, 1.0))
+        let .Some(data) = s.data else { assert false; return }
+        let all = true
+        for i in 0..data.len() { if std.f64.abs(data.value(SHOW_PITCH, i) - 0.5) > 1.0e-9 { all = false } }
+        assert all == straight
+    }
+}
+
+test "the lines of a Synth note are what the Synth plays" {
+    let changes: Vec<(u32, f64)> = [
+        (catalog.SYNTH_WAVE_1, 3.0), (catalog.SYNTH_MIX, 0.0), (catalog.SYNTH_CUTOFF, 20000.0), (catalog.SYNTH_RESONANCE, 0.0), (catalog.SYNTH_UNISON, 1.0)
+        (catalog.SYNTH_ATTACK, 0.1), (catalog.SYNTH_DECAY, 0.3), (catalog.SYNTH_SUSTAIN, 0.5), (catalog.SYNTH_RELEASE, 0.4)
+        (catalog.SYNTH_LFO_RATE, 3.0), (catalog.SYNTH_LFO_LEVEL, 0.6), (catalog.SYNTH_LFO_PITCH, 200.0), (catalog.SYNTH_PITCH_AMOUNT, 12.0), (catalog.SYNTH_PITCH_DECAY, 0.3)
+    ]
+    let c = show_course(show_rig(changes.view_of()), 0.6)
+    let .Some(i) = synth.Instrument.new(catalog.SYNTH, 48000.0) else { assert false; return }
+    for k in 0..catalog.param_count(catalog.SYNTH) { if catalog.param(catalog.SYNTH, k) is .Some(p) { let _ = i.set(k, p.default) } }
+    for (index, value) in changes { assert i.set(index, value) }
+    i.pass(48000)
+    assert i.note_on(69, 1.0)
+    let peaks: Vec<f64> = []
+    let (turns, wanted, before) = (0.0f64, 0.0f64, 0.0f32)
+    // Parts of 10 ms, in which the loudest value is that of the line.
+    for k in 0..90u64 {
+        if k == 60 { i.note_off(69) }
+        let (left, right) = ([0.0f32; 480], [0.0f32; 480])
+        let _ = i.render(mut left, mut right, [], [])
+        let peak = 0.0f64
+        for y in left { peak = std.f64.max(peak, y.abs().to_f64()); if before <= 0.0 && y > 0.0 { turns += 1.0 }; before = y }
+        peaks.push(peak)
+        if c.at(k.to_f64() * 0.01 + 0.005) is .Some(a) { wanted += 4.4 * std.f64.exp2(a.pitch / 12.0) }
+    }
+    let full = peaks[20] / show_level(c, 0.205)
+    for k in 2..90u64 { assert std.f64.abs(peaks[k] / full - show_level(c, k.to_f64() * 0.01 + 0.005)) < 0.06 }
+    assert std.f64.abs(turns - wanted) < 4.0
+}
+
+test "a key held on the Synth moves the marks to the end of its release, and then the picture rests" {
+    let r = show_rig([(catalog.SYNTH_RELEASE, 0.2)])
+    r.wait(3)
+    assert r.m.synth_show.view().data.is_some() && r.m.synth_show.view().now.is_none()
+    assert r.m.synth_moved()
+    r.wait(5)
+    // Silence asks for no picture.
+    assert !r.m.synth_show.view().moved && !r.m.rotor.turns
+    r.m.face.playing = r.m.track_of(edited(r))
+    r.m.live_play.held[60] = true
+    r.wait(150)
+    let at = (r.m.synth_show.view().now ?? 0).to_f64() * r.m.synth_show.view().step
+    assert std.f64.abs(at - 2.4) < 0.1 && r.m.synth_show.view().moved && r.m.rotor.turns
+    r.m.live_play.held[60] = false
+    r.wait(2)
+    let .Some(c) = r.m.synth_show.view().course else { assert false; return }
+    assert std.f64.abs(c.off - 2.4) < 0.1
+    r.wait(5)
+    assert r.m.synth_show.view().now.is_some()
+    r.wait(20)
+    assert r.m.synth_show.view().now.is_none() && !r.m.rotor.turns
+}
+
+test "pointing at a knob of the Synth makes its line bold in the same place, and the chart is heard by name" {
+    let r = show_rig([(catalog.SYNTH_LFO_FILTER, 1.0)])
+    let id = edited(r)
+    let .Some(x) = r.m.song.device(id) else { return }
+    let x = x.to_owned()
+    assert synth_lines_of(x, catalog.SYNTH_DECAY) == [true, false, false] && synth_lines_of(x, catalog.SYNTH_PITCH_AMOUNT) == [false, false, true]
+    // The LFO moves the filter alone, so its speed changes that line alone.
+    assert synth_lines_of(x, catalog.SYNTH_LFO_RATE) == [false, true, false] && synth_lines_of(x, catalog.SYNTH_LFO_2_RATE) == [false, false, false]
+    assert r.m.bold_lines(x) == [false, false, false] && r.controls("One note from its start to its end").len() == 1
+    let (left, top, w, h) = r.controls("Cutoff")[0]
+    r.move_to(0, left + w / 2.0, top + h / 2.0)
+    assert r.m.bold_lines(x) == [false, true, false]
+    r.redraw()
+    // The line below the others is no second control.
+    assert r.controls("One note from its start to its end").len() == 1
+}
+
+test "one voice of the Synth without glide starts each key anew, and a key let go ends the note though another is down" {
+    for (glide, joined) in [(0.0f64, false), (0.1, true)] {
+        let r = show_rig([(catalog.SYNTH_ONE_VOICE, 1.0), (catalog.SYNTH_GLIDE, glide), (catalog.SYNTH_RELEASE, 0.2)])
+        r.m.face.playing = r.m.track_of(edited(r))
+        r.m.live_play.held[60] = true
+        r.wait(60)
+        r.m.live_play.held[64] = true
+        r.wait(3)
+        let at = (r.m.synth_show.view().now ?? 0).to_f64() * r.m.synth_show.view().step
+        assert (at > 0.9) == joined
+        // Only the slide goes back to the key that is still down.
+        r.m.live_play.held[64] = false
+        r.wait(40)
+        assert r.m.synth_show.view().now.is_some() == joined
+    }
+}
+
+test "one voice of the Synth without glide does not go back to a longer written note under a short one" {
+    for (glide, back) in [(0.0f64, false), (0.1, true)] {
+        let r = show_rig([(catalog.SYNTH_ONE_VOICE, 1.0), (catalog.SYNTH_GLIDE, glide), (catalog.SYNTH_RELEASE, 0.1)])
+        let two = [notes.Note { start: 0.0, length: 8.0, pitch: 60 }, notes.Note { start: 1.0, length: 0.5, pitch: 64 }]
+        assert r.m.song.add_note_clip(r.m.track_of(edited(r)), "Two", 0.0, 8.0, two).is_some()
+        r.m.place(0.0, true)
+        r.wait(20)
+        assert r.m.synth_show.view().now.is_some()
+        // The short one is over now, with its release.
+        for _ in 0..90 { r.m.transport(r.m.position(), true); r.wait(1) }
+        assert r.m.synth_show.view().now.is_some() == back
+        // After a jump into the long one it is the newest.
+        r.m.transport(2.5, true)
+        r.wait(3)
+        assert r.m.synth_show.view().now.is_some()
+    }
+}

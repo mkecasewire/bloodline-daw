@@ -1065,7 +1065,7 @@ function buildStrokeBuckets(data, count, clipCount, part) {
 // `?gpu=1` in the address turns it on, to compare the two on a real graphics card.
 const wantsWebGpu = () => new URLSearchParams(globalThis.location?.search).get('gpu') === '1'
 
-export async function renderer(back, fail, overlay = null, problems) { // Bloodline
+export async function renderer(back, fail, overlay = null, problems, close) { // Bloodline
   if (wantsWebGpu() && typeof navigator !== 'undefined' && navigator.gpu) {
     let device = null
     let destroyed = false
@@ -1451,7 +1451,7 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
     return baseInterleave || ovInterleave || crossLayer
   }
   // Bloodline: paints only the rectangles that changed since the frame before.
-  const changes = createChanges()
+  const changes = createChanges(undefined, close)
   const watched = new Set()
   const draw = (frame, w, h, scale, targets = null) => {
     const clips = validCount(frame.clips, frame.clipCount, STRIDE.clip)

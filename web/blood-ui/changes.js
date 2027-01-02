@@ -54,8 +54,9 @@ const waste = (a, b) =>
   (Math.max(a[2], b[2]) - Math.min(a[0], b[0])) * (Math.max(a[3], b[3]) - Math.min(a[1], b[1])) - area(a) - area(b)
 const joined = (a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]
 
-/** A few rectangles as `[left, top, right, bottom]` in device pixels. They may cross: each is cleared before it is painted. */
-export function createRegion(width, height, most = MOST_AREA, count = MOST_RECTS) {
+/** A few rectangles as `[left, top, right, bottom]` in device pixels. They may cross: each is cleared before it is painted. Two become
+ * one where that adds no more than `close` pixels: each has a price of its own, which is more than that of a few pixels. */
+export function createRegion(width, height, most = MOST_AREA, count = MOST_RECTS, close = 0) {
   const rects = []
   return {
     rects,
@@ -70,7 +71,7 @@ export function createRegion(width, height, most = MOST_AREA, count = MOST_RECTS
       // It changes nothing then, and a cloud of dots asks this hundreds of times.
       if (rects.some((one) => one[0] <= r[0] && one[1] <= r[1] && one[2] >= r[2] && one[3] >= r[3])) return true
       rects.push(r)
-      // Joins the two that cost least while that is free or there are too many. So the playhead stays a thin line,
+      // Joins the two that cost least while they are close or there are too many. So the playhead stays a thin line,
       // apart from the meters and from a clip that it crosses.
       for (;;) {
         let first = 0, second = 0, least = Infinity
@@ -80,7 +81,7 @@ export function createRegion(width, height, most = MOST_AREA, count = MOST_RECTS
             if (more < least) { least = more; first = i; second = k }
           }
         }
-        if (least > 0 && rects.length <= count) break
+        if (least > close && rects.length <= count) break
         rects.push(joined(rects.splice(second, 1)[0], rects.splice(first, 1)[0]))
       }
       return rects.reduce((sum, one) => sum + area(one), 0) <= most * width * height
@@ -239,8 +240,8 @@ function sorted(count, floats) {
 }
 
 /** Remembers the frame before. The page and what floats above it have canvases of their own, so each is compared with itself:
- * moving through an open menu leaves the page below it alone. Layer 0 is the page and 1 what floats above it. */
-export function createChanges(now = () => performance.now()) {
+ * moving through an open menu leaves the page below it alone. Layer 0 is the page and 1 what floats above it. `close` is that of `createRegion`. */
+export function createChanges(now = () => performance.now(), close = 0) {
   let last = null
   let spare = new Uint32Array(0)
   // Whether the frame before of each layer had too many changes to look at one by one. Then the next one is not tried either.
@@ -281,7 +282,7 @@ export function createChanges(now = () => performance.now()) {
       if (!sameList(before.clips, clips)) return [null, null]
       return [0, 1].map((layer) => {
         if (before.keys[layer] !== keys[layer]) return null
-        const region = createRegion(width, height)
+        const region = createRegion(width, height, MOST_AREA, MOST_RECTS, close)
         const quad = (words, items) => {
           const floats = new Float32Array(words.buffer)
           return (at) => {

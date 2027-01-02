@@ -2721,7 +2721,7 @@ function perform(effect, argument) {
     case EFFECT.groove: return grooves(ui, argument)
     case EFFECT.keyNames: return settle(openKeyNames(ui, download, () => runCommand('Playing styles…')))
     case EFFECT.playingStyles: return settle(openPlayingStyles(ui, (on) => settings.set('stylesPlayed', on)))
-    case EFFECT.face: return settle(openFace(ui, Math.abs(argument), { automatic: argument < 0,
+    case EFFECT.face: return settle(openFace(ui, Math.abs(argument), { automatic: argument < 0, reduced: appearance.motion()[1],
       onAppError, say, update: () => update(true), listen: livePlay.listen,
       press(pitch) {
         if (appFailed) return

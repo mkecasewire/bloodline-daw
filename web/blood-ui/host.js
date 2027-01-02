@@ -1101,7 +1101,7 @@ export async function start(opts = {}) {
   }
   const [wasmRes, renRes] = await Promise.allSettled([
     opts.app ?? opts.wasmModule ?? load(opts.wasmUrl).then(r => r.arrayBuffer()), // Bloodline: compiled while the scripts load.
-    renderer(back, onDeviceLost, overlayBack, opts.problems), // Bloodline
+    renderer(back, onDeviceLost, overlayBack, opts.problems, opts.close), // Bloodline
   ])
   let destroyRenderer = renRes.status === 'fulfilled' ? renRes.value[2] : () => {}
   if (wasmRes.status === 'rejected') { destroyRenderer(); removeCreatedOverlays(); throw wasmRes.reason }

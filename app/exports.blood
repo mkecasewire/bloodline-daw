@@ -501,6 +501,7 @@ pub fn app_appearance(handle: u64, wanted: u32, theme: u32, percent: u32, motion
     if motion > 2 || !s.model.set_appearance(wanted, percent) { return false }
     s.model.prefs.motion = motion
     s.model.prefs.calm = calm
+    s.model.prefs.shown = look
     s.surface.win.prefer(if calm { .Instant } else { .Full })
     s.repaint = Repaint.of(look, s.model.prefs.apart)
     true
