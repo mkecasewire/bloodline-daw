@@ -1,0 +1,54 @@
+namespace app;
+
+test "the Clipper passes levels below the knee and bends before the ceiling" {
+    for db in [-30.0f64, -18.0, -12.0] { assert std.f64.abs(fx.clip_curve_db(db, -6.0, 50.0) - db) < 0.000001 }
+    assert fx.clip_curve_db(-6.0, -6.0, 50.0) < -6.0
+    assert std.f64.abs(fx.clip_curve_db(2.0, -6.0, 0.0) + 6.0) < 0.000001
+}
+
+test "the largest cut is the peak after Drive minus the peak that comes out, also while Hear cut plays" {
+    for (drive, hear) in [(0.0f64, 0.0f64), (6.0, 0.0), (6.0, 1.0)] {
+        let r = effects_rig()
+        add_named(mut r, "Clipper")
+        let .Some(found) = r.m.song.device(edited(r)) else { assert false; return }
+        let x = found.to_owned()
+        x.params = [-7.0, 0.0, drive, 0.0, 0.0, 1.0, hear, 100.0]
+        let .Some(d) = move fx.Device.new(catalog.CLIPPER, 48000.0) else { assert false; return }
+        for i in 0..x.params.len() { assert d.set(i.to_u32(), x.params[i]) }
+        let peak = 0.0
+        for block in 0..40u64 {
+            let left = [(0.5 * std.f64.sin(std.f64.TAU * (block * 1000 + i).to_f64() / 480.0)).to_f32() for i in 0..1000u64]
+            let right = left.clone()
+            d.process(mut left, mut right)
+            if block >= 20 { for y in left { peak = std.f64.max(peak, std.f64.abs(y.to_f64())) } }
+        }
+        let rows = [Passed { before: db_of(0.5), after: db_of(peak), cut: d.reduction().to_f64() }]
+        assert std.f64.abs(clipper_largest(rows, x) - (db_of(0.5) + drive + 7.0)) < 0.1
+        // Nothing was cut in this one, whatever Drive is now and however quiet the cut is.
+        assert clipper_largest([Passed { before: -20.0, after: -60.0, cut: 0.0 }], x) == 0.0
+    }
+}
+
+test "dragging over the Clipper chart edits the plateau and the knee separately" {
+    let r = effects_rig()
+    add_named(mut r, "Clipper")
+    let c = plot_of(r)
+    assert c.w > 0.0 && c.h > 0.0
+    let ceiling = shown_value(r, 0)
+    let knee = shown_value(r, 1)
+    let y = c.y + c.h * 0.3
+    let x = c.x + c.w * 0.9
+    r.drag(0, (x, y), (x, y + 16.0))
+    assert shown_value(r, 0) < ceiling && shown_value(r, 1) == knee
+    r.key(CTRL, 122.0)
+    assert shown_value(r, 0) == ceiling
+    r.drag(0, (c.x + c.w * 0.4, y), (c.x + c.w * 0.25, y))
+    assert shown_value(r, 1) > knee && shown_value(r, 0) == ceiling
+}
+
+test "the Clipper's picture says how much was cut in the last three seconds" {
+    let (r, id) = metered("Clipper")
+    // The peaks of a report lie 3 dB over its levels: -3 in and -7 out.
+    hear_reports(mut r, id, report_of(4.0, -6.0, -6.0, -10.0), 2)
+    assert painted_text(r).contains("Largest cut  4 dB")
+}

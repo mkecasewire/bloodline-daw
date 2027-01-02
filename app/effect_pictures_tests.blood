@@ -1,9 +1,9 @@
 /// The pictures against the effects themselves, and their handles driven with real events.
 namespace app;
 
-priv const PICTURED: [u32; 26] = [
+priv const PICTURED: [u32; 27] = [
     catalog.COMPRESSOR, catalog.GATE, catalog.LIMITER, catalog.DE_ESSER, catalog.DELAY, catalog.ECHO, catalog.REVERB, catalog.SATURATOR
-    catalog.BITCRUSHER, catalog.CHORUS, catalog.FLANGER, catalog.PHASER, catalog.TRANSIENT_SHAPER, catalog.STEREO_TOOL, catalog.SPACE, catalog.BODY, catalog.DUCKER, catalog.GRAINS, catalog.VOCODER, catalog.ROTARY, catalog.SINGBACK, catalog.WARMTH, catalog.GLITCH, catalog.BUS_GLUE, catalog.DISTORTION, catalog.SURROUND_WIDTH
+    catalog.BITCRUSHER, catalog.CHORUS, catalog.FLANGER, catalog.PHASER, catalog.TRANSIENT_SHAPER, catalog.STEREO_TOOL, catalog.SPACE, catalog.BODY, catalog.DUCKER, catalog.GRAINS, catalog.VOCODER, catalog.ROTARY, catalog.SINGBACK, catalog.WARMTH, catalog.GLITCH, catalog.BUS_GLUE, catalog.DISTORTION, catalog.SURROUND_WIDTH, catalog.CLIPPER
 ]
 
 priv fn defaults(kind: u32) -> Vec<f64> { [p.default for p in catalog.params(kind)] }

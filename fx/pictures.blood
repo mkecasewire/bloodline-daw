@@ -187,3 +187,8 @@ pub fn picture_double(v: [f64], k: u64, seconds: f64) -> (f64, f64, f64, f64) {
     let bend = 1200.0 * std.f64.ln(1.0 - far * rise * speed * DBL_PACE[k]) / std.f64.ln(2.0)
     (v[catalog.DBL_WIDTH] / 100.0 * DBL_SIDE[k], delay, v[catalog.DBL_DETUNE] * DBL_TUNE[k] + bend, v[catalog.DBL_UNEVEN] * soft)
 }
+
+/// Static wet curve of the clipper, in dB after Drive, before the true peak guard.
+pub fn clip_curve_db(input: f64, ceiling: f64, knee: f64) -> f64 {
+    20.0 * std.f64.log10(clip_mag(db_to_gain(input), db_to_gain(ceiling), knee / 100.0))
+}
