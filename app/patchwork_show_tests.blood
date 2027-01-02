@@ -10,6 +10,9 @@ priv fn feed_patch(mut r: Rig, id: u32, values: [f32], n: u64) {
     for _ in 0..n { assert r.m.measured_effect(id, values) }
 }
 
+// The page's text also holds the name of the line, which a screen reader says. Only the rest is painted.
+priv fn reason_in_box(r: Rig) -> bool { painted_text(r).replace("last three seconds, no cable", "").contains("no cable") }
+
 test "a slow wave draws its curve from the last three seconds" {
     let (r, id) = patch_show_rig()
     let kind = catalog.box_setting(0, 0)
@@ -30,7 +33,6 @@ test "a slow wave draws its curve from the last three seconds" {
     let .Some(dev) = r.m.song.device(id) else { assert false; return }
     assert patch_show_reason(r.m, dev.to_owned(), 0).is_empty()
     r.redraw()
-    assert painted_text(r).contains("no cable")
     assert !r.controls("Box 1 last three seconds").is_empty()
 }
 
@@ -45,12 +47,12 @@ test "a box without a cable stays flat and names the reason" {
     let .Some(dev) = r.m.song.device(id) else { assert false; return }
     assert patch_show_reason(r.m, dev.to_owned(), 0) == "no cable"
     r.redraw()
-    assert !painted_text(r).contains("no cable")
+    assert !reason_in_box(r)
     let (x, y, w, h) = r.control("Box 1 last three seconds, no cable")
     r.move_to(0, x + w / 2.0, y + h / 2.0)
     assert r.m.hover is .PatchShow { id: over, pad } && over == id && pad == 0
     r.redraw()
-    assert painted_text(r).contains("no cable")
+    assert reason_in_box(r)
     assert !r.controls("Box 1 last three seconds, no cable").is_empty()
 }
 
@@ -69,4 +71,19 @@ test "quiet and loud Patchwork lines share the same bounds even at a constant le
         assert !data.value(0, 3).is_finite()
         assert data.value(0, 4) == std.f64.min(1.0, y.to_f64())
     }
+}
+
+test "a pause between notes stays in the Patchwork lines, and a long one names the reason and then rests" {
+    let (r, id) = patch_show_rig()
+    r.m.effect_meters.device = id
+    feed_patch(mut r, id, [0.5f32; 16], 20)
+    for _ in 0..10 { assert r.m.measured_effect(0, []) }
+    feed_patch(mut r, id, [0.5f32; 16], 1)
+    let row = patch_show_row(r.m.effect_meters, 0)
+    assert row.len() == 31 && row[19] == 0.5 && row[20] == 0.0 && row[30] == 0.5
+    for _ in 0..PATCH_SHOW_KEPT { assert r.m.measured_effect(0, []) }
+    let .Some(dev) = r.m.song.device(id) else { assert false; return }
+    assert !patch_show_reason(r.m, dev.to_owned(), 0).is_empty()
+    r.m.stale = false
+    assert r.m.measured_effect(0, []) && !r.m.stale
 }

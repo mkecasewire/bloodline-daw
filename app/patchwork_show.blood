@@ -19,6 +19,15 @@ pub fn Model.keep_patch_show(mut m: Model, values: [f32]) {
     }
 }
 
+/// Adds silence to every box while no note sounds. False, changing nothing, once all lines are flat.
+pub fn Model.rest_patch_show(mut m: Model) -> bool {
+    let .Some(x) = m.song.device(m.effect_meters.device) else { return false }
+    if x.kind != catalog.PATCHWORK { return false }
+    if !m.effect_meters.patch_rows.is_empty() && m.effect_meters.patch_rows.all({ row => patch_show_flat(row) }) { return false }
+    m.keep_patch_show([0.0f32; 16])
+    true
+}
+
 /// The row of one box, oldest first. Empty until the engine has reported.
 pub fn patch_show_row(e: EffectMeters, b: u32) -> Vec<f32> {
     if b >= catalog.PATCH_COUNT || e.patch_rows.len() != catalog.PATCH_COUNT.to_u64() { return [] }

@@ -69,10 +69,11 @@ pub fn app_effect_meters(handle: u64, device: u32, values: [f32]) -> bool {
 pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     if m.take_heads(device, values) { return true }
     if device == 0 && values.is_empty() {
+        // Between two notes Patchwork reports nothing. Its boxes gave silence then, so their history goes on.
+        if m.rest_patch_show() { m.stale = true }
         if !m.effect_meters.values.is_empty() {
             m.effect_meters.values = []
             m.effect_meters.recent = []
-            m.effect_meters.patch_rows = []
             m.effect_meters.steady = 0
             m.stale = true
         }
