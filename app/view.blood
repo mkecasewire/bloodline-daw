@@ -276,6 +276,7 @@ priv fn status_words(m: Model) -> str {
         .Source { .. } => "Drag it onto a control to move that. Click to choose from a list."
         .Room { .. } => ROOM_HOW.clone()
         .Cable { id, socket, .. } => m.socket_hint(id, socket)
+        .PatchShow { id, pad } => m.patch_show_hint(id, pad)
         .NotesEdge => "Drag up or down to change the height of the note editor. Double-click to switch between tall and normal."
         .Fold { .. } => "Click to fold or open the track. Alt+click folds or opens all of them."
         .Knob { knob: .Send { track, to } } => m.send_hint(track, to)
