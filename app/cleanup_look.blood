@@ -1,0 +1,49 @@
+/// The six repairs, with everyday descriptions and a preview of likely trouble spots.
+namespace app
+
+priv fn cleanup_choices(mut v: ui.View<Msg>, m: Model) {
+    let hints = ["A steady hiss", "A deep hum from the mains", "Single clicks", "Noise in quiet gaps", "A room that echoes", "Flat, clipped peaks"]
+    let selected = fault_index(m.cleanup.fault)
+    v.row("faults", ui.Box { w: .Fill, h: px(153.0), gap: 8.0 }) { mut v =>
+        for base in [0u64, 3u64] {
+            let items = [poraui.Item { key: "$i", label: FAULTS[i].1.clone(), detail: hints[i].clone() } for i in base..base + 3]
+            v.col_ix(base, ui.Box { w: px(190.0) }) { mut v =>
+                let index = if selected >= base && selected < base + 3 { selected - base } else { 3u64 }
+                poraui.radio_group(mut v, "fault", items[..], index, pora_theme(m), poraui.Choice { size: .Sm, disabled: m.tool.applying }) { nav =>
+                    Msg.Cleanup { msg: .Pick { nav, base } }
+                }
+            }
+        }
+    }
+}
+
+priv fn cleanup_range(mut v: ui.View<Msg>, m: Model) {
+    let auto = m.cleanup.place.is_none()
+    let t = pora_theme(m)
+    v.row("range", ui.Box { w: .Fill, h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+        poraui.switch(mut v, "auto", "Find by itself", auto, t, poraui.Choice { size: .Sm }, Msg.Cleanup { msg: if auto { .Move { later: true, end: false } } else { .Find } })
+        if m.cleanup.place is .Some((from, to)) {
+            line(mut v, "duration", "Length", 11.0, 0, DIM_TEXT)
+            poraui.slider(mut v, "length", "Noise length in percent", ((to - from) * 100.0).to_f32(), t, poraui.Slider { min: 1.0, max: 100.0, step: 1.0, width: 140.0, show_label: false }) { amount =>
+                Msg.Cleanup { msg: .Length { fraction: amount.to_f64() / 100.0 } }
+            }
+            line(mut v, "time", "${short_number((to - from) * m.tool.dur, 2)} s", 11.0, 0, TEXT)
+        }
+    }
+}
+
+// Preview candidates from the displayed peak buckets. The worker uses the full samples.
+priv fn cleanup_peak(p: session.Peak) -> f64 { std.f64.max(p.max.to_f64(), -p.min.to_f64()) }
+
+priv fn cleanup_marks(mut v: ui.View<Msg>, c: Cleanup, peaks: [session.Peak]) {
+    let threshold = std.f64.pow(10.0, (-80.0 + 50.0 * strength(c)) / 20.0)
+    for i in 0..peaks.len() {
+        let height = cleanup_peak(peaks[i])
+        if c.fault is .Pauses && height < threshold {
+            block(mut v, i.to_f64(), 0.0, 1.0, STRIP_H, ui.Color.mix_srgb(rgb(TROUGH), rgb(ON), 0.38))
+        }
+        if c.fault is .Clicks && i > 0 && i + 1 < peaks.len() && height > 0.03 && height > 3.0 * std.f64.max(cleanup_peak(peaks[i - 1]), cleanup_peak(peaks[i + 1])) {
+            block(mut v, i.to_f64(), 0.0, 1.0, STRIP_H, rgb(LINK))
+        }
+    }
+}

@@ -191,7 +191,10 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .EffectTab { to } => if m.dock is .Some(d) { m.dock = .Some(Dock { band: to.focus(mut cmds), ..d }); m.stale = true }
         .BendRange { msg: asked } => if m.drag.is_none() { m.clear_notice(); on_bend_range(mut m, asked) }
         .ClipEffect { msg: act } => on_clip_effect(mut m, move act)
-        .Cleanup { msg: act } => on_cleanup(mut m, act)
+        .Cleanup { msg: act } => {
+            if act is .Pick { nav, .. } { let _ = nav.focus(mut cmds) }
+            on_cleanup(mut m, act)
+        }
         .SwapSound { msg: .Focus { target } } => cmds.focus(target)
         .Ride { msg: act } => on_ride(mut m, act)
         .Speakers { msg: act } => on_speakers(mut m, act)
