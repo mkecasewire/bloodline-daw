@@ -1,0 +1,181 @@
+/// The look of the album: the songs as a table, each with its loudness over time and its loudness on one scale.
+namespace app
+
+priv const ALBUM_W: f64 = 920.0
+priv const ALBUM_ROW: f64 = 36.0
+priv const ALBUM_ROWS: u64 = 5
+
+priv fn album_field(mut v: ui.View<Msg>, key: str, label: str, field: ui.TextField, what: AlbumField, w: f64) {
+    let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), color: .Some(rgb(TEXT)), corners: .Sharp, border: .Some(rgb(BUTTON_EDGE)), border_w: 1.0, pad: ui.Insets.xy(6.0, 0.0) })
+    v.text_field(key, label, field, ui.FieldSpec { w: px(w), h: px(22.0), style, font: .Some(ui.Font.sized(12.0, 0)) }, |move change| Msg.AlbumText { field: what, change })
+    v.on_key(.Escape, ui.Mods {}, Msg.Escape)
+}
+
+/// A caption whose guessed width would cut the last letter.
+priv fn album_label(mut v: ui.View<Msg>, key: str, text: str, w: f64) {
+    let style = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(DIM_TEXT)) })
+    v.text_box(key, text, px(w), px(16.0), style)
+}
+
+priv fn album_columns() -> [poraui.TableColumn; 5] {
+    [
+        // PoraUI draws these headings with a guessed width that can cut the last letter.
+        // A trailing space keeps the letters whole; the table still names the columns.
+        poraui.TableColumn { title: "Order  ", width: px(88.0), sortable: false }
+        poraui.TableColumn { title: "Title  ", width: .Fill, sortable: false }
+        poraui.TableColumn { title: "Before → after  ", width: px(148.0), sortable: false }
+        poraui.TableColumn { title: "Peak  ", width: px(88.0), sortable: false }
+        poraui.TableColumn { title: "Mark  ", width: px(96.0), sortable: false }
+    ]
+}
+
+priv fn album_spark(curve: Vec<f64>) -> poraui.ChartData {
+    let values: Vec<f64> = if curve.len() < 2 { [0.0, 0.0] } else { curve.clone() }
+    let cats = ["$i" for i in 0..values.len()]
+    poraui.ChartData.new(move cats, [poraui.ChartSeries { label: "", values: move values, color: .Some(pora(WAVE)) }], .Decimal)
+}
+
+/// Draws the album panel.
+pub fn draw_album(mut v: ui.View<Msg>, m: Model) {
+    let s: view Album = m.album_now()
+    let w = std.f64.min(ALBUM_W, std.f64.max(320.0, m.w - 16.0))
+    let h = std.f64.min(640.0, std.f64.max(360.0, m.h - 16.0))
+    let running = s.running
+    panel(mut v, m, (m.w - w) / 2.0, std.f64.max(8.0, (m.h - h) / 2.0), w, h) { mut v => v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.rect("inside", ui.Box { w: .Fill, h: .Fill })
+        v.on_click(album_msg(.Stay))
+        v.decorative()
+        v.col("album", ui.Box { w: .Fill, h: .Fill, gap: 6.0, pad: ui.Insets.all(12.0) }) { mut v =>
+            v.row("head", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
+                line(mut v, "title", "Put together an album", 13.0, ui.FACE_SEMIBOLD, TEXT)
+                v.space()
+                button(mut v, "close", "Close", .Plain, 70.0, 24.0, false, album_msg(.Close))
+            }
+            v.row("details", ui.Box { h: px(24.0), align: .Center, gap: 8.0 }) { mut v =>
+                album_label(mut v, "album", "Album", 48.0)
+                album_field(mut v, "name", "Album", s.name, .Name, if w < 640.0 { 100.0 } else { 140.0 })
+                album_label(mut v, "artist", "Artist", 44.0)
+                album_field(mut v, "artist_f", "Artist", s.artist, .Artist, if w < 640.0 { 88.0 } else { 120.0 })
+                album_label(mut v, "year", "Year", 36.0)
+                album_field(mut v, "year_f", "Year", s.year, .Year, 48.0)
+                button(mut v, "cover", "Cover", if running { .Off } else { .Plain }, 64.0, 22.0, false, album_msg(.Cover))
+                if !s.cover.is_empty() {
+                    whole_line(mut v, "cover_name", s.cover, 11.0, 0, TEXT)
+                    button(mut v, "remove_cover", "Remove cover", if running { .Off } else { .Plain }, 100.0, 22.0, false, album_msg(.RemoveCover))
+                }
+            }
+            if !s.cover_note.is_empty() { whole_line(mut v, "cover_note", s.cover_note, 11.0, 0, DIM_TEXT) }
+            v.row("add", ui.Box { h: px(24.0), align: .Center, gap: 6.0 }) { mut v =>
+                album_label(mut v, "saved", "Saved song", 80.0)
+                for song in s.songs {
+                    button(mut v, "song_${song.id}", song.name, if s.chosen == song.id { .On } else { .Plain }, 90.0, 22.0, false, album_msg(.ChooseSong { id: song.id }))
+                }
+                button(mut v, "add", "Add song", if running || s.chosen == 0 { .Off } else { .Plain }, 80.0, 22.0, false, album_msg(.AddSong))
+                button(mut v, "wavs", "Add WAVs", if running { .Off } else { .Plain }, 84.0, 22.0, false, album_msg(.AddWavs))
+            }
+            poraui.table(mut v, "songs", s.table, album_columns(), pora_theme(m), poraui.ListBox { rows: ALBUM_ROWS, row_height: ALBUM_ROW.to_f32(), checkmarks: false }, { event => album_msg(.List { event }) })
+            v.col("rows", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                if s.tracks.is_empty() { whole_line(mut v, "empty", "Add a saved song or a finished WAV.", 11.0, 0, DIM_TEXT) }
+                for i in 0..s.tracks.len() { album_song_row(mut v, m, i, running) }
+            }
+            v.row("work", ui.Box { h: px(26.0), align: .Center, gap: 8.0 }) { mut v =>
+                button(mut v, "even", "Even out", if running { .Off } else if s.even { .On } else { .Plain }, 80.0, 24.0, false, album_msg(.Even { on: !s.even }))
+                button(mut v, "measure", "Measure", if running || s.tracks.is_empty() { .Off } else { .Plain }, 80.0, 24.0, false, album_msg(.Measure))
+                button(mut v, "wav", "WAV", if running { .Off } else if s.format == "wav" { .On } else { .Plain }, 48.0, 24.0, false, album_msg(.Format { format: "wav" }))
+                button(mut v, "flac", "FLAC", if running { .Off } else if s.format == "flac" { .On } else { .Plain }, 52.0, 24.0, false, album_msg(.Format { format: "flac" }))
+                button(mut v, "mp3", "MP3", if running { .Off } else if s.format == "mp3" { .On } else { .Plain }, 48.0, 24.0, false, album_msg(.Format { format: "mp3" }))
+                button(mut v, "long", "Include one long WAV and cue sheet", if running { .Off } else if s.long { .On } else { .Plain }, 230.0, 24.0, false, album_msg(.Long { on: !s.long }))
+                v.space()
+                if running { button(mut v, "stop", "Stop", .Record, 70.0, 24.0, false, album_msg(.Stop)) }
+                button(mut v, "save", "Download ZIP", if running || s.tracks.is_empty() { .Off } else { .On }, 110.0, 24.0, false, album_msg(.Export))
+            }
+            album_length(mut v, m)
+            whole_line(mut v, "note", if s.note.is_empty() { "24-bit stereo, or MP3 at 256 kbps · 48 kHz · Even out aims for −16 LUFS and raises a song by at most 6 dB." } else { s.note }, 11.0, 0, DIM_TEXT)
+        }
+    } }
+}
+
+priv fn album_length(mut v: ui.View<Msg>, m: Model) {
+    let s: view Album = m.album_now()
+    let total = s.length()
+    let minutes = (total / 60.0).to_u64()
+    let seconds = std.f64.round(total - minutes.to_f64() * 60.0).to_u64()
+    let text = "Whole length $minutes min $seconds s"
+    v.col("length", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+        whole_line(mut v, "text", text, 12.0, ui.FACE_SEMIBOLD, TEXT)
+        // A compact disc holds 74 minutes. The mark is only for somebody who makes one.
+        if s.long {
+            let share = std.f64.clamp(total / (ALBUM_CD_MINUTES * 60.0), 0.0, 1.0).to_f32()
+            poraui.meter(mut v, "cd", "74 minutes on a CD", share, pora_theme(m), poraui.Progress { width: 280.0, height: 8.0, show_value: false })
+            if total > ALBUM_CD_MINUTES * 60.0 { whole_line(mut v, "over", "This is longer than 74 minutes.", 11.0, 0, RED) }
+        }
+    }
+}
+
+priv fn album_song_row(mut v: ui.View<Msg>, m: Model, i: u64, running: bool) {
+    let t: view AlbumTrack = m.album_now().tracks[i]
+    let n = i + 1
+    let last = i + 1 == m.album_now().tracks.len()
+    v.col_ix(i, ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+        v.row("song", ui.Box { h: px(28.0), align: .Center, gap: 6.0 }) { mut v =>
+            v.stack("drag", ui.Box { w: px(28.0), h: px(24.0) }) { mut v =>
+                value_button(mut v, "hold", "Move · $n", "↕", if running { .Off } else { .Plain }, 28.0, 22.0, ui.Font.aligned(12.0, 0, .Center), album_msg(.Stay))
+                v.on_drag { e =>
+                    if e.kind is .End {
+                        let step = ALBUM_ROW + 8.0
+                        let to = std.f64.clamp(i.to_f64() + std.f64.round(e.dy.to_f64() / step), 0.0, (m.album_now().tracks.len() - 1).to_f64()).to_u64()
+                        .Some(album_msg(.DragSong { from: i, to }))
+                    } else { .None }
+                }
+            }
+            value_button(mut v, "up", "Move up · $n", "↑", if i == 0 || running { .Off } else { .Plain }, 28.0, 22.0, ui.Font.aligned(12.0, 0, .Center), album_msg(.Move { index: i, by: -1 }))
+            value_button(mut v, "down", "Move down · $n", "↓", if last || running { .Off } else { .Plain }, 28.0, 22.0, ui.Font.aligned(12.0, 0, .Center), album_msg(.Move { index: i, by: 1 }))
+            album_field(mut v, "title", "Title · $n", t.title, .Title { index: i }, 140.0)
+            album_field(mut v, "trim", "Trim in dB · $n", t.trim, .Trim { index: i }, 52.0)
+            if t.curve.len() >= 2 {
+                poraui.sparkline(mut v, "spark", "Loudness over time · $n", album_spark(t.curve), pora_theme(m), poraui.Sparkline { width: 120.0, height: 24.0, endpoint: false, animate: false, fill: true })
+            }
+            if t.loud is .Some(loud) && loud.is_finite() {
+                poraui.meter(mut v, "meter", "", m.album_now().meter_of(loud), pora_theme(m), poraui.Progress { width: 80.0, height: 8.0, show_value: false, color: if m.album_now().far(i) { .Warning } else { .Accent } })
+            }
+            if m.album_now().far(i) {
+                let far = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_SEMIBOLD), color: .Some(rgb(MUTE)) })
+                v.text_box("far", "Far", px(32.0), px(16.0), far)
+            }
+            value_button(mut v, "remove", "Remove · $n", "Remove", if running { .Off } else { .Plain }, 72.0, 22.0, ui.Font.aligned(11.0, 0, .Center), album_msg(.Remove { index: i }))
+        }
+        let missing = m.album_now().missing_line(i)
+        if !missing.is_empty() { whole_line(mut v, "missing", missing, 11.0, 0, RED) }
+        if !t.note.is_empty() && !t.missing { whole_line(mut v, "about", t.note, 11.0, 0, DIM_TEXT) }
+        if t.can_include {
+            button(mut v, "include", "Include them · $n", if running { .Off } else if t.include { .On } else { .Plain }, 120.0, 22.0, false, album_msg(.Include { index: i, on: !t.include }))
+        }
+        if !last { album_gap_row(mut v, m, i, running) }
+    }
+}
+
+priv fn album_gap_row(mut v: ui.View<Msg>, m: Model, i: u64, running: bool) {
+    let t: view AlbumTrack = m.album_now().tracks[i]
+    let n = i + 1
+    let blend = t.gap < 0.0
+    v.row("gap", ui.Box { h: px(24.0), align: .Center, gap: 6.0 }) { mut v =>
+        album_label(mut v, "then", "Then", 36.0)
+        value_button(mut v, "pause", "Transition · $n", "Pause", if running { .Off } else if blend { .Plain } else { .On }, 64.0, 22.0, ui.Font.aligned(11.0, 0, .Center), album_msg(.Pause { index: i }))
+        button(mut v, "blend", "Blend · $n", if running { .Off } else if blend { .On } else { .Plain }, 64.0, 22.0, false, album_msg(.Blend { index: i }))
+        album_field(mut v, "seconds", "Seconds · $n", t.seconds, .Seconds { index: i }, 48.0)
+        v.stack("gap_drag", ui.Box { w: px(120.0), h: px(16.0) }) { mut v =>
+            let bg = fill(mut v, TROUGH)
+            v.rect("bar", ui.Box { w: .Fill, h: .Fill, style: bg })
+            v.describe(0, "Gap · $n")
+            v.on_drag { e =>
+                if e.kind is .Move | .End {
+                    let start = std.f64.abs(m.album_now().tracks[i].gap)
+                    let next = std.f64.clamp(start + e.dx.to_f64() / 8.0, 0.0, 30.0)
+                    .Some(album_msg(.DragGap { index: i, seconds: next }))
+                } else { .None }
+            }
+        }
+        value_button(mut v, "listen", "Listen after · $n", "Listen", if running { .Off } else { .Plain }, 64.0, 22.0, ui.Font.aligned(11.0, 0, .Center), album_msg(.Listen { index: i }))
+        album_label(mut v, "join", "Last 10 s and first 10 s", 148.0)
+    }
+}

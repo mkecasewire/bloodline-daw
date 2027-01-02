@@ -113,6 +113,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .LoopPack => draw_loop_pack(mut v, m)
         .Band => draw_band(mut v, m)
         .ConvertFiles => draw_convert_files(mut v, m)
+        .Album => draw_album(mut v, m)
         .Reaper => if m.reaper is .Some(x) { draw_reaper(mut v, m, x) }
         .Audacity => if m.audacity is .Some(x) { draw_audacity(mut v, m, x) }
         .Aaf => if m.aaf is .Some(x) { draw_aaf(mut v, m, x) }

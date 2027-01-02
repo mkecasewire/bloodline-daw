@@ -1,4 +1,531 @@
 /// The album belongs to this browser and can include songs other than the one open here.
+/// `web/album.js` keeps the list, reads the songs and writes the files. This keeps the choices and the look.
 namespace app
 
+/// Asks the page to open the list (0), add the chosen song (1), add WAV files (2), choose a cover (3),
+/// measure (4), listen to a join (5), write the ZIP (6), keep the list (7) or stop (-1).
 priv const OPEN_ALBUM: u32 = 261
+
+/// How far a song may sit from the others before it is marked, in LUFS.
+pub const ALBUM_FAR_LUFS: f64 = 4.0
+/// A compact disc holds this many minutes.
+pub const ALBUM_CD_MINUTES: f64 = 74.0
+/// The join plays this many seconds of each song.
+pub const ALBUM_JOIN_S: f64 = 10.0
+
+priv const ALBUM_MOST: u64 = 99
+priv const ALBUM_GAP_MOST: f64 = 30.0
+
+/// What the panel asks for.
+pub enum AlbumMsg {
+    Open
+    Close
+    Stay
+    ChooseSong { id: u32 }
+    AddSong
+    AddWavs
+    Cover
+    RemoveCover
+    Even { on: bool }
+    Long { on: bool }
+    Format { format: str }
+    Measure
+    Export
+    Stop
+    Move { index: u64, by: i32 }
+    Remove { index: u64 }
+    Pause { index: u64 }
+    Blend { index: u64 }
+    Listen { index: u64 }
+    /// Include tracks marked Listen first in this song.
+    Include { index: u64, on: bool }
+    /// Drag a song to another place. `to` is the place it lands.
+    DragSong { from: u64, to: u64 }
+    /// Drag the gap after a song. `seconds` is the new length, never below 0.
+    DragGap { index: u64, seconds: f64 }
+    List { event: poraui.ListEvent }
+}
+
+/// Which field is being typed.
+@derive(Copy, Eq)
+pub enum AlbumField { Name, Artist, Year, Title { index: u64 }, Trim { index: u64 }, Seconds { index: u64 } }
+
+/// One song of the album.
+pub struct AlbumTrack {
+    pub id: u32
+    pub song: u32 = 0
+    pub file: bool = false
+    pub title: ui.TextField = ui.TextField {}
+    pub trim: ui.TextField = ui.TextField {}
+    pub seconds: ui.TextField = ui.TextField {}
+    pub gap: f64 = 0.0
+    pub missing: bool = false
+    pub note: str = ""
+    pub loud: Option<f64> = .None
+    pub after: Option<f64> = .None
+    pub peak: Option<f64> = .None
+    pub curve: Vec<f64> = []
+    pub length: f64 = 0.0
+    pub can_include: bool = false
+    pub include: bool = false
+}
+
+/// A saved song that can be added.
+@derive(std.Json)
+pub struct AlbumSong { pub id: u32, pub name: str }
+
+/// The list and the choices. They stay in this browser.
+pub struct Album {
+    pub tracks: Vec<AlbumTrack> = []
+    pub songs: Vec<AlbumSong> = []
+    pub chosen: u32 = 0
+    pub name: ui.TextField = ui.TextField {}
+    pub artist: ui.TextField = ui.TextField {}
+    pub year: ui.TextField = ui.TextField {}
+    pub format: str = "wav"
+    pub long: bool = false
+    pub even: bool = true
+    pub cover: str = ""
+    pub cover_note: str = ""
+    pub note: str = ""
+    pub running: bool = false
+    pub next_id: u32 = 1
+    pub table: poraui.Collection = poraui.Collection.new([], .Single)
+    pub listen_at: u64 = 0
+}
+
+@derive(std.Json)
+priv struct AlbumTrackNews {
+    id: u32 = 0
+    song: u32 = 0
+    file: bool = false
+    title: str = ""
+    trim: f64 = 0.0
+    seconds: f64 = 0.0
+    missing: bool = false
+    note: str = ""
+    loud: Option<f64> = .None
+    after: Option<f64> = .None
+    peak: Option<f64> = .None
+    curve: Vec<f64> = []
+    length: f64 = 0.0
+    can_include: bool = false
+    include: bool = false
+}
+
+@derive(std.Json)
+priv struct AlbumNews {
+    songs: Vec<AlbumSong> = []
+    tracks: Vec<AlbumTrackNews> = []
+    name: str = ""
+    artist: str = ""
+    year: str = ""
+    format: str = "wav"
+    long: bool = false
+    even: bool = true
+    cover: str = ""
+    cover_note: str = ""
+    note: str = ""
+    running: bool = false
+    replace: bool = false
+}
+
+@derive(std.Json)
+priv struct AlbumPlanTrack {
+    id: u32
+    song: u32
+    file: bool
+    title: str
+    trim: f64
+    seconds: f64
+    include: bool = false
+}
+
+@derive(std.Json)
+/// What the page is to do.
+pub struct AlbumPlan {
+    pub action: str
+    pub listen_at: u64 = 0
+    pub chosen: u32 = 0
+    pub name: str = ""
+    pub artist: str = ""
+    pub year: str = ""
+    pub format: str = "wav"
+    pub long: bool = false
+    pub even: bool = true
+    pub cover: str = ""
+    pub songs: Vec<AlbumSong> = []
+    pub tracks: Vec<AlbumPlanTrack> = []
+}
+
+/// A fresh album with an empty table.
+pub fn Album.new() -> Album {
+    Album { table: poraui.Collection.new([], .Single) }
+}
+
+priv fn album_msg(move msg: AlbumMsg) -> Msg { Msg.Album { msg } }
+
+priv fn field_of(text: str) -> ui.TextField {
+    let field = ui.TextField {}
+    field.set(text)
+    field
+}
+
+priv fn gap_seconds(gap: f64) -> f64 { std.f64.abs(gap) }
+
+priv fn AlbumTrack.from_news(n: AlbumTrackNews) -> AlbumTrack {
+    AlbumTrack {
+        id: n.id, song: n.song, file: n.file, title: field_of(n.title), trim: field_of(short_db(n.trim))
+        seconds: field_of(short_db(gap_seconds(n.seconds))), gap: n.seconds, missing: n.missing, note: n.note.clone()
+        loud: n.loud, after: n.after, peak: n.peak, curve: n.curve.clone(), length: n.length
+        can_include: n.can_include, include: n.include
+    }
+}
+
+priv fn short_db(x: f64) -> str {
+    if !x.is_finite() { return "0" }
+    let n = std.f64.round(x * 10.0) / 10.0
+    if n == std.f64.round(n) { return "${n.to_i64()}" }
+    "$n"
+}
+
+priv fn parse_num(text: str, fallback: f64) -> f64 {
+    let n = try { std.num.parse_f64(text)? } catch { std.Malformed => fallback }
+    if n.is_finite() { n } else { fallback }
+}
+
+/// The titles in the order of the files.
+pub fn Album.titles(s: Album) -> Vec<str> {
+    [t.title.value.clone() for t in s.tracks]
+}
+
+/// The loudness the meters share: the quietest and the loudest measured song, or a usual range.
+pub fn Album.scale(s: Album) -> (f64, f64) {
+    let lo = 0.0
+    let hi = -70.0
+    let any = false
+    for t in s.tracks {
+        if t.loud is .Some(x) && x.is_finite() && x > -70.0 {
+            if !any { lo = x; hi = x; any = true } else { lo = std.f64.min(lo, x); hi = std.f64.max(hi, x) }
+        }
+    }
+    if !any { return (-30.0, -6.0) }
+    if hi - lo < 6.0 {
+        let mid = (lo + hi) / 2.0
+        return (mid - 3.0, mid + 3.0)
+    }
+    (lo - 1.0, hi + 1.0)
+}
+
+/// Where a loudness sits on the common scale, from 0 to 1.
+pub fn Album.meter_of(s: Album, loud: f64) -> f32 {
+    let (lo, hi) = s.scale()
+    if !(hi > lo) { return 0.0 }
+    std.f64.clamp((loud - lo) / (hi - lo), 0.0, 1.0).to_f32()
+}
+
+priv fn median_of(xs: Vec<f64>) -> Option<f64> {
+    if xs.is_empty() { return .None }
+    let ys = xs.clone()
+    std.slice.sort_f64(mut ys)
+    let n = ys.len()
+    if n % 2 == 1 { .Some(ys[n / 2]) } else { .Some((ys[n / 2 - 1] + ys[n / 2]) / 2.0) }
+}
+
+/// Whether this song is 4 LUFS or more from the others.
+pub fn Album.far(s: Album, index: u64) -> bool {
+    if index >= s.tracks.len() { return false }
+    let .Some(loud) = s.tracks[index].loud else { return false }
+    if !loud.is_finite() || loud <= -70.0 { return false }
+    let others: Vec<f64> = []
+    for i in 0..s.tracks.len() {
+        if i == index { continue }
+        if s.tracks[i].loud is .Some(x) && x.is_finite() && x > -70.0 { others.push(x) }
+    }
+    let .Some(mid) = median_of(others) else { return false }
+    std.f64.abs(loud - mid) >= ALBUM_FAR_LUFS
+}
+
+/// The line a missing song shows.
+pub fn Album.missing_line(s: Album, index: u64) -> str {
+    if index >= s.tracks.len() || !s.tracks[index].missing { return "" }
+    let title = s.tracks[index].title.value.clone()
+    if s.tracks[index].note.is_empty() { "$title is missing. This song is no longer saved here." } else { s.tracks[index].note.clone() }
+}
+
+/// Seconds of the album, with the gaps.
+pub fn Album.length(s: Album) -> f64 {
+    let total = 0.0
+    for i in 0..s.tracks.len() {
+        total += std.f64.max(0.0, s.tracks[i].length)
+        if i + 1 < s.tracks.len() { total += s.tracks[i].gap }
+    }
+    total
+}
+
+/// Rebuilds the table so that its order is that of the files.
+pub fn Album.fill_table(mut s: Album) {
+    let items: Vec<poraui.Item> = []
+    for i in 0..s.tracks.len() {
+        let t: view AlbumTrack = s.tracks[i]
+        let n = i + 1
+        let order = if n < 10 { "0$n" } else { "$n" }
+        let before = if t.loud is .Some(x) && x.is_finite() { short_db(x) } else { "—" }
+        let after = if t.after is .Some(x) && x.is_finite() { short_db(x) } else { "" }
+        let loud = if !after.is_empty() && before != "—" { "$before → $after" } else { before }
+        let peak = if t.peak is .Some(x) && x.is_finite() { short_db(x) } else { "—" }
+        let mark = if t.missing { "Missing" } else if s.far(i) { "Far" } else { "" }
+        items.push(poraui.Item {
+            key: "${t.id}", label: order, cells: [t.title.value.clone(), loud, peak, mark]
+            status: if t.missing { .Some(.Danger) } else if s.far(i) { .Some(.Warning) } else { .None }
+        })
+    }
+    s.table.replace(move items)
+}
+
+/// The album of this model. It sits in a box so that `State` stays small enough to swap.
+pub fn Model.album_now(m: Model) -> view Album { m.album.view() }
+
+priv fn Model.album_keep(mut m: Model) {
+    let held: [Album] = m.album.view_of_mut()
+    held[0].fill_table()
+    m.stale = true
+    m.ask(OPEN_ALBUM, 7.0)
+}
+
+priv fn Model.album_move(mut m: Model, from: u64, to: u64) {
+    let held: [Album] = m.album.view_of_mut()
+    let n = held[0].tracks.len()
+    if from >= n || to >= n || from == to { return }
+    let track = held[0].tracks.remove(from) catch { std.NotFound { .. } => return }
+    let _ = held[0].tracks.insert(to, track) catch { std.NotFound { .. } => return }
+    m.album_keep()
+}
+
+/// Opens the panel, or handles a click in it.
+pub fn Model.on_album(mut m: Model, msg: AlbumMsg, mut cmds: ui.Cmds<Msg>) {
+    m.stale = true
+    if !(msg is .Open | .Close) { m.menu = .Album }
+    match msg {
+        .Open => {
+            m.finish_edit()
+            m.menu = .Album
+            m.ask(OPEN_ALBUM, 0.0)
+        }
+        .Close => {
+            if m.album_now().running { m.ask(OPEN_ALBUM, -1.0) }
+            let held: [Album] = m.album.view_of_mut()
+            held[0].running = false
+            m.menu = .None
+        }
+        .Stay => ()
+        .ChooseSong { id } => {
+            let held: [Album] = m.album.view_of_mut()
+            held[0].chosen = id
+        }
+        .AddSong => if m.album_now().chosen != 0 && m.album_now().tracks.len() < ALBUM_MOST { m.ask(OPEN_ALBUM, 1.0) }
+        .AddWavs => if m.album_now().tracks.len() < ALBUM_MOST { m.ask(OPEN_ALBUM, 2.0) }
+        .Cover => m.ask(OPEN_ALBUM, 3.0)
+        .RemoveCover => {
+            let held: [Album] = m.album.view_of_mut()
+            held[0].cover = ""
+            held[0].cover_note = ""
+            m.ask(OPEN_ALBUM, 7.0)
+        }
+        .Even { on } => {
+            let held: [Album] = m.album.view_of_mut()
+            held[0].even = on
+            m.album_keep()
+        }
+        .Long { on } => {
+            let held: [Album] = m.album.view_of_mut()
+            held[0].long = on
+            m.ask(OPEN_ALBUM, 7.0)
+        }
+        .Format { format } => if format == "wav" || format == "flac" || format == "mp3" {
+            let held: [Album] = m.album.view_of_mut()
+            held[0].format = format.clone()
+            m.ask(OPEN_ALBUM, 7.0)
+        }
+        .Measure => if !m.album_now().tracks.is_empty() && !m.album_now().running {
+            let held: [Album] = m.album.view_of_mut()
+            held[0].running = true
+            m.ask(OPEN_ALBUM, 4.0)
+        }
+        .Export => if !m.album_now().tracks.is_empty() && !m.album_now().running {
+            let held: [Album] = m.album.view_of_mut()
+            held[0].running = true
+            m.ask(OPEN_ALBUM, 6.0)
+        }
+        .Stop => if m.album_now().running { m.ask(OPEN_ALBUM, -1.0) }
+        .Move { index, by } => {
+            let to = index.to_i64() + by.to_i64()
+            if to >= 0 { m.album_move(index, to.to_u64()) }
+        }
+        .Remove { index } => if index < m.album_now().tracks.len() {
+            let held: [Album] = m.album.view_of_mut()
+            let _ = held[0].tracks.remove(index) catch { std.NotFound { .. } => return }
+            m.album_keep()
+        }
+        .Pause { index } => if index < m.album_now().tracks.len() {
+            let held: [Album] = m.album.view_of_mut()
+            held[0].tracks[index].gap = gap_seconds(held[0].tracks[index].gap)
+            held[0].tracks[index].seconds.set(short_db(held[0].tracks[index].gap))
+            m.album_keep()
+        }
+        .Blend { index } => if index < m.album_now().tracks.len() {
+            let held: [Album] = m.album.view_of_mut()
+            let s = std.f64.max(1.0, gap_seconds(held[0].tracks[index].gap))
+            held[0].tracks[index].gap = -s
+            held[0].tracks[index].seconds.set(short_db(s))
+            m.album_keep()
+        }
+        .Listen { index } => if index + 1 < m.album_now().tracks.len() && !m.album_now().running {
+            let held: [Album] = m.album.view_of_mut()
+            held[0].listen_at = index
+            held[0].running = true
+            m.ask(OPEN_ALBUM, 5.0)
+        }
+        .Include { index, on } => if index < m.album_now().tracks.len() {
+            let held: [Album] = m.album.view_of_mut()
+            held[0].tracks[index].include = on
+            m.album_keep()
+        }
+        .DragSong { from, to } => m.album_move(from, to)
+        .DragGap { index, seconds } => if index < m.album_now().tracks.len() {
+            let held: [Album] = m.album.view_of_mut()
+            let s = std.f64.clamp(seconds, 0.0, ALBUM_GAP_MOST)
+            held[0].tracks[index].gap = if held[0].tracks[index].gap < 0.0 { -std.f64.max(1.0, s) } else { s }
+            held[0].tracks[index].seconds.set(short_db(gap_seconds(held[0].tracks[index].gap)))
+            m.album_keep()
+        }
+        .List { event } => {
+            // Sorting would change the order of the files. The table keeps that order.
+            if event is .Sort { .. } { return }
+            let held: [Album] = m.album.view_of_mut()
+            let _ = held[0].table.apply(event, mut cmds)
+        }
+    }
+}
+
+/// Types into a field of the album.
+pub fn Model.type_album(mut m: Model, field: AlbumField, change: ui.FieldChange) {
+    if m.album_now().running { return }
+    m.stale = true
+    let held: [Album] = m.album.view_of_mut()
+    match field {
+        .Name => { let _ = held[0].name.apply_change(change) }
+        .Artist => { let _ = held[0].artist.apply_change(change) }
+        .Year => { let _ = held[0].year.apply_change(change) }
+        .Title { index } => if index < held[0].tracks.len() { let _ = held[0].tracks[index].title.apply_change(change) }
+        .Trim { index } => if index < held[0].tracks.len() { let _ = held[0].tracks[index].trim.apply_change(change) }
+        .Seconds { index } => if index < held[0].tracks.len() {
+            let _ = held[0].tracks[index].seconds.apply_change(change)
+            let s = std.f64.clamp(parse_num(held[0].tracks[index].seconds.value, 0.0), 0.0, ALBUM_GAP_MOST)
+            held[0].tracks[index].gap = if held[0].tracks[index].gap < 0.0 { -(if s == 0.0 { 1.0 } else { s }) } else { s }
+        }
+    }
+    held[0].fill_table()
+    m.ask(OPEN_ALBUM, 7.0)
+}
+
+/// Takes in the list, the songs and what measuring found. False if it cannot be read.
+pub fn Model.album_news(mut m: Model, json: [u8]) -> bool {
+    let news = std.json.decode_bytes<AlbumNews>(json) catch { std.json.Bad { .. } => return false }
+    m.stale = true
+    let held: [Album] = m.album.view_of_mut()
+    if !news.songs.is_empty() || news.replace {
+        held[0].songs = news.songs.clone()
+        if held[0].chosen == 0 && !held[0].songs.is_empty() { held[0].chosen = held[0].songs[0].id }
+    }
+    if news.replace {
+        held[0].tracks = [AlbumTrack.from_news(t) for t in news.tracks]
+        held[0].name.set(news.name)
+        held[0].artist.set(news.artist)
+        held[0].year.set(news.year)
+        held[0].format = if news.format == "flac" || news.format == "mp3" { news.format.clone() } else { "wav" }
+        held[0].long = news.long
+        held[0].even = news.even
+        held[0].cover = news.cover.clone()
+        held[0].cover_note = news.cover_note.clone()
+        let most = 0u32
+        for t in news.tracks { most = std.num.max(most, t.id) }
+        held[0].next_id = most + 1
+    } else {
+        for n in news.tracks {
+            for t in mut held[0].tracks {
+                if t.id != n.id { continue }
+                t.missing = n.missing
+                t.note = n.note.clone()
+                t.loud = n.loud
+                t.after = n.after
+                t.peak = n.peak
+                t.curve = n.curve.clone()
+                if n.length > 0.0 { t.length = n.length }
+                if !n.title.is_empty() && t.title.value.is_empty() { t.title.set(n.title) }
+                if n.can_include { t.can_include = true }
+                if n.can_include { t.include = n.include }
+            }
+        }
+    }
+    if !news.replace && !news.cover.is_empty() {
+        held[0].cover = news.cover.clone()
+        held[0].cover_note = news.cover_note.clone()
+    }
+    if !news.note.is_empty() || news.replace { held[0].note = news.note.clone() }
+    held[0].running = news.running
+    held[0].fill_table()
+    true
+}
+
+/// What the page is to do, as JSON. Empty if the panel is closed.
+pub fn Model.album_plan(m: Model) -> str {
+    let album = m.album_now()
+    if !(m.menu is .Album) && !album.running { return "" }
+    std.json.encode(AlbumPlan {
+        action: "", listen_at: album.listen_at, chosen: album.chosen
+        name: album.name.value.clone(), artist: album.artist.value.clone(), year: album.year.value.clone()
+        format: album.format.clone(), long: album.long, even: album.even, cover: album.cover.clone()
+        songs: album.songs.clone()
+        tracks: [AlbumPlanTrack {
+            id: t.id, song: t.song, file: t.file, title: t.title.value.clone()
+            trim: std.f64.clamp(parse_num(t.trim.value, 0.0), -24.0, 12.0), seconds: t.gap, include: t.include
+        } for t in album.tracks]
+    })
+}
+
+/// The wheel over the panel scrolls the table.
+pub fn Model.wheel_album(mut m: Model, dy: f64) -> bool {
+    let rows = m.wheel_rows(dy, 36.0)
+    let offset = m.album_now().table.scroll_offset() + rows.to_f32() * 36.0
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    let held: [Album] = m.album.view_of_mut()
+    let _ = held[0].table.apply(.Scroll { offset: std.f32.max(0.0, offset), smooth: false }, mut cmds)
+    m.stale = true
+    true
+}
+
+/// Whether the album panel is open.
+@export("app_album_takes")
+pub fn app_album_takes(handle: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.menu is .Album
+}
+
+/// The list and the choices as JSON.
+@export("app_album_plan")
+pub fn app_album_plan(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let len = out.len()
+    copy_text(s.model.album_plan(), mut out[0..len])
+}
+
+/// Hears about the songs, the measuring and the work as JSON.
+@export("app_album_news")
+pub fn app_album_news(handle: u64, json: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.album_news(json)
+}

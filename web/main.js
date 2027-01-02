@@ -3,7 +3,7 @@ import { acceptFiles, besideProject, coverOverlays, desktop, desktopCopies, desk
 import { createScrub } from './scrub.js'
 import { appModule } from './app-module.js'
 import { copyChapters, copyDetails } from './chapters.js'
-import { openAlbum } from './album.js'
+import { albumApp, createAlbumPanel } from './album.js'
 import { convertApp, createConvertFiles } from './convert-files.js'
 import { createChordSound } from './chord-sound.js'
 import { liveStems } from './stems.js'
@@ -1928,6 +1928,11 @@ const listenFirst = createListenFirst({
     use: (ids) => !!lend(ui.exports, [Uint32Array.from(ids)], (ptr, length) => ui.exports.app_use_marks(ui.handle, ptr, length)),
   },
 })
+const albumPanel = createAlbumPanel({
+  app: albumApp(() => (appFailed ? null : ui)), store, marks: listenFirst.forExport,
+  get context() { return audio.context() },
+  withHiddenApp, loadInto, get x() { return ui.exports }, loadEngine, download,
+})
 /** What only the second output has, and whether it has the whole mix too. */
 function readSecond() {
   const [whole, ...marks] = pull(ui.exports, Uint32Array, (ptr, length) => ui.exports.app_second(ui.handle, ptr, length))
@@ -2693,7 +2698,7 @@ function perform(effect, argument) {
         current: () => ui?.handle,
         transport: () => ({ playing: heardPlaying, position: songPosition + (heardPlaying ? audio.clock().currentTime - songSeen : 0) }),
       })))
-    case EFFECT.album: return openAlbum({ store, marks: listenFirst.forExport, context: audio.context(), withHiddenApp, loadInto, x: ui.exports, loadEngine, download })
+    case EFFECT.album: return settle(albumPanel.perform(argument))
     case EFFECT.credits: return settle(openCredits(ui, download))
     case EFFECT.giveAway: return giveAway()
     case EFFECT.songMix: return settle(openSongMix({

@@ -3933,6 +3933,13 @@ silent, and on any other track only the clips of clicks are. Making the click ag
 nothing else. A mixed track that is frozen or goes through a plugin is one sound with the click in it, and the export says so. Tracks, stems
 and project files keep the clicks.
 
+## The album
+
+"Put together an album…" opens a Blood panel (`app/album.blood`, `app/album_look.blood`). Request `261` asks the page to open the list (0),
+add the chosen song (1), add WAV files (2), choose a cover (3), measure (4), listen to a join (5), write the ZIP (6), keep the list (7) or
+stop (-1). `web/album.js` keeps the files, reads the songs and writes the ZIP, as before. The table follows the order of the files. A song
+4 LUFS from the others is marked. A missing song is a line that says so.
+
 ## Converting files
 
 "Convert files…" uses request `310` to choose files (0), convert the list (1), stop (-1), or forget one file (its id and 1) or all (-2).

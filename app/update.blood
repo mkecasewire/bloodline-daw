@@ -112,6 +112,8 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .ExportText { detail, change } => if m.menu is .Export { m.type_export(detail, change) }
         .Convert { msg: asked } => if m.drag.is_none() { m.on_convert(asked) }
         .ConvertText { change } => if m.menu is .ConvertFiles { m.type_convert(change) }
+        .Album { msg: asked } => if m.drag.is_none() { m.on_album(asked, mut cmds) }
+        .AlbumText { field, change } => if m.menu is .Album { m.type_album(field, change) }
         .LoopPack { msg: asked } => if m.drag.is_none() { m.on_loop_pack(asked) }
         .Band { msg: asked } => if m.drag.is_none() { m.on_band(asked) }
         .LoopPackText { field, change } => if m.menu is .LoopPack { m.type_loop_pack(field, change) }
@@ -782,7 +784,10 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Tuner => m.ask(OPEN_TUNER, 0.0)
         .Sing { id } => m.ask(OPEN_TUNER, id.to_f64() + 1.0)
         .TellFault => m.ask(TELL_FAULT, 0.0)
-        .OpenAlbum => m.ask(OPEN_ALBUM, 0.0)
+        .OpenAlbum => {
+            let album_cmds: ui.Cmds<Msg> = ui.Cmds.new()
+            m.on_album(.Open, mut album_cmds)
+        }
         .OpenCredits => m.ask(OPEN_CREDITS, 0.0)
         .GiveAway => m.ask(GIVE_AWAY, 0.0)
         .OpenSongMix => m.ask(OPEN_SONG_MIX, 0.0)

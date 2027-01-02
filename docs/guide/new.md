@@ -1185,6 +1185,10 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   set…](app) See [Put together an album](album.md).
 - **Put together an album.** Listen to the joins, even out the loudness and download numbered files together. [Put
   together an album…](app) Each file has the ISRC and the credits of its song. See [Put together an album](album.md).
+- **See whether the songs of an album fit together.** Each song shows its loudness over time and its loudness on one
+  scale. A song that is far from the others is marked. Drag a song or a gap, and hear the last ten seconds of one with
+  the first ten of the next. The whole length is below, with a mark at 74 minutes if you make a CD. [Put together an
+  album…](app) See [Put together an album](album.md).
 - **Finish a song for release.** Choose a loudness and compare before and after. [Finish for release…](app) See
   [Finish for release](finish.md).
 - **Take an arrangement to Ableton Live 12.** Save a set with its recordings and optional sound beside the notes.

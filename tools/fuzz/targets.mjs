@@ -1075,6 +1075,9 @@ const CALLS = {
     app_convert_files_takes: ['h'],
     app_convert_files_plan: ['h', 'out8'],
     app_convert_files_news: ['h', 'text'],
+    app_album_takes: ['h'],
+    app_album_plan: ['h', 'out8'],
+    app_album_news: ['h', 'text'],
     app_loop_pack_plan: ['h', 'out8'],
     app_loop_pack_input: ['h', 'channel', 'out64'],
     app_loop_pack_midi: ['h', 'channel', 'out8'],
@@ -1248,7 +1251,7 @@ const OPENERS = {
 }
 const CLOSERS = Object.fromEntries(Object.keys(OPENERS).map((name) => [name === 'open_surface' ? 'close_surface' : name.replace(/open$/, 'close'), true]))
 // The codes for a handle that is not open. All others give nothing, 0 or -1.
-const NOT_OPEN = { bl_plan: 1, bl_launch: 1, bl_flac_dec_step: 3 }
+const NOT_OPEN = { bl_plan: 1, bl_launch: 1, bl_flac_dec_step: 3, app_live_octave: -2 }
 for (const [name, { calls, opens, closes, chains }] of Object.entries(SOUNDS)) {
   CALLS[name] = calls
   Object.assign(OPENERS, opens)

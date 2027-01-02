@@ -1,0 +1,59 @@
+/// The album table, the mark of a song that is far from the others, and a missing song.
+namespace app
+
+priv fn album_rig(titles: [str]) -> Rig {
+    let r = Rig.new()
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    r.m.on_album(.Open, mut cmds)
+    let tracks: Vec<AlbumTrackNews> = []
+    for i in 0..titles.len() {
+        tracks.push(AlbumTrackNews { id: i.to_u32() + 1, title: titles[i].clone(), trim: 0.0, seconds: 0.0 })
+    }
+    assert r.m.album_news(std.bytes.of_str(std.json.encode(AlbumNews {
+        replace: true, even: true, format: "wav", tracks: move tracks
+        songs: [AlbumSong { id: 1, name: "Demo song" }]
+    })))
+    r.redraw()
+    r
+}
+
+priv fn album_loud(mut r: Rig, index: u64, loud: f64) {
+    let held: [Album] = r.m.album.view_of_mut()
+    held[0].tracks[index].loud = .Some(loud)
+    held[0].fill_table()
+}
+
+test "the order of the table is that of the files" {
+    let r = album_rig(["C", "A", "B"])
+    assert r.m.album_now().titles() == ["C", "A", "B"]
+    assert r.m.album_now().table.item(0) is .Some(row) && row.label == "01" && row.cells[0] == "C"
+    assert r.m.album_now().table.item(1) is .Some(row) && row.label == "02" && row.cells[0] == "A"
+    assert r.m.album_now().table.item(2) is .Some(row) && row.label == "03" && row.cells[0] == "B"
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    r.m.on_album(.Move { index: 0, by: 1 }, mut cmds)
+    assert r.m.album_now().titles() == ["A", "C", "B"]
+    assert r.m.album_now().table.item(0) is .Some(row) && row.cells[0] == "A"
+}
+
+test "a song that is 4 LUFS louder is marked" {
+    let r = album_rig(["Quiet", "Also quiet", "Loud"])
+    album_loud(mut r, 0, -16.0)
+    album_loud(mut r, 1, -16.2)
+    album_loud(mut r, 2, -12.0)
+    r.redraw()
+    assert !r.m.album_now().far(0) && !r.m.album_now().far(1) && r.m.album_now().far(2)
+    assert r.m.album_now().table.item(2) is .Some(row) && row.cells[1] == "-12" && row.cells[3] == "Far"
+    assert r.m.album_now().table.item(0) is .Some(row) && row.cells[1] == "-16" && row.cells[3] == ""
+}
+
+test "a missing song is a line that says so" {
+    let r = album_rig(["Lost", "Kept"])
+    let held: [Album] = r.m.album.view_of_mut()
+    held[0].tracks[0].missing = true
+    held[0].fill_table()
+    r.redraw()
+    let line = r.m.album_now().missing_line(0)
+    assert line.contains("missing") && line.contains("Lost")
+    assert r.m.album_now().missing_line(1).is_empty()
+    assert r.m.album_now().table.item(0) is .Some(row) && row.cells[3] == "Missing"
+}
