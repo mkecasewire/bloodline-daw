@@ -27,6 +27,7 @@ priv fn has_drawing(kind: u32) -> bool {
         || kind == catalog.GRAINS
         || kind == catalog.SPECTRAL
         || kind == catalog.AROUND
+        || kind == catalog.SINGBACK
 }
 
 /// Whether the picture is the level in against the level out.
@@ -220,6 +221,7 @@ priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Devic
             else if x.kind == catalog.ROTARY { draw_rotary(mut v, m, x, g.w, g.h) }
             else if x.kind == catalog.SPECTRAL { freeze_field_show(mut v, m, m.heard(stored), g.w, g.h) }
             else if x.kind == catalog.AROUND { around_head_show(mut v, m, stored, g.w, g.h) }
+            else if x.kind == catalog.SINGBACK { draw_sing_back(mut v, m, x, g.w, g.h) }
             else { draw_rounds(mut v, m, g, x) }
         }
         if has_levels(x.kind) || x.kind == catalog.AROUND { v.on_input(|move e| { pointer(m, e, .Curve) }) }

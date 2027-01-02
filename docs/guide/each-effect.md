@@ -274,6 +274,9 @@ does the same with headphones. Put it before **Amp** or **Distortion**, play one
 - With **Only with pedal** on, notes are held only while **Pedal down** is on, even after the string is silent. Right-click
   **Pedal down**, choose **Move with a macro…** and assign the macro to your MIDI pedal, or draw the pedal as automation.
 
+The picture beside the settings shows what it holds. The large drop is the note, and the small ones are its overtones, each as large as
+it sounds now. The one that the note climbs to has its name. Below them it says when it waits for the pedal.
+
 It holds one note. From a chord it takes the strongest. Very short notes and noise start nothing. What you play always stays, and the
 sum is never more than 3 dB louder than what you played.
 
