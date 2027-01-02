@@ -126,11 +126,13 @@ priv fn numbers_behind(kind: u32) -> u64 {
 /// opened since then and for which part of that time it was open; for Bad line 1 when a packet was missing since then, else 0;
 /// for a chorus, flanger or phaser the place in its round, from 0 to 1; for Wooden body the frequency that it takes out now.
 /// For a sampler or a granular instrument it writes where each voice or grain is in the recording, from 0 to 1. See `synth.Instrument.heads`.
+/// For an instrument from an SF2, SFZ or other file it writes the zones that sound, see `synth.Instrument.zones_now`.
 pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
     if e.watch.is_empty() { return 0 }
     for p in mut e.players {
         if p.id != e.watch[0].id || p.stale { continue }
         if p.kind == synth.PATCHWORK { return p.instrument.read_patch(mut out) }
+        if p.kind == synth.SAMPLED { return p.instrument.zones_now(mut out) }
         if p.kind != synth.SAMPLER && p.kind != synth.GRANULAR { continue }
         let .Some(r) = recording(e.samples, p.places[0]) else { return 0 }
         return p.instrument.heads(r.left.len(), mut out)

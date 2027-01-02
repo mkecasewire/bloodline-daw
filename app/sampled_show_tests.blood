@@ -1,0 +1,128 @@
+/// What the window of an SF2, SFZ or other sampled instrument says about the zones that sound.
+namespace app;
+
+// A soft and a loud zone below middle C, each with a style, and two in turn from it on. The third recording is used twice.
+priv fn sampled_show_rig() -> (Model, u32) {
+    let (w, h) = SAMPLED_FACE
+    let m = Model.new(w, h)
+    let zones = [
+        multisample.Zone { key_high: 59, velocity_high: 63, style: .Some((24, 24)) }, multisample.Zone { recording: 1, key_high: 59, velocity_low: 64, style: .Some((25, 25)) }
+        multisample.Zone { recording: 2, key_low: 60, round_length: 2, group: 3 }, multisample.Zone { recording: 2, key_low: 60, round_length: 2, round_place: 1, group: 3, loop_kind: .Always }
+    ]
+    let id = sampled_show_device(mut m, zones)
+    (m, id)
+}
+
+priv fn sampled_show_device(mut m: Model, zones: [multisample.Zone]) -> u32 {
+    let samples = [add_tone(mut m, 4000), add_tone(mut m, 4100), add_tone(mut m, 4200)]
+    let words: Vec<f64> = []
+    for z in zones { multisample.push_zone(mut words, z, 48000.0, .None) }
+    let track = m.song.add_track("Keys") ?? 0
+    let id = m.song.set_sampled(track, words, samples) ?? 0
+    m.face.device = id
+    m.sync_sampled_show()
+    m.check_watch()
+    id
+}
+
+priv fn sampled_show_clear(m: Model) -> u64 { [f for f in m.sampled_show[0].fields() if f.left].len() }
+
+priv fn sampled_show_press(mut m: Model, msg: SampledShowMsg) {
+    let cmds: ui.Cmds<Msg> = ui.Cmds.new()
+    m.on_sampled_show(msg, mut cmds)
+}
+
+test "a note lights exactly the zones that the instrument plays, and the table names them" {
+    let (m, id) = sampled_show_rig()
+    assert m.effect_meters.device == id && m.sampled_show[0].lit().is_empty()
+    m.stale = false
+    assert m.measured_effect(id, [1.0f32, 48.0, 5.0]) && m.stale
+    let lit = m.sampled_show[0].lit()
+    assert lit.len() == 1 && (lit[0].low, lit[0].high, lit[0].soft, lit[0].hard) == (0, 59, 64.0, 127.0)
+    assert m.sampled_show[0].table.total() == 1 && m.sampled_show[0].table.item(0) is .Some(x) && x.cells[1] == "64 to 127"
+    sampled_show_press(mut m, .Tell)
+    assert m.notice == "Playing now, C3: tone, keys C-1 to B3, loudness 64 to 127, no loop, release 0 s."
+    // A note that is held draws nothing new.
+    m.stale = false
+    assert m.measured_effect(id, [1.0f32, 48.0, 5.0]) && !m.stale
+    // Silence darkens the field and leaves the name.
+    assert m.measured_effect(0, []) && m.stale && m.sampled_show[0].lit().is_empty() && m.sampled_show[0].table.total() == 1
+    for bad in [[4.0f32, 48.0, 5.0], [0.0, 129.0, 5.0], [0.5, 48.0, 5.0], [std.f32.NAN, 48.0, 5.0]] { assert !m.measured_effect(id, bad) }
+    assert !m.measured_effect(id, [1.0f32, 48.0]) && !m.measured_effect(id + 1, [1.0f32, 48.0, 5.0])
+}
+
+test "a key whose zones take turns shows what was chosen one after the other, until another key is struck" {
+    let (m, id) = sampled_show_rig()
+    for (zone, press) in [(2.0f32, 1.0f32), (3.0, 2.0), (2.0, 3.0)] { assert m.measured_effect(id, [zone, 60.0, press]) }
+    assert m.sampled_show[0].turns.len() == 3 && m.sampled_show[0].turn == "turn 1 of 2"
+    for press in 4..9u32 { assert m.measured_effect(id, [2.0f32, 60.0, press.to_f32()]) }
+    assert m.sampled_show[0].turns.len() == SAMPLED_TURNS
+    assert m.measured_effect(id, [0.0f32, 48.0, 20.0])
+    assert m.sampled_show[0].turns.is_empty() && m.sampled_show[0].turn.is_empty()
+}
+
+test "the filters of a sampled instrument turn the other zones pale and leave the song as it is" {
+    let (m, id) = sampled_show_rig()
+    let revision = m.song.revision()
+    assert m.sampled_show[0].fields().len() == 3 && sampled_show_clear(m) == 3
+    // Loudnesses: 0 to 63, 0 to 127 and 64 to 127. The zones of the upper keys reach into each of them.
+    let soft = m.sampled_show[0].layers.find_index({ a => a == (0u8, 63u8) })
+    sampled_show_press(mut m, .Only { filter: 0, choice: soft })
+    assert sampled_show_clear(m) == 2
+    sampled_show_press(mut m, .Only { filter: 2, choice: .Some(0) })
+    assert sampled_show_clear(m) == 1
+    // A zone that is pale still lights when it plays.
+    assert m.measured_effect(id, [1.0f32, 48.0, 5.0]) && m.sampled_show[0].lit().len() == 1
+    for filter in [0u64, 2, 9] { sampled_show_press(mut m, .Only { filter, choice: .None }) }
+    assert sampled_show_clear(m) == 3 && m.song.revision() == revision
+    // Few choices all stand in the line.
+    assert m.sampled_show[0].line(0).1 == 3 && m.sampled_show[0].line(1).1 == 0
+}
+
+test "the window of a sampled instrument with 2,000 zones reads them once and draws no more fields than before" {
+    let m = Model.new(SAMPLED_FACE.0, SAMPLED_FACE.1)
+    let zones = [multisample.Zone { recording: (i % 3).to_u64(), key_low: (i % 100).to_u8(), key_high: (i % 100).to_u8(), velocity_low: (i / 100 * 6).to_u8(), velocity_high: (i / 100 * 6 + 5).to_u8(), group: i.to_i64() } for i in 0..2000u32]
+    let id = sampled_show_device(mut m, zones)
+    assert m.sampled_show[0].rows.len() == 2000 && m.sampled_show[0].fields().len() == MOST_BOXES && m.sampled_show[0].layers.len() == SAMPLED_LAYERS
+    // Another setting does not read them again: a filter would begin anew.
+    sampled_show_press(mut m, .Only { filter: 0, choice: .Some(1) })
+    assert m.song.set_device_param(id, catalog.SAMPLED_LEVEL, 0.5)
+    m.sync_sampled_show()
+    assert m.sampled_show[0].only[0] == .Some(1) && m.sampled_show[0].revision == m.song.revision()
+    // All groups can be reached.
+    let seen = 0u64
+    for _ in 0..2000 {
+        seen += m.sampled_show[0].line(2).1
+        sampled_show_press(mut m, .More { filter: 2 })
+        if m.sampled_show[0].first[2] == 0 { break }
+    }
+    assert seen == 2000
+    m.face.device = 0
+    m.sync_sampled_show()
+    assert m.sampled_show.is_empty()
+}
+
+test "the filters and the table of a sampled instrument have names for the keyboard and a screen reader" {
+    let h = open_surface(1280.0, 720.0, false)
+    assert app_face_open(h, studio_add(h, catalog.SAMPLED), SAMPLED_FACE.0.to_f32(), SAMPLED_FACE.1.to_f32(), true) && app_face_front(h, 1)
+    let header = [0u32; 32]
+    for now in 1..4u64 { let _ = step_surface(h, now, 0, 0, 0, 0, mut header) }
+    let bytes = Vec.filled<u8>(60000, 0)
+    let said = std.text.from_utf8_lossy(bytes[..read_surface_names(h, mut bytes).to_u64()])
+    assert said.contains("What plays") && said.contains("Style: Long") && said.contains("Style: all zones")
+    assert close_surface(h)
+}
+
+test "leaving a sampled instrument darkens its zones but keeps the last recording" {
+    let (m, id) = sampled_show_rig()
+    assert m.measured_effect(id, [1.0f32, 48.0, 5.0]) && m.sampled_show[0].lit().len() == 1
+    assert m.song.set_device_on(id, false)
+    m.sync_sampled_show()
+    m.stale = false
+    m.check_watch()
+    assert m.stale && m.sampled_show[0].lit().is_empty()
+    let _ = m.measured_effect(0, [])
+    m.sync_sampled_show()
+    sampled_show_press(mut m, .Tell)
+    assert m.notice == "Played last, C3: tone, keys C-1 to B3, loudness 64 to 127, no loop, release 0 s."
+}

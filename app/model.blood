@@ -499,6 +499,8 @@ pub enum Msg {
     Tracker { msg: TrackerMsg }
     Time { msg: TimeMsg }
     Sampled { msg: SampledMsg }
+    /// What the window of a sampled instrument shows; see `on_sampled_show`.
+    SampledShow { msg: SampledShowMsg }
     Zones { msg: ZonesMsg }
     /// For the key of the song; see `on_song_key`.
     SongKey { msg: SongKeyMsg }
@@ -1063,6 +1065,8 @@ pub struct Model {
     pub fitting: PhaseFitting = PhaseFitting {}
     /// The picture of the open Sampler or Granular.
     pub sample_view: SampleView = SampleView {}
+    /// One while the window of a sampled instrument is open, else none. In a list, because the whole state must stay small.
+    pub sampled_show: Vec<SampledShow> = []
     pub ideas: Ideas = Ideas {}
     pub drummer: Drummer = Drummer {}
     pub fills: DrumFills = DrumFills {}

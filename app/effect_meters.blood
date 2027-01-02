@@ -57,13 +57,15 @@ pub struct EffectMeters {
     pub copies: MovingCopies = MovingCopies {}
 }
 
-priv fn watch_instrument(kind: u32) -> bool { kind == catalog.PATCHWORK || has_sample_view(kind) }
+priv fn watch_instrument(kind: u32) -> bool { kind == catalog.PATCHWORK || kind == catalog.SAMPLED || has_sample_view(kind) }
 
-/// Asks the host for the open effect, sample heads or Patchwork lamps.
+/// Asks the host for the open effect, sample heads, zones or Patchwork lamps.
 pub fn Model.check_watch(mut m: Model) {
     let open = if m.ears.device != 0 { m.ears.device } else if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.on && (if d.instrument { watch_instrument(x.kind) } else { catalog.is_effect(x.kind) }) { x.id }
         else if m.song.device(m.face.device) is .Some(x) && x.on && watch_instrument(x.kind) { x.id } else { 0u32 }
     if open == m.effect_meters.device { return }
+    // No further silence report will reach a sampled instrument once the watch moves.
+    if !m.sampled_show.is_empty() { let _ = m.take_zones(0, []) }
     m.effect_meters = EffectMeters { device: open }
     m.learning = NoiseLearning {}
     m.fitting = PhaseFitting {}
@@ -82,6 +84,7 @@ pub fn app_effect_meters(handle: u64, device: u32, values: [f32]) -> bool {
 /// See `app_effect_meters`.
 pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     if m.take_heads(device, values) { return true }
+    if m.song.device(m.effect_meters.device) is .Some(x) && x.kind == catalog.SAMPLED { return m.take_zones(device, values) }
     if device == 0 && values.is_empty() {
         if !m.effect_meters.values.is_empty() {
             m.effect_meters.values = []

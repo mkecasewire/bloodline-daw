@@ -347,6 +347,7 @@ pub fn app_face_open(handle: u64, device: u32, width: f32, height: f32, reduced:
     s.model.face.device = device
     s.model.check_mix_view()
     s.model.check_watch()
+    s.model.sync_sampled_show()
     s.model.face.bow_phase = 0.0
     s.model.face.strumming = StrumMotion {}
     s.model.chip_show = ChipShow {}

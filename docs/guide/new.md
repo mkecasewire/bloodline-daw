@@ -100,6 +100,9 @@ takes the marks away.
   see how the filter moves during a note.
 - **Look through and hear the waves of your own table.** **Own table…** of the [Wavetable](each-instrument.md) shows where the
   recording was cut, all waves one behind the other, and in red where the tone jumps. A slider plays each wave.
+- **See which recording plays now in an SF2 or SFZ instrument.** Its window lights the zones that sound and names them in a table, with their
+  keys, loudness, loop and release. Filters for loudness, playing style and group turn the others pale, and a key whose recordings take turns
+  shows what it chose. See [SF2, SFZ and other sampled instruments](soundfonts.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

@@ -1,0 +1,374 @@
+/// Which recordings of a sampled instrument sound now. The engine says which zones it plays; the window lights them over the keyboard and
+/// names them in a table, and filters turn the others pale.
+namespace app;
+
+/// What a person does with the table and the filters.
+@derive(Copy)
+pub enum SampledShowMsg {
+    Row { event: poraui.ListEvent }
+    /// Writes what the table has in the bottom line.
+    Tell
+    /// Shows only the zones of this choice of a filter, or all of them.
+    Only { filter: u64, choice: Option<u64> }
+    /// Goes to the next choices of a filter that has too many for one line.
+    More { filter: u64 }
+}
+
+// What the window needs of a zone.
+@derive(Copy)
+priv struct SampledRow {
+    recording: u64
+    keys: (u8, u8)
+    loud: (u8, u8)
+    group: i64
+    style: Option<(u8, u8)>
+    loops: multisample.LoopKind
+    trigger: multisample.Trigger
+    release: f64
+    round: (u64, u64)
+    chance: (f64, f64)
+}
+
+// A voice of the engine. The zones of one press of a key share `press`.
+@derive(Copy, Eq)
+priv struct SampledVoice { zone: u64, key: u32, press: u64 }
+
+/// The zones of the instrument in the window, and what sounds.
+pub struct SampledShow {
+    priv device: u32
+    priv revision: u64
+    priv words: Vec<f64>
+    priv samples: Vec<u32>
+    priv rows: Vec<SampledRow>
+    priv ends: (i32, i32)
+    /// The choices of each filter: the lowest and highest loudness, the key of a playing style, the number of a group.
+    priv layers: Vec<(u8, u8)>
+    priv styles: Vec<(i32, str)>
+    priv groups: Vec<i64>
+    /// The choice of each filter, in this order, and the first one in its line.
+    priv only: [Option<u64>; 3] = [.None; 3]
+    priv first: [u64; 3] = [0; 3]
+    priv voices: Vec<SampledVoice> = []
+    /// The last key that was struck.
+    priv key: Option<u32> = .None
+    /// What was chosen for it one after the other, if its zones take turns, and how.
+    priv turns: Vec<str> = []
+    priv turn: str = ""
+    priv table: poraui.Collection
+}
+
+priv const SAMPLED_FILTERS: [str; 3] = ["Loudness", "Style", "Group"]
+// With more loudnesses than this they are put together in equal parts.
+priv const SAMPLED_LAYERS: u64 = 8
+priv const SAMPLED_NOTHING: str = "Play a key to see which recordings it uses."
+priv const SAMPLED_TURNS: u64 = 4
+
+// The space behind each word keeps its last letter whole: a browser draws some words a little wider than PoraUI makes their box.
+fn sampled_columns() -> [poraui.TableColumn; 5] {
+    [
+        poraui.TableColumn { title: "Recording\u{A0}", sortable: false }, poraui.TableColumn { title: "Keys\u{A0}", width: px(92.0), sortable: false }
+        poraui.TableColumn { title: "Loudness\u{A0}", width: px(86.0), sortable: false }, poraui.TableColumn { title: "Loop\u{A0}", width: px(96.0), sortable: false }
+        poraui.TableColumn { title: "Release\u{A0}", width: px(88.0), sortable: false }
+    ]
+}
+
+/// Reads the zones when the window opens and when they change, not for each picture.
+fn Model.sync_sampled_show(mut m: Model) {
+    let id = m.face.device
+    let revision = m.song.revision()
+    if !m.sampled_show.is_empty() && m.sampled_show[0].device == id && m.sampled_show[0].revision == revision { return }
+    let made: Vec<SampledShow> = []
+    if id != 0 && m.song.device(id) is .Some(x) && x.kind == catalog.SAMPLED {
+        if !m.sampled_show.is_empty() && m.sampled_show[0].device == id && m.sampled_show[0].samples == x.samples && m.sampled_show[0].words[..] == x.zones() {
+            m.sampled_show[0].revision = revision
+            return
+        }
+        made.push(sampled_show_of(x, revision))
+    }
+    m.sampled_show = move made
+}
+
+priv fn sampled_show_of(x: session.Device, revision: u64) -> SampledShow {
+    let rows: Vec<SampledRow> = []
+    let layers: Vec<(u8, u8)> = []
+    let groups: Vec<i64> = []
+    if multisample.read_zones(x.zones()) is .Some((zones, _)) {
+        for p in zones {
+            let z: view multisample.Zone = p.zone
+            let loud = (z.velocity_low, z.velocity_high)
+            if layers.len() <= SAMPLED_LAYERS && !layers.contains(loud) { layers.push(loud) }
+            if !groups.contains(z.group) { groups.push(z.group) }
+            rows.push(SampledRow {
+                recording: z.recording, keys: (z.key_low, z.key_high), loud, group: z.group, style: z.style, loops: z.loop_kind, trigger: z.trigger
+                release: z.amp.release, round: (z.round_place, z.round_length), chance: (z.random_low, z.random_high)
+            })
+        }
+    }
+    if layers.len() > SAMPLED_LAYERS { layers = [((16 * i).to_u8(), (16 * i + 15).to_u8()) for i in 0..8u32] }
+    layers.sort_by { a, b => a.0.cmp(b.0) }
+    groups.sort_by { a, b => a.cmp(b) }
+    SampledShow {
+        device: x.id, revision, words: x.zones().to_vec(), samples: x.samples.clone(), ends: zone_ends(x) ?? (48, 72), rows: move rows, layers: move layers, styles: style_keys(x), groups: move groups
+        table: poraui.Collection.new([], .None)
+    }
+}
+
+// The names of the choices of a filter. One choice alone is none.
+priv fn SampledShow.choices(s: SampledShow, filter: u64) -> Vec<str> {
+    let out: Vec<str> = match filter {
+        0 => [if a.0 == a.1 { "${a.0}" } else { "${a.0} to ${a.1}" } for a in s.layers]
+        1 => [a.1.clone() for a in s.styles]
+        _ => [if a == 0 { "None" } else { "$a" } for a in s.groups]
+    }
+    if out.len() < 2 { out.clear() }
+    out
+}
+
+// Whether the filters leave a zone. One without a playing style sounds in all of them.
+priv fn SampledShow.leaves(s: SampledShow, z: SampledRow) -> bool {
+    if s.only[0] is .Some(i) && i < s.layers.len() && (z.loud.1 < s.layers[i].0 || z.loud.0 > s.layers[i].1) { return false }
+    if s.only[1] is .Some(i) && i < s.styles.len() && z.style is .Some((low, high)) && (s.styles[i].0 < low.to_i32() || s.styles[i].0 > high.to_i32()) { return false }
+    !(s.only[2] is .Some(i) && i < s.groups.len() && z.group != s.groups[i])
+}
+
+/// Takes which zones sound, see `synth.Instrument.zones_now`. None for device 0 say that nothing does. False, changing nothing, for another
+/// device or numbers that are no zones.
+fn Model.take_zones(mut m: Model, device: u32, values: [f32]) -> bool {
+    if device != m.effect_meters.device && !(device == 0 && values.is_empty()) { return false }
+    for x in values { if !(x >= 0.0 && x < 16_777_216.0 && x == std.f32.floor(x)) { return false } }
+    if values.len() % 3 != 0 { return false }
+    // The panel below the song asks for the same instrument and shows none of this.
+    if m.sampled_show.is_empty() || device != 0 && m.sampled_show[0].device != device { return true }
+    let voices: Vec<SampledVoice> = []
+    for i in 0..values.len() / 3 {
+        let (zone, key) = (values[3 * i].to_u64(), values[3 * i + 1].to_u32())
+        // The engine may still have the zones from before a change.
+        if zone >= m.sampled_show[0].rows.len() || key > 128 { return false }
+        voices.push(SampledVoice { zone, key, press: values[3 * i + 2].to_u64() })
+    }
+    voices.sort_by { a, b => if a.press == b.press { a.zone.cmp(b.zone) } else { b.press.cmp(a.press) } }
+    if voices == m.sampled_show[0].voices { return true }
+    m.stale = true
+    let newest: Option<SampledVoice> = .None
+    for v in voices { if newest.is_none() && !m.sampled_show[0].voices.contains(v) { newest = .Some(v) } }
+    // What sounded last stays in the table when it is silent.
+    if !voices.is_empty() {
+        let items: Vec<poraui.Item> = []
+        let seen: Vec<u64> = []
+        for v in voices { if !seen.contains(v.zone) { seen.push(v.zone); items.push(m.sampled_item(v.zone)) } }
+        m.sampled_show[0].table.replace(move items)
+    }
+    if newest is .Some(n) {
+        let names: Vec<str> = []
+        let how: str = ""
+        for v in voices {
+            if v.press != n.press { continue }
+            let z = m.sampled_show[0].rows[v.zone]
+            if z.round.1 > 1 { how = "turn ${z.round.0 + 1} of ${z.round.1}" } else if z.chance != (0.0, 1.0) { if how.is_empty() { how = "by chance" } } else { continue }
+            names.push(m.sampled_recording(v.zone))
+        }
+        if m.sampled_show[0].key != .Some(n.key) { m.sampled_show[0].turns.clear() }
+        m.sampled_show[0].key = .Some(n.key)
+        m.sampled_show[0].turn = how
+        if !names.is_empty() {
+            m.sampled_show[0].turns.push(std.text.join(names, " + "))
+            let count = m.sampled_show[0].turns.len()
+            if count > SAMPLED_TURNS { m.sampled_show[0].turns = m.sampled_show[0].turns[count - SAMPLED_TURNS..].to_vec() }
+        }
+    }
+    m.sampled_show[0].voices = move voices
+    true
+}
+
+// Recordings are named after their sound, as "Grand Piano: C4 soft". The window has the sound's name in its title.
+priv fn Model.sampled_recording(m: Model, zone: u64) -> str {
+    let s: view SampledShow = m.sampled_show[0]
+    let k = s.rows[zone].recording
+    if k >= s.samples.len() { return "Missing" }
+    let name = if m.song.sample(s.samples[k]) is .Some(x) { x.name.clone() } else { return "Missing" }
+    let at = name.find(": ") catch { NotFound => return name }
+    name[at + 2..].clone()
+}
+
+priv fn Model.sampled_item(m: Model, zone: u64) -> poraui.Item {
+    let z = m.sampled_show[0].rows[zone]
+    let keys = if z.keys.0 == z.keys.1 { m.pitch_text(z.keys.0.to_i32()) } else { "${m.pitch_text(z.keys.0.to_i32())} to ${m.pitch_text(z.keys.1.to_i32())}" }
+    let loud = if z.loud.0 == z.loud.1 { "${z.loud.0}" } else { "${z.loud.0} to ${z.loud.1}" }
+    let loops = match z.loops { .Off | .FromFile => "No loop", .OneShot => "To the end", .Always => "Loop", .UntilRelease => "While held" }
+    let release = if z.trigger == .Release { "On release" } else { "${short_number(z.release, 2)} s" }
+    poraui.Item { key: "$zone", label: sampled_cut(m.sampled_recording(zone), 140.0), cells: [keys, loud, loops, release] }
+}
+
+priv fn sampled_cut(text: str, room: f64) -> str {
+    if text_width(text) * 12.0 / 11.0 <= room { text.clone() } else { "${cut_name(text, (room - 14.0) * 10.0 / 12.0)}…" }
+}
+
+fn Model.on_sampled_show(mut m: Model, msg: SampledShowMsg, mut cmds: ui.Cmds<Msg>) {
+    if m.sampled_show.is_empty() { return }
+    match msg {
+        .Row { event } => { let _ = m.sampled_show[0].table.apply(event, mut cmds) }
+        .Tell => m.notice = m.sampled_told()
+        .Only { filter, choice } => if filter < 3 { m.sampled_show[0].only[filter] = choice }
+        .More { filter } => if filter < 3 {
+            let count = m.sampled_show[0].choices(filter).len()
+            let next = m.sampled_show[0].first[filter] + m.sampled_show[0].line(filter).1
+            m.sampled_show[0].first[filter] = if next >= count { 0 } else { next }
+        }
+    }
+}
+
+// Drawing
+
+priv fn sampled_chip_w(text: str) -> f64 { text_width(text) + 24.0 }
+
+// The room of a filter in the line, and how many of its choices fit into it from the first one on.
+fn SampledShow.line(s: SampledShow, filter: u64) -> (f64, u64) {
+    let parts = [f for f in 0..3u64 if !s.choices(f).is_empty()].len()
+    let room = SAMPLED_FILTER_W / std.num.max(1, parts).to_f64()
+    let all = s.choices(filter)
+    let left = room - 62.0 - sampled_chip_w("All") - 16.0
+    // Without "More…" if all of them fit.
+    let whole: f64 = 0.0
+    for x in all { whole += sampled_chip_w(sampled_cut(x, 110.0)) + 4.0 }
+    if whole <= left { return (room, all.len()) }
+    left -= sampled_chip_w("More…") + 4.0
+    let count: u64 = 0
+    for i in s.first[filter]..all.len() {
+        left -= sampled_chip_w(sampled_cut(all[i], 110.0)) + 4.0
+        if left < 0.0 && count > 0 { break }
+        count += 1
+    }
+    (room, count)
+}
+
+/// The filters in one line, `SAMPLED_FILTER_W` wide.
+fn draw_sampled_filters(mut v: ui.View<Msg>, m: Model) {
+    if m.sampled_show.is_empty() { return }
+    let s: view SampledShow = m.sampled_show[0]
+    let t = pora_theme(m)
+    v.row("filters", ui.Box { w: px(SAMPLED_FILTER_W), h: px(20.0) }) { mut v =>
+        let any = false
+        for f in 0..3u64 {
+            let all = s.choices(f)
+            if all.is_empty() { continue }
+            any = true
+            let (room, count) = s.line(f)
+            v.row_ix(f, ui.Box { w: px(room), h: px(20.0), gap: 4.0 }) { mut v =>
+                v.stack("name", ui.Box { w: px(58.0), h: px(20.0) }) { mut v => write(mut v, SAMPLED_FILTERS[f], 0.0, 3.0, 58.0, 14.0, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) }
+                sampled_chip(mut v, t, 0, "All", "${SAMPLED_FILTERS[f]}: all zones", s.only[f].is_none(), SampledShowMsg.Only { filter: f, choice: .None })
+                for i in s.first[f]..s.first[f] + count { sampled_chip(mut v, t, i + 1, sampled_cut(all[i], 110.0), "${SAMPLED_FILTERS[f]}: ${all[i]}", s.only[f] == .Some(i), SampledShowMsg.Only { filter: f, choice: .Some(i) }) }
+                if count < all.len() { sampled_chip(mut v, t, all.len() + 1, "More…", "More choices for ${SAMPLED_FILTERS[f]}", false, SampledShowMsg.More { filter: f }) }
+            }
+        }
+        if !any { v.stack("none", ui.Box { w: .Fill, h: px(20.0) }) { mut v => write(mut v, "All zones have the same loudness, style and group.", 0.0, 3.0, 500.0, 14.0, TEXT, ui.Font.sized(11.0, 0)) } }
+    }
+}
+
+priv fn sampled_chip(mut v: ui.View<Msg>, t: poraui.theme.Theme, key: u64, text: str, name: str, on: bool, msg: SampledShowMsg) {
+    v.stack_ix(key, ui.Box { w: .Hug, h: px(20.0) }) { mut v =>
+        v.stack("look", ui.Box { w: .Hug, h: px(20.0) }) { mut v =>
+            v.decorative()
+            poraui.chip(mut v, "chip", "\u{A0}$text\u{A0}", t, poraui.Chip { color: if on { .Accent } else { .Default }, variant: if on { .Primary } else { .Secondary }, size: .Sm })
+        }
+        // A chip is only a label. The browser's keyboard and a screen reader find a button.
+        v.button_box("press", name, .Fill, .Fill, sampled_press(mut v), Msg.SampledShow { msg })
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+    }
+}
+
+// A button that lies over what it belongs to.
+priv fn sampled_press(mut v: ui.View<Msg>) -> ui.StyleId {
+    let over: Option<ui.Color> = .Some(rgb(TEXT).with_alpha(0.08))
+    v.style(ui.Style { font: ui.Font.sized(0.0, 0), corners: .Capsule, bg: .Some(ui.Color.clear()), hover_bg: over, pressed_bg: over })
+}
+
+priv fn Model.sampled_title(m: Model) -> str {
+    let s: view SampledShow = m.sampled_show[0]
+    let count = s.table.total()
+    if count == 0 { return "What plays" }
+    let key = if s.key is .Some(k) { if k < 128 { ", ${m.pitch_text(k.to_i32())}" } else { ", started by a controller" } } else { "" }
+    "${if s.voices.is_empty() { "Played last" } else { "Playing now" }}$key${if count > 4 { ", $count zones" } else { "" }}"
+}
+
+// The whole table in words.
+priv fn Model.sampled_told(m: Model) -> str {
+    let s: view SampledShow = m.sampled_show[0]
+    if s.table.total() == 0 { return SAMPLED_NOTHING }
+    let rows = [if s.table.item(i) is .Some(x) { "${x.label}, keys ${x.cells[0]}, loudness ${x.cells[1]}, ${std.text.lower(x.cells[2])}, release ${x.cells[3]}" } else { "" } for i in 0..s.table.total()]
+    "${m.sampled_title()}: ${std.text.join(rows, "; ")}."
+}
+
+/// The table of what sounds or sounded last, 536 wide and 184 high.
+fn draw_sampled_table(mut v: ui.View<Msg>, m: Model) {
+    if m.sampled_show.is_empty() { return }
+    let s: view SampledShow = m.sampled_show[0]
+    v.stack("sounding", ui.Box { w: px(536.0), h: px(184.0) }) { mut v =>
+        let title = m.sampled_title()
+        write(mut v, title, 0.0, 0.0, 536.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+        v.button_box("read", title, px(536.0), px(17.0), sampled_press(mut v), Msg.SampledShow { msg: .Tell })
+        v.describe(0, m.sampled_told())
+        if s.table.total() == 0 { write(mut v, SAMPLED_NOTHING, 0.0, 22.0, 536.0, 15.0, TEXT, ui.Font.sized(11.0, 0)); return }
+        placed(mut v, "zones", 0.0, 20.0) { mut v =>
+            poraui.table(mut v, "table", s.table, sampled_columns(), pora_theme(m), poraui.ListBox { width: px(536.0), row_height: 28.0, rows: 4, checkmarks: false }, { event => Msg.SampledShow { msg: .Row { event } } })
+        }
+    }
+}
+
+/// What a key that has several zones in turn or by chance chose one after the other, the newest below. 380 wide and 82 high.
+fn draw_sampled_turns(mut v: ui.View<Msg>, m: Model) {
+    if m.sampled_show.is_empty() || m.sampled_show[0].turns.is_empty() { return }
+    let s: view SampledShow = m.sampled_show[0]
+    v.stack("turns", ui.Box { w: px(380.0), h: px(82.0) }) { mut v =>
+        let key = if s.key is .Some(k) && k < 128 { " by ${m.pitch_text(k.to_i32())}" } else { "" }
+        write(mut v, "Chosen$key${if s.turn.is_empty() { "" } else { ", ${s.turn}" }}", 0.0, 0.0, 380.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+        for i in 0..s.turns.len() {
+            write(mut v, sampled_cut(s.turns[i], 370.0), 0.0, 19.0 + 15.0 * i.to_f64(), 380.0, 14.0, TEXT, ui.Font.sized(11.0, if i + 1 == s.turns.len() { ui.FACE_SEMIBOLD } else { 0 }))
+        }
+    }
+}
+
+// A field of the picture: the lowest and highest key, the softest and hardest stroke, and whether the filters leave it.
+@derive(Copy)
+priv struct SampledField { low: i32, high: i32, soft: f64, hard: f64, left: bool }
+
+priv fn field_of(z: SampledRow, left: bool) -> SampledField { SampledField { low: z.keys.0.to_i32(), high: z.keys.1.to_i32(), soft: z.loud.0.to_f64(), hard: z.loud.1.to_f64(), left } }
+
+priv fn SampledField.size(f: SampledField) -> f64 { (f.high - f.low + 1).to_f64() * (f.hard - f.soft + 1.0) }
+
+/// The fields of the zones, each range once, in the order to draw them: first the pale ones, and the large ones before the small, so that
+/// none hides a smaller one.
+fn SampledShow.fields(s: SampledShow) -> Vec<SampledField> {
+    let places: Map<u64, u64> = Map.new()
+    let out: Vec<SampledField> = []
+    for z in s.rows {
+        if z.keys.0 > z.keys.1 || z.loud.0 > z.loud.1 { continue }
+        let place = ((z.keys.0.to_u64() * 128 + z.keys.1.to_u64()) * 128 + z.loud.0.to_u64()) * 128 + z.loud.1.to_u64()
+        let left = s.leaves(z)
+        if places.lookup(place) is .Some(i) { if left { out[i].left = true }; continue }
+        places.insert(place, out.len())
+        out.push(field_of(z, left))
+    }
+    out.sort_by { a, b => if a.left == b.left { b.size().cmp(a.size()) } else if a.left { .Greater } else { .Less } }
+    let pale = [f for f in out if !f.left]
+    let clear = [f for f in out if f.left]
+    let most = [f for f in pale[..std.num.min(pale.len(), MOST_BOXES)]]
+    for f in clear[..std.num.min(clear.len(), MOST_BOXES)] { most.push(f) }
+    most
+}
+
+/// The lowest and the highest key with a zone.
+fn SampledShow.ends(s: SampledShow) -> (i32, i32) { s.ends }
+
+/// The fields that sound now, each once.
+fn SampledShow.lit(s: SampledShow) -> Vec<SampledField> {
+    let seen: Vec<u64> = []
+    for v in s.voices { if !seen.contains(v.zone) { seen.push(v.zone) } }
+    [field_of(s.rows[i], true) for i in seen]
+}
+
+// What the unlit picture depends on, besides the song.
+fn SampledShow.filtered(s: SampledShow) -> u64 {
+    let out: u64 = 1
+    for x in s.only { out = mix(out, if x is .Some(i) { i + 1 } else { 0 }) }
+    out
+}

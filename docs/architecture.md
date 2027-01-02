@@ -1773,6 +1773,9 @@ a second it shows both ends and does not move.
 For a Sampler or Granular whose panel is open, `bl_watched` writes instead where each voice or grain is in the recording, from 0 to 1. Behind each
 voice of a Sampler stands how loud its note is now, by its envelope, velocity and **Level**, also from 0 to 1.
 Nothing is written while it is silent.
+For an instrument from an SF2, SFZ or other file it writes three numbers for each voice that sounds: the place of its zone in the list of
+zones, its key, 128 for a zone that a controller started, and a number that the zones of one press share. A voice that is being stolen or
+choked is not among them, and nothing is written in silence.
 For an open Patchwork it returns 16 linear levels in box order, or nothing at rest. Each audio box gives its largest absolute
 sample across voices since the previous full read, including unconnected outputs. Envelopes, slow waves, steps and chance
 give the highest current value across sounding voices, with bipolar controls mapped to 0 through 1.

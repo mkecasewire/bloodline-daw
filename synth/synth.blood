@@ -1077,6 +1077,15 @@ pub fn Instrument.heads(i: Instrument, frames: u64, mut out: [f32]) -> u64 {
     0
 }
 
+/// The zones that an instrument from an SF2, SFZ or other file plays now, as three numbers each: the place of the zone, its key, 128 for
+/// one that a controller started, and a number that the zones of one press share. Writes them if `out` holds them all and returns how
+/// many numbers there are. 0 for other instruments.
+@budget(max_heap_allocs: 0)
+pub fn Instrument.zones_now(i: Instrument, mut out: [f32]) -> u64 {
+    for s in i.sampled { return s.zones_now(mut out) }
+    0
+}
+
 /// How many voices sound and are not on their way out.
 pub fn Instrument.voices(i: Instrument) -> u64 {
     for k in i.keys { return k.voices() }
