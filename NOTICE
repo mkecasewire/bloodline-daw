@@ -22,4 +22,5 @@ https://github.com/facebookresearch/stem-fission
 PoraUI 0.4.0
 Copyright 2026 Porabuild / PoraUI contributors, Apache License 2.0
 https://github.com/Porabuild/PoraUI
-  Draws the chart in the window of the Synth. Its licence and notices are in `poraui/`.
+  `app/` is built with its packages `poraui`, `poraui.core` and `poraui.theme`, unchanged. `poraui/` has its licence and its NOTICE, which go
+  into the site as `dist/poraui/`.

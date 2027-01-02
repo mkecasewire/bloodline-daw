@@ -302,7 +302,7 @@ fn SynthShow.draw_course(mut s: SynthShow, c: NoteCourse) {
     let words: Vec<str> = []
     let lines: [Vec<f64>; 3] = [[], [], []]
     for i in 0..count {
-        times.push(seconds_words(i.to_f64() * step))
+        times.push("${seconds_words(i.to_f64() * step)} ")
         if all[i] is .Some(a) {
             lines[SHOW_LEVEL].push(a.level)
             lines[SHOW_CUTOFF].push(std.f64.log2(a.hz / SHOW_LOW_HZ) / std.f64.log2(SHOW_HIGH_HZ / SHOW_LOW_HZ))
@@ -320,7 +320,7 @@ fn SynthShow.draw_course(mut s: SynthShow, c: NoteCourse) {
         poraui.ChartSeries { label: "Cutoff, 20 Hz to 20 kHz", values: lines[SHOW_CUTOFF].clone() }
         poraui.ChartSeries { label: "Pitch, ${short_number(room, 0)} ${if room == 1.0 { "semitone" } else { "semitones" }} up or down", values: lines[SHOW_PITCH].clone() }
     ]
-    s.data = .Some(poraui.ChartData.new(move times, move series, .Percent).with_range(.Some(0.0), .Some(1.0)).with_notes(move words))
+    s.data = .Some(poraui.ChartData.new(move times, move series, .Percent).with_unit("", SHOW_UNIT).with_range(.Some(0.0), .Some(1.0)).with_notes(move words))
     s.course = .Some(c)
     s.step = step
     s.moved = true
@@ -358,6 +358,32 @@ fn synth_lines_of(x: session.Device, index: u32) -> [bool; 3] {
     out
 }
 
+// `pora_theme` holds light colours, because the page is repainted on its way to the browser. The window of an instrument is not: it gets
+// the colours of the theme that is on, also one of the person's own.
+fn show_theme(m: Model) -> poraui.theme.Theme {
+    if !m.face.front { return pora_theme(m) }
+    let key = m.prefs.own_key
+    if key.is_empty() { return show_look(m.prefs.shown, .None) }
+    if find_ready_own(key) is .Some(t) { return show_look(t.base, .Some(derive_palette(t))) }
+    if decode_own_theme(key) is .Some(t) { show_look(t.base, .Some(derive_palette(t))) } else { show_look(m.prefs.shown, .None) }
+}
+
+fn show_look(base: Theme, own: Option<OwnPalette>) -> poraui.theme.Theme {
+    let tone = [theme_colour(base, c) for c in [BASE, PANEL, FIELD, BUTTON, TEXT, DIM_TEXT, LINK, BUTTON_EDGE, SOFT_RULE]]
+    if own is .Some(p) { tone = [p.base_col, p.panel, p.field, p.button, p.text, p.dim_text, p.link, p.button_edge, p.soft_rule] }
+    let all = [poraui.core.rgba32((c << 8) | 255) for c in tone]
+    let (ground, panel, field, button, text, dim, link, edge, rule) = (all[0], all[1], all[2], all[3], all[4], all[5], all[6], all[7], all[8])
+    poraui.theme.ThemeDocument {
+        appearance: if wcag_luminance(tone[1]) < 0.18 { .Dark } else { .Light }
+        background: .Some(ground), surface: .Some(panel), surface_secondary: .Some(button), surface_tertiary: .Some(ground)
+        overlay: .Some(field), segment: .Some(field), default: .Some(button), field: .Some(field)
+        foreground: .Some(text), muted: .Some(dim), field_placeholder: .Some(dim), accent: .Some(link), link: .Some(link)
+        danger: .Some(poraui.core.rgba32((theme_ink(base, RED) << 8) | 255))
+        border: .Some(edge), separator: .Some(rule), field_border: .Some(edge)
+        radius: .Some(4.0), font_xs: .Some(11.0), font_sm: .Some(12.0), font_md: .Some(13.0)
+    }.resolve()
+}
+
 // The lines of the knob under the pointer or in the hand.
 fn Model.bold_lines(m: Model, x: session.Device) -> [bool; 3] {
     let out = [false; 3]
@@ -373,6 +399,9 @@ fn Model.bold_lines(m: Model, x: session.Device) -> [bool; 3] {
     out
 }
 
+// Blood gives a text in the readout less room than figures and % take. Spaces at the end keep their last letter.
+priv const SHOW_UNIT: str = "  "
+
 // Around the plot, as `margins` in PoraUI has it for a line chart with words at two sides.
 priv const SHOW_BELOW: f32 = 28.0
 priv const SHOW_LEGEND: f32 = 36.0
@@ -387,13 +416,12 @@ priv fn show_measure(mut v: ui.View<Msg>, text: str, size: f32) -> f32 {
 /// The chart, `w` wide and `h` high.
 pub fn draw_synth_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
     let .Some(data) = m.synth_show.view().data else { return }
-    let t = pora_theme(m)
-    let calm = m.rotor.still || m.prefs.calm
+    let t = show_theme(m)
     let look = m.synth_show.view().chart
     let own = look.active.is_some()
     if !own { look.active = m.synth_show.view().now }
     let spec = poraui.Chart {
-        width: w.to_f32() - 24.0, height: h.to_f32() - 8.0 - SHOW_LEGEND, curve: .Linear, ticks: .Some(4), animate: !calm
+        width: w.to_f32() - 24.0, height: h.to_f32() - 8.0 - SHOW_LEGEND, curve: .Linear, ticks: .Some(4), animate: false
         // The marks of a note that sounds need no words. Whoever points at a moment gets them.
         tooltip: own
     }
@@ -405,13 +433,13 @@ pub fn draw_synth_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64,
             // The same lines once more, wider and below the others, in the place of the plot.
             let some = poraui.ChartState.new()
             for k in 0..3u64 { if !bold[k] || !look.is_visible(k) { some.apply(.Toggle { index: k }) } }
-            let left = std.f32.ceil(show_measure(mut v, "100%", t.font_xs)) + 10.0
+            let left = std.f32.ceil(show_measure(mut v, "100%${SHOW_UNIT}", t.font_xs)) + 10.0
             let most = std.f32.max(8.0, spec.width * 0.1)
             let right = std.f32.clamp(std.f32.ceil(show_measure(mut v, data.category(data.len() - 1), t.font_xs) * 0.5) + 1.0, 8.0, most)
             at_place(mut v, 1, 12.0 + left.to_f64(), 4.0 + SHOW_LEGEND.to_f64()) { mut v =>
                 poraui.line_chart(mut v, "wide", "", data, some, t, poraui.Chart {
                     width: spec.width - left - right + 6.0, height: spec.height - SHOW_BELOW + 6.0, line_width: 6.0
-                    axes: false, grid: false, legend: false, tooltip: false, animate: false, ..spec
+                    axes: false, grid: false, legend: false, tooltip: false, ..spec
                 }) { event => Msg.SynthShow { event } }
             }
         } }
