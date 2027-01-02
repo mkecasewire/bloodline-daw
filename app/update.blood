@@ -348,6 +348,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Sweep { fit } => if m.drag.is_none() { m.notice = ""; m.finish_edit(); m.on_sweep(fit) }
         .SampledShow { msg: asked } => m.on_sampled_show(asked, mut cmds)
         .Notepad { msg: asked } => cmds = on_notepad(mut m, move asked, move cmds)
+        .Finish { action: .HearFocus { nav } } => { let _ = nav.focus(mut cmds) }
         .StepStrip { right } => if m.drag.is_none() { m.step_strip(right, mut cmds) }
         .StepStripMore { right } => if m.drag.is_none() { m.step_strip_more(right, mut cmds) }
         .Launcher { act: .Toggle } if m.carries() => m.carry_over()
