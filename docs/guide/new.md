@@ -11,6 +11,8 @@ takes the marks away.
 
 ## January 2027
 
+- **Follow the bass player.** The **Bass guitar** window lights up each fret and follows slides. A pair of dots means fingers,
+  a point means pick, a bar means slap and a ring means pop. Palm mute dulls the light.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

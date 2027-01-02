@@ -1,0 +1,56 @@
+/// Give the playing technique and the fretting hand a common mark.
+namespace app;
+
+priv fn bass_light(mute: f64) -> u32 { if mute > 0.66 { 0x999785 } else if mute > 0.33 { 0x99bdac } else { BG_MINT } }
+
+priv fn bass_sign(mode: u64, velocity: f64, switched: u64) -> u64 {
+    if mode == 5 { return switched }
+    if mode != 4 { return mode }
+    if velocity >= 0.88 { 3 } else if velocity >= 0.72 { 2 } else { 0 }
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+// A selected plate in each active row. Use the real spacing between frets and the hand's fractional column during slides.
+priv fn bass_highlight_grid(mut v: ui.View<Msg>, m: Model, x: session.Device, five: bool) {
+    let rows = if five { 5u64 } else { 4u64 }
+    let cols = 25u64
+    let cell_h = if five { 16.0f64 } else { 19.0 }
+    let ink = bass_light(m.travel_now(x, catalog.BG_MUTE))
+    let mode = bass_sign(m.value_now(x, catalog.BG_PLAY).to_u64(), m.live_play.velocity, m.bass_hand.switched)
+    for row in 0..rows {
+        let i = row + 5 - rows
+        if m.bass_hand.key[i] == 0 { continue }
+        let sel_col = std.f64.clamp(m.bass_hand.fret[i], 0.0, (cols - 1).to_f64())
+        let cell_w = if sel_col < 1.0 { 19.0 } else { std.f64.max(12.0, bg_wire(sel_col - 1.0) - bg_wire(sel_col) - 3.0) }
+        let left = bg_wire(sel_col) + 1.5
+        let top = bg_row(i, five) - cell_h / 2.0
+        let plate_sid = v.style(ui.Style { bg: .Some(rgb(ink).with_alpha(0.86)), radius: 5.0, blocks_input: false })
+        let plate_ink_sid = v.style(ui.Style { bg: .Some(rgb(BG_INK)), radius: 2.0, blocks_input: false })
+        v.col_ix(i, ui.Box.fill()) { mut v =>
+            v.decorative()
+            v.spacer("top", .Fill, px(top))
+            v.row("plate_row", ui.Box { w: .Fill, h: px(cell_h) }) { mut v =>
+                v.decorative()
+                v.spacer("left", px(left), .Fill)
+                v.stack("plate", ui.Box { w: px(cell_w), h: px(cell_h) }) { mut v =>
+                    v.decorative()
+                    v.rect("wash", ui.Box { style: plate_sid, w: .Fill, h: .Fill })
+                    v.col("underline_holder", ui.Box.fill()) { mut v =>
+                        v.decorative()
+                        v.spacer("top_pad", .Fill, .Fill)
+                        v.rect("underline", ui.Box { style: plate_ink_sid, w: .Fill, h: px(2.0) })
+                    }
+                    v.canvas_static("sign", ui.Size { w: cell_w.to_f32(), h: cell_h.to_f32() }, |mut c| {
+                        let (a, b) = (cell_w / 2.0, cell_h / 2.0 - 1.0)
+                        if mode == 0 {
+                            for side in [-2.5f64, 2.5] { bg_dot(mut c, a + side, b, 2.0, BG_CASE) }
+                        } else if mode == 1 {
+                            for side in [-3.5f64, 3.5] { bg_line(mut c, a + side, b - 3.0, a, b + 3.0, 2.0, BG_CASE) }
+                        } else if mode == 2 { bg_line(mut c, a - 3.0, b, a + 3.0, b, 4.0, BG_CASE) }
+                        else { c.arc(ui.canvas.Pt.new(a.to_f32(), b.to_f32()), 3.0, 0.0, std.f32.TAU, ui.canvas.StrokeStyle { width: 2.0, ink: rgb(BG_CASE) }) }
+                    })
+                }
+            }
+        }
+    }
+}
