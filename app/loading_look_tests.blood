@@ -6,21 +6,17 @@ priv fn reads(r: Rig, text: str) -> bool {
     (std.text.from_utf8_slice(bytes[0..std.num.min(n, 40000)]) ?? "").contains(text)
 }
 
-// Where everything lies that can be clicked or is read aloud.
-priv fn places(r: Rig) -> Vec<str> {
-    [for n in r.s.win.access().nodes { "${n.label} ${n.bounds.x} ${n.bounds.y} ${n.bounds.w} ${n.bounds.h}" }]
-}
-
 test "nothing moves when a recording arrives" {
     let r = Rig.new()
-    let before = places(r)
+    // Where everything lies that can be clicked or is read aloud.
+    let before = r.controls("")
     let id = r.m.song.project().clips[0].sample
     r.m.set_coming([id], [])
     r.redraw()
-    assert places(r) == before
+    assert r.controls("") == before
     r.m.set_coming([], [])
     r.redraw()
-    assert places(r) == before
+    assert r.controls("") == before
 }
 
 test "a song that loads quickly shows no bar, and a slow one says what is left" {

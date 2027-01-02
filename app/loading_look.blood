@@ -42,43 +42,59 @@ priv fn Model.loading_left(m: Model) -> str { "${m.loading.total - m.loading.lef
 /// A quiet bar over the wave of each clip whose recording is still on its way, and a word in those whose recording is missing. Both keep
 /// to the place of the wave, so nothing moves once the recording is there.
 pub fn draw_coming(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
-    if m.loading.coming.is_empty() && m.loading.gone.is_empty() { return }
-    let (w, h) = (m.timeline_w(), m.lanes_h())
-    let p = m.song.project()
+    if !m.loading.gone.is_empty() {
+        // A recording can be missing for as long as the song is open, so this is painted again only if something changed.
+        let stamp = mix(lanes_stamp(m, rows), 1)
+        for id in m.loading.gone { stamp = mix(stamp, id.to_u64()) }
+        if v.begin_memo("gone", stamp) is .Some(memo) {
+            let clip = v.style(ui.Style { clip_children: true })
+            v.stack("gone", ui.Box { h: .Fill, style: clip }) { mut v =>
+                v.decorative()
+                for (_, from, wide, top, tall) in m.waves_of(rows, m.loading.gone) {
+                    if wide < 46.0 || tall < 10.0 { continue }
+                    block(mut v, from, top, wide, std.f64.min(tall, 14.0), rgb(FIELD))
+                    write(mut v, if wide < 120.0 { "Missing" } else { "Recording is missing" }, from + 4.0, top, wide - 6.0, 13.0, TEXT, ui.Font.sized(10.5, ui.FACE_SEMIBOLD))
+                }
+            }
+            v.end_memo(move memo)
+        }
+    }
+    if m.loading.coming.is_empty() { return }
     let t = pora_theme(m)
-    let bars: u64 = 0
     let clip = v.style(ui.Style { clip_children: true })
     v.stack("coming", ui.Box { h: .Fill, style: clip }) { mut v =>
         v.decorative()
-        for row in rows {
-            if !row_visible(row, h) || p.tracks[row.ix].kind != session.TRACK { continue }
-            for (i, until) in p.heard_on(p.tracks[row.ix].id, m.left + w / m.zoom) {
-                let c: view session.Clip = p.clips[i]
-                if until <= m.left || m.has_notes(c) { continue }
-                let gone = m.loading.gone.contains(c.sample)
-                if !gone && !m.loading.coming.contains(c.sample) { continue }
-                let from = std.f64.max(0.0, std.f64.floor(m.x_of(c.start)) + 1.0)
-                let wide = std.f64.min(w, std.f64.floor(m.x_of(until)) - 1.0) - from
-                let (top, tall) = (row.y + CLIP_HEAD_H, row.h - 2.0 - CLIP_HEAD_H)
-                if wide < 2.0 || tall < 2.0 { continue }
-                if gone {
-                    if wide < 46.0 || tall < 10.0 { continue }
-                    let text = if wide < 120.0 { "Missing" } else { "Recording is missing" }
-                    block(mut v, from, top, wide, std.f64.min(tall, 14.0), rgb(FIELD))
-                    write(mut v, text, from + 4.0, top, wide - 6.0, 13.0, TEXT, ui.Font.sized(10.5, ui.FACE_SEMIBOLD))
-                    continue
-                }
-                if bars >= MOST_BARS { continue }
-                bars += 1
-                let quiet = v.style(ui.Style { opacity: 0.65 })
-                // A row can begin above the lanes, where no padding reaches.
-                let hidden = std.f64.max(0.0, -top)
-                if tall <= hidden { continue }
-                let pad = ui.Insets { left: from.to_f32(), top: (top + hidden).to_f32(), right: 0.0, bottom: 0.0 }
-                v.col_at("clip", c.id.to_u64(), ui.Box { w: .Fill, h: .Fill, pad, style: quiet }) { mut v =>
-                    poraui.skeleton(mut v, "bar", t, wide.to_f32(), (tall - hidden).to_f32())
-                }
+        let quiet = v.style(ui.Style { opacity: 0.65 })
+        let bars: u64 = 0
+        for (id, from, wide, top, tall) in m.waves_of(rows, m.loading.coming) {
+            // A row can begin above the lanes, where no padding reaches.
+            let hidden = std.f64.max(0.0, -top)
+            if tall <= hidden { continue }
+            if bars >= MOST_BARS { break }
+            bars += 1
+            let pad = ui.Insets { left: from.to_f32(), top: (top + hidden).to_f32(), right: 0.0, bottom: 0.0 }
+            v.col_at("clip", id.to_u64(), ui.Box { w: .Fill, h: .Fill, pad, style: quiet }) { mut v =>
+                poraui.skeleton(mut v, "bar", t, wide.to_f32(), (tall - hidden).to_f32())
             }
         }
     }
+}
+
+// Where the waves of the clips in view lie that play one of these recordings: the clip, left, width, top and height.
+priv fn Model.waves_of(m: Model, rows: [Row], samples: [u32]) -> Vec<(u32, f64, f64, f64, f64)> {
+    let (w, h) = (m.timeline_w(), m.lanes_h())
+    let p = m.song.project()
+    let out: Vec<(u32, f64, f64, f64, f64)> = []
+    for row in rows {
+        if !row_visible(row, h) || p.tracks[row.ix].kind != session.TRACK { continue }
+        for (i, until) in p.heard_on(p.tracks[row.ix].id, m.left + w / m.zoom) {
+            let c: view session.Clip = p.clips[i]
+            if until <= m.left || m.has_notes(c) || !samples.any({ x => x == c.sample }) { continue }
+            let from = std.f64.max(0.0, std.f64.floor(m.x_of(c.start)) + 1.0)
+            let wide = std.f64.min(w, std.f64.floor(m.x_of(until)) - 1.0) - from
+            let (top, tall) = (row.y + CLIP_HEAD_H, row.h - 2.0 - CLIP_HEAD_H)
+            if wide >= 2.0 && tall >= 2.0 { out.push((c.id, from, wide, top, tall)) }
+        }
+    }
+    out
 }
