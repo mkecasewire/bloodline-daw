@@ -7,6 +7,7 @@ priv const JUMP_S: f64 = 0.05
 /// Where playback is. While playing, `at` was the position at `since` on the UI clock.
 @derive(Copy)
 pub struct Clock {
+    pipe_sag: f64 = 0.0
     pub playing: bool = false
     pub at: f64 = 0.0
     pub since: u64 = 0
@@ -85,6 +86,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.check_changes()
     m.check_hint()
     m.turn_rotor(passed)
+    m.tick_pipe_sag(passed)
     if !m.rotor.still && m.face.device != 0 && m.song.device(m.face.device) is .Some(wind) && wind.on && (wind.kind == catalog.BS_WOODWINDS || wind.kind == catalog.EKEYS || wind.kind == catalog.STRINGS_SECTION || wind.kind == catalog.MINNOW) {
         for track in m.song.project().tracks {
             if track.instrument is .Some(inst) && inst.id == wind.id && m.sounding_on(track.id).any({ on => on }) {
