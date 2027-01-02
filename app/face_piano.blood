@@ -35,7 +35,7 @@ pub fn draw_piano_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     block(mut v, 0.0, 0.0, w, h, rgb(GRAND_CASE))
     block(mut v, GRAND_X, GRAND_KEYS_Y + GRAND_KEYS_H + 3.0, GRAND_WIDE, 1.0, rgb(GRAND_EDGE))
     let lit = m.grand_keys_down(x)
-    let depth = piano_depth(m.travel_now(x, catalog.PF_SIZE))
+    let depth = grand_depth_look(m.travel_now(x, catalog.PF_SIZE))
     let lid = std.f64.round(GRAND_LID_STEPS * m.travel_now(x, catalog.PF_LID))
     at_place(mut v, 1, GRAND_X, GRAND_Y) { mut v => v.stack("grand", ui.Box { w: px(GRAND_WIDE), h: px(GRAND_DEEP + GRAND_KEYS_H) }) { mut v =>
         picture(mut v, "piano-grand-5", lid.to_u32(), 0.0, GRAND_DEEP - depth, GRAND_WIDE, depth)

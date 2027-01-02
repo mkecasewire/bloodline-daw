@@ -1,7 +1,7 @@
 /// The grand from above. The front edge stays against the keys as the case grows.
 namespace app;
 
-priv fn piano_depth(size: f64) -> f64 { GRAND_DEEP * (0.8 + size * 0.2) }
+priv fn grand_depth_look(size: f64) -> f64 { GRAND_DEEP * (0.8 + size * 0.2) }
 
 // The damper travel and drive of synth/pianoforte.blood. Highlight the corresponding pitch classes.
 priv fn piano_resonance(lit: [bool; 128], pedal: f64, along: f64) -> [f64; 88] {

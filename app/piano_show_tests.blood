@@ -10,5 +10,5 @@ test "grand strings ring with the pedal only while a key drives them" {
     assert piano_resonance(keys, 1.0, 0.0)[51] == 0.0
     keys[60] = false
     assert piano_resonance(keys, 1.0, 1.0).all({ n => n == 0.0 })
-    assert piano_depth(1.0) > piano_depth(0.0)
+    assert grand_depth_look(1.0) > grand_depth_look(0.0)
 }
