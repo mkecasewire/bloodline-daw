@@ -45,7 +45,7 @@ priv fn draw_step_wheel(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64
                 poraui.radial_chart(mut v, "step", "Step in the pattern", data, poraui.ChartState.new(), pora_theme(m), poraui.Radial { size: core.to_f32(), width: core.to_f32(), legend: false, animate: false, thickness: 4.0, disabled: true }, |_e| Msg.Hover { grab: .None })
             }
             let clear = invisible(mut v)
-            v.button_box("press", "Switch the selected pattern step", .Fill, .Fill, clear, ask_pattern(.Toggle { at: std.num.min(m.dock.map({ d => d.cell.step.to_u64() }) ?? 0, n - 1) }))
+            v.button_box("press", "Switch the selected pattern step", .Fill, .Fill, clear, ask_pattern(.Toggle { at: std.num.min(m.dock.map({ move d => d.cell.step.to_u64() }) ?? 0, n - 1) }))
             v.on_input(|move e| {
                 if e.kind is .Down { button: .Left, .. } {
                     let dx = e.x.to_f64() - r
