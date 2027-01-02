@@ -60,6 +60,9 @@ takes the marks away.
 
 - **See how sounds are similar.** [Find similar…](sounds.md) now puts the sound in the middle of a map and the others around it. Nearer is
   more alike, up is brighter and right is longer. Rest the pointer on one to hear it, and click to take it.
+- **Compare notes before and after Note length.** The pale bars show the notes you play. Drag the end of a dark bar
+  to change the length of every note. The line counts the notes sounding on each beat. See [Effects](effects.md).
+
 - **Try real instruments while the song plays.** Choosing another bass, piano or brass section in the panel of a
   [blood-sound instrument](each-instrument.md) no longer interrupts the music.
 - **Play a piano with strings, or a bass on the left and a piano on the right.** Thirty ready sounds put two to four instruments on your
