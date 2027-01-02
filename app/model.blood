@@ -1031,6 +1031,8 @@ pub struct Model {
     pub locked: LockOffer = LockOffer {}
     pub loudness: Option<Loudness> = .None
     pub effect_meters: EffectMeters = EffectMeters {}
+    /// The tape of the open Glitch.
+    pub glitch_tape: GlitchTape = GlitchTape {}
     pub learning: NoiseLearning = NoiseLearning {}
     /// The loopers that have memory in the engine.
     pub loops: Vec<LoopNow> = []

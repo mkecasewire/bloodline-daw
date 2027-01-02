@@ -16,6 +16,8 @@ takes the marks away.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
   a trumpet plays the trumpet part and a flute plays the flute part. If a note is out of reach, Bloodline picks
   a sound that can play the whole part. Songs you already saved keep their sounds. See [Import MIDI](import.md).
+- **See what Glitch does to each step.** Its flaps turn over where the sound is repeated, turned around, slowed or silent.
+  In **Gate**, click them to make your own pattern. See [Each effect](each-effect.md).
 - **Make a recorded move easier to edit.** Right-click an [automation lane](automation.md) or a stretch of it and choose
   **Fewer points…**. Compare the two lines and see the largest difference before you apply the change.
 - **Find a sound by ear.** Hold **Alt** and drag along the numbers on the ruler to hear short pieces of your
