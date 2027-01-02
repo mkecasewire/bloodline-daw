@@ -46,6 +46,8 @@ pub struct LivePlay {
     /// How the fingers of a MIDI keyboard are told apart; see `LiveMsg.Fingers`.
     pub fingers: u32 = 0
     pub held: [bool; 128] = [false; 128]
+    /// Held keys in press order, with the face clock at the start of each note.
+    pub pressed_at: Vec<(u32, u64)> = []
     pub repeat: Repeat = Repeat {}
     echoes: EchoLights = EchoLights {}
     ornament: OrnamentHand = OrnamentHand {}
@@ -265,6 +267,8 @@ pub fn app_live_note(handle: u64, pitch: u32, velocity: f64, on: bool) -> bool {
     s.model.live_play.held[pitch.to_u64()] = on
     s.model.smooth_key(pitch, on)
     s.model.ornament_key(pitch, on)
+    s.model.live_play.pressed_at.retain({ k => k.0 != pitch })
+    if on { s.model.live_play.pressed_at.push((pitch, s.model.clock.now)) }
     if on { s.model.start_echo_light() }
     if on { s.model.hear_velocity(s.model.live_track(), velocity); s.model.dice_key(pitch); s.model.press_style(pitch); s.model.explain_silent_key(pitch); s.model.face.phase_live_at = s.model.clock.now }
     if on && pitch >= catalog.DRUM_FIRST && pitch < catalog.DRUM_FIRST + catalog.DRUM_PADS && s.model.open_drums().is_some() {

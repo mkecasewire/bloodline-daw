@@ -43,6 +43,9 @@ takes the marks away.
   sway, or drag the point on the copper line to change **Pickup colour**.
 
 - **Watch the bellows move in Accordion.** Hold a note and turn Bellows or Shake. The lights below the folds show which reeds the current register opens for each key.
+- **Follow a note through Junebug.** Point at the oscillator, filter or chorus preview to find its controls.
+  The lines show the wave, the filter response and the delay on each side. [Instrument of the track](app)
+
 - **Try real instruments while the song plays.** Choosing another bass, piano or brass section in the panel of a
   [blood-sound instrument](each-instrument.md) no longer interrupts the music.
 - **Play a piano with strings, or a bass on the left and a piano on the right.** Thirty ready sounds put two to four instruments on your

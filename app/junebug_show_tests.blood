@@ -1,0 +1,43 @@
+namespace app;
+
+test "Junebug pulse at half width spends as long above zero as below" {
+    let sum = 0.0f64
+    for i in 0..96u64 { sum += june_pulse(i.to_f64() / 96.0, 0.5) }
+    assert sum == 0.0 && june_pulse(0.0, 0.5) == 1.0 && june_pulse(0.5, 0.5) == -1.0
+}
+
+test "Junebug at rest has the set cutoff and bypass has no stereo delay" {
+    let (r, id) = drawn_sound(catalog.JUNEBUG)
+    let .Some(x) = r.m.song.device(id) else { assert false; return }
+    assert june_cutoff(r.m, x, JuneNote {}, 1.0) == x.params[11]
+    assert june_sides(0, 0.2) == (0.0, 0.0)
+    let (l, right) = june_sides(1, 0.0)
+    assert l < right && (l + right - 7.01).abs() < 0.000001
+}
+
+test "Junebug follows the newest held note even when it is lower" {
+    let (r, _) = drawn_sound(catalog.JUNEBUG)
+    let .Some(d) = r.m.dock else { assert false; return }
+    r.m.face.playing = d.track
+    r.m.live_play.pressed_at = [(72, 100), (60, 200)]
+    r.m.live_play.held[60] = true
+    r.m.live_play.held[72] = true
+    assert june_note(r.m, d.track).pitch == 60
+    r.m.live_play.held[60] = false
+    assert june_note(r.m, d.track).pitch == 72
+}
+
+test "the picture of the Junebug oscillator has room for its loudest wave, and is not much higher" {
+    for (widest, saw, pulse, sub, noise) in [(0.5f64, 0.5f64, 0.0f64, 0.0f64, 0.0f64), (0.95, 0.5, 0.5, 0.65, 0.8), (0.95, 0.0, 0.5, 0.0, 0.0)] {
+        let high = 0.0f64
+        for width in [0.5f64, 0.5 * (0.5 + widest), widest] {
+            for i in 0..1000u64 {
+                let t = i.to_f64() / 1000.0
+                high = std.f64.max(high, (saw * (2.0 * t - 1.0) + pulse * june_pulse(t, width)).abs())
+            }
+        }
+        high += sub + noise
+        let reach = june_reach(widest, saw, pulse, sub, noise)
+        assert high <= reach && reach < 1.2 * high
+    }
+}
