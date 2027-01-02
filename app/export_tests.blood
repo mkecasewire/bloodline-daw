@@ -34,6 +34,7 @@ test "every named part is a file, and what plays before the first is one too" {
     r.m.on_export(.EachPart)
     assert r.m.menu is .None && r.m.notice.contains("Name the parts")
     r.click_on(0, "Export\u{2026}")
+    r.click_on(0, "More")
     r.m.on_export(.Range { range: .Parts })
     assert r.m.export_effective_range() is .Song
     // The song of the rig lasts 12 beats, 6 seconds. A part after its end has nothing to play.
@@ -57,6 +58,7 @@ test "every named part is a file, and what plays before the first is one too" {
 test "more formats join the first, each with its own quality" {
     let r = dialog()
     r.click_on(0, "Export\u{2026}")
+    r.click_on(0, "More")
     assert r.controls("Also WAV").is_empty() && r.controls("192 kbps").is_empty()
     r.click_on(0, "32-bit float")
     r.click_on(0, "Also FLAC")
@@ -79,6 +81,7 @@ test "details go into the files, and only artist and album are remembered" {
     let r = dialog()
     assert r.m.song.set_name("Night")
     r.click_on(0, "Export\u{2026}")
+    r.click_on(0, "More")
     r.click_on(0, "Details\u{2026}")
     // A click beside a field leaves the dialog open.
     let (x, y, _, _) = r.controls("Artist")[0]
@@ -123,6 +126,7 @@ test "details go into the files, and only artist and album are remembered" {
 test "a song with a video can be exported with its picture" {
     let r = dialog()
     r.click_on(0, "Export\u{2026}")
+    r.click_on(0, "More")
     assert r.controls("With the video").is_empty()
     r.click_on(0, "Close")
     r.m.on_export(.WithFilm)
@@ -131,6 +135,7 @@ test "a song with a video can be exported with its picture" {
     r.m.effects.clear()
     r.redraw()
     r.click_on(0, "Export\u{2026}")
+    r.click_on(0, "More")
     assert r.m.effects == [(CHECK_FILM, 0.0)]
     // Nothing happens before the page has looked at the file, or if it cannot be used.
     r.m.set_export_film(0.0, "The video file is damaged.")
@@ -189,6 +194,7 @@ test "the place in the song can be left out, and AIFF is one of the formats" {
     let r = dialog()
     assert r.m.song.add_marker(4.0, "Stra\u{df}e").is_some()
     r.click_on(0, "Export\u{2026}")
+    r.click_on(0, "More")
     let json = r.m.export_settings_json()
     assert json.contains("\"place\":true") && json.contains("\"markers\":[{\"name\":\"Stra\u{df}e\",\"s\":2.0}]")
     r.click_on(0, "AIFF")
@@ -228,6 +234,7 @@ test "a WAV file may be larger than 4 GB, an AIFF file may not" {
 test "a finer export says how long it takes and which tracks stay as they are" {
     let r = dialog()
     r.click_on(0, "Export\u{2026}")
+    r.click_on(0, "More")
     assert r.m.export_settings_json().contains("\"finer\":false")
     r.click_on(0, "Finer: takes longer")
     assert r.m.export_settings_json().contains("\"finer\":true") && r.m.export_ui.finer_note == FINER_TRIAL
@@ -273,6 +280,7 @@ test "every browser can write an MP3, and only an MP3 has 320 kbit/s" {
     r.m.set_export_formats(0)
     r.redraw()
     r.click_on(0, "Export\u{2026}")
+    r.click_on(0, "More")
     r.click_on(0, "MP3")
     r.click_on(0, "320 kbps")
     assert r.m.export_effective_format() is .Mp3 && r.m.export_effective_rate() == 48000
@@ -299,6 +307,7 @@ test "every browser can write an MP3, and only an MP3 has 320 kbit/s" {
 test "the DAWproject export has no choices or measurements of a mix" {
     let r = dialog()
     r.click_on(0, "Export\u{2026}")
+    r.click_on(0, "More")
     r.m.on_export(.Dawproject { on: true })
     r.m.set_export_state(2, 1.0, -200.0, -200.0, 1000, "Saved DAWproject archive.")
     r.redraw()
@@ -310,6 +319,7 @@ test "the DAWproject export has no choices or measurements of a mix" {
 test "every track on its own can be an MP3, and the size counts all of them" {
     let r = dialog()
     r.click_on(0, "Export\u{2026}")
+    r.click_on(0, "More")
     r.click_on(0, "Every track on its own")
     r.click_on(0, "MP3")
     r.click_on(0, "320 kbps")
@@ -332,6 +342,7 @@ test "the video can still be exported after a look at the versions" {
     assert r.m.song.set_video("Film.mp4", 9.0e6, 0.0)
     r.redraw()
     r.click_on(0, "Export\u{2026}")
+    r.click_on(0, "More")
     r.m.set_export_film(12.0, "")
     r.redraw()
     r.click_on(0, "With the video")
@@ -372,6 +383,7 @@ test "export omissions name marked, muted and soloed tracks and muted clips with
 test "the Export button keeps its place when the format changes, and a cover that is not square is explained" {
     let r = dialog()
     r.click_on(0, "Export\u{2026}")
+    r.click_on(0, "More")
     for tracks in ["Whole mix", "Every track on its own"] {
         r.click_on(0, tracks)
         let place = r.control("Export")

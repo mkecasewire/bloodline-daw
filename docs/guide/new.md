@@ -1391,6 +1391,12 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
 
 ## Export and share
 
+- **Choose what the file is for.** In Export, pick **For a release** (WAV, 24-bit, the sample rate of the song), **For a friend**
+  (MP3 at 192 kbps), **For a video** (AAC, or MP3 if this browser cannot make AAC, at 48 kHz) or **For another program**
+  (WAV, 24-bit, the sample rate of the song). Each line says how large the file will be and how long it lasts. **More** opens
+  the rest of the choices, and the last own choice is there the next time. While a file is made, the steps have names and
+  the time that is left once it is known. **Stop** ends the work at every step. What stays out of the file is listed before
+  the download. [Export song or tracks as WAV…](app) See [Export](export.md).
 - **See which tracks stay out of a mix.** Check the names before exporting and tick **Include them** to bring back tracks marked
   **Listen first**. [Export song or tracks as WAV…](app) See [Export](export.md).
 - **Take your mix settings to another studio.** Choose tracks, then print their levels, sends and effects, or save a

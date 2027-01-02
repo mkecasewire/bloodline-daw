@@ -381,6 +381,10 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Finish { action: .HearFocus { nav } } => { let _ = nav.focus(mut cmds) }
         .StepStrip { right } => if m.drag.is_none() { m.step_strip(right, mut cmds) }
         .StepStripMore { right } => if m.drag.is_none() { m.step_strip_more(right, mut cmds) }
+        .ExportPurpose { nav } => {
+            if nav.from_key { cmds.focus(nav.target) }
+            m.on_export(.Purpose { index: nav.index })
+        }
         .Launcher { act: .Toggle } if m.carries() => m.carry_over()
         // Everything else waits for a drag to end.
         .ToggleMute { id } if beside => m.switch_tracks(id, false)

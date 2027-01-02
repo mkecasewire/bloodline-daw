@@ -21,6 +21,7 @@ test "spoken export sends chapter times for the whole song and the selected goal
 test "the export shows the way to the levels for speech" {
     let r = dialog()
     r.click_on(0, "Export\u{2026}")
+    r.click_on(0, "More")
     r.click_on(0, "For speech\u{2026}")
     r.click_on(0, "Podcast −16")
     r.click_on(0, "Done")
