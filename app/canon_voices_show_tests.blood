@@ -21,29 +21,29 @@ priv fn canon_scale_up(count: u64) -> Vec<notes.Note> {
 test "canon lanes wait for the voice delay and stay empty when silent or switched off" {
     let (r, p) = canon_rig(0.0, [])
     let line = CanonKeys { keys: [notes.Note { start: 2.0, length: 0.5, pitch: 60 }], shown: 2.0, now: 2.0 }
-    let first = canon_voice_notes(r.m.song, line, p, 0, true, 10.0)
+    let first = canon_voice_notes(r.m.song, line, p, 0, true, 0.0, 10.0)
     assert first.len() == 1 && first[0].start == 4.0 && first[0].pitch == 64
     assert std.f64.abs(first[0].velocity - 0.8) < 0.0001
-    assert canon_voice_notes(r.m.song, line, p, 1, true, 10.0).is_empty()
-    assert canon_voice_notes(r.m.song, CanonKeys {}, p, 0, true, 10.0).is_empty()
+    assert canon_voice_notes(r.m.song, line, p, 1, true, 0.0, 10.0).is_empty()
+    assert canon_voice_notes(r.m.song, CanonKeys {}, p, 0, true, 0.0, 10.0).is_empty()
 }
 
 test "a canon voice upside down or of half speed is drawn as the song plays it, wherever the playhead is" {
     for way in [1.0f64, 2.0] {
-        let xs = canon_scale_up(12)
+        let xs = canon_scale_up(44)
         let (r, p) = canon_rig(way, xs)
-        let truth = [n for n in session.play_notes(.Canon, xs, p, 0.0, 40.0) if !xs.view_of().any({ x => x.start == n.start && x.pitch == n.pitch })]
-        for beat in [3.1f64, 7.1, 11.1] {
+        let truth = [n for n in session.play_notes(.Canon, xs, p, 0.0, 110.0) if !xs.view_of().any({ x => x.start == n.start && x.pitch == n.pitch })]
+        for beat in [3.1f64, 7.1, 11.1, 30.1, 43.1] {
             r.m.place(session.beats_to_seconds(beat, r.m.bpm()), true)
             let line = canon_line_now(r.m)
             let (from, to) = canon_window(line, p)
             assert from <= beat && to > beat && to - from < 16.0
-            let seen = canon_voice_notes(r.m.song, line, p, 0, true, to)
-            assert seen.len() >= 3
-            for n in seen {
-                if n.start >= beat { continue }
-                assert truth.view_of().any({ t => t.start == n.start && t.pitch == n.pitch })
-            }
+            let seen = canon_voice_notes(r.m.song, line, p, 0, true, from, to)
+            // Everything that has begun by now, and nothing else.
+            let due = [t for t in truth if t.start + t.length > from && t.start <= beat]
+            // The first note of the voice at half speed falls on a key that is played.
+            assert !due.is_empty() || beat < 4.0
+            assert [(n.start, n.pitch) for n in seen if n.start <= beat] == [(t.start, t.pitch) for t in due]
         }
     }
 }
@@ -58,7 +58,7 @@ test "a canon line begins anew after a pause, and its picture is empty when all 
     r.m.place(session.beats_to_seconds(30.0, r.m.bpm()), true)
     let line = canon_line_now(r.m)
     let (from, to) = canon_window(line, p)
-    assert !canon_voice_notes(r.m.song, line, p, 0, true, to).view_of().any({ n => n.start + n.length > from })
+    assert !canon_voice_notes(r.m.song, line, p, 0, true, from, to).view_of().any({ n => n.start + n.length > from })
 }
 
 test "keys held by hand turn around the key that the line began with" {
@@ -71,7 +71,7 @@ test "keys held by hand turn around the key that the line began with" {
     r.m.live_play.held[64] = true
     r.m.canon_key(true)
     let line = canon_line_now(r.m)
-    let seen = canon_voice_notes(r.m.song, line, p, 0, true, line.shown + 10.0)
+    let seen = canon_voice_notes(r.m.song, line, p, 0, true, line.shown, line.shown + 10.0)
     let truth = session.play_notes(.Canon, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }, notes.Note { start: 1.0, length: 1.0, pitch: 64 }], p, 0.0, 10.0)
     assert seen.len() == 1 && truth.view_of().any({ n => n.start == 1.0 + p[0] && n.pitch == seen[0].pitch })
 }
