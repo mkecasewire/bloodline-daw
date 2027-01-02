@@ -2527,6 +2527,10 @@ them through `notefx` as the plan does, and the keys of the hand go through a `n
 The pictures of the other effects are in `app/effect_pictures.blood`. What they show comes from `fx/pictures.blood`, which runs an effect on
 a short sound or uses its formulas, so `app` depends on `fx` for these functions only. Its tests hold them to what the effects do.
 Handles go through `write_setting`, like the sliders. The multiband compressor draws its lanes in `app/multiband_lanes_show.blood`.
+`app/random_dice_show.blood` draws what Random did to the last 16 notes. `Session.random_moves` has it for the clips of a track, from the same
+rows as the plan, so chances count from the first note of the song and not from where playback begins. Keys played by hand go through an effect
+of its own in `DiceShow`, which begins anew when `app_note_effects` has other effects or another track, as the engine's does.
+
 `app/space_show.blood` draws the sphere of Space in any size. `EffectMeters.space` keeps its light: reports of the effect feed it, `fade_space`
 lets it fade before every frame by the time of the decay, and `space_shines` asks for frames only while there is light.
 `app/wooden_body_shape_show.blood` draws the front of Wooden body in any size from the newest report alone, so it asks for no frames.

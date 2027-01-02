@@ -235,7 +235,9 @@ pub fn app_live_track(handle: u64) -> u32 {
 pub fn app_note_effects(handle: u64, mut out: [f64]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
     defer { std.hot.box_put<State>(handle, move s) }
-    let words = s.model.song.note_effect_words(s.model.live_track())
+    let track = s.model.live_track()
+    s.model.dice_hand(track)
+    let words = s.model.song.note_effect_words(track)
     if out.len >= words.len() { for i in 0..words.len() { out[i] = words[i] } }
     words.len().to_u32()
 }
@@ -260,7 +262,7 @@ pub fn app_live_note(handle: u64, pitch: u32, velocity: f64, on: bool) -> bool {
     if pitch > 127 { return false }
     s.model.live_play.held[pitch.to_u64()] = on
     if on { s.model.start_echo_light() }
-    if on { s.model.hear_velocity(s.model.live_track(), velocity); s.model.press_style(pitch); s.model.explain_silent_key(pitch); s.model.face.phase_live_at = s.model.clock.now }
+    if on { s.model.hear_velocity(s.model.live_track(), velocity); s.model.dice_key(pitch); s.model.press_style(pitch); s.model.explain_silent_key(pitch); s.model.face.phase_live_at = s.model.clock.now }
     if on && pitch >= catalog.DRUM_FIRST && pitch < catalog.DRUM_FIRST + catalog.DRUM_PADS && s.model.open_drums().is_some() {
         s.model.note_drum_hit_later(pitch - catalog.DRUM_FIRST, s.model.live_play.velocity)
     }

@@ -1,0 +1,41 @@
+/// What Random does to each note of a song.
+namespace session
+
+/// A note on its way through Random: the beat it starts on, the pitch it comes with and how far it is moved, none if it is left out.
+@derive(Copy, Eq, Show)
+pub struct RandomMove {
+    pub beat: f64
+    pub pitch: i32
+    pub moved: Option<i32>
+}
+
+/// What a Random on a track does to the notes of the clips, in order. The plan counts its chances from the first note of the song,
+/// wherever playback begins. Empty for an effect that is off or another one.
+pub fn Session.random_moves(s: Session, track: u32, device: u32) -> Vec<RandomMove> {
+    let p = s.p.clone()
+    let t = track_index(p, track) ?? return []
+    let at = p.tracks[t].effects.view_of().find_index({ d => d.id == device }) ?? return []
+    let x = p.tracks[t].effects[at].clone()
+    if !x.on || x.kind != catalog.NOTE_RANDOM { return [] }
+    let courses = courses_of(p.tracks[t].lanes, device)
+    // With no chance it lets every note through as it came, so the plan then has what comes in.
+    p.tracks[t].effects.truncate(at + 1)
+    p.tracks[t].effects[at].params[0] = 0.0
+    p.tracks[t].lanes = [l.clone() for l in p.tracks[t].lanes if l.target != device]
+    let fx = notefx.Effect.new(.Random, FRAMES) ?? return []
+    for i in 0..x.params.len() { fx.set(i.to_u32(), x.params[i]) }
+    fx.follow(courses)
+    let rows = note_rows(s.lists, p, Take {}, p.heard_ends())
+    [RandomMove { beat: r[5], pitch: r[2].to_i32(), moved: random_move_of(mut fx, r[2].to_u32(), r[5]) } for r in rows[t]]
+}
+
+/// Has a Random take one more key, and says how far it moves it, none if it is left out.
+pub fn random_move_of(mut fx: notefx.Effect, pitch: u32, beat: f64) -> Option<i32> {
+    let time = notefx.Time { beat }
+    let moved: Option<i32> = .None
+    if fx.process([notefx.Event { frame: 0, pitch, velocity: 1.0, on: true }], time, 1) {
+        for e in fx.events() { if e.on { moved = .Some(e.pitch.to_i32() - pitch.to_i32()) } }
+    }
+    fx.process([notefx.Event { frame: 0, pitch, on: false }], time, 1)
+    moved
+}

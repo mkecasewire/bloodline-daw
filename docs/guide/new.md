@@ -30,6 +30,8 @@ takes the marks away.
   **On** unmutes a branch and **Alone** solos it. The number is the branch gain. Drag a square between two lanes sideways to move a crossover.
 - **Play a key to see the chord it makes.** In Chord, a small keyboard marks the key you hold and every note it adds,
   as high as the note is strong, with the chord's name. Press a key there, or a button below, to add a note or take it out.
+- **See how Random moved your notes.** Read the change in semitones above the last 16 notes, newest on the right.
+  A cross marks a note that fell outside the keyboard. Random keeps strength and timing. See [Effects](effects.md).
 
 - **Try real instruments while the song plays.** Choosing another bass, piano or brass section in the panel of a
   [blood-sound instrument](each-instrument.md) no longer interrupts the music.
