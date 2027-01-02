@@ -1,6 +1,8 @@
 /// The next notes of an arpeggiator, as bars of two bars of the song.
 namespace app;
 
+/// The note that sounds, in the colour of the playhead. `KEY_DOWN` is the same as `LINK` in the dark themes.
+pub const ARP_LIT: u32 = SIGNAL
 /// How wide the names of the tones are.
 priv const ARP_NAMES_W: f64 = 36.0
 /// How tall the beat row is.
@@ -24,18 +26,22 @@ priv fn Model.arp_held_now(m: Model) -> Vec<u32> {
     [p.to_u32() for p in 0..128u64 if m.live_play.held[p]]
 }
 
-/// Notes of the open track, in beats of the song, that start before `until`.
+/// What the launcher does with the open track while the song plays: the id of a cell, -1 if it has stopped the track, or 0.
+priv fn Model.arp_launched(m: Model) -> f64 { if m.clock.playing { m.playing(m.arp_track_id()).now } else { 0.0 } }
+
+/// Notes of the open track, in beats of the song, that start before `until`. None while the launcher plays something else there.
 priv fn Model.arp_song_notes(m: Model, until: f64) -> Vec<notes.Note> {
     let track = m.arp_track_id()
     let found: Vec<notes.Note> = []
-    if track == 0 { return found }
+    if track == 0 || m.arp_launched() != 0.0 { return found }
     let p = m.song.project()
     for c in p.clips {
-        if c.track != track { continue }
+        if c.track != track || c.mute.is_some() { continue }
         let .Some(xs) = m.song.clip_notes(c.id) else { continue }
         let clip_end = c.end(m.bpm())
         for n in xs {
-            if n.mute || n.pitch < 0 || n.pitch > 127 { continue }
+            // A note that begins before the clip does is not played.
+            if n.mute || n.pitch < 0 || n.pitch > 127 || n.start < c.offset - 0.000001 { continue }
             let start = c.start + n.start - c.offset
             let stop = std.f64.min(clip_end, start + n.length)
             if stop <= start || start >= until { continue }
@@ -76,7 +82,7 @@ priv fn Model.arp_input(m: Model, until: f64) -> Vec<notes.Note> {
         let from = arp_phrase_from(song, until)
         return [n for n in song if n.start + n.length > from - 0.000001]
     }
-    if here && !m.arp_chord.is_empty() {
+    if here && !m.arp_chord.is_empty() && m.arp_launched() == 0.0 {
         let from = onset
         return [notes.Note { start: from, length: std.f64.max(0.0, until - from), pitch: key.to_i32(), velocity: 0.8 } for key in m.arp_chord]
     }
@@ -127,9 +133,21 @@ pub fn arp_steps_notes(m: Model, x: session.Device) -> Vec<notes.Note> {
     shown
 }
 
+// Whether the notes of the picture are heard while the song plays: a track that is silent and a chord that was let go are not.
+priv fn Model.arp_sounds(m: Model) -> bool {
+    let track = m.arp_track_id()
+    let p = m.song.project()
+    let .Some(t) = m.song.track(track) else { return false }
+    if !p.audible(t) { return false }
+    let here = m.arp_track == 0 || m.arp_track == track
+    if here && !m.arp_held_now().is_empty() { return true }
+    let (origin, span) = m.arp_steps_span()
+    !m.arp_song_notes(origin + span).is_empty()
+}
+
 /// Which of those notes sounds at the playhead, if the song is playing.
 pub fn arp_steps_lit(m: Model, xs: [notes.Note]) -> Option<u64> {
-    if !m.clock.playing { return .None }
+    if !m.clock.playing || !m.arp_sounds() { return .None }
     if m.effect_meters.device != 0 && m.effect_meters.values.len() > 3 && m.effect_meters.values[3] <= -120.0f32 { return .None }
     let (origin, _) = m.arp_steps_span()
     let beat = m.playhead() - origin
@@ -156,7 +174,9 @@ pub fn arpeggiator_steps_show(mut v: ui.View<Msg>, m: Model, x: session.Device, 
     v.col("arp-steps", ui.Box { w: px(w), h: px(h) }) { mut v =>
         describe_drawn(mut v, ui.SELECTABLE, "Arpeggiator steps")
         if xs.is_empty() {
-            write(mut v, "Hold a chord", 8.0, h / 2.0 - 8.0, w - 16.0, 16.0, DIM_TEXT, ui.Font.sized(12.0, 0))
+            let launched = m.arp_launched()
+            let text = if launched > 0.0 { "The launcher plays this track" } else if launched < 0.0 { "The launcher has stopped this track" } else { "Hold a chord" }
+            write(mut v, text, 8.0, h / 2.0 - 8.0, w - 16.0, 16.0, DIM_TEXT, ui.Font.sized(12.0, 0))
             return
         }
         let chart_h = if h >= 140.0 { std.f64.floor(h * ARP_CHART_SHARE) } else { 0.0 }
@@ -192,12 +212,11 @@ priv fn draw_arp_roll(mut v: ui.View<Msg>, m: Model, xs: [notes.Note], lit: Opti
             let wide = std.f64.max(2.0, plot_w * std.f64.clamp((n.start + n.length - from) / span, 0.0, 1.0) - 1.0)
             let y = arp_steps_y(n.pitch, low, high, plot_h - row)
             let on = lit is .Some(at) && at == i
-            block(mut v, x, y, wide, std.f64.max(3.0, row - 1.0), rgb(if on { KEY_DOWN } else { LINK }))
+            block(mut v, x, y, wide, std.f64.max(3.0, row - 1.0), rgb(if on { ARP_LIT } else { LINK }))
         }
         let beats = std.f64.max(1.0, std.f64.round(span))
-        for i in 0..=beats.to_u64() {
+        for i in 0..beats.to_u64() {
             let beat = i.to_f64()
-            if beat > span + 0.001 { break }
             let x = ARP_NAMES_W + plot_w * beat / span
             write(mut v, "${std.f64.round(origin + beat + 1.0).to_i64()}", x, h - ARP_BEATS_H, 28.0, 14.0, DIM_TEXT, ui.Font.sized(10.0, 0))
         }
@@ -206,17 +225,17 @@ priv fn draw_arp_roll(mut v: ui.View<Msg>, m: Model, xs: [notes.Note], lit: Opti
 
 priv fn draw_arp_chart(mut v: ui.View<Msg>, m: Model, xs: [notes.Note], lit: Option<u64>, w: f64, h: f64) {
     let categories: Vec<str> = ["${i + 1}" for i in 0..xs.len()]
-    let values: Vec<f64> = [xs[i].pitch.to_f64() for i in 0..xs.len()]
-    let colours: Vec<Option<poraui.core.RgbaColor>> = []
-    for i in 0..xs.len() {
-        colours.push(.Some(pora(if lit is .Some(at) && at == i { KEY_DOWN } else { LINK })))
-    }
+    // Bars take their colour from their series, so the lit one is a series of its own.
+    let at = lit ?? xs.len()
+    let others: Vec<f64> = [if i == at { std.f64.NAN } else { xs[i].pitch.to_f64() } for i in 0..xs.len()]
+    let now: Vec<f64> = [if i == at { xs[i].pitch.to_f64() } else { std.f64.NAN } for i in 0..xs.len()]
     let data = poraui.ChartData.new(categories, [
-        poraui.ChartSeries { label: "Pitch", values }
-    ], poraui.core.ChartFormat.Fixed { places: 0 }).with_colors(colours)
+        poraui.ChartSeries { label: "Pitch", values: others, color: .Some(pora(LINK)) }
+        poraui.ChartSeries { label: "Now", values: now, color: .Some(pora(ARP_LIT)) }
+    ], poraui.core.ChartFormat.Fixed { places: 0 })
     let spec = poraui.Chart {
         width: w.to_f32(), height: h.to_f32(), stretch: true, legend: false, tooltip: true
-        axes: true, grid: true, animate: false, bar_radius: 0.0, from_zero: true
+        axes: true, grid: true, animate: false, stack: .Sum, bar_radius: 0.0, from_zero: true
         ticks: .Some(3)
     }
     v.stack("arp-chart", ui.Box { w: px(w), h: px(h) }) { mut v =>

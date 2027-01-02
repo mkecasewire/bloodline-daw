@@ -160,3 +160,45 @@ test "a chord from beat 80 stays visible after looping or returning to the start
     r.m.marker = 0.0
     assert !arp_steps_notes(r.m, x).is_empty()
 }
+
+// A track with an arpeggiator and a held chord in a clip, at a beat where a note sounds.
+priv fn arp_lit_rig() -> (Rig, session.Device, u32, u32) {
+    let (r, x) = arp_rig(1.0, 0.0, 0.0)
+    let track = r.m.song.project().tracks[0].id
+    let clip = r.m.song.add_note_clip(track, "Chord", 0.0, 16.0, arp_held_chord(16.0)) ?? 0
+    r.m.arp_chord = []
+    arp_play_at(mut r, 8.1)
+    assert arp_steps_lit(r.m, arp_steps_notes(r.m, x)).is_some()
+    (r, x, track, clip)
+}
+
+test "the arpeggiator picture leaves out a muted clip, and lights nothing on a track that is not heard" {
+    let (r, x, track, clip) = arp_lit_rig()
+    assert r.m.song.set_track_mute(track, true)
+    assert !arp_steps_notes(r.m, x).is_empty() && arp_steps_lit(r.m, arp_steps_notes(r.m, x)).is_none()
+    assert r.m.song.set_track_mute(track, false)
+    // A clip that is cut after its notes begin does not play them.
+    assert r.m.song.trim_start(clip, 4.0) && arp_steps_notes(r.m, x).is_empty() && r.m.song.trim_start(clip, 0.0)
+    assert !arp_steps_notes(r.m, x).is_empty()
+    assert r.m.song.set_clip_mute([clip], true)
+    assert arp_steps_notes(r.m, x).is_empty()
+    // A chord that was let go shows what it would play, but nobody hears it.
+    r.m.arp_chord = [60u32]
+    assert !arp_steps_notes(r.m, x).is_empty() && arp_steps_lit(r.m, arp_steps_notes(r.m, x)).is_none()
+}
+
+test "while the launcher plays the track, the arpeggiator picture has only the keys that are held" {
+    let (r, x, track, _) = arp_lit_rig()
+    r.m.arp_chord = [60u32]
+    for now in [777.0f64, -1.0] {
+        assert r.m.set_playing([track.to_f64(), now, 0.5, 0.0, 0.0, 0.0])
+        assert arp_steps_notes(r.m, x).is_empty()
+    }
+    r.m.arp_order = [72u32]
+    let xs = arp_steps_notes(r.m, x)
+    assert xs[0].pitch == 72 && arp_steps_lit(r.m, xs).is_some()
+}
+
+test "the lit note of the arpeggiator picture has a colour of its own in every theme" {
+    for theme in [Theme.Light, Theme.Dark, Theme.Contrast] { assert theme_colour(theme, ARP_LIT) != theme_colour(theme, LINK) }
+}
