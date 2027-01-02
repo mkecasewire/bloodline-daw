@@ -126,6 +126,16 @@ test "listening in mono shows a sign, leaves the song and its plan alone, and en
     assert r.m.effects == [(LISTEN_AS, 0.0)] && r.m.mix_view.ears == 0
 }
 
+test "the spectrum chart keeps the bands in dB" {
+    let r = Rig.new()
+    on(mut r.m, .MixView { msg: .Toggle }, ui.Cmds.new())
+    for _ in 0..3 { assert r.m.viewed(0, view_report(0, 1.0, 1.0, 442.0, 10, 20)) }
+    let data = meters_spectrum_data(r.m)
+    // The floor is −90, and the area above it reaches the band in dB: −90 + 66 = −24.
+    assert data.value(0, 15) == -90.0 && data.value(1, 15) == 66.0 && data.value(1, 0) == 10.0
+    assert data.value(2, 15) == -24.0 && data.text(-20.0).contains("dB")
+}
+
 test "the numbers stay the same when a large view is chosen" {
     let r = Rig.new()
     on(mut r.m, .MixView { msg: .Toggle }, ui.Cmds.new())
@@ -188,6 +198,31 @@ test "the chosen view and the tone chip can be read in every theme" {
         }
         assert saw_spectrum && saw_tone
     }
+}
+
+test "the stereo picture and the loudness graph are painted" {
+    let r = Rig.new()
+    on(mut r.m, .MixView { msg: .Toggle }, ui.Cmds.new())
+    r.redraw()
+    r.press_button("Stereo picture")
+    r.redraw()
+    let quads = r.s.shell.core.fb.quads.clone()
+    let square = false
+    let graph = false
+    for q in quads {
+        let rect = std.simd.f32x4.to_array(q.rect)
+        if rect[2] >= 190.0 && rect[2] <= 210.0 && rect[3] >= 190.0 && rect[3] <= 210.0 { square = true }
+        if rect[3] >= 40.0 && rect[3] <= 60.0 && rect[2] >= 40.0 { graph = true }
+    }
+    assert square && graph
+    r.press_button("Loudness")
+    r.redraw()
+    let loud = false
+    for q in r.s.shell.core.fb.quads {
+        let rect = std.simd.f32x4.to_array(q.rect)
+        if rect[2] >= 400.0 && rect[3] >= 110.0 && rect[3] <= 130.0 { loud = true }
+    }
+    assert loud
 }
 
 test "all three views fit in the smallest window" {
