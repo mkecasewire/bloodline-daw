@@ -12,7 +12,7 @@ test "bass face exposes every knob and edits the pattern alongside the cutoff" {
     let track = s.model.song.add_track("Bass") ?? 0
     let id = s.model.song.set_instrument(track, catalog.ACID) ?? 0
     std.hot.box_put<State>(h, move s)
-    assert app_face_open(h, id, 1000.0, 490.0, true) && app_face_front(h, 1)
+    assert app_face_open(h, id, 1000.0, 620.0, true) && app_face_front(h, 1)
     let head = [0u32; 32]
     let _ = step_surface(h, 1, 0, 0, 0, 0, mut head)
     let nodes = Vec.filled<ui.engine.A11yNode>(200, ui.engine.A11yNode { id: 0, parent: 0, x: 0.0, y: 0.0, w: 0.0, h: 0.0, label_at: 0, label_len: 0, value_at: 0, value_len: 0, pos_in_set: 0, set_size: 0, role: 0, flags: 0, reserved: 0, pad: 0 })
@@ -22,8 +22,8 @@ test "bass face exposes every knob and edits the pattern alongside the cutoff" {
     for p in catalog.ACID_PARAMS {
         assert nodes.view_of().any({ n => names[n.label_at.to_u64()..n.label_at.to_u64() + n.label_len.to_u64()] == std.bytes.of_str(p.name) })
     }
-    let _ = step_surface(h, 2, 4, 0, 885 * 16, 212 * 16, mut head)
-    let _ = step_surface(h, 3, 5, 0, 885 * 16, 212 * 16, mut head)
+    let _ = step_surface(h, 2, 4, 0, 885 * 16, 342 * 16, mut head)
+    let _ = step_surface(h, 3, 5, 0, 885 * 16, 342 * 16, mut head)
     let _ = step_surface(h, 4, 0, 0, 0, 0, mut head)
     assert read_surface_controls(h, mut nodes) >= count + 48
     let before = bass_face_cutoff(h, id)

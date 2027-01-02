@@ -1,0 +1,254 @@
+/// The filter of the Bass line, drawn as the ink drop of SerumUI's liquid button. The drop opens with the cutoff of this
+/// moment, from the same function as the instrument, and rests when nothing sounds.
+namespace app;
+
+/// What the drop remembers between frames: the note, the envelope and a slide already on its way.
+pub struct BassShow {
+    pub device: u32 = 0
+    down: [bool; 128] = [false; 128]
+    pitch: i32 = -1
+    from: i32 = -1
+    /// 1 at the start of a note that is not a slide.
+    pub sweep: f64 = 0.0
+    /// How much of an accent this is, 0 to 1.
+    pub accent: f64 = 0.0
+    /// Seconds left of a slide, and how long it lasts.
+    slide: f64 = 0.0
+    slide_for: f64 = 0.06
+    sounding: bool = false
+    phase: f64 = 0.0
+}
+
+/// Settings of the Bass line that the drop follows.
+@derive(Copy)
+pub struct BassShowTune {
+    pub cutoff: f64 = 350.0
+    pub resonance: f64 = 0.7
+    pub amount: f64 = 2.5
+    pub decay: f64 = 0.4
+    pub accent: f64 = 0.6
+    pub over: f64 = 105.0
+    pub slide: f64 = 0.06
+    pub drive: f64 = 0.2
+    pub brighter: f64 = 0.0
+    pub rate: f64 = 48000.0
+}
+
+/// The values of one picture of the drop.
+@derive(Copy)
+pub struct BassShowNow {
+    pub cutoff_hz: f64 = 350.0
+    pub resonance: f64 = 0.0
+    pub drive: f64 = 0.0
+    pub accent: f64 = 0.0
+    pub slide: f64 = 0.0
+    pub toward: f64 = 0.0
+    pub sweep: f64 = 0.0
+    pub phase: f64 = 0.0
+    pub still: bool = false
+}
+
+priv const BASS_SHOW_SIDES: u64 = 24
+priv const BASS_SHOW_REST: f64 = 0.0008
+
+/// How far the envelope of the Bass line falls in `seconds`. Decay is in seconds, as on the instrument.
+pub fn bass_show_fall(sweep: f64, decay: f64, accent: f64, amount: f64, seconds: f64) -> f64 {
+    let life = std.f64.max(0.03, decay * (1.0 - 0.6 * accent * amount))
+    sweep * std.f64.exp(std.f64.ln(0.001) * seconds / life)
+}
+
+/// Follows the keys of the Bass line. A note that begins while another is held slides and keeps the envelope.
+pub fn bass_show_hear(move show: BassShow, keys: [bool; 128], velocity: [f64; 128], tune: BassShowTune, seconds: f64, still: bool) -> BassShow {
+    let s = move show
+    let held = false
+    for on in s.down { if on { held = true } }
+    let started = -1i32
+    let vel = 0.0
+    for p in 0..128u64 {
+        if keys[p] && !s.down[p] { started = p.to_i32(); vel = velocity[p] }
+    }
+    if started >= 0 {
+        let accented = if vel * 127.0 > tune.over + 0.01 { 1.0 } else { 0.0 }
+        if held && s.sounding {
+            s.from = s.pitch
+            s.pitch = started
+            s.slide_for = std.f64.max(0.005, tune.slide)
+            s.slide = s.slide_for
+        } else {
+            s.from = started
+            s.pitch = started
+            s.sweep = 1.0
+            s.slide = 0.0
+            s.accent = accented
+        }
+        s.sounding = true
+    }
+    let any = false
+    let top = -1i32
+    let top_vel = 0.0
+    for p in 0..128u64 {
+        if keys[p] { any = true; top = p.to_i32(); top_vel = velocity[p] }
+    }
+    if !any { s.sounding = false }
+    else if started < 0 { s.pitch = top }
+    let goal = if any && top_vel * 127.0 > tune.over + 0.01 { 1.0 } else { 0.0 }
+    s.accent += (goal - s.accent) * (1.0 - std.f64.exp(-seconds / 0.005))
+    if s.sweep > 0.0 {
+        s.sweep = bass_show_fall(s.sweep, tune.decay, s.accent, tune.accent, seconds)
+        if s.sweep < BASS_SHOW_REST { s.sweep = 0.0 }
+    }
+    if s.slide > 0.0 { s.slide = std.f64.max(0.0, s.slide - seconds) }
+    if !still && (s.sounding || s.sweep > 0.0) { s.phase = std.f64.rem_euclid(s.phase + seconds * (2.4 + 6.0 * tune.resonance), 1.0) }
+    s.down = keys
+    s
+}
+
+/// Whether the drop still needs another frame.
+pub fn bass_show_moving(show: BassShow) -> bool { show.sounding || show.sweep > 0.0 || show.slide > 0.0 }
+
+/// The cutoff in hertz of this moment, from the same function as the instrument.
+pub fn bass_show_cutoff(show: BassShow, tune: BassShowTune) -> f64 {
+    let rate = if tune.rate > 0.0 { tune.rate } else { 48000.0 }
+    let voice = if rate < 64_000.0 { rate * 2.0 } else { rate }
+    let accent = show.accent * tune.accent
+    let octaves = synth.acid_octaves_now(std.f64.log2(std.f64.max(tune.cutoff, 1.0)), show.sweep, tune.amount, accent, tune.brighter)
+    synth.acid_hz_now(octaves, voice)
+}
+
+/// What the drop draws now.
+pub fn bass_show_now(show: BassShow, tune: BassShowTune, still: bool) -> BassShowNow {
+    let left = if show.slide_for > 0.0 { show.slide / show.slide_for } else { 0.0 }
+    let toward = if show.pitch >= 0 && show.from >= 0 { std.f64.clamp((show.pitch - show.from).to_f64() / 12.0, -1.0, 1.0) } else { 0.0 }
+    BassShowNow {
+        cutoff_hz: bass_show_cutoff(show, tune), resonance: tune.resonance, drive: tune.drive, accent: show.accent * tune.accent
+        slide: left, toward, sweep: show.sweep, phase: if still { 0.0 } else { show.phase }, still
+    }
+}
+
+/// How far the edge of the drop is from its middle, at `sides` places. Resonance at zero keeps every place the same.
+pub fn bass_show_radii(now: BassShowNow, wide: f64, tall: f64) -> [f64; 24] {
+    let open = std.f64.clamp((std.f64.log2(std.f64.max(now.cutoff_hz, 40.0)) - 5.3) / 8.2, 0.0, 1.0)
+    let base = (0.22 + 0.28 * open) * std.f64.min(wide, tall) * (0.72 + 0.28 * now.sweep) * (1.0 + 0.22 * now.accent)
+    let tremble = if now.still || now.resonance <= 0.0 { 0.0 } else { 0.08 * now.resonance * std.f64.sin(std.f64.TAU * now.phase) }
+    let out = [0.0; 24]
+    for i in 0..BASS_SHOW_SIDES {
+        let a = std.f64.TAU * i.to_f64() / BASS_SHOW_SIDES.to_f64()
+        let point = if now.resonance <= 0.0 { 0.0 } else { now.resonance * (0.22 * std.f64.cos(3.0 * a + std.f64.TAU * now.phase) + tremble) }
+        let rough = if now.drive <= 0.0 { 0.0 } else { now.drive * 0.07 * std.f64.sin(11.0 * a + 3.0 * now.phase) }
+        out[i] = std.f64.max(2.0, base * (1.0 + point + rough))
+    }
+    out
+}
+
+/// The largest radius of the drop, for tests and for the size of an accent.
+pub fn bass_show_span(now: BassShowNow, wide: f64, tall: f64) -> f64 {
+    let radii = bass_show_radii(now, wide, tall)
+    let most = 0.0
+    for r in radii { most = std.f64.max(most, r) }
+    most
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+// Organic ink-blob layers of liquid_button, drawn as triangles of Canvas 2D. The size, the filter and the colours come from the window.
+
+priv fn bass_show_shift(phase: f64, step: u64) -> f64 {
+    let n = (std.f64.floor(phase * 4.0).to_u64()) % 4
+    let k = if step == 0 { n } else { 3 - n }
+    2.0 + k.to_f64() * 4.0
+}
+
+priv fn bass_show_pt(cx: f64, cy: f64, r: f64, a: f64, sx: f64, sy: f64, dx: f64) -> ui.canvas.Pt {
+    ui.canvas.Pt.new((cx + dx + r * sx * std.f64.cos(a)).to_f32(), (cy + r * sy * std.f64.sin(a)).to_f32())
+}
+
+/// One ink blob of the liquid button, as a fan of triangles that share their edges.
+priv fn bass_show_blob(mut c: ui.canvas.Ctx, now: BassShowNow, cx: f64, cy: f64, wide: f64, tall: f64, scale: f64, dx: f64, ink: ui.Color) {
+    let radii = bass_show_radii(now, wide, tall)
+    let sx = (1.0 + 0.55 * now.slide) * scale
+    let sy = (1.0 - 0.32 * now.accent) * scale
+    let pull = now.toward * now.slide * 10.0
+    let mid = ui.canvas.Pt.new((cx + dx + pull).to_f32(), cy.to_f32())
+    for i in 0..BASS_SHOW_SIDES {
+        let a0 = std.f64.TAU * i.to_f64() / BASS_SHOW_SIDES.to_f64()
+        let a1 = std.f64.TAU * (i + 1).to_f64() / BASS_SHOW_SIDES.to_f64()
+        let p0 = bass_show_pt(cx, cy, radii[i], a0, sx, sy, dx + pull)
+        let p1 = bass_show_pt(cx, cy, radii[(i + 1) % BASS_SHOW_SIDES], a1, sx, sy, dx + pull)
+        c.tri_solid(mid, p0, p1, ink, 0)
+    }
+}
+
+/// The three overlapping blobs of the liquid button, sized by the filter.
+pub fn bass_show_paint(mut c: ui.canvas.Ctx, now: BassShowNow, wide: f64, tall: f64, ink: u32, hot: u32, mint: u32) {
+    let cx = wide / 2.0
+    let cy = tall / 2.0
+    let step = now.phase
+    bass_show_blob(mut c, now, cx, cy, wide, tall, 1.0, bass_show_shift(step, 0) - 8.0, rgb(ink).with_alpha(0.55))
+    bass_show_blob(mut c, now, cx, cy, wide, tall, 0.78, 8.0 - bass_show_shift(step, 1), rgb(hot).with_alpha(0.38))
+    bass_show_blob(mut c, now, cx, cy, wide, tall, 0.52, bass_show_shift(step, 0) * 0.6 - 4.0, rgb(mint).with_alpha(0.45))
+}
+
+/// The tune of the open Bass line, with the values its lanes give it.
+fn Model.bass_show_tune(m: Model, x: session.Device) -> BassShowTune {
+    BassShowTune {
+        cutoff: m.value_now(x, catalog.ACID_CUTOFF), resonance: m.value_now(x, catalog.ACID_RESONANCE)
+        amount: m.value_now(x, catalog.ACID_AMOUNT), decay: m.value_now(x, catalog.ACID_DECAY)
+        accent: m.value_now(x, catalog.ACID_ACCENT), over: m.value_now(x, catalog.ACID_ACCENT_OVER)
+        slide: m.value_now(x, catalog.ACID_SLIDE), drive: m.value_now(x, catalog.ACID_DRIVE)
+        brighter: 0.0, rate: m.rate()
+    }
+}
+
+/// Velocity of each sounding key of the Bass line, from the clip or from a hand.
+fn Model.bass_show_velocity(m: Model, track: u32, keys: [bool; 128]) -> [f64; 128] {
+    let vel = [0.0f64; 128]
+    if m.live_track() == track {
+        for p in 0..128u64 { if keys[p] { vel[p] = m.live_play.velocity } }
+    }
+    let .Some(t) = m.song.track(track) else { return vel }
+    if !m.clock.playing || m.playing(t.id).now != 0.0 || !m.song.project().audible(t) { return vel }
+    let beat = m.playhead()
+    let p = m.song.project()
+    for c in p.clips {
+        if c.track != t.id || c.mute.is_some() || beat < c.start || beat >= c.start + c.dur { continue }
+        let at = beat - c.start + c.offset
+        for n in m.song.clip_notes(c.id) ?? [] {
+            if !n.mute && n.start <= at && at < n.start + n.length && n.pitch >= 0 && n.pitch < 128 { vel[n.pitch.to_u64()] = n.velocity }
+        }
+    }
+    vel
+}
+
+/// Moves the drop of the Bass line. In silence it rests and asks for no frame.
+pub fn Model.shake_bass_show(mut m: Model, passed: f64) {
+    let id = m.face.device
+    if id != m.bass_show.device { m.bass_show = BassShow { device: id } }
+    if id == 0 { return }
+    let .Some(d) = m.song.device(id) else { return }
+    if d.kind != catalog.ACID { return }
+    let x = m.heard(d.to_owned())
+    let track = m.track_of(id)
+    let keys = if x.on { m.sounding_on(track) } else { [false; 128] }
+    let vel = m.bass_show_velocity(track, keys)
+    let before = m.bass_show
+    m.bass_show = bass_show_hear(m.bass_show.clone(), keys, vel, m.bass_show_tune(x), passed, m.rotor.still)
+    m.bass_show.device = id
+    if bass_show_moving(m.bass_show) || before.sweep != m.bass_show.sweep || before.sounding != m.bass_show.sounding {
+        m.stale = true
+        if !m.rotor.still && bass_show_moving(m.bass_show) { m.rotor.turns = true }
+    }
+}
+
+/// Draws the drop of the filter in the window of the Bass line.
+pub fn draw_bass_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let show = if m.bass_show.device == x.id { m.bass_show } else { BassShow { device: x.id } }
+    let now = bass_show_now(show, m.bass_show_tune(x), m.rotor.still)
+    let hz = std.f64.round(now.cutoff_hz)
+    at_place(mut v, 3, 6.0, 190.0) { mut v =>
+        v.stack("filter", ui.Box { w: px(w), h: px(h) }) { mut v =>
+            v.canvas_static("drop", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
+                bass_show_paint(mut c, now, w, h, BA_INK, BA_HOT, BA_MINT)
+            })
+            v.describe(0, "Filter, ${hz} Hz")
+        }
+    }
+}

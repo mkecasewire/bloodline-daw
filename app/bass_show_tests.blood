@@ -1,0 +1,49 @@
+namespace app;
+
+priv fn bass_show_keys(pitches: [i32]) -> ([bool; 128], [f64; 128]) {
+    let keys = [false; 128]
+    let vel = [0.0f64; 128]
+    for p in pitches {
+        if p >= 0 && p < 128 { keys[p.to_u64()] = true; vel[p.to_u64()] = 0.8 }
+    }
+    (keys, vel)
+}
+
+priv fn bass_show_accent_keys() -> ([bool; 128], [f64; 128]) {
+    let keys = [false; 128]
+    let vel = [0.0f64; 128]
+    keys[36] = true
+    vel[36] = 1.0
+    (keys, vel)
+}
+
+test "an accent of the bass show is larger than a plain note" {
+    let tune = BassShowTune {}
+    let (plain_keys, plain_vel) = bass_show_keys([36])
+    let (hot_keys, hot_vel) = bass_show_accent_keys()
+    let plain = bass_show_hear(BassShow {}, plain_keys, plain_vel, tune, 0.0, true)
+    let hot = bass_show_hear(BassShow {}, hot_keys, hot_vel, tune, 0.0, true)
+    let a = bass_show_span(bass_show_now(plain, tune, true), 988.0, 128.0)
+    let b = bass_show_span(bass_show_now(hot, tune, true), 988.0, 128.0)
+    assert b > a
+}
+
+test "a slide of the bass show has no new start" {
+    let tune = BassShowTune { decay: 0.4, slide: 0.06 }
+    let (first, vel) = bass_show_keys([36])
+    let started = bass_show_hear(BassShow {}, first, vel, tune, 0.0, true)
+    assert started.sweep == 1.0
+    let fallen = bass_show_hear(started, first, vel, tune, 0.05, true)
+    assert fallen.sweep < 1.0 && fallen.sweep > 0.0
+    let (both, both_vel) = bass_show_keys([36, 40])
+    let before = fallen.sweep
+    let slid = bass_show_hear(move fallen, both, both_vel, tune, 0.0, true)
+    assert slid.sweep == before
+    assert slid.slide > 0.0
+}
+
+test "resonance at zero leaves the bass show round" {
+    let now = BassShowNow { cutoff_hz: 800.0, resonance: 0.0, drive: 0.0, sweep: 1.0 }
+    let radii = bass_show_radii(now, 988.0, 128.0)
+    for r in radii { assert r == radii[0] }
+}

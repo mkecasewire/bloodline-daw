@@ -482,6 +482,9 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
 - **Make sliding, squelching bass lines.** The new instrument **Bass line** has accents, slides and a filter that
   nearly whistles. Press **Steps** in its panel to write 16 steps. See [Each instrument in
   detail](each-instrument.md).
+- **See the filter of the Bass line.** Its window shows a drop that opens with the cutoff, trembles with resonance,
+  flattens on an accent and stretches on a slide. In silence it rests. See [Each instrument in
+  detail](each-instrument.md).
 - **Play the beeps of early computers.** The new instrument **Chip** has pulses, a stepped triangle, noise and a wave
   that you draw. It comes with 20 sounds. [Instrument of the track](app) See [Each instrument in
   detail](each-instrument.md).
