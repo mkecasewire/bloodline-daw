@@ -76,6 +76,8 @@ takes the marks away.
 
 - **See every grain of Granular in a glass box.** Its window shows on which side a grain sounds, how high, and where in the
   recording it reads. Turn **Pan**, **Pitch** or **Spread** and the cloud grows in that direction. See [Instruments](instruments.md).
+- **See from across the stage that the part changes.** In the large view for the stage, the name of the part and the bars left
+  stand on flaps. They turn just before the change, and the new name is there on the first beat.
 
 - **See the instrument as soon as you open its panel.** Its drawing floats above the panel when there is room.
   Running plugins also open their own windows. For just the panel, turn off **Open instrument windows by themselves**
