@@ -166,7 +166,7 @@ test "enter splits lines and backspace at column zero joins them" {
     r.key(0, 13.0)
     assert r.m.song.notepad() == "hello\n world"
     assert r.m.notepad.page.range().caret == 6
-    r.key(0, 8.0)
+    r.key(0, 127.0)
     assert r.m.notepad.page.value() == "hello world"
     assert r.m.song.notepad() == "hello world"
 }
