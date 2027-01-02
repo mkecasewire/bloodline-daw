@@ -683,12 +683,16 @@ priv fn draw_entry(mut v: ui.View<Msg>, m: Model, e: Entry, w: f64) {
     v.stack("line", ui.Box { w: px(w), h: px(ITEM_H) }) { mut v =>
         let dim = !e.why.is_empty()
         let keys = m.with_own_keys(e.keys)
-        entry_button(mut v, e.label, w, e.on, dim, if dim { Msg.Grouped { msg: .Why { text: e.why.clone() } } } else { m.chain_entry(e) })
+        let mark = if m.menu is .AddEffect { effect_entry_glyph(e) } else { .None }
+        entry_button(mut v, e.label, w, e.on, dim, mark.is_some(), if dim { Msg.Grouped { msg: .Why { text: e.why.clone() } } } else { m.chain_entry(e) })
         if dim {
             v.describe(0, tr1(lang, "menu.not_now", e.why))
             let text = e.why.clone()
             v.on_input(|move i| { if i.kind is .Move && m.notice != text { .Send(Msg.Grouped { msg: .Why { text: text.clone() } }) } else { .Pass } })
         } else { v.describe(if e.on { ui.SELECTABLE | ui.SELECTED } else { 0 }, keys) }
+        if mark is .Some(glyph) {
+            icon_within(mut v, glyph, 28.0, ITEM_H, 16.0, if e.on { WHITE } else if dim { OFF_TEXT } else { TEXT })
+        }
         right_text(mut v, keys, e.on)
     }
 }
@@ -697,7 +701,7 @@ priv fn draw_group_line(mut v: ui.View<Msg>, m: Model, name: str, w: f64, after:
     let lang = m.prefs.lang
     let open = m.grouped.open == name
     v.stack("line", ui.Box { w: px(w), h: px(ITEM_H) }) { mut v =>
-        entry_button(mut v, group_label(lang, name), w, open, false, Msg.Grouped { msg: .Open { name: name.clone() } })
+        entry_button(mut v, group_label(lang, name), w, open, false, false, Msg.Grouped { msg: .Open { name: name.clone() } })
         v.describe(if open { ui.EXPANDED } else { 0 }, tr(lang, "menu.opens_more"))
         let of = name.clone()
         // On the way over to an open group the pointer crosses the near ends of other lines. Those leave it open.
@@ -707,12 +711,12 @@ priv fn draw_group_line(mut v: ui.View<Msg>, m: Model, name: str, w: f64, after:
     }
 }
 
-priv fn entry_button(mut v: ui.View<Msg>, label: str, w: f64, on: bool, dim: bool, move msg: Msg) {
+priv fn entry_button(mut v: ui.View<Msg>, label: str, w: f64, on: bool, dim: bool, marked: bool, move msg: Msg) {
     let style = v.style(ui.Style {
         bg: .Some(rgb(if on { ON } else { FIELD })), hover_bg: .Some(rgb(if on { ON } else if dim { FIELD } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { PANEL }))
         border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE))
         color: .Some(rgb(if on { WHITE } else if dim { FILL } else { TEXT })), corners: .Sharp
-        font: ui.Font.sized(11.0, 0), pad: ui.Insets.xy(10.0, 0.0)
+        font: ui.Font.sized(11.0, 0), pad: ui.Insets { left: if marked { 28.0 } else { 10.0 }, right: 10.0, top: 0.0, bottom: 0.0 }
     })
     v.button_box("press", label, px(w), px(ITEM_H), style, move msg)
 }
