@@ -227,7 +227,7 @@ class Recorder extends AudioWorkletProcessor {
     this.measure(song, this.songPeaks)
     this.elapsed += frames
     if (this.elapsed < sampleRate / LEVELS_PER_SECOND) return
-    this.port.postMessage({ type: 'level', peaks: this.peaks, song: this.songPeaks })
+    this.port.postMessage({ type: 'level', peaks: this.peaks, song: this.songPeaks, at: currentFrame + frames, clock: Date.now() })
     this.peaks.fill(0)
     this.songPeaks.fill(0)
     this.elapsed = 0

@@ -424,8 +424,12 @@ pub fn Model.forget_unused(mut m: Model, sample: u32) {
 /// Draws the rows of the list that are in view.
 pub fn draw_builtin(mut v: ui.View<Msg>, m: Model, shown: u64) {
     let b = m.builtin
-    let path = sample_path(m)
-    if !path.is_empty() { sample_back(mut v, m, path) }
+    if sample_path_row(m) {
+        let path = sample_path(m)
+        sample_back(mut v, m, path)
+        // The whole path takes the place of the rows, so that none of them moves.
+        if b.own.paths && !path.is_empty() { return }
+    }
     for i in b.top..std.num.min(b.rows.len(), b.top + shown) {
         match b.rows[i] {
             .Group { index } => draw_group(mut v, m, index)

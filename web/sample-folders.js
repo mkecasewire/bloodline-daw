@@ -215,7 +215,7 @@ export function createSampleFolders({ app, pickFolder, pickFiles, companion = ()
       if (error.name === 'NotAllowedError') root.state = STATE.ask
       else {
         root.state = STATE.gone
-        report(`“${root.name}” was not found. If it is on another drive, connect that and click “Not found” in the list.`)
+        report(`“${root.name}” was not found. If it is on another drive, connect that and click “Missing” in the list.`)
       }
       return tell()
     }

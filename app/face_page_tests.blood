@@ -23,3 +23,18 @@ test "the floating window gives way to a question or menu on the page but keeps 
     assert app_page_waits(h)
     assert app_face_close(h) && close_surface(h)
 }
+
+test "a panel that floats over the song tells the window where it lies" {
+    let h = open_surface(1280.0, 720.0, false)
+    let header = [0u32; 20]
+    let out = [0.0f64; 10]
+    assert app_floating_panels(h, mut out) == 0
+    let .Some(s) = std.hot.try_box_take<State>(h) else { assert false; return }
+    s.model.use_keys(true)
+    s.model.stale = true
+    std.hot.box_put<State>(h, move s)
+    for now in [1000000u64, 2000000] { step_surface(h, now, 0, 0, 0, 0, mut header) }
+    assert app_floating_panels(h, mut out) == 5
+    assert out[0] == 0.0 && out[1] == (1280.0 - PLAY_W) / 2.0 && out[3] == PLAY_W && out[2] + out[4] < 720.0
+    assert close_surface(h)
+}

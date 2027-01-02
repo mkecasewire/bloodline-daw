@@ -98,7 +98,7 @@ pub fn Model.check_keys(mut m: Model) {
     if m.rec.keys.is_none() || m.taking() { return }
     let all = m.rec.more.clone()
     all.push(m.rec.keys ?? 0)
-    for id in all { if !(m.song.track(id) is .Some(t) && t.instrument.is_some()) { m.drop_notes_of(id) } }
+    for id in all { if !m.song.plays_notes(id) { m.drop_notes_of(id) } }
 }
 
 // Whoever has no track of their own plays the first of the armed ones: one that nobody else has, or the chosen one.

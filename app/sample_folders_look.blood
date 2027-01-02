@@ -41,6 +41,10 @@ priv fn sample_disclosure(mut v: ui.View<Msg>, m: Model, at: u64, indent: f64, r
     list_keys(mut v)
 }
 
+// Whether the row for the path is above the list. It stays there while nothing of the person's own is chosen, because rows that
+// move at the first click get the second click of somebody else.
+priv fn sample_path_row(m: Model) -> bool { m.builtin.shown && m.filter.value.is_empty() && !m.builtin.own.folders.is_empty() }
+
 priv fn sample_path(m: Model) -> Vec<u64> {
     let path: Vec<u64> = []
     if !m.filter.value.is_empty() { return path }
@@ -56,13 +60,8 @@ priv fn sample_path(m: Model) -> Vec<u64> {
 }
 
 priv fn sample_back(mut v: ui.View<Msg>, m: Model, path: [u64]) {
-    if m.builtin.own.paths {
-        let items = [poraui.Item { key: "$i", label: m.builtin.own.folders[i].name.clone() } for i in path]
-        let places = poraui.Collection.new(move items, .Single)
-        poraui.list_box(mut v, "ancestor", places, pora_theme(m), poraui.ListBox { rows: std.num.min(6u64, path.len()), row_height: 24.0, surface: false }) { event =>
-            if event is .Pick { index } { .Builtin { msg: .Folders { msg: .Back { at: path[index] } } } }
-            else { .Hover { grab: .None } }
-        }
+    if path.is_empty() {
+        v.row("path", ui.Box { w: .Fill, h: px(FILE_H) }) { mut v => write(mut v, "No folder chosen", 10.0, 5.0, FILES_W - 20.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
         return
     }
     v.row("path", ui.Box { w: .Fill, h: px(FILE_H), align: .Center }) { mut v =>
@@ -75,6 +74,14 @@ priv fn sample_back(mut v: ui.View<Msg>, m: Model, path: [u64]) {
             let at = path[i]
             let name = m.builtin.own.folders[at].name
             value_button(mut v, "to-$i", "Back to $name", "› $name", .Link, width, FILE_H, ui.Font.sized(11.0, 0), Msg.Builtin { msg: .Folders { msg: .Back { at } } })
+        }
+    }
+    if m.builtin.own.paths {
+        let items = [poraui.Item { key: "$i", label: m.builtin.own.folders[i].name.clone() } for i in path]
+        let places = poraui.Collection.new(move items, .Single)
+        poraui.list_box(mut v, "ancestor", places, pora_theme(m), poraui.ListBox { rows: std.num.min(6u64, path.len()), row_height: 24.0, surface: false }) { event =>
+            if event is .Pick { index } { .Builtin { msg: .Folders { msg: .Back { at: path[index] } } } }
+            else { .Hover { grab: .None } }
         }
     }
 }

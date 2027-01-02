@@ -19,3 +19,19 @@ test "Folder keyboard selection still auditions the next file" {
     r.key(0, 63233.0)
     assert r.m.preview.sound.is_some() && r.m.preview.playing
 }
+
+test "the rows stay under the pointer when a sound is chosen, and the menu of a folder is below it" {
+    let r = packs()
+    r.press_button("Packs")
+    r.press_button("Deep")
+    r.m.builtin.at = .None
+    r.redraw()
+    assert sample_path(r.m).is_empty()
+    let (x, y, w, h) = r.control("Zoom")
+    r.m.select_builtin(own_file(1))
+    r.redraw()
+    assert sample_path(r.m).len() == 2 && r.control("Zoom") == (x, y, w, h)
+    r.press_button("Menu of Packs")
+    let (_, row, _, high) = r.controls("Packs")[0]
+    assert r.control("Look for new files").1 >= row + high
+}

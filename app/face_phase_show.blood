@@ -1,0 +1,244 @@
+/// The Phase synth window: each line behind ribbed glass, and the wave that Mix, Ring and Noise make.
+/// The maps are those of `synth/phase_bend.blood`, drawn with `bent_phase` and `bent_wave`.
+namespace app;
+
+priv const PHASE_RIBS: u64 = 16
+priv const PHASE_SHOW_STEPS: u64 = 96
+priv const PHASE_GLASS_W: f64 = 512.0
+priv const PHASE_GLASS_H: f64 = 208.0
+priv const PHASE_HEARD_W: f64 = 1060.0
+priv const PHASE_HEARD_H: f64 = 72.0
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+priv fn phase_c01(x: f32) -> f32 {
+    if std.f32.is_finite(x) { std.f32.clamp(x, 0.0, 1.0) } else { 0.0 }
+}
+
+// How fast the bent phase moves at `p`. A small step keeps a flat stretch from dividing by zero.
+priv fn phase_speed(shape: u32, bend: f64, p: f64) -> f64 {
+    let d = 0.002
+    let a = bent_phase(shape, bend, std.f64.clamp(p - d, 0.0, 1.0)).0
+    let b = bent_phase(shape, bend, std.f64.clamp(p + d, 0.0, 1.0)).0
+    std.f64.max(std.f64.abs(b - a) / (2.0 * d), 0.05)
+}
+
+/// Places of the ribs in one cycle, from 0 to 1. Each rib is an equal step of time. Where the phase
+/// runs fast the rib is narrow, where it runs slowly the rib is wide. At a bend of zero they are equal.
+priv fn phase_rib_times(shape: u32, bend: f64, ribs: u64) -> Vec<f64> {
+    let n = std.num.max(ribs, 1u64)
+    let weights: Vec<f64> = []
+    let sum = 0.0f64
+    for i in 0..n {
+        let mid = (i.to_f64() + 0.5) / n.to_f64()
+        let w = 1.0 / phase_speed(shape, bend, mid)
+        weights.push(w)
+        sum += w
+    }
+    let edges: Vec<f64> = [0.0]
+    let at = 0.0f64
+    for w in weights {
+        at += w / std.f64.max(sum, 1.0e-12)
+        edges.push(at)
+    }
+    edges[n] = 1.0
+    edges
+}
+
+/// Where a time in the cycle lands after the ribs have taken their widths.
+priv fn phase_time_x(edges: [f64], t: f64) -> f64 {
+    if edges.len() < 2 { return t }
+    let n = (edges.len() - 1).to_f64()
+    let u = std.f64.clamp(t, 0.0, 1.0) * n
+    let i = std.num.min(u.to_u64(), edges.len() - 2)
+    let f = u - i.to_f64()
+    edges[i] + (edges[i + 1] - edges[i]) * f
+}
+
+/// One cycle of a line at `bend`, as the engine would play it before the mix.
+priv fn phase_line_cycle(shape: u32, bend: f64, ratio: f64, steps: u64) -> Vec<f64> {
+    [bent_wave(shape, bend, std.f64.fract(ratio * k.to_f64() / steps.to_f64())) for k in 0..steps + 1]
+}
+
+// A still stand-in for the hiss, so the picture of Noise does not flicker.
+priv fn phase_noise_at(k: u64) -> f64 {
+    let s = std.f64.sin(k.to_f64() * 12.9898 + 78.233) * 43758.5453
+    2.0 * (s - std.f64.floor(s)) - 1.0
+}
+
+/// One period of what the two lines make together, with Mix, Ring and Noise, as `PhaseBend.render` does.
+priv fn phase_heard_cycle(p: [f64], bend: f64, steps: u64) -> Vec<f64> {
+    let shape_a = p[catalog.PHASE_WAVE_A.to_u64()].to_u32()
+    let shape_b = p[catalog.PHASE_WAVE_B.to_u64()].to_u32()
+    let bend_a = std.f64.clamp(bend * p[catalog.PHASE_BEND_A.to_u64()], 0.0, 1.0)
+    let bend_b = std.f64.clamp(bend * p[catalog.PHASE_BEND_B.to_u64()], 0.0, 1.0)
+    let ratio = std.f64.exp2(p[catalog.PHASE_DETUNE.to_u64()] / 1200.0)
+    let mix = p[catalog.PHASE_MIX.to_u64()]
+    let ring = p[catalog.PHASE_RING.to_u64()]
+    let noise = p[catalog.PHASE_NOISE.to_u64()]
+    let a = phase_line_cycle(shape_a, bend_a, 1.0, steps)
+    let b0 = phase_line_cycle(shape_b, bend_b, ratio, steps)
+    let b: Vec<f64> = []
+    for k in 0..b0.len() {
+        let hiss = phase_noise_at(k)
+        b.push(if noise > 0.0 { b0[k] + (hiss - b0[k]) * noise } else { b0[k] })
+    }
+    let mean = 0.0f64
+    for k in 0..steps { mean += a[k] * b[k] / steps.to_f64() }
+    [{
+        let both = a[k] + (b[k] - a[k]) * mix
+        both + (a[k] * b[k] - mean - both) * ring
+    } for k in 0..steps + 1]
+}
+
+/// How far the bend envelope of a note has gone after `seconds`. Steps 1 to 5 run, then 5 holds until key up.
+priv fn phase_bend_level(p: [f64], seconds: f64, held: bool) -> f64 {
+    let level = 0.0f64
+    let left = std.f64.max(0.0, seconds)
+    for step in 0..5u32 {
+        let dur = std.f64.max(0.001, p[(catalog.PHASE_BEND_ENV + 2 * step).to_u64()])
+        let target = p[(catalog.PHASE_BEND_ENV + 2 * step + 1).to_u64()]
+        if left < dur { return level + (target - level) * (left / dur) }
+        left -= dur
+        level = target
+    }
+    if held { return level }
+    let dur = std.f64.max(0.001, p[(catalog.PHASE_BEND_ENV + 10).to_u64()])
+    let target = p[(catalog.PHASE_BEND_ENV + 11).to_u64()]
+    if left < dur { level + (target - level) * (left / dur) } else { target }
+}
+
+// Seconds since the newest note of this Phase synth began, and whether it is still held.
+fn Model.phase_note_age(m: Model, x: session.Device) -> Option<(f64, bool)> {
+    let newest: Option<(f64, bool)> = .None
+    let track = 0u32
+    for t in m.song.project().tracks {
+        if t.instrument is .Some(own) && own.id == x.id { track = t.id }
+    }
+    if track == 0 { return .None }
+    if m.live_track() == track && m.live_play.held.any({ on => on }) && m.face.phase_live_at != 0 && m.clock.now >= m.face.phase_live_at {
+        newest = .Some(((m.clock.now - m.face.phase_live_at).to_f64() / 1.0e9, true))
+    }
+    if m.clock.playing && m.song.track(track) is .Some(t) && m.song.project().audible(t) {
+        let beat = m.playhead()
+        let state = m.playing(track)
+        if state.now > 0.0 {
+            let id = state.now.to_u32()
+            if m.song.cell_of(id) is .Some(c) && c.clip is .Some(clip) {
+                let at = state.progress * clip.beats(m.bpm()) + clip.offset * clip.beats(m.bpm()) / std.f64.max(1.0e-9, clip.dur)
+                for n in m.song.clip_notes(id) ?? [] {
+                    if n.mute || n.start > at { continue }
+                    let since = m.bpm().between(n.start, at)
+                    let held = at < n.start + n.length
+                    if newest is .None || (newest is .Some(n) && since < n.0) { newest = .Some((since, held)) }
+                }
+            }
+        } else if state.now == 0.0 {
+            for c in m.song.project().clips {
+                if c.track != track || c.mute.is_some() || beat < c.start || beat >= c.start + c.dur { continue }
+                let at = beat - c.start + c.offset
+                for n in m.song.clip_notes(c.id) ?? [] {
+                    if n.mute || n.start > at { continue }
+                    let since = m.bpm().between(c.start - c.offset + n.start, beat)
+                    let held = at < n.start + n.length
+                    if newest is .None || (newest is .Some(n) && since < n.0) { newest = .Some((since, held)) }
+                }
+            }
+        }
+    }
+    newest
+}
+
+/// Bend scale of the newest note, or 1 while nothing sounds so the knobs still show their maps.
+fn Model.phase_show_bend(m: Model, x: session.Device) -> f64 {
+    if m.phase_note_age(x) is .Some((seconds, held)) { phase_bend_level(x.params, seconds, held) } else { 1.0 }
+}
+
+/// Moves the glass with the bend envelope while a note sounds. In silence it leaves the window still.
+fn Model.advance_phase(mut m: Model, passed: f64) {
+    if m.face.device == 0 { return }
+    let .Some(x) = m.song.device(m.face.device) else { return }
+    if x.kind != catalog.PHASEBEND || !x.on { return }
+    let heard = m.heard(x.to_owned())
+    let next = m.phase_show_bend(heard)
+    let sounding = m.phase_note_age(heard).is_some()
+    if !sounding {
+        if m.face.phase_bend != 1.0 { m.face.phase_bend = 1.0; m.stale = true }
+        return
+    }
+    if std.f64.abs(next - m.face.phase_bend) < 0.0005 { return }
+    m.face.phase_bend = next
+    m.stale = true
+    if !m.rotor.still { m.rotor.turns = true }
+    let _ = passed
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+// Reeded glass: each rib is two triangles, a specular crest and a seam. Rib widths follow `edges`.
+priv fn phase_fluted_glass(mut c: ui.canvas.Ctx, w: f32, y0: f32, h: f32, edges: [f64], ground: ui.Color, accent: ui.Color, spec: ui.Color, seam: ui.Color) {
+    let cover = phase_c01(1.0)
+    let edge = w * (1.0 - cover)
+    let base = ui.Color.mix_srgb(ground, accent, 0.35)
+    if edges.len() < 2 { return }
+    for i in 0..edges.len() - 1 {
+        let x = edge + (w - edge) * edges[i].to_f32()
+        let rib_w = (w - edge) * (edges[i + 1] - edges[i]).to_f32()
+        if rib_w <= 0.2 { continue }
+        let crest = ui.Color.mix_srgb(base, accent, 0.12 + 0.18 * phase_c01((i % 2u64).to_f32())).with_alpha(0.55)
+        c.tri_solid(ui.canvas.Pt.new(x, y0), ui.canvas.Pt.new(x + rib_w * 0.62, y0), ui.canvas.Pt.new(x, y0 + h), crest, 0u32)
+        c.tri_solid(ui.canvas.Pt.new(x + rib_w * 0.62, y0), ui.canvas.Pt.new(x + rib_w * 0.62, y0 + h), ui.canvas.Pt.new(x, y0 + h), crest, 0u32)
+        c.line(ui.canvas.Pt.new(x + rib_w * 0.42, y0), ui.canvas.Pt.new(x + rib_w * 0.42, y0 + h),
+            ui.canvas.StrokeStyle { width: 1.0, ink: spec.with_alpha(0.35) })
+        c.line(ui.canvas.Pt.new(x + rib_w - 0.5, y0), ui.canvas.Pt.new(x + rib_w - 0.5, y0 + h),
+            ui.canvas.StrokeStyle { width: 1.0, ink: seam })
+    }
+    c.line(ui.canvas.Pt.new(edge, y0), ui.canvas.Pt.new(edge, y0 + h), ui.canvas.StrokeStyle { width: 2.0, ink: spec })
+}
+
+priv fn phase_wave_points(wave: [f64], edges: [f64], x0: f64, y0: f64, w: f64, h: f64) -> Vec<(f64, f64)> {
+    let points: Vec<(f64, f64)> = []
+    if wave.len() < 2 { return points }
+    let mid = y0 + 0.5 * h
+    let amp = 0.42 * h
+    for k in 0..wave.len() {
+        let t = k.to_f64() / (wave.len() - 1).to_f64()
+        let x = if edges.len() > 1 { phase_time_x(edges, t) } else { t }
+        let y = std.f64.clamp(mid - amp * wave[k], y0, y0 + h)
+        points.push((x0 + x * w, y))
+    }
+    points
+}
+
+/// One line of the Phase synth: the bent wave behind glass whose ribs follow the phase.
+priv fn phase_glass_pane(mut v: ui.View<Msg>, m: Model, x: session.Device, side: u32) {
+    let shape = m.value_now(x, catalog.PHASE_WAVE_A + side).to_u32()
+    let bend = std.f64.clamp(m.face.phase_bend * m.value_now(x, catalog.PHASE_BEND_A + side), 0.0, 1.0)
+    let ink = if side == 0 { 0x65e3d7u32 } else { 0xffb770u32 }
+    let wave = phase_line_cycle(shape, bend, 1.0, PHASE_SHOW_STEPS)
+    let edges = phase_rib_times(shape, bend, PHASE_RIBS)
+    let points = phase_wave_points(wave, edges, 24.0, 22.0, 464.0, 164.0)
+    v.stack(if side == 0 { "glass-a" } else { "glass-b" }, ui.Box { w: px(PHASE_GLASS_W), h: px(PHASE_GLASS_H) }) { mut v =>
+        v.decorative()
+        v.canvas_static("wave", ui.Size { w: PHASE_GLASS_W.to_f32(), h: PHASE_GLASS_H.to_f32() }, |mut c| {
+            join(mut c, points, 0xeff5ff)
+        })
+        v.canvas_static("ribs", ui.Size { w: PHASE_GLASS_W.to_f32(), h: PHASE_GLASS_H.to_f32() }, |mut c| {
+            phase_fluted_glass(mut c, PHASE_GLASS_W.to_f32(), 20.0, PHASE_GLASS_H.to_f32() - 20.0, edges, rgb(0x0c1421), rgb(ink), rgb(0xeff5ff), rgb(0x243144))
+        })
+    }
+    v.describe(0, if side == 0 { "Wave A behind glass" } else { "Wave B behind glass" })
+}
+
+/// The wave of Mix, Ring and Noise under the two panes.
+priv fn phase_heard_pane(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let wave = phase_heard_cycle(x.params, m.face.phase_bend, PHASE_SHOW_STEPS)
+    let points = phase_wave_points(wave, [], 16.0, 18.0, PHASE_HEARD_W - 32.0, PHASE_HEARD_H - 26.0)
+    v.stack("heard", ui.Box { w: px(PHASE_HEARD_W), h: px(PHASE_HEARD_H) }) { mut v =>
+        v.decorative()
+        block(mut v, 0.0, 0.0, PHASE_HEARD_W, PHASE_HEARD_H, rgb(0x0c1421))
+        write(mut v, "What you hear", 16.0, 4.0, 200.0, 14.0, 0xeff5ff, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
+        v.canvas_static("heard-wave", ui.Size { w: PHASE_HEARD_W.to_f32(), h: PHASE_HEARD_H.to_f32() }, |mut c| {
+            join(mut c, points, 0xa1c7ff)
+        })
+    }
+    v.describe(0, "What you hear")
+}

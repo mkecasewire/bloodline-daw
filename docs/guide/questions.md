@@ -32,7 +32,7 @@ Play the song and look at the two bars beside **Main** at the bottom right.
 - **Both move:** the song is fine. Check the plug and the balance in your computer's sound settings.
 - **Only one moves:** play one track at a time with **S** to find the one that does it. Drag its short slider to **C**, the middle.
 - **It is a recording from one microphone:** select its clip and press [Edit audio: Make mono](app). For the next take, arm the track with
-  **R** and look at the input in the Recording panel. If it says **Inputs 1 + 2**, click it and choose just the one you use.
+  **●** and look at the input in the Recording panel. If it says **Inputs 1 + 2**, click it and choose just the one you use.
 - **The bottom line has a red button such as "Only the left side":** you switched to one side to listen. Click it to hear both.
 
 ## The sound crackles or breaks up
@@ -84,7 +84,7 @@ clip [launcher](words.md#launcher). Open the [Clip launcher or arrangement](app)
 
 ## The microphone does not work
 
-1. Press **R** on an audio track. If the browser asks, allow the microphone.
+1. Press **●** on an audio track. If the browser asks, allow the microphone.
 2. If the panel says that the input could not be opened, read the line at the bottom left. If you once said no, allow the microphone in the
    browser's settings for this page. Then press [Try opening the microphone again](app).
 3. If the wrong device is open, press [Choose microphone](app).
@@ -95,7 +95,7 @@ clip [launcher](words.md#launcher). Open the [Clip launcher or arrangement](app)
 Look at the new clip.
 
 - **You see a wave:** the recording is fine and something else is silent. Read "One track is silent" above.
-- **You see a flat line:** nothing came in. Arm the track with **R**, press [Choose microphone](app) and pick the right one. Check the mute
+- **You see a flat line:** nothing came in. Arm the track with **●**, press [Choose microphone](app) and pick the right one. Check the mute
   switch on the microphone, then try it with [Check microphone](app) before you record again.
 
 An interface with several plugs has a number for each. Click **Input 1** in the Recording panel to choose the one you use.
@@ -112,7 +112,7 @@ The Recording panel shows how late you hear yourself. A late voice in your ears 
 
 ## My recording lies too late in the song
 
-- **For the next takes:** stop the song, arm the track with **R** and press **Measure delay** in the Recording panel. Hold the microphone near a
+- **For the next takes:** stop the song, arm the track with **●** and press **Measure delay** in the Recording panel. Hold the microphone near a
   speaker. Bloodline then puts new recordings in the right place.
 - **For the take you have:** select its clip and press [Move clips a little earlier](app) until it fits.
 
@@ -183,7 +183,7 @@ browser may have cleared it, or the page closed before it was stored.
 
 ## I cannot change a track
 
-- **It says "Frozen" beside the name:** a frozen track plays finished sound, so its clips and effects are locked. Select it and press
+- **A snowflake stands beside the name:** a frozen track plays finished sound, so its clips and effects are locked. Select it and press
   [Unfreeze track or its tracks](app).
 - **You are recording:** press **Space** to stop first.
 - **A slider jumps back:** it is blue and follows automation. Right-click it and choose **Delete automation**.

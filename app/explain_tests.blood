@@ -482,7 +482,7 @@ test "the transport bar explains its buttons even without a panel" {
     r.m.explain.on = true
     r.m.notice = ""
     r.redraw()
-    for (label, button) in [("Metronome", BarButton.Click), ("Go to position", .Position), ("?", .Keys)] {
+    for (label, button) in [("Metronome", BarButton.Click), ("Go to position", .Position), ("Keyboard shortcuts", .Keys)] {
         rest_on(mut r, label)
         assert shown_text(r) == bar_text_of(button)
         assert spoken_values(r).contains(bar_text_of(button))

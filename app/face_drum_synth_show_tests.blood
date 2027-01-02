@@ -1,0 +1,124 @@
+/// Tests for the light over the pads of the Drum synth, with real notes and presses.
+namespace app;
+
+// The window of a drum synth with a beat of these notes, as start, pad and velocity, in a clip at the beginning.
+priv fn drum_light_rig(hits: [(f64, u32, f64)]) -> Rig {
+    let r = hit_rig(catalog.DRUM_SYNTH)
+    r.m.face.device = edited(r)
+    r.m.clock.now = 10000000000
+    r.m.run_drum_light()
+    let list = [notes.Note { start: h.0, length: 0.25, pitch: (catalog.DRUM_FIRST + h.1).to_i32(), velocity: h.2 } for h in hits]
+    assert r.m.song.add_note_clip(id_of(r, "A"), "Beat", 32.0, 16.0, list).is_some()
+    r
+}
+
+// Plays from the clip's beginning to this beat of it, in steps of a hundredth of a second.
+priv fn drum_light_play(mut r: Rig, beat: f64) {
+    r.m.tick(r.m.clock.now)
+    r.m.place(session.beats_to_seconds(32.0, r.m.bpm()), true)
+    while r.m.playhead() < 32.0 + beat { r.m.tick(r.m.clock.now + 10000000) }
+}
+
+priv fn drum_light_plates(r: Rig) -> Vec<DrumPlate> { if r.m.drum_light is .Some(l) { drum_plates(l.view().hits, l.view().shown, r.m.rotor.still) } else { [] } }
+
+test "two drums at once give two plates, and a louder hit a brighter one" {
+    let r = drum_light_rig([(1.0, 0, 1.0), (1.0, 2, 0.3)])
+    drum_light_play(mut r, 0.9)
+    assert drum_light_plates(r).is_empty()
+    drum_light_play(mut r, 1.05)
+    let both = drum_light_plates(r)
+    assert both.len() == 2 && both[0].pad == 0 && both[1].pad == 2 && both[0].place == 0.0 && both[1].place == 2.0
+    assert both[0].strength > both[1].strength && both[1].strength > 0.0
+    // The same hits and moment give the same picture.
+    let again = drum_light_plates(r)
+    for i in 0..2 { assert again[i].strength == both[i].strength && again[i].place == both[i].place }
+    r.redraw()
+    assert [1u32 for c in spoken_controls(r) if c.1.ends_with("1 hit in the last two bars")].len() == 2
+}
+
+test "a muted note and a pad without level do not light up" {
+    let r = drum_light_rig([(1.0, 0, 1.0), (1.0, 2, 0.8)])
+    assert r.m.song.set_device_param(edited(r), catalog.PAD_LEVEL, 0.0)
+    drum_light_play(mut r, 1.05)
+    let plates = drum_light_plates(r)
+    assert plates.len() == 1 && plates[0].pad == 2
+    let muted = drum_light_rig([(1.0, 0, 1.0)])
+    assert muted.m.song.set_track_mute(id_of(muted, "A"), true)
+    drum_light_play(mut muted, 1.05)
+    assert drum_light_plates(muted).is_empty()
+}
+
+test "the plate comes from the pad hit before, and jumps with less motion" {
+    let r = drum_light_rig([(1.0, 0, 1.0), (2.0, 4, 1.0)])
+    drum_light_play(mut r, 2.03)
+    let moving = [p for p in drum_light_plates(r) if p.pad == 4][0]
+    assert moving.place > 0.0 && moving.place < 4.0
+    r.m.rotor.still = true
+    assert [p for p in drum_light_plates(r) if p.pad == 4][0].place == 4.0
+}
+
+test "a closed hat ends the light of an open one at once, and silence asks for no frames" {
+    // Pads 7 and 11 are in the same choke group of the first kit.
+    let r = drum_light_rig([(1.0, 10, 1.0), (2.0, 6, 1.0)])
+    drum_light_play(mut r, 1.5)
+    assert drum_light_plates(r).view_of().any({ p => p.pad == 10 })
+    drum_light_play(mut r, 2.03)
+    let plates = drum_light_plates(r)
+    assert plates.len() == 1 && plates[0].pad == 6
+    r.m.place(r.m.position(), false)
+    for _ in 0..800u64 { r.m.tick(r.m.clock.now + 10000000) }
+    assert drum_light_plates(r).is_empty() && !r.m.rotor.turns
+    r.m.ticked = false
+    r.m.tick(r.m.clock.now + 10000000)
+    assert !r.m.ticked && r.m.drum_light is .Some(l) && l.view().hits.is_empty()
+}
+
+test "pads and keys played by hand light up by how hard they were struck" {
+    let r = drum_light_rig([])
+    r.m.sound_pad(3, 0.9)
+    r.m.light_struck(catalog.DRUM_FIRST + 5, 0.2)
+    r.m.light_struck(200, 0.2)
+    r.m.light_struck(catalog.DRUM_FIRST, 0.0 / 0.0)
+    r.m.tick(r.m.clock.now + 10000000)
+    let plates = drum_light_plates(r)
+    assert plates.len() == 2 && plates[0].pad == 3 && plates[1].pad == 5 && plates[0].strength > plates[1].strength
+    assert r.m.rotor.turns
+}
+
+test "a loop does not light a note from before its start" {
+    let r = drum_light_rig([(3.8, 6, 1.0), (4.0, 0, 1.0)])
+    assert r.m.song.set_loop(36.0, 40.0) && r.m.song.set_loop_on(true)
+    r.m.tick(r.m.clock.now)
+    r.m.place(session.beats_to_seconds(36.0, r.m.bpm()), true)
+    for _ in 0..200u64 { r.m.tick(r.m.clock.now + 10000000) }
+    let Option.Some(l) = r.m.drum_light else { assert false; return }
+    assert l.view().count(0) == 2 && l.view().count(6) == 0
+}
+
+test "a jump while playing lights only the notes from there on" {
+    let r = drum_light_rig([(3.9, 6, 1.0), (4.0, 0, 1.0), (7.9, 6, 1.0), (8.0, 0, 1.0)])
+    drum_light_play(mut r, 1.0)
+    for to in [40.0f64, 36.0] {
+        r.m.place(session.beats_to_seconds(to, r.m.bpm()), true)
+        for _ in 0..20u64 { r.m.tick(r.m.clock.now + 10000000) }
+    }
+    let Option.Some(l) = r.m.drum_light else { assert false; return }
+    assert l.view().count(0) == 2 && l.view().count(6) == 0
+}
+
+// Plays round the loop of beats 36 to 52 with a report for each frame, and takes `gap` seconds for the frame that turns.
+priv fn drum_light_after_turn(gap: f64) -> u64 {
+    let r = drum_light_rig([(8.0, 0, 1.0), (10.0, 0, 1.0), (12.0, 0, 1.0)])
+    assert r.m.song.set_loop(36.0, 52.0) && r.m.song.set_loop_on(true)
+    r.m.tick(r.m.clock.now)
+    r.m.place(session.beats_to_seconds(50.0, r.m.bpm()), true)
+    while r.m.playhead() > 49.0 && r.m.playhead() < 51.9 { r.m.transport(r.m.position(), true); r.m.tick(r.m.clock.now + 10000000) }
+    r.m.tick(r.m.clock.now + (gap * 1.0e9).to_u64())
+    while r.m.playhead() < 47.0 { r.m.transport(r.m.position(), true); r.m.tick(r.m.clock.now + 10000000) }
+    let Option.Some(l) = r.m.drum_light else { assert false; return 0 }
+    l.view().count(0)
+}
+
+test "the light goes on after a short, a slow and a hidden frame at the turn of a loop" {
+    for gap in [0.06f64, 0.25, 1.0] { assert drum_light_after_turn(gap) == 3 }
+}
