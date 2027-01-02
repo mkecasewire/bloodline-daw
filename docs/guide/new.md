@@ -11,6 +11,8 @@ takes the marks away.
 
 ## January 2027
 
+- **See the noise that Noise remover learned.** Its picture shows what comes in, the noise, and what goes out, over frequency.
+  While it learns, the noise grows and the time left is named. If much of a voice is taken away, a sentence says which setting to turn back.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

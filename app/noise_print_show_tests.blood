@@ -1,0 +1,76 @@
+/// The picture of the noise that the remover learned, driven with real events. The test plays the host's part.
+namespace app;
+
+// A report whose bands before the effect are `before` and after it `after`, both the same in every band.
+priv fn print_report(before: f64, after: f64) -> Vec<f32> {
+    let level = std.f64.max(before, after)
+    let out: Vec<f32> = [0.0, level.to_f32(), level.to_f32(), after.to_f32(), level.to_f32(), after.to_f32()]
+    for _ in 0..31u64 { out.push(before.to_f32()) }
+    for _ in 0..31u64 { out.push(after.to_f32()) }
+    out.push(level.to_f32() + 3.0)
+    out.push(after.to_f32() + 3.0)
+    out
+}
+
+// Teaches the open noise remover these fifteen levels, as Learn noise does.
+priv fn teach_print(mut r: Rig, id: u32, levels: [f64]) {
+    press_on(mut r, "Learn noise", 0)
+    let report = print_report(-30.0, -30.0)
+    hear_reports(mut r, id, report, LEARN_SKIPPED)
+    for _ in 0..LEARN_REPORTS {
+        let one = print_report(-30.0, -30.0)
+        for b in 0..catalog.CLEAN_BANDS.to_u64() { one[BANDS_IN + 2 * b + 1] = levels[b].to_f32() }
+        assert r.m.measured_effect(id, one)
+    }
+    r.redraw()
+}
+
+test "with Amount at 0 in and out are the same" {
+    let (r, id) = metered("Noise remover")
+    let _ = r.m.song.set_device_param(id, catalog.CLEAN_AMOUNT, 0.0)
+    hear_reports(mut r, id, print_report(-20.0, -50.0), 20)
+    let n = catalog.CLEAN_BANDS.to_u64()
+    for b in 0..n {
+        let (inn, _, out) = noise_print_of(r.m.noise_print.view().heard, b)
+        assert (inn - out).abs() < 0.2
+        assert (r.m.noise_print.view().chart.value(0, b) - r.m.noise_print.view().chart.value(2, b)).abs() < 0.2
+    }
+}
+
+test "learning again replaces the old one" {
+    let (r, id) = metered("Noise remover")
+    let first = [-40.0f64 for _ in 0..catalog.CLEAN_BANDS.to_u64()]
+    teach_print(mut r, id, first)
+    let .Some(x) = r.m.song.device(id) else { assert false; return }
+    for b in 0..catalog.CLEAN_BANDS.to_u64() { assert x.params[catalog.CLEAN_NOISE.to_u64() + b] == -40.0 }
+    hear_reports(mut r, id, print_report(-20.0, -28.0), 8)
+    assert (noise_print_of(r.m.noise_print.view().heard, 0).1 + 40.0).abs() < 0.2
+    let second = [-55.0f64 for _ in 0..catalog.CLEAN_BANDS.to_u64()]
+    teach_print(mut r, id, second)
+    let .Some(y) = r.m.song.device(id) else { assert false; return }
+    for b in 0..catalog.CLEAN_BANDS.to_u64() { assert y.params[catalog.CLEAN_NOISE.to_u64() + b] == -55.0 }
+    hear_reports(mut r, id, print_report(-20.0, -28.0), 8)
+    assert (noise_print_of(r.m.noise_print.view().heard, 0).1 + 55.0).abs() < 0.2
+    assert (noise_print_of(r.m.noise_print.view().heard, 0).1 + 40.0).abs() > 1.0
+}
+
+test "much taken from a voice asks to turn Amount back" {
+    let (r, id) = metered("Noise remover")
+    let _ = r.m.song.set_device_param(id, catalog.CLEAN_AMOUNT, 24.0)
+    hear_reports(mut r, id, print_report(-18.0, -36.0), 20)
+    let .Some(x) = r.m.song.device(id) else { assert false; return }
+    assert noise_print_warning(r.m.noise_print.view().heard, r.m.heard(x.to_owned())).contains("Turn Amount back")
+    assert painted_text(r).contains("Turn Amount back")
+}
+
+test "the bands can be read with the keyboard, and silence rests" {
+    let (r, id) = metered("Noise remover")
+    hear_reports(mut r, id, print_report(-20.0, -28.0), 10)
+    press_on(mut r, "What comes in, the noise, and what goes out", 0)
+    command(mut r.m, Msg.NoisePrint { event: poraui.ChartEvent.Inspect { index: 8 } })
+    r.redraw()
+    assert painted_text(r).contains("1 kHz:")
+    hear_reports(mut r, id, print_report(-120.0, -120.0), 4)
+    let (inn, noise, out) = noise_print_of(r.m.noise_print.view().heard, 8)
+    assert inn <= SILENT && noise <= SILENT && out <= SILENT
+}
