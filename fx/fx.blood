@@ -1525,3 +1525,8 @@ pub fn Device.dyneq_heard(d: Device, mut out: [f32]) -> bool {
         _ => false
     }
 }
+
+/// How loud each resonator is ringing now, or `.None` for another kind.
+pub fn Device.resonator_rings(d: Device) -> Option<[f32; 6]> {
+    match d.unit { .Resonators(u) => .Some(resonators_heard(u)), _ => .None }
+}

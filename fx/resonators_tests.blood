@@ -289,6 +289,25 @@ test "a hit on the frame of a note rings at once, at every place in a step" {
 
 priv fn resonators_long(xs: [f32]) -> Vec<f32> { Vec.from_fn(14_400) { i => if i < xs.len { xs[i] } else { 0.0 } } }
 
+test "each resonator reports how loud it rings, and silence reports nothing" {
+    let .Some(d) = move fx.Device.new(RESONATORS, 48_000.0) else { assert false; return }
+    assert d.set(catalog.RESON_MIX.to_u32(), 100.0)
+    let quiet = d.resonator_rings() ?? [1.0; 6]
+    for x in quiet { assert x == 0.0 }
+    let left = resonators_hiss(4_800)
+    let right = left.clone()
+    let at = 0u64
+    while at < left.len() {
+        let to = std.num.min(at + 128, left.len())
+        d.process(mut left[at..to], mut right[at..to])
+        at = to
+    }
+    let heard = d.resonator_rings() ?? [0.0; 6]
+    let any = false
+    for x in heard { if x > 0.0 { any = true } }
+    assert any
+}
+
 priv fn resonators_hiss(n: u64) -> Vec<f32> {
     let x = 1u32
     Vec.from_fn(n) { _ =>

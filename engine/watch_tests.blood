@@ -321,3 +321,29 @@ test "an open Dynamic EQ reports each band, and the sound stays the same" {
     assert e.read_watch(mut rested) == rested.len()
     for b in 0..6u64 { assert rested[WATCHED + 2 * b] == meter.FLOOR_DB && rested[WATCHED + 2 * b + 1] == 0.0 }
 }
+
+test "open resonators report how loud each one rings, and the sound stays the same" {
+    let e = open()
+    let plain = open()
+    assert e.begin_sample(1, 1, 16_000) && plain.begin_sample(1, 1, 16_000)
+    let hiss: Vec<f32> = Vec.from_fn(16_000) { i => if i % 2 == 0 { 0.2f32 } else { -0.2 } }
+    assert e.write_sample(1, 0, 0, hiss.clone()) && plain.write_sample(1, 0, 0, hiss)
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 16_000.0)]), [(5.0, 0.0, catalog.RESONATORS)])
+    assert e.set_plan(words.clone()) == PLAN_OK && plain.set_plan(words) == PLAN_OK
+    e.set_watch(5)
+    assert e.play(0.0) && plain.play(0.0)
+    let heard = render(mut e, 4_000, 128)
+    let same = render(mut plain, 4_000, 128)
+    assert heard == same
+    let small: Vec<f32> = Vec.filled(WATCHED, 9.0)
+    assert e.read_watch(mut small) == WATCHED + RESON_RINGS
+    let out: Vec<f32> = Vec.filled(WATCHED + RESON_RINGS, 0.0)
+    assert e.read_watch(mut out) == WATCHED + RESON_RINGS
+    let any = false
+    for x in out[WATCHED..] { assert x >= 0.0; if x > 0.0 { any = true } }
+    assert any
+    e.stop()
+    let _ = render(mut e, 80_000, 128)
+    assert e.read_watch(mut out) == WATCHED + RESON_RINGS
+    for x in out[WATCHED..] { assert x == 0.0 }
+}

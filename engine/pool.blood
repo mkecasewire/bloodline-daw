@@ -327,6 +327,11 @@ priv fn run_chain(
             }
             }
             if shapes { watch[0].hits.after(left[at..to], right[at..to], units[slot].device.shaped()) }
+            if watched && units[slot].kind == catalog.RESONATORS {
+                if units[slot].device.resonator_rings() is .Some(now) {
+                    for i in 0..6u64 { watch[0].rings[i] = std.num.max(watch[0].rings[i], now[i]) }
+                }
+            }
         }
         if !forks.is_empty() { end_fork(mut forks, c.limit, slots, mut units, mut watch, mut left[at..to], mut right[at..to]) }
         last = std.num.max(last, sound_end(left[at..to], right[at..to], QUIET))

@@ -68,8 +68,10 @@ pub fn Model.editor_h(m: Model) -> f64 {
         return 1.0 + TABS_H + TITLE_H + catalog.DYNEQ_BAND_PARAMS.to_f64() * band_height(m)
     }
     if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.NOTE_PATTERN { return 1.0 + TABS_H + TITLE_H + PATTERN_H + 8.0 }
-    if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.RESONATORS && m.h < LOW_H {
-        return 1.0 + TABS_H + TITLE_H + RESON_ROWS * CELL_H
+    if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.RESONATORS {
+        let columns = resonators_columns(m, x.to_owned())
+        let need = 1.0 + TABS_H + TITLE_H + rows_of(resonators_shown(x.to_owned(), columns).len(), columns).to_f64() * CELL_H
+        return if m.h < LOW_H { need } else { std.f64.max(m.normal_dock(), need) }
     }
     // More rows are fewer columns, which leave room for the picture and the meter.
     if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.SPACE && m.w >= 1056.0 && (m.w < 1400.0 || m.h < LOW_H) {
@@ -211,6 +213,10 @@ pub enum DeviceMsg {
     /// For the steps of the step effect; see `step_effect_rows_show.blood`.
     ChangeSteps { change: StepFxChange }
     StepMoves { event: poraui.ToggleGroupEvent }
+    /// A tone of the resonators: the next of the scale, or only the sound of it.
+    Ring { index: u32 }
+    /// What the radial chart of the resonators asks for.
+    Rings { event: poraui.ChartEvent }
 }
 
 /// Handles a message of the panel. Those that move or remove a row keep the keyboard's focus in the list.
@@ -300,6 +306,8 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
         .Taps { msg: asked } => m.on_taps(d.device, asked)
         .ReadRepeat { at } => m.delay_read = if at is .Some(i) { .Some(DelayRead { device: d.device, at: i }) } else { .None }
         .InKey => m.tune_to_key(d.device)
+        .Ring { index } => m.ring_tone(d.device, index)
+        .Rings { event } => m.ring_chart(d.device, event)
         .Set { index, value } => if !start_own_scale(mut m, d.device, index, value) && !start_own_notes(mut m, d.device, index, value) && !start_own_curve(mut m, d.device, index, value) && !choose_box(mut m, d.device, index, value) { let _ = write_setting(mut m, d.device, index, value); m.hand_follows(d.device, index, value) }
         .Follow { track } => {
             let before = if m.song.device(d.device) is .Some(x) { x.key_before } else { false }
@@ -1164,7 +1172,7 @@ fn Model.shown_settings(m: Model, d: Dock, x: session.Device) -> Vec<u32> {
         // Character and cabinet first, then drive, tone and levels.
         return [0, 9, 10, 1, 4, 8, 5, 6, 7, 2, 3, 11]
     }
-    if x.kind == catalog.RESONATORS { return resonators_shown(x) }
+    if x.kind == catalog.RESONATORS { return resonators_shown(x, resonators_columns(m, x)) }
     // Only the bands in use, each with five settings.
     if x.kind == catalog.DISTORTION { return [i for i in 0..catalog.DIST_ONE_BAND + 5 * x.params[0].to_u32()] }
     if x.kind == catalog.MULTIBAND {
@@ -1226,7 +1234,7 @@ fn Model.column_count(m: Model, x: session.Device) -> u64 {
         else if x.kind == catalog.DYNAMIC_EQ { catalog.DYNEQ_BANDS }
         else if x.kind == catalog.SPLIT { catalog.split_branches(x.params) + 1 }
         else if x.kind == catalog.AMP { 3 }
-        else if x.kind == catalog.RESONATORS { RESON_COLUMNS }
+        else if x.kind == catalog.RESONATORS { resonators_columns(m, x) }
         else if x.kind == catalog.STEP_FX { step_columns(m) }
         else if x.kind == catalog.TAPS { taps_settings().len() }
         else if x.kind == catalog.ECHO { echo_columns(m) }

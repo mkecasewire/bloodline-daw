@@ -1078,6 +1078,8 @@ pub struct Model {
     pub velocity_heard: VelocityHeard = VelocityHeard {}
     /// What the Dynamic EQ chart is looking at.
     pub dyneq_chart: poraui.ChartState = poraui.ChartState.new()
+    /// What the radial chart of the open resonators is looking at.
+    pub resonator_rings: poraui.ChartState = poraui.ChartState.new()
     pub learning: NoiseLearning = NoiseLearning {}
     /// The loopers that have memory in the engine.
     pub loops: Vec<LoopNow> = []
