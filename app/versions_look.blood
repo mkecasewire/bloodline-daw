@@ -1,0 +1,190 @@
+/// The earlier versions as a line of days: PoraUI accordion and badge, a few words of what changed, and Look.
+namespace app;
+
+priv const RESTORE_HINT: str = "Restoring ends undo. The song as it is now then stays in this list, and you can go back to it. A name pins a version."
+
+priv fn label(mut v: ui.View<Msg>, key: str, text: str, bold: bool) {
+    let style = v.style(ui.Style {
+        font: ui.Font.sized(if bold { 12.0 } else { 11.0 }, if bold { ui.FACE_SEMIBOLD } else { 0 })
+        color: .Some(rgb(if bold { TEXT } else { DIM_TEXT }))
+    })
+    v.text_box(key, text, .Fill, px(16.0), style)
+}
+
+priv fn version_details(x: Version) -> str {
+    let time = if x.name.is_empty() { "" } else { "Pinned    ${x.time}    " }
+    let tracks = if x.tracks == 1 { "1 track" } else { "${x.tracks} tracks" }
+    let clips = if x.clips == 1 { "1 clip" } else { "${x.clips} clips" }
+    "${time}${tracks}    ${clips}    ${clock_text(x.seconds, 1)}"
+}
+
+priv fn version_buttons(mut v: ui.View<Msg>, x: Version, writable: bool, state: Versions) {
+    let deleting = state.deleting == .Some(x.id)
+    if !deleting { button(mut v, "look", "Look", .Plain, 48.0, 22.0, false, Msg.Version { action: .Look { id: x.id } }) }
+    if !deleting { button(mut v, "compare", "What changed", .Plain, 98.0, 22.0, false, Msg.Version { action: .Compare { id: x.id } }) }
+    if writable {
+        if deleting {
+            button(mut v, "cancel", "Cancel", .Plain, 64.0, 22.0, false, Msg.Version { action: .Cancel })
+            button(mut v, "delete", "Delete version", .On, 100.0, 22.0, false, Msg.Version { action: .Delete })
+        } else {
+            button(mut v, "restore", "Restore", .Plain, 68.0, 22.0, false, Msg.Version { action: .Restore { id: x.id } })
+            button(mut v, "rename", if x.name.is_empty() { "Name…" } else { "Rename…" }, .Plain, 76.0, 22.0, false, Msg.Version { action: .Rename { id: x.id } })
+            button(mut v, "ask", "Delete…", .Plain, 70.0, 22.0, false, Msg.Version { action: .Ask { id: x.id } })
+        }
+    }
+}
+
+priv fn version_row(mut v: ui.View<Msg>, x: Version, writable: bool, state: Versions, words: str, theme: poraui.theme.Theme, narrow: bool) {
+    let tall = if narrow { 80.0 } else { 56.0 }
+    v.col_ix(x.id, ui.Box { w: .Fill, h: px(tall), gap: 1.0 }) { mut v =>
+        if state.naming == .Some(x.id) {
+            v.row("rename", ui.Box { w: .Fill, h: px(26.0), gap: 6.0, align: .Center }) { mut v =>
+                let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(BUTTON_EDGE)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+                let spec = ui.FieldSpec { w: .Fill, h: px(26.0), style, font: .Some(ui.Font.sized(12.0, 0)) }
+                v.text_field("field", "Name of the version", state.field, spec, |move change| Msg.Version { action: .Name { change } })
+                v.on_key(.Enter, ui.Mods {}, Msg.Version { action: .SaveName })
+                button(mut v, "cancel", "Cancel", .Plain, 64.0, 24.0, false, Msg.Version { action: .Cancel })
+                button(mut v, "save", "Save name", if state.field.value.len() <= MOST_VERSION_NAME { .On } else { .Plain }, 84.0, 24.0, false, Msg.Version { action: .SaveName })
+            }
+            return
+        }
+        v.row("head", ui.Box { w: .Fill, h: px(22.0), gap: 6.0, align: .Center }) { mut v =>
+            if x.name.is_empty() {
+                label(mut v, "name", x.time, true)
+            } else {
+                poraui.badge(mut v, "named", "Pinned", theme, .Accent) { mut v =>
+                    label(mut v, "name", x.name, true)
+                }
+            }
+            if !narrow {
+                v.space()
+                version_buttons(mut v, x, writable, state)
+            }
+        }
+        label(mut v, "details", version_details(x), false)
+        label(mut v, "words", if words.is_empty() { " " } else { words }, false)
+        if narrow {
+            v.row("acts", ui.Box { w: .Fill, h: px(22.0), gap: 6.0, align: .Center }) { mut v =>
+                version_buttons(mut v, x, writable, state)
+            }
+        }
+    }
+}
+
+priv fn name_field(mut v: ui.View<Msg>, field: ui.TextField) {
+    v.row("keep", ui.Box { w: .Fill, h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+        let text = v.style(ui.Style { color: .Some(rgb(TEXT)), font: ui.Font.sized(11.0, 0) })
+        v.text("name", "Version name", text)
+        let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(BUTTON_EDGE)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
+        let spec = ui.FieldSpec { w: .Fill, h: px(26.0), style, font: .Some(ui.Font.sized(12.0, 0)) }
+        v.text_field("field", "Version name", field, spec, |move change| Msg.Version { action: .Name { change } })
+        v.on_key(.Enter, ui.Mods {}, Msg.Version { action: .Keep })
+        button(mut v, "save", "Keep this version", if valid_name(field.value) { .On } else { .Plain }, 132.0, 26.0, false, Msg.Version { action: .Keep })
+    }
+}
+
+fn track_lines(s: session.Session) -> Vec<str> {
+    let lines: Vec<str> = []
+    let p = s.project()
+    for t in p.tracks {
+        let n = p.clips.count({ c => c.track == t.id })
+        let clips = if n == 1 { "1 clip" } else { "$n clips" }
+        lines.push("${t.name}    $clips")
+    }
+    if lines.is_empty() { lines.push("No tracks") }
+    lines
+}
+
+priv fn draw_look(mut v: ui.View<Msg>, m: Model, id: u64) {
+    v.col("look", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
+        label(mut v, "look-title", "Look before going back", true)
+        let then_tracks = m.versions.shown_tracks()
+        if !then_tracks.is_empty() {
+            v.row("sides", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+                v.col("then", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                    label(mut v, "then-h", "That version", true)
+                    for line in then_tracks { label(mut v, "then-t", line, false) }
+                }
+                v.col("now", ui.Box { w: .Fill, h: .Fill, gap: 2.0 }) { mut v =>
+                    label(mut v, "now-h", "Now", true)
+                    for line in track_lines(m.song) { label(mut v, "now-t", line, false) }
+                }
+            }
+        } else {
+            label(mut v, "look-wait", "Reading that version…", false)
+        }
+        v.row("look-buttons", ui.Box { w: .Fill, h: px(26.0), gap: 8.0 }) { mut v =>
+            button(mut v, "back", "Back to the list", .Plain, 112.0, 26.0, false, Msg.Version { action: .Back })
+            if m.versions.writable() {
+                button(mut v, "restore", "Restore", .Plain, 68.0, 26.0, false, Msg.Version { action: .Restore { id } })
+            }
+        }
+    }
+}
+
+/// Draws the version list, including a read-only mode for another tab.
+pub fn draw_versions(mut v: ui.View<Msg>, m: Model) {
+    let state = m.versions
+    let w = std.f64.min(VERSIONS_W, std.f64.max(320.0, m.w - 16.0))
+    let h = std.f64.min(520.0, std.f64.max(280.0, m.h - 16.0))
+    let narrow = w < 640.0
+    let theme = pora_theme(m)
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
+        v.col("versions", ui.Box { w: .Fill, h: .Fill, gap: 3.0, pad: ui.Insets.all(12.0) }) { mut v =>
+            label(mut v, "title", "Earlier versions", true)
+            if state.looking_id() is .Some(id) {
+                draw_look(mut v, m, id)
+            } else if state.busy {
+                label(mut v, "busy", "Updating versions…", false)
+            } else if state.history is .Some(hist) {
+                if hist.writable {
+                    if state.naming.is_none() { name_field(mut v, state.field) }
+                    let hint = if state.naming.is_some() { "With a name it is pinned: making room never deletes it. Without one it is thinned out later." }
+                        else if state.deleting.is_some() { "Delete this version? You cannot undo this." }
+                        else if m.taking() { stop_first("open another project") }
+                        else if state.field.value.len() > MOST_VERSION_NAME { "Use a shorter name." }
+                        else { RESTORE_HINT }
+                    label(mut v, "hint", hint, false)
+                } else {
+                    label(mut v, "readonly", "Read-only here. You can view versions but cannot change them.", false)
+                }
+                if hist.rows.is_empty() { label(mut v, "empty", "No earlier versions yet.", false) }
+                let days = state.days()
+                let newest = if hist.rows.is_empty() { "" } else { version_day(hist.rows[0].time) }
+                let order = state.ordered()
+                let last = std.num.min(order.len(), state.first + PAGE)
+                for i in 0..days.len() {
+                    let day = days[i].clone()
+                    let title = if day == newest { "Today, $day" } else { day.clone() }
+                    let items: Vec<poraui.Item> = [poraui.Item { key: day.clone(), label: title, detail: "" }]
+                    let expanded = poraui.core.SelectedKeys.new()
+                    if state.day_open(day) { let _ = expanded.activate(day, .Multiple, .Toggle, false) }
+                    poraui.accordion(mut v, day.clone(), items.view_of(), expanded, theme, poraui.Disclosure { plain: true, width: w.to_f32() - 24.0, height: 0.0, trigger_height: 24.0 }) { _ =>
+                        Msg.Version { action: .ToggleDay { index: i } }
+                    }
+                    if !state.day_open(day) { continue }
+                    for at in state.first..last {
+                        let x = hist.rows[order[at]]
+                        if version_day(x.time) != day { continue }
+                        version_row(mut v, x, hist.writable, state, state.change_words(x.id), theme, narrow)
+                    }
+                }
+            } else {
+                label(mut v, "loading", "Reading versions…", false)
+            }
+            v.space()
+            if !state.busy && state.looking_id().is_none() {
+                v.row("buttons", ui.Box { w: .Fill, h: px(26.0), gap: 8.0 }) { mut v =>
+                    if state.first > 0 { button(mut v, "newer", "Newer", .Plain, 76.0, 26.0, false, Msg.Version { action: .Newer }) }
+                    if state.history is .Some(hist) && state.first + PAGE < hist.rows.len() {
+                        button(mut v, "older", "Older", .Plain, 76.0, 26.0, false, Msg.Version { action: .Older })
+                    }
+                    v.space()
+                    button(mut v, "file", "Compare with a file…", .Plain, 144.0, 26.0, false, Msg.Changes { msg: .File })
+                    button(mut v, "variants", "Try a variant…", .Plain, 104.0, 26.0, false, Msg.Version { action: .Variants })
+                    button(mut v, "close", "Close", .Plain, 80.0, 26.0, false, Msg.Escape)
+                }
+            }
+        }
+    }
+}

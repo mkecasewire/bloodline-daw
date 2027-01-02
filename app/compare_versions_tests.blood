@@ -119,10 +119,11 @@ test "the list asks for a comparison, shows it, and goes back or restores" {
     assert r.controls("Keep this version").is_empty() && !r.m.versions.busy
     r.press_button("Back to the list")
     assert r.controls("What changed").len() == 6
+    on(mut r.m, .Version { action: .Compare { id: 39 } }, ui.Cmds.new())
     assert r.m.compare_version(39, std.bytes.of_str(saved))
     r.redraw()
     r.press_button("Restore this version")
-    assert asked(mut r) == "52:39"
+    assert asked(mut r).contains("52:39")
     r.m.versions.busy = false
     r.key(0, 27.0)
     assert r.m.menu is .None && !r.m.compare_version(40, std.bytes.of_str(saved))
@@ -133,6 +134,7 @@ test "a long comparison scrolls by its buttons and the wheel" {
     for i in 0..30 { let _ = r.m.song.add_track("T$i") }
     let empty = session.Session.new().save()
     r.versions(false)
+    r.press_button("What changed")
     assert r.m.compare_version(40, std.bytes.of_str(empty))
     r.redraw()
     assert r.controls("Restore this version").is_empty()

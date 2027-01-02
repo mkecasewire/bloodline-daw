@@ -9,3 +9,63 @@ test "the length of a version with a name is not cut off" {
 test "the panel says before restoring that it ends undo, on one line" {
     assert RESTORE_HINT.contains("ends undo") && RESTORE_HINT.contains("go back to it") && text_width(RESTORE_HINT) <= VERSIONS_W - 28.0
 }
+
+test "the words of three made-up changes fit a row" {
+    let one = version_change_words([Difference { text: "Track “Chorus” was deleted, with 1 clip." }])
+    let two = version_change_words([
+        Difference { text: "Track “A” is now called “Bass”." }
+        Difference { text: "The tempo was 120 BPM, now 90 BPM." }
+    ])
+    let three = version_change_words([
+        Difference { text: "Track “B” was deleted, with 1 clip." }
+        Difference { text: "The volume of “Bass” was 0.0 dB, now −6.0 dB." }
+        Difference { text: "The tempo was 120 BPM, now 90 BPM." }
+    ])
+    assert one == "Track “Chorus” was deleted, with 1 clip."
+    assert two.starts_with("2 changes:") && three.starts_with("3 changes:")
+    assert text_width(one) <= VERSIONS_W - 28.0 && text_width(two) <= VERSIONS_W - 28.0 && text_width(three) <= VERSIONS_W - 28.0
+}
+
+test "a hundred versions open without waiting for what changed" {
+    let r = Rig.new()
+    r.press_button("Project menu")
+    r.press_button("Earlier versions…")
+    let rows: Vec<str> = []
+    for i in 0..100 {
+        rows.push("{\"id\":${200-i},\"name\":\"\",\"time\":\"1/1/2027, 4:00:00 PM\",\"tracks\":2,\"clips\":3,\"seconds\":90}")
+    }
+    let json = "{\"writable\":true,\"rows\":[${std.text.join(rows, ",")}]}"
+    assert r.m.show_versions(std.bytes.of_str(json))
+    r.redraw()
+    assert r.controls("Restore").len() == 6
+    assert r.m.versions.words_ready()
+}
+
+test "going back asks as today: restore at once, delete after a question" {
+    let r = Rig.new()
+    r.versions(true)
+    r.press_button("Restore")
+    assert r.m.effects.view_of().any({ e => e.0 == 52 && e.1 == 40.0 })
+    let q = Rig.new()
+    q.versions(true)
+    q.press_button("Delete…")
+    assert !q.m.effects.view_of().any({ e => e.0 == 53 })
+    q.press_button("Delete version")
+    assert q.m.effects.view_of().any({ e => e.0 == 53 })
+}
+
+test "named versions stay on top of their day, and Look shows tracks" {
+    let r = Rig.new()
+    r.press_button("Project menu")
+    r.press_button("Earlier versions…")
+    let json = "{\"writable\":true,\"rows\":[{\"id\":3,\"name\":\"\",\"time\":\"1/1/2027, 5:00:00 PM\",\"tracks\":2,\"clips\":3,\"seconds\":90},{\"id\":2,\"name\":\"Chorus\",\"time\":\"1/1/2027, 4:00:00 PM\",\"tracks\":2,\"clips\":3,\"seconds\":90}]}"
+    assert r.m.show_versions(std.bytes.of_str(json))
+    r.redraw()
+    let order = r.m.versions.ordered()
+    assert order.len() == 2 && r.m.versions.history is .Some(h) && h.rows[order[0]].id == 2
+    r.press_button("Look")
+    assert r.m.versions.looking_id().is_some()
+    assert r.m.compare_version(r.m.versions.looking_id() ?? 0, std.bytes.of_str(r.m.song.save()))
+    r.redraw()
+    assert r.controls("Back to the list").len() == 1 && !r.m.versions.shown_tracks().is_empty()
+}
