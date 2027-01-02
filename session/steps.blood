@@ -451,6 +451,11 @@ priv fn device_change(a: Device, b: Device, of: str) -> str {
         if changed.len() > 1 { return "Change ${changed.len()} settings of $what on $of" }
     }
     if a.pad_names != b.pad_names && a.samples == b.samples && a.params == b.params { return "Rename a pad of $what on $of" }
+    if a.pad_borders != b.pad_borders && a.samples == b.samples {
+        for pad in 0..catalog.DRUM_PADS {
+            if a.as_recorded(pad) != b.as_recorded(pad) { return "Change As recorded of pad ${pad + 1} on $of" }
+        }
+    }
     if a.pad_borders != b.pad_borders && a.samples == b.samples && same_borders(a, b) { return "Balance the layers of $what on $of" }
     if a.pad_borders != b.pad_borders && a.samples == b.samples { return "Change when the layers of $what on $of play" }
     if a.key_names != b.key_names { return "Name the keys of $what on $of" }

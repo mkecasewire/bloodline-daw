@@ -209,3 +209,14 @@ test "a note throws for as long as it sounds" {
         assert throw_peak(after[60_000..76_000]) < 0.05
     }
 }
+
+// Songs are saved with such values, and they keep their sound.
+test "throw room decay above 6 seconds sounds like 6 seconds" {
+    let rate = 48_000.0f64
+    let d6 = make_throw(rate.to_f32(), [(catalog.THROW_THROW, 1.0), (catalog.THROW_FEEDBACK, 0.0), (catalog.THROW_ROOM, 100.0), (catalog.THROW_DECAY, 6.0), (catalog.THROW_DUCK, 0.0), (catalog.THROW_MIX, 100.0)])
+    let d8 = make_throw(rate.to_f32(), [(catalog.THROW_THROW, 1.0), (catalog.THROW_FEEDBACK, 0.0), (catalog.THROW_ROOM, 100.0), (catalog.THROW_DECAY, 8.0), (catalog.THROW_DUCK, 0.0), (catalog.THROW_MIX, 100.0)])
+    let o6 = throw_burst(mut d6, rate, 3.0, 120.0)
+    let o8 = throw_burst(mut d8, rate, 3.0, 120.0)
+    assert power(o6[96_000..144_000]) > 0.0
+    assert o8 == o6
+}
