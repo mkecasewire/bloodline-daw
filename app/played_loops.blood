@@ -53,7 +53,7 @@ priv fn played_notes(line: sounds.PlayedLoop, key: session.SongKey, beats: f64) 
 
 // There is no need to change the sound of a track that already has an instrument.
 priv fn Model.played_track(mut m: Model, i: u64, to: Option<u32>) -> Option<u32> {
-    if to is .Some(t) && m.song.track(t) is .Some(track) && track.instrument.is_some() { return .Some(t) }
+    if to is .Some(t) && m.song.plays_notes(t) { return .Some(t) }
     let line = sounds.PLAYED_LOOPS[i].clone()
     let kind = match line.voice { .Synth => catalog.SYNTH, .Fm => catalog.FM, .Kit => catalog.DRUM_SYNTH }
     let colour: u32 = match line.part { .Bass => 4, .Chords => 6, .Drums => 1, .Melody => 7, .Arpeggio => 3 }

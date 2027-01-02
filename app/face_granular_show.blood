@@ -1,0 +1,145 @@
+/// The grains of Granular in a glass box: side from left to right, pitch upwards, and the place in the recording into the depth.
+/// The box and the recording beside it show the grains of one function, `granular_cloud`.
+namespace app;
+
+// The box with its heading and the lines that explain it.
+priv const GRANULAR_BOX_W: f64 = 284.0
+priv const GRANULAR_BOX_H: f64 = 462.0
+priv const GRANULAR_BOX_INK: u32 = 0xD8D2C6
+priv const GRANULAR_BOX_GROUND: u32 = 0x1B1815
+// Half the width, height and depth of the box, before it is turned.
+priv const GRANULAR_HALF: (f32, f32, f32) = (0.60, 1.06, 0.60)
+priv const GRANULAR_MOST: u64 = 64
+
+/// One grain while it sounds.
+@derive(Copy)
+priv struct GranularSpark {
+    /// Where it began in the recording and where it reads now, from 0 to 1.
+    place: f64
+    here: f64
+    /// From −1, the farthest down or left that its spread allows, to 1.
+    chance: f64
+    /// Its pitch and its side as a part of the most there can be, from −1 to 1.
+    high: f64
+    side: f64
+    /// How loud it is at its loudest, and now.
+    strength: f64
+    bright: f64
+}
+
+// The grains that sound when `at` of them have begun, the oldest first. They come from the settings and a fixed row of chances, so nothing
+// has to be asked of the engine. With `still` they do not move while they sound.
+priv fn granular_cloud(x: session.Device, seconds: f64, at: f64, still: bool) -> Vec<GranularSpark> {
+    let p = x.params
+    let places = sample_places(x.kind, p, seconds)
+    let size = places.to - places.from
+    let out: Vec<GranularSpark> = []
+    if size <= 0.0 { return out }
+    let count = std.f64.round(std.f64.clamp(p[GRANULAR_COUNT.to_u64()], 1.0, GRANULAR_MOST.to_f64()))
+    let now = std.f64.max(0.0, at) + count
+    let first = now.to_u64() - count.to_u64()
+    let long = p[GRANULAR_LENGTH.to_u64()] / 1000.0 / std.f64.max(0.001, seconds)
+    let way = if still { 0.0 } else if p[GRANULAR_REVERSE.to_u64()] != 0.0 { -long } else { long }
+    for n in first..first + count.to_u64() + 2 {
+        if out.len() == GRANULAR_MOST { break }
+        // The spread of time lets a grain begin early or late.
+        let late = 0.9 * p[GRANULAR_TIME_SPREAD.to_u64()] * (2.0 * spark_chance(n * 4 + 1099511627776) - 1.0)
+        let age = (now - n.to_f64() - late) / count
+        if age < 0.0 || age >= 1.0 { continue }
+        let off = (places.head - places.from + places.spread * (2.0 * spark_chance(n * 4) - 1.0)) / size
+        // They go round at the ends of the part, as the grains do.
+        let begin = off - std.f64.floor(off)
+        let chance = 2.0 * spark_chance(n * 4 + 1) - 1.0
+        let cents = p[GRANULAR_PITCH_SPREAD.to_u64()]
+        let end = begin + age * way * std.f64.exp2(cents * chance / 1200.0) / size
+        // Without a loop a grain is over where the recording ends.
+        if end < 0.0 || end > 1.0 {
+            if !places.looping { continue }
+            end -= std.f64.floor(end)
+        }
+        let strength = 1.0 - p[GRANULAR_LEVEL_SPREAD.to_u64()] * spark_chance(n * 4 + 2)
+        out.push(GranularSpark {
+            place: places.from + size * begin, here: places.from + size * end, chance
+            high: chance * std.f64.sqrt(std.f64.min(1.0, cents / 1200.0))
+            side: p[GRANULAR_PAN_SPREAD.to_u64()] * (2.0 * spark_chance(n * 4 + 3) - 1.0)
+            strength, bright: strength * granular_window(x, age)
+        })
+    }
+    out
+}
+
+/// How many grains have begun, as one key starts them. It stands still while the instrument is silent, and goes in steps for people who
+/// asked for less motion.
+priv fn granular_begun(m: Model, x: session.Device) -> f64 {
+    if !x.on || m.effect_meters.device != x.id || m.sample_view.heads.is_empty() { return 0.0 }
+    let time = (m.clock.now % 1000000000000).to_f64() / 1.0e9
+    if m.prefs.calm { time = std.f64.floor(time * 4.0) / 4.0 }
+    time * 1000.0 / std.f64.max(1.0, x.params[GRANULAR_LENGTH.to_u64()]) * std.f64.round(x.params[GRANULAR_COUNT.to_u64()])
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi: `paint_particles` of `src/particles.blood`, which `particle_cube` draws with. Changed:
+// the grains in place of the points of a cube, a box of any size that does not turn, strokes for triangles, and the colours of this window.
+
+// Where a point of the box lies in a picture of this size, and how near it looks. Each part goes from −1 to 1; the depth begins in front.
+priv fn granular_seen(at: (f32, f32, f32), w: f32, h: f32) -> (f32, f32, f32) {
+    let (x, y, z) = (at.0 * GRANULAR_HALF.0, at.1 * GRANULAR_HALF.1, at.2 * GRANULAR_HALF.2)
+    let (rot, tilt): (f32, f32) = (0.36, 0.24)
+    let (cr, sr) = (std.f32.cos(rot), std.f32.sin(rot))
+    let (ct, st) = (std.f32.cos(tilt), std.f32.sin(tilt))
+    let xr = x * cr + z * sr
+    let zr = -x * sr + z * cr
+    let yr = y * ct + zr * st
+    let deep = -y * st + zr * ct
+    let scale = std.f32.min(w / 2.0, h / 3.0)
+    let persp = 1.0 / (1.0 + deep * 0.26)
+    (w / 2.0 + xr * scale * persp, h / 2.0 - yr * scale * persp, persp)
+}
+
+// The place of a grain in the box.
+priv fn granular_at(s: GranularSpark) -> (f32, f32, f32) { (s.side.to_f32(), s.high.to_f32(), (2.0 * s.here - 1.0).to_f32()) }
+
+priv fn granular_spark(mut c: ui.canvas.Ctx, s: GranularSpark, w: f32, h: f32) {
+    let (x, y, near) = granular_seen(granular_at(s), w, h)
+    let bright = std.f64.clamp(s.bright, 0.0, 1.0).to_f32()
+    let ink = ui.Color.mix_srgb(rgb(SPARK), rgb(0xFFF2E4), 0.65 * bright)
+    // A short wide stroke, which is a small square on its corner: `web/blood-ui/render.js` paints no triangles on Canvas 2D.
+    for (size, ink) in [(5.5f32 * near, rgb(SPARK).with_alpha(0.35 * bright)), (2.6f32 * near, ink.with_alpha(bright))] {
+        c.line(ui.canvas.Pt.new(x - size / 2.0, y - size / 2.0), ui.canvas.Pt.new(x + size / 2.0, y + size / 2.0), ui.canvas.StrokeStyle { width: size * std.f32.sqrt(2.0), ink })
+    }
+}
+
+priv fn granular_edge(mut c: ui.canvas.Ctx, w: f32, h: f32, a: (f32, f32, f32), b: (f32, f32, f32), alpha: f32) {
+    let (from, to) = (granular_seen(a, w, h), granular_seen(b, w, h))
+    c.line(ui.canvas.Pt.new(from.0, from.1), ui.canvas.Pt.new(to.0, to.1), ui.canvas.StrokeStyle { width: 1.0, ink: rgb(GRANULAR_BOX_INK).with_alpha(alpha) })
+}
+
+// The edges of the glass, and a thin line through the middle on which every grain lies without spread.
+priv fn granular_glass(mut c: ui.canvas.Ctx, w: f32, h: f32) {
+    for z in [1.0f32, -1.0] {
+        let alpha: f32 = if z < 0.0 { 0.75 } else { 0.35 }
+        for side in [-1.0f32, 1.0] {
+            granular_edge(mut c, w, h, (-1.0, side, z), (1.0, side, z), alpha)
+            granular_edge(mut c, w, h, (side, -1.0, z), (side, 1.0, z), alpha)
+            granular_edge(mut c, w, h, (side, z, -1.0), (side, z, 1.0), 0.5)
+        }
+    }
+    granular_edge(mut c, w, h, (0.0, 0.0, -1.0), (0.0, 0.0, 1.0), 0.3)
+}
+
+priv fn draw_granular_box(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let (w, h) = (GRANULAR_BOX_W, GRANULAR_BOX_H)
+    v.stack("box", ui.Box { w: px(w), h: px(h + 100.0) }) { mut v =>
+        write(mut v, "Each grain in space", 0.0, 2.0, w, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+        block(mut v, 0.0, 24.0, w, h, rgb(GRANULAR_BOX_GROUND))
+        write(mut v, "Left to right: its side, from Pan", 0.0, h + 32.0, w, 15.0, TEXT, ui.Font.sized(11.0, 0))
+        write(mut v, "Up and down: its pitch", 0.0, h + 50.0, w, 15.0, TEXT, ui.Font.sized(11.0, 0))
+        write(mut v, "Front to back: its place in the recording", 0.0, h + 68.0, w, 15.0, TEXT, ui.Font.sized(11.0, 0))
+        let sparks = if x.on && m.song.sample(x.samples[0]) is .Some(s) { granular_cloud(x, s.seconds(), granular_begun(m, x), m.prefs.calm) } else { [] }
+        at_place(mut v, 1, 0.0, 24.0) { mut v => v.stack("glass", ui.Box { w: px(w), h: px(h) }) { mut v =>
+            v.decorative()
+            let (w, h) = (w.to_f32(), h.to_f32())
+            v.canvas_static("edges", ui.Size { w, h }, |mut c| { granular_glass(mut c, w, h) })
+            v.canvas_static("grains", ui.Size { w, h }, |mut c| { for s in sparks { granular_spark(mut c, s, w, h) } })
+        } }
+    }
+}

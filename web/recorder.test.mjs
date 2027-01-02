@@ -653,6 +653,121 @@ function followClock(t, { set = () => 0, slow = () => 0 }) {
   t.mock.method(Date, 'now', () => 1e12 + now() + set())
 }
 
+test('after a stall Firefox on Linux gets its input opened again, but never during a recording', async (t) => {
+  const inputs = () => nodes.filter((node) => node.source).length
+  context.createMediaStreamSource = () => Object.assign(new FakeNode(), { source: true })
+  let late = 0
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  // Opened at once, Firefox gives the old input with its lag.
+  const wait = async (ms) => {
+    t.mock.timers.tick(ms)
+    await new Promise(setImmediate)
+  }
+  followClock(t, { slow: () => late })
+  for (const [agent, opened] of [['(X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0', 2], ['(Windows NT 10.0; rv:162.0) Gecko/20100101 Firefox/162.0', 1]]) {
+    Object.assign(navigator, { userAgent: agent })
+    nodes.length = 0
+    const first = (track = { ...track, stopped: false, stop: () => (first.stopped = true) })
+    await recorder.open('a')
+    render(RATE)
+    recorder.start()
+    render(RATE)
+    late += 60
+    render(RATE)
+    assert.equal(inputs(), 1)
+    assert.match(problems[0][0], opened > 1 ? /What follows can be up to 0.2 seconds late/ : /What follows is in time/)
+    track = { ...track, stop() {} }
+    assertSame((await recorder.stop()).channels[0], signal(context.frame - RATE * 2, RATE * 2))
+    render(RATE)
+    await wait(400)
+    assert.deepEqual([inputs(), first.stopped], [1, opened > 1])
+    await wait(100)
+    assert.equal(inputs(), opened)
+    if (opened > 1) assert.deepEqual(track.asked.deviceId, { exact: 'a' })
+    // The next recording goes through the new one, and an old track that ends says nothing.
+    recorder.start()
+    render(RATE)
+    assertSame((await recorder.stop()).channels[0], signal(context.frame - RATE, RATE))
+    render(RATE * 3)
+    await wait(500)
+    assert.equal(inputs(), opened)
+    assert.ok(recorder.opened())
+    recorder.close()
+    problems.length = 0
+  }
+  // An input that does not come back is gone.
+  Object.assign(navigator, { userAgent: 'X11; Linux x86_64 Firefox/162.0' })
+  await recorder.open()
+  render(RATE * 2)
+  refuse = new DOMException('', 'NotReadableError')
+  late += 60
+  render(RATE)
+  await wait(500)
+  assert.equal(recorder.opened(), false)
+  assert.match(problems[0][0], /Another program may be using it/)
+})
+
+test('a stall that comes from opening the input does not open it again and again', async (t) => {
+  let opened = 0
+  context.createMediaStreamSource = () => (opened++, new FakeNode())
+  let late = 0
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  followClock(t, { slow: () => late })
+  Object.assign(navigator, { userAgent: 'X11; Linux x86_64 Firefox/162.0' })
+  // Each opening holds the sound up for two seconds, as measured with Firefox 162 and PulseAudio, a little after the input is there.
+  let heard = 0
+  const go = async () => {
+    for (let i = 0; i < 20; i++) {
+      render(RATE / 4)
+      if (opened > heard) [heard, late] = [opened, late + 1900]
+      render(RATE / 4)
+      t.mock.timers.tick(500)
+      await new Promise(setImmediate)
+    }
+  }
+  await recorder.open()
+  await go()
+  assert.equal(opened, 1)
+  late += 60
+  await go()
+  assert.equal(opened, 2)
+})
+
+test('a stall while an input is opened again does not open it a second time beside the first', async (t) => {
+  const sources = []
+  context.createMediaStreamSource = () => (sources.push(new FakeNode()), sources.at(-1))
+  let late = 0
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  followClock(t, { slow: () => late })
+  Object.assign(navigator, { userAgent: 'X11; Linux x86_64 Firefox/162.0' })
+  await recorder.open()
+  const { mediaDevices } = navigator
+  const ask = mediaDevices.getUserMedia
+  const waiting = []
+  mediaDevices.getUserMedia = async (wanted) => {
+    await new Promise((resolve) => waiting.push(resolve))
+    return ask(wanted)
+  }
+  const wait = async () => {
+    t.mock.timers.tick(500)
+    await new Promise(setImmediate)
+  }
+  render(RATE)
+  late += 60
+  render(RATE)
+  await wait()
+  // The device takes its time, and the computer is busy again.
+  late += 60
+  render(RATE)
+  await wait()
+  for (const go of waiting) go()
+  await new Promise(setImmediate)
+  render(RATE)
+  await wait()
+  assert.equal(waiting.length, 1)
+  assert.deepEqual(sources.map((source) => source.targets.size), [0, 2])
+})
+
 test('setting the clock or a frozen page is not lost sound; falling behind is', async (t) => {
   const after = (ms) => () => (context.frame > RATE * 2 ? ms : 0)
   followClock(t, { set: after(100) })
@@ -680,7 +795,7 @@ test('a microphone that is unplugged keeps the recording and says so; one that i
   const lost = []
   const solved = []
   recorder = createRecorder({
-    context, onLevel() {}, onProblem: (text, ended) => problems.push([text, ended]), onSolved: (text) => solved.push(text), onLost: () => lost.push(recorder.opened()),
+    context, onLevel() {}, onProblem: (text, ended) => problems.push([text, ended]), onSolved: (text) => solved.push(text), onLost: (cut) => lost.push([recorder.opened(), cut]),
   })
   await recorder.open()
   recorder.start(0)
@@ -689,7 +804,7 @@ test('a microphone that is unplugged keeps the recording and says so; one that i
   track.onunmute()
   assert.deepEqual(solved, [problems[0][0]])
   track.onended()
-  assert.deepEqual(lost, [false])
+  assert.deepEqual(lost, [[false, true]])
   assert.match(problems[1][0], /unplugged.*kept/)
   assert.equal(problems[1][1], true)
   render(BLOCK)
@@ -697,6 +812,27 @@ test('a microphone that is unplugged keeps the recording and says so; one that i
   assertSame(channels[0].subarray(0, BLOCK * 20), signal(0, BLOCK * 20), 'the recording')
   await recorder.open()
   assert.ok(recorder.opened())
+  // Without a recording, its message may go once the input is back.
+  track.onended()
+  assert.deepEqual(lost[1], [false, false])
+})
+
+test('an input that hands over nothing any more is reported while you still play, and taken back when it returns', async () => {
+  const solved = []
+  recorder = createRecorder({ context, onLevel() {}, onProblem: (text, ended) => problems.push([text, ended]), onSolved: (text) => solved.push(text) })
+  await recorder.open()
+  recorder.start(0)
+  render(RATE)
+  render(RATE * 5, () => [])
+  assert.equal(problems.length, 1)
+  assert.match(problems[0][0], /completely silent 1.0 seconds into the recording. Check that it is still connected/)
+  assert.equal(problems[0][1], false)
+  render(RATE)
+  assert.deepEqual(solved, [problems[0][0]])
+  assert.match(problems[1][0], /lost about 5.0 seconds/)
+  const { channels, gaps } = await recorder.stop()
+  assert.equal(channels[0].length, context.frame)
+  assert.deepEqual(gaps, [{ at: 48000, frames: 240_000 }])
 })
 
 test('an output that has gone keeps what had arrived', async (t) => {

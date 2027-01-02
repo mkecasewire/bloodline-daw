@@ -319,17 +319,26 @@ pub fn envelope_box(mut v: ui.View<Msg>, m: Model, x: session.Device, e: Envelop
             paper(mut v, w, tall)
             let straight = x.kind == catalog.GRANULAR
             let floor = envelope_y(0.0, tall)
-            // Where the key is let go.
-            if e.release.is_some() { block(mut v, std.f64.round(line[3].0), 1.0, 1.0, tall - 2.0, rgb(MAP_VIEW)) }
-            if x.on { v.canvas_static("ground", ui.Size { w: w.to_f32(), h: tall.to_f32() }, |mut c| {
-                let at = line[0].0 + SHADE_W / 2.0
-                while at < line[4].0 {
-                    let top = envelope_height(line, straight, at)
-                    if floor - top >= 1.0 { c.line(ui.canvas.Pt.new(at.to_f32(), top.to_f32()), ui.canvas.Pt.new(at.to_f32(), floor.to_f32()), ui.canvas.StrokeStyle { width: SHADE_W.to_f32(), ink: rgb(PAPER_SCALE) }) }
-                    at += SHADE_W
+            let stamp = mix(mix(mix(w.to_bits(), tall.to_bits()), if x.on { 1 } else { 0 }), if straight { 1 } else { 0 })
+            stamp = mix(stamp, if e.release.is_some() { 1 } else { 0 })
+            for (px_x, px_y) in line { stamp = mix(mix(stamp, px_x.to_bits()), px_y.to_bits()) }
+            if v.begin_memo("curve", stamp) is .Some(memo) {
+                v.stack("drawn", ui.Box { w: px(w), h: px(tall) }) { mut v =>
+                    v.decorative()
+                    // Where the key is let go.
+                    if e.release.is_some() { block(mut v, std.f64.round(line[3].0), 1.0, 1.0, tall - 2.0, rgb(MAP_VIEW)) }
+                    if x.on { v.canvas_static("ground", ui.Size { w: w.to_f32(), h: tall.to_f32() }, |mut c| {
+                        let at = line[0].0 + SHADE_W / 2.0
+                        while at < line[4].0 {
+                            let top = envelope_height(line, straight, at)
+                            if floor - top >= 1.0 { c.line(ui.canvas.Pt.new(at.to_f32(), top.to_f32()), ui.canvas.Pt.new(at.to_f32(), floor.to_f32()), ui.canvas.StrokeStyle { width: SHADE_W.to_f32(), ink: rgb(PAPER_SCALE) }) }
+                            at += SHADE_W
+                        }
+                    }) }
+                    v.canvas_static("line", ui.Size { w: w.to_f32(), h: tall.to_f32() }, |mut c| { join(mut c, envelope_curve(line, straight), if x.on { LINK } else { RULE }) })
                 }
-            }) }
-            v.canvas_static("line", ui.Size { w: w.to_f32(), h: tall.to_f32() }, |mut c| { join(mut c, envelope_curve(line, straight), if x.on { LINK } else { RULE }) })
+                v.end_memo(move memo)
+            }
             let high = tall - 20.0
             if e.release is .Some(_) { picture_handle(mut v, m, id, 0, line[4].0, line[4].1, e.release, .None, each, high) }
             if e.decay.is_some() || e.sustain.is_some() { picture_handle(mut v, m, id, 1, line[2].0, line[2].1, e.decay, e.sustain, each, high) }
@@ -375,15 +384,20 @@ pub fn filter_box(mut v: ui.View<Msg>, m: Model, x: session.Device, f: Filter, w
     let (wide, high) = (w - 20.0, h - 20.0)
     v.stack_at("filter", f.cutoff.to_u64(), ui.Box { w: px(w), h: px(h) }) { mut v =>
         paper(mut v, w, h)
-        let points: Vec<(f64, f64)> = []
-        for i in 0..FILTER_STEPS + 1 {
-            let at = i.to_f64() / FILTER_STEPS.to_f64()
-            let db = if kind < 0 { 0.0 } else { filter_db(kind.to_u32(), resonance, steep, (at - cutoff) * octaves) }
-            // What lies below the picture is left out.
-            if db < FILTER_FLOOR && !points.is_empty() && points[points.len() - 1].1 >= h - 2.0 { continue }
-            points.push((2.0 + (w - 4.0) * at, std.f64.clamp(h * (FILTER_TOP - db) / (FILTER_TOP - FILTER_FLOOR), 2.0, h - 2.0)))
+        let stamp = mix(mix(mix(mix(if kind < 0 { 99 } else { kind.to_u64() }, if steep { 1 } else { 0 }), if x.on { 1 } else { 0 }), w.to_bits()), h.to_bits())
+        for n in [cutoff, resonance, octaves] { stamp = mix(stamp, n.to_bits()) }
+        if v.begin_memo("curve", stamp) is .Some(memo) {
+            let points: Vec<(f64, f64)> = []
+            for i in 0..FILTER_STEPS + 1 {
+                let at = i.to_f64() / FILTER_STEPS.to_f64()
+                let db = if kind < 0 { 0.0 } else { filter_db(kind.to_u32(), resonance, steep, (at - cutoff) * octaves) }
+                // What lies below the picture is left out.
+                if db < FILTER_FLOOR && !points.is_empty() && points[points.len() - 1].1 >= h - 2.0 { continue }
+                points.push((2.0 + (w - 4.0) * at, std.f64.clamp(h * (FILTER_TOP - db) / (FILTER_TOP - FILTER_FLOOR), 2.0, h - 2.0)))
+            }
+            v.canvas_static("line", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| { join(mut c, points, if x.on && kind >= 0 { LINK } else { RULE }) })
+            v.end_memo(move memo)
         }
-        v.canvas_static("line", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| { join(mut c, points, if x.on && kind >= 0 { LINK } else { RULE }) })
         if kind >= 0 { picture_handle(mut v, m, x.id, 0, 10.0 + wide * cutoff, 10.0 + high * (1.0 - resonance), .Some(f.cutoff), .Some(f.resonance), wide, high) }
     }
 }
