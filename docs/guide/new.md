@@ -11,6 +11,9 @@ takes the marks away.
 
 ## January 2027
 
+- **See Step pattern as a wheel.** Click a piece to switch a step. Longer pieces play louder.
+  **Turn left** and **Turn right** rotate all the step settings together, including ties and rolls.
+
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

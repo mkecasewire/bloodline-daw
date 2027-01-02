@@ -1,0 +1,66 @@
+/// A wheel of the same packed steps as the editor. Noon begins step one.
+namespace app;
+
+priv fn wheel_piece(dx: f64, dy: f64, n: u64) -> u64 {
+    std.num.min(n - 1, std.f64.floor(std.f64.rem_euclid(std.f64.atan2(dx, -dy), std.f64.TAU) * n.to_f64() / std.f64.TAU).to_u64())
+}
+
+priv fn wheel_index(x: session.Device, beat: f64) -> (u64, f64) {
+    let p = x.params
+    let (step, start) = grid_step_at(beat, p[catalog.PATTERN_SIZE.to_u64()], p[catalog.PATTERN_FEEL.to_u64()], p[catalog.PATTERN_SWING.to_u64()])
+    (notefx.pattern_index(p[catalog.PATTERN_COUNT.to_u64()], p[catalog.PATTERN_DIRECTION.to_u64()], p[catalog.PATTERN_SEED.to_u64()], step), start)
+}
+
+priv fn draw_step_wheel(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let steps = note_pattern_steps(x)
+    let n = steps.len()
+    let keys = grid_keys_now(m)
+    let beat = if m.clock.playing || keys.is_empty() { m.key_beat() } else { m.canon_beat() - m.live_play.canon.from }
+    let (at, start) = wheel_index(x, beat)
+    let active = x.on && !keys.is_empty()
+    let size = std.f64.min(w - 12.0, h - 58.0)
+    let r = size / 2.0
+    let core = r * 0.96
+    let slice = std.f64.TAU / n.to_f64()
+    let value = (at + 1).to_f64()
+    let data = poraui.ChartData.new(["Step"], [poraui.ChartSeries { label: "Step", values: [value] }], .Decimal).with_range(.Some(0.0), .Some(n.to_f64()))
+    v.col("wheel", ui.Box { w: px(w), h: px(h), align: .Center, gap: 3.0 }) { mut v =>
+        v.stack("face", ui.Box { w: px(size), h: px(size) }) { mut v =>
+            v.canvas_static("steps", ui.Size { w: size.to_f32(), h: size.to_f32() }, |mut c| {
+                let mid = ui.canvas.Pt.new(r.to_f32(), r.to_f32())
+                for i in 0..n {
+                    let s = steps[i]
+                    let start_angle = slice * i.to_f64() - std.f64.PI / 2.0
+                    let extent = if s.note == catalog.STEP_REST && !s.tie { 3.0 } else { 8.0 + (r * 0.39) * s.velocity.to_f64() / 100.0 }
+                    let colour = if i == at && active { SIGNAL } else if !x.on || s.note == catalog.STEP_REST { RULE } else if s.tie { FILL } else { LINK }
+                    c.arc(mid, (r * 0.51 + extent / 2.0).to_f32(), (start_angle + 0.015).to_f32(), (start_angle + slice - 0.015).to_f32(), ui.canvas.StrokeStyle { width: extent.to_f32(), ink: rgb(colour) })
+                }
+                if active && !m.prefs.calm {
+                    let angle = slice * (at.to_f64() + 0.5)
+                    let end = ui.canvas.Pt.new((r + r * 0.99 * std.f64.sin(angle)).to_f32(), (r - r * 0.99 * std.f64.cos(angle)).to_f32())
+                    c.line(mid, end, ui.canvas.StrokeStyle { width: 2.5, ink: rgb(SIGNAL) })
+                }
+            })
+            v.col("position", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all((r - core / 2.0).to_f32()) }) { mut v =>
+                poraui.radial_chart(mut v, "step", "Step in the pattern", data, poraui.ChartState.new(), pora_theme(m), poraui.Radial { size: core.to_f32(), width: core.to_f32(), legend: false, animate: false, thickness: 4.0, disabled: true }, |_e| Msg.Hover { grab: .None })
+            }
+            let clear = invisible(mut v)
+            v.button_box("press", "Switch the selected pattern step", .Fill, .Fill, clear, ask_pattern(.Toggle { at: std.num.min(m.dock.map({ d => d.cell.step.to_u64() }) ?? 0, n - 1) }))
+            v.on_input(|move e| {
+                if e.kind is .Down { button: .Left, .. } {
+                    let dx = e.x.to_f64() - r
+                    let dy = e.y.to_f64() - r
+                    let distance = std.f64.sqrt(dx * dx + dy * dy)
+                    if distance >= core / 2.0 && distance <= r { return .Send(ask_pattern(.Toggle { at: wheel_piece(dx, dy, n) })) }
+                    return .Send(Msg.Hover { grab: .None })
+                }
+                .Pass
+            })
+        }
+        line(mut v, "notes", if active { grid_output(x, keys, start, m.prefs.notes) } else { "Play a chord" }, 11.0, 0, TEXT)
+        v.row("turn", ui.Box { w: .Fill, h: px(24.0), justify: .Center, gap: 4.0 }) { mut v =>
+            button(mut v, "back", "Turn left", .Plain, 86.0, 22.0, false, ask_pattern(.Turn { forward: false }))
+            button(mut v, "next", "Turn right", .Plain, 86.0, 22.0, false, ask_pattern(.Turn { forward: true }))
+        }
+    }
+}

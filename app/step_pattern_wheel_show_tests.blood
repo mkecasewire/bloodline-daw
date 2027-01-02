@@ -1,0 +1,31 @@
+/// The pattern wheel edits and follows the grid.
+namespace app;
+
+test "the pattern hand and piece follow swing, direction and wrap" {
+    let x = new_device(catalog.NOTE_PATTERN)
+    x.params[catalog.PATTERN_COUNT.to_u64()] = 8.0
+    x.params[catalog.PATTERN_SIZE.to_u64()] = 4.0
+    x.params[catalog.PATTERN_FEEL.to_u64()] = 0.0
+    x.params[catalog.PATTERN_SWING.to_u64()] = 0.25
+    assert wheel_index(x, 0.3).0 == 0 && wheel_index(x, 0.3125).0 == 1
+    assert wheel_index(x, 2.0).0 == 0
+    x.params[catalog.PATTERN_DIRECTION.to_u64()] = 1.0
+    assert wheel_index(x, 0.0).0 == 7
+    for i in 0..8u64 {
+        let angle = (i.to_f64() + 0.5) * std.f64.TAU / 8.0
+        assert wheel_piece(std.f64.sin(angle), -std.f64.cos(angle), 8) == i
+    }
+}
+
+test "a pattern wheel click edits the grid and one turn moves every packed setting by one" {
+    let r = pattern_rig()
+    let (x, y, w, _) = r.controls("Switch the selected pattern step")[0]
+    let before = step_at(r, 0)
+    r.click(0, x + w * 0.54, y + w * 0.10)
+    assert (step_at(r, 0).note == catalog.STEP_REST) != (before.note == catalog.STEP_REST)
+    let steps = [step_at(r, i) for i in 0..16u64]
+    press_on(mut r, "Turn right", 0)
+    for i in 0..16u64 { assert step_at(r, (i + 1) % 16) == steps[i] }
+    r.key(CTRL, 122.0)
+    for i in 0..16u64 { assert step_at(r, i) == steps[i] }
+}
