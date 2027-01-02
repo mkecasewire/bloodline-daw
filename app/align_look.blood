@@ -57,7 +57,7 @@ priv fn align_waves(mut v: ui.View<Msg>, m: Model) {
         v.col_ix(j, ui.Box { w: .Fill, h: px(56.0) }) { mut v =>
             v.row("header", ui.Box { w: .Fill, h: px(24.0), align: .Center, gap: 6.0 }) { mut v =>
                 poraui.chip(mut v, "shift", chip, t, poraui.Chip { size: .Sm, color: if j == 0 { .Accent } else { .Default } })
-                line(mut v, "name", c.name, 11.0, 0, TEXT)
+                whole_line(mut v, "name", c.name, 11.0, 0, TEXT)
             }
             v.stack("wave", ui.Box { w: px(w), h: px(32.0), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
                 let left = 0.09 * w + (now - start) * scale
