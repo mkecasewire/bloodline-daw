@@ -4,7 +4,7 @@ namespace app;
 priv fn take_picture(mut v: ui.View<Msg>, m: Model, c: session.Clip, take: u32) {
     let theme = pora_theme(m)
     let clip = m.song.as_take(c, take)
-    let duration = clip.beats(m.bpm())
+    let duration = clip.end(m.bpm()) - clip.start
     let width = 172.0f64
     let zoom = width / std.f64.max(0.00001, duration)
     let notes = m.song.holds_notes(clip)
@@ -29,8 +29,6 @@ priv fn take_picture(mut v: ui.View<Msg>, m: Model, c: session.Clip, take: u32) 
             }
         }
         line(mut v, "length", length, 11.0, 0, TEXT)
-        poraui.chip(mut v, "good", "Y Good", theme, poraui.Chip { color: .Success, size: .Sm })
-        poraui.chip(mut v, "bad", "N Bad", theme, poraui.Chip { color: .Danger, size: .Sm })
         if on {
             poraui.badge(mut v, "on", "Plays", theme, .Accent) { mut v => v.spacer("room", px(48.0), px(16.0)) }
         }
@@ -54,4 +52,9 @@ priv fn take_plan(mut v: ui.View<Msg>, m: Model, c: session.Clip) {
         }
     }
     v.end_memo(move memo)
+}
+
+// The key that marks, beside its button.
+priv fn take_key(mut v: ui.View<Msg>, m: Model, key: str, good: bool) {
+    poraui.chip(mut v, if good { "good-key" } else { "bad-key" }, key, pora_theme(m), poraui.Chip { color: if good { .Success } else { .Danger }, size: .Sm })
 }

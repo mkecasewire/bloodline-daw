@@ -271,8 +271,10 @@ pub fn draw_take_panel(mut v: ui.View<Msg>, m: Model) {
                 v.row("top", ui.Box { h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
                     whole_line(mut v, "title", "Takes", 14.0, ui.FACE_SEMIBOLD, TEXT)
                     if clip.is_some() {
+                        take_key(mut v, m, "Y", true)
                         button(mut v, "good", "Good", .Plain, 46.0, 24.0, false, ask_take(.Mark { good: true }))
                         v.describe(0, "Marks the bar that plays, or the selected part")
+                        take_key(mut v, m, "N", false)
                         button(mut v, "bad", "Bad", .Plain, 40.0, 24.0, false, ask_take(.Mark { good: false }))
                         v.describe(0, "Marks the bar that plays, or the selected part")
                         button(mut v, "best", "Use the best", .On, 88.0, 24.0, false, ask_take(.Best))

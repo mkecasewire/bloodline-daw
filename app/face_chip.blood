@@ -1,11 +1,9 @@
 /// A pocket sequencer. The display and keys share the rack's settings.
 namespace app;
 
-pub const CHIP_FACE: (f64, f64) = (960.0, 520.0)
+pub const CHIP_FACE: (f64, f64) = (960.0, 600.0)
 
 priv const POCKET_INK: u32 = 0xf8f2e6
-priv const LCD_DARK: u32 = 0x19382f
-priv const LCD_LIGHT: u32 = 0xdbefa8
 
 // Semitone steps of the quick lists in synth/chip.blood. Echo, width sweep and hat keep the same pitch.
 priv fn pocket_steps(x: session.Device) -> Vec<f64> {
@@ -27,39 +25,14 @@ priv fn pocket_steps(x: session.Device) -> Vec<f64> {
 }
 
 priv fn pocket_lcd(mut v: ui.View<Msg>, m: Model, x: session.Device) {
-    block(mut v, 18.0, 14.0, 924.0, 136.0, rgb(0x151726))
-    block(mut v, 24.0, 20.0, 912.0, 124.0, rgb(LCD_LIGHT))
-    for i in 0..3 {
-        let left = 36.0 + 300.0 * i.to_f64()
-        write(mut v, ["01    WAVE", "02    PITCH STEPS", "03    VOLUME"][i], left, 26.0, 260.0, 16.0, LCD_DARK, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-        for k in 0..5 { block(mut v, left, 48.0 + 20.0 * k.to_f64(), 280.0, 1.0, rgb(0xa8c67c)) }
+    block(mut v, 18.0, 14.0, 924.0, 212.0, rgb(0x0e0d1a))
+    chip_field(mut v, m, x, 24.0, 20.0)
+    for (i, name, left, top) in [(0u64, "Wave", 32.0f64, 20.0f64), (1, "Pitch steps", 640.0, 20.0), (2, "Volume", 640.0, 111.0)] {
+        let _ = i
+        write(mut v, name, left, top, 260.0, 16.0, POCKET_INK, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
     }
-    let drawn = x.params[catalog.CHIP_WAVE.to_u64()] == 3.0
-    if !drawn {
-        let wave = chip_wave(x.params)
-        for i in 0..64 {
-            let y = std.f64.round(4.0 * wave[i * 4])
-            block(mut v, 46.0 + 4.0 * i.to_f64(), 88.0 - y * 5.0, 4.0, 5.0, rgb(0x36583d))
-        }
-    }
-    let pitches = pocket_steps(x)
-    // Show one pass only. A held last step or repeat from the middle must not look like a restart.
-    for i in 0..pitches.len() {
-        let note = pitches[i]
-        let y = 88.0 - std.f64.round(note / 3.0) * 5.0
-        block(mut v, 340.0 + 17.0 * i.to_f64(), y, 14.0, 6.0, rgb(LCD_DARK))
-    }
-    let a = 2.0 + 14.0 * m.travel_now(x, catalog.CHIP_ATTACK)
-    let d = a + 2.0 + 14.0 * m.travel_now(x, catalog.CHIP_DECAY)
-    let s = m.travel_now(x, catalog.CHIP_SUSTAIN)
-    let r = 2.0 + 14.0 * m.travel_now(x, catalog.CHIP_RELEASE)
-    for i in 0..56 {
-        let t = i.to_f64()
-        let level = if t < a { t / a } else if t < d { 1.0 - (t - a) * (1.0 - s) / (d - a) } else if t <= 39.0 { s } else { s * std.f64.max(0.0, 1.0 - (t - 39.0) / r) }
-        block(mut v, 636.0 + 5.0 * t, 128.0 - 5.0 * std.f64.round(16.0 * level), 5.0, 5.0, rgb(LCD_DARK))
-    }
-    if drawn {
-        at_place(mut v, 1, 36.0, 46.0) { mut v => newer_columns(mut v, m, x, catalog.CHIP_DRAWN, 32, 280.0, 88.0) }
+    if x.params[catalog.CHIP_WAVE.to_u64()] == 3.0 {
+        at_place(mut v, 1, 32.0, 44.0) { mut v => newer_columns(mut v, m, x, catalog.CHIP_DRAWN, 32, 288.0, 160.0) }
     }
 }
 
@@ -69,34 +42,34 @@ priv fn pocket_key(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32,
 }
 
 pub fn draw_chip_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
-    block(mut v, 0.0, 0.0, 960.0, 520.0, rgb(0x353449))
-    block(mut v, 0.0, 510.0, 960.0, 10.0, rgb(0x252538))
+    block(mut v, 0.0, 0.0, 960.0, 600.0, rgb(0x353449))
+    block(mut v, 0.0, 590.0, 960.0, 10.0, rgb(0x252538))
     let switches: [(u32, str)] = [(catalog.CHIP_CLOCK, "60 Hz clock"), (catalog.CHIP_NOISE, "Short noise"), (catalog.CHIP_ONE_VOICE, "One voice")]
     for i in 0..switches.len() {
         let on = m.value_now(x, switches[i].0) != 0.0
         let left = 24.0 + 171.0 * i.to_f64()
-        picture(mut v, "button-lamp-2", if on { 1 } else { 0 }, left + 5.0, 464.0, 32.0, 20.0)
+        picture(mut v, "button-lamp-2", if on { 1 } else { 0 }, left + 5.0, 544.0, 32.0, 20.0)
     }
     let own = chip_owns_list(x.params)
     if own {
         for i in 0..3 {
-            let y = 250.0 + 84.0 * i.to_f64()
+            let y = 330.0 + 84.0 * i.to_f64()
             write(mut v, ["Pitch", "Level", "Width"][i], 554.0, y, 100.0, 14.0, POCKET_INK, ui.Font.sized(11.0, 0))
         }
     } else {
         for i in 0..12 {
-            for j in 0..6 { block(mut v, 618.0 + 22.0 * i.to_f64(), 296.0 + 22.0 * j.to_f64(), 10.0, 10.0, rgb(0x242337)) }
+            for j in 0..6 { block(mut v, 618.0 + 22.0 * i.to_f64(), 376.0 + 22.0 * j.to_f64(), 10.0, 10.0, rgb(0x242337)) }
         }
-        write(mut v, "Choose Own to draw pitch, level and width.", 570.0, 452.0, 350.0, 18.0, POCKET_INK, ui.Font.aligned(12.0, 0, .Center))
+        write(mut v, "Choose Own to draw pitch, level and width.", 570.0, 532.0, 350.0, 18.0, POCKET_INK, ui.Font.aligned(12.0, 0, .Center))
     }
     pocket_lcd(mut v, m, x)
     for i in 0..4 {
         let left = 16.0 + 64.0 * i.to_f64()
-        at_place(mut v, 10 + i, left, 164.0) { mut v => pocket_key(mut v, m, x, catalog.CHIP_WAVE, i, catalog.CHIP_WAVES[i], 60.0) }
-        at_place(mut v, 14 + i, left, 202.0) { mut v => pocket_key(mut v, m, x, catalog.CHIP_PULSE, i, catalog.CHIP_PULSES[i], 60.0) }
+        at_place(mut v, 10 + i, left, 244.0) { mut v => pocket_key(mut v, m, x, catalog.CHIP_WAVE, i, catalog.CHIP_WAVES[i], 60.0) }
+        at_place(mut v, 14 + i, left, 282.0) { mut v => pocket_key(mut v, m, x, catalog.CHIP_PULSE, i, catalog.CHIP_PULSES[i], 60.0) }
     }
     for i in 0..catalog.CHIP_LISTS.len() {
-        at_place(mut v, 20 + i, 276.0 + (i % 7).to_f64() * 96.0, 164.0 + (i / 7).to_f64() * 38.0) { mut v =>
+        at_place(mut v, 20 + i, 276.0 + (i % 7).to_f64() * 96.0, 244.0 + (i / 7).to_f64() * 38.0) { mut v =>
             pocket_key(mut v, m, x, catalog.CHIP_LIST, i, catalog.CHIP_LISTS[i], 92.0)
         }
     }
@@ -110,7 +83,7 @@ pub fn draw_chip_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         if !own && i >= 12 { continue }
         let (index, name) = knobs[i]
         let large = i < 4 || i == 6
-        at_place(mut v, 40 + i, 16.0 + (i % 7).to_f64() * 76.0, if i < 7 { 251.0 } else { 365.0 }) { mut v =>
+        at_place(mut v, 40 + i, 16.0 + (i % 7).to_f64() * 76.0, if i < 7 { 331.0 } else { 445.0 }) { mut v =>
             picture_knob(mut v, m, x, index, name, "knob-black-64", if large { 56.0 } else { 36.0 }, 76.0, POCKET_INK)
         }
     }
@@ -118,14 +91,14 @@ pub fn draw_chip_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         let (index, name) = switches[i]
         let left = 24.0 + 171.0 * i.to_f64()
         let on = m.value_now(x, index) != 0.0
-        at_place(mut v, 60 + i, left + 42.0, 458.0) { mut v =>
+        at_place(mut v, 60 + i, left + 42.0, 538.0) { mut v =>
             button(mut v, "switch $index", name, if on { .On } else { .Plain }, 122.0, 32.0, false, Msg.Device { msg: .Set { index, value: if on { 0.0 } else { 1.0 } } })
         }
     }
     if own {
         for i in 0..3 {
             let first = [catalog.CHIP_OWN_PITCH, catalog.CHIP_OWN_LEVEL, catalog.CHIP_OWN_PULSE][i]
-            let y = 250.0 + 84.0 * i.to_f64()
+            let y = 330.0 + 84.0 * i.to_f64()
             at_place(mut v, 70 + i, 554.0, y + 16.0) { mut v => newer_columns(mut v, m, x, first, 16, 380.0, 60.0) }
         }
     }

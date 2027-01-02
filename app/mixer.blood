@@ -421,17 +421,24 @@ priv fn draw_strip_still(mut v: ui.View<Msg>, m: Model, ix: u64, w: f64) {
                 edit_field(mut v, e, "Track name", w - 1.0, STRIP_TITLE_H)
             } else {
                 let kind = match t.kind {
-                    1 => "Group"
-                    2 => "Return"
+                    1 | 2 => ""
                     _ => two_digits([x.id for x in p.tracks[0..ix + 1] if x.kind == session.TRACK].len())
                 }
-                if narrow { write(mut v, if m.is_armed(id) { "R · ${t.name}" } else { t.name.clone() }, 2.0, 5.0, w - 3.0, 14.0, TEXT, ui.Font.sized(9.5, if chosen { ui.FACE_BOLD } else { ui.FACE_SEMIBOLD })) }
-                else {
+                if narrow {
+                    let x = if m.is_armed(id) { 13.0 } else { 2.0 }
+                    write(mut v, t.name, x, 5.0, w - 1.0 - x, 14.0, TEXT, ui.Font.sized(9.5, if chosen { ui.FACE_BOLD } else { ui.FACE_SEMIBOLD }))
+                    if m.is_armed(id) { placed(mut v, "armed", 2.0, 7.0) { mut v => icon(mut v, "icon", "record on", 10.0, TEXT) } }
+                } else {
                     // The arrow of a group stands between its name and what it is.
                     title(mut v, t.name, "", if t.kind == session.GROUP { w - 18.0 } else { w }, chosen)
                     v.row("right", ui.Box { h: .Fill, pad: ui.Insets { left: (w - if t.kind == session.GROUP { 62.0 } else { 44.0 }).to_f32(), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
                         if t.kind == session.GROUP { fold_button(mut v, m, t, m.is_folded(id)) }
                         value_button(mut v, "narrow", "Make the strip of ${t.name} narrow", kind, .Bare, 40.0, STRIP_TITLE_H, ui.Font.aligned(10.0, 0, .Right), Msg.Strips { msg: .NarrowOne { id } })
+                    }
+                    // Before the number of a track, or where the word for a group or a return was.
+                    placed(mut v, "kind", w - if kind.is_empty() { 20.0 } else { 35.0 }, 5.0) { mut v =>
+                        v.decorative()
+                        icon(mut v, "icon", m.track_glyph(t), 14.0, TEXT)
                     }
                 }
             }
@@ -476,7 +483,8 @@ priv fn draw_narrow_top(mut v: ui.View<Msg>, m: Model, t: session.Track, w: f64)
     v.row("route", ui.Box { h: px(ROUTE_H), pad: ui.Insets { left: 3.0, top: 4.0, right: 0.0, bottom: 0.0 } }) { mut v =>
         let folds = t.kind == session.GROUP
         if folds { fold_button(mut v, m, t, m.is_folded(id)) }
-        value_button(mut v, "wide", "Make the strip of ${t.name} wide", "\u{2194}", .Bare, if folds { w - 25.0 } else { w - 7.0 }, 20.0, ui.Font.aligned(12.0, 0, .Center), Msg.Strips { msg: .NarrowOne { id } })
+        else { v.col("kind", ui.Box { w: px(16.0), h: px(20.0), pad: ui.Insets { left: 1.0, top: 3.0, right: 0.0, bottom: 0.0 } }) { mut v => v.decorative(); icon(mut v, "icon", m.track_glyph(t), 14.0, DIM_TEXT) } }
+        value_button(mut v, "wide", "Make the strip of ${t.name} wide", "\u{2194}", .Bare, if folds { w - 25.0 } else { w - 23.0 }, 20.0, ui.Font.aligned(12.0, 0, .Center), Msg.Strips { msg: .NarrowOne { id } })
     }
 }
 
@@ -696,7 +704,7 @@ priv fn draw_main_strip(mut v: ui.View<Msg>, m: Model) {
 
 priv fn draw_main_still(mut v: ui.View<Msg>, m: Model) {
     v.col("controls", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        v.stack("title", ui.Box { h: px(STRIP_TITLE_H) }) { mut v => title(mut v, "Main", "Out", MAIN_W, false) }
+        v.stack("title", ui.Box { h: px(STRIP_TITLE_H) }) { mut v => title(mut v, "Main", "", MAIN_W, false); placed(mut v, "kind", MAIN_W - 21.0, 5.0) { mut v => icon(mut v, "icon", "speaker", 14.0, TEXT) } }
         v.stack("route", ui.Box { h: px(ROUTE_H) }) { mut v =>
             write(mut v, "Stereo out", 0.0, 8.0, MAIN_W, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Center))
         }

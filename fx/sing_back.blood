@@ -359,6 +359,27 @@ priv fn sing_back_listen(mut u: SingBack) {
 
 priv fn sing_back_hz(hz: f64) -> f64 { std.num.clamp(hz, SB_LOWEST_HZ, SB_HIGHEST_HZ) }
 
+/// Numbers of `Device.sung`.
+pub const SUNG: u64 = 9
+
+/// What Sing back holds now, nothing for other effects: 0 while no note is held, 1 while one sings and 2 while it fades; the
+/// frequency of the note; how many cents Wild moves it; the multiple that it climbs to, or 1 before it climbs; and the level
+/// of its first five multiples as they are added, against the level of the note.
+@budget(max_heap_allocs: 0)
+pub fn Device.sung(d: Device) -> Option<[f64; 9]> {
+    let .SingBack(u) = d.unit else { return .None }
+    let out: [f64; 9] = [0.0; 9]
+    let holds = u.stage == .Singing || u.stage == .Fading
+    if !holds || !(u.level > 1.0e-9) { return .Some(out) }
+    out[0] = if u.stage == .Singing { 1.0 } else { 2.0 }
+    out[1] = u.hz
+    out[2] = std.num.clamp(1200.0 * std.f64.log2(u.tuned_hz / u.hz), -50.0, 50.0)
+    out[3] = if u.age > u.soon { sing_back_goal(u).to_f64() } else { 1.0 }
+    let added = u.mix.now * u.gate * std.f64.max(u.free[0], u.free[1]) / u.level
+    for i in 0..SB_LOOPS { out[4 + i] = std.num.clamp(added * std.f64.hypot(u.band[i], u.low[i]), 0.0, 2.0) }
+    .Some(out)
+}
+
 /// Releases the note held by the pedal on Stop, leaving the pedal available for the next live note.
 pub fn Device.release_sing_back(mut d: Device) {
     match move d.unit {
