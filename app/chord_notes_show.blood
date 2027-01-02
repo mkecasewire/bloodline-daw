@@ -7,6 +7,8 @@ priv const CHORD_FAR: i32 = 36
 priv const CHORD_EDGE_X: f64 = 8.0
 priv const CHORD_EDGE_Y: f64 = 6.0
 priv const CHORD_NAME_H: f64 = 20.0
+/// The picture plays its keys half as strong as can be, so that a note of twice their strength still shows.
+priv const CHORD_PLAYED: f64 = 0.5
 priv const CHORD_ROW: f64 = 32.0
 priv const CHORD_GAP: f64 = 4.0
 
@@ -25,7 +27,7 @@ struct ChordKeys {
 
 /// What the effect lets out for these keys, from the code that the engine runs.
 priv fn chord_preview(p: [f64], down: [bool; 128]) -> Vec<notes.Note> {
-    let keys = [notes.Note { start: 0.0, length: 1.0, pitch: i.to_i32(), velocity: 1.0 } for i in 0..128u64 if down[i]]
+    let keys = [notes.Note { start: 0.0, length: 1.0, pitch: i.to_i32(), velocity: CHORD_PLAYED } for i in 0..128u64 if down[i]]
     session.play_notes(.Chord, keys, p, 0.0, 2.0)
 }
 
@@ -161,8 +163,8 @@ priv fn chord_notes_show(mut v: ui.View<Msg>, m: Model, x: session.Device, store
                     let (at, each, full) = (left + 0.5, wide - 1.0, tall - 1.0)
                     block(mut v, at, 0.0, each, full, rgb(if black { EBONY } else { IVORY }))
                     if !sounds[i] { continue }
-                    // The colour fills as much of the key as the note is strong. A played key is always full.
-                    let part = if down[i] { full } else { std.f64.clamp(std.f64.round(full * level[i]), 5.0, full) }
+                    // The colour fills as much of the key as the note is strong. At 100% it is as high as that of the played key.
+                    let part = std.f64.clamp(std.f64.round(full * level[i]), 5.0, full)
                     block(mut v, at, full - part, each, part, rgb(if down[i] { SIGNAL } else if !x.on { BUTTON_EDGE } else if black { KEY_DOWN } else { LINK }))
                 }
             }
@@ -174,7 +176,7 @@ priv fn chord_notes_show(mut v: ui.View<Msg>, m: Model, x: session.Device, store
             .Pass
         })
         for row in 0..steps.len() {
-            let items = [poraui.Item { key: "$away", label: chord_step_name(m, keys.pitch(away), away) } for away in steps[row]]
+            let items = [poraui.Item { key: "$away", label: chord_step_name(m, keys.pitch(away), keys.root, away) } for away in steps[row]]
             let places = [(away + CHORD_FAR).to_u64() for away in steps[row]]
             v.col_ix(row, ui.Box { w: .Fill, h: .Hug }) { mut v =>
                 poraui.toggle_button_group(mut v, "notes", items, selected, theme, spec) { e =>
@@ -188,10 +190,10 @@ priv fn chord_notes_show(mut v: ui.View<Msg>, m: Model, x: session.Device, store
     }
 }
 
-/// A button says its note, one far away with its octave. Off the keyboard only the steps are left.
-priv fn chord_step_name(m: Model, pitch: i32, away: i32) -> str {
+/// A button says its note, with the octave if it is not in the one above the key. Off the keyboard only the steps are left.
+priv fn chord_step_name(m: Model, pitch: i32, root: i32, away: i32) -> str {
     if pitch < 0 || pitch > 127 { return if away > 0 { "+$away" } else { "$away" } }
-    if away < 0 || away > 12 { m.pitch_text(pitch) } else { m.tone(pitch % 12) }
+    if pitch <= root || pitch > root + 12 { m.pitch_text(pitch) } else { m.tone(pitch % 12) }
 }
 
 /// The picture in words.

@@ -76,6 +76,19 @@ test "with Follow scale Chord's keyboard has the notes bent into the scale, and 
     let (sounds, keys) = chord_now(r)
     assert sounds[60] && sounds[64] && sounds[67]
     assert keys.away(71) == .Some(6) && keys.away(57) == .Some(-2) && keys.away(66).is_none()
+    // Twelve steps of a scale reach two octaves, so the D above the next C says which one it is.
+    assert r.controls("D").len() == 1 && r.controls("D5").len() == 1
     press_chord_key(mut r, 71)
     assert chord_six(r) == [2.0, 4.0, 6.0, 0.0, 0.0, 0.0]
+}
+
+test "a note of twice the strength stands higher on Chord's keyboard than one of the same" {
+    let (r, id) = chord_show_rig([4.0, 7.0, 0.0, 0.0, 0.0, 0.0])
+    assert write_setting(mut r.m, id, notefx.CHORD_STRENGTH, 200.0)
+    let p = [shown_value(r, i) for i in 0..15u64]
+    let down = [false; 128]
+    down[60] = true
+    let level = [0.0f64; 128]
+    for n in chord_preview(p, down) { level[n.pitch.to_u64()] = n.velocity }
+    assert level[64] == 1.0 && level[67] == level[60] && level[60] == 0.5
 }
