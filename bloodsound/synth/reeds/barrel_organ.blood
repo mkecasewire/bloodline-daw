@@ -366,12 +366,16 @@ priv fn bro_silence(mut b: BarrelOrgan) {
     b.tk_r = 0.0; b.tk_i = 0.0; b.tk_n = 0.0
 }
 
+// Makes a part of the measured tables. True if it had something to do.
+fn BarrelOrgan.table_step(mut b: BarrelOrgan, mut w: HornWarm) -> bool {
+    rd_table_step(RD_RO_ROWS, HornV2Meta { body: RD_RO_BODY }, 8.0, 56.0, mut b.ren, mut w)
+}
+
 impl Playable for BarrelOrgan {
     fn prepare(mut b: Self, spec: StreamSpec) {
         b.rate = spec.rate
-        let t = HornV2Table.decode(RD_RO_ROWS, HornV2Meta { body: RD_RO_BODY })
-        rd_polish_table(mut t, 8.0, 56.0)
-        b.ren = move t
+        let w = HornWarm {}
+        while b.table_step(mut w) {}
         b.voices = []
         for _ in 0..BRO_VOICES { b.voices.push(BroVoice {}) }
         let z = std.simd.f32x4.splat(0.0)

@@ -120,6 +120,7 @@ and [Drums](drums.md) about the drum machine, the drum [synth](words.md#synthesi
 - **Harmonics** builds each note from up to 128 tones. Hold a low note and move **A to B**
   to blend the two colours. Raise **Movement** to travel towards B and back, and set the pace
   with **Speed**. Try **Glass tide** for a slow change.
+  In its window each overtone is a crystal: dim as you set the two colours, lit as far as you hear it now.
   For either colour, raise **Bright** to hear the upper tones. Turn **Even**
   down for a hollow reed or up for a stronger [octave](words.md#octave). **Comb** cuts repeating gaps,
   **Spread** pulls octaves apart for a bell sound and **Noise** adds air.
@@ -272,6 +273,28 @@ Layers play in the song, with what you play live, with launcher cells of the sou
   line below the score says so. An AAF file has the finished sound of each layer on its own track.
 
 If you delete the source, the line at the bottom names the tracks that lose its notes. **Undo** brings them back.
+
+## Choose a ready layered sound
+
+Thirty sounds of two to four instruments are ready: a piano with strings, a bass with a soft sine below, bells over a pad.
+
+1. Click the name of the sound in the instrument panel, or press Ctrl+K and type "find a sound".
+2. Click **Layered sounds** at the left, and click one to hear it on your notes.
+3. Press **Use sound**. The track with your notes and the other instruments now stand in a group. One **Undo** takes all of it away.
+
+Choose another layered sound, and its instruments take the place of those that came with the first one. Your notes and clips
+stay. So does a layer on which you put clips, effects or automation: the line at the bottom names it, and you can delete it. If you
+changed the settings or the [fader](words.md#fader) of a layer, Bloodline asks before they are lost. An ordinary sound changes only the instrument that is open.
+
+**Ten of them divide the keyboard,** for example with an upright bass on the left and a piano on the right. The notes then stand on a track
+without an instrument of its own, and each side has its track. To move the place, choose the track with the notes, press Ctrl+K, type
+"keyboard divides" and press Enter. Then use the steps beside **Divide at**. Both sides move together.
+
+Effects on the track with the notes do not reach the other instruments. Put effects on the group to have them on all.
+
+**Keep your own.** Open an instrument that has layers, click the name of its sound, choose **Save sound…** and click **Keep all 2
+instruments on these notes**. This keeps the instruments with their settings, volumes, places and keys, but no effects and no plugins. You
+find it under **My sounds** and under **Layered sounds**, in every song.
 
 ## Make a sampled copy
 
