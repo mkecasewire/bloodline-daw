@@ -1071,6 +1071,7 @@ pub struct Model {
     pub bass_hand: BassHand = BassHand {}
     pub mallets: MalletMotion = MalletMotion {}
     pub partials: HarmonicsMotion = HarmonicsMotion {}
+    pub kick: KickShow = KickShow {}
     pub chord_pads: ChordPads = ChordPads {}
     pub gamepad: Gamepad = Gamepad {}
     /// The keyboards and controllers that are connected.

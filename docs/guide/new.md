@@ -23,6 +23,9 @@ takes the marks away.
   [Each instrument](each-instrument.md).
 - **See every overtone of Harmonics as a crystal.** Dim crystals show colour A and B as you set them. While a note plays, they
   light up as far as you hear them. Drag across them to shape the tone. See [Instruments](instruments.md).
+- **See each kick hit.** In the window of the **Kick maker**, every hit from the song or the keys sends out rings. They lie close
+  together while the pitch is high and far apart in the low end. In silence they show the whole kick while you drag its curves.
+  See [Drums](drums.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on
