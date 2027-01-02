@@ -1,0 +1,185 @@
+/// Detail screen for the existing Drip controls. Pages two, three and four keep the front and the browser intact.
+namespace app;
+
+priv const DRIP_NAVY: u32 = 0x21343a
+priv const DRIP_ORANGE: u32 = 0xbc4e24
+priv const DRIP_TEAL: u32 = 0x006f73
+priv const DRIP_TAB_W: f64 = 144.0
+
+priv fn drip_screen_button(mut v: ui.View<Msg>, text: str, page: u64) {
+    let style = v.style(ui.Style { bg: .Some(rgb(DRIP_NAVY)), color: .Some(rgb(0xffffff)), radius: 5.0, font: ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center) })
+    v.button_box("curves", text, px(124.0), px(24.0), style, Msg.Instrument { msg: .Page { page } })
+}
+
+priv fn drip_plot(mut v: ui.View<Msg>, theme: poraui.theme.Theme, label: str, data: [f64], w: f64, h: f64, ink: u32, steps: bool) {
+    let chart = poraui.ChartData.new(["$i" for i in 0..data.len()], [
+        poraui.ChartSeries { label: label.clone(), values: data.to_vec(), color: .Some(pora(ink)) }
+    ], .Decimal)
+    poraui.line_chart(mut v, "plot", label, chart, poraui.ChartState.new(), theme, poraui.Chart {
+        width: w.to_f32(), height: h.to_f32(), axes: false, grid: false, curve: if steps { .Step } else { .Smooth }
+        animate: false, legend: false, tooltip: false, disabled: true
+    }) { _ => .Hover { grab: .None } }
+}
+
+// The index in the sorted chord, repeated one octave higher. Mirrors drip.Engine.arp_next including its seeded draw.
+priv fn drip_step(notes: [i32], mode: i32, step: u64) -> i32 {
+    let n = notes.len()
+    if n == 0 || mode == 0 { return 0 }
+    let span = 2 * n
+    let turns = if mode == 2 { 2 * span - 2 } else { span }
+    let i = step % turns
+    if i >= span { i = turns - i }
+    if mode == 3 { i = std.num.min(((drip.dice(5, (step % 1024).to_i32()) + 1.0) * n.to_f32()).to_u64(), span - 1) }
+    notes[i % n] + (if i >= n { 12 } else { 0 })
+}
+
+priv fn drip_held(keys: [bool; 128], mode: i32) -> Vec<i32> {
+    let counts = [0u64; 160]
+    for i in 0..128u64 {
+        if !keys[i] { continue }
+        counts[i] += 1
+        for j in 0..3u64 {
+            let up = drip.chord_note(mode, i.to_i32(), j)
+            if up > 0 { counts[i + up.to_u64()] += 1 }
+        }
+    }
+    let notes: Vec<i32> = []
+    for i in 0..160u64 { for _ in 0..counts[i] { notes.push(i.to_i32()) } }
+    notes
+}
+
+// Drive and crush use drip/effects.blood. Delays are shown as fractions of the test period.
+priv fn drip_stage(input: [f64], stage: u64, amount: f64) -> Vec<f64> {
+    let out = input.to_vec()
+    if amount <= 0.0 || input.is_empty() { return out }
+    for i in 0..input.len() {
+        let a = input[i]
+        if stage == 0 {
+            let grain = std.f64.exp2(8.5 - 6.0 * amount)
+            out[i] = std.f64.floor(a * grain + 0.5) / grain
+        } else if stage == 1 {
+            let wet = std.f64.min(amount * 4.0, 1.0)
+            let lean = 0.12 * wet
+            let pre = 1.0 + 14.0 * amount * amount
+            let shaped = drip.soft((a * pre + lean).to_f32()) - drip.soft(lean.to_f32())
+            out[i] = a + (shaped.to_f64() * 1.35 / (1.0 + 4.2 * amount * amount) - a) * wet
+        } else {
+            let delay = if stage == 2 { (3.0 + 2.0 * std.f64.sin(std.f64.TAU * i.to_f64() / input.len().to_f64())).to_u64() } else { stage * 4 }
+            let tap = input[(i + delay) % input.len()]
+            out[i] = a + (tap - a) * amount * (if stage == 2 { amount } else { 0.35 })
+        }
+    }
+    out
+}
+
+priv fn drip_shape(mut v: ui.View<Msg>, m: Model, x: session.Device, p: [f64], note: drip.NoteShape) {
+    let (a, d, s, r) = (p[drip.P_ATK], p[drip.P_DEC], p[drip.P_SUS], p[drip.P_REL])
+    let sustain = 356.0 - 220.0 * s
+    let points = [(64.0f64, 356.0f64), (108.0 + a * 176.0, 136.0), (340.0 + d * 176.0, sustain), (678.0, sustain), (808.0 + r * 176.0, 356.0)]
+    v.canvas_static("note", ui.Size { w: 1080.0, h: 504.0 }, |mut c| {
+        for i in 0..4u64 {
+            let (ax, ay) = points[i]
+            let (bx, by) = points[i + 1]
+            c.line(ui.canvas.Pt.new(ax.to_f32(), ay.to_f32()), ui.canvas.Pt.new(bx.to_f32(), by.to_f32()), ui.canvas.StrokeStyle { width: 3.0, ink: rgb(DRIP_TEAL) })
+        }
+    })
+    for i in 0..4u64 {
+        let (left, top) = points[i + 1]
+        let index = catalog.DRIP_ATTACK + i.to_u32()
+        let unit = if i == 2 { "%" } else { " s" }
+        let name = catalog.DRIP_PARAMS[index.to_u64()].name
+        let value = [note.attack, note.decay, s * 100.0, note.release][i]
+        at_place(mut v, 80 + i, 50.0 + i.to_f64() * 253.0, 393.0) { mut v =>
+            v.stack("setting", ui.Box { w: px(220.0), h: px(80.0) }) { mut v =>
+                write(mut v, "$name  ${short_number(value, 3)}$unit", 0.0, 0.0, 220.0, 20.0, DRIP_NAVY, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
+                block(mut v, 0.0, 43.0, 220.0, 3.0, rgb(DRIP_TEAL))
+                block(mut v, 211.0 * m.travel_now(x, index), 35.0, 9.0, 19.0, rgb(DRIP_NAVY))
+                at_place(mut v, 3, 0.0, 27.0) { mut v => drip_slider(mut v, m, x, catalog.DRIP_PARAMS[index.to_u64()], index, 220.0, 35.0, true) }
+            }
+        }
+        if i == 2 { picture_handle(mut v, m, x.id, i, left, top, .None, .Some(index), 1.0, 440.0) }
+        else { picture_handle(mut v, m, x.id, i, left, top, .Some(index), .None, 352.0, 1.0) }
+    }
+}
+
+priv fn drip_show(mut v: ui.View<Msg>, m: Model, x: session.Device, page: u64) {
+    let theme = poraui.theme.ThemeDocument {
+        background: .Some(pora(DRIP_GROUND)), foreground: .Some(pora(DRIP_NAVY)), muted: .Some(pora(DRIP_NAVY))
+        accent: .Some(pora(DRIP_TEAL)), accent_foreground: .Some(pora(0xffffff)), segment: .Some(pora(0xffffff))
+        surface: .Some(pora(DRIP_GROUND)), surface_secondary: .Some(pora(0xcbd6d4))
+    }.resolve()
+    block(mut v, 0.0, 0.0, 1080.0, 504.0, rgb(DRIP_GROUND))
+    let sound = catalog.DRIP_SOUNDS[m.drip_heard(x)]
+    write(mut v, sound.name, 752.0, 27.0, 296.0, 22.0, DRIP_NAVY, ui.Font.aligned(17.0, ui.FACE_BOLD, .Right))
+    at_place(mut v, 50, 32.0, 28.0) { mut v => drip_screen_button(mut v, "Back to front", 0) }
+    let names = ["Note", "Movement", "Effects"]
+    // The keyboard and a screen reader do not get PoraUI's own tabs, so these only show, and named buttons lie over them.
+    at_place(mut v, 51, 240.0, 22.0) { mut v =>
+        v.decorative()
+        // Blood guesses the width of a text, and without the spaces at its end the last letter would be cut.
+        let items = [poraui.Item { key: name.clone(), label: "$name\u{a0}\u{a0}" } for name in names]
+        let shown = poraui.theme.Theme { disabled_opacity: 1.0, ..theme }
+        poraui.tabs(mut v, "curves", items, page, shown, poraui.Tabs { size: .Sm, item_width: DRIP_TAB_W.to_f32(), disabled: true },
+            |nav| Msg.Instrument { msg: .Page { page: 2 + nav.index } })
+    }
+    for i in 0..names.len() {
+        at_place(mut v, 53 + i, 244.0 + i.to_f64() * DRIP_TAB_W, 26.0) { mut v =>
+            let clear = invisible(mut v)
+            v.button_box("tab", names[i], px(DRIP_TAB_W), px(28.0), clear, Msg.Instrument { msg: .Page { page: 2 + i } })
+            v.describe(pressed(i == page), "")
+        }
+    }
+    let settings = [0.0f64; 22]
+    for i in 0..22u64 { settings[i] = m.value_now(x, i.to_u32()) }
+    settings[catalog.DRIP_SOUND.to_u64()] = sound.number.to_f64()
+    let (values, note) = drip.shown(settings)
+    let p = [value.to_f64() for value in values]
+    if page == 0 {
+        at_place(mut v, 52, 0.0, 0.0) { mut v =>
+            v.stack("shape", ui.Box { w: px(1080.0), h: px(504.0) }) { mut v =>
+                write(mut v, "Pull the first two points and the last sideways, or pull sustain up and down.", 48.0, 78.0, 952.0, 20.0, DRIP_NAVY, ui.Font.sized(14.0, 0))
+                drip_shape(mut v, m, x, p, note)
+            }
+        }
+    } else if page == 1 {
+        let notes = drip_held(m.sounding_keys(), drip.choice(p[drip.P_CHORD].to_f32(), 4))
+        let mode = drip.choice(p[drip.P_ARP].to_f32(), 4)
+        let tempo = m.bpm().at(m.key_beat())
+        let rows = ["Vibrato", "Tape wobble", "Glide", if mode == 0 { "Arpeggio off" } else if notes.is_empty() { "Hold a chord" } else { catalog.DRIP_ARPEGGIOS[mode.to_u64() + 1] }]
+        for i in 0..4u64 {
+            let data: Vec<f64> = []
+            for j in 0..128u64 {
+                let seconds = j.to_f64() / 32.0 * 60.0 / tempo
+                data.push(match i {
+                    0 => note.vibrato * note.wave.at(note.vibrato_hz * seconds)
+                    1 => p[drip.P_WOBBLE] * p[drip.P_WOBBLE] * std.f64.sin(std.f64.TAU * seconds)
+                    2 => if note.glide > 0.0 { std.f64.exp2(-seconds / note.glide) } else { 0.0 }
+                    _ => drip_step(notes, mode, j / 8).to_f64()
+                })
+            }
+            at_place(mut v, 60 + i, 44.0, 82.0 + 96.0 * i.to_f64()) { mut v =>
+                v.row("movement", ui.Box { w: px(986.0), h: px(88.0) }) { mut v =>
+                    let style = v.style(ui.Style { color: .Some(rgb(DRIP_NAVY)) })
+                    v.text_box("what", rows[i], px(144.0), .Fill, style)
+                    drip_plot(mut v, theme, rows[i], data, 832.0, 86.0, if i % 2 == 0 { DRIP_TEAL } else { DRIP_ORANGE }, i == 3)
+                }
+            }
+        }
+    } else {
+        let data = [std.f64.sin(std.f64.TAU * i.to_f64() / 64.0) for i in 0..64u64]
+        // In a sheet of its own, because nothing painted after the tabs would appear.
+        air_sheet(mut v, 44.0, 62.0, 952.0, 20.0) { mut v => write(mut v, "One period of a wave through each effect. Wobble, Chorus, Echo and Space last longer, so theirs is only a sketch.", 0.0, 0.0, 952.0, 20.0, DRIP_NAVY, ui.Font.sized(13.0, 0)) }
+        let names = ["Crush", "Drive", "Wobble", "Chorus", "Echo", "Space"]
+        let stages = [drip.P_CRUSH, drip.P_DRIVE, drip.P_WOBBLE, drip.P_CHORUS, drip.P_ECHO, drip.P_SPACE]
+        for i in 0..6u64 {
+            data = drip_stage(data, i, p[stages[i]])
+            at_place(mut v, 70 + i, 42.0 + 338.0 * (i % 3).to_f64(), 86.0 + 186.0 * (i / 3).to_f64()) { mut v =>
+                v.col("stage", ui.Box { w: px(312.0), h: px(172.0) }) { mut v =>
+                    let style = v.style(ui.Style { color: .Some(rgb(DRIP_NAVY)) })
+                    v.text_box("what", names[i], .Fill, px(24.0), style)
+                    drip_plot(mut v, theme, names[i], data, 308.0, 140.0, if p[stages[i]] > 0.0 { DRIP_ORANGE } else { DRIP_NAVY }, false)
+                }
+            }
+        }
+    }
+}

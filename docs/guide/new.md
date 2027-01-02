@@ -48,6 +48,8 @@ takes the marks away.
 
 - **Compare the three waves in Minnow.** Each pane shows one oscillator. The front line combines them with the filter and feedback. Detune two waves to see them drift apart.
 - **Watch both layers of Synth-80.** Each frame follows the balance and level. Pressure in a clip widens the frame. The two lines inside show the wave and the filter envelope.
+- **Look inside Drip Synth.** Choose **See curves** above its envelope. Pull the points on the note, hold a chord to see
+  its arpeggio, or follow a test wave through the effects. **Back to front** returns to the original controls.
 - **Try real instruments while the song plays.** Choosing another bass, piano or brass section in the panel of a
   [blood-sound instrument](each-instrument.md) no longer interrupts the music.
 - **Play a piano with strings, or a bass on the left and a piano on the right.** Thirty ready sounds put two to four instruments on your

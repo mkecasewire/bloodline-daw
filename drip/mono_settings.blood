@@ -8,19 +8,27 @@ fn Instrument.shape_mono(mut i: Instrument, mut to: [f32; 74]) {
     for (k, setting) in [(X_RISE, catalog.DRIP_ATTACK), (X_FALL, catalog.DRIP_DECAY), (X_HOLD, catalog.DRIP_SUSTAIN)] {
         i.e.turn_mono(k, unit(own[k] + v[setting.to_u64()].to_f32()))
     }
+    mono_ends(i.sound, own, v, mut to)
+    i.e.turn_mono(X_OSC_MOD, mono_bends(own, v))
+}
+
+fn mono_ends(sound: [f32; 74], own: [f32; 34], v: [f64; 22], mut to: [f32; 74]) {
     // By itself a key that goes up ends the note as fast as it falls, or at once without the decay switch.
     let release = v[catalog.DRIP_RELEASE.to_u64()].to_f32()
     let long = own[X_DECAY] >= 0.5
-    to[P_REL] = unit((if long { i.sound[P_DEC] } else { 0.0 }) + release)
+    to[P_REL] = unit((if long { sound[P_DEC] } else { 0.0 }) + release)
     to[P_GREL] = unit((if long { own[X_FALL] } else { 0.0 }) + release)
-    // The slow wave of many sounds leads nowhere.
-    let idle = own[X_OSC_MOD] < 0.5 && own[X_FILTER_MOD] < 0.5
-    i.e.turn_mono(X_OSC_MOD, if idle && v[catalog.DRIP_VIBRATO.to_u64()] > 0.0 { 1.0 } else { own[X_OSC_MOD] })
     // One note at a time cannot play a chord: it would end on the highest.
     if v[catalog.DRIP_CHORD.to_u64()] > 1.0 {
         if v[catalog.DRIP_PLAYING.to_u64()] == 0.0 { to[P_MONO] = 0.0 }
         if to[P_MONO] > 0.0 { to[P_CHORD] = 0.0 }
     }
+}
+
+// The slow wave of many sounds leads nowhere, until Vibrato asks for it.
+fn mono_bends(own: [f32; 34], v: [f64; 22]) -> f32 {
+    let idle = own[X_OSC_MOD] < 0.5 && own[X_FILTER_MOD] < 0.5
+    if idle && v[catalog.DRIP_VIBRATO.to_u64()] > 0.0 { 1.0 } else { own[X_OSC_MOD] }
 }
 
 // Changes one of the mono values at once, without looking the sound up again.
