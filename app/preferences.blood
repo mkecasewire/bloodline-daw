@@ -103,7 +103,7 @@ priv const MOST_COPIES_TEXT: u64 = 600
 
 // The pages that draw themselves are as wide as this, with the column of the sections.
 priv const W: f64 = 550.0
-priv const WIDE: f64 = 720.0
+priv const WIDE: f64 = 760.0
 priv const H: f64 = 330.0
 priv const PAGES_W: f64 = 140.0
 priv const TEXT_X: f64 = PAGES_W + 18.0
@@ -126,7 +126,7 @@ pub fn draw_preferences(mut v: ui.View<Msg>, m: Model, page: Page) {
             block(mut v, 0.0, 0.0, PAGES_W, h, rgb(PANEL))
             block(mut v, PAGES_W, 0.0, 1.0, h, rgb(SOFT_RULE))
         }
-        write(mut v, tr(m.prefs.lang, "prefs.title"), 12.0, 10.0, PAGES_W - 20.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+        write(mut v, tr(m.prefs.lang, "prefs.title"), 12.0, 10.0, PAGES_W - 20.0, 16.0, TEXT, ui.Font.sized(13.0, ui.FACE_SEMIBOLD))
         if column { draw_pref_search(mut v, m, 10.0, if narrow { 78.0 } else { 34.0 }, PAGES_W - 20.0) }
         else { draw_pref_search(mut v, m, PAGES_W + 10.0, 36.0, 200.0) }
         if !narrow { draw_pref_tabs(mut v, m, 10.0, 76.0, PAGES_W - 20.0) }

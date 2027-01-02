@@ -19,7 +19,7 @@ priv const THEME_KEYS: [str; 4] = ["prefs.theme.light", "prefs.theme.dark", "pre
 priv const MOTION_KEYS: [str; 3] = ["prefs.motion.auto", "prefs.motion.less", "prefs.motion.full"]
 priv const SECTION_KEYS: [str; 7] = ["prefs.page.audio", "prefs.page.appearance", "prefs.page.keyboard", "prefs.page.files", "prefs.page.plugins", "prefs.page.controllers", "prefs.page.sync"]
 priv const RESTARTS: str = "A change restarts the sound."
-priv const CONTROL_W: f64 = 200.0
+priv const CONTROL_W: f64 = 240.0
 priv const PREF_ROW_H: f64 = 50.0
 // What a radio group of PoraUI takes for each choice, with the gap.
 priv const RADIO_H: f64 = 36.0
@@ -400,7 +400,8 @@ pub fn draw_pref_lines(mut v: ui.View<Msg>, m: Model, page: Page, x: f64, y: f64
                     match lines[i] {
                         .Buttons { all } => draw_pref_buttons(mut v, all, x, at)
                         .Set { of } => {
-                            draw_back(mut v, m, of, x, at, w - CONTROL_W - 12.0)
+                            // A switch leaves more room beside the name.
+                            draw_back(mut v, m, of, x, at, w - (if of is .Guard | .Windows | .Daily { 52.0 } else { CONTROL_W + 12.0 }))
                             draw_control(mut v, m, of, t, x + w - CONTROL_W, at, panel_y)
                         }
                         _ => ()
@@ -464,12 +465,14 @@ priv fn draw_control(mut v: ui.View<Msg>, m: Model, s: Setting, t: poraui.theme.
 pub fn draw_select(mut v: ui.View<Msg>, m: Model, s: Setting, t: poraui.theme.Theme, x: f64, y: f64, w: f64, panel_y: f64) {
     let below = m.h - panel_y - y - SELECT_H - 30.0
     let rows = std.f64.clamp(below / OPTION_H, 2.0, 10.0).to_u64()
-    let spec = poraui.Picker { anchor: .Some(ui.Rect.new(x.to_f32(), y.to_f32(), w.to_f32(), SELECT_H.to_f32())), width: w.to_f32(), rows, row_height: OPTION_H.to_f32() }
+    let spec = poraui.Picker { anchor: .Some(ui.Rect.new(x.to_f32(), y.to_f32(), w.to_f32(), SELECT_H.to_f32())), width: w.to_f32(), menu_width: std.f64.max(w, 170.0).to_f32(), rows, row_height: OPTION_H.to_f32() }
+    // PoraUI mixes the ground of the chosen one from the accent, and blue on that is hard to read in the dark themes.
+    let plain = poraui.theme.Theme { accent: pora(TEXT), ..t.clone() }
     let name = pref_name(m, s)
     if m.prefs.parts.open is .Some(open) && open.0 == s {
-        poraui.select(mut v, "select", name, std.Box.view(open.1), t, spec) { move event => Msg.Pref { msg: .Pick { of: s, event } } }
+        poraui.select(mut v, "select", name, std.Box.view(open.1), plain, spec) { move event => Msg.Pref { msg: .Pick { of: s, event } } }
     } else {
-        poraui.select(mut v, "select", name, picker_of(m, s), t, spec) { move event => Msg.Pref { msg: .Pick { of: s, event } } }
+        poraui.select(mut v, "select", name, picker_of(m, s), plain, spec) { move event => Msg.Pref { msg: .Pick { of: s, event } } }
     }
     v.describe_label(name)
 }
@@ -560,11 +563,19 @@ pub fn draw_pref_search(mut v: ui.View<Msg>, m: Model, x: f64, y: f64, w: f64) {
         let spec = poraui.Input { width: px(w), size: .Sm }
         poraui.search_field(mut v, "field", "Find a setting", m.prefs.parts.find, pora_theme(m), spec) { move text => Msg.Pref { msg: .Find { text } } }
     }
+    // The browser does not show the name of a field in it.
+    if m.prefs.parts.find.is_empty() {
+        v.stack("hint", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            write(mut v, "Find a setting", x + 32.0, y + 9.0, w - 36.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        }
+    }
 }
 
 /// Draws the sections as tabs that stand upright.
 pub fn draw_pref_tabs(mut v: ui.View<Msg>, m: Model, x: f64, y: f64, w: f64) {
-    let items = pref_items(m, .Section)
+    // Blood takes some letters for narrower than they are, and a tab cuts its name off there. The spaces give it room.
+    let items = [poraui.Item { key: x.key.clone(), label: "${x.label}  " } for x in pref_items(m, .Section)]
     placed(mut v, "sections", x, y) { mut v =>
         let spec = poraui.Tabs { orientation: .Vertical, secondary: true, size: .Md, item_width: w.to_f32() }
         poraui.tabs(mut v, "tabs", items, pref_now(m, .Section) ?? 0, pora_theme(m), spec) { to => Msg.Pref { msg: .Section { to } } }
