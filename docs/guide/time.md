@@ -21,10 +21,11 @@ Click the metronome beside it for a steady click during playback.
 
 Right-click the metronome to change how it sounds, also while the song plays:
 
+- The dots of the bar light with the click. A strong beat is a darker dot.
 - Drag its **level**, from 24 [dB](words.md#db) softer to 12 dB louder. Double-click it for the usual level.
-- Choose **Click**, **Wood** or **Beep**. The first beat of a bar is always higher.
+- Choose **Click**, **Wood** or **Beep**. Point at a sound to hear it. The first beat of a bar is always higher.
 - Add softer clicks between the beats: **Eighths**, **Triplets** or **Sixteenths**.
-- **Recording** has it click only while you record, and **Count-in only** just before.
+- **When it is on** is **Always**, **Recording** (only while you record) or **Count-in only**.
 
 These choices stay on this computer and hold for every song. The metronome is never in
 an export.
