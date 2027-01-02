@@ -19,7 +19,6 @@ priv const WOOD_HALF: f64 = 0.4
 
 /// The front of a body of height 1, each width being half of it: the upper bow, the waist and the lower bow with their places from
 /// the top, and how square the two ends are.
-@derive(Copy)
 pub struct WoodShape {
     upper: f64, upper_y: f64, waist: f64, waist_y: f64, lower: f64, lower_y: f64, top: f64, bottom: f64
     /// The corners of a violin, half the height of the bay between them. 0 for none.
@@ -43,7 +42,7 @@ priv const WOOD_SHAPES: [WoodShape; 9] = [
     WoodShape { upper: 0.31, upper_y: 0.04, waist: 0.31, waist_y: 0.50, lower: 0.31, lower_y: 0.96, top: 3.0, bottom: 3.0, hole_y: 0.30, hole: 0.10 }
 ]
 
-priv fn wood_shape(v: [f64]) -> WoodShape { WOOD_SHAPES[std.num.min(WOOD_SHAPES.len() - 1, v[catalog.BODY_MODEL.to_u64()].to_u64())] }
+priv fn wood_shape(v: [f64]) -> WoodShape { WOOD_SHAPES[std.num.min(WOOD_SHAPES.len() - 1, v[catalog.BODY_MODEL.to_u64()].to_u64())].clone() }
 
 // From one width to another without a corner at either end.
 priv fn wood_bend(from: f64, to: f64, part: f64) -> f64 { from + (to - from) * (0.5 - 0.5 * std.f64.cos(std.f64.PI * part)) }
@@ -101,7 +100,6 @@ pub fn Model.wood_said(m: Model, x: session.Device, index: u32, chosen: str) -> 
 }
 
 // Where a body lies in its picture.
-@derive(Copy)
 priv struct WoodFrame { shape: WoodShape, x: f64, top: f64, tall: f64 }
 
 priv fn wood_frame(v: [f64], w: f64, h: f64) -> WoodFrame {
