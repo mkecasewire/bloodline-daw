@@ -11,6 +11,8 @@ takes the marks away.
 
 ## January 2027
 
+- **Place the backing voices around you.** In [Add backing voices…](repair.md), drag the card of each
+  voice to the side for left and right, or nearer to you for louder. Hear one voice alone before you keep them.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

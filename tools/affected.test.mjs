@@ -31,7 +31,7 @@ const MAIN = {
   'engine/package.blood': pkg('engine', `    deps: [${dep('fx')}]\n`),
   'app/package.blood': pkg('app'),
   // Its name is not that of its folder, and Blood has a package with the folder's name.
-  'flac/package.blood': pkg('flac_stream', '    deps: [Dep { name: "flac", source: .Blood, caps: [] }]\n'),
+  'flac/package.blood': pkg('flac_stream', '    deps: [Dep { name: "flac", source: .Blood, caps: [] }, Dep { name: "parts", source: .Git { url: "https://example.org/parts.git", tag: "v1", path: "parts" } }]\n'),
   'lab/package.blood': pkg('lab', `    deps: [${dep('catalog')}]\n`),
   'lab/lab.blood': '// no tests\n',
 }
