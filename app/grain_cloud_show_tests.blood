@@ -8,7 +8,7 @@ priv fn grain_rig(settings: [(u64, f64)]) -> (Rig, u32) {
     (move r, id)
 }
 
-priv fn grain_sparks(r: Rig) -> Vec<GrainSpark> { r.m.effect_meters.grains.sparks.clone() }
+priv fn grain_sparks(r: Rig) -> Vec<GrainSpark> { r.m.effect_meters.grains.view().sparks.clone() }
 priv fn grain_sound(level: f64) -> Vec<f32> { report_of(0.0, level, level, level) }
 
 test "twice the density gives twice the sparks" {
@@ -57,14 +57,65 @@ test "a freeze stops new grains and holds those that are there" {
     assert !held.is_empty() && after.len() == held.len() && after[0].age == held[0].age
 }
 
-test "in time with the song there is one spark for each step, with the pitch of the grain that sounds" {
-    let g = GrainShow {}
+priv fn grain_clock(beat: f64, round: Option<(f64, f64)>) -> GrainClock { GrainClock { playing: true, beat, bpm: 120.0, marker: 0.0, round } }
+priv fn grains_in_time() -> Vec<f64> {
     let p = defaults(catalog.GRAINS)
-    p[catalog.GRAINS_IN_TIME] = 2.0
+    p[catalog.GRAINS_IN_TIME] = 1.0
     p[catalog.GRAINS_PITCH_SPREAD] = 12.0
-    for i in 0..41 { g.pass(p, -6.0, .Some(3.9 + i.to_f64() * 0.05)) }
-    assert g.sparks.len() == 4
-    for i in 0..4u64 { assert g.sparks[i].semitones == fx.grain_traits(p, 8 + i).0 }
+    p
+}
+// Whether the sparks are the grains of these beats, by their pitch.
+priv fn grains_of(g: GrainShow, p: [f64], beats: [u64]) -> bool {
+    [s.semitones for s in g.sparks] == [fx.grain_traits(p, n).0 for n in beats]
+}
+
+test "in time, each step gives the grain that sounds, from the first after a start and after every return of the loop" {
+    let p = grains_in_time()
+    let g = GrainShow {}
+    // The first report comes a little after the start at beat 0.
+    for i in 0..24 { g.pass(p, -6.0, grain_clock(0.05 + i.to_f64() * 0.05, .None)) }
+    assert grains_of(g, p, [0, 1])
+    let g = GrainShow {}
+    for i in 0..52 { g.pass(p, -6.0, grain_clock(4.0 + std.f64.rem_euclid(1.53 + i.to_f64() * 0.07, 2.0), .Some((4.0, 6.0)))) }
+    assert grains_of(g, p, [4, 5, 4, 5])
+}
+
+test "a clock that is put back a little gives no grain twice" {
+    let p = grains_in_time()
+    for round in [Option<(f64, f64)>.None, .Some((0.0, 8.0))] {
+        let g = GrainShow {}
+        for beat in [0.9f64, 0.96, 1.01, 0.99, 1.02, 1.08] { g.pass(p, -6.0, grain_clock(beat, round)) }
+        assert grains_of(g, p, [1])
+    }
+}
+
+test "in time in a stopped song, grains come at the rate of the steps while sound goes in" {
+    let (r, id) = grain_rig([(catalog.GRAINS_IN_TIME, 2.0)])
+    hear_reports(mut r, id, grain_sound(-6.0), 57)
+    let want = (GRAIN_LIFE * r.m.bpm().at(0.0) / 60.0 * 2.0).to_u64()
+    let n = grain_sparks(r).len()
+    assert !r.m.clock.playing && n + 1 >= want && n <= want + 1
+}
+
+test "grains follow a pitch that moves by itself" {
+    let (r, id) = grain_rig([])
+    let of = r.m.setting_control(id, catalog.GRAINS_PITCH.to_u32())
+    assert r.m.song.set_motion(of, session.Motion { param: 0, shape: 2, beats: 4.0, depth: 0.25 })
+    for (beat, want) in [(0.0f64, -12.0f64), (3.0, 6.0)] {
+        r.m.place(session.beats_to_seconds(beat, r.m.bpm()), false)
+        hear_reports(mut r, id, grain_sound(-6.0), 3)
+        let all = grain_sparks(r)
+        assert std.f64.abs(all[all.len() - 1].semitones - want) < 1.0e-9
+    }
+}
+
+test "a freeze after a long silence makes no new grains" {
+    let (r, id) = grain_rig([])
+    hear_reports(mut r, id, grain_sound(-6.0), 10)
+    hear_reports(mut r, id, grain_sound(-120.0), 70)
+    assert r.m.song.set_device_param(id, catalog.GRAINS_FREEZE.to_u32(), 1.0)
+    hear_reports(mut r, id, grain_sound(-6.0), 10)
+    assert grain_sparks(r).is_empty()
 }
 
 test "with less motion the spark of a grain keeps its place" {

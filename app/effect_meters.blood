@@ -40,7 +40,7 @@ pub struct EffectMeters {
     pub settings: Vec<f64> = []
     pub steady: u64 = 0
     /// What the picture of a grain cloud shows.
-    pub grains: GrainShow = GrainShow {}
+    pub grains: std.Box<GrainShow> = std.Box.new(GrainShow {})
 }
 
 priv fn watch_instrument(kind: u32) -> bool { kind == catalog.PATCHWORK || has_sample_view(kind) }
@@ -73,7 +73,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
             m.effect_meters.values = []
             m.effect_meters.recent = []
             m.effect_meters.steady = 0
-            m.effect_meters.grains = GrainShow {}
+            m.effect_meters.grains = std.Box.new(GrainShow {})
             m.stale = true
         }
         return true
