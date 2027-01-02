@@ -193,61 +193,6 @@ test('plain quads skip clipped-out draws and transparent borders and reuse ident
   assert.equal(back.calls.filter(([name]) => name === 'fillRect').length, 6)
 })
 
-test('a filled triangle of a canvas is painted as one path', async (t) => {
-  set(t, 'location', { search: '' })
-  const { TRI, NO_CLIP } = await import('./blood-ui/abi.js')
-  const back = trackingInk()
-  const canvas = { getContext: () => back, cloneNode: () => canvas, replaceWith() {} }
-  const [, draw] = await renderer(canvas, () => {})
-  const tris = new Uint8Array(STRIDE.tri)
-  const d = new DataView(tris.buffer)
-  ;[10, 10, 40, 10, 10, 40].forEach((v, k) => d.setFloat32(TRI.a + 4 * k, v, true))
-  for (const at of [TRI.inkA, TRI.inkB, TRI.inkC]) {
-    ;[1, 0.4, 0.2, 1].forEach((v, k) => d.setUint16(at + 2 * k, encodeHalf(v), true))
-  }
-  d.setUint32(TRI.meta, NO_CLIP, true)
-  draw({ quads: new Uint8Array(0), count: 0, clips: new Uint8Array(0), clipCount: 0, strokes: new Uint8Array(0), strokeCount: 0, tris, triCount: 1, runs: [] }, 500, 500, 1)
-  assert.equal(back.calls.filter(([name]) => name === 'fill').length, 1)
-  assert.equal(back.calls.filter(([name]) => name === 'stroke').length, 0)
-  assert.deepEqual(back.calls.find(([name]) => name === 'moveTo'), ['moveTo', 10, 10])
-})
-
-async function fanCalls(t, closed) {
-  set(t, 'location', { search: '' })
-  const { TRI, NO_CLIP } = await import('./blood-ui/abi.js')
-  const back = trackingInk()
-  const canvas = { getContext: () => back, cloneNode: () => canvas, replaceWith() {} }
-  const [, draw] = await renderer(canvas, () => {})
-  const triCount = closed ? 4 : 2
-  const tris = new Uint8Array(triCount * STRIDE.tri)
-  const d = new DataView(tris.buffer)
-  const put = (i, pts) => {
-    const p = i * STRIDE.tri
-    pts.forEach((v, k) => d.setFloat32(p + TRI.a + 4 * k, v, true))
-    for (const at of [TRI.inkA, TRI.inkB, TRI.inkC]) {
-      ;[0.2, 0.8, 0.5, 0.6].forEach((v, k) => d.setUint16(p + at + 2 * k, encodeHalf(v), true))
-    }
-    d.setUint32(p + TRI.meta, NO_CLIP, true)
-  }
-  put(0, [20, 20, 40, 10, 40, 30])
-  put(1, [20, 20, 40, 30, 20, 40])
-  if (closed) {
-    put(2, [20, 20, 20, 40, 0, 10])
-    put(3, [20, 20, 0, 10, 40, 10])
-  }
-  draw({ quads: new Uint8Array(0), count: 0, clips: new Uint8Array(0), clipCount: 0, strokes: new Uint8Array(0), strokeCount: 0, tris, triCount, runs: [] }, 500, 500, 1)
-  assert.equal(back.calls.filter(([name]) => name === 'fill').length, 1)
-  return back.calls.filter(([name]) => name === 'moveTo' || name === 'lineTo')
-}
-
-test('an open fan includes the centre and both triangles in a single fill', async (t) => {
-  assert.deepEqual(await fanCalls(t, false), [['moveTo', 20, 20], ['lineTo', 40, 10], ['lineTo', 40, 30], ['lineTo', 20, 40]])
-})
-
-test('a closed fan draws only its rim in a single fill', async (t) => {
-  assert.deepEqual(await fanCalls(t, true), [['moveTo', 40, 10], ['lineTo', 40, 30], ['lineTo', 20, 40], ['lineTo', 0, 10], ['lineTo', 40, 10]])
-})
-
 test('consecutive plain line strokes reuse strokeStyle, lineWidth and lineCap', async (t) => {
   set(t, 'location', { search: '' })
   const { NO_CLIP, STROKE, STROKE_KIND } = await import('./blood-ui/abi.js')

@@ -3,7 +3,7 @@
 `abi.js`, `editor.js`, `host.js`, `render.js`, `trap.js` and `window.js` are copies of `pkg/ui/web/js` from Blood 0.0.28,
 and `ui.wgsl` is its `pkg/ui/linux/shaders.wgsl.inc`. They are under Blood's MIT license, in `LICENSE`.
 
-`changes.js`, `from-here.js`, `pictures.js` and `settle.js` are Bloodline's own.
+`changes.js`, `from-here.js`, `pictures.js`, `settle.js` and `triangles.js` are Bloodline's own.
 
 Every change is marked with a `Bloodline:` comment. To update, copy the new files and apply these again:
 
@@ -33,11 +33,11 @@ Every change is marked with a `Bloodline:` comment. To update, copy the new file
 | `render.js` | text sits on the baseline CSS would give it | canvas's 'middle' is 1 to 2 pixels higher in system-ui |
 | `render.js` | a system font wider than the usual ones is drawn narrower | Blood guesses the width of a text, and DejaVu Sans lost its last letters |
 | `render.js` | of a text with U+0002 only what stands before it is drawn, in its place in the whole (`paintPart`) | the words that were sung have another colour, and Blood cannot know where they end |
+| `render.js` | triangles are painted on Canvas 2D too, between the rectangles and the strokes of their band (`triangles.js`) | Blood paints them only with WebGPU, and the areas of a chart are made of them |
 | `render.js` | the tabular mono face is semibold | the position display |
 | `render.js` | plain rectangles take a short path on Canvas 2D | a waveform is thousands of them |
 | `render.js` | Canvas 2D, and WebGPU only with `?gpu=1` in the address | text lies between the shapes, so WebGPU copies the whole page up to eight times a frame |
 | `render.js` | Canvas 2D paints only the rectangles that changed since the frame before, which `changes.js` finds, apart for the page and for what floats above it | the playhead and meters move all the time, the waveforms do not, and a menu leaves the page below it alone |
-| `render.js`, `changes.js`, `abi.js` | Canvas 2D paints filled triangles of a canvas, and a change of those triangles paints only their box | Blood 0.0.28 sends the triangles and the stock Canvas 2D host never draws them |
 
 The page needs `<div id="surface">` holding `<canvas id="back">`, `<canvas id="labels">` and `<div id="access">`.
 

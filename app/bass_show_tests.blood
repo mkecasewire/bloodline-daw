@@ -1,87 +1,71 @@
 namespace app;
 
-priv fn bass_show_keys(pitches: [i32]) -> ([bool; 128], [f64; 128]) {
-    let keys = [false; 128]
-    let vel = [0.0f64; 128]
-    for p in pitches {
-        if p >= 0 && p < 128 { keys[p.to_u64()] = true; vel[p.to_u64()] = 0.8 }
-    }
-    (keys, vel)
-}
-
-priv fn bass_show_accent_keys() -> ([bool; 128], [f64; 128]) {
-    let keys = [false; 128]
-    let vel = [0.0f64; 128]
-    keys[36] = true
-    vel[36] = 1.0
-    (keys, vel)
+priv fn bass_plays(notes: [(f64, f64, i32, f64)], beats: [f64], tune: BassShowTune) -> BassShow {
+    let show = BassShow {}
+    for beat in beats { show = bass_show_hear(show, newest_bass_note(notes, beat), tune, 0.05, true) }
+    show
 }
 
 test "an accent of the bass show is larger than a plain note" {
     let tune = BassShowTune {}
-    let (plain_keys, plain_vel) = bass_show_keys([36])
-    let (hot_keys, hot_vel) = bass_show_accent_keys()
-    let plain = bass_show_hear(BassShow {}, plain_keys, plain_vel, tune, 0.0, true)
-    let hot = bass_show_hear(BassShow {}, hot_keys, hot_vel, tune, 0.0, true)
+    let plain = bass_show_hear(BassShow {}, newest_bass_note([(0.0, 1.0, 36, 0.8)], 0.0), tune, 0.0, true)
+    let hot = bass_show_hear(BassShow {}, newest_bass_note([(0.0, 1.0, 36, 1.0)], 0.0), tune, 0.0, true)
     let a = bass_show_span(bass_show_now(plain, tune, true), 988.0, 128.0)
     let b = bass_show_span(bass_show_now(hot, tune, true), 988.0, 128.0)
     assert b > a
 }
 
-test "a slide of the bass show has no new start" {
-    let tune = BassShowTune { decay: 0.4, slide: 0.06 }
-    let (first, vel) = bass_show_keys([36])
-    let started = bass_show_hear(BassShow {}, first, vel, tune, 0.0, true)
-    assert started.sweep == 1.0
-    let fallen = bass_show_hear(started, first, vel, tune, 0.05, true)
-    assert fallen.sweep < 1.0 && fallen.sweep > 0.0
-    let (both, both_vel) = bass_show_keys([36, 40])
-    let before = fallen.sweep
-    let slid = bass_show_hear(move fallen, both, both_vel, tune, 0.0, true)
-    assert slid.sweep == before
-    assert slid.slide > 0.0
+test "a note of the bass show slides only from one that still sounds" {
+    let tune = BassShowTune { decay: 0.4, slide: 0.6 }
+    let once = bass_plays([(0.0, 1.0, 36, 0.8)], [0.5], tune)
+    let fallen = bass_plays([(0.0, 1.0, 36, 0.8)], [0.5, 0.9], tune)
+    assert fallen.sweep < once.sweep && once.sweep < 1.0
+    // The steps of the window slide with 1/16 beat.
+    let slid = bass_plays([(0.0, 1.0625, 36, 0.8), (1.0, 2.0, 40, 0.8)], [0.5, 1.01], tune)
+    assert slid.sweep == fallen.sweep && slid.slide > 0.0
+    // Notes that only touch start anew, also on the same key.
+    for next in [40i32, 36] {
+        let anew = bass_plays([(0.0, 1.0, 36, 0.8), (1.0, 2.0, next, 0.8)], [0.5, 1.01], tune)
+        assert anew.sweep == once.sweep && anew.slide == 0.0 && anew.pitch == next
+    }
+    // Back on a longer note that goes on, nothing starts.
+    let back = bass_plays([(0.0, 4.0, 36, 0.8), (1.0, 2.0, 40, 0.8)], [0.5, 1.5, 2.5], tune)
+    assert back.pitch == 36 && back.sweep < slid.sweep
+}
+
+test "keys of a hand slide in the bass show while one is held, and start anew after it is let go" {
+    let tune = BassShowTune { slide: 0.6 }
+    let (one, both, other) = ([false; 128], [false; 128], [false; 128])
+    one[36] = true; both[36] = true; both[40] = true; other[40] = true
+    for (next, slides) in [(both, true), (other, false)] {
+        let show = bass_show_hear(BassShow {}, bass_hand_note(BassShow {}, one, 0.8), tune, 0.25, true)
+        show.down = one
+        let note = bass_hand_note(show, next, 0.8)
+        let after = bass_show_hear(show, note, tune, 0.0, true)
+        assert (after.slide > 0.0) == slides && (after.sweep == 1.0) != slides && after.pitch == 40
+    }
+}
+
+test "the notes of a clip open the drop of the bass window, and going round starts them again" {
+    let r = Rig.new()
+    let track = r.m.song.add_track("Bass") ?? 0
+    let id = r.m.song.set_instrument(track, catalog.ACID) ?? 0
+    let played = [notes.Note { start, length: 1.0, pitch: 36, velocity: 0.8 } for start in [0.0f64, 1.0]]
+    assert r.m.song.add_note_clip(track, "Line", 0.0, 4.0, played).is_some()
+    r.m.face.device = id
+    for beat in [0.5f64, 1.01, 0.1] {
+        r.m.place(session.beats_to_seconds(beat, r.m.bpm()), true)
+        r.m.shake_bass_show(0.1)
+        // A tenth of a second after a start, whatever was before.
+        let first = r.m.bass_show.get().sweep
+        assert (first - bass_show_fall(1.0, 0.4, 0.0, 0.0, 0.1)).abs() < 0.15
+        r.m.shake_bass_show(0.1)
+        assert r.m.bass_show.get().sweep < first
+    }
 }
 
 test "resonance at zero leaves the bass show round" {
     let now = BassShowNow { cutoff_hz: 800.0, resonance: 0.0, drive: 0.0, sweep: 1.0 }
     let radii = bass_show_radii(now, 988.0, 128.0)
     for r in radii { assert r == radii[0] }
-}
-
-test "touching bass notes start a new sweep even when the pitch repeats" {
-    for key in [36i32, 40] {
-        let r = Rig.empty()
-        let track = r.m.song.add_track("Bass") ?? 0
-        r.m.face.device = r.m.song.set_instrument(track, catalog.ACID) ?? 0
-        assert r.m.song.add_note_clip(track, "Pair", 0.0, 4.0, [
-            notes.Note { start: 0.0, length: 0.5, pitch: 36 }
-            notes.Note { start: 0.5, length: 0.5, pitch: key }
-        ]).is_some()
-        r.m.place(0.0, true)
-        r.m.shake_bass_show(0.0)
-        r.m.place(session.beats_to_seconds(0.4, r.m.bpm()), true)
-        r.m.shake_bass_show(0.2)
-        assert r.m.bass_show.sweep < 1.0
-        r.m.place(session.beats_to_seconds(0.5, r.m.bpm()), true)
-        r.m.shake_bass_show(0.05)
-        assert r.m.bass_show.sweep == 1.0 && r.m.bass_show.slide == 0.0
-    }
-}
-
-test "a short bass slide survives a repaint after the overlap ends" {
-    let r = Rig.empty()
-    let track = r.m.song.add_track("Bass") ?? 0
-    r.m.face.device = r.m.song.set_instrument(track, catalog.ACID) ?? 0
-    assert r.m.song.add_note_clip(track, "Slide", 0.0, 4.0, [
-        notes.Note { start: 0.0, length: 0.5625, pitch: 36 }
-        notes.Note { start: 0.5, length: 0.5, pitch: 40 }
-    ]).is_some()
-    r.m.place(0.0, true)
-    r.m.shake_bass_show(0.0)
-    r.m.place(session.beats_to_seconds(0.45, r.m.bpm()), true)
-    r.m.shake_bass_show(0.225)
-    let before = r.m.bass_show.sweep
-    r.m.place(session.beats_to_seconds(0.57, r.m.bpm()), true)
-    r.m.shake_bass_show(0.06)
-    assert r.m.bass_show.sweep <= before && r.m.bass_show.pitch == 40
 }

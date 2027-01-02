@@ -26,6 +26,13 @@ test "bass face exposes every knob and edits the pattern alongside the cutoff" {
     let _ = step_surface(h, 3, 5, 0, 885 * 16, 342 * 16, mut head)
     let _ = step_surface(h, 4, 0, 0, 0, 0, mut head)
     assert read_surface_controls(h, mut nodes) >= count + 48
+    // What is written after a control was opened is lost, so the picture of the filter comes after the texts of the pattern.
+    let text = Vec.filled<u8>(65536, 0)
+    let long = read_surface_text(h, mut text).to_u64()
+    let said = std.text.from_utf8_lossy(text[0..long])
+    for word in ["PATTERN", "NOTE", "OCTAVE", "ACCENT", "SLIDE", "REST"] { assert said.contains(word) }
+    let drop = Vec.new<ui.engine.TriInst>()
+    assert read_surface_tris(h, mut drop) == 120
     let before = bass_face_cutoff(h, id)
     let _ = step_surface(h, 5, 4, 0, 68 * 16, 107 * 16, mut head)
     let _ = step_surface(h, 6, 3, 0, 68 * 16, 67 * 16, mut head)
