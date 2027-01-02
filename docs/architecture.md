@@ -1789,6 +1789,8 @@ room as they are heard, in dB; and for the word that it threw by itself, how man
 `app/throw_moments_show.blood` draws the last eight seconds from them.
 For Width (46) 24 more follow: for six ranges the mean power of half the sum and of half the difference of left and right since the last
 call, first before the effect and then after it (`fx.WidthEar`, split at 120, 400, 1,200, 3,500 and 8,000 Hz). `app/width_show.blood` draws them.
+For Live tuning (35) two more follow, only while it is open: the pitch that was sung and the pitch that came out, as MIDI numbers, 0 in a pause.
+`app/live_tune_lines_show.blood` keeps the last four seconds of those.
 For a Sampler or Granular whose panel is open, `bl_watched` writes instead where each voice or grain is in the recording, from 0 to 1. Behind each
 voice of a Sampler stands how loud its note is now, by its envelope, velocity and **Level**, also from 0 to 1.
 Nothing is written while it is silent.

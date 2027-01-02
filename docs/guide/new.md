@@ -167,6 +167,7 @@ takes the marks away.
 - **Walk between two sounds.** **Between two sounds…** in the panel of an instrument now has a field: your two sounds are its left and right
   edge, a brighter relative is above and a darker one below. Pin up to five places you like and compare them. See [Choose an
   instrument](instruments.md).
+- **See what live tuning did with a sung note.** Open **Live tuning**. Two lines show the last four seconds: thin for what was sung, strong for what came out. The name of the tone stands at the right, with how many hundredths it was off. Tones outside the scale are grey. With **Own notes**, click the button beside a lane to leave that tone out or take it in again.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

@@ -347,3 +347,24 @@ test "open resonators report how loud each one rings, and the sound stays the sa
     assert e.read_watch(mut out) == WATCHED + RESON_RINGS
     for x in out[WATCHED..] { assert x == 0.0 }
 }
+
+test "live tuning reports what was sung and what came out, and the sound stays the same" {
+    let e = open()
+    let plain = open()
+    assert e.begin_sample(1, 1, 24_000)
+    let voice = Vec.from_fn(24_000) { i =>
+        let turn = i.to_f64() * 440.0 * std.f64.exp2((59.70 - 69.0) / 12.0) / RATE
+        (0.3 * std.f64.sin(std.f64.TAU * turn) + 0.1 * std.f64.sin(2.0 * std.f64.TAU * turn)).to_f32()
+    }
+    assert e.write_sample(1, 0, 0, voice.clone()) && plain.begin_sample(1, 1, 24_000) && plain.write_sample(1, 0, 0, voice)
+    let words = with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 24_000.0)]), [(7.0, 0.0, catalog.LIVE_TUNE)])
+    assert e.set_plan(words.clone()) == PLAN_OK && plain.set_plan(words) == PLAN_OK
+    e.set_watch(7)
+    assert e.play(0.0) && plain.play(0.0)
+    assert render(mut e, 12_000, 128) == render(mut plain, 12_000, 128)
+    let small: Vec<f32> = Vec.filled(WATCHED, 9.0)
+    assert e.read_watch(mut small) == WATCHED + fx.LIVE_TUNE_HEARD
+    let out: Vec<f32> = Vec.filled(WATCHED + fx.LIVE_TUNE_HEARD, 9.0)
+    assert e.read_watch(mut out) == WATCHED + fx.LIVE_TUNE_HEARD
+    assert out[WATCHED] > 59.0 && out[WATCHED] < 60.2
+}

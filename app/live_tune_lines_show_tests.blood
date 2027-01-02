@@ -1,0 +1,169 @@
+/// The picture of live tuning, driven with reports as the engine would send them.
+namespace app;
+
+priv fn tune_report(sung: f32, came: f32) -> Vec<f32> {
+    let out: Vec<f32> = Vec.filled(WATCHED, -30.0)
+    out[0] = 0.0
+    out[2] = -12.0
+    out[3] = -12.0
+    out.push(sung)
+    out.push(came)
+    out
+}
+
+priv fn tune_voice(seconds: f64, midi: f64) -> Vec<f32> {
+    let rate = 48_000.0
+    let frames = (seconds * rate).to_u64()
+    let out: Vec<f32> = Vec.with_capacity(frames)
+    let turn = 0.0
+    for i in 0..frames {
+        let hz = 440.0 * std.f64.exp2((midi - 69.0) / 12.0)
+        turn += hz / rate
+        turn -= std.f64.floor(turn)
+        let x = 0.35 * std.f64.sin(std.f64.TAU * turn) + 0.12 * std.f64.sin(2.0 * std.f64.TAU * turn) + 0.06 * std.f64.sin(3.0 * std.f64.TAU * turn)
+        out.push(x.to_f32())
+    }
+    out
+}
+
+test "a voice 30 hundredths too low shows two lines that come together in the time of Speed, and pauses are gaps" {
+    let r = effects_rig()
+    add_named(mut r, "Live tuning")
+    let id = edited(r)
+    // Chromatic, hard amount, Speed 80 ms.
+    assert r.m.song.set_device_param(id, catalog.TUNE_SCALE, catalog.TUNE_CHROMATIC.to_f64())
+    assert r.m.song.set_device_param(id, catalog.TUNE_SPEED, 80.0)
+    assert r.m.song.set_device_param(id, catalog.TUNE_AMOUNT, 100.0)
+    assert r.m.song.set_device_param(id, catalog.TUNE_VIBRATO, 0.0)
+    r.redraw()
+    let .Some(d) = move fx.Device.new(catalog.LIVE_TUNE, 48_000.0) else { assert false; return }
+    assert d.set(catalog.TUNE_SCALE, catalog.TUNE_CHROMATIC.to_f64())
+    assert d.set(catalog.TUNE_SPEED, 80.0)
+    assert d.set(catalog.TUNE_AMOUNT, 100.0)
+    assert d.set(catalog.TUNE_VIBRATO, 0.0)
+    let voice = tune_voice(0.45, 59.70)
+    let hop = 1600u64
+    let first_sung = 0.0
+    let first_came = 0.0
+    let last_sung = 0.0
+    let last_came = 0.0
+    let heard = 0u64
+    let at = 0u64
+    while at + hop <= voice.len() {
+        let (l, rgt) = (voice[at..at + hop].to_vec(), voice[at..at + hop].to_vec())
+        d.process(mut l, mut rgt)
+        let (sung, came) = d.live_tune_heard()
+        assert r.m.measured_effect(id, tune_report(sung, came))
+        if sung > 0.0 {
+            if heard == 0 { first_sung = sung.to_f64(); first_came = came.to_f64() }
+            last_sung = sung.to_f64()
+            last_came = came.to_f64()
+            heard += 1
+        }
+        at += hop
+    }
+    r.redraw()
+    assert heard >= 4
+    assert std.f64.abs(last_sung - 59.70) < 0.15
+    // After Speed, what came out has moved toward the tone.
+    assert std.f64.abs(last_came - 60.0) < std.f64.abs(last_sung - 60.0)
+    assert std.f64.abs(first_came - first_sung) <= std.f64.abs(last_came - last_sung) + 0.05
+    assert r.m.live_tune_lines.sung.view_of().any({ p => p.is_finite() })
+    assert r.m.live_tune_lines.came.view_of().any({ p => p.is_finite() })
+    // A pause is a gap in both lines.
+    let silence: Vec<f32> = Vec.filled(hop, 0.0)
+    for _ in 0..8u64 {
+        let (l, rgt) = (silence.clone(), silence.clone())
+        d.process(mut l, mut rgt)
+        let (sung, came) = d.live_tune_heard()
+        assert sung == 0.0 && came == 0.0
+        assert r.m.measured_effect(id, tune_report(sung, came))
+    }
+    r.redraw()
+    assert !r.m.live_tune_lines.sung[r.m.live_tune_lines.sung.len() - 1].is_finite()
+    assert !r.m.live_tune_lines.came[r.m.live_tune_lines.came.len() - 1].is_finite()
+    let .Some(x) = r.m.song.device(id) else { assert false; return }
+    assert r.m.picture_plot(x.to_owned()).is_some()
+    let text = page_text(r)
+    assert text.contains("Sung") && text.contains("Came out")
+}
+
+test "a voice on a tone of the scale lies in the middle of that lane, and never in a grey one" {
+    let low = 55.0
+    let high = 67.0
+    let top = 32.0
+    let plot_h = 92.0
+    // C major leaves C# out. C itself is in the scale.
+    let notes = catalog.tune_notes(0, 0)
+    assert (notes >> 0) & 1 == 1 && (notes >> 1) & 1 == 0
+    let mid = tune_line_y(60.0, low, high, top, plot_h)
+    let (lane_top, lane_h) = tune_line_lane(60.0, low, high, top, plot_h)
+    assert std.f64.abs(mid - (lane_top + lane_h * 0.5)) < 0.01
+    let (grey_top, grey_h) = tune_line_lane(61.0, low, high, top, plot_h)
+    assert mid < grey_top || mid > grey_top + grey_h
+    // C 20 hundredths high stays in the lane of C, not in the grey lane of C#.
+    let sharp = tune_line_y(60.2, low, high, top, plot_h)
+    assert sharp >= lane_top && sharp <= lane_top + lane_h
+    assert sharp < grey_top || sharp > grey_top + grey_h
+}
+
+test "a lane of own notes can be left out, and another scale leaves the click out" {
+    let r = effects_rig()
+    add_named(mut r, "Live tuning")
+    let id = edited(r)
+    r.redraw()
+    assert page_text(r).contains("The scale chooses the notes.")
+    press_on(mut r, "Scale", r.controls("Scale").len() - 1)
+    press_on(mut r, "Own notes", 0)
+    r.redraw()
+    press_on(mut r, "C#, used", 0)
+    assert r.m.song.device(id) is .Some(d) && d.params[catalog.TUNE_NOTES.to_u64() + 1] == 0.0
+}
+
+// How many whole grey lanes are painted, with this many tones in view.
+priv fn tune_lanes_painted(r: Rig, id: u32, tones: f64) -> u64 {
+    let .Some(x) = r.m.song.device(id) else { return 0 }
+    let .Some(g) = r.m.picture_plot(x.to_owned()) else { return 0 }
+    let tall = (std.f64.max(40.0, g.h + PLOT_Y + 20.0 - TUNE_LINE_LEGEND - TUNE_LINE_FOOT) / tones).to_f32()
+    let ink = rgb(SOFT_RULE)
+    let n: u64 = 0
+    for q in r.s.shell.core.fb.quads {
+        let rect = std.simd.f32x4.to_array(q.rect)
+        let colour = std.simd.f16x4.to_array(q.fill)
+        if std.f32.abs(rect[3] - tall) < 0.1 && rect[2] > 60.0 && colour[0] == ink.r.to_f16() && colour[1] == ink.g.to_f16() && colour[2] == ink.b.to_f16() { n += 1 }
+    }
+    n
+}
+
+test "the grey lanes of live tuning stay behind the lines while somebody sings" {
+    let r = effects_rig()
+    add_named(mut r, "Live tuning")
+    let id = edited(r)
+    // C major.
+    assert r.m.song.set_device_param(id, catalog.TUNE_SCALE, 0.0)
+    assert r.m.song.set_device_param(id, catalog.TUNE_KEY, 0.0)
+    r.redraw()
+    assert tune_lanes_painted(r, id, 12.0) == 5
+    for _ in 0..8u64 { assert r.m.measured_effect(id, tune_report(59.7, 60.0)) }
+    r.redraw()
+    // An octave around the two lines, from F# to F#, which are only half in view.
+    assert tune_line_range(r.m.live_tune_lines.sung, r.m.live_tune_lines.came) == (54.0, 66.0)
+    assert tune_lanes_painted(r, id, 12.0) == 4
+}
+
+test "with own notes every tone of live tuning has a button beside its lane" {
+    let r = effects_rig()
+    add_named(mut r, "Live tuning")
+    let id = edited(r)
+    assert r.m.song.set_device_param(id, catalog.TUNE_SCALE, catalog.TUNE_OWN.to_f64())
+    for _ in 0..8u64 { assert r.m.measured_effect(id, tune_report(59.7, 60.0)) }
+    r.redraw()
+    for class in 0..12i32 { assert r.controls("${r.m.tone(class)}, used").len() == 1 }
+    // The button of C stands where the line of a C is, and that of B is one lane lower.
+    let c = r.control("C, used").1
+    let b = r.control("B, used").1
+    let .Some(x) = r.m.song.device(id) else { assert false; return }
+    let .Some(g) = r.m.picture_plot(x.to_owned()) else { assert false; return }
+    let lane = (g.h + PLOT_Y + 20.0 - TUNE_LINE_LEGEND - TUNE_LINE_FOOT) / 12.0
+    assert std.f64.abs(b - c - lane) < 1.0
+}

@@ -224,6 +224,10 @@ pub enum DeviceMsg {
     Ring { index: u32 }
     /// What the radial chart of the resonators asks for.
     Rings { event: poraui.ChartEvent }
+    /// A lane of live tuning: leave this note out, or take it in again.
+    TuneNote { note: u32 }
+    /// What the line chart of live tuning asks for.
+    TuneChart { event: poraui.ChartEvent }
 }
 
 /// Handles a message of the panel. Those that move or remove a row keep the keyboard's focus in the list.
@@ -340,6 +344,8 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
         .ChangeSteps { change } => m.change_steps(d.device, change)
         .StepMoves { event } => m.on_step_moves(d.device, event, mut cmds)
         .Nudge { index, up, fine } => m.step_setting(d.device, index, if up { 1.0 } else { -1.0 }, fine)
+        .TuneNote { note } => m.toggle_tune_note(note)
+        .TuneChart { event } => { m.live_tune_lines.state.apply(event) }
     }
 }
 

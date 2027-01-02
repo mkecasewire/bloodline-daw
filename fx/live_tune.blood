@@ -527,3 +527,15 @@ priv fn live_tune_process(mut u: LiveTune, mut left: [f32], mut right: [f32]) {
         right[i] = std.num.clamp(right[i].to_f64() * (1.0 - share) + settle_f64(wet_r * share), -limit, limit).to_f32()
     }
 }
+
+/// What was sung and what came out, as MIDI numbers. 0 for both in a pause.
+pub const LIVE_TUNE_HEARD: u64 = 2
+
+/// The pitch that was found, and the pitch after the correction and the mix.
+pub fn live_tune_heard(u: LiveTune) -> (f32, f32) {
+    if !u.voiced || !(u.period > 0.0) { return (0.0, 0.0) }
+    let sung = 69.0 + 12.0 * std.f64.log2(u.rate / (440.0 * u.period))
+    if !sung.is_finite() { return (0.0, 0.0) }
+    let came = sung + u.shift * u.mix.now
+    (sung.to_f32(), if came.is_finite() { came.to_f32() } else { sung.to_f32() })
+}

@@ -1129,6 +1129,8 @@ pub struct Model {
     pub deep_line: std.Box<DeepLine> = std.Box.new(DeepLine.new())
     // In a box: the compiler for the browser refuses a `State` that is much larger.
     pub width_seen: std.Box<WidthSeen> = std.Box.new(WidthSeen.new())
+    /// The last four seconds of live tuning: what was sung and what came out.
+    pub live_tune_lines: LiveTuneLines = LiveTuneLines {}
     /// The picture of the open Sampler or Granular.
     pub sample_view: SampleView = SampleView {}
     /// One while the window of a sampled instrument is open, else none. In a list, because the whole state must stay small.
