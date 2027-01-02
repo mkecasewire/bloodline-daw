@@ -16,13 +16,15 @@ priv const LAYERS: f64 = 8.0
 pub enum LoopDoing { Empty, Recording, Playing, Adding, Stopped }
 
 /// One looper, as the engine last reported it.
-@derive(Copy)
+@derive(Copy, Eq)
 pub struct LoopNow {
     pub device: u32
     pub doing: LoopDoing
     pub waits: bool
     /// The length of the loop, or of what is recorded so far, in seconds.
     pub seconds: f64
+    /// The place in it, in seconds.
+    pub at: f64
     /// How many layers Undo and Redo can go.
     pub back: u32
     pub forward: u32
@@ -139,12 +141,13 @@ pub fn Model.set_loops(mut m: Model, values: [f64]) -> bool {
         let device = x[0].to_u32()
         let (back, forward) = (x[4].to_u32(), x[5].to_u32())
         let kept = m.loop_now(device) is .Some(was) && was.kept && was.back == back && !(doing is .Empty | .Recording | .Adding)
-        now.push(LoopNow { device, doing, waits: x[1] >= 5.0, seconds: x[2], back, forward, kept })
+        now.push(LoopNow { device, doing, waits: x[1] >= 5.0, seconds: x[2], at: x[3], back, forward, kept })
     }
     for was in m.loops {
         if was.seconds > 0.0 && !was.kept && !now.view_of().any({ x => x.device == was.device }) { m.notice = "The loop of the Looper is gone. Only what you keep as a clip stays in the song." }
     }
-    if !now.is_empty() || !m.loops.is_empty() { m.ticked = true }
+    // A looper at rest draws nothing.
+    if now != m.loops { m.ticked = true }
     m.loops = move now
     true
 }
@@ -221,12 +224,16 @@ fn draw_looper_title(mut v: ui.View<Msg>, m: Model, x: session.Device) {
 }
 
 /// Under the settings: how long a loop can be and what becomes of it.
-fn draw_looper_note(mut v: ui.View<Msg>, m: Model) {
+fn draw_looper_note(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    let (columns, each) = m.columns(x)
+    // Beside two narrow columns the ring needs the room right of them, so there the words are fewer.
+    let short = m.beside_picture(x.kind, columns).is_some() && columns.to_f64() * (each + CELL_GAP) < 168.0 + 410.0
     v.stack("about", ui.Box { h: px(34.0) }) { mut v =>
         // Text painted after a control does not show.
-        let w = m.w - FILES_W - 24.0 - 168.0
-        write(mut v, "Up to ${short_number(catalog.LOOP_SECONDS, 0)} seconds. A loop is gone when the song is closed, unless you keep it.", 168.0, 2.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
-        write(mut v, "Exports and frozen tracks have only the sound that passes, not the loop.", 168.0, 18.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        let w = if short { columns.to_f64() * (each + CELL_GAP) - 168.0 } else { m.w - FILES_W - 24.0 - 168.0 }
+        let most = short_number(catalog.LOOP_SECONDS, 0)
+        write(mut v, if short { "Up to $most s. Keep it, or it goes with the song." } else { "Up to $most seconds. A loop is gone when the song is closed, unless you keep it." }, 168.0, 2.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+        write(mut v, if short { "Exports and frozen tracks leave it out." } else { "Exports and frozen tracks have only the sound that passes, not the loop." }, 168.0, 18.0, w, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
         let on = m.loop_stays
         placed(mut v, "stays", 0.0, 4.0) { mut v =>
             button(mut v, "press", "Foot switch stays down", if on { .On } else { .Plain }, 156.0, 23.0, false, Msg.Looper { msg: .Stays })
