@@ -239,6 +239,10 @@ pub fn Model.explanation(m: Model, topic: Topic) -> Option<str> {
         .Field { field } => .Some(clip_field_text(field))
         .SendBy { to } => .Some("To ${track_name(m, to)}. ${control_text(.Send)}")
         .SendTo { to } => .Some("To ${track_name(m, to)}. ${control_text(.SendLevel)}")
+        // Their buttons at a clip have an icon and no word.
+        .Split => .Some("${m.with_key("Split", "Ctrl+E")}. ${control_text(topic)}")
+        .Duplicate => .Some("${m.with_key("Duplicate", "Ctrl+D")}. ${control_text(topic)}")
+        .Delete => .Some("${m.with_key("Delete", "Delete")}. ${control_text(topic)}")
         _ => .Some(control_text(topic))
     }
 }

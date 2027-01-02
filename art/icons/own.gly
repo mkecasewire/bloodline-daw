@@ -261,3 +261,10 @@ icon fx-clip in=media tags=peaks,clip
 
 icon fx-flange in=media tags=comb,sweep
   path M2 4Q5 33 9 4Q12 33 15 4Q19 33 22 4
+
+icon fade-out in=music tags=fade,outro,volume
+  line 3 3 3 21
+  line 7.5 5 7.5 19
+  line 12 7 12 17
+  line 16.5 9 16.5 15
+  line 21 11 21 13

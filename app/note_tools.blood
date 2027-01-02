@@ -361,7 +361,7 @@ pub fn draw_change_button(mut v: ui.View<Msg>, r: Roll) {
 /// The menu of changes: the plain ones, the effects, those that the frame has too, and the pitch of single notes.
 pub fn draw_change_menu(mut v: ui.View<Msg>, r: Roll) {
     let w = 552.0
-    roll_menu(mut v, std.f64.max(4.0, std.f64.min(720.0, r.w - FILES_W - w - 8.0)), ROLL_TOOLS_H - 4.0, w, PLAIN_TOOLS) { mut v =>
+    roll_menu(mut v, std.f64.max(4.0, std.f64.min(roll_tool_x(r, 7), r.w - FILES_W - w - 8.0)), ROLL_TOOLS_H - 4.0, w, PLAIN_TOOLS) { mut v =>
         v.row("both", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             for (key, from, to) in [("plain", 0u64, PLAIN_TOOLS), ("effects", PLAIN_TOOLS, FIRST_SHAPE), ("shapes", FIRST_SHAPE, SECOND_VOICE)] {
                 v.col(key, ui.Box { w: px(w / 4.0) }) { mut v =>

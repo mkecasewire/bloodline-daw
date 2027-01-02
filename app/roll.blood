@@ -6,7 +6,7 @@ namespace app;
 
 /// Height of a pitch in the grid.
 pub const PITCH_H: f64 = 16.0
-pub const ROLL_TOOLS_H: f64 = 32.0
+pub const ROLL_TOOLS_H: f64 = 26.0
 pub const ROLL_RULER_H: f64 = 21.0
 pub const VELOCITY_H: f64 = 60.0
 /// The tallest velocity column.
@@ -41,7 +41,7 @@ pub enum RollPart { Grid, Velocity, Styles }
 
 /// What the pointer is over or took hold of. Notes go by their place in the list.
 @derive(Copy, Eq)
-pub enum RollGrab { None, Empty, Note { ix: u64 }, End { ix: u64 }, Velocity { ix: u64 }, Ramp, Line { ix: u64 }, Shape { tool: ShapeTool }, Style { row: u64 }, ZoomButton }
+pub enum RollGrab { None, Empty, Note { ix: u64 }, End { ix: u64 }, Velocity { ix: u64 }, Ramp, Line { ix: u64 }, Shape { tool: ShapeTool }, Style { row: u64 }, ZoomButton, SelectButton, DrawButton, PitchButton, FoldButton, ScaleButton, HearButton }
 
 @derive(Copy, Eq)
 pub enum RollMenu { None, Grid, Player { first: u64 }, Scale, Parts, Change, Lane, More, Styles { x: f64, y: f64 } }
@@ -451,6 +451,15 @@ pub fn Roll.busy(r: Roll) -> bool {
 
 /// The status line: what went wrong, or what the pointer can do here.
 pub fn Roll.hint(r: Roll) -> str {
+    match r.hover {
+        .SelectButton => return "Select (V). Drag around notes to select them."
+        .DrawButton => return "Draw (D). Click to add a note or drag to set its length."
+        .PitchButton => return "Pitch (P). Draw or stop drawing pitch."
+        .FoldButton => return if r.fold is .Scale { "Fold the keys: in scale." } else if !r.drums.is_empty() { "Fold the keys: only the drums of this kit." } else { "Fold the keys to the notes in use." }
+        .ScaleButton => return "Scale. Keep new notes in the chosen scale."
+        .HearButton => return "Hear notes while writing."
+        _ => ()
+    }
     if !r.notice.is_empty() { return r.notice.clone() }
     if r.changing.is_some() { return "Enter or Apply keeps the new notes. Escape brings back the old ones." }
     if r.on_curve() && (r.curve.touched() || !r.curve.notice.is_empty()) { return r.curve.hint() }
@@ -1016,7 +1025,7 @@ priv fn follow(mut r: Roll, d: RollDrag, t: Touch) -> bool {
             r.follow_rest(r.taken_along(d), false) { c, _, them => [c.levelled(x, c.level(x) + up) for x in them] }
         }
         .Shape { tool } => r.shape(tool, d, t)
-        .Ramp | .Line { .. } | .Style { .. } | .None | .ZoomButton => true
+        .Ramp | .Line { .. } | .Style { .. } | .None | .ZoomButton | .SelectButton | .DrawButton | .PitchButton | .FoldButton | .ScaleButton | .HearButton => true
     }
 }
 

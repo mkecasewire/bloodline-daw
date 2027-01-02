@@ -199,13 +199,8 @@ priv fn away(a: i32, b: i32) -> i32 { std.num.max(a - b, b - a) }
 /// The button: off, the keys used, and with Scale on the keys of the scale.
 pub fn draw_fold_button(mut v: ui.View<Msg>, r: Roll) {
     let to: Fold = if r.fold is .Scale || (r.fold is .Used && r.lock) { .Scale } else { .Used }
-    let text = if r.fold is .Scale { "In scale" } else { "Fold" }
-    value_button(mut v, "fold", "Fold the keys", text, if r.fold is .Off { .Plain } else { .On }, FOLD_W, 23.0, ui.Font.aligned(11.0, 0, .Center), Msg.Roll { msg: .Fold { to } })
-    if !r.drums.is_empty() && !(to is .Scale) { v.describe(0, "Only the drums of this kit") }
+    roll_button(mut v, r, "fold", "Fold the keys", if r.fold is .Scale { "piano-roll" } else { "layers" }, !(r.fold is .Off), .FoldButton, .Fold { to })
 }
-
-/// Width of the button.
-priv const FOLD_W: f64 = 50.0
 
 /// Gives the editor the names of the keys of a track's instrument, and the rows chosen for that track. A drum machine
 /// begins folded.
