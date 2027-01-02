@@ -127,7 +127,8 @@ test "a finger behind a note takes hold of its end, and draws there while Draw i
     r.redraw()
     let .Some(n) = r.m.notes else { assert false; return }
     let roll = n.roll
-    let y = 40.0
+    // In the upper part of a row, wherever the rows begin.
+    let y = roll.y_of(roll.pitch_at(40.0)) + 4.0
     let list = [notes.Note { start: 1.0, length: 1.0, pitch: roll.pitch_at(y) }]
     let end = roll.x_of(2.0)
     roll.finger = true
@@ -330,7 +331,8 @@ test "a slider that goes to the press tells the page where its handle is" {
     r.m.menu = .Clicks
     r.redraw()
     let at = (r.m.clicks.level - LOW_DB) / (HIGH_DB - LOW_DB)
-    assert spoken_value(r, "Metronome level").ends_with("\u{1}\u{1}${at}")
+    // The slider is 320 wide, and the middle of its handle stays 12 away from both ends.
+    assert spoken_value(r, "Metronome level").ends_with("\u{1}\u{1}${(12.0 + at * 296.0) / 320.0}")
 }
 
 test "a note keeps a finger from the button above it" {

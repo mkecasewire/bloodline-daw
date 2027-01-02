@@ -128,8 +128,8 @@ pub fn commands_on(m: Model, id: u32) -> Vec<Command> {
     }
     // Last, so that what people know stays where it is in the search.
     all.append_move(style_commands(m))
-    all.append_move(quick_commands(id))
     all.append_move(position_commands(m))
+    all.append_move(quick_commands(id))
     all
 }
 

@@ -82,7 +82,7 @@ test "going back to one of the last six beats gives the same beat, also after wo
     r.m.on_beat(.Far { percent: 100.0 })
     r.redraw()
     assert r.m.beat.ideas.len() == 2 && beat_pieces(r.m) != made
-    r.press_button("1/8")
+    r.press_button("1/8\u{a0}")
     assert beat_blocks(r.m).1.len() == 8
     r.press_button("Another one")
     let last = beat_pieces(r.m)
@@ -117,7 +117,7 @@ test "the keyboard moves a block, stays on it, and changes it" {
 
 test "many slices lie on two lines, and a block can go from one to the other" {
     let (wide, _) = beating(1)
-    wide.press_button("1/32")
+    wide.press_button("1/32\u{a0}")
     // The narrowest window in which the panel opens.
     wide.m.w = 768.0
     wide.m.h = 600.0

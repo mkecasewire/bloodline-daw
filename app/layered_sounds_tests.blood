@@ -114,6 +114,9 @@ test "a layer with a moved fader is replaced only after a question" {
     r.press_button("Harp and flutes")
     r.key(0, 13.0)
     assert r.m.browse.asking
+    // Escape goes back to the list with the sound still tried, and the next one takes it back.
+    r.key(0, 27.0)
+    assert !r.m.browse.asking && r.m.trying_sound()
     r.key(0, 27.0)
     assert r.m.song.save() == before
     open_layered(mut r)
