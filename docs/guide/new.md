@@ -18,6 +18,9 @@ takes the marks away.
   sound…](app) See [Choose an instrument](instruments.md).
 - **See the choir sing.** The window of **Voices** shows its singers as a sphere of dots, one band for each. It is wide for
   an A and narrow for a U, swells with the sound, and moves with **Width**, **Detune** and the vibrato. See [Voices](each-instrument.md).
+- **See how Four sounds mixes its corners.** Its window has a cloud of sparks beside the square. Each corner has a form, and the
+  cloud divides itself between them as the sound does. Below it you read how much comes from each corner. See
+  [Each instrument](each-instrument.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on
