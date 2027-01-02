@@ -113,12 +113,14 @@ priv fn Model.throw_words(mut m: Model) {
 priv fn throw_button(mut v: ui.View<Msg>, m: Model, w: f64, h: f64) {
     v.stack("throw", ui.Box { w: px(w), h: px(h) }) { mut v =>
         button(mut v, "hold", "Hold to throw", if m.throwing.by != 0 { .On } else { .Plain }, w, h, false, Msg.Throw { msg: .Tap })
-        teach_title(mut v, m, .HoldThrow, 0, "Sends the sound into the echo and the room for as long as you hold this, the key X or an assigned pad")
+        // One handler for both, because the first one on a control wins: with the explanations on, holding would do nothing.
+        let topic: Topic = .Title { button: .HoldThrow }
+        v.describe(0, m.taught(topic, "Sends the sound into the echo and the room for as long as you hold this, the key X or an assigned pad"))
         v.on_input(|move e| {
             match e.kind {
                 .Down { button: .Left, .. } => .Send(Msg.Throw { msg: .Down })
                 .Up { .. } | .Cancel => if m.throwing.by & THROW_BY_MOUSE != 0 { .Send(Msg.Throw { msg: .Up }) } else { .Pass }
-                _ => .Pass
+                _ => heed(m, e, topic)
             }
         })
     }
