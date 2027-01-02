@@ -2,6 +2,7 @@
 // While a song plays that is the playhead, the meters and the clock, and not every waveform.
 import { pace } from './settle.js'
 import { STRIDE, QUAD, QUAD_KIND, QUAD_OVERLAY, STROKE, STROKE_KIND } from './abi.js'
+const TRI_WORDS = STRIDE.tri / 4
 
 // More rectangles than this are joined, and a frame that changes more of the page than this is painted whole.
 const MOST_RECTS = 6
@@ -184,6 +185,15 @@ function cells(frame, layer, columns, rows, scale) {
     if (!placed) return null
   }
   for (const i of frame.strokesOf[layer]) if (!add(sumOf(strokes, i * STROKE_WORDS, STROKE_WORDS), ...strokeBox(lines, strokes, i))) return null
+  const tris = frame.tris ?? new Uint32Array(0)
+  const triFloats = new Float32Array(tris.buffer, tris.byteOffset, tris.byteLength / 4)
+  for (const i of frame.trisOf?.[layer] ?? []) {
+    const at = i * TRI_WORDS
+    const xs = [triFloats[at], triFloats[at + 2], triFloats[at + 4]]
+    const ys = [triFloats[at + 1], triFloats[at + 3], triFloats[at + 5]]
+    const left = Math.min(...xs), top = Math.min(...ys)
+    if (!add(sumOf(tris, at, TRI_WORDS), left, top, Math.max(...xs) - left, Math.max(...ys) - top)) return null
+  }
   const words = new Float32Array(17)
   for (const i of frame.runsOf[layer]) if (!add(runSum(runs[i], words), runs[i].x, runs[i].y, runs[i].w, runs[i].h)) return null
   return sums
@@ -249,13 +259,16 @@ export function createChanges(now = () => performance.now()) {
       const quads = spare.length >= size ? spare : new Uint32Array(size * 2)
       bytes(quads).set(bytes(frame.quads).subarray(0, size * 4))
       const clips = bytes(frame.clips).slice()
-      const { strokeCount = 0 } = frame
+      const { strokeCount = 0, triCount = 0 } = frame
       const strokes = new Uint32Array(strokeCount * STROKE_WORDS)
       bytes(strokes).set(bytes(frame.strokes).subarray(0, 4 * strokes.length))
+      const tris = new Uint32Array(triCount * TRI_WORDS)
+      bytes(tris).set(bytes(frame.tris).subarray(0, 4 * tris.length))
       last = {
-        keys, quads, clips, strokes, runs, cells: [null, null], boxes: [null, null],
+        keys, quads, clips, strokes, tris, runs, cells: [null, null], boxes: [null, null],
         quadsOf: sorted(count, (i) => quads[i * WORDS + QUAD.flags / 4] & QUAD_OVERLAY),
         strokesOf: sorted(strokeCount, (i) => strokes[i * STROKE_WORDS + STROKE.meta / 4 + 2] & QUAD_OVERLAY),
+        trisOf: sorted(triCount, (i) => tris[i * TRI_WORDS + 13] & QUAD_OVERLAY),
         runsOf: sorted(runs.length, (i) => runs[i].overlay),
       }
       // Never the array that `last` holds now: after `forget` it would be written over, and the next change would not be seen.
@@ -279,6 +292,16 @@ export function createChanges(now = () => performance.now()) {
         const run = (list, items) => (at) => {
           const { x, y, w, h } = list[items[at]]
           return region.add(x, y, w, h, scale)
+        }
+        const tri = (words, items) => {
+          const floats = new Float32Array(words.buffer)
+          return (at) => {
+            const i = items[at] * TRI_WORDS
+            const xs = [floats[i], floats[i + 2], floats[i + 4]]
+            const ys = [floats[i + 1], floats[i + 3], floats[i + 5]]
+            const left = Math.min(...xs), top = Math.min(...ys)
+            return region.add(left, top, Math.max(...xs) - left, Math.max(...ys) - top, scale)
+          }
         }
         const differ = (name, same, box) => {
           const was = before[name + 'Of'][layer], is = last[name + 'Of'][layer]
@@ -304,6 +327,7 @@ export function createChanges(now = () => performance.now()) {
         if (many[layer]) return squares()
         return differ('quads', sameWords(before.quads, quads, WORDS), quad) &&
           differ('strokes', sameWords(before.strokes, strokes, STROKE_WORDS), stroke) &&
+          differ('tris', sameWords(before.tris, tris, TRI_WORDS), tri) &&
           differ('runs', (i, j) => sameRun(before.runs[i], runs[j]), run) ? region.rects : squares()
       })
     },
@@ -318,9 +342,19 @@ export function createChanges(now = () => performance.now()) {
       }
       const lines = new Float32Array(strokes.buffer)
       const drawn = last.strokesOf[layer].filter((i) => touches(...strokeBox(lines, strokes, i)))
+      const tris = last.tris ?? new Uint32Array(0)
+      const triFloats = new Float32Array(tris.buffer)
+      const dotted = (last.trisOf?.[layer] ?? []).filter((i) => {
+        const at = i * TRI_WORDS
+        const xs = [triFloats[at], triFloats[at + 2], triFloats[at + 4]]
+        const ys = [triFloats[at + 1], triFloats[at + 3], triFloats[at + 5]]
+        const left = Math.min(...xs), top = Math.min(...ys)
+        return touches(left, top, Math.max(...xs) - left, Math.max(...ys) - top)
+      })
       return {
         ...frame, runs: last.runsOf[layer].map((i) => runs[i]).filter((r) => touches(r.x, r.y, r.w, r.h)),
         quads: pick(quads, some, WORDS), count: some.length, strokes: pick(strokes, drawn, STROKE_WORDS), strokeCount: drawn.length,
+        tris: pick(tris, dotted, TRI_WORDS), triCount: dotted.length,
       }
     },
   }
