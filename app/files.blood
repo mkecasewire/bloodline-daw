@@ -165,9 +165,7 @@ pub fn draw_files(mut v: ui.View<Msg>, m: Model) {
             for i in m.files_top..std.num.min(m.files.len(), m.files_top + shown) {
                 if m.song.sample(m.files[i]) is .Some(s) { draw_file(mut v, m, s, m.is_file_picked(s.id)) }
             }
-            if m.files.is_empty() && !m.filter.value.is_empty() {
-                write(mut v, "No file has this in its name.", 10.0, 5.0, FILES_W - 20.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
-            }
+            if m.files.is_empty() { if m.filter.value.is_empty() { empty_files(mut v, m) } else { empty_search(mut v, m, "No file has this in its name.", .Files) } }
         }
         draw_player(mut v, m)
         draw_total(mut v, m)

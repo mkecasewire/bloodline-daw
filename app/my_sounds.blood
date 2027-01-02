@@ -1139,8 +1139,8 @@ priv fn draw_all_sounds(mut v: ui.View<Msg>, m: Model) {
                 } }
             }
             v.col("rows", ui.Box { h: px(ITEM_H * LIST_ROWS.to_f64()) }) { mut v =>
-                if total == 0 && sounds.is_empty() && !m.own.favourites { write(mut v, "Choose Save sound… in the list of sounds of an instrument or effect.", 2.0, 5.0, w - 4.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
-                if total == 0 && (!sounds.is_empty() || m.own.favourites) { write(mut v, "No sounds match.", 2.0, 5.0, w - 4.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
+                if total == 0 && sounds.is_empty() && !m.own.favourites { if m.own.search.value.is_empty() { empty_sounds(mut v, m) } else { empty_search(mut v, m, "No sounds match.", .MySounds) } }
+                if total == 0 && (!sounds.is_empty() || m.own.favourites) { empty_search(mut v, m, "No sounds match.", .MySounds) }
                 for i in page * LIST_ROWS..std.num.min(total, (page + 1) * LIST_ROWS) { v.row_ix(i, ui.Box { h: px(ITEM_H) }) { mut v =>
                     if i >= rows.len() + factory.len() {
                         let kind = starts[i - rows.len() - factory.len()]

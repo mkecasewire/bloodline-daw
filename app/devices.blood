@@ -826,9 +826,7 @@ pub fn draw_effects(mut v: ui.View<Msg>, m: Model) {
                 }
                 if d.instrument { v.on_input(|move e| { pointer(m, e, .InstrumentEdge) }) }
                 if d.instrument { draw_instrument(mut v, m, d) } else if m.song.device(d.device) is .Some(x) { draw_editor(mut v, m, d, x.to_owned()) } else {
-                    v.stack("none", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                        write(mut v, "No effects on ${dock_name(m, d)} yet. Press Add and choose one.", 12.0, 14.0, m.w - FILES_W - 24.0, 16.0, DIM_TEXT, ui.Font.sized(12.0, 0))
-                    }
+                    empty_effects(mut v, m, dock_name(m, d))
                 }
             }
         }

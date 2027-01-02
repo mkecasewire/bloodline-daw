@@ -229,6 +229,7 @@ pub enum Msg {
     Hover { grab: Grab }
     Typed { change: ui.FieldChange }
     Filter { change: ui.FieldChange }
+    ClearSearch { which: Searched }
     Version { action: VersionAction }
     Song { action: SongAction }
     Catch { act: CatchAct }

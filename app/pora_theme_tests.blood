@@ -1,0 +1,17 @@
+namespace app;
+
+test "what PoraUI writes on our colours can be read in every theme" {
+    let r = Rig.new()
+    let t = pora_theme(r.m)
+    let looks: [Option<Repaint>; 4] = [.None, Repaint.of(.Dark, false), Repaint.of(.Contrast, false), .Some(Repaint.of_own(READY_OWN[0].theme, false))]
+    for look in looks {
+        for (text, ground) in [
+            (t.foreground, t.background), (t.foreground, t.surface), (t.muted, t.surface), (t.default_foreground, t.default), (t.default_foreground, t.default_hover ?? t.default)
+            (t.accent_foreground, t.accent), (t.danger_foreground, t.danger), (t.warning_foreground, t.warning), (t.success_foreground, t.success), (t.link, t.surface)
+        ] {
+            let (ink, area) = (text.packed() >> 8, ground.packed() >> 8)
+            let (a, b) = if look is .Some(p) { (p.ink(ink), p.area(area)) } else { (ink, area) }
+            assert contrast(a, b) >= 4.5
+        }
+    }
+}

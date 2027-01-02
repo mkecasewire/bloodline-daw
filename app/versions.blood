@@ -250,7 +250,7 @@ pub fn draw_versions(mut v: ui.View<Msg>, m: Model) {
                 } else {
                     label(mut v, "readonly", "Read-only here. You can view versions but cannot change them.", false)
                 }
-                if h.rows.is_empty() { label(mut v, "empty", "No earlier versions yet.", false) }
+                if h.rows.is_empty() { empty_versions(mut v, m, h.writable) }
                 for i in state.first..std.num.min(h.rows.len(), state.first + PAGE) {
                     version_row(mut v, h.rows[i], h.writable, state)
                 }

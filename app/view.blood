@@ -153,8 +153,7 @@ priv fn draw_reduced(mut v: ui.View<Msg>, m: Model) {
 
 priv fn draw_empty(mut v: ui.View<Msg>, m: Model) {
     v.col("empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: 14.0 }) { mut v =>
-        let title = v.style(ui.Style { font: ui.Font.sized(16.0, ui.FACE_SEMIBOLD), color: .Some(rgb(TEXT)) })
-        v.text("title", "Drop audio or MIDI files here to start", title)
+        empty_song(mut v, m)
         v.row("buttons", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }) { mut v =>
             button(mut v, "import", "Import audio", .On, 110.0, 28.0, false, Msg.Import)
             button(mut v, "audio", "Add audio track", .Plain, 110.0, 28.0, false, Msg.AddTrack)

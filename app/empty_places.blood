@@ -1,0 +1,134 @@
+/// What stands in a place with nothing in it yet: what belongs there, and buttons that begin. Drawn with `empty_state` of PoraUI.
+namespace app;
+
+/// A search that can be emptied from the place where nothing was found.
+@derive(Copy, Eq)
+pub enum Searched { Files, Songs, MySounds, Commands }
+
+// Lower than this, the empty song shows one sentence and a button.
+priv const ROOMY_H: f64 = 380.0
+
+/// Empties a search, so that its list shows everything again.
+pub fn Model.clear_search(mut m: Model, which: Searched, mut cmds: ui.Cmds<Msg>) {
+    match which {
+        .Files => {
+            m.filter.set("")
+            m.files_of = .None
+            m.files_top = 0
+            m.list_builtin()
+        }
+        .Songs => m.on_songs(.Clear, mut cmds)
+        .MySounds => {
+            m.own.search.set("")
+            m.own.favourites = false
+            m.own.page = 0
+        }
+        .Commands => if m.menu is .Find {
+            m.find.field.set("")
+            m.look_up()
+            cmds.focus(ui.Id.root().child("root").child("menu").child("place").child("box").child("find").child("text"))
+        }
+    }
+}
+
+/// Draws an empty place in the middle of its parent. A `small` one has only the sentence and the buttons.
+/// The text stays on one line: in the column of files there is room for about 34 letters.
+pub fn empty_place(mut v: ui.View<Msg>, m: Model, key: str, icon: poraui.theme.IconName, title: str, text: str, small: bool, buttons: (mut ui.View<Msg>) -> ()) {
+    let spec = if small { poraui.EmptyState { description: text.clone(), padding: 4.0 } } else { poraui.EmptyState { title: title.clone(), description: text.clone(), icon: .Some(icon) } }
+    poraui.empty_state(mut v, key, pora_theme(m), spec, buttons)
+}
+
+/// A button of an empty place. The first one is the `main` one.
+pub fn place_button(mut v: ui.View<Msg>, m: Model, label: str, main: bool, move msg: Msg) {
+    poraui.button(mut v, label, label, pora_theme(m), poraui.Button { variant: if main { .Primary } else { .Outline }, size: .Sm, radius: .Sm }, move msg)
+}
+
+/// What an empty song says, above the other ways to begin. The main button there is "Import audio".
+pub fn empty_song(mut v: ui.View<Msg>, m: Model) {
+    empty_place(mut v, m, "place", .AudioLines, "Drop audio or MIDI files here to start", "Or begin with a recording, or with a template that has tracks and sounds.", m.lanes_h() < ROOMY_H) { mut v =>
+        place_button(mut v, m, "Record something", false, Msg.Record)
+        place_button(mut v, m, "Open a template", false, Msg.Template { msg: .Choose })
+    }
+}
+
+/// The launcher without rows. It leaves the heads of the tracks and the first row free.
+pub fn empty_launcher(mut v: ui.View<Msg>, m: Model) {
+    if !m.launch.grid.rows.is_empty() { return }
+    v.col("empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets { left: GRID_LEFT.to_f32(), top: (GRID_TOP + 68.0).to_f32(), right: 0.0, bottom: GRID_BOTTOM.to_f32() } }) { mut v =>
+        empty_place(mut v, m, "place", .LayoutGrid, "No rows yet", "Each row holds loops that start together. Drop a loop into the grid, or begin with an empty row.", m.h < 620.0) { mut v =>
+            place_button(mut v, m, "Add a row", true, Msg.Launcher { act: .Do { action: .AddRow } })
+            if m.song.project().tracks.is_empty() { place_button(mut v, m, "Open a template", false, Msg.Template { msg: .Choose }) }
+        }
+    }
+}
+
+/// The mixer of a song without tracks.
+pub fn empty_mixer(mut v: ui.View<Msg>, m: Model) {
+    v.col("empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        empty_place(mut v, m, "place", .SlidersHorizontal, "Nothing to mix yet", "Each track gets a strip here with its level, pan and effects.", false) { mut v =>
+            place_button(mut v, m, "Add an instrument", true, Msg.AddInstrument)
+            place_button(mut v, m, "Open a template", false, Msg.Template { msg: .Choose })
+        }
+    }
+}
+
+/// The effects of a track that has none.
+pub fn empty_effects(mut v: ui.View<Msg>, m: Model, name: str) {
+    v.col("none", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        empty_place(mut v, m, "place", .SlidersHorizontal, "", "No effects on $name yet.", true) { mut v =>
+            place_button(mut v, m, "Add an effect", true, Msg.Open { menu: .AddEffect })
+        }
+    }
+}
+
+/// The note editor of a clip without notes. Around the button, the grid takes the pointer as always.
+pub fn empty_notes(mut v: ui.View<Msg>, m: Model, r: Roll) {
+    if !r.list.is_empty() || r.zoom <= 0.0 || r.drag.is_some() { return }
+    let pad = ui.Insets { left: (FILES_W + KEYS_W).to_f32(), top: (ROLL_TOOLS_H + ROLL_RULER_H).to_f32(), right: 0.0, bottom: r.lane_h().to_f32() }
+    v.col("empty", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad }) { mut v =>
+        empty_place(mut v, m, "place", .Inbox, "", "No notes yet. Click in the grid to write one, or play them.", true) { mut v =>
+            place_button(mut v, m, "Record something", true, Msg.Record)
+        }
+    }
+}
+
+/// The list of lines of a song without words.
+pub fn empty_lyrics(mut v: ui.View<Msg>, m: Model) {
+    empty_place(mut v, m, "empty", .Type, "No words yet", "Paste them into the field above, or open a file with lyrics.", false) { mut v =>
+        place_button(mut v, m, "Import a file", true, ask_lyrics(.Import))
+    }
+}
+
+/// A list whose search found nothing.
+pub fn empty_search(mut v: ui.View<Msg>, m: Model, text: str, which: Searched) {
+    empty_place(mut v, m, "nothing", .SearchX, "", text, true) { mut v =>
+        place_button(mut v, m, "Clear the search", true, Msg.ClearSearch { which })
+    }
+}
+
+/// The list of the song's recordings while there are none.
+pub fn empty_files(mut v: ui.View<Msg>, m: Model) {
+    empty_place(mut v, m, "nothing", .Inbox, "", "Drop files here, or choose some.", true) { mut v =>
+        place_button(mut v, m, "Choose files", true, Msg.Import)
+    }
+}
+
+/// The person's own sounds while none is saved.
+pub fn empty_sounds(mut v: ui.View<Msg>, m: Model) {
+    empty_place(mut v, m, "nothing", .Inbox, "No sounds of your own yet", "Choose Save sound… in the list of sounds of an instrument or effect.", false) { mut v =>
+        place_button(mut v, m, "Add an instrument", true, Msg.AddInstrument)
+    }
+}
+
+/// The list of songs before the first one is saved.
+pub fn empty_songs(mut v: ui.View<Msg>, m: Model) {
+    empty_place(mut v, m, "empty", .Inbox, "No saved songs yet", "Bloodline saves a song by itself as soon as something is in it.", false) { mut v =>
+        place_button(mut v, m, "Open a template", true, Msg.Template { msg: .Choose })
+        place_button(mut v, m, "Load the demo", false, Msg.Demo)
+    }
+}
+
+/// The earlier versions before there is one. The field for the first stands right above.
+pub fn empty_versions(mut v: ui.View<Msg>, m: Model, writable: bool) {
+    empty_place(mut v, m, "empty", .History, "No earlier versions yet", if writable { "Bloodline keeps some by itself while you work. Give this one a name above to keep it for good." } else { "They appear here while you work in the other tab." }, false) { _ => () }
+}

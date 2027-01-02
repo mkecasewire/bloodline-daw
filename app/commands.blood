@@ -1169,7 +1169,7 @@ pub fn draw_find(mut v: ui.View<Msg>, m: Model) {
             v.on_key(.PageDown, ui.Mods {}, Msg.Find { msg: .Step { by: FIND_ROWS.to_i64() } })
             v.on_key(.PageUp, ui.Mods {}, Msg.Find { msg: .Step { by: -FIND_ROWS.to_i64() } })
             v.col("rows", ui.Box { h: px(ITEM_H * FIND_ROWS.to_f64()) }) { mut v =>
-                if m.find.found.is_empty() { write(mut v, "Nothing has this in its name.", 10.0, 6.0, FIND_W - 20.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0)) }
+                if m.find.found.is_empty() { empty_search(mut v, m, "Nothing has this in its name.", .Commands) }
                 for i in m.find.top..std.num.min(m.find.found.len(), m.find.top + FIND_ROWS) { found_row(mut v, m.find.found[i], i, i == m.find.at) }
             }
             v.stack("foot", ui.Box { h: px(28.0) }) { mut v =>

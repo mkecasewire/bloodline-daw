@@ -325,12 +325,7 @@ pub fn draw_mixer(mut v: ui.View<Msg>, m: Model) {
         let clip = v.style(ui.Style { clip_children: true })
         v.row("desk", ui.Box { w: .Fill, h: .Fill, style: clip }) { mut v =>
             for s in spots { draw_strip(mut v, m, s.ix, s.w) }
-            if p.tracks.is_empty() {
-                v.stack("empty", ui.Box { w: px(400.0), h: px(40.0) }) { mut v =>
-                    write(mut v, "Tracks appear here once the song has some.", 12.0, 12.0, 380.0, 16.0, DIM_TEXT, ui.Font.sized(11.0, 0))
-                }
-            }
-            v.space()
+            if p.tracks.is_empty() { empty_mixer(mut v, m) } else { v.space() }
             draw_link_strips(mut v, m)
             draw_main_strip(mut v, m)
         }

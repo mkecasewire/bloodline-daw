@@ -538,6 +538,7 @@ priv fn draw_lyrics_body(mut v: ui.View<Msg>, m: Model) {
         v.on_input(|move ev| { if ev.kind is .Blur { .Send(ask_lyrics(.Left)) } else { .Pass } })
         let now = m.lyric_now()
         v.col("rows", ui.Box { w: .Fill, h: px(LYRIC_ROWS.to_f64() * LYRIC_ROW_H) }) { mut v =>
+            if all.is_empty() { empty_lyrics(mut v, m) }
             for i in m.lyrics.top..std.num.min(all.len, m.lyrics.top + LYRIC_ROWS) {
                 let x: view session.LyricLine = all[i]
                 let on = m.lyrics.chosen == .Some(i)
