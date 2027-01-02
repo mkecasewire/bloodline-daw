@@ -548,6 +548,10 @@ The decay times below are approximate. **Length** lets you shorten them further.
 - **Duck** turns the space down while the sound plays, so words stay clear.
 - **Early sound** adds the first single echoes, **Density** smears the echoes together and **Movement** keeps them changing.
 
+The sphere beside the settings is the space. It grows with **Size** and gets denser with **Density**. Blue dots stand for lows in
+the tail and amber ones for highs. What goes in lights it, and the light fades as fast as the tail. Sparks show the **Shimmer**, and
+**Movement** turns the sphere. Below it a line shows the tail in seconds, with a mark where it is now.
+
 After you stop, the last of a long tail fades out within 30 seconds.
 
 ## Width: make a sound wide

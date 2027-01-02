@@ -71,6 +71,10 @@ pub fn Model.editor_h(m: Model) -> f64 {
     if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.RESONATORS && m.h < LOW_H {
         return 1.0 + TABS_H + TITLE_H + RESON_ROWS * CELL_H
     }
+    // More rows are fewer columns, which leave room for the picture and the meter.
+    if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.SPACE && m.w >= 1056.0 && (m.w < 1400.0 || m.h < LOW_H) {
+        return 1.0 + TABS_H + TITLE_H + (if m.w < 1400.0 { 6.0 } else { 5.0 }) * CELL_H
+    }
     if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.STEP_FX {
         return 1.0 + TABS_H + TITLE_H + rows_of(step_settings().len(), step_columns(m)).to_f64() * CELL_H + steps_height(m)
     }
