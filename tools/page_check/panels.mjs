@@ -236,7 +236,7 @@ export const PANELS = [
     ({ name: 'crossfader in the ' + place, open: ['Put track on side A of the crossfader', command], after: [command, 'Take track off the crossfader'] })),
   toggled('loudness', 'Loudness'),
   toggled('mixes', 'Mixes of the song'),
-  { name: 'macro positions', open: [{ menu: 'Melody volume' }, { click: 'Move with a macro…' }, { click: 'New macro' }, { press: 'Escape' }, 'Macros: Positions…', { click: 'Keep this position' }, { press: 'Enter' }], after: ['Macros: Positions…', 'Effects of the track', undo, undo] },
+  { name: 'macro positions', open: [notes, { menu: 'Melody volume' }, { click: 'Move with a macro…' }, { click: 'New macro' }, { press: 'Escape' }, 'Macros: Positions…', { click: 'Keep this position' }, { press: 'Enter' }], after: ['Macros: Positions…', 'Effects of the track', undo, undo] },
   panel('takes', 'Names, order and cuts of takes'),
   toggled('meters', 'Meters'),
   toggled('ideas', 'Ideas'),
@@ -374,7 +374,7 @@ export const PANELS = [
   { name: 'what comes in, tested', open: [{ run: midiBox }, 'What comes in from MIDI…', { click: 'Test my keyboard' }, { click: 'Skip' }, { click: 'Skip' }, { click: 'I have no pedal' }, { click: 'I have no wheels' }], after: [unplugged] },
   panel('guide', 'Guide'),
   panel('what is new', 'What is new'),
-  { name: 'song that still loads', open: [{ run: slowSound }, { recordings: ['Night Bass.wav', 'Night Pad.wav'] }, { run: 'new Promise((done) => setTimeout(done, 1500))' }, { click: 'Play (Space)' }], after: [{ run: 'letSoundIn()' }, { click: 'Stop and return to the start marker' }, undo] },
+  { name: 'song that still loads', open: [{ run: slowSound }, { recordings: ['Night Bass.wav', 'Night Pad.wav'] }, { run: 'new Promise((done) => setTimeout(done, 1500))' }, { click: 'Play (Space)' }], after: [{ run: 'letSoundIn()' }, { click: 'Stop and return to the start marker' }, undo, undo] },
   panel('shortcuts', 'Keyboard and mouse shortcuts'),
   { name: 'something went wrong', open: ['Something went wrong…'], after: [{ run: "document.getElementById('fault')?.close()" }] },
   { name: 'built-in sounds', open: ['Built-in sounds'], after: ['Project audio'] },
@@ -534,7 +534,6 @@ export const PANELS = [
   { name: 'equaliser points', open: [audio, 'Add effect: Equaliser', { click: '2', about: 'Band 2' }], after: [undo] },
   ...[['mixer', 'Mixer or arrangement'], ['launcher', 'Clip launcher or arrangement']].map(([place, command]) =>
     ({ name: 'equaliser points in the ' + place, open: [audio, 'Add effect: Equaliser', command, { click: '2', about: 'Band 2' }], after: [command, undo] })),
-  { name: 'what the import changed', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.als', import.meta.url)) }, { run: `(async () => { for (let i = 0; i < 200; i++) { const buttons = [...document.querySelectorAll('button')]; const names = buttons.map((e) => e.ariaLabel); if (names.includes('Copy as text')) return; const imp = names.find((n) => n === 'Import' || /^Import without /.test(n || '')); if (imp) buttons.find((e) => e.ariaLabel === imp)?.click(); await new Promise((done) => setTimeout(done, 50)) } throw Error('the import panel did not open') })()` }, 'What the import changed…'] },
   ...['Equaliser', 'Equaliser 8', 'Compressor', 'Delay', 'Reverb', 'Room', 'Limiter', 'Saturator', 'Chorus', 'Flanger', 'Phaser', 'Bitcrusher', 'Gate', 'De-esser',
     'Stereo tool', 'Transient shaper', 'Glitch', 'Dynamic EQ', 'Amp', 'Multiband compressor', 'Duck to the beat', 'Vocoder', 'Filter', 'Resonators', 'Echo', 'Space', 'Pitch and harmony', 'Shifter', 'Tremolo and pan', 'Rotating speaker', 'Drum bus', 'Grain cloud', 'Distortion', 'Vowels', 'Glue', 'Live tuning', 'Noise remover', 'Doubler', 'Make room', 'Clipper', 'Volume shape', 'Steady level', 'Looper', 'Worn tape and vinyl', 'Tape machine', 'Microphone', 'Step effect', 'Bass and air', 'Freeze and blur', 'Width', 'Harshness', 'Wooden body', 'Around the head', 'Channel strip', 'Split', 'Drawn echoes', 'Amp capture', 'Phase fit', 'Bad line', 'Stop and start', 'Sing back', 'Deep end', 'Endless', 'Crowd', 'Throw'].map((name) => effect(name)),
   { name: 'window of an effect', open: [audio, 'Add effect: Equaliser 8', { click: 'Window' }], after: [{ run: 'window.faceLink?.close()' }, undo] },
@@ -545,6 +544,8 @@ export const PANELS = [
   { name: 'effect Noise remover, taught', open: [audio, 'Add effect: Noise remover', { click: 'Noise remover, follow' }], after: [undo, undo] },
   // Last, as it leaves the list of sounds open in a narrow window.
   { name: 'phrases', open: ['Phrases: chords, bass lines, melodies and drums', { click: 'Slow tide' }], after: ['Project audio'] },
+  // It opens another song, so no panel may come after it.
+  { name: 'what the import changed', open: [{ drop: fileURLToPath(new URL('../fuzz/sample.als', import.meta.url)) }, { run: `(async () => { for (let i = 0; i < 200; i++) { const buttons = [...document.querySelectorAll('button')]; const names = buttons.map((e) => e.ariaLabel); if (names.includes('Copy as text')) return; const imp = names.find((n) => n === 'Import' || /^Import without /.test(n || '')); if (imp) buttons.find((e) => e.ariaLabel === imp)?.click(); await new Promise((done) => setTimeout(done, 50)) } throw Error('the import panel did not open') })()` }, 'What the import changed…'] },
 ]
 
 /** Commands with a panel that are left out, and why. */

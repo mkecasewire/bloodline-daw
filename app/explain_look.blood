@@ -136,8 +136,8 @@ pub fn draw_explain_look(mut v: ui.View<Msg>, m: Model) {
     let value = m.look_value(topic)
     let keys = m.look_keys(topic)
     let at = if m.explain.at.w > 0.0 { m.explain.at } else { ui.Rect.new(12.0, 12.0, 24.0, 24.0) }
-    // The room for the text is 260. A font in place of Inter can be a seventh wider.
-    let lines = in_lines(sentence, LOOK_W.to_f64() - 54.0).len()
+    // The room for the text is 260. It is larger than `text_width` takes it for, and a font in place of Inter is a sixth wider.
+    let lines = in_lines(sentence, LOOK_W.to_f64() - 84.0).len()
     let extra = (if name.is_empty() { 0 } else { 1 }) + (if value.is_empty() { 0 } else { 1 }) + (if keys.is_empty() { 0 } else { 1 })
     // PoraUI has lines of 20 and a gap of 8 between texts. With less room it would squeeze the sentence into one line.
     let height = 24.0 + 20.0 * (lines + extra).to_f32() + 8.0 * extra.to_f32()
