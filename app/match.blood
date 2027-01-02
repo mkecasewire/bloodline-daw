@@ -504,13 +504,13 @@ priv fn match_result(mut v: ui.View<Msg>, m: Model, inner: f64) {
     let diff = match_diff_words(ms.report, ms.goal)
     write(mut v, diff, 16.0, 58.0, inner, 15.0, TEXT, small)
     let pairs = match_pair_lines(ms.report)
-    for i in 0..3u64 { write(mut v, pairs[i], 16.0, 278.0 + i.to_f64() * 16.0, inner, 15.0, TEXT, small) }
-    write(mut v, "How much", 16.0, 328.0, 80.0, 15.0, TEXT, small)
-    write(mut v, "${ms.percent}%", inner - 28.0, 328.0, 44.0, 15.0, TEXT, small)
+    for i in 0..3u64 { write(mut v, pairs[i], 16.0, 230.0 + i.to_f64() * 16.0, inner, 15.0, TEXT, small) }
+    write(mut v, "How much", 16.0, 280.0, 80.0, 15.0, TEXT, small)
+    write(mut v, "${ms.percent}%", inner - 28.0, 280.0, 44.0, 15.0, TEXT, small)
     let lines = match_control_lines(ms.report, m.match_main(), !m.main_free())
-    let shown = std.num.min(5, lines.len())
+    let shown = std.num.min(8, lines.len())
     for i in 0..shown {
-        write(mut v, lines[i], 16.0, 372.0 + i.to_f64() * 15.0, inner, 15.0, DIM_TEXT, small)
+        write(mut v, lines[i], 16.0, 324.0 + i.to_f64() * 15.0, inner, 15.0, DIM_TEXT, small)
     }
     write(mut v, "Both play at the same loudness so you hear the change in sound.", 16.0, 478.0, inner, 15.0, DIM_TEXT, small)
     if m.match_placed() {
@@ -523,9 +523,9 @@ priv fn match_result(mut v: ui.View<Msg>, m: Model, inner: f64) {
         write(mut v, "The song has changed since this was measured.", 16.0, 494.0, inner, 15.0, RED, small)
     }
     placed(mut v, "tones", 16.0, 76.0) { mut v =>
-        v.col("chart", ui.Box { w: px(inner), h: px(196.0) }) { mut v => draw_match_chart(mut v, m, inner) }
+        v.col("chart", ui.Box { w: px(inner), h: px(148.0) }) { mut v => draw_match_chart(mut v, m, inner) }
     }
-    placed(mut v, "how-much", 16.0, 344.0) { mut v => draw_match_how_much(mut v, m, inner) }
+    placed(mut v, "how-much", 16.0, 296.0) { mut v => draw_match_how_much(mut v, m, inner) }
     placed(mut v, "listen", 16.0, 450.0) { mut v => v.row("row", ui.Box { gap: 6.0 }) { mut v =>
         match_btn(mut v, "Hear before", if ms.heard == 1 { .On } else { .Plain }, 92.0, .Before)
         match_btn(mut v, "Hear after", if ms.heard == 2 { .On } else { .Plain }, 92.0, .After)

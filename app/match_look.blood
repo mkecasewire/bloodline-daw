@@ -126,7 +126,7 @@ pub fn draw_match_chart(mut v: ui.View<Msg>, m: Model, w: f64) {
     if m.match_song.report.len() != MATCH_REPORT { return }
     let data = match_chart_data(m.match_song.report, m.match_song.percent, m.match_song.goal)
     let spec = poraui.Chart {
-        width: w.to_f32(), height: 156.0, stretch: true, axes: true, legend: true, tooltip: true
+        width: w.to_f32(), height: 108.0, stretch: true, axes: true, legend: true, tooltip: true
         grid: true, animate: false, points: true, from_zero: true
     }
     poraui.area_chart(mut v, "tones", "Tone of yours and theirs", data, m.match_song.chart, pora_theme(m), spec) { event =>

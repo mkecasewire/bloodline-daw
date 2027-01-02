@@ -116,6 +116,38 @@ test "stopping halfway cancels cleanly, errors show plainly, and late reports ar
     assert !r.m.match_report(1, [std.f64.NAN], "") && !r.m.match_report(1, [], "") && !r.m.match_report(9, [], "")
 }
 
+priv fn match_painted_text(r: Rig) -> str {
+    let bytes = Vec.filled(65536, 0u8)
+    let n = r.s.copy_text(mut bytes).to_u64()
+    assert n <= bytes.len()
+    std.text.from_utf8_slice(bytes[..n]) ?? ""
+}
+
+test "the result names every setting that will go on Main" {
+    let r = opened_match()
+    r.click_on(0, "Start")
+    // Four bands, a ratio of 3 and a trim: eight lines, including makeup, the limiter and where Main goes.
+    let report: [f64; 30] = [
+        1.0,
+        1.5, -1.2, 0.8, -1.5,
+        -18.0, 3.0, 3.0, -1.0, -2.0,
+        1.0, 0.7,
+        -24.0, -24.0, -24.0, -24.0,
+        -20.0, -4.0, 16.0, 0.2, 1.0,
+        -22.0, -23.0, -25.0, -26.0,
+        -14.0, -1.0, 12.0, 0.2, 1.0
+    ]
+    assert r.m.match_report(3, report, "")
+    r.redraw()
+    let lines = match_control_lines(r.m.match_song.report, r.m.match_main(), !r.m.main_free())
+    assert lines.len() == 8
+    assert lines.view_of().any({ l => l.contains("Compressor makeup") })
+    assert lines.view_of().any({ l => l.contains("Limiter:") })
+    assert lines.view_of().any({ l => l.contains("Trim:") })
+    let shown = match_painted_text(r)
+    for line in lines { assert shown.contains(line) }
+}
+
 test "plain-English diff and control words describe the suggestion clearly" {
     let r = Rig.empty()
     r.m.on_match(.Open)
