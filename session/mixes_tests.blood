@@ -158,11 +158,23 @@ test "turning the song down is heard but not kept" {
     assert lane[lane.len() - 1] == 0.4 || lane.view_of().any({ x => x == 0.4 })
 }
 
+test "three differences of two mixes are named largest first" {
+    let (s, _, _) = desk()
+    assert s.set_track_gain(1, 1.0) && s.add_effect(2, catalog.REVERB, 0).is_some() && s.set_track_gain(3, 1.0)
+    let a = s.keep_mix("A") ?? 0
+    let louder = std.f64.pow(10.0, 2.5 / 20.0)
+    let quieter = std.f64.pow(10.0, -0.5 / 20.0)
+    assert s.set_track_gain(1, louder) && s.track(2) is .Some(t) && t.effects.find_index({ d => d.kind == catalog.REVERB }) is .Some(i) && s.set_device_on(t.effects[i].id, false) && s.set_track_gain(3, quieter)
+    let b = s.keep_mix("B") ?? 0
+    let bits = s.mix_bits(a, b)
+    assert bits.len() >= 3 && bits[0] == "A +2.5 dB" && bits[1] == "B without Reverb" && bits[2] == "C −0.5 dB"
+}
+
 test "damaged mixes are refused" {
     let (s, _, _) = desk()
     assert s.keep_mix("Only").is_some()
     let good = s.save()
-    for (from, to) in [("\"name\":\"Only\",\"gain\":1.0", "\"name\":\"Only\",\"gain\":9.0"), ("\"name\":\"Only\",\"gain\":1.0,\"effects\":[", "\"name\":\"Only\",\"gain\":1.0,\"effects\":[77,")] {
+    for (from, to) in [("\"name\":\"Only\",\"kept\":0,\"gain\":1.0", "\"name\":\"Only\",\"kept\":0,\"gain\":9.0"), ("\"name\":\"Only\",\"kept\":0,\"gain\":1.0,\"effects\":[", "\"name\":\"Only\",\"kept\":0,\"gain\":1.0,\"effects\":[77,")] {
         assert good.contains(from)
         let copy = Session.new()
         assert (try copy.load(std.bytes.of_str(good.replace(from, to)))).is_err() && copy.mixes().is_empty()

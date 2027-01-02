@@ -363,7 +363,7 @@ priv fn edit_id(m: Model, what: Editing) -> ui.Id {
         .Delay { .. } => ui.Id.root().child("root").child("menu").child("place").child("box").child("delay").child("value")
         .Part { id } => page.child("middle").child("timeline").child("ruler").child("part").index(id.to_u64())
         .ClipName { id } if m.song.cell_of(id).is_some() => if m.menu is .CellDetails { cell_settings_id().child("title") } else { page.child("middle").child("launcher").child("title") }
-        .Mix { id } => ui.Id.root().child("root").child("mixes").child("box").child("content").child("list").index(id.to_u64())
+        .Mix { id } => ui.Id.root().child("root").child("mixes").child("box").child("content").child("list").child("mix-$id").child("footer").index(id.to_u64())
         .Tidy { id } => m.tidy_field(id)
         .TakeName { take, .. } => ui.Id.root().child("root").child("take-panel").child("box").child("content").child("list").index(take.to_u64())
         .Box { .. } => page.child("middle").child("timeline").child("lanes-box").child("box-name")

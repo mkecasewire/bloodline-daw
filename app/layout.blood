@@ -259,6 +259,7 @@ pub fn Model.zoom_at(mut m: Model, x: f64, factor: f64) {
 pub fn Model.wheel(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) -> bool {
     if !x.is_finite() || !y.is_finite() || !dx.is_finite() || !dy.is_finite() { return false }
     if m.stage.on { return true }
+    if m.wheel_mixes(x, y, dy) { return true }
     if m.menu is .PaintOut { return m.wheel_paint(x, y, dx, dy, mods) }
     if m.menu is .Pencil { return m.wheel_pencil(x, dx, dy, mods) }
     if m.menu is .Cover { return m.wheel_cover(dx, dy, mods) }

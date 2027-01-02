@@ -905,8 +905,8 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
 - **Turn several tracks together.** Drag the volume, pan, [sends](words.md#send) or headers of chosen tracks together, and hold **Alt**
   for one alone. **Even spread** fans out their pans. See [Mixing](mixing.md).
 - **Keep several mixes of a song.** Store the volumes, sends and effects of all tracks under a name, go on trying, and
-  have any of them back with a click. **Compare** plays two of them equally loud. [Mixes of the song](app) See
-  [Mixing](mixing.md).
+  have any of them back with a click. **Compare** puts two of them on A and B, names what differs, and plays them equally
+  loud if you wish. [Mixes of the song](app) See [Mixing](mixing.md).
 - **Move a track a few milliseconds.** Track delay makes one track earlier or later than the others. Sends can come
   before the fader, and a return can feed another return. [Track delay…](app) See [Mixing](mixing.md).
 - **Freeze tracks that have launcher clips.** The clips in the song become audio, and those in the launcher still play
