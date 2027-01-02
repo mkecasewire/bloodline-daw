@@ -57,6 +57,11 @@ test "a drum kit is written with a key for each pad, its layers and choke groups
     assert zones[2].key_low == 37 && zones[2].group == 3 && zones[2].stopped_by == 3 && zones[2].start > 0 && zones[2].end.is_some()
     assert text.contains("sample=samples/Été _ _1 _ _x_.wav\n")
     assert lost[0].starts_with("the pads without a recording (") && lost[1].starts_with("pads of a choke group") && lost[2] == "the curve of the velocity"
+    // A pad that plays as recorded is written without its decay and low pass, the others keep theirs.
+    assert r.m.song.set_as_recorded(id, 0, true)
+    let (plain, _, _) = sfz_again(r)
+    for z in plain[..2] { assert sfz_near(z.amp.sustain, 1.0) && sfz_near(z.amp.attack, 0.0) && z.filter.is_none() }
+    assert sfz_near(plain[2].amp.sustain, 0.0) && plain[2].filter.is_some()
 }
 
 test "a kit without recordings has nothing to save, and other instruments are refused" {

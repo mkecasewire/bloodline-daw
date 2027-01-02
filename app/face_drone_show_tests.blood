@@ -1,0 +1,62 @@
+namespace app;
+
+// The settings of a new Drone with the four layers at these levels.
+priv fn drone_shown(levels: [f64; 4]) -> Vec<f64> {
+    let s = session.Session.new()
+    let track = s.add_track("Keys") ?? 0
+    let id = s.set_instrument(track, catalog.DRONE) ?? 0
+    let .Some(x) = s.device(id) else { assert false; return [] }
+    let p = x.params.clone()
+    for i in 0..4u64 { p[DRONE_LAYERS[i].0.to_u64()] = levels[i] }
+    p
+}
+
+priv fn drone_count(sparks: [DroneSpark], layer: u64) -> u64 { [s.x for s in sparks if s.layer == layer].len() }
+
+test "a layer of Drone has as many sparks as its level, and none at zero" {
+    let sparks = drone_sparks(drone_shown([1.0, 0.0, 0.5, 0.01]), DroneShow { at: 3.0, loud: 0.7 }, true, true)
+    assert [drone_count(sparks, i) for i in 0..4u64] == [120, 0, 60, 2]
+    // Two layers and the eight strokes of the light share a canvas.
+    assert 2 * drone_count(drone_sparks(drone_shown([1.0, 1.0, 1.0, 1.0]), DroneShow {}, true, true), 0) + 8 <= ui.canvas.CTX_STROKES
+}
+
+priv fn drone_at(p: [f64], seconds: f64) -> Vec<(f64, f64, f64)> {
+    [(s.x, s.y, s.alpha) for s in drone_sparks(p, DroneShow { at: seconds, loud: 0.5 }, true, true)]
+}
+
+test "the same settings and time draw the same ring of Drone, and wander, threat and time change it" {
+    let p = drone_shown([0.6, 0.5, 0.4, 0.3])
+    p[catalog.DRONE_WANDER.to_u64()] = 0.0
+    p[catalog.DRONE_THREAT.to_u64()] = 0.0
+    let first = drone_at(p, 12.0)
+    assert first == drone_at(p, 12.0) && first != drone_at(p, 12.5)
+    for index in [catalog.DRONE_WANDER, catalog.DRONE_THREAT] {
+        let other = p.clone()
+        other[index.to_u64()] = 1.0
+        assert drone_at(other, 12.0) != first
+    }
+}
+
+test "the ring of Drone turns while its track sounds, comes to rest in silence and stands still with less motion" {
+    let m = Model.new(1200.0, 800.0)
+    let track = m.song.add_track("Keys") ?? 0
+    m.face.device = m.song.set_instrument(track, catalog.DRONE) ?? 0
+    m.levels = [Level {}, Level {}, Level { now: 0.5 }, Level {}]
+    for _ in 0..30u64 { m.advance_drone(0.1) }
+    let sounding = m.face.drone
+    assert m.rotor.turns && m.ticked && sounding.at > 2.0 && sounding.loud > 0.7
+    m.levels[2].now = 0.0
+    for _ in 0..100u64 { m.advance_drone(0.1) }
+    let rest = m.face.drone
+    m.rotor.turns = false
+    m.ticked = false
+    m.advance_drone(0.1)
+    assert !m.rotor.turns && !m.ticked && rest.loud == 0.0 && m.face.drone.at == rest.at
+    m.rotor.still = true
+    m.levels[2].now = 0.5
+    m.advance_drone(0.1)
+    assert m.face.drone.loud == 1.0 && m.face.drone.at == rest.at && m.ticked && !m.rotor.turns
+    m.ticked = false
+    m.advance_drone(0.1)
+    assert !m.ticked
+}

@@ -351,3 +351,15 @@ pub fn PianoBook.concert() -> PianoBook {
     pq_laws(mut out)
     out
 }
+
+priv fn concert_empty() -> PianoBook { pq_empty(19, 2401, [0.20, 0.56, 0.92]) }
+
+priv fn concert_step(mut out: PianoBook, mut chunk: u64, mut k: u64, mut at: u64) -> bool {
+    let more = match chunk {
+        0 => pq_append_step(mut out, PQ_CONCERT_LOW_KEYS, PQ_CONCERT_LOW_MODES, mut k, mut at, 2)
+        1 => pq_append_step(mut out, PQ_CONCERT_HIGH_KEYS, PQ_CONCERT_HIGH_MODES, mut k, mut at, 2)
+        _ => { pq_laws(mut out); return false }
+    }
+    if !more { chunk += 1; k = 0; at = 0 }
+    true
+}

@@ -1,0 +1,211 @@
+/// The picture of Grain cloud: each spark is a grain of the last seconds. New ones come at the rate of the effect while sound
+/// goes in. In time with the song they are the very grains that sound; free ones have the same rate and the same chances.
+namespace app;
+
+/// How long a spark stays, in seconds.
+pub const GRAIN_LIFE: f64 = 2.0
+/// The time between two reports of the engine.
+priv const GRAIN_REPORT_S: f64 = 1.0 / 29.0
+/// The quietest peak that makes new sparks, in dB.
+priv const GRAIN_LOW: f64 = -60.0
+/// A jump of the song, in beats, after which the grains in between are left out.
+priv const GRAIN_JUMP: f64 = 1.0
+/// How far the clock may go back to agree with the engine, in seconds.
+priv const GRAIN_BACK_S: f64 = 0.1
+/// Rounding must not lose a step, in beats.
+priv const GRAIN_TINY: f64 = 1.0e-6
+/// The height that the sizes of sparks are meant for.
+priv const GRAIN_H: f64 = 176.0
+priv const GRAIN_FOOT: f64 = 18.0
+/// From the first number of sparks their halos get paler, and from the second they have none.
+priv const GRAIN_GLOWING: (f64, f64) = (90.0, 150.0)
+
+/// A grain as it left.
+@derive(Copy)
+pub struct GrainSpark {
+    /// Seconds since then.
+    pub age: f64 = 0.0
+    /// Its place in time, from 0 to 1, where it stands if nothing may fly.
+    place: f64
+    pub semitones: f64
+    pan: f64
+    pub backwards: bool
+    /// In milliseconds.
+    length: f64
+    /// From 0 to 1, by the level that went in.
+    pub bright: f64
+}
+
+/// What the picture remembers, from nothing for each effect that is opened.
+pub struct GrainShow {
+    pub sparks: Vec<GrainSpark> = []
+    time: f64 = 0.0
+    /// Grains so far that are not in time with the playing song, and the seconds until the next.
+    number: u64 = 0
+    wait: f64 = 0.0
+    beat: Option<f64> = .None
+    frozen: bool = false
+    /// Whether any sound went in yet.
+    heard: bool = false
+    /// Seconds that a cloud which was frozen before there was any sound still records.
+    filling: f64 = 0.0
+}
+
+/// Where the song is at a report.
+@derive(Copy)
+priv struct GrainClock {
+    playing: bool
+    beat: f64
+    bpm: f64
+    /// Where playback starts.
+    marker: f64
+    /// The loop, if playback goes round it.
+    round: Option<(f64, f64)>
+}
+
+/// Takes the peak that went into a grain cloud since the last report.
+pub fn Model.hear_grains(mut m: Model, stored: session.Device, peak: f64) {
+    if stored.kind != catalog.GRAINS { return }
+    let p = m.moved(m.heard(stored)).params.clone()
+    let round: Option<(f64, f64)> = if m.song.loops() { .Some(m.song.goes_round()) } else { .None }
+    let clock = GrainClock { playing: m.clock.playing, beat: m.playhead(), bpm: m.bpm().at(m.playhead()), marker: m.marker, round }
+    let show = m.effect_meters.grains.view_of_mut()
+    show[0].pass(p, peak, clock)
+}
+
+// The stretches of the song that passed since the last report. Steps at the first beat of each count, those at the last do not.
+priv fn GrainShow.passed_beats(g: GrainShow, c: GrainClock) -> Vec<(f64, f64)> {
+    let to = c.beat + GRAIN_TINY
+    if g.beat is .Some(before) {
+        let from = before + GRAIN_TINY
+        if c.beat >= before && c.beat - before <= GRAIN_JUMP { return [(from, to)] }
+        if c.round is .Some((a, b)) && before <= b && c.beat >= a && c.beat < before {
+            let gone = b - before + c.beat - a
+            // The clock may also be put back a little, which is the shorter way then.
+            if gone <= GRAIN_JUMP && gone < before - c.beat { return [(from, b - GRAIN_TINY), (a, to)] }
+        }
+    }
+    // After a start or a jump, what was played before its first report.
+    let reach = c.beat - GRAIN_REPORT_S * c.bpm / 60.0
+    [(std.f64.max(0.0, if c.marker <= c.beat { std.f64.max(reach, c.marker) } else { reach }), to)]
+}
+
+fn GrainShow.pass(mut g: GrainShow, p: [f64], peak: f64, c: GrainClock) {
+    // The clock was put back a little to agree with the engine: the steps up to there are done.
+    let back = c.playing && g.beat is .Some(before) && c.beat < before && before - c.beat < GRAIN_BACK_S * c.bpm / 60.0
+    let passed = if c.playing { g.passed_beats(c) } else { [] }
+    let waits = back && passed.len() == 1
+    if !waits { g.beat = if c.playing { .Some(c.beat) } else { .None } }
+    let frozen = p[catalog.GRAINS_FREEZE] == 1.0
+    if frozen && !g.frozen { g.filling = if g.heard { 0.0 } else { catalog.GRAINS_MEMORY } }
+    g.frozen = frozen
+    // The moment that was caught stays as it is.
+    if frozen && g.filling <= 0.0 { return }
+    g.time += GRAIN_REPORT_S
+    let kept = [GrainSpark { age: s.age + GRAIN_REPORT_S, ..s } for s in g.sparks if s.age + GRAIN_REPORT_S < GRAIN_LIFE]
+    g.sparks = move kept
+    if peak <= GRAIN_LOW { g.wait = 0.0; return }
+    g.heard = true
+    g.filling -= GRAIN_REPORT_S
+    let bright = std.f64.clamp(1.0 - peak / GRAIN_LOW, 0.0, 1.0)
+    let step = catalog.GRAINS_STEPS[p[catalog.GRAINS_IN_TIME].to_u64()]
+    if step > 0.0 && c.playing {
+        g.wait = 0.0
+        if waits { return }
+        for (from, to) in passed {
+            let next = std.f64.ceil(from / step)
+            while next * step <= to {
+                g.launch(p, next.to_u64(), bright, 0.0)
+                next += 1.0
+            }
+        }
+        return
+    }
+    // The engine goes on in time while the song is stopped. Where it is then is not known here, but how often a step comes.
+    if step > 0.0 { g.launch_evenly(p, bright, step * 60.0 / c.bpm, 0.0); return }
+    let even = std.f64.max(1.0 / p[catalog.GRAINS_DENSITY], p[catalog.GRAINS_LENGTH] / 1000.0 / catalog.GRAINS_MOST.to_f64())
+    g.launch_evenly(p, bright, even, 0.9 * p[catalog.GRAINS_TIMING] / 100.0)
+}
+
+priv fn GrainShow.launch_evenly(mut g: GrainShow, p: [f64], bright: f64, every: f64, uneven: f64) {
+    // A higher density counts at once.
+    g.wait = std.f64.min(g.wait, 2.0 * every) - GRAIN_REPORT_S
+    while g.wait <= 0.0 {
+        g.launch(p, g.number, bright, -g.wait)
+        g.number += 1
+        g.wait += every * (1.0 + uneven * catalog.chance(GRAIN_UNEVEN, g.number))
+    }
+}
+
+priv const GRAIN_UNEVEN: u32 = 0x6c11
+
+priv fn GrainShow.launch(mut g: GrainShow, p: [f64], number: u64, bright: f64, age: f64) {
+    let (semitones, pan, backwards) = fx.grain_traits(p, number)
+    let place = std.f64.rem_euclid(g.time - age, GRAIN_LIFE) / GRAIN_LIFE
+    g.sparks.push(GrainSpark { age, place, semitones, pan, backwards, length: p[catalog.GRAINS_LENGTH], bright })
+}
+
+/// Where a spark is in a picture of this size, and its radius. `still` leaves it at one place for as long as it stays.
+pub fn grain_spot(s: GrainSpark, w: f64, h: f64, still: bool) -> (f64, f64, f64) {
+    let part = if still { s.place } else { std.f64.clamp(s.age / GRAIN_LIFE, 0.0, 1.0) }
+    let (sideways, near) = grain_field_orbit(s.pan)
+    let size = std.f64.clamp(h / GRAIN_H, 0.6, 3.0)
+    let radius = size * (1.2 + 3.6 * std.f64.sqrt(s.length / 500.0)) * near
+    let edge = 2.6 * radius
+    let along = edge + (w - 2.0 * edge) * (if s.backwards { 1.0 - part } else { part })
+    // An octave is half of the way to the edge.
+    let middle = (h - GRAIN_FOOT) / 2.0
+    let up = s.semitones / 24.0 * 0.72 * (if still { 1.0 } else { part })
+    (along, std.f64.clamp(middle * (1.0 - up + 0.24 * sideways), edge, std.f64.max(edge, h - GRAIN_FOOT - edge)), radius)
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+// Its `particle_field`: an orbit in perspective. The pan is the angle, so a grain at a side lies further out and further back.
+priv fn grain_field_orbit(pan: f64) -> (f64, f64) {
+    let fov: f64 = 350.0
+    let pdist: f64 = 625.0
+    let drange: f64 = 300.0
+    let a = pan * std.f64.PI / 2.0
+    let z = (1.0 - std.f64.cos(a)) * drange
+    (std.f64.sin(a), (fov + pdist) / (fov + pdist + z))
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+// Its `particle_field`: a core in a pale halo.
+priv fn grain_field_spark(mut v: ui.View<Msg>, x: f64, y: f64, r: f64, ink: u32, alpha: f64, glow: f64) {
+    for (size, part) in [(2.6f64, 0.16f64), (1.7, 0.2), (1.0, 1.0)] {
+        let strength = alpha * part * if size > 1.0 { glow } else { 1.0 }
+        if strength <= 0.0 { continue }
+        let wide = 2.0 * r * size
+        let _ = v.paint_rect(ui.PaintRect {
+            at: ui.Rect.new((x - wide / 2.0).to_f32(), (y - wide / 2.0).to_f32(), wide.to_f32(), wide.to_f32())
+            fill: rgb(ink).with_alpha(strength.to_f32()), radius: (wide / 2.0).to_f32()
+        })
+    }
+}
+
+/// Draws the cloud of this effect in any size.
+pub fn draw_grain_cloud(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let show: view GrainShow = m.effect_meters.grains.view()
+    let mine = m.effect_meters.device == x.id && x.on
+    let back = x.params[catalog.GRAINS_REVERSE] > 0.0
+    let frozen = x.params[catalog.GRAINS_FREEZE] == 1.0
+    v.stack("grains", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        block(mut v, 0.0, std.f64.round((h - GRAIN_FOOT) / 2.0), w, 1.0, rgb(MAP_VIEW))
+        // A dense cloud glows by itself, and so many halos take too long to paint.
+        let glow = std.f64.clamp((GRAIN_GLOWING.1 - show.sparks.len().to_f64()) / (GRAIN_GLOWING.1 - GRAIN_GLOWING.0), 0.0, 1.0)
+        if mine { for s in show.sparks {
+            let (a, b, r) = grain_spot(s, w, h, m.prefs.calm)
+            // They come and go softly where they fly.
+            let soft = if m.prefs.calm { 1.0 } else { std.f64.min(1.0, std.f64.min(s.age / 0.1 + 0.3, (GRAIN_LIFE - s.age) / 0.4)) }
+            grain_field_spark(mut v, a, b, r, if s.backwards { SPARK } else { LINK }, soft * (0.2 + 0.8 * s.bright), glow)
+        } }
+        if back { grain_field_spark(mut v, w - 76.0, h - 9.0, 3.0, SPARK, 1.0, 0.0) }
+        let small = ui.Font.sized(10.0, 0)
+        write(mut v, "Higher", 6.0, 3.0, 60.0, 13.0, DIM_TEXT, small)
+        write(mut v, "Lower", 6.0, h - GRAIN_FOOT - 14.0, 60.0, 13.0, DIM_TEXT, small)
+        write(mut v, "\u{2192} Forwards", 6.0, h - 16.0, 66.0, 13.0, LINK, small)
+        if back { write(mut v, "\u{2190} Backwards", w - 76.0, h - 16.0, 70.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right)) }
+        if frozen { write(mut v, "Frozen", w - 66.0, 3.0, 60.0, 13.0, TEXT, ui.Font.aligned(10.0, ui.FACE_SEMIBOLD, .Right)) }
+    }
+}
