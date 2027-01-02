@@ -3054,6 +3054,10 @@ without a new recording. `Session.arrange_clip` makes the clips in one undo step
 A slice that is too short for its slot goes on with its own end, so a beat has no holes and ends where the loop ended. Only
 "Sparser" leaves slots empty, never the last one.
 
+`app/remix_panel_look.blood` shows the beat as blocks. The choices make them anew each time, until one is changed by hand: then
+`NewBeat.hand` holds all of them. Two blocks that change places leave the starts of their places as they were. Before the next choice
+the work by hand goes on its card in `NewBeat.ideas`, and its locked blocks go to `NewBeat.kept`, which `made_blocks` puts back last.
+
 Before and After change the song itself, in a gesture that is always taken back: `end_trial` does so before any other message
 is handled. `app_save` gives the project from before the gesture meanwhile.
 

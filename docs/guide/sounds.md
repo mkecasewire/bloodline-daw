@@ -231,14 +231,21 @@ longer than about a second gets quieter towards its end. **Undo** takes the whol
 ## Turn a loop into a new beat
 
 Right-click an audio clip and choose **Sound › New beat from this loop…**. The upper [waveform](words.md#waveform) shows where
-the loop is cut, the lower one the new beat. Cut at the **Hits**, or on a [grid](words.md#grid) for a loop without
-clear hits.
+the loop is cut. Below it the slices lie as blocks in their new order, each with its colour and the number of its old place. Cut
+at the **Hits**, or on a [grid](words.md#grid) for a loop without clear hits.
 
-- **How far** says how much the beat may differ from the loop. **A little** leaves the hits on the beat alone.
+- **How far** says how much the beat may differ from the loop. Up to the middle, where it says **A little**, the hits on the beat
+  stay.
 - **Density** leaves hits out or repeats some.
 - **Fill at the end** makes the last beats busier.
 - **Another one** makes a new beat, and **Previous** goes back. The same number with the same choices
-  always gives the same beat, so you can note the number down.
+  always gives the same beat, so you can note the number down. This counts for beats without locked or moved blocks.
+
+Change a beat by hand as well. Drag a block onto another one, and the two change places. Click a block and choose **Double** to play
+it twice, **Silent** to leave it out or **Lock** to keep it where it is in the beats that you ask for next. With the keyboard,
+**Left** and **Right** move the block, and **D**, **S** and **L** do the same as the buttons.
+
+The last six beats stay as small cards. Click one to go back to it, with all that you did to it.
 
 **Hear before** and **Hear after** repeat the loop in your song. **Use this beat** puts it there as
 ordinary clips, in place of the loop or on a new track below. On a new track both play together.

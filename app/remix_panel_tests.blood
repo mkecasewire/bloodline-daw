@@ -32,7 +32,7 @@ test "100 beats fill the loop without holes, overlaps or bare edges, and end whe
         let made: u32 = 0
         for number in 1..51u32 {
             r.m.beat.number = number
-            r.m.beat.far = number % 3
+            r.m.beat.far = [70.0f64, 100.0, 35.0][(number % 3).to_u64()]
             r.m.beat.dense = 1 + number % 2
             r.m.song.begin()
             let .Some(c) = r.m.slicing.source.clone() else { assert false; return }
@@ -56,7 +56,8 @@ test "a beat replaces the loop in one undo step, and its number gives it again" 
     let (r, id) = beating(16)
     let before = r.m.song.save()
     r.press_button("Another one")
-    r.press_button("A lot")
+    r.m.on_beat(.Far { percent: 100.0 })
+    r.redraw()
     let pieces = beat_pieces(r.m)
     r.press_button("Another one")
     assert beat_pieces(r.m) != pieces && r.m.beat.number == 3
