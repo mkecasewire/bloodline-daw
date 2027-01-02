@@ -251,7 +251,7 @@ pub fn draw_positions(mut v: ui.View<Msg>, m: Model) {
                 v.row("glide", ui.Box { h: px(22.0), gap: 8.0, align: .Center }) { mut v =>
                     v.col("word", ui.Box { w: px(68.0), h: px(16.0) }) { mut v => whole_line(mut v, "text", "Get there", 11.0, 0, TEXT) }
                     group(mut v, "ways") { mut v =>
-                        for i in 0..GLIDES.len() { v.col_ix(i, ui.Box {}) { mut v =>
+                        for i in 0..GLIDES.len() { v.col_ix(i, ui.Box { w: .Hug }) { mut v =>
                             let on = m.positions.glide == GLIDES[i].0
                             value_button(mut v, "way", GLIDES[i].2, GLIDES[i].1, if on { .On } else { .Plain }, if i < 2 { 58.0 } else { 34.0 }, 20.0, ui.Font.aligned(11.0, 0, .Center), ask_position(.Glide { beats: GLIDES[i].0 }))
                             v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")

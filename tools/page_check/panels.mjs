@@ -220,7 +220,7 @@ export const PANELS = [
     ({ name: 'crossfader in the ' + place, open: ['Put track on side A of the crossfader', command], after: [command, 'Take track off the crossfader'] })),
   toggled('loudness', 'Loudness'),
   toggled('mixes', 'Mixes of the song'),
-  { name: 'macro positions', open: [{ menu: 'Drums volume' }, { click: 'Move with a macro…' }, { click: 'New macro' }, { press: 'Escape' }, 'Macros: Positions…', { click: 'Keep this position' }, { press: 'Enter' }], after: ['Macros: Positions…', 'Effects of the track', undo, undo] },
+  { name: 'macro positions', open: [{ menu: 'Melody volume' }, { click: 'Move with a macro…' }, { click: 'New macro' }, { press: 'Escape' }, 'Macros: Positions…', { click: 'Keep this position' }, { press: 'Enter' }], after: ['Macros: Positions…', 'Effects of the track', undo, undo] },
   panel('takes', 'Names, order and cuts of takes'),
   toggled('meters', 'Meters'),
   toggled('ideas', 'Ideas'),
