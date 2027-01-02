@@ -84,8 +84,6 @@ pub struct Prefs {
     pub notes: NoteNames = NoteNames {}
     /// Active custom theme key or share text (empty for standard themes), and any readability note.
     pub own_key: str = ""
-    /// The theme that is on, or what an own one is based on.
-    pub shown: Theme = .Light
     pub own_note: str = ""
     pub parts: PrefParts = PrefParts {}
 }

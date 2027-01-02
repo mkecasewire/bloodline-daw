@@ -1745,7 +1745,7 @@ dB; and 31 bands of the spectrum from 20 Hz to 20 kHz in dB. −120 is silence. 
 after it are measured, after the main fader and without the metronome. Playing from 0 s starts again, by a play, a seek or a count-in; loops and other seeks
 continue. `bl_measure` allocates, `bl_render` does not. Without a measurement there is only a check in each render step.
 
-`bl_watched` writes 70 numbers (937 for Phase fit, 134 for a Vocoder, 74 for Rotating speaker, 79 for Sing back, 72 for the gate, 71 for Bad line, 71 for Wooden body, 71 for Chorus, Flanger and Phaser, 101 for Bass and air, 263 for a Transient shaper, 118 for Make room, 72 for Glue, 73 for Distortion, 72 for Deep end, 74 for Throw, 94 for Width) about the effect that is open in the app: the most it turned down since the last call, in dB,
+`bl_watched` writes 70 numbers (937 for Phase fit, 82 for Dynamic EQ, 76 for Resonators, 134 for a Vocoder, 74 for Rotating speaker, 79 for Sing back, 72 for the gate, 71 for Bad line, 71 for Wooden body, 71 for Chorus, Flanger and Phaser, 101 for Bass and air, 263 for a Transient shaper, 118 for Make room, 72 for Glue, 73 for Distortion, 72 for Deep end, 74 for Throw, 94 for Width) about the effect that is open in the app: the most it turned down since the last call, in dB,
 and the peak of the sound it goes by, which is another track's if it follows one; the level before and after it over 300 ms, and the
 loudness before and after over three seconds, −120 until those have passed; then 31 bands from 20 Hz to 20 kHz before it
 and 31 after it, and the peaks before and after it since the last call. Levels are in dB, −120 for silence. Only one effect is watched; the app asks the host for it with request 227 when
@@ -1757,8 +1757,7 @@ For Resonators (27) six more follow, how loud each of the six is ringing now, on
 For Phase fit (53) 386 more follow, added up since the last call and only while it follows a track (`fx.PhaseEar`): the seconds in which both could be heard,
 the distance between two frequencies in Hz, then for 96 frequencies from the fourth on the energy of its sound, that of the other
 track, and the real and imaginary part of the two together. `app/phase_fit.blood` adds them up over eight seconds, and `fx.best_phase_fit`
-finds the settings with the most low end from them, without any audio in the app.
-For Deep end (59) two more follow: the level of the tone that it adds in this moment, in dB, and its frequency in Hz, 0 without one. `app/deep_end_line_show.blood` draws it. Behind them come 481 numbers for the picture: 1 if there was a
+finds the settings with the most low end from them, without any audio in the app. Behind them come 481 numbers for the picture: 1 if there was a
 strong hit since the last call, then 240 points of its sound and 240 of the other track around the last one, below 1 kHz at about 6 kHz, 80 of them
 before the hit. `fx.phase_fitted` puts the settings on them for `app/phase_fit_two_show.blood`.
 For a Vocoder (21) 64 more follow, the most since the last call in dB: 32 bands of the shape that the voice gives after **Shift** and
@@ -1776,16 +1775,15 @@ For Chorus, Flanger and Phaser one more follows: where the left side is in its r
 the picture at that place, goes on by the rate for at most a tenth of a second until the next report, and rests in silence. Above 8 rounds
 a second it shows both ends and does not move.
 For Bass and air (`catalog.WARMTH`) 31 more follow: the spectrum in dB of only what it adds, as loud as it is heard. `app/bass_air_bars_show.blood` draws it.
-
 For a Transient shaper (14) 193 more follow (`fx.HitEar`): how many steps of 2 ms passed since the last call, then for the newest 64 of them, the
 oldest first, the level before and after it in dB and the share of Attack in the change, from 0 to 1. `app/transient_hits_show.blood` finds the hits in them.
 For Make room (40) 48 more follow: the level of the other track in each of its 24 bands from 40 Hz to 16 kHz, in dB, then how far
 each of those bands is turned down, in dB. Without the other track the cuts are 0. `app/make_room_areas_show.blood` draws them.
+For Deep end (59) two more follow: the level of the tone that it adds in this moment, in dB, and its frequency in Hz, 0 without one. `app/deep_end_line_show.blood` draws it.
 For Glue 2 more follow: the most that the middle and the sides lost since the last call, in dB, the same twice without Mid/side.
 `app/glue_needle_show.blood` draws them.
 For Distortion (`catalog.DISTORTION`) three more follow: how loud each of its bands makes the sound over about 150 ms, in dB, before the
 tone after the bend and with the level match, output and mix. `app/distortion_bands_show.blood` draws them.
-
 For Throw (63) four more follow, since the last call: how far it was open, from 0 to 1, by hand, automation or notes; the peak of its echo and
 room as they are heard, in dB; and for the word that it threw by itself, how many seconds ago that ended and how long it was, 0 for none.
 `app/throw_moments_show.blood` draws the last eight seconds from them.
