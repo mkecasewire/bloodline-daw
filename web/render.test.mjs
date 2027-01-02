@@ -107,6 +107,10 @@ function trackingInk(letter = 5) {
   const sets = {}
   const target = {
     canvas: { style: {} }, calls, sets,
+    createLinearGradient: (...args) => {
+      calls.push(['createLinearGradient', ...args])
+      return { addColorStop() {} }
+    },
     measureText: (text) => ({
       width: letter * text.length,
       actualBoundingBoxLeft: -1, actualBoundingBoxAscent: 8, actualBoundingBoxRight: letter * text.length, actualBoundingBoxDescent: 2,
@@ -227,6 +231,45 @@ test('Canvas 2D fills a triangle from its three corners', async (t) => {
   draw({ quads: new Uint8Array(0), count: 0, clips: new Uint8Array(0), clipCount: 0, strokes: new Uint8Array(0), strokeCount: 0, tris, triCount: 1, runs: [] }, 500, 500, 1)
   assert.equal(back.calls.filter(([name]) => name === 'fill').length, 1)
   assert.deepEqual(back.calls.filter(([name]) => name === 'moveTo' || name === 'lineTo'), [['moveTo', 10, 30], ['lineTo', 30, 30], ['lineTo', 20, 10]])
+})
+
+test('a filled triangle is painted', async (t) => {
+  set(t, 'location', { search: '' })
+  const { NO_CLIP, TRI } = await import('./blood-ui/abi.js')
+  const back = trackingInk()
+  const canvas = { getContext: () => back, cloneNode: () => canvas, replaceWith() {} }
+  const [, draw] = await renderer(canvas, () => {})
+  const tris = new Uint8Array(STRIDE.tri)
+  const d = new DataView(tris.buffer)
+  d.setFloat32(TRI.a, 10, true); d.setFloat32(TRI.a + 4, 10, true)
+  d.setFloat32(TRI.b, 40, true); d.setFloat32(TRI.b + 4, 10, true)
+  d.setFloat32(TRI.c, 25, true); d.setFloat32(TRI.c + 4, 40, true)
+  d.setUint32(TRI.clip, NO_CLIP, true)
+  for (const off of [TRI.inkA, TRI.inkB, TRI.inkC]) {
+    ;[0, 0, 1, 1].forEach((v, k) => d.setUint16(off + 2 * k, encodeHalf(v), true))
+  }
+  draw({ quads: new Uint8Array(0), count: 0, clips: new Uint8Array(0), clipCount: 0, strokes: new Uint8Array(0), strokeCount: 0, tris, triCount: 1, runs: [] }, 500, 500, 1)
+  assert.equal(back.calls.filter(([name]) => name === 'fill').length, 1)
+})
+
+test('a triangle whose wash fades with height is filled with a gradient', async (t) => {
+  set(t, 'location', { search: '' })
+  const { NO_CLIP, TRI } = await import('./blood-ui/abi.js')
+  const back = trackingInk()
+  const canvas = { getContext: () => back, cloneNode: () => canvas, replaceWith() {} }
+  const [, draw] = await renderer(canvas, () => {})
+  const tris = new Uint8Array(STRIDE.tri)
+  const d = new DataView(tris.buffer)
+  d.setFloat32(TRI.a, 10, true); d.setFloat32(TRI.a + 4, 10, true)
+  d.setFloat32(TRI.b, 40, true); d.setFloat32(TRI.b + 4, 10, true)
+  d.setFloat32(TRI.c, 25, true); d.setFloat32(TRI.c + 4, 40, true)
+  d.setUint32(TRI.clip, NO_CLIP, true)
+  ;[0, 0, 1, 0.26].forEach((v, k) => d.setUint16(TRI.inkA + 2 * k, encodeHalf(v), true))
+  ;[0, 0, 1, 0.26].forEach((v, k) => d.setUint16(TRI.inkB + 2 * k, encodeHalf(v), true))
+  ;[0, 0, 1, 0.02].forEach((v, k) => d.setUint16(TRI.inkC + 2 * k, encodeHalf(v), true))
+  draw({ quads: new Uint8Array(0), count: 0, clips: new Uint8Array(0), clipCount: 0, strokes: new Uint8Array(0), strokeCount: 0, tris, triCount: 1, runs: [] }, 500, 500, 1)
+  assert.equal(back.calls.filter(([name]) => name === 'createLinearGradient').length, 1)
+  assert.equal(back.calls.filter(([name]) => name === 'fill').length, 1)
 })
 
 test('consecutive plain line strokes reuse strokeStyle, lineWidth and lineCap', async (t) => {

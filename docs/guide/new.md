@@ -840,9 +840,9 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   songs…](app) See [Finish a mix for release](finish.md).
 - **Compare your mix with a finished song.** Drop a song on the open reference panel, play your mix and press **Q** to switch at the same
   loudness. [Reference songs…](app) See [Measure, check and compare a mix](check-mix.md).
-- **Match the sound of a song you like.** Compare your mix with a finished song and get settings for an equaliser, a
-  compressor and a [limiter](words.md#limiter) that bring it closer. [Match a song…](app) See [Measure, check and compare a
-  mix](check-mix.md).
+- **Match the sound of a song you like.** Compare your mix with a finished song, see both tone curves and how far they
+  still differ, and get settings for an equaliser, a compressor and a [limiter](words.md#limiter) that bring it closer.
+  [Match a song…](app) See [Measure, check and compare a mix](check-mix.md).
 - **Hear your mix on a phone or in a car.** **As on** in **Meters** plays it as on a phone, a laptop or a kitchen
   radio, in a car, a large room or a club, on earphones or with one ear. **Shift+Q** goes from one to the next, and a
   line says what to listen for. It is only for listening and never in an export. [Meters](app) See

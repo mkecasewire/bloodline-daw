@@ -9,7 +9,7 @@ priv const MATCH_CONTROL: u32 = 167
 
 /// What the buttons of the panel ask for.
 @derive(Copy)
-pub enum MatchAction { Ignore, Open, Goal { index: u32 }, ChooseFile, Amount { percent: u32 }, Start, Replace, Keep, Stop, Before, After, Quiet, Add, Again }
+pub enum MatchAction { Ignore, Open, Goal { index: u32 }, ChooseFile, Amount { percent: u32 }, Chart { event: poraui.ChartEvent }, Start, Replace, Keep, Stop, Before, After, Quiet, Add, Again }
 
 /// How far the matching job has come. `Mixing` renders the song, `Working` measures and fits the settings.
 @derive(Copy, Eq)
@@ -61,6 +61,10 @@ pub struct MatchSong {
     placed: bool = false
     /// Plain-English reason why the last run failed or was refused.
     pub problem: str = ""
+    /// What the tone chart is looking at.
+    pub chart: poraui.ChartState = poraui.ChartState.new()
+    /// How much the last finished match was fitted at.
+    pub fitted: u32 = 75
 }
 
 priv const MATCH_GOALS: [(str, str); 5] = [
@@ -90,10 +94,11 @@ pub fn Model.on_match(mut m: Model, action: MatchAction) {
             m.match_song.problem = ""
             m.ask(MATCH_CONTROL, 1.0)
         }
-        .Amount { percent } => if stage is .Settings && percent >= 1 && percent <= 100 {
+        .Amount { percent } => if (stage is .Settings | .Ready) && percent <= 100 {
             m.match_song.percent = percent
         }
-        .Start | .Replace | .Keep if stage is .Settings => {
+        .Chart { event } => m.match_song.chart.apply(event)
+        .Start | .Replace | .Keep if stage is .Settings | .Ready => {
             if m.taking() { m.match_song.problem = stop_first("match the song"); return }
             if m.match_song.goal == 4 && m.match_song.file_name.is_empty() {
                 m.match_song.problem = "Choose a song file first, or pick a built-in goal."
@@ -204,6 +209,10 @@ fn Model.match_main(m: Model) -> Option<f64> {
 /// Only replaces the effects that were agreed on when the match began, leaving all others on Main untouched.
 pub fn Model.apply_match(mut m: Model) {
     if !(m.match_song.stage is .Ready) || m.match_song.report.len() != MATCH_REPORT || m.match_placed() { return }
+    if m.match_song.percent != m.match_song.fitted {
+        m.match_song.problem = "Press Start to fit this amount."
+        return
+    }
     let gone = m.match_replaced()
     if m.song.project().main_effects.view_of().any({ d => gone.contains(d.id) && !m.match_song.replacing.contains(d) }) {
         m.match_song.problem = "The effects to replace were changed since. Choose Change settings and start again."
@@ -283,6 +292,7 @@ pub fn Model.match_report(mut m: Model, state: u32, values: [f64], text: str) ->
         3 => {
             if values.len() != MATCH_REPORT { return false }
             m.match_song.stage = .Ready
+            m.match_song.fitted = m.match_song.percent
             m.match_song.report = [x for x in values]
             // The words speak of the mix as it is heard.
             m.match_song.report[M_MIX_LUFS] += m.match_song.main_db
@@ -380,24 +390,29 @@ pub fn match_control_lines(report: [f64], main: Option<f64>, by_hand: bool) -> V
     lines
 }
 
-priv const MATCH_W: f64 = 520.0
-priv const MATCH_H: f64 = 360.0
-priv const MATCH_INNER: f64 = MATCH_W - 32.0
+priv const MATCH_W: f64 = 540.0
+priv const MATCH_H: f64 = 560.0
+
+fn match_panel_size(m: Model) -> (f64, f64) {
+    (std.f64.min(MATCH_W, std.f64.max(280.0, m.w - 16.0)), std.f64.min(MATCH_H, std.f64.max(280.0, m.h - 16.0)))
+}
 
 /// Draws the "Match a song" panel.
 pub fn draw_match(mut v: ui.View<Msg>, m: Model) {
-    panel(mut v, m, (m.w - MATCH_W) / 2.0, (m.h - MATCH_H) / 2.0, MATCH_W, MATCH_H) { mut v =>
+    let (w, h) = match_panel_size(m)
+    let inner = w - 32.0
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
         v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             v.rect("inside", ui.Box { w: .Fill, h: .Fill })
             v.on_click(Msg.Match { action: .Ignore })
             v.decorative()
             v.stack("page", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                write(mut v, "Match a song", 16.0, 14.0, MATCH_INNER, 18.0, TEXT, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
-                write(mut v, "Brings your mix closer to a goal or a song file. Nothing from the file is saved.", 16.0, 36.0, MATCH_INNER, 15.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+                write(mut v, "Match a song", 16.0, 14.0, inner, 18.0, TEXT, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
+                write(mut v, "Brings your mix closer to a goal or a song file. Nothing from the file is saved.", 16.0, 36.0, inner, 15.0, DIM_TEXT, ui.Font.sized(11.0, 0))
                 match m.match_song.stage {
-                    .Settings => match_settings(mut v, m)
-                    .Mixing | .Working => match_progress(mut v, m.match_song)
-                    .Ready => match_result(mut v, m)
+                    .Settings => match_settings(mut v, m, inner)
+                    .Mixing | .Working => match_progress(mut v, m.match_song, inner)
+                    .Ready => match_result(mut v, m, inner)
                 }
             }
             v.col("buttons", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0) }) { mut v =>
@@ -426,13 +441,14 @@ priv fn match_buttons(mut v: ui.View<Msg>, ms: MatchSong, placed: bool) {
     let (label, action): (str, MatchAction) = match stage {
         .Settings => ("Start", .Start)
         .Mixing | .Working => ("Stop", .Stop)
+        .Ready if ms.percent != ms.fitted => ("Start", .Start)
         .Ready => ("Add to Main", .Add)
     }
     button(mut v, "main", label, if placed { .Off } else if stage is .Settings | .Ready { .On } else { .Plain }, 96.0, 26.0, false, Msg.Match { action })
     if placed { v.describe(ui.DISABLED, "") }
 }
 
-priv fn match_settings(mut v: ui.View<Msg>, m: Model) {
+priv fn match_settings(mut v: ui.View<Msg>, m: Model, inner: f64) {
     let ms = m.match_song
     let small = ui.Font.sized(11.0, 0)
     write(mut v, "Goal", 16.0, 74.0, 70.0, 15.0, TEXT, small)
@@ -441,18 +457,20 @@ priv fn match_settings(mut v: ui.View<Msg>, m: Model) {
     } else {
         MATCH_GOALS[ms.goal.to_u64()].1
     }
-    write(mut v, desc, 86.0, 102.0, MATCH_INNER - 70.0, 15.0, DIM_TEXT, small)
+    write(mut v, desc, 86.0, 102.0, inner - 70.0, 15.0, DIM_TEXT, small)
     write(mut v, "Amount", 16.0, 140.0, 70.0, 15.0, TEXT, small)
-    let how = if ms.percent == 100 { "Applies the full suggestion." } else { "Moves ${ms.percent}% of the way toward the goal." }
-    write(mut v, how, 86.0, 166.0, MATCH_INNER - 70.0, 15.0, DIM_TEXT, small)
+    write(mut v, "How much", 16.0, 168.0, 80.0, 15.0, TEXT, small)
+    write(mut v, "${ms.percent}%", inner - 28.0, 168.0, 44.0, 15.0, TEXT, small)
+    let how = if ms.percent == 0 { "Nothing changes." } else if ms.percent == 100 { "Applies the full suggestion." } else { "Moves ${ms.percent}% of the way toward the goal." }
+    write(mut v, how, 16.0, 214.0, inner, 15.0, DIM_TEXT, small)
     if ms.asking {
         let found = if m.matched_before().is_empty() { "Main already has an equaliser, a compressor and a limiter in a row." } else { "You have changed the effects that the last match put on Main." }
         let ask = [found, "Replace them, if they come from an earlier match and you need them no more.", "Keep them, if they are your own. The new ones then go behind them."]
-        for i in 0..3u64 { write(mut v, ask[i], 16.0, 200.0 + i.to_f64() * 17.0, MATCH_INNER, 15.0, TEXT, small) }
+        for i in 0..3u64 { write(mut v, ask[i], 16.0, 250.0 + i.to_f64() * 17.0, inner, 15.0, TEXT, small) }
     }
     let lines = ms.problem.split("\n")
     for i in 0..std.num.min(3, lines.len()) {
-        write(mut v, lines[i], 16.0, 200.0 + i.to_f64() * 15.0, MATCH_INNER, 15.0, RED, small)
+        write(mut v, lines[i], 16.0, 250.0 + i.to_f64() * 15.0, inner, 15.0, RED, small)
     }
     placed(mut v, "goals", 86.0, 68.0) { mut v => v.row("row", ui.Box { gap: 5.0 }) { mut v =>
         for i in 0..MATCH_GOALS.len() { v.col_ix(i, ui.Box { w: .Hug, h: .Hug }) { mut v =>
@@ -466,38 +484,49 @@ priv fn match_settings(mut v: ui.View<Msg>, m: Model) {
             match_btn(mut v, "$percent%", if ms.percent == percent { .On } else { .Plain }, 92.0, .Amount { percent })
         } }
     } }
+    placed(mut v, "how-much", 16.0, 184.0) { mut v => draw_match_how_much(mut v, m, inner) }
 }
 
-priv fn match_progress(mut v: ui.View<Msg>, ms: MatchSong) {
+priv fn match_progress(mut v: ui.View<Msg>, ms: MatchSong, inner: f64) {
     let small = ui.Font.sized(11.0, 0)
     let mixing = ms.stage is .Mixing
     let step = if mixing { "Step 1 of 2: mixing your song, ${(ms.progress * 100.0).to_u32()}%" } else { "Step 2 of 2: measuring and fitting settings" }
-    write(mut v, step, 16.0, 96.0, MATCH_INNER, 15.0, TEXT, small)
-    block(mut v, 16.0, 118.0, MATCH_INNER, 4.0, rgb(BASE))
-    block(mut v, 16.0, 118.0, MATCH_INNER * if mixing { ms.progress * 0.5 } else { 0.5 + ms.progress * 0.5 }, 4.0, rgb(LINK))
-    write(mut v, "Everything happens on this computer. You can close this or click Stop at any time.", 16.0, 134.0, MATCH_INNER, 15.0, DIM_TEXT, small)
+    write(mut v, step, 16.0, 96.0, inner, 15.0, TEXT, small)
+    block(mut v, 16.0, 118.0, inner, 4.0, rgb(BASE))
+    block(mut v, 16.0, 118.0, inner * if mixing { ms.progress * 0.5 } else { 0.5 + ms.progress * 0.5 }, 4.0, rgb(LINK))
+    write(mut v, "Everything happens on this computer. You can close this or click Stop at any time.", 16.0, 134.0, inner, 15.0, DIM_TEXT, small)
 }
 
-priv fn match_result(mut v: ui.View<Msg>, m: Model) {
+priv fn match_result(mut v: ui.View<Msg>, m: Model, inner: f64) {
     let ms = m.match_song
     if ms.report.len() != MATCH_REPORT { return }
     let small = ui.Font.sized(11.0, 0)
     let diff = match_diff_words(ms.report, ms.goal)
-    write(mut v, diff, 16.0, 64.0, MATCH_INNER, 15.0, TEXT, small)
+    write(mut v, diff, 16.0, 58.0, inner, 15.0, TEXT, small)
+    let pairs = match_pair_lines(ms.report)
+    for i in 0..3u64 { write(mut v, pairs[i], 16.0, 230.0 + i.to_f64() * 16.0, inner, 15.0, TEXT, small) }
+    write(mut v, "How much", 16.0, 280.0, 80.0, 15.0, TEXT, small)
+    write(mut v, "${ms.percent}%", inner - 28.0, 280.0, 44.0, 15.0, TEXT, small)
     let lines = match_control_lines(ms.report, m.match_main(), !m.main_free())
     let shown = std.num.min(8, lines.len())
     for i in 0..shown {
-        write(mut v, lines[i], 16.0, 88.0 + i.to_f64() * 17.0, MATCH_INNER, 15.0, DIM_TEXT, small)
+        write(mut v, lines[i], 16.0, 324.0 + i.to_f64() * 15.0, inner, 15.0, DIM_TEXT, small)
     }
-    write(mut v, "Both play at the same loudness so you hear the change in sound.", 16.0, 274.0, MATCH_INNER, 15.0, DIM_TEXT, small)
+    write(mut v, "Both play at the same loudness so you hear the change in sound.", 16.0, 478.0, inner, 15.0, DIM_TEXT, small)
     if m.match_placed() {
-        write(mut v, "Done. The three effects are on Main. Undo takes them off again.", 16.0, 292.0, MATCH_INNER, 15.0, TEXT, small)
+        write(mut v, "Done. The three effects are on Main. Undo takes them off again.", 16.0, 494.0, inner, 15.0, TEXT, small)
     } else if !ms.problem.is_empty() {
-        write(mut v, ms.problem, 16.0, 292.0, MATCH_INNER, 15.0, RED, small)
+        write(mut v, ms.problem, 16.0, 494.0, inner, 15.0, RED, small)
+    } else if ms.percent != ms.fitted {
+        write(mut v, "Press Start to fit this amount.", 16.0, 494.0, inner, 15.0, RED, small)
     } else if ms.revision != m.song.revision() {
-        write(mut v, "The song has changed since this was measured.", 16.0, 292.0, MATCH_INNER, 15.0, RED, small)
+        write(mut v, "The song has changed since this was measured.", 16.0, 494.0, inner, 15.0, RED, small)
     }
-    placed(mut v, "listen", 16.0, 240.0) { mut v => v.row("row", ui.Box { gap: 6.0 }) { mut v =>
+    placed(mut v, "tones", 16.0, 76.0) { mut v =>
+        v.col("chart", ui.Box { w: px(inner), h: px(148.0) }) { mut v => draw_match_chart(mut v, m, inner) }
+    }
+    placed(mut v, "how-much", 16.0, 296.0) { mut v => draw_match_how_much(mut v, m, inner) }
+    placed(mut v, "listen", 16.0, 450.0) { mut v => v.row("row", ui.Box { gap: 6.0 }) { mut v =>
         match_btn(mut v, "Hear before", if ms.heard == 1 { .On } else { .Plain }, 92.0, .Before)
         match_btn(mut v, "Hear after", if ms.heard == 2 { .On } else { .Plain }, 92.0, .After)
         match_btn(mut v, "Stop listening", if ms.heard == 0 { .Off } else { .Plain }, 104.0, .Quiet)

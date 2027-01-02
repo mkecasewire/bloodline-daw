@@ -145,6 +145,15 @@ function triBox(floats, i) {
   return [left, top, Math.max(...xs) + 1 - left, Math.max(...ys) + 1 - top]
 }
 
+/** The box around a triangle, as `[x, y, w, h]`, with a pixel of room for its smooth edge. */
+function triBox(floats, i) {
+  const at = i * TRI_WORDS
+  const xs = [floats[at], floats[at + 2], floats[at + 4]]
+  const ys = [floats[at + 1], floats[at + 3], floats[at + 5]]
+  const left = Math.min(...xs) - 1, top = Math.min(...ys) - 1
+  return [left, top, Math.max(...xs) + 1 - left, Math.max(...ys) + 1 - top]
+}
+
 const sameWords = (a, b, size) => (i, j) => {
   for (let k = 0, x = i * size, y = j * size; k < size; k++) if (a[x + k] !== b[y + k]) return false
   return true
@@ -181,7 +190,7 @@ function runSum(r, words) {
 
 /** For each square of the page a number made from everything in it, in order, or null when something has no clear place. */
 function cells(frame, layer, columns, rows, scale) {
-  const { quads, strokes, tris, runs } = frame
+  const { quads, strokes, tris, runs, tris } = frame
   const sums = new Int32Array(columns * rows)
   const add = (sum, x, y, w, h) => {
     if (!Number.isFinite(x + y + w + h)) return false
@@ -198,6 +207,7 @@ function cells(frame, layer, columns, rows, scale) {
   }
   const floats = new Float32Array(quads.buffer), lines = new Float32Array(strokes.buffer)
   const corners = frame.tris ? new Float32Array(frame.tris.buffer) : null
+  const corners = tris ? new Float32Array(tris.buffer) : null
   for (const i of frame.quadsOf[layer]) {
     const at = i * WORDS, r = at + QUAD.rect / 4
     // What reaches out of its box is painted with every part, so all of the page depends on it.
@@ -209,6 +219,7 @@ function cells(frame, layer, columns, rows, scale) {
   const corners = tris ? new Float32Array(tris.buffer) : new Float32Array(0)
   for (const i of frame.trisOf?.[layer] ?? []) if (!add(sumOf(tris, i * TRI_WORDS, TRI_WORDS), ...triBox(corners, i))) return null
   if (corners) for (const i of frame.trisOf[layer]) if (!add(sumOf(frame.tris, i * TRI_WORDS, TRI_WORDS), ...triBox(corners, i))) return null
+  if (tris && frame.trisOf) for (const i of frame.trisOf[layer]) if (!add(sumOf(tris, i * TRI_WORDS, TRI_WORDS), ...triBox(corners, i))) return null
   const words = new Float32Array(17)
   for (const i of frame.runsOf[layer]) if (!add(runSum(runs[i], words), runs[i].x, runs[i].y, runs[i].w, runs[i].h)) return null
   return sums
@@ -281,12 +292,15 @@ export function createChanges(now = () => performance.now(), close = 0) {
       if (frame.tris) bytes(tris).set(bytes(frame.tris).subarray(0, 4 * tris.length))
       const tris = new Uint32Array(triCount * TRI_WORDS)
       bytes(tris).set(bytes(frame.tris).subarray(0, 4 * tris.length))
+      const tris = new Uint32Array(triCount * TRI_WORDS)
+      bytes(tris).set(bytes(frame.tris).subarray(0, 4 * tris.length))
       last = {
         keys, quads, clips, strokes, tris, runs, cells: [null, null], boxes: [null, null],
         quadsOf: sorted(count, (i) => quads[i * WORDS + QUAD.flags / 4] & QUAD_OVERLAY),
         trisOf: sorted(triCount, (i) => tris[i * TRI_WORDS + TRI.meta / 4 + 1] & QUAD_OVERLAY),
         strokesOf: sorted(strokeCount, (i) => strokes[i * STROKE_WORDS + STROKE.meta / 4 + 2] & QUAD_OVERLAY),
         trisOf: sorted(triCount, (i) => tris[i * TRI_WORDS + TRI.meta / 4 + 1] & QUAD_OVERLAY),
+        trisOf: sorted(triCount, (i) => tris[i * TRI_WORDS + TRI.flags / 4] & QUAD_OVERLAY),
         runsOf: sorted(runs.length, (i) => runs[i].overlay),
       }
       // Never the array that `last` holds now: after `forget` it would be written over, and the next change would not be seen.
@@ -363,11 +377,14 @@ export function createChanges(now = () => performance.now(), close = 0) {
       const drawn = last.strokesOf[layer].filter((i) => touches(...strokeBox(lines, strokes, i)))
       const corners = new Float32Array(tris.buffer)
       const faces = last.trisOf[layer].filter((i) => touches(...triBox(corners, i)))
+      const corners = new Float32Array(tris.buffer)
+      const filled = last.trisOf[layer].filter((i) => touches(...triBox(corners, i)))
       return {
         ...frame, runs: last.runsOf[layer].map((i) => runs[i]).filter((r) => touches(r.x, r.y, r.w, r.h)),
         quads: pick(quads, some, WORDS), count: some.length, tris: pick(tris, filled, TRI_WORDS), triCount: filled.length,
         strokes: pick(strokes, drawn, STROKE_WORDS), strokeCount: drawn.length,
         tris: pick(tris, faces, TRI_WORDS), triCount: faces.length,
+        tris: pick(tris, filled, TRI_WORDS), triCount: filled.length,
       }
     },
   }
