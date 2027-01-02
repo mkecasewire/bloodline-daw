@@ -1,0 +1,113 @@
+/// The picture of the bitcrusher: a wave made of dots. Fewer bits leave fewer heights for them, a lower rate makes them wider.
+/// The effect itself makes the wave.
+namespace app;
+
+/// One value that the bitcrusher holds: where it begins and how long it lasts as parts of the picture, and its height from -1 to 1.
+@derive(Copy)
+pub struct CrusherDot { at: f64, wide: f64, height: f64 }
+
+// The least width of a dot with a gap beside it, and the least distance between the rows of the field, in pixels.
+priv const CRUSHER_GAPPED: f64 = 4.0
+priv const CRUSHER_ROW: f64 = 8.0
+priv const CRUSHER_TALL: f64 = 4.0
+
+/// How high the wave of the picture is: as loud as what goes into the effect now, or the wave at rest in silence. Half decibels are
+/// enough, and a sound that stays as loud then draws nothing new.
+pub fn Model.crusher_peak(m: Model, device: u32) -> f64 {
+    let db = if m.effect_meters.device == device { m.effect_meters.at(LEVEL_IN) } else { SILENT }
+    if db <= SILENT { return fx.PICTURE_PEAK }
+    // A sine is 3 dB higher at its top than its level.
+    std.f64.min(1.0, std.f64.pow(10.0, (std.f64.round(2.0 * db) / 2.0 + 3.01) / 20.0))
+}
+
+/// The values that a bitcrusher with settings `p` holds during the picture, without what Mix leaves of the smooth sound. None with Mix at 0.
+pub fn crusher_dots(p: [f64], rate: f64, peak: f64) -> Vec<CrusherDot> {
+    if p[catalog.CRUSH_MIX] <= 0.0 { return [] }
+    let all = p.to_vec()
+    all[catalog.CRUSH_MIX] = 100.0
+    let wave = fx.picture_crushed(all, rate, peak)
+    let n = wave.len().to_f64()
+    let each = std.f64.max(1.0, rate / std.f64.max(catalog.CRUSH_MIN_RATE, p[catalog.CRUSH_RATE]))
+    let out: Vec<CrusherDot> = []
+    let from: f64 = 0.0
+    while from < n - 0.001 {
+        // A value is taken with the first frame that is due.
+        let i = std.num.min(wave.len() - 1, std.f64.ceil(from - 0.000001).to_u64())
+        out.push(CrusherDot { at: from / n, wide: std.f64.min(each, n - from) / n, height: wave[i] })
+        from = each * out.len().to_f64()
+    }
+    out
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+priv fn crusher_seeded(i: u64) -> f32 {
+    let s = std.f32.sin(i.to_f32() * 12.9898 + 78.233) * 43758.5453
+    let f = s - std.f32.floor(s)
+    if std.f32.is_finite(f) { f } else { 0.5 }
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+// One cell of `photo_dither`: its dot is on where the light is over the threshold of the cell, and every fifth has the accent.
+priv fn crusher_cell(mut v: ui.View<Msg>, gx: u64, gy: u64, x: f64, y: f64, w: f64, h: f64, lum: f32, ink: ui.Color, accent: ui.Color, off: ui.Color) {
+    let threshold = crusher_seeded(gx * 8u64 + gy) * 0.55 + 0.22
+    block(mut v, x, y, w, h, if lum > threshold { if (gx + gy) % 5u64 == 0u64 { accent } else { ink } } else { off })
+}
+
+/// Draws the picture for a bitcrusher `x`, with its settings as they sound now, in a box of `w` by `h`.
+pub fn draw_bitcrusher(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let g = Plot { w, h, x: PLOT_X, y: PLOT_Y, wide: w - PLOT_X - 8.0, high: h - PLOT_Y - 20.0, on: x.on }
+    let peak = m.crusher_peak(x.id)
+    let mix = std.f64.clamp(x.params[catalog.CRUSH_MIX] / 100.0, 0.0, 1.0)
+    for (value, text) in [(1.0f64, "0 dB"), (0.0, ""), (-1.0, "0 dB")] { rung(mut v, g, wave_part(value), text) }
+    effect_line(mut v, "before", g, [(g.across(i.to_f64() / 200.0), g.down(wave_part(peak * std.f64.sin(std.f64.TAU * i.to_f64() / 100.0)))) for i in 0..201u64], FILL, 1.0)
+    let dots = crusher_dots(x.params, m.rate(), peak)
+    if !dots.is_empty() {
+        v.stack("dots", ui.Box { w: .Fill, h: .Fill }) { mut v => crusher_field(mut v, g, x.params[catalog.CRUSH_BITS], dots, mix) }
+    }
+    if mix < 1.0 {
+        // What comes out of the effect, which the dots take over from as Mix goes up.
+        let wave = fx.picture_crushed(x.params, m.rate(), peak)
+        let last = std.num.min(wave.len(), STROKES) - 1
+        let line = [(g.across(i.to_f64() / last.to_f64()).to_f32(), g.down(wave_part(wave[i * (wave.len() - 1) / last])).to_f32()) for i in 0..last + 1]
+        let ink = rgb(g.ink(LINK)).with_alpha((1.0 - mix).to_f32())
+        v.canvas_static("after", ui.Size { w: g.w.to_f32(), h: g.h.to_f32() }, |mut ctx| { trace(mut ctx, line, 2.0, ink) })
+    }
+    legend(mut v, g, "Before", "After")
+}
+
+// The dots of the wave, and between them and the middle a field that gets denser towards the wave.
+priv fn crusher_field(mut v: ui.View<Msg>, g: Plot, bits: f64, dots: [CrusherDot], mix: f64) {
+    let alpha = mix.to_f32()
+    let ink = rgb(g.ink(LINK)).with_alpha(alpha)
+    let soft = rgb(g.ink(LINK)).with_alpha(alpha * 0.45)
+    let accent = rgb(FILL).with_alpha(alpha * 0.7)
+    let off = rgb(RULE).with_alpha(alpha * 0.25)
+    let middle = g.down(wave_part(0.0))
+    // The rows lie on heights that the effect has, as many of them as leave room between two rows.
+    let step = std.f64.abs(g.down(wave_part(1.0)) - middle) / std.f64.exp2(std.f64.clamp(bits - 1.0, 0.0, 23.0))
+    let row = step * std.f64.ceil(CRUSHER_ROW / step)
+    let wide = dots[0].wide * g.wide
+    let group = std.f64.ceil(2.0 * CRUSHER_GAPPED / wide).to_u64()
+    for c in 0..(dots.len() + group - 1) / group {
+        let d = dots[c * group]
+        let tall = std.f64.abs(g.down(wave_part(d.height)) - middle)
+        let end = std.num.min(dots.len(), (c + 1) * group) - 1
+        let w = (dots[end].at + dots[end].wide - d.at) * g.wide - 2.0
+        let r: u64 = 0
+        while r.to_f64() * row < tall - CRUSHER_TALL - 1.0 {
+            let y = r.to_f64() * row
+            crusher_cell(mut v, c, r, g.across(d.at) + 1.0, middle + (if d.height < 0.0 { y } else { -y }) - 1.5, w, 3.0, (0.2 + 0.6 * y / tall).to_f32(), soft, accent, off)
+            r += 1
+        }
+    }
+    // Dots too narrow for a gap lie side by side, and those at one height are one.
+    let gap: f64 = if wide >= CRUSHER_GAPPED { 1.0 } else { 0.0 }
+    let from: u64 = 0
+    for i in 1..dots.len() + 1 {
+        if gap == 0.0 && i < dots.len() && dots[i].height == dots[from].height { continue }
+        let last = dots[i - 1]
+        let y = g.down(wave_part(dots[from].height)) - CRUSHER_TALL / 2.0
+        block(mut v, g.across(dots[from].at), y, (last.at + last.wide - dots[from].at) * g.wide - gap, CRUSHER_TALL, ink)
+        from = i
+    }
+}

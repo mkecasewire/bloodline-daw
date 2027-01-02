@@ -73,6 +73,10 @@ pub fn Model.editor_h(m: Model) -> f64 {
     if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.RESONATORS && m.h < LOW_H {
         return 1.0 + TABS_H + TITLE_H + RESON_ROWS * CELL_H
     }
+    // More rows are fewer columns, which leave room for the picture and the meter.
+    if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.SPACE && m.w >= 1056.0 && (m.w < 1400.0 || m.h < LOW_H) {
+        return 1.0 + TABS_H + TITLE_H + (if m.w < 1400.0 { 6.0 } else { 5.0 }) * CELL_H
+    }
     if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && x.kind == catalog.STEP_FX {
         return 1.0 + TABS_H + TITLE_H + rows_of(step_settings().len(), step_columns(m)).to_f64() * CELL_H + steps_height(m)
     }
@@ -1326,7 +1330,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
                     group(mut v, "box") { mut v =>
                         let chosen = note_choice(m.prefs.notes, x, index, value) ?? choice_text(m.prefs.notes, x.kind, index, value)
                         value_button_with(mut v, "value", if x.kind == catalog.NOTE_RHYTHM { p.name } else { name }, chosen, .Field, choice_w, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: .Choice { index, x: left, y: top } }) { mut v =>
-                            teach(mut v, m, .Setting { id, index }, 0, chosen)
+                            teach(mut v, m, .Setting { id, index }, 0, m.wood_said(x, index, chosen))
                         }
                     }
                 }
@@ -1338,7 +1342,16 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         write(mut v, name, 0.0, 1.0, w * 0.68, 14.0, ink, ui.Font.sized(11.0, 0))
         let what = Editing.Setting { id, index }
         let typing = m.edit is .Some(e) && e.what == what
-        if !typing { write(mut v, if idle { "Off" } else { setting_text(m.prefs.notes, p, value) }, w * 0.5, 1.0, w * 0.5, 14.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Right)) }
+        if !typing {
+            if idle {
+                // Right-aligned "Off" clips the last letter; a left-aligned box holds the whole word.
+                let font = ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
+                let off_w = v.measure_text("Off", font).to_f64()
+                write(mut v, "Off", w - off_w, 1.0, off_w + 3.0, 14.0, ink, font)
+            } else {
+                write(mut v, setting_text(m.prefs.notes, p, value), w * 0.5, 1.0, w * 0.5, 14.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Right))
+            }
+        }
         let at = std.f64.round(w * travel_of(p, value))
         // A setting with a middle fills from there.
         let zero = if p.min < 0.0 && p.max > 0.0 { std.f64.round(w * travel_of(p, 0.0)) } else { 0.0 }
@@ -1351,7 +1364,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         block(mut v, std.f64.clamp(at - 1.0, 0.0, w - 3.0), 18.0, 3.0, 10.0, rgb(TEXT))
         let clear = invisible(mut v)
         v.button_box("press", said, .Fill, .Fill, clear, Msg.Edit { what })
-        describe_slider_about(mut v, travel_of(p, value), m.with_knob(setting_text(m.prefs.notes, p, value), m.setting_control(id, index)), m.about(.Some(.Setting { id, index })))
+        describe_slider_about(mut v, travel_of(p, value), "${m.with_knob(setting_text(m.prefs.notes, p, value), m.setting_control(id, index))}${m.gate_advice(x, index)}", m.about(.Some(.Setting { id, index })))
         for fine in [false, true] {
             for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
                 v.on_key(key, ui.Mods { shift: fine }, Msg.Device { msg: .Nudge { index, up, fine } })

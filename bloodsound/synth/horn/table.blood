@@ -273,14 +273,22 @@ priv fn h2_bode_phase(db: [f32], lo_hz: f64, hi_hz: f64) -> Vec<f32> {
         for _ in 0..n { out.push(0.0) }
         return out
     }
-    let du = std.f64.ln(hi_hz / lo_hz) / (n - 1).to_f64()
+    let m = n - 1
+    let du = std.f64.ln(hi_hz / lo_hz) / m.to_f64()
+    let wt: Vec<f64> = Vec.with_capacity(m)
+    let dd: Vec<f64> = Vec.with_capacity(m)
+    for k in 0..m {
+        let far = k.to_f64() + 0.5
+        let u = 0.5 * far * du
+        let w = if far < 1.0 { 1.0 + std.f64.ln(2.0 / du) } else { -std.f64.ln(std.f64.tanh(u)) }
+        wt.push(w)
+        dd.push((db[k + 1] - db[k]).to_f64() * 0.115129255)
+    }
     for i in 0..n {
         let s: f64 = 0.0
-        for j in 0..(n - 1) {
-            let far = (j.to_f64() + 0.5 - i.to_f64()).abs()
-            let u = 0.5 * far * du
-            let w = if far < 1.0 { 1.0 + std.f64.ln(2.0 / du) } else { -std.f64.ln(std.f64.tanh(u)) }
-            s += (db[j + 1] - db[j]).to_f64() * 0.115129255 * w
+        for j in 0..m {
+            let k = if j >= i { j - i } else { i - j - 1 }
+            s += dd[j] * wt[k]
         }
         out.push((s / std.f64.PI).to_f32())
     }
@@ -406,7 +414,7 @@ pub struct HornV2Table {
     pub ph_coh: Vec<f32> = []
 }
 
-/// Base64-packed per-instrument metadata strings passed to [[HornV2Table.decode]].
+/// Base64-packed per-instrument metadata strings passed to [[h2_decode_step]].
 pub struct HornV2Meta {
     pub body: str = ""
     pub stac: str = ""
@@ -418,152 +426,176 @@ pub struct HornV2Meta {
     pub is_dedicated_mute: bool = false
 }
 
-/// Decodes a `HornV2Table` from base64-packed v2 (304 B) or v4 (604 B) row strings and [[HornV2Meta]].
-pub fn HornV2Table.decode(row_strs: [str], meta: HornV2Meta) -> HornV2Table {
-    let body_b64 = meta.body
-    let stac_b64 = meta.stac
-    let click_b64 = meta.click
-    let breath_b64 = meta.breath
+// Decodes a `HornV2Table` from base64-packed v2 (304 B) or v4 (604 B) row strings and [[HornV2Meta]].
+// Bloodline does it a few rows at a time while a song plays, and keeps the unfinished table here.
+priv struct HornWarm {
+    table: HornV2Table = HornV2Table {}
+    at: u64 = 0
+    last_v: u8 = 255u8
+    part: HornPart = .Blank
+}
+
+@derive(Copy)
+priv enum HornPart { Blank, Rows, Body, Decoded, Polished }
+
+priv const H2_ROWS_STEP: u64 = 24
+
+// True as long as it had something to do. The call after that leaves the table alone.
+priv fn h2_decode_step(row_strs: [str], meta: HornV2Meta, mut w: HornWarm) -> bool {
+    match w.part {
+        .Blank => { h2_blank(row_strs, meta, mut w.table); w.part = .Rows }
+        .Rows => if !h2_decode_rows(row_strs, mut w) { w.part = .Body }
+        .Body => { h2_decode_body(meta, mut w.table); w.part = .Decoded }
+        .Decoded | .Polished => return false
+    }
+    true
+}
+
+priv fn h2_blank(row_strs: [str], meta: HornV2Meta, mut t: HornV2Table) {
     let n = row_strs.len()
-    let raw: Vec<u8> = Vec.filled(H4_ROW_BYTES, 0u8)
     let is_v4 = false
     if n > 0 {
+        let raw: Vec<u8> = Vec.filled(H4_ROW_BYTES, 0u8)
         let g0 = h2_b64_decode_into(row_strs[0], mut raw.items.slice_mut(0, H4_ROW_BYTES))
         is_v4 = g0 >= H4_ROW_BYTES && raw[0] == H4_MAGIC
     }
-    let midi: Vec<f32> = Vec.filled(n, 60.0)
-    let rise_ms: Vec<f32> = Vec.filled(n, 24.0)
-    let psync1: Vec<f32> = Vec.filled(n, 0.3)
-    let psync2: Vec<f32> = Vec.filled(n, 0.1)
-    let scoop_cents: Vec<f32> = Vec.filled(n, 0.0)
-    let rel_sag_cents: Vec<f32> = Vec.filled(n, 0.0)
-    let crest_db: Vec<f32> = Vec.filled(n, 10.0)
-    let psync_ph: Vec<f32> = Vec.filled(if is_v4 { n * H2_NGROUPS } else { 0 }, 0.0)
-    let life_drift: Vec<f32> = Vec.filled(if is_v4 { n } else { 0 }, 0.0)
-    let life_shim: Vec<f32> = Vec.filled(if is_v4 { n } else { 0 }, 0.0)
-    let life_wander: Vec<f32> = Vec.filled(if is_v4 { n } else { 0 }, 0.0)
-    let life_swell: Vec<f32> = Vec.filled(if is_v4 { n } else { 0 }, 0.0)
-    let has_phase: Vec<bool> = Vec.filled(if is_v4 { n } else { 0 }, false)
-    let has_beta: Vec<bool> = Vec.filled(if is_v4 { n } else { 0 }, false)
-    let has_life: Vec<bool> = Vec.filled(if is_v4 { n } else { 0 }, false)
-    let layer_at: Vec<u64> = []
-    let layer_vel: Vec<f32> = []
-    let src_db: Vec<f32> = Vec.filled(if is_v4 { 0 } else { n * H2_GRID }, -110.0)
-    let traj_db: Vec<f32> = Vec.filled(if is_v4 { 0 } else { n * H2_FRAMES * H2_TBANDS }, 0.0)
-    let rel_mult: Vec<f32> = Vec.filled(if is_v4 { 0 } else { n * H2_TBANDS }, 1.0)
-    let src4_db: Vec<f32> = Vec.filled(if is_v4 { n * H4_GRID } else { 0 }, -110.0)
-    let traj4_db: Vec<f32> = Vec.filled(if is_v4 { n * H4_FRAMES * H4_TBANDS } else { 0 }, 0.0)
-    let rel4_mult: Vec<f32> = Vec.filled(if is_v4 { n * H4_TBANDS } else { 0 }, 1.0)
-    let beta: Vec<f32> = Vec.filled(if is_v4 { n * 2 * H4_BETA_N } else { 0 }, 0.0)
-    let rel_ph: Vec<f32> = Vec.filled(if is_v4 { n * H4_PH_N } else { 0 }, 0.0)
-    let ph_coh: Vec<f32> = Vec.filled(if is_v4 { n * H4_PH_N } else { 0 }, 0.0)
-    let noise_db: Vec<f32> = Vec.filled(n * 3 * H2_NBANDS, -110.0)
-    let last_v: u8 = 255u8
+    t.rows = n
+    t.is_v4 = is_v4
+    t.is_dedicated_mute = meta.is_dedicated_mute
+    t.ir_b64 = meta.ir_b64.clone()
+    t.ir_kind = meta.ir_kind
+    t.mute_ir_loud_b64 = meta.mute_ir_loud_b64.clone()
+    t.midi = Vec.filled(n, 60.0)
+    t.rise_ms = Vec.filled(n, 24.0)
+    t.psync1 = Vec.filled(n, 0.3)
+    t.psync2 = Vec.filled(n, 0.1)
+    t.scoop_cents = Vec.filled(n, 0.0)
+    t.rel_sag_cents = Vec.filled(n, 0.0)
+    t.crest_db = Vec.filled(n, 10.0)
+    t.psync_ph = Vec.filled(if is_v4 { n * H2_NGROUPS } else { 0 }, 0.0)
+    t.life_drift = Vec.filled(if is_v4 { n } else { 0 }, 0.0)
+    t.life_shim = Vec.filled(if is_v4 { n } else { 0 }, 0.0)
+    t.life_wander = Vec.filled(if is_v4 { n } else { 0 }, 0.0)
+    t.life_swell = Vec.filled(if is_v4 { n } else { 0 }, 0.0)
+    t.has_phase = Vec.filled(if is_v4 { n } else { 0 }, false)
+    t.has_beta = Vec.filled(if is_v4 { n } else { 0 }, false)
+    t.has_life = Vec.filled(if is_v4 { n } else { 0 }, false)
+    t.src_db = Vec.filled(if is_v4 { 0 } else { n * H2_GRID }, -110.0)
+    t.traj_db = Vec.filled(if is_v4 { 0 } else { n * H2_FRAMES * H2_TBANDS }, 0.0)
+    t.rel_mult = Vec.filled(if is_v4 { 0 } else { n * H2_TBANDS }, 1.0)
+    t.src4_db = Vec.filled(if is_v4 { n * H4_GRID } else { 0 }, -110.0)
+    t.traj4_db = Vec.filled(if is_v4 { n * H4_FRAMES * H4_TBANDS } else { 0 }, 0.0)
+    t.rel4_mult = Vec.filled(if is_v4 { n * H4_TBANDS } else { 0 }, 1.0)
+    t.beta = Vec.filled(if is_v4 { n * 2 * H4_BETA_N } else { 0 }, 0.0)
+    t.rel_ph = Vec.filled(if is_v4 { n * H4_PH_N } else { 0 }, 0.0)
+    t.ph_coh = Vec.filled(if is_v4 { n * H4_PH_N } else { 0 }, 0.0)
+    t.noise_db = Vec.filled(n * 3 * H2_NBANDS, -110.0)
+}
+
+// True while rows are left.
+priv fn h2_decode_rows(row_strs: [str], mut w: HornWarm) -> bool {
+    let n = row_strs.len()
+    let end = std.num.min(w.at + H2_ROWS_STEP, n)
+    let raw: Vec<u8> = Vec.filled(H4_ROW_BYTES, 0u8)
     let nn = 3 * H2_NBANDS
-    for i in 0..n {
+    for i in w.at..end {
         let got = h2_b64_decode_into(row_strs[i], mut raw.items.slice_mut(0, H4_ROW_BYTES))
-        if is_v4 {
+        if w.table.is_v4 {
             if got < H4_ROW_BYTES || raw[0] != H4_MAGIC { continue }
-            midi[i] = raw[1].to_f32()
+            w.table.midi[i] = raw[1].to_f32()
             let vp = raw[2]
-            if vp != last_v && layer_vel.len() < H2_MAX_LAYERS {
-                last_v = vp; layer_at.push(i); layer_vel.push(vp.to_f32() * 0.01)
+            if vp != w.last_v && w.table.layer_vel.len() < H2_MAX_LAYERS {
+                w.last_v = vp; w.table.layer_at.push(i); w.table.layer_vel.push(vp.to_f32() * 0.01)
             }
-            rise_ms[i] = std.num.max(2.0, raw[4].to_f32())
-            scoop_cents[i] = raw[5].to_f32() - 128.0
-            rel_sag_cents[i] = 0.5 * (raw[6].to_f32() - 128.0)
-            crest_db[i] = 0.1 * raw[7].to_f32()
-            psync1[i] = raw[8].to_f32() / 250.0
-            psync2[i] = raw[9].to_f32() / 250.0
-            life_drift[i] = raw[11].to_f32() * 0.02
-            life_shim[i] = raw[12].to_f32() * 0.02
-            life_wander[i] = raw[13].to_f32() * 0.05
-            life_swell[i] = raw[14].to_f32() * 0.02
+            w.table.rise_ms[i] = std.num.max(2.0, raw[4].to_f32())
+            w.table.scoop_cents[i] = raw[5].to_f32() - 128.0
+            w.table.rel_sag_cents[i] = 0.5 * (raw[6].to_f32() - 128.0)
+            w.table.crest_db[i] = 0.1 * raw[7].to_f32()
+            w.table.psync1[i] = raw[8].to_f32() / 250.0
+            w.table.psync2[i] = raw[9].to_f32() / 250.0
+            w.table.life_drift[i] = raw[11].to_f32() * 0.02
+            w.table.life_shim[i] = raw[12].to_f32() * 0.02
+            w.table.life_wander[i] = raw[13].to_f32() * 0.05
+            w.table.life_swell[i] = raw[14].to_f32() * 0.02
             let fl = raw[15]
-            has_phase[i] = (fl & H4_FLAG_PHASE) != 0u8
-            has_beta[i] = (fl & H4_FLAG_BETA) != 0u8
-            has_life[i] = (fl & H4_FLAG_LIFE) != 0u8
-            for g in 0..H4_GRID { src4_db[i * H4_GRID + g] = 0.5 * (raw[16 + g].to_f32() - 220.0) }
+            w.table.has_phase[i] = (fl & H4_FLAG_PHASE) != 0u8
+            w.table.has_beta[i] = (fl & H4_FLAG_BETA) != 0u8
+            w.table.has_life[i] = (fl & H4_FLAG_LIFE) != 0u8
+            for g in 0..H4_GRID { w.table.src4_db[i * H4_GRID + g] = 0.5 * (raw[16 + g].to_f32() - 220.0) }
             let tn4 = H4_FRAMES * H4_TBANDS
-            for j in 0..tn4 { traj4_db[i * tn4 + j] = 0.5 * (raw[80 + j].to_f32() - 200.0) }
-            for tb in 0..H4_TBANDS { rel4_mult[i * H4_TBANDS + tb] = 0.25 + 0.02 * raw[400 + tb].to_f32() }
-            for j in 0..nn { noise_db[i * nn + j] = -0.5 * raw[420 + j].to_f32() }
-            for j in 0..(2 * H4_BETA_N) { beta[i * 2 * H4_BETA_N + j] = h4_decode_beta(raw[516 + j]) }
+            for j in 0..tn4 { w.table.traj4_db[i * tn4 + j] = 0.5 * (raw[80 + j].to_f32() - 200.0) }
+            for tb in 0..H4_TBANDS { w.table.rel4_mult[i * H4_TBANDS + tb] = 0.25 + 0.02 * raw[400 + tb].to_f32() }
+            for j in 0..nn { w.table.noise_db[i * nn + j] = -0.5 * raw[420 + j].to_f32() }
+            for j in 0..(2 * H4_BETA_N) { w.table.beta[i * 2 * H4_BETA_N + j] = h4_decode_beta(raw[516 + j]) }
             for k in 0..H4_PH_N {
-                rel_ph[i * H4_PH_N + k] = h4_decode_phase(raw[548 + k])
-                ph_coh[i * H4_PH_N + k] = raw[572 + k].to_f32() / 255.0
+                w.table.rel_ph[i * H4_PH_N + k] = h4_decode_phase(raw[548 + k])
+                w.table.ph_coh[i * H4_PH_N + k] = raw[572 + k].to_f32() / 255.0
             }
-            for g in 0..H2_NGROUPS { psync_ph[i * H2_NGROUPS + g] = (raw[596 + g].to_f32() / 256.0) * std.f32.TAU }
+            for g in 0..H2_NGROUPS { w.table.psync_ph[i * H2_NGROUPS + g] = (raw[596 + g].to_f32() / 256.0) * std.f32.TAU }
             continue
         }
         if got < H2_ROW_BYTES { continue }
-        midi[i] = raw[0].to_f32()
+        w.table.midi[i] = raw[0].to_f32()
         let vp = raw[1]
-        if vp != last_v && layer_vel.len() < H2_MAX_LAYERS {
-            last_v = vp
-            layer_at.push(i)
-            layer_vel.push(vp.to_f32() * 0.01)
+        if vp != w.last_v && w.table.layer_vel.len() < H2_MAX_LAYERS {
+            w.last_v = vp
+            w.table.layer_at.push(i)
+            w.table.layer_vel.push(vp.to_f32() * 0.01)
         }
-        rise_ms[i] = std.num.max(2.0, raw[3].to_f32())
-        scoop_cents[i] = raw[4].to_f32() - 128.0
-        psync1[i] = raw[5].to_f32() / 250.0
-        psync2[i] = raw[6].to_f32() / 250.0
-        crest_db[i] = 0.1 * raw[7].to_f32()
+        w.table.rise_ms[i] = std.num.max(2.0, raw[3].to_f32())
+        w.table.scoop_cents[i] = raw[4].to_f32() - 128.0
+        w.table.psync1[i] = raw[5].to_f32() / 250.0
+        w.table.psync2[i] = raw[6].to_f32() / 250.0
+        w.table.crest_db[i] = 0.1 * raw[7].to_f32()
         for g in 0..H2_GRID {
-            src_db[i * H2_GRID + g] = 0.5 * (raw[8 + g].to_f32() - 220.0)
+            w.table.src_db[i * H2_GRID + g] = 0.5 * (raw[8 + g].to_f32() - 220.0)
         }
         let tn = H2_FRAMES * H2_TBANDS
         for j in 0..tn {
-            traj_db[i * tn + j] = 0.5 * (raw[64 + j].to_f32() - 200.0)
+            w.table.traj_db[i * tn + j] = 0.5 * (raw[64 + j].to_f32() - 200.0)
         }
         for tb in 0..H2_TBANDS {
-            rel_mult[i * H2_TBANDS + tb] = 0.25 + 0.02 * raw[192 + tb].to_f32()
+            w.table.rel_mult[i * H2_TBANDS + tb] = 0.25 + 0.02 * raw[192 + tb].to_f32()
         }
         for j in 0..nn {
-            noise_db[i * nn + j] = -0.5 * raw[208 + j].to_f32()
+            w.table.noise_db[i * nn + j] = -0.5 * raw[208 + j].to_f32()
         }
     }
-    layer_at.push(n)
+    w.at = end
+    if end < n { return true }
+    w.table.layer_at.push(n)
+    false
+}
 
-    let body_db: Vec<f32> = Vec.filled(H2_BODY_N, 0.0)
-    if !body_b64.is_empty() {
+priv fn h2_decode_body(meta: HornV2Meta, mut t: HornV2Table) {
+    t.body_db = Vec.filled(H2_BODY_N, 0.0)
+    if !meta.body.is_empty() {
         let br: Vec<u8> = Vec.filled(H2_BODY_N, 128u8)
-        let got = h2_b64_decode_into(body_b64, mut br.items.slice_mut(0, H2_BODY_N))
-        for i in 0..got { body_db[i] = 0.25 * (br[i].to_f32() - 128.0) }
+        let got = h2_b64_decode_into(meta.body, mut br.items.slice_mut(0, H2_BODY_N))
+        for i in 0..got { t.body_db[i] = 0.25 * (br[i].to_f32() - 128.0) }
     }
-    let body_ph = h2_bode_phase(body_db.view_of(), HT2_B_LO, HT2_B_HI)
+    t.body_ph = h2_bode_phase(t.body_db.view_of(), HT2_B_LO, HT2_B_HI)
 
-    let stac_db: Vec<f32> = Vec.filled(4 * H2_TBANDS, 0.0)
-    if !stac_b64.is_empty() {
+    t.stac_db = Vec.filled(4 * H2_TBANDS, 0.0)
+    if !meta.stac.is_empty() {
         let sr: Vec<u8> = Vec.filled(4 * H2_TBANDS, 128u8)
-        let got = h2_b64_decode_into(stac_b64, mut sr.items.slice_mut(0, 4 * H2_TBANDS))
-        for i in 0..got { stac_db[i] = 0.25 * (sr[i].to_f32() - 128.0) }
+        let got = h2_b64_decode_into(meta.stac, mut sr.items.slice_mut(0, 4 * H2_TBANDS))
+        for i in 0..got { t.stac_db[i] = 0.25 * (sr[i].to_f32() - 128.0) }
     }
 
-    let click_env: [f32; 32] = [-24.0; 32]
-    if !click_b64.is_empty() {
+    t.click_env = [-24.0; 32]
+    if !meta.click.is_empty() {
         let cr: Vec<u8> = Vec.filled(32, 48u8)
-        let got = h2_b64_decode_into(click_b64, mut cr.items.slice_mut(0, 32))
-        for i in 0..got { click_env[i] = -0.5 * cr[i].to_f32() }
+        let got = h2_b64_decode_into(meta.click, mut cr.items.slice_mut(0, 32))
+        for i in 0..got { t.click_env[i] = -0.5 * cr[i].to_f32() }
     }
-    let breath_env: [f32; 32] = [-24.0; 32]
-    if !breath_b64.is_empty() {
+    t.breath_env = [-24.0; 32]
+    if !meta.breath.is_empty() {
         let er: Vec<u8> = Vec.filled(32, 48u8)
-        let got = h2_b64_decode_into(breath_b64, mut er.items.slice_mut(0, 32))
-        for i in 0..got { breath_env[i] = -0.5 * er[i].to_f32() }
+        let got = h2_b64_decode_into(meta.breath, mut er.items.slice_mut(0, 32))
+        for i in 0..got { t.breath_env[i] = -0.5 * er[i].to_f32() }
     }
-    let body_scale = ((H2_BODY_N - 1).to_f64() / std.f64.log2(HT2_B_HI / HT2_B_LO)).to_f32()
-    HornV2Table {
-        rows: n, midi, rise_ms, psync1, psync2, layer_at, layer_vel,
-        src_db, traj_db, rel_mult, noise_db, body_db, body_ph, stac_db,
-        click_env, breath_env, body_scale,
-        is_v4, is_dedicated_mute: meta.is_dedicated_mute,
-        ir_b64: meta.ir_b64.clone(), ir_kind: meta.ir_kind, mute_ir_loud_b64: meta.mute_ir_loud_b64.clone(),
-        scoop_cents, rel_sag_cents, crest_db, psync_ph,
-        life_drift, life_shim, life_wander, life_swell,
-        has_phase, has_beta, has_life,
-        src4_db, traj4_db, rel4_mult, beta, rel_ph, ph_coh,
-    }
+    t.body_scale = ((H2_BODY_N - 1).to_f64() / std.f64.log2(HT2_B_HI / HT2_B_LO)).to_f32()
 }
 
 /// Number of dynamic layers in `t`.

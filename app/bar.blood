@@ -73,13 +73,13 @@ priv fn draw_reduced_bar(mut v: ui.View<Msg>, m: Model) {
     v.row("row", ui.Box { h: px(BAR_H - 1.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(6.0, 0.0) }) { mut v =>
         v.row("transport", ui.Box { w: .Hug, h: .Fill, gap: 6.0, align: .Center }) { mut v =>
             v.stack("start", ui.Box { w: px(48.0), h: px(34.0) }) { mut v =>
-                icon_button(mut v, "play", m.with_key(if playing { tr(lang, "bar.pause") } else { tr(lang, "bar.play") }, "Space"), if playing { .Pause } else { .Play }, if playing { .Record } else if m.loading.waits.is_some() { .On } else { .Plain }, 48.0, 34.0, false, Msg.PlayStop)
+                reduced_button(mut v, "play", m.with_key(if playing { tr(lang, "bar.pause") } else { tr(lang, "bar.play") }, "Space"), if playing { "pause" } else { "play" }, if playing { .Record } else if m.loading.waits.is_some() { .On } else { .Plain }, 48.0, Msg.PlayStop)
                 draw_loaded(mut v, m, 48.0, 34.0)
             }
-            icon_button(mut v, "stop", tr(lang, "bar.stop_label"), .Stop, .Plain, 40.0, 34.0, false, Msg.Stop)
-            icon_button(mut v, "loop", m.with_key(tr(lang, "bar.loop"), "Ctrl+L"), .Loop, if m.song.loops() { .On } else { .Plain }, 40.0, 34.0, false, Msg.ToggleLoop)
+            reduced_button(mut v, "stop", tr(lang, "bar.stop_label"), "stop", .Plain, 40.0, Msg.Stop)
+            reduced_button(mut v, "loop", m.with_key(tr(lang, "bar.loop"), "Ctrl+L"), "repeat", if m.song.loops() { .On } else { .Plain }, 40.0, Msg.ToggleLoop)
             let can = m.song.can_undo()
-            icon_button(mut v, "undo", tr(lang, "bar.undo"), .Undo, if can { .Plain } else { .Off }, 40.0, 34.0, false, Msg.Undo)
+            reduced_button(mut v, "undo", tr(lang, "bar.undo"), "undo", if can { .Plain } else { .Off }, 40.0, Msg.Undo)
         }
         v.space()
         v.stack("place", ui.Box { w: px(66.0), h: .Fill }) { mut v =>
@@ -88,6 +88,16 @@ priv fn draw_reduced_bar(mut v: ui.View<Msg>, m: Model) {
             write(mut v, marked, 0.0, 21.0, 64.0, 12.0, TEXT, ui.Font.aligned(9.0, 0, .Right))
         }
         menu_button(mut v, m, "name", tr(lang, "bar.project_menu"), m.song.project().name, std.f64.clamp(m.w - 280.0, 60.0, 180.0), .Project, m.menu, lang)
+    }
+}
+
+// A large button of that bar.
+priv fn reduced_button(mut v: ui.View<Msg>, key: str, label: str, glyph: str, look: Look, w: f64, move msg: Msg) {
+    v.stack(key, ui.Box { w: px(w), h: px(34.0) }) { mut v =>
+        let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
+        v.button_box("press", label, .Fill, .Fill, style, move msg)
+        if look is .On { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
+        icon_on_button(mut v, glyph, w, 34.0, 20.0, look)
     }
 }
 
@@ -109,7 +119,7 @@ priv fn bar_project(mut v: ui.View<Msg>, m: Model) {
         }
         let (tick, saved) = match m.host.save { 0 => (true, tr(lang, "bar.saved")), 1 => (false, tr(lang, "bar.saving")), _ => (false, tr(lang, "bar.not_saved")) }
         if shows_saved(m) { v.row("saved", ui.Box { w: px(52.0), h: px(14.0), gap: 4.0, align: .Center }) { mut v =>
-            if tick { icon_at(mut v, .Tick, 12.0, 14.0, DIM_TEXT) }
+            if tick { icon_within(mut v, "check", 12.0, 14.0, 12.0, DIM_TEXT) }
             let dim = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(if m.host.save > 1 { RED } else { DIM_TEXT })) })
             v.text_box("text", saved, .Fill, px(14.0), dim)
         } }
@@ -131,7 +141,7 @@ priv fn history_button(mut v: ui.View<Msg>, m: Model, undo: bool) {
         let topic = Topic.Bar { button: if undo { .Undo } else { .Redo } }
         v.describe(if can { 0 } else { ui.DISABLED }, m.taught(topic, ""))
         if can { v.on_input { move e => if e.kind is .Focus | .Blur { heed(m, e, topic) } else { hint_step(m, e, undo) } } }
-        icon_at(mut v, if undo { .Undo } else { .Redo }, 25.0, 22.0, colours(look).2)
+        icon_on_button(mut v, if undo { "undo" } else { "redo" }, 25.0, 22.0, 16.0, look)
     }
 }
 
@@ -170,11 +180,11 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
         group(mut v, "play") { mut v =>
             let playing = m.clock.playing
             v.stack("start", ui.Box { w: px(34.0), h: px(24.0) }) { mut v =>
-                transport_button(mut v, m, .Play, "play", m.with_key(if playing { tr(lang, "bar.pause") } else { tr(lang, "bar.play") }, "Space"), if playing { .Pause } else { .Play }, if playing { .Record } else if m.loading.waits.is_some() { .On } else { .Plain }, 34.0, 24.0, Msg.PlayStop)
+                transport_button(mut v, m, .Play, "play", m.with_key(if playing { tr(lang, "bar.pause") } else { tr(lang, "bar.play") }, "Space"), if playing { "pause" } else { "play" }, if playing { .Record } else if m.loading.waits.is_some() { .On } else { .Plain }, 34.0, 24.0, Msg.PlayStop)
                 draw_loaded(mut v, m, 34.0, 24.0)
             }
-            transport_button(mut v, m, .Stop, "stop", tr(lang, "bar.stop_label"), .Stop, .Plain, 29.0, 24.0, Msg.Stop)
-            transport_button(mut v, m, .Loop, "loop", m.with_key(tr(lang, "bar.loop"), "Ctrl+L"), .Loop, if m.song.loops() { .On } else { .Plain }, 29.0, 24.0, Msg.ToggleLoop)
+            transport_button(mut v, m, .Stop, "stop", tr(lang, "bar.stop_label"), "stop", .Plain, 29.0, 24.0, Msg.Stop)
+            transport_button(mut v, m, .Loop, "loop", m.with_key(tr(lang, "bar.loop"), "Ctrl+L"), "repeat", if m.song.loops() { .On } else { .Plain }, 29.0, 24.0, Msg.ToggleLoop)
             record_button(mut v, m, if (m.taking() || m.cell_taking()) { tr(lang, "bar.stop_recording") } else { tr(lang, "bar.record") }, m.taking() || m.cell_taking())
         }
         if m.edit is .Some(e) && e.what is .Position {
@@ -198,7 +208,7 @@ priv fn bar_transport(mut v: ui.View<Msg>, m: Model) {
             }
         }
         if m.shows_follow() {
-            bar_icon(mut v, m, .Follow, "follow", tr(lang, "bar.follow"), .Follow, if m.follow { .On } else { .Plain }, 30.0, 26.0, Msg.Open { menu: .Follow }, if m.menu is .Follow { ui.EXPANDED } else { 0 }, if !m.follow { tr(lang, "bar.follow_off") } else if m.centres_playhead() { tr(lang, "bar.follow_centred") } else { tr(lang, "bar.follow_pages") })
+            bar_icon(mut v, m, .Follow, "follow", tr(lang, "bar.follow"), "follow", if m.follow { .On } else { .Plain }, 30.0, 26.0, Msg.Open { menu: .Follow }, if m.menu is .Follow { ui.EXPANDED } else { 0 }, if !m.follow { tr(lang, "bar.follow_off") } else if m.centres_playhead() { tr(lang, "bar.follow_centred") } else { tr(lang, "bar.follow_pages") })
         }
     }
 }
@@ -238,18 +248,17 @@ priv fn bar_tools(mut v: ui.View<Msg>, m: Model) {
             teach(mut v, m, .Bar { button: .Launcher }, if m.launch.open { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
         }
         if m.bar_w() >= BAR_PREFERENCES {
-            bar_icon(mut v, m, .Live, "live", tr(lang, "bar.live_play"), .Keyboard, if m.live_play.on { .On } else { .Plain }, 30.0, 24.0, Msg.Live { msg: .Toggle }, if m.live_play.on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+            bar_icon(mut v, m, .Live, "live", tr(lang, "bar.live_play"), "piano", if m.live_play.on { .On } else { .Plain }, 30.0, 24.0, Msg.Live { msg: .Toggle }, if m.live_play.on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
         }
         if m.bar_w() >= BAR_MIXER {
             button(mut v, "mixer", tr(lang, "bar.mixer"), if m.mixer { .On } else { .Plain }, 45.0, 24.0, false, Msg.ToggleMixer)
             teach(mut v, m, .Bar { button: .Mixer }, if m.mixer { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
         }
         if !m.tight() {
-            button(mut v, "keys", "?", .Plain, 24.0, 24.0, false, Msg.Open { menu: .Keys })
-            teach(mut v, m, .Bar { button: .Keys }, 0, "")
+            bar_icon(mut v, m, .Keys, "keys", "Keyboard shortcuts", "help", .Plain, 24.0, 24.0, Msg.Open { menu: .Keys }, 0, "")
         }
         if m.bar_w() >= BAR_PREFERENCES {
-            bar_icon(mut v, m, .Preferences, "preferences", tr(lang, "bar.preferences"), .Gear, .Plain, 24.0, 24.0, Msg.Preferences { page: .Audio }, 0, "")
+            bar_icon(mut v, m, .Preferences, "preferences", tr(lang, "bar.preferences"), "settings", .Plain, 24.0, 24.0, Msg.Preferences { page: .Audio }, 0, "")
         }
     }
 }
@@ -290,7 +299,7 @@ priv fn menu_button(mut v: ui.View<Msg>, m: Model, key: str, label: str, text: s
             write(mut v, text, x, 5.0, w - x - 18.0, 14.0, TEXT, ui.Font.sized(11.0, 0))
         }
         let pad = ui.Insets { left: (w - 20.0).to_f32(), top: 0.0, right: 0.0, bottom: 0.0 }
-        v.row("caret", ui.Box { w: .Fill, h: .Fill, pad }) { mut v => icon_at(mut v, .Caret, 16.0, 24.0, TEXT) }
+        v.row("caret", ui.Box { w: .Fill, h: .Fill, pad }) { mut v => icon_within(mut v, "chevron-down", 16.0, if menu is .Grid { 22.0 } else { 24.0 }, 10.0, TEXT) }
     }
 }
 
@@ -321,11 +330,11 @@ pub fn clock_text(seconds: f64, decimals: u64) -> str {
 }
 
 
-priv fn bar_icon(mut v: ui.View<Msg>, m: Model, which: BarButton, key: str, label: str, icon: Icon, look: Look, w: f64, h: f64, move msg: Msg, flags: u8, value: str) {
+priv fn bar_icon(mut v: ui.View<Msg>, m: Model, which: BarButton, key: str, label: str, glyph: str, look: Look, w: f64, h: f64, move msg: Msg, flags: u8, value: str) {
     v.stack(key, ui.Box { w: px(w), h: px(h) }) { mut v =>
         let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
         v.button_box("press", label, .Fill, .Fill, style, move msg)
         teach(mut v, m, .Bar { button: which }, flags, value)
-        icon_at(mut v, icon, w, h, colours(look).2)
+        icon_on_button(mut v, glyph, w, h, 16.0, look)
     }
 }

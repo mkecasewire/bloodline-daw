@@ -67,3 +67,17 @@ test "Sing back holds a monitored note before playback and releases it on Stop" 
         assert loudest(tail[0..128]) > 0.1 && silent(tail[16_000..])
     }
 }
+
+test "a watched Sing back says which note it holds, and nothing once the song rests" {
+    let (e, words) = move sing_back_song(0.2, 80.0)
+    assert e.set_plan(words) == PLAN_OK
+    e.set_watch(5)
+    assert e.play(0.0)
+    let _ = render(mut e, 40_000, 128)
+    let out: Vec<f32> = Vec.filled(WATCHED + fx.SUNG, 9.0)
+    assert e.read_watch(mut out) == WATCHED + fx.SUNG
+    assert out[WATCHED] == 1.0 && std.f32.abs(out[WATCHED + 1] - 220.0) < 2.0 && out[WATCHED + 3] == 2.0
+    e.stop()
+    let _ = render(mut e, 80_000, 128)
+    assert e.read_watch(mut out) == WATCHED + fx.SUNG && out[WATCHED..].all({ x => x == 0.0 })
+}
