@@ -133,6 +133,16 @@ priv fn group_name(at: u64) -> str {
     if at < FIRST_GROUPS.len() { FIRST_GROUPS[at].clone() } else { catalog.SOUND_GROUPS[at - FIRST_GROUPS.len()].clone() }
 }
 
+// The icon of a group by its place: those of `FIRST_GROUPS`, then those of `catalog.SOUND_GROUPS`.
+priv fn sound_group_glyph(at: u64) -> str {
+    let glyphs: [str; 19] = [
+        "music-notes", "star", "history", "user",
+        "bass-clef", "treble-clef", "piano-keys", "guitar-pick", "cloud", "violin", "flute", "trombone",
+        "bell", "microphone", "sine-wave", "sparkles", "drum", "synthesizer", "more",
+    ]
+    glyphs[at].clone()
+}
+
 priv fn listed_sound(of: SoundOf, name: str, kind: u32, group: u64) -> ListedSound {
     ListedSound { of, name: name.clone(), kind, group, name_end: std.text.lower(name).len(), low: std.text.lower("$name ${group_name(group)} ${catalog.kind_name(kind) ?? ""}") }
 }
@@ -917,6 +927,11 @@ priv fn sounds_panel(mut v: ui.View<Msg>, m: Model) {
 
 priv fn browsing_group(b: SoundBrowser) -> bool { b.shows_all() && b.group != ALL_SOUNDS }
 
+// Before the name in a row, filled in the one that is chosen.
+priv fn row_icon(mut v: ui.View<Msg>, glyph: str, on: bool, h: f64, ink: u32) {
+    icon_within(mut v, if on { "$glyph on" } else { glyph }, 28.0, h, 16.0, ink)
+}
+
 priv fn group_row(mut v: ui.View<Msg>, b: SoundBrowser, i: u64, h: f64) {
     let on = b.group == i
     v.stack_at("group", i, ui.Box { w: .Fill, h: px(h) }) { mut v =>
@@ -930,7 +945,8 @@ priv fn group_row(mut v: ui.View<Msg>, b: SoundBrowser, i: u64, h: f64) {
         v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "${b.counts[i]} ${if b.counts[i] == 1 { "sound" } else { "sounds" }}")
         v.on_key(.Down, ui.Mods {}, ask_sounds(move .Group { at: i + 1, stay: true }))
         v.on_key(.Up, ui.Mods {}, ask_sounds(move .Group { at: std.u64.saturating_sub(i, 1), stay: true }))
-        let name = v.style(ui.Style { font: ui.Font.sized(11.0, if i < FIRST_GROUPS.len() { ui.FACE_SEMIBOLD } else { 0 }), color: .Some(rgb(ink)), pad: ui.Insets.xy(8.0, 0.0) })
+        let name = v.style(ui.Style { font: ui.Font.sized(11.0, if i < FIRST_GROUPS.len() { ui.FACE_SEMIBOLD } else { 0 }), color: .Some(rgb(ink)), pad: ui.Insets { left: 28.0, top: 0.0, right: 8.0, bottom: 0.0 } })
+        row_icon(mut v, sound_group_glyph(i), on, h, ink)
         v.text_box("name", group_name(i), .Fill, .Fill, name)
         v.decorative()
         let count = v.style(ui.Style { font: ui.Font.aligned(11.0, 0, .Right), color: .Some(rgb(if on { WHITE } else { DIM_TEXT })), pad: ui.Insets.xy(8.0, 0.0) })
@@ -959,12 +975,13 @@ priv fn sound_row(mut v: ui.View<Msg>, b: SoundBrowser, i: u64, w: f64) {
                 bg: .Some(rgb(if on { ON } else { FIELD })), hover_bg: .Some(rgb(if on { ON } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { PANEL }))
                 border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE))
                 color: .Some(rgb(if on { WHITE } else { TEXT })), corners: .Sharp, font: ui.Font.sized(11.0, 0)
-                pad: ui.Insets { left: 6.0, top: 0.0, right: side.to_f32(), bottom: 0.0 }
+                pad: ui.Insets { left: 28.0, top: 0.0, right: side.to_f32(), bottom: 0.0 }
             })
             let about = if b.from_bank { b.bank_name.clone() } else if r.layers > 0 { "${group_name(r.group)} · ${r.layers} instruments" } else { "${group_name(r.group)} · ${catalog.kind_name(r.kind) ?? ""}" }
             v.button_box("press", r.name, .Fill, .Fill, style, ask_sounds(move .Pick { at: i }))
             v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, about)
             v.on_input(|move e| { if e.kind is .Down { button: .Left, clicks: 2 } { .Send(ask_sounds(.Keep { at: i })) } else { .Pass } })
+            row_icon(mut v, instrument_glyph(r.kind), on, ITEM_H, if on { WHITE } else { TEXT })
             let place = ui.Insets { left: (w - 26.0 - side).to_f32(), top: 0.0, right: 8.0, bottom: 0.0 }
             v.text_box("side", about, .Fill, .Fill, v.style(ui.Style { font: ui.Font.aligned(11.0, 0, .Right), color: .Some(rgb(if on { WHITE } else { DIM_TEXT })), pad: place }))
             v.decorative()

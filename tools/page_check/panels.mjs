@@ -468,6 +468,7 @@ export const PANELS = [
   { name: 'layered sounds', open: [notes, 'Find a sound…', { click: 'Group Layered sounds' }, { click: 'Piano with strings' }] },
   { name: 'layered sound that divides', open: [notes, 'Upright bass and piano', 'Move where the keyboard divides…'], after: [undo] },
   { name: 'layered sound to keep', open: [notes, 'Piano with strings', 'Find a sound…', { click: 'Save sound…' }, { click: 'Keep all 2 instruments on these notes' }], after: [undo] },
+  { name: 'find a sound in all instruments', open: [notes, 'Find a sound…', { click: 'All instruments' }, { click: 'Group Bells' }], after: [] },
   { name: 'effect Rhythm', open: [notes, 'Add effect on notes: Rhythm'], after: [undo] },
   { name: 'effect Rhythm, its list', open: [notes, 'Add effect on notes: Rhythm', { click: 'Bass rhythm' }], after: [{ press: 'Escape' }, undo] },
   { name: 'effect Rhythm, own steps', open: [notes, 'Add effect on notes: Rhythm', { click: 'Rhythm', about: 'Offbeats' }, { click: 'Own steps' }], after: [undo, undo] },
