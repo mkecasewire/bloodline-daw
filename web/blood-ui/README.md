@@ -3,7 +3,7 @@
 `abi.js`, `editor.js`, `host.js`, `render.js`, `trap.js` and `window.js` are copies of `pkg/ui/web/js` from Blood 0.0.28,
 and `ui.wgsl` is its `pkg/ui/linux/shaders.wgsl.inc`. They are under Blood's MIT license, in `LICENSE`.
 
-`changes.js`, `from-here.js`, `pictures.js` and `settle.js` are Bloodline's own.
+`changes.js`, `from-here.js`, `icons.js`, `pictures.js` and `settle.js` are Bloodline's own. `tools/icons.mjs` makes `icon-shapes.js`.
 
 Every change is marked with a `Bloodline:` comment. To update, copy the new files and apply these again:
 
@@ -13,6 +13,7 @@ Every change is marked with a `Bloodline:` comment. To update, copy the new file
 | `window.js`, `host.js` | `openWindow` also takes a compiled module, and `start` a promise of one as `wasmModule` | `web/app-module.js` compiles it while the scripts load |
 | `window.js`, `host.js` | `openWindow` also takes the functions of an app that runs already, and `start` as `app` | the window of an instrument (`web/face.js`) draws a second surface of the page that opened it |
 | `render.js`, `host.js` | a text that starts with U+0003 is a picture of `web/art/` (`pictures.js`) | Blood 0.0.28 has 64 pictures at most in the browser, and none in the Canvas 2D drawing |
+| `render.js` | a text that starts with U+0004 is an icon of `icon-shapes.js`, in the colour of the text (`icons.js`) | icons are the same on every computer and sharp at every size |
 | `host.js` | `start({ wasmUrl, onFrame })` returns `{ exports, handle, wake }` and does not run by itself | same |
 | `host.js` | `start` calls `beforeFirst({ exports, handle })` before the first frame | what the bar shows depends on the computer, and its buttons moved under the pointer after the first picture |
 | `host.js` | an empty text field shows no label as a placeholder | the app draws its own hint in the same place |

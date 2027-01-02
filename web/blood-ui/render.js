@@ -3,6 +3,7 @@ import {
   CTRL_OVERLAY, QUAD_OVERLAY, QUAD_CLIP_INDEX, QUAD_FIELD_MARK, QUAD_OVERLAY_BAND_SHIFT, QUAD_OVERLAY_BAND_MASK, RUN_BANDED, RUN_CLIP_INDEX, RUN_OVERLAY, NO_CLIP,
 } from './abi.js'
 import { createChanges } from './changes.js' // Bloodline
+import { paintIcon } from './icons.js' // Bloodline
 import { paintPicture } from './pictures.js' // Bloodline
 
 const decoder = new TextDecoder('utf-8', { ignoreBOM: true })
@@ -1526,6 +1527,13 @@ function paintRun(ink, r, scale, state = null) {
   if (r.text.charCodeAt(0) === 3) {
     if (state) resetTextState(state)
     return paintPicture(ink, r) // Bloodline
+  }
+  // Bloodline: an icon, which a list that scrolls may cut.
+  if (r.text.charCodeAt(0) === 4) {
+    ink.save()
+    if (clip(ink, r.bounds, r.radii) !== 'empty') paintIcon(ink, r, scale)
+    ink.restore()
+    return
   }
   if (r.text.includes(PART)) return paintPart(ink, r, scale, state)
   const { text, face, size, scaleY = 1, align, ink: fill, x, y, w, h, bounds, radii } = r

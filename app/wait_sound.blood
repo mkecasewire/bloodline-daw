@@ -237,7 +237,8 @@ fn record_button(mut v: ui.View<Msg>, m: Model, label: str, on: bool) {
         v.button_box("press", label, .Fill, .Fill, style, Msg.Record)
         v.describe(0, m.taught(.Bar { button: .Record }, "Right-click for more ways to record"))
         v.on_input(|move e| { if e.kind is .Down { button: .Right, .. } { .Send(.Open { menu: .Record }) } else { heed(m, e, .Bar { button: .Record }) } })
-        icon_at(mut v, .Record, 29.0, 24.0, colours(look).2)
+        let glyph = m.record_glyph(on)
+        if on { icon_on_button(mut v, glyph, 29.0, 24.0, 16.0, look) } else { icon_within(mut v, glyph, 29.0, 24.0, 16.0, SIGNAL) }
     }
 }
 
