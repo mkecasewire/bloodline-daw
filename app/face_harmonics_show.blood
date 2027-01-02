@@ -1,0 +1,230 @@
+/// The overtones of Harmonics as a field of crystals. The dim crystals are the two colours as they are set, A on the left face and
+/// B on the right one. A note lights them up to what one hears: with the mixture, the movement, the damping and the envelope.
+namespace app;
+
+priv const HARMONICS_ROW: f64 = 28.0
+priv const HARMONICS_FACET: f64 = 9.0
+priv const HARMONICS_TIP: f64 = 10.0
+priv const HARMONICS_GROUND: u32 = 0x06111c
+/// The colour of the marks for the level after a second.
+const HARMONICS_LATER: u32 = 0xffc98a
+// Crystals in one canvas, which takes up to 256 lines.
+priv const HARMONICS_CANVAS: u64 = 8
+
+/// What the window of Harmonics shows of a note and of settings that move. Lists, because the model has hardly any room left
+/// for arrays: the compiler swaps at most 1 MiB.
+pub struct HarmonicsMotion {
+    device: u32 = 0
+    keys: Vec<bool> = []
+    /// Seconds since the newest note began, and its envelope.
+    age: f64 = 0.0
+    level: f64 = 0.0
+    /// The heights of both colours from -1 to 1, first A, as the picture has them on the way to what is set.
+    shown: Vec<f64> = []
+}
+
+/// How far the sound has gone from colour A to B at `age` seconds, as `AdditiveVoice.aim` in `synth/additive.blood` has it.
+fn harmonics_mixture(p: [f64], age: f64) -> f64 {
+    let start = p[catalog.ADDITIVE_MIX.to_u64()]
+    let wave = 0.5 + 0.5 * std.f64.sin(std.f64.TAU * (0.75 + age * p[catalog.ADDITIVE_RATE.to_u64()]))
+    start + (1.0 - start) * wave * p[catalog.ADDITIVE_MOTION.to_u64()]
+}
+
+/// The heights that one hears `age` seconds into a low note, from -1 to 1 for -72 to 0 dB, in harmonic order.
+fn harmonics_heard(p: [f64], age: f64, level: f64) -> Vec<f64> {
+    let mixture = harmonics_mixture(p, age)
+    let shape = p.to_vec()
+    for i in catalog.ADDITIVE_BRIGHT_A.to_u64()..catalog.ADDITIVE_BRIGHT_B.to_u64() { shape[i] = p[i] + mixture * (p[i + 5] - p[i]) }
+    let damp = p[catalog.ADDITIVE_DAMP.to_u64()]
+    shape[catalog.ADDITIVE_BRIGHT_A.to_u64()] *= std.f64.exp(-4.0 * damp * damp * age)
+    let quiet = 20.0 * std.f64.log10(std.f64.max(1e-9, level)) / 36.0
+    [std.f64.max(-1.0, partial_height(shape, i + 1) + quiet) for i in 0..HARMONICS_SHOWN]
+}
+
+// The heights that are set: 32 of colour A, then 32 of B.
+fn harmonics_set(p: [f64]) -> Vec<f64> {
+    let out = Vec.filled(64, -1.0f64)
+    for side in 0..2u64 {
+        let shape = partial_shape(p, side)
+        for i in 0..32u64 { out[32 * side + i] = partial_height(shape, i + 1) }
+    }
+    out
+}
+
+/// Follows the notes and the settings of the open window. Only a sound that changes or a setting on its way needs another frame.
+pub fn Model.follow_harmonics(mut m: Model, passed: f64) {
+    let id = m.face.device
+    if id == 0 {
+        if m.partials.device != 0 { m.partials = HarmonicsMotion {} }
+        return
+    }
+    let .Some(d) = m.song.device(id) else { return }
+    if d.kind != catalog.ADDITIVE { return }
+    let x = m.heard(d.to_owned())
+    let set = harmonics_set(x.params)
+    if id != m.partials.device { m.partials = HarmonicsMotion { device: id, keys: Vec.filled(128, false), shown: set.clone() }; m.stale = true }
+    let still = m.rotor.still
+    let track = m.track_of(id)
+    let keys = if x.on { m.sounding_on(track) } else { [false; 128] }
+    if x.on && m.playing(track).now > 0.0 { m.light_from(session.Layer { of: track }, mut keys) }
+    let (down, struck) = (false, false)
+    for k in 0..128u64 {
+        if keys[k] { down = true; if !m.partials.keys[k] { struck = true } }
+        m.partials.keys[k] = keys[k]
+    }
+    let (age, level) = (m.partials.age, m.partials.level)
+    if still { age = 0.0; level = if down { 1.0 } else { 0.0 } }
+    else if struck { age = 0.0; level = 0.0 }
+    else if down {
+        age += passed
+        level = std.f64.min(1.0, level + passed / std.f64.max(0.001, x.params[catalog.ADDITIVE_ATTACK.to_u64()]))
+    } else if level > 0.0 {
+        // The release falls by 60 dB in its time.
+        age += passed
+        level *= std.f64.exp2(-9.9658 * passed / std.f64.max(0.001, x.params[catalog.ADDITIVE_RELEASE.to_u64()]))
+        if level < 0.00025 { level = 0.0 }
+    }
+    let p = x.params
+    let alive = level > 0.0 && (level < 1.0 || p[catalog.ADDITIVE_DAMP.to_u64()] > 0.0 || (p[catalog.ADDITIVE_MOTION.to_u64()] > 0.0 && p[catalog.ADDITIVE_MIX.to_u64()] < 1.0))
+    let moving = struck || alive
+    if level != m.partials.level || (alive && age != m.partials.age) { m.stale = true }
+    m.partials.age = age
+    m.partials.level = level
+    // A setting that is moved goes through the field from the low overtones to the high ones.
+    for i in 0..64u64 {
+        let gap = set[i] - m.partials.shown[i]
+        if gap == 0.0 { continue }
+        m.stale = true
+        let time = 0.015 + 0.004 * (i % 32).to_f64()
+        if still || gap.abs() < 0.004 { m.partials.shown[i] = set[i] }
+        else { m.partials.shown[i] += gap * (1.0 - std.f64.exp(-passed / time)); moving = true }
+    }
+    if moving && !still { m.rotor.turns = true }
+}
+
+// The next two functions are from SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi: the inks and the rows of the crystals
+// of its `crystal_prompt`. Here the mixture of the two colours tints them instead of their place.
+priv fn harmonics_facets(a: ui.Color, b: ui.Color, mixture: f64) -> [ui.Color; 2] {
+    let tint = ui.Color.mix_srgb(a, b, mixture.to_f32())
+    [ui.Color.mix_srgb(a, tint, 0.45), ui.Color.mix_srgb(b, tint, 0.45)]
+}
+
+// Strength 1 is the foot of a crystal and 0 is its tip. The ground is mixed in, so that facets can lie over each other.
+priv fn harmonics_facet_ink(ink: ui.Color, strength: f64, lit: f64) -> ui.Color {
+    let alpha = lit * (0.22 + 0.72 * std.f64.pow(strength, 0.55))
+    ui.Color.mix_srgb(rgb(HARMONICS_GROUND), ink, alpha.to_f32())
+}
+
+// A face below its tip. `side` is -1 for the left one. Each row reaches down to the foot, so there are no seams between them.
+priv fn harmonics_face_body(mut v: ui.View<Msg>, centre: f64, high: f64, side: f64, rows: u64, ink: ui.Color, lit: f64) {
+    let left = if side < 0.0 { centre - HARMONICS_FACET } else { centre }
+    let body = high - std.f64.min(HARMONICS_TIP, high)
+    for j in 0..rows {
+        let tall = body * (rows - j).to_f64() / rows.to_f64()
+        if tall >= 0.5 { block(mut v, left, PARTIAL_GRAPH - tall, HARMONICS_FACET, tall, harmonics_facet_ink(ink, (j + 1).to_f64() / rows.to_f64(), lit)) }
+    }
+}
+
+// The slanted tip of a face, from lines beside each other: the canvas of the page paints no triangles.
+priv fn harmonics_face_tip(mut c: ui.canvas.Ctx, centre: f64, high: f64, side: f64, ink: ui.Color) {
+    let tip = std.f64.min(HARMONICS_TIP, high)
+    let (top, foot) = (PARTIAL_GRAPH - high, PARTIAL_GRAPH - high + tip)
+    for j in 0..4u64 {
+        let part = (j.to_f64() + 0.4) / 4.0
+        c.line(ui.canvas.Pt.new((centre + side * 0.5).to_f32(), (top + tip * part).to_f32())
+            ui.canvas.Pt.new((centre + side * (0.5 + (HARMONICS_FACET - 0.5) * (1.0 - part))).to_f32(), foot.to_f32())
+            ui.canvas.StrokeStyle { width: 2.4, ink })
+    }
+    // Along the middle and the foot, or the round ends of the lines leave holes there.
+    let (near, far) = ((centre + side * 0.8).to_f32(), (centre + side * (HARMONICS_FACET - 0.8)).to_f32())
+    c.line(ui.canvas.Pt.new(near, (top + 0.8).to_f32()), ui.canvas.Pt.new(near, foot.to_f32()), ui.canvas.StrokeStyle { width: 1.6, ink })
+    c.line(ui.canvas.Pt.new(near, foot.to_f32()), ui.canvas.Pt.new(far, foot.to_f32()), ui.canvas.StrokeStyle { width: 1.6, ink })
+}
+
+@derive(Copy)
+struct HarmonicsCrystal { centre: f64, set: [f64; 2], lit: f64, later: f64 }
+
+// Heights in points above the floor of the picture. Below one point there is no crystal.
+fn harmonics_tall(height: f64) -> f64 {
+    let tall = std.f64.round((1.0 + height) * PARTIAL_GRAPH / 2.0)
+    if tall < 1.0 { 0.0 } else { std.f64.min(PARTIAL_GRAPH, tall) }
+}
+
+fn Model.harmonics_crystals(m: Model, x: session.Device, side: u64) -> Vec<HarmonicsCrystal> {
+    let known = m.partials.device == x.id
+    let set = if known { m.partials.shown.clone() } else { harmonics_set(x.params) }
+    let sounds = known && x.on && m.partials.level > 0.0
+    let heard = if sounds { harmonics_heard(x.params, m.partials.age, m.partials.level) } else { [] }
+    let front = partial_shape(x.params, side)
+    // AdditiveVoice applies this decay once per octave for one second of a held note.
+    let back = front.clone()
+    let damp = front[catalog.ADDITIVE_DAMP.to_u64()]
+    back[catalog.ADDITIVE_BRIGHT_A.to_u64()] *= std.f64.exp(-4.0 * damp * damp)
+    let all: Vec<HarmonicsCrystal> = []
+    for i in 0..HARMONICS_SHOWN {
+        // Spread moves a partial to the right within its column, by its fractional detuning.
+        let offset = harmonics_tone(front, 0, i + 1).0 / (i + 1).to_f64() - 1.0
+        all.push(HarmonicsCrystal {
+            centre: i.to_f64() * HARMONICS_ROW + 14.0 + std.f64.round(6.0 * offset)
+            set: [harmonics_tall(set[i]), harmonics_tall(set[32 + i])]
+            lit: if sounds { harmonics_tall(heard[i]) } else { 0.0 }
+            later: if damp > 0.0 { harmonics_tall(partial_height(back, i + 1)) } else { 0.0 }
+        })
+    }
+    all
+}
+
+/// The field, 896 wide and as high as the picture was. `side` is the colour that a stroke draws.
+fn draw_harmonics_field(mut v: ui.View<Msg>, m: Model, x: session.Device, side: u64) {
+    let all = m.harmonics_crystals(x, side)
+    let age = if m.partials.device == x.id { m.partials.age } else { 0.0 }
+    let sounds = all.view_of().any({ c => c.lit > 0.0 })
+    let mixture = harmonics_mixture(x.params, if sounds { age } else { 0.0 })
+    let noise = x.params[catalog.ADDITIVE_NOISE_A.to_u64() + 5 * side]
+    let stamp = mix(mix(mix(x.id.to_u64(), side), if x.on { 1 } else { 0 }), noise.to_bits())
+    // One per cent of the mixture is not seen.
+    stamp = mix(stamp, (100.0 * mixture).to_u64())
+    for c in all { for each in [c.centre, c.set[0], c.set[1], c.lit, c.later] { stamp = mix(stamp, each.to_bits()) } }
+    let .Some(memo) = v.begin_memo("field", stamp) else { return }
+    let inks = harmonics_facets(rgb(if x.on { PARTIAL_MINT } else { 0x869aa4 }), rgb(if x.on { PARTIAL_BLUE } else { 0x75808d }), mixture)
+    v.stack("levels", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.decorative()
+        for i in 0..all.len() {
+            let c = all[i]
+            // Noise is a continuous floor rather than another harmonic.
+            for j in 0..7 {
+                let high = noise * (24.0 + ((i * 29 + j * 17) % 27).to_f64())
+                if high >= 1.0 { block(mut v, i.to_f64() * HARMONICS_ROW + j.to_f64() * 4.0, PARTIAL_GRAPH - high, 2.0, high, rgb(0x497482)) }
+            }
+            for (k, way) in [(0u64, -1.0f64), (1, 1.0)] {
+                if c.set[k] > c.lit { harmonics_face_body(mut v, c.centre, c.set[k], way, 2, inks[k], if sounds { 0.38 } else { 0.62 }) }
+                if c.lit > 0.0 { harmonics_face_body(mut v, c.centre, c.lit, way, 4, inks[k], 1.0) }
+            }
+        }
+        for part in 0..all.len() / HARMONICS_CANVAS {
+            v.canvas_static("tips$part", ui.Size { w: 896.0, h: PARTIAL_GRAPH.to_f32() }, |mut c| {
+                for i in part * HARMONICS_CANVAS..(part + 1) * HARMONICS_CANVAS {
+                    let each = all[i]
+                    for (k, way) in [(0u64, -1.0f64), (1, 1.0)] {
+                        if each.set[k] > each.lit { harmonics_face_tip(mut c, each.centre, each.set[k], way, harmonics_facet_ink(inks[k], 0.5, if sounds { 0.38 } else { 0.62 })) }
+                    }
+                    if each.lit > 0.0 { for (k, way) in [(0u64, -1.0f64), (1, 1.0)] { harmonics_face_tip(mut c, each.centre, each.lit, way, inks[k]) } }
+                    // The edge that a stroke of the mouse moves, and where the overtone is after a second.
+                    let way = if side == 0 { -1.0 } else { 1.0 }
+                    let high = each.set[side]
+                    if high > 0.0 {
+                        let tip = std.f64.min(HARMONICS_TIP, high)
+                        c.line(ui.canvas.Pt.new(each.centre.to_f32(), (PARTIAL_GRAPH - high).to_f32())
+                            ui.canvas.Pt.new((each.centre + way * HARMONICS_FACET).to_f32(), (PARTIAL_GRAPH - high + tip).to_f32())
+                            ui.canvas.StrokeStyle { width: 1.5, ink: rgb(PARTIAL_INK) })
+                    }
+                    if each.later > 0.0 {
+                        let y = (PARTIAL_GRAPH - each.later).to_f32()
+                        c.line(ui.canvas.Pt.new((each.centre - 11.0).to_f32(), y), ui.canvas.Pt.new((each.centre + 11.0).to_f32(), y), ui.canvas.StrokeStyle { width: 1.5, ink: rgb(HARMONICS_LATER) })
+                    }
+                }
+            })
+        }
+    }
+    v.end_memo(move memo)
+}

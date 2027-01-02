@@ -101,7 +101,7 @@ test "a right click on Record opens its menu, and without an armed track nothing
     assert (left - x).abs() < 3.0 && h > 0.0
     r.click_on(0, "Wait for sound…")
     r.click_on(0, "Start waiting")
-    assert !r.m.taking() && r.m.notice.contains("Press R on an audio track")
+    assert !r.m.taking() && r.m.notice.contains("Press ● on an audio track")
 }
 
 test "while it waits, it does not say that it records the notes of an armed keyboard" {

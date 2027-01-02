@@ -5,10 +5,46 @@ test "Bass in sheet music prints an F clef without changing the sound and undoes
     let (id, clip) = sheet_track(mut r, "Violin", catalog.SYNTH, 0.0, 4.0, [sheet_note(0.0, 4.0, 69, 0.8)])
     on_sheet(mut r.m, .Open { id })
     let before = r.m.song.save()
-    on_sheet(mut r.m, .Style { which: 5 })
+    // Nothing may lie over the last one.
+    r.redraw()
+    r.press_button("Bass")
     assert sheet_part(r.m, id).staff == .Bass
     assert r.m.song.clip_notes(clip) is .Some(xs) && xs[0].pitch == 69
     r.m.export_sheet(.Track { id })
     assert r.m.sheet_file.contains("<sign>F</sign>")
     assert r.m.song.undo() && r.m.song.save() == before
+}
+
+test "a piano with the violin or the bass clef has one staff with just that clef" {
+    let r = Rig.empty()
+    let (id, _) = sheet_track(mut r, "Keys", catalog.PIANO, 0.0, 4.0, [sheet_note(0.0, 2.0, 40, 0.8), sheet_note(2.0, 2.0, 76, 0.8)])
+    on_sheet(mut r.m, .Open { id })
+    r.m.export_sheet(.Track { id })
+    assert r.m.sheet_file.contains("<staves>2</staves>")
+    on_sheet(mut r.m, .Open { id })
+    for (which, sign, other) in [(5u64, "F", "G"), (4u64, "G", "F")] {
+        on_sheet(mut r.m, .Open { id })
+        on_sheet(mut r.m, .Style { which })
+        r.m.export_sheet(.Track { id })
+        assert r.m.sheet_file.contains("<sign>$sign</sign>") && !r.m.sheet_file.contains("<sign>$other</sign>") && !r.m.sheet_file.contains("<staves>")
+    }
+}
+
+test "every instrument of the open list can be clicked, and its label follows the song" {
+    let r = Rig.empty()
+    let (id, _) = sheet_track(mut r, "Lead", catalog.SYNTH, 0.0, 4.0, [sheet_note(0.0, 4.0, 69, 0.8)])
+    on_sheet(mut r.m, .Open { id })
+    r.redraw()
+    let now: u64 = 0
+    for i in [3u64, 5, 1] {
+        let (x, y, w, h) = r.control("Written for: ${SHEET_PLAYERS[now]}")
+        r.click(0, x + w / 2.0, y + h / 2.0)
+        // The list begins 14 below its button, with 28 for each row.
+        r.click(0, x + w / 2.0, y + h + 28.0 * (i.to_f64() + 1.0))
+        assert sheet_pitch(sheet_part(r.m, id), .None) == SHEET_PITCHES[i].1 && r.m.menu is .Sheet { .. }
+        now = i
+    }
+    assert r.m.song.undo()
+    r.redraw()
+    assert r.controls("Written for: Piccolo").len() == 1
 }

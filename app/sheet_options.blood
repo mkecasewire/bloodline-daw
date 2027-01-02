@@ -80,7 +80,7 @@ priv fn sheet_part(m: Model, id: u32) -> session.SheetPart {
 /// Applies one change immediately, as an undo step. It has no effect on how the song sounds.
 pub fn on_sheet(mut m: Model, msg: SheetMsg) {
     if msg is .Open { id } {
-        if m.song.track(id).is_some() { m.sheet_instruments = sheet_instruments(); m.menu = .Sheet { id } }
+        if m.song.track(id).is_some() { m.sheet_instruments.set(sheet_instruments()); m.menu = .Sheet { id } }
         return
     }
     let .Sheet { id } = m.menu else { return }
@@ -111,54 +111,59 @@ pub fn draw_sheet(mut v: ui.View<Msg>, m: Model, id: u32) {
     let p = sheet_part(m, id)
     let sheet = m.song.project().sheet_choices()
     let tab = p.staff is .Tab | .Both
-    let (w, h) = (456.0f64, if tab { 566.0f64 } else { 426.0f64 })
-    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
-        v.col("sheet", ui.Box { w: .Fill, h: .Fill, gap: 6.0, pad: ui.Insets.all(15.0) }) { mut v =>
-            line(mut v, "title", "Sheet music for this track", 14.0, ui.FACE_SEMIBOLD, TEXT)
-            sheet_choices_card(mut v, m, p, sheet.concert)
-            if p.staff != .Drums {
-                let pitch = sheet_pitch(p, sheet_program(m, id))
-                for row in 0..2u64 {
-                    v.row_ix(20 + row, ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
-                        for i in 0..3u64 { v.col_ix(i, ui.Box {}) { mut v =>
-                            let (label, choice) = SHEET_PITCHES[row * 3 + i]
-                            button(mut v, "pitch", label, if pitch == choice { .On } else { .Plain }, 138.0, 24.0, false, Msg.Sheet { msg: .Pitch { pitch: choice } })
+    let (w, h) = (456.0f64, if tab { 586.0f64 } else { 446.0f64 })
+    let x = std.f64.max(0.0, (m.w - w) / 2.0)
+    let y = std.f64.max(0.0, (m.h - h) / 2.0)
+    over_all(mut v, m) { mut v =>
+        box_at(mut v, m, "place", x, y, w, h) { mut v =>
+            v.col("sheet", ui.Box { w: .Fill, h: .Fill, gap: 6.0, pad: ui.Insets.all(15.0) }) { mut v =>
+                line(mut v, "title", "Sheet music for this track", 14.0, ui.FACE_SEMIBOLD, TEXT)
+                sheet_choices_card(mut v, m, p, sheet.concert)
+                if p.staff != .Drums {
+                    let pitch = sheet_pitch(p, sheet_program(m, id))
+                    for row in 0..2u64 {
+                        v.row_ix(20 + row, ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
+                            for i in 0..3u64 { v.col_ix(i, ui.Box {}) { mut v =>
+                                let (label, choice) = SHEET_PITCHES[row * 3 + i]
+                                button(mut v, "pitch", label, if pitch == choice { .On } else { .Plain }, 138.0, 24.0, false, Msg.Sheet { msg: .Pitch { pitch: choice } })
+                            } }
+                        }
+                    }
+                    button(mut v, "concert", "Concert pitch for all tracks", if sheet.concert { .On } else { .Plain }, 426.0, 24.0, false, Msg.Sheet { msg: .Concert })
+                }
+                if tab {
+                    line(mut v, "tuning", "Choose a tuning or change each open string by a semitone.", 11.0, 0, TEXT)
+                    v.row("presets", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
+                        for i in 0..SHEET_TUNINGS.len { v.col_ix(i, ui.Box {}) { mut v =>
+                            button(mut v, "preset", SHEET_TUNINGS[i], if p.open == score.tuning(i) { .On } else { .Plain }, 80.0, 24.0, false, Msg.Sheet { msg: .Tuning { which: i } })
+                        } }
+                    }
+                    v.row("strings", ui.Box { h: px(74.0), gap: 6.0 }) { mut v =>
+                        for i in 0..p.open.len() { v.col_ix(i, ui.Box { w: px(54.0), gap: 4.0 }) { mut v =>
+                            let name = m.pitch_text(p.open[i].to_i32())
+                            let number = p.open.len() - i
+                            letter_button(mut v, "up", "Raise string $number from $name", "+", .Plain, 54.0, 23.0, Msg.Sheet { msg: .String { at: i, by: 1 } })
+                            whole_line(mut v, "note", name, 12.0, ui.FACE_SEMIBOLD, TEXT)
+                            letter_button(mut v, "down", "Lower string $number from $name", "−", .Plain, 54.0, 23.0, Msg.Sheet { msg: .String { at: i, by: -1 } })
                         } }
                     }
                 }
-                button(mut v, "concert", "Concert pitch for all tracks", if sheet.concert { .On } else { .Plain }, 426.0, 24.0, false, Msg.Sheet { msg: .Concert })
-            }
-            if tab {
-                line(mut v, "tuning", "Choose a tuning or change each open string by a semitone.", 11.0, 0, TEXT)
-                v.row("presets", ui.Box { h: px(24.0), gap: 6.0 }) { mut v =>
-                    for i in 0..SHEET_TUNINGS.len { v.col_ix(i, ui.Box {}) { mut v =>
-                        button(mut v, "preset", SHEET_TUNINGS[i], if p.open == score.tuning(i) { .On } else { .Plain }, 80.0, 24.0, false, Msg.Sheet { msg: .Tuning { which: i } })
-                    } }
+                v.row("words", ui.Box { h: px(26.0), gap: 6.0 }) { mut v =>
+                    button(mut v, "chords", "Chord names for the song", if sheet.chords { .On } else { .Plain }, 184.0, 26.0, false, Msg.Sheet { msg: .Chords })
+                    if p.staff != .Drums {
+                        button(mut v, "lyrics", "Use the notepad as lyrics here", if sheet.singer == id { .On } else { .Plain }, 236.0, 26.0, false, Msg.Sheet { msg: .Lyrics })
+                    }
                 }
-                v.row("strings", ui.Box { h: px(74.0), gap: 6.0 }) { mut v =>
-                    for i in 0..p.open.len() { v.col_ix(i, ui.Box { w: px(54.0), gap: 4.0 }) { mut v =>
-                        let name = m.pitch_text(p.open[i].to_i32())
-                        let number = p.open.len() - i
-                        letter_button(mut v, "up", "Raise string $number from $name", "+", .Plain, 54.0, 23.0, Msg.Sheet { msg: .String { at: i, by: 1 } })
-                        whole_line(mut v, "note", name, 12.0, ui.FACE_SEMIBOLD, TEXT)
-                        letter_button(mut v, "down", "Lower string $number from $name", "−", .Plain, 54.0, 23.0, Msg.Sheet { msg: .String { at: i, by: -1 } })
-                    } }
-                }
-            }
-            v.row("words", ui.Box { h: px(26.0), gap: 6.0 }) { mut v =>
-                button(mut v, "chords", "Chord names for the song", if sheet.chords { .On } else { .Plain }, 184.0, 26.0, false, Msg.Sheet { msg: .Chords })
-                if p.staff != .Drums {
-                    button(mut v, "lyrics", "Use the notepad as lyrics here", if sheet.singer == id { .On } else { .Plain }, 236.0, 26.0, false, Msg.Sheet { msg: .Lyrics })
-                }
-            }
-            line(mut v, "hint", "These choices are kept with the song.", 11.0, 0, DIM_TEXT)
-            v.space()
-            v.row("foot", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                line(mut v, "hint", "These choices are kept with the song.", 11.0, 0, DIM_TEXT)
                 v.space()
-                button(mut v, "done", "Close", .Plain, 72.0, 26.0, false, Msg.Escape)
-                button(mut v, "save", "Export this track", .On, 126.0, 26.0, false, Msg.ExportSheet { scope: .Track { id } })
+                v.row("foot", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
+                    v.space()
+                    button(mut v, "done", "Close", .Plain, 72.0, 26.0, false, Msg.Escape)
+                    button(mut v, "save", "Export this track", .On, 126.0, 26.0, false, Msg.ExportSheet { scope: .Track { id } })
+                }
             }
         }
+        sheet_players_list(mut v, m, p, x, y)
     }
 }
 
@@ -181,6 +186,7 @@ priv fn prepare_sheet(m: Model, ids: [u32], scope: MidiScope, from: f64, mut son
         let p = sheet_part(m, ids[i])
         let program = sheet_program(m, ids[i])
         options.intervals.push(sheet_interval(sheet_pitch(p, program)))
+        options.clefs.push(match p.staff { .Treble => .Some(.Treble), .Bass => .Some(.Bass), _ => .None })
         if p.staff == .Drums { song.tracks[i].channel = DRUM_CHANNEL; continue }
         if song.tracks[i].channel == DRUM_CHANNEL { song.tracks[i].channel = 0 }
         if p.staff is .Tab | .Both {
@@ -228,9 +234,6 @@ priv fn finish_sheet(m: Model, ids: [u32], scope: MidiScope, from: f64, mut buil
                 let names = [m.pitch_text(x.to_i32()) for x in missing]
                 lines.push("${built.parts[i].name} could not fit ${std.text.join(names, ", ")} on the strings.")
             }
-        }
-        if p.staff is .Bass | .Treble && built.parts[i].staves.len() == 1 {
-            built.parts[i].staves[0].clef = if p.staff == .Bass { .Bass } else { .Treble }
         }
         if p.staff is .Drums { built.parts[i].drum_names = m.names_on_keys(ids[i]) }
         if sheet.singer == ids[i] { sheet_words(m.song.notepad(), mut built.parts[i], mut lines) }
