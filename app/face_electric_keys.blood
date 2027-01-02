@@ -25,15 +25,15 @@ priv fn ek_action(mut v: ui.View<Msg>, m: Model, x: session.Device, key: Option<
     let hardness = m.travel_now(x, catalog.EK_HAMMER)
     let stroke = if key.is_some() { 1.0 } else { 0.0 }
     // Slow the vibration to a visible rate. The stereo level follows the decay.
-    let level = if m.rotor.still || key.is_none() { 0.0 } else { m.air_level() }
+    let level = if m.rotor.still { 0.0 } else { m.air_level() }
     let swing = 34.0 * level * std.f64.sin(std.f64.TAU * time * 3.0)
     let note = if key is .Some(pitch) { m.pitch_text(pitch) } else { "—" }
     face_screen(mut v, 0, 536.0, 252.0, EK_EDGE, 0x0b191d, 0x537175) { mut v =>
         write(mut v, "KEY    $note", 20.0, 14.0, 155.0, 17.0, EK_MINT, ui.Font.sized(12.0, ui.FACE_BOLD))
-        ek_period(mut v, m, x)
         write(mut v, "Drag the pickup", 344.0, 14.0, 168.0, 17.0, EK_COPPER, ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Right))
         write(mut v, "Hammer", 103.0, 219.0, 108.0, 16.0, EK_PAPER, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
         write(mut v, "Pickup", 363.0, 219.0, 94.0, 16.0, EK_COPPER, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
+        ek_period(mut v, m, x)
         let size = ui.Size { w: 536.0, h: 252.0 }
         v.canvas_static("rail", size, |mut c| {
             for i in 0..11u64 {

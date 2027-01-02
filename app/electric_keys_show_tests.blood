@@ -28,3 +28,12 @@ test "electric pickup period has the expected first five partials" {
         else { assert std.f64.abs(20.0 * std.f64.log10(strength / expected[i])) < 1.0 }
     }
 }
+
+test "the electric window keeps its labels beside the picture of the pickup" {
+    let r = keys_face_rig(catalog.EKEYS)
+    r.redraw()
+    let bytes = Vec.filled(65536, 0u8)
+    let n = r.s.copy_text(mut bytes).to_u64()
+    let seen = std.text.from_utf8_slice(bytes[..n]) ?? ""
+    for name in ["Drag the pickup", "Hammer", "Pickup"] { assert seen.contains(name) }
+}

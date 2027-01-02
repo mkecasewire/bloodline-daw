@@ -9,8 +9,8 @@ Your notes go through the selected [track](words.md#track)'s instrument, [effect
 
 1. Click the piano button near the top right. On a narrow screen, open the project menu
    and choose **Play and write › Play an instrument**.
-   If an instrument window covers the keyboard panel, press **Esc** once to close the window.
-   The panel stays open and you can still play the instrument.
+   The panel opens in front of an instrument window. Click the window to bring that to the front, and click the
+   panel to bring it back.
 2. Click a track name or one of its [clips](words.md#clip). The panel shows which track you're playing.
 3. If the track has no instrument, click **Choose one** and [pick a sound](instruments.md).
    In an empty song, click **Add a synth** to make a track.
@@ -294,7 +294,7 @@ Each MIDI keyboard and game controller can have a track of its own, so that two 
 
 1. Connect everything. Open the piano panel and click **Tracks…**, or press **Ctrl+K** and choose **Who plays which track…**.
 2. Click the box beside a keyboard or controller and choose its track. All others, and the computer keys, play the selected track.
-3. To record together, hold **Ctrl** (**Cmd** on a Mac) and click **R** on each of the tracks. Then press **Record**.
+3. To record together, hold **Ctrl** (**Cmd** on a Mac) and click **●** on each of the tracks. Then press **Record**.
 
 Each track gets a clip with what its own player played, and one undo takes back all of them. A track on which nobody played stays as it was.
 **Add to the clip** works for all of them too: **Ctrl+Z** during the recording takes back the last round of everyone. While

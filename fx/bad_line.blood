@@ -18,7 +18,7 @@ priv struct LineChannel {
 
 priv struct BadLine {
     rate: f64
-    controls: [Glide; 7] = [Glide {}; 7]
+    controls: [Glide; 8] = [Glide {}; 8]
     // Each section is a damped state variable filter, prewarped at its centre.
     poles: [f64; 7] = [0.0; 7]
     hp: f64
@@ -125,6 +125,7 @@ priv fn bad_line_process(mut u: BadLine, mut left: [f32], mut right: [f32]) {
         let duration = glide_next(mut u.controls[4])
         let repeat = glide_next(mut u.controls[5])
         let hiss = glide_next(mut u.controls[6]) * 0.01
+        let output = db_to_gain(glide_next(mut u.controls[7]))
         let l = within(left[i], LOUDEST).to_f64()
         let r = within(right[i], LOUDEST).to_f64()
         let peak = std.f64.max(l.abs(), r.abs())
@@ -184,8 +185,10 @@ priv fn bad_line_process(mut u: BadLine, mut left: [f32], mut right: [f32]) {
         }
         u.click *= 1.0 - 450.0 / u.rate
         if mix > 0.0 {
-            left[i] = (l + (std.f64.clamp(x, -0.99, 0.99) - l) * mix).to_f32()
-            right[i] = (r + (std.f64.clamp(y, -0.99, 0.99) - r) * mix).to_f32()
+            let out_l = std.f64.clamp(std.f64.clamp(x, -0.99, 0.99) * output, -0.99, 0.99)
+            let out_r = std.f64.clamp(std.f64.clamp(y, -0.99, 0.99) * output, -0.99, 0.99)
+            left[i] = (l + (out_l - l) * mix).to_f32()
+            right[i] = (r + (out_r - r) * mix).to_f32()
         }
     }
 }
