@@ -79,7 +79,7 @@ priv fn juniper_pulse(phase: f64, width: f64) -> f64 { (if phase < width { 1.0 }
 priv fn juniper_theme(m: Model, colour: u32) -> poraui.theme.Theme {
     let look = JUNIPER_LOOK
     poraui.theme.Theme {
-        surface: pora(look.ground), foreground: pora(look.ink), default: pora(0x0b181f), default_hover: .Some(pora(look.panel)), default_foreground: pora(look.ink)
+        surface: pora(look.ground), foreground: pora(look.ink), default: pora(JUNIPER_DEEP), default_hover: .Some(pora(look.panel)), default_foreground: pora(look.ink)
         accent: pora(colour), accent_hover: .Some(pora(colour)), focus: pora(look.ink), radius: 8.0, disabled_opacity: 1.0, ..pora_theme(m)
     }
 }
@@ -117,7 +117,7 @@ priv fn juniper_strip(mut v: ui.View<Msg>, m: Model, x: session.Device, left: f6
         if v.begin_memo("areas", stamp) is .Some(memo) {
             v.stack("ground", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.decorative()
-                fp_plate(mut v, 0.0, 0.0, JUNIPER_STRIP_W + 2.0 * JUNIPER_STRIP_LEFT, 120.0, 0x0b181f, 7.0, 1.0, look.edge)
+                fp_plate(mut v, 0.0, 0.0, JUNIPER_STRIP_W + 2.0 * JUNIPER_STRIP_LEFT, 120.0, JUNIPER_DEEP, 7.0, 1.0, look.edge)
                 let bold = ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
                 write(mut v, "UPPER   ${juniper_loud(gains.0)}", JUNIPER_STRIP_LEFT, 8.0, 150.0, 16.0, look.glow, bold)
                 write(mut v, "LOWER   ${juniper_loud(gains.1)}", JUNIPER_STRIP_LEFT + 160.0, 8.0, 150.0, 16.0, JUNIPER_LOWER, bold)
@@ -173,7 +173,7 @@ priv fn juniper_keys(mut v: ui.View<Msg>, m: Model, x: session.Device, mode: f64
                 let from = juniper_strip_x(k.to_f64()) + (if black { 1.0 } else if k > JUNIPER_STRIP_FIRST && is_black(k.to_i32() - 1) { -JUNIPER_STRIP_KEY / 2.0 } else { 0.0 })
                 let to = juniper_strip_x(k.to_f64() + 1.0) + (if black { -1.0 } else if is_black(k.to_i32() + 1) { JUNIPER_STRIP_KEY / 2.0 } else { 0.0 }) - (if black { 0.0 } else { 1.0 })
                 let high = if black { 14.0 } else { JUNIPER_STRIP_KEYS_H }
-                block(mut v, from, JUNIPER_STRIP_KEYS_Y, to - from, high, rgb(if black { 0x0b181f } else { 0xc3d2cb }))
+                block(mut v, from, JUNIPER_STRIP_KEYS_Y, to - from, high, rgb(if black { JUNIPER_DEEP } else { JUNIPER_KEY }))
                 juniper_lit(mut v, lit[k], from, to - from, high)
             }
         }
@@ -207,15 +207,15 @@ priv fn juniper_mixed(mut v: ui.View<Msg>, m: Model, x: session.Device, base: u3
         let .Some(memo) = v.begin_memo("waves", stamp) else { return }
         v.stack("waves", ui.Box { w: px(JUNIPER_MIXED_W + 26.0), h: px(120.0) }) { mut v =>
             v.decorative()
-            fp_plate(mut v, 0.0, 0.0, JUNIPER_MIXED_W + 26.0, 120.0, 0x0b181f, 7.0, 1.0, look.edge)
+            fp_plate(mut v, 0.0, 0.0, JUNIPER_MIXED_W + 26.0, 120.0, JUNIPER_DEEP, 7.0, 1.0, look.edge)
             let font = ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
             write(mut v, if base == 0 { "UPPER WAVES" } else { "LOWER WAVES" }, 13.0, 8.0, 110.0, 16.0, colour, font)
-            write(mut v, "Sync", 138.0, 8.0, 34.0, 16.0, if p[11] > 0.5 && p[15] != 3.0 { colour } else { 0x638884 }, font)
-            write(mut v, if p[8] > 0.001 { "Cross mod. ${three_digits(p[8])}" } else { "Cross mod." }, 178.0, 8.0, 105.0, 16.0, if p[8] > 0.001 { colour } else { 0x638884 }, font)
+            write(mut v, "Sync", 138.0, 8.0, 34.0, 16.0, if p[11] > 0.5 && p[15] != 3.0 { colour } else { JUNIPER_REST }, font)
+            write(mut v, if p[8] > 0.001 { "Cross mod. ${three_digits(p[8])}" } else { "Cross mod." }, 178.0, 8.0, 105.0, 16.0, if p[8] > 0.001 { colour } else { JUNIPER_REST }, font)
             block(mut v, 13.0, 30.0 + JUNIPER_MIXED_H / 2.0, JUNIPER_MIXED_W, 1.0, rgb(look.panel))
             v.stack("plot", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 13.0, top: 30.0, right: 0.0, bottom: 0.0 } }) { mut v =>
                 let points = juniper_waves(p)
-                for (which, ink, thick) in [(0u64, look.edge, 1.0f64), (1, 0x638884, 1.0), (2, colour, 2.0)] {
+                for (which, ink, thick) in [(0u64, look.edge, 1.0f64), (1, JUNIPER_REST, 1.0), (2, colour, 2.0)] {
                     // One canvas takes no more lines than this.
                     for part in 0..(points.len() + JUNIPER_MIXED_PART - 1) / JUNIPER_MIXED_PART {
                         v.canvas_static("trace$which-$part", ui.Size { w: JUNIPER_MIXED_W.to_f32(), h: JUNIPER_MIXED_H.to_f32() }, |mut c| {

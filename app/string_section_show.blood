@@ -194,7 +194,7 @@ pub fn draw_section_show(mut v: ui.View<Msg>, m: Model, x: session.Device, size:
             let group = std.num.max(1u64, desk)
             let active = heard[group - 1]
             let chosen = only == 0 || only == group
-            let ink = if active { rgb(HALL_GOLD) } else if chosen { rgb(0xce905f).with_alpha(0.55) } else { rgb(0x655056).with_alpha(0.4) }
+            let ink = if active { rgb(HALL_GOLD) } else if chosen { rgb(HALL_CHOSEN).with_alpha(0.55) } else { rgb(HALL_REST).with_alpha(0.4) }
             for j in 0..players {
                 let (px, py) = section_show_place(m, x, desk, j, players, divide, width, heard)
                 section_show_dot(mut c, px.to_f32(), py.to_f32(), r, ink)

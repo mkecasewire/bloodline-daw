@@ -55,6 +55,10 @@ pub const LINK_PALE: u32 = 0x8FA9D3
 pub const CHOSEN_TOOL: u32 = 0x0A1830
 /// The echo of a word behind the word itself. It is no track's colour, because those get dark in the dark themes.
 pub const ECHO_LINE: u32 = 0xC25A12
+/// Under the tail of a reverb: all of it, its lows and its highs.
+pub const TAIL_FILL: u32 = 0xA9BAD6
+pub const LOWS_FILL: u32 = 0xB0B4BA
+pub const HIGHS_FILL: u32 = 0xC6E6CC
 /// Text and marks on `LINK`, `KEY_DOWN` and `SIGNAL`.
 pub const ON_LINK: u32 = 0xFFFFFE
 pub const RULE: u32 = 0x7E8082

@@ -6,6 +6,8 @@ pub const SECTION_FACE: (f64, f64) = (960.0, 538.0)
 
 priv const HALL_INK: u32 = 0xf9eddb
 priv const HALL_GOLD: u32 = 0xffc785
+priv const HALL_CHOSEN: u32 = 0xce905f
+priv const HALL_REST: u32 = 0x655056
 priv const HALL_WALL: u32 = 0x211c20
 
 // Follow StringSection.divide for the pitches available to the keyboard display.

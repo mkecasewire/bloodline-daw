@@ -279,14 +279,14 @@ pub fn draw_drums_ring(mut v: ui.View<Msg>, m: Model, key: str, title: str, show
         size, width: size, thickness: if size > 140.0 { 14.0 } else { 8.0 }, gap: 0.0, legend: false
         // The ring follows the sound. It does not sweep in or glide, and less motion changes nothing further.
         animate: false
-        ground: .Some(pora(0x141517)), disabled: true
+        ground: .Some(pora(HIT_GROUND)), disabled: true
     }
     poraui.radial_chart(mut v, key, title, data, poraui.ChartState.new(), pora_theme(m), spec, |e| Msg.DrumShow { event: e })
 }
 
 priv fn drums_ring_colour(show: DrumShow) -> poraui.core.RgbaColor {
-    let rest = pora(0xb0b5bd)
-    let lit = pora(if show.cut { 0xb0b5bd } else { 0xeceef1 })
+    let rest = pora(HIT_DIM)
+    let lit = pora(if show.cut { HIT_DIM } else { HIT_INK })
     if !show.live { return rest }
     // Brightness follows how loud the pad is now. A quiet pad still shows a readable arc.
     poraui.core.mix_oklab(rest, lit, std.f32.clamp(0.35 + 0.65 * show.loud.to_f32(), 0.0, 1.0))

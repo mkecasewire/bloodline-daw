@@ -132,24 +132,6 @@ test('a moved triangle is painted where it was and where it is (two boxes)', () 
   assert.deepEqual(rects, [[9, 19, 19, 29], [29, 19, 39, 29]])
 })
 
-test('a moved triangle is painted where it was and where it is', () => {
-  const dotted = (x) => {
-    const whole = frame(wave)
-    const data = new DataView(new ArrayBuffer(STRIDE.tri))
-    data.setFloat32(0, x, true)
-    data.setFloat32(4, 40, true)
-    data.setFloat32(8, x + 6, true)
-    data.setFloat32(12, 46, true)
-    data.setFloat32(16, x - 4, true)
-    data.setFloat32(20, 46, true)
-    return { ...whole, tris: new Uint8Array(data.buffer), triCount: 1 }
-  }
-  const rects = after(dotted(20), dotted(28))
-  assert(rects.length > 0 && rects.every(([left, top, right, bottom]) => left >= 16 && top >= 40 && right <= 34 && bottom <= 46), JSON.stringify(rects))
-  assert(rects.some(([left, top, right, bottom]) => left <= 16 && top <= 40 && right >= 26 && bottom >= 46))
-  assert(rects.some(([left, top, right, bottom]) => left <= 24 && top <= 40 && right >= 34 && bottom >= 46))
-})
-
 test('a changed line, curve or arc is painted in the box around it', () => {
   const { line, bezier, arc } = STROKE_KIND
   const still = [line, 500, 400, 0, 0, 510, 410, 1]

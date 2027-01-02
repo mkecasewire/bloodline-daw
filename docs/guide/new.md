@@ -266,11 +266,6 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
 - **Start in a style.** Begin with a [beat](words.md#beat), a whole song, a voice track, empty [loops](words.md#loop) or one of eight styles, from house
   and lo-fi to a band to play along to and a podcast. Each card shows the tracks, the tempo and the instruments. Click **Listen** to hear four bars first. [New from template…](app)
   See [Start from a template](templates.md). An empty song is the first choice on that list.
-- **Get drums, chords, a bass and a melody with a button.** Choose a style, listen, and add what you like as notes or
-  audio. **More like this** changes a few accents, and **Surprise me** makes a new part. [Ideas](app) See [Ideas,
-  drummer and drum steps](ideas.md).
-  and lo-fi to a band to play along to and a podcast. Click **Listen** to hear one first. [New from template…](app)
-  See [Start from a template](templates.md).
 - **Get drums, chords, a bass and a melody with a button.** Four suggestions sit side by side, each with a picture of
   its notes. Choose a style, listen, pin one you want to keep, and add what you like as notes or audio. **More like
   this** changes a few accents, and **Surprise me** makes a new part. [Ideas](app) See [Ideas, drummer and drum

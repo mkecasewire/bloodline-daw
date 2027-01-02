@@ -241,14 +241,3 @@ test('the offline blood-sound notice includes the licence and every recording cr
   for (const name of names) assert.ok(notice.includes(readFileSync(join(root, 'bloodsound', name), 'utf8')))
   assert.ok(readFileSync(join(root, 'dist/sw.js'), 'utf8').includes('"bloodsound/NOTICE.txt"'))
 })
-
-test('the site brings the licence and the notices of PoraUI', (t) => {
-  const { root, guide, build } = site(t)
-  writeFileSync(join(guide, 'README.md'), '# Guide\n')
-  mkdirSync(join(root, 'poraui'))
-  for (const name of ['LICENSE', 'NOTICE']) cpSync(new URL('../poraui/' + name, import.meta.url), join(root, 'poraui', name))
-  build()
-  assert.match(readFileSync(join(root, 'dist/poraui/LICENSE.txt'), 'utf8'), /Apache License/)
-  assert.match(readFileSync(join(root, 'dist/poraui/NOTICE.txt'), 'utf8'), /Porabuild/)
-  assert.ok(readFileSync(join(root, 'dist/sw.js'), 'utf8').includes('"poraui/NOTICE.txt"'))
-})

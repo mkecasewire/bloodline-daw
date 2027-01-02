@@ -5,6 +5,9 @@ namespace app;
 pub const JUNIPER_FACE: (f64, f64) = (1040.0, 720.0)
 priv const JUNIPER_LOOK: WoodLook = WoodLook { ground: 0x17252b, panel: 0x24373c, edge: 0x456065, ink: 0xf3f7ed, dim: 0xb1cfc6, glow: 0x7eeac1 }
 priv const JUNIPER_LOWER: u32 = 0xffc387
+priv const JUNIPER_DEEP: u32 = 0x0b181f
+priv const JUNIPER_KEY: u32 = 0xc3d2cb
+priv const JUNIPER_REST: u32 = 0x638884
 priv const JUNIPER_LAYER: u32 = 38
 
 // Juniper's arpeggio is in steps per second. In split mode only the low keys enter it.

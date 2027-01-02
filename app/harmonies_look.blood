@@ -90,7 +90,7 @@ priv fn singer_card(mut v: ui.View<Msg>, m: Model, ix: u64, w: f64, t: poraui.th
                 v.text_box("under", if held { seat_words(pan, db) } else { under }, .Fill, px(13.0), small)
                 v.stack("made", ui.Box { w: .Fill, h: px(5.0) }) { mut v =>
                     let wide = SINGER_CARD_W - 12.0
-                    block(mut v, 0.0, 1.0, wide, 4.0, rgb(RULE))
+                    block(mut v, 0.0, 1.0, wide, 4.0, rgb(BUTTON))
                     block(mut v, 0.0, 1.0, std.f64.round(wide * x.sung_part(ix)), 4.0, rgb(LINK))
                 }
             }

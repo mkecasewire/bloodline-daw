@@ -12,10 +12,6 @@ priv const TAIL_STEP: f64 = 2.0
 priv const TAIL_GRIP: f64 = 11.0
 /// So many reports, about a fifth of a second, tell how loud the room rings.
 priv const TAIL_REPORTS: u64 = 6
-// The areas, lighter than their edges.
-priv const TAIL_FILL: u32 = 0xA9BAD6
-priv const LOWS_FILL: u32 = 0xB0B4BA
-priv const HIGHS_FILL: u32 = 0xC6E6CC
 
 /// What a reverb makes of a short sound at full level. Times are in seconds, levels in dB.
 @derive(Copy)
