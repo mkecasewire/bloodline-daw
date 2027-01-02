@@ -1068,6 +1068,7 @@ pub struct Model {
     pub play_surface: PlaySurface = PlaySurface {}
     pub panel_keys: PanelKeys = PanelKeys {}
     pub rotor: Rotor = Rotor {}
+    pub rotary: RotaryShow = RotaryShow {}
     pub piano: PianoStrings = PianoStrings {}
     pub choir: ChoirShow = ChoirShow {}
     pub bass_hand: BassHand = BassHand {}

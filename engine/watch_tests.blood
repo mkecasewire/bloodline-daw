@@ -126,3 +126,25 @@ test "Patchwork lamps measure disconnected boxes without changing the sound" {
     e.set_watch(0)
     assert e.read_watch(mut out) == 0
 }
+
+test "a watched rotating speaker says where it points and how fast it turns, and rests with the song" {
+    let e = open()
+    assert e.begin_sample(1, 1, 40_000)
+    assert e.write_sample(1, 0, 0, Vec.from_fn(40_000) { i => if i / 40 % 2 == 0 { 0.5f32 } else { -0.5 } })
+    assert e.set_plan(with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 40_000.0)]), [(5.0, 0.0, catalog.ROTARY)])) == PLAN_OK
+    e.set_watch(5)
+    assert e.play(0.0)
+    let out: Vec<f32> = Vec.filled(WATCHED + fx.ROTORS, 9.0)
+    let _ = render(mut e, 4000, 128)
+    assert e.read_watch(mut out) == WATCHED + fx.ROTORS
+    // Half a second at the slow speeds of 0.8 and 0.65 turns.
+    let want = [0.4f64, 0.325, 0.8, 0.65]
+    for i in 0..4u64 { assert about(out[WATCHED + i], want[i]) }
+    e.stop()
+    let _ = render(mut e, 80_000, 128)
+    let _ = e.read_watch(mut out)
+    assert out[WATCHED + 2] == 0.0 && out[WATCHED + 3] == 0.0
+    let rested = out.clone()
+    let _ = render(mut e, 4800, 128)
+    assert e.read_watch(mut out) == WATCHED + fx.ROTORS && out == rested
+}

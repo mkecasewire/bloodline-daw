@@ -84,7 +84,7 @@ pub fn step_surface(
     if zoom_wake is .Some(soon) { h.wakeup = sooner(h.wakeup, soon) }
     if lift_wake is .Some(soon) { h.wakeup = sooner(h.wakeup, soon) }
     // The playhead moves on every frame, and so does the view while a drag scrolls it.
-    if s.model.clock.playing || s.model.drag_scrolls() || s.model.notes_scroll() || s.model.fades() || s.model.rotor.turns || s.model.space_shines() || s.model.chain_ready() { h.wakeup = .Now }
+    if s.model.clock.playing || s.model.drag_scrolls() || s.model.notes_scroll() || s.model.fades() || s.model.rotor.turns || s.model.space_shines() || s.model.rotary_flies() || s.model.chain_ready() { h.wakeup = .Now }
     if s.model.point_tour(s.surface) { s.model.stale = true; h.wakeup = .Now }
     ui.web.write_header(h, mut header)
 }

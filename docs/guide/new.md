@@ -45,6 +45,9 @@ takes the marks away.
   **Sample rate** makes the dots wider. While the song plays, the wave is as loud as the sound. See [Effects](effects.md).
 - **See why a Vocoder is silent.** Its panel shows a bar for each band: the voice goes up, the synth goes down, and they are
   bright where both meet. If one of them is missing, the picture names its track. See [Each effect](each-effect.md).
+- **See the horn and the drum of a Rotating speaker turn.** Two discs beside its settings show where each points and how
+  fast it turns, so you can watch them speed up and slow down between **Slow** and **Fast**. See [Effects](effects.md).
+
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on
