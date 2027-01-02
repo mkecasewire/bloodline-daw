@@ -342,7 +342,8 @@ priv fn beat_theme(m: Model) -> poraui.theme.Theme {
 }
 
 priv fn beat_group(mut v: ui.View<Msg>, m: Model, key: str, names: [str], chosen: [bool], which: BeatGroup, off: bool) {
-    let items = [poraui.Item { key: name.clone(), label: name.clone() } for name in names]
+    // Its widths are guessed for Inter. Another font needs a little more for the digits.
+    let items = [poraui.Item { key: name.clone(), label: if name.contains("/") { "$name\u{a0}" } else { name.clone() } } for name in names]
     let on = [names[i].clone() for i in 0..names.len() if chosen[i]]
     let many = which == .Fill || which == .Block
     let mode: poraui.core.SelectionMode = if many { .Multiple } else { .Single }

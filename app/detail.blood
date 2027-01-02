@@ -309,7 +309,8 @@ priv fn field_title(mut v: ui.View<Msg>, name: str, field: ClipField) {
     // A text that is painted after a control in the same column does not show, so both lie in one box.
     v.stack("caption", ui.Box { w: px(98.0), h: px(16.0) }) { mut v =>
         write(mut v, name, 16.0, 0.0, 82.0, 14.0, DIM_TEXT, font)
-        icon(mut v, "fade", if name.starts_with("Cross") { "crossfade" } else if field is .FadeOut { "fade-out" } else { "fade-in" }, 13.0, DIM_TEXT)
+        let crossing = name.starts_with("Cross")
+        icon(mut v, "fade", if crossing { "crossfade" } else if field is .FadeOut { "fade-out" } else { "fade-in" }, 13.0, DIM_TEXT)
     }
 }
 

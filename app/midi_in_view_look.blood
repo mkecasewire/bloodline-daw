@@ -35,7 +35,7 @@ priv fn midi_in_look_panel(mut v: ui.View<Msg>, m: Model) {
             v.stack("keys", ui.Box { w: .Fill, h: px(46.0) }) { mut v => paint_midi_in_keys(mut v, x.keys, w - 28.0, 46.0) }
             midi_in_look_filters(mut v, m, theme, w)
             v.row("plain", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
-                poraui.switch(mut v, "plain-list", "Plain list", x.plain, theme, poraui.Choice { size: .Sm }, Msg.MidiIn { msg: .Plain { on: !x.plain } })
+                poraui.switch(mut v, "plain-list", "Plain list\u{a0}", x.plain, theme, poraui.Choice { size: .Sm }, Msg.MidiIn { msg: .Plain { on: !x.plain } })
             }
             v.stack("said", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 if x.trying { midi_in_test(mut v, x, x.trial) }

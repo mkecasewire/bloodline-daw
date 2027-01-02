@@ -110,7 +110,7 @@ test "a loop without hits needs a grid, and a full project takes no beat" {
     let before = r.m.song.save()
     r.press_button("Use this beat")
     assert r.m.menu is .NewBeat && r.m.song.save() == before
-    r.press_button("1/16")
+    r.press_button("1/16\u{a0}")
     assert !beat_pieces(r.m).is_empty()
     let other = [c.id for c in r.m.song.project().clips if c.start == 4.0][0]
     assert r.m.song.trim_end(other, 5.0)

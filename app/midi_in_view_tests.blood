@@ -122,10 +122,10 @@ test "the plain list stays behind a switch, and chips filter by device" {
     let r = midi_in_rig()
     midi_in_send(mut r, 0.0, [144.0, 48.0, 84.0])
     midi_in_send(mut r, 1.0, [176.0, 21.0, 64.0])
-    assert r.controls("Plain list").len() == 1
-    r.press_button("Plain list")
+    assert r.controls("Plain list\u{a0}").len() == 1
+    r.press_button("Plain list\u{a0}")
     assert r.m.midi_in.plain
-    r.press_button("Plain list")
+    r.press_button("Plain list\u{a0}")
     assert !r.m.midi_in.plain
     r.press_button("Pads")
     assert r.m.midi_in.filter_device == 1
