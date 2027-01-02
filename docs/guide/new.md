@@ -47,6 +47,7 @@ takes the marks away.
   The lines show the wave, the filter response and the delay on each side. [Instrument of the track](app)
 
 - **Compare the three waves in Minnow.** Each pane shows one oscillator. The front line combines them with the filter and feedback. Detune two waves to see them drift apart.
+- **Watch both layers of Synth-80.** Each frame follows the balance and level. Pressure in a clip widens the frame. The two lines inside show the wave and the filter envelope.
 - **Try real instruments while the song plays.** Choosing another bass, piano or brass section in the panel of a
   [blood-sound instrument](each-instrument.md) no longer interrupts the music.
 - **Play a piano with strings, or a bass on the left and a piano on the right.** Thirty ready sounds put two to four instruments on your

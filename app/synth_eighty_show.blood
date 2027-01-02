@@ -1,0 +1,71 @@
+/// The two layer frames and the common ring modulator of Synth-80.
+namespace app;
+
+priv fn eighty_weight(first: u32, mix: f64) -> f64 {
+    std.f64.min(1.0, 2.0 * if first == 0 { 1.0 - mix } else { mix })
+}
+
+priv fn eighty_border_width(pressure: f64) -> f64 { 1.0 + 3.0 * pressure }
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+// glow_border: a hairline shell with a capsule of light on its upper edge.
+// The instrument supplies its own surface. Pressure widens the edge.
+priv fn eighty_glow_border(mut v: ui.View<Msg>, w: f64, h: f64, ink: u32, power: f64, width: f64, sway: f64) {
+    if power <= 0.0 { return }
+    let accent = rgb(ink).with_alpha(std.f64.min(1.0, power).to_f32())
+    let shell = v.style(ui.Style {
+        border: .Some(accent), border_w: std.f32.max(1.0, width.to_f32()), radius: 10.0, blocks_input: false
+    })
+    let light = v.style(ui.Style { bg: .Some(accent), corners: .Capsule, opacity: 0.92, blocks_input: false })
+    let light_w = std.f64.clamp(w * 0.13, 48.0, 180.0)
+    v.rect("glow-edge", ui.Box { style: shell, w: px(w), h: px(h) })
+    v.decorative()
+    placed(mut v, "glow-place", (w - light_w) * (0.5 + 0.45 * sway), 0.0) { mut v =>
+        v.rect("glow-light", ui.Box { style: light, w: px(light_w), h: px(width + 2.0) })
+        v.decorative()
+    }
+}
+
+priv fn eighty_layer_trace(mut v: ui.View<Msg>, m: Model, x: session.Device, first: u32, key: EightyKey, ink: u32) {
+    let time = if key.sounding && !m.prefs.calm { m.air_time() } else { 0.0 }
+    let phase = std.f64.fract(time * m.value_now(x, first + 5))
+    let sway = if phase < 0.5 { 4.0 * phase - 1.0 } else { 3.0 - phase * 4.0 }
+    let width = std.f64.clamp(m.value_now(x, first + 3) + sway * m.value_now(x, first + 4) * 0.42, 0.04, 0.96)
+    let saw = m.value_now(x, first + 1)
+    let pulse = m.value_now(x, first + 2) * 0.8
+    let clean = m.value_now(x, first + 17)
+    let filtered = m.value_now(x, first + 16)
+    let attack = m.value_now(x, first + 13)
+    let decay = m.value_now(x, first + 14)
+    let start = m.value_now(x, first + 11)
+    let peak = m.value_now(x, first + 12)
+    let wave: Vec<(f64, f64)> = []
+    let filter: Vec<(f64, f64)> = []
+    for i in 0..81u64 {
+        let t = i.to_f64() / 80.0
+        let square = 2.0 * ((if t < width { 1.0 } else { 0.0 }) - width)
+        let y = filtered * (saw * (2.0 * t - 1.0) + pulse * square) + clean * std.f64.sin(std.f64.TAU * t)
+        let age = (attack + decay) * t
+        let f = if age < attack { -start + (peak + start) * 1.25 * (1.0 - std.f64.exp(-age / (0.62 * attack))) }
+            else { peak * std.f64.exp(-(age - attack) / (0.33 * decay)) }
+        wave.push((154.0 * t + 396.0, 19.0 - 8.0 * std.f64.clamp(y, -1.0, 1.0)))
+        filter.push((152.0 * t + 742.0, 19.0 - 8.0 * f))
+    }
+    v.canvas_static("layer-wave", ui.Size { w: 1104.0, h: 34.0 }, |mut c| {
+        join(mut c, wave, ink)
+        join(mut c, filter, ink)
+    })
+}
+
+priv fn eighty_ring_border(mut v: ui.View<Msg>, m: Model, x: session.Device, key: EightyKey, level: f64) {
+    let depth = m.value_now(x, 66)
+    if depth <= 0.0 || level <= 0.0 { return }
+    let attack = m.value_now(x, 67)
+    let decay = m.value_now(x, 68)
+    let env = if key.age < attack { key.age / attack } else { std.f64.exp(-(key.age - attack) / (decay * 0.33)) }
+    let rate = m.value_now(x, 65) * std.f64.exp2(5.0 * m.value_now(x, 69) * env)
+    let turn = if m.prefs.calm { 0.0 } else { std.f64.sin(std.f64.TAU * rate * m.air_time()) }
+    air_sheet(mut v, 12.0, 44.0, 1116.0, 381.0) { mut v =>
+        eighty_glow_border(mut v, 1116.0, 381.0, EIGHTY_LOOK.glow, level * depth, 1.0, turn)
+    }
+}
