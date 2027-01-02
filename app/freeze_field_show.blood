@@ -74,52 +74,8 @@ priv fn freeze_field_column(m: Model, col: u64) -> Vec<f64> {
     cols[col * BANDS..(col + 1) * BANDS].to_vec()
 }
 
-// Softens one column in pitch (Smear) or one band across time (Blur).
-priv fn freeze_field_soften(bands: Vec<f64>, smear: f64) -> Vec<f64> {
-    if smear <= 0.0 { return bands.clone() }
-    let reach = std.num.max(1, (smear / 100.0 * 4.0).to_u64())
-    let out: Vec<f64> = []
-    for i in 0..bands.len() {
-        let sum: f64 = 0.0
-        let n: f64 = 0.0
-        for k in 0..=reach {
-            if i >= k { sum += bands[i - k]; n += 1.0 }
-            if k > 0 && i + k < bands.len() { sum += bands[i + k]; n += 1.0 }
-        }
-        out.push(sum / n)
-    }
-    out
-}
-
-priv fn freeze_field_blur(cols: Vec<Vec<f64>>, blur: f64) -> Vec<Vec<f64>> {
-    if blur <= 0.0 || cols.is_empty() { return cols.clone() }
-    let reach = std.num.max(1, (blur / 10.0 * 3.0).to_u64())
-    let out: Vec<Vec<f64>> = []
-    for c in 0..cols.len() {
-        let mixed: Vec<f64> = Vec.filled(BANDS, 0.0)
-        let n: f64 = 0.0
-        for k in 0..=reach {
-            if c >= k {
-                for b in 0..BANDS { mixed[b] += cols[c - k][b] }
-                n += 1.0
-            }
-            if k > 0 && c + k < cols.len() {
-                for b in 0..BANDS { mixed[b] += cols[c + k][b] }
-                n += 1.0
-            }
-        }
-        for b in 0..BANDS { mixed[b] = mixed[b] / n }
-        out.push(move mixed)
-    }
-    out
-}
-
-priv fn freeze_field_heard(m: Model, x: session.Device) -> Vec<Vec<f64>> {
-    let cols: Vec<Vec<f64>> = []
-    for c in 0..FREEZE_FIELD_COLS {
-        cols.push(freeze_field_soften(freeze_field_column(m, c), x.params[catalog.SPEC_SMEAR]))
-    }
-    freeze_field_blur(cols, x.params[catalog.SPEC_BLUR])
+priv fn freeze_field_heard(m: Model) -> Vec<Vec<f64>> {
+    [freeze_field_column(m, c) for c in 0..FREEZE_FIELD_COLS]
 }
 
 priv fn freeze_field_row_level(bands: Vec<f64>, row: u64, rows: u64) -> f64 {
@@ -131,42 +87,20 @@ priv fn freeze_field_row_level(bands: Vec<f64>, row: u64, rows: u64) -> f64 {
 }
 
 /// How loud each pitch row is now, low at the start. A held tone is one row.
-pub fn freeze_field_rows(m: Model, x: session.Device, rows: u64) -> Vec<f64> {
-    let heard = freeze_field_heard(m, x)
-    let last = if heard.is_empty() { Vec.filled(BANDS, SILENT) } else { heard[heard.len() - 1].clone() }
-    let kept = freeze_field_keep(last, x)
-    [freeze_field_row_level(kept, rows - 1 - r, rows) for r in 0..rows]
+pub fn freeze_field_rows(m: Model, rows: u64) -> Vec<f64> {
+    let last = freeze_field_column(m, FREEZE_FIELD_COLS - 1)
+    [freeze_field_row_level(last, rows - 1 - r, rows) for r in 0..rows]
 }
 
-priv fn freeze_field_keep(bands: Vec<f64>, x: session.Device) -> Vec<f64> {
-    let mode = x.params[catalog.SPEC_KEEP].to_u32()
-    if mode == catalog.SPEC_ALL { return bands.clone() }
-    let want = std.num.clamp(x.params[catalog.SPEC_TONES].to_u64(), 1, BANDS)
-    let order: Vec<u64> = [i for i in 0..BANDS]
-    // Strongest first, by a pass that picks the next loudest each time.
-    let ranked: Vec<u64> = []
-    let left = order.clone()
-    for _ in 0..BANDS {
-        let best = 0
-        for i in 1..left.len() { if bands[left[i]] > bands[left[best]] { best = i } }
-        ranked.push(left[best])
-        left = [left[i] for i in 0..left.len() if i != best]
-    }
-    let strong: Vec<bool> = Vec.filled(BANDS, false)
-    for i in 0..want { strong[ranked[i]] = true }
-    [if (mode == catalog.SPEC_STRONGEST) == strong[b] { bands[b] } else { SILENT } for b in 0..BANDS]
-}
-
-priv fn freeze_field_values(m: Model, x: session.Device, cols: u64, rows: u64) -> Vec<f64> {
-    let heard = freeze_field_heard(m, x)
-    let kept: Vec<Vec<f64>> = [freeze_field_keep(col, x) for col in heard]
+priv fn freeze_field_values(m: Model, cols: u64, rows: u64) -> Vec<f64> {
+    let heard = freeze_field_heard(m)
     let out: Vec<f64> = []
     for row in 0..rows {
         for col in 0..cols {
-            if kept.is_empty() { out.push(0.0) }
+            if heard.is_empty() { out.push(0.0) }
             else {
-                let src = std.num.min(col * kept.len() / cols, kept.len() - 1)
-                out.push(freeze_field_level(freeze_field_row_level(kept[src], rows - 1 - row, rows)))
+                let src = std.num.min(col * heard.len() / cols, heard.len() - 1)
+                out.push(freeze_field_level(freeze_field_row_level(heard[src], rows - 1 - row, rows)))
             }
         }
     }
@@ -174,9 +108,9 @@ priv fn freeze_field_values(m: Model, x: session.Device, cols: u64, rows: u64) -
 }
 
 /// A print of the dithered field, one letter for each cell, for tests that the picture stands still.
-pub fn freeze_field_print(m: Model, x: session.Device, w: f64, h: f64) -> str {
+pub fn freeze_field_print(m: Model, w: f64, h: f64) -> str {
     let (cols, rows) = freeze_field_grid(w, h)
-    let values = freeze_field_values(m, x, cols, rows)
+    let values = freeze_field_values(m, cols, rows)
     let out = ""
     for row in 0..rows {
         for col in 0..cols {
@@ -199,7 +133,7 @@ pub fn freeze_field_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f6
     v.stack("freeze-field", ui.Box { w: px(w), h: px(h) }) { mut v =>
         v.describe(0, "Picture of Freeze and blur. Time runs to the right and pitch stands up. Freeze holds the field.")
         // Dots of the dither grid, as filled cells. Canvas 2D paints these rectangles without seams.
-        let values = freeze_field_values(m, x, cols, rows)
+        let values = freeze_field_values(m, cols, rows)
         for row in 0..rows {
             for col in 0..cols {
                 let val = values[row * cols + col]
