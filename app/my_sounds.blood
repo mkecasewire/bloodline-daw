@@ -937,9 +937,8 @@ pub fn sound_commands(mut v: ui.View<Msg>, label: str, chain: bool, w: f64) {
 pub fn effect_sound(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     if x.plugin.is_some() { return }
     let name = m.sound_label(x)
-    let list: Menu = if catalog.preset_count(x.kind) > 0 { .Instrument { menu: .Sounds { first: 0 } } } else { .MySounds { view: .List { chain: false, first: 0 } } }
     group(mut v, "sound") { mut v =>
-        title_button(mut v, m, .EffectSound, "list", "Sound of ${device_name(x)}", name, .Field, 128.0, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: list })
+        title_button(mut v, m, .EffectSound, "list", "Sound of ${device_name(x)}", name, .Field, 128.0, 21.0, ui.Font.aligned(11.0, 0, .Center), Msg.Open { menu: effect_sounds_menu(x.kind) })
     }
 }
 
@@ -981,7 +980,7 @@ priv fn draw_sound_list(mut v: ui.View<Msg>, m: Model, chain: bool, first: u64) 
     let end = std.num.min(first + most, places.len())
     let rows = std.u64.saturating_sub(end, first) + 2 + (if plain { 1 } else { 0 }) + (if first > 0 { 1 } else { 0 }) + (if end < places.len() { 1 } else { 0 })
     let x = if chain { 8.0 } else { m.w - w - 14.0 }
-    let y = m.h - m.status_h() - m.dock_h() + TABS_H + TITLE_H
+    let y = if m.effect_front() { 4.0 } else { m.h - m.status_h() - m.dock_h() + TABS_H + TITLE_H }
     panel(mut v, m, x, y, w, rows.to_f64() * ITEM_H + if chain { READY_H } else { 0.0 }) { mut v =>
         if first > 0 { item(mut v, "earlier", "Earlier sounds", w, false, Msg.Open { menu: .MySounds { view: .List { chain, first: std.u64.saturating_sub(first, most) } } }) }
         for i in first..end { v.col_ix(i, ui.Box {}) { mut v =>

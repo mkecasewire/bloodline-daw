@@ -98,7 +98,10 @@ pub fn edit_surface(
     ok
 }
 
-// The page, or the window of an instrument.
+// The fronts of the instruments have the same colours in every theme.
+fn Model.repaints(m: Model) -> bool { !m.face.front || m.effect_front() }
+
+// The page, or the window of an instrument or effect.
 fn draw_either(m: Model, mut v: ui.View<Msg>) { if m.face.front { draw_face(m, mut v) } else { draw(m, mut v) } }
 
 // Reborrow `out` as `out[0u64..len]` so its scope ends before `defer` restores `s`
@@ -117,7 +120,7 @@ pub fn read_surface_quads(handle: u64, mut out: [ui.engine.QuadInst]) -> u32 {
     defer { std.hot.box_put<State>(handle, move s) }
     let len = out.len()
     let n = s.surface.copy_quads(mut out[0u64..len])
-    if s.repaint is .Some(p) && !s.model.face.front { p.quads(mut out[0u64..std.num.min(len, n.to_u64())]) }
+    if s.repaint is .Some(p) && s.model.repaints() { p.quads(mut out[0u64..std.num.min(len, n.to_u64())]) }
     n
 }
 
@@ -143,7 +146,7 @@ pub fn read_surface_runs(handle: u64, mut out: [ui.engine.TextRun]) -> u32 {
     defer { std.hot.box_put<State>(handle, move s) }
     let len = out.len()
     let n = s.surface.copy_runs(mut out[0u64..len])
-    if s.repaint is .Some(p) && !s.model.face.front { p.runs(mut out[0u64..std.num.min(len, n.to_u64())]) }
+    if s.repaint is .Some(p) && s.model.repaints() { p.runs(mut out[0u64..std.num.min(len, n.to_u64())]) }
     n
 }
 
@@ -161,7 +164,7 @@ pub fn read_surface_strokes(handle: u64, mut out: [ui.engine.StrokeInst]) -> u32
     defer { std.hot.box_put<State>(handle, move s) }
     let len = out.len()
     let n = s.surface.copy_strokes(mut out[0u64..len])
-    if s.repaint is .Some(p) && !s.model.face.front { p.strokes(mut out[0u64..std.num.min(len, n.to_u64())]) }
+    if s.repaint is .Some(p) && s.model.repaints() { p.strokes(mut out[0u64..std.num.min(len, n.to_u64())]) }
     n
 }
 

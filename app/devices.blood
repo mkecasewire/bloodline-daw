@@ -124,6 +124,7 @@ pub fn Model.follow_dock(mut m: Model, track: u32) {
 /// Keeps the panel on a track and an effect that exist, and the list scrolled to somewhere sensible.
 pub fn Model.check_dock(mut m: Model) {
     let .Some(d) = m.dock else { return }
+    if m.effect_front() { m.keep_effect_front(d); return }
     if d.track != 0 && m.song.track(d.track).is_none() { m.dock = .None; return }
     if d.instrument { check_instrument(mut m, d); return }
     let chain = m.chain(d.track)
@@ -199,6 +200,10 @@ pub enum DeviceMsg {
     TuneBoom
     /// Gives the deep tone of a kick the key of the song.
     TuneDeep
+    /// Opens the window of the effect.
+    Window
+    /// Opens a tab in that window. `to` takes the focus after a key.
+    Tab { page: u32, to: Option<ui.Id> }
     /// Moves the focus to a step of the step effect.
     GoToStep { index: u32 }
 }
@@ -304,6 +309,11 @@ pub fn Model.on_device(mut m: Model, msg: DeviceMsg, mut cmds: ui.Cmds<Msg>) {
             m.song.begin()
             in_song_key(mut m, d.device)
             m.song.commit()
+        }
+        .Window => m.ask(FACE_HOST, d.device.to_f64())
+        .Tab { page, to } => {
+            m.open_front_tab(page)
+            if to is .Some(id) { cmds.focus(id) }
         }
         .GoToStep { index } => m.focus_step(index, mut cmds)
         .Nudge { index, up, fine } => m.step_setting(d.device, index, if up { 1.0 } else { -1.0 }, fine)
@@ -745,6 +755,7 @@ priv fn eq_width(kind: u32) -> f64 { if kind == catalog.LARGE_EQ { LARGE_W } els
 
 // The drawing with its scales.
 priv fn Model.curve_frame(m: Model) -> Frame {
+    if m.effect_front() { return m.show_frame() }
     let width = if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) { eq_width(x.kind) } else { BAND_W }
     let above = TABS_H + TITLE_H + 1.0
     Frame { x: FILES_W + 10.0, y: m.dock_top() + above, w: std.f64.max(60.0, m.w - FILES_W - width - 32.0 - m.moving_meter_w()), h: m.editor_h() - above - 10.0 }
@@ -946,7 +957,7 @@ priv fn room_title(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         else { "${s.name} · Sound passes through if this recording is missing." }
     } else { "Recording $sample is missing. Sound passes through." }
     let left = if x.on { 84.0 } else { 230.0 }
-    write(mut v, detail, left, 10.0, m.w - FILES_W - left - 156.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+    write(mut v, detail, left, 10.0, m.w - FILES_W - left - 224.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
     button(mut v, "recording", "Choose recording", .Plain, 132.0, 23.0, false, Msg.Open { menu: .Instrument { menu: .Samples { page: 0 } } })
     teach_title(mut v, m, .Recording, 0, detail)
 }
@@ -959,15 +970,17 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         if x.kind == catalog.NOTE_PATTERN { draw_pattern_title(mut v, m, d, m.heard(x)) }
         let wide = catalog.preset_count(x.kind) > catalog.effect_preset_count(x.kind)
         if wide {
-            let name = if current_sound(x) is .Some(i) && catalog.preset(x.kind, i) is .Some(p) { p.name } else { "Choose sound" }
-            title_button(mut v, m, .EffectSound, "sound", "Effect sound", name, .Field, if x.kind == catalog.LARGE_EQ { 150.0 } else { 210.0 }, 23.0, ui.Font.aligned(11.0, 0, .Center),
+            // These have the most beside it, so in a narrow window the name of the sound makes way.
+            let crowded = m.w < 1100.0 && (x.kind == catalog.LARGE_EQ || x.kind == catalog.VOCODER || x.kind == catalog.MAKE_ROOM || x.kind == catalog.LOOPER)
+            let name = if current_sound(x) is .Some(i) && catalog.preset(x.kind, i) is .Some(p) { if crowded && p.name.len() > 17 { "${p.name[..16]}\u{2026}" } else { p.name.clone() } } else { "Choose sound" }
+            title_button(mut v, m, .EffectSound, "sound", "Effect sound", name, .Field, if crowded { 108.0 } else if x.kind == catalog.LARGE_EQ { 150.0 } else { 210.0 }, 23.0, ui.Font.aligned(11.0, 0, .Center),
                 if x.kind == catalog.NOTE_PATTERN { ask_starts(.Open) } else { Msg.Open { menu: .Instrument { menu: .Sounds { first: 0 } } } })
         }
         if x.kind == catalog.VOCODER && x.key == 0 && x.on {
-            line(mut v, "ask", "Put this on a synth. Choose the track with the voice.", 11.0, 0, TEXT)
+            line(mut v, "ask", if m.w < 1100.0 { "Choose the track with the voice." } else { "Put this on a synth. Choose the track with the voice." }, 11.0, 0, TEXT)
         }
         if x.kind == catalog.MAKE_ROOM && x.key == 0 && x.on {
-            line(mut v, "ask", if x.params[catalog.MAKE_LISTEN] != 0.0 { "Listen is silent without a track. Choose the one that needs room." } else { "Choose the track that needs room, such as the voice." }, 11.0, 0, TEXT)
+            line(mut v, "ask", if m.w < 1100.0 { "Choose the track that needs room." } else if x.params[catalog.MAKE_LISTEN] != 0.0 { "Listen is silent without a track. Choose the one that needs room." } else { "Choose the track that needs room, such as the voice." }, 11.0, 0, TEXT)
         }
         let about = split_note(m, d, x)
         if !about.is_empty() { line(mut v, "about", about, 11.0, 0, DIM_TEXT) }
@@ -1021,6 +1034,10 @@ priv fn draw_editor(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device) {
         }
         // Those with sounds that do not start with the defaults have them in a wider button, above.
         if !wide { effect_sound(mut v, m, x) }
+        if has_effect_face(x.kind) {
+            button(mut v, "face", "Window", .Plain, 60.0, 23.0, false, Msg.Device { msg: .Window })
+            teach_title(mut v, m, .EffectWindow, 0, "")
+        }
     }
     if x.kind == session.PLUGIN { draw_plugin(mut v, m, x); return }
     if x.kind == catalog.AMPCAP { capture_line(mut v, m, x) }
@@ -1056,7 +1073,7 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
             if x.kind == catalog.LOOPER { draw_looper_note(mut v, m) }
         }
         if x.kind == catalog.NOTE_PATTERN { draw_note_pattern(mut v, m, d, x) }
-        if x.kind == catalog.DUCKER { draw_ducking(mut v, m, x) } else { draw_effect_picture(mut v, m, x) }
+        if x.kind == catalog.DUCKER { draw_ducking(mut v, m, x, std.f64.min(480.0, m.w - FILES_W - 24.0 - m.moving_meter_w() - columns.to_f64() * (each + CELL_GAP)), m.editor_h() - TABS_H - TITLE_H - 11.0) } else { draw_effect_picture(mut v, m, x) }
         if has_drawing(x.kind) { v.space() }
         if x.kind == catalog.PHASEFIT { draw_phase_fit(mut v, m, x) }
         draw_moving_meter(mut v, m, x)
@@ -1114,11 +1131,8 @@ pub fn key_menu(mut v: ui.View<Msg>, m: Model) {
 }
 
 // Four beats of the level that the ducker leaves.
-priv fn draw_ducking(mut v: ui.View<Msg>, m: Model, x: session.Device) {
-    let (columns, each) = m.columns(x)
-    let w = std.f64.min(480.0, m.w - FILES_W - 24.0 - m.moving_meter_w() - columns.to_f64() * (each + CELL_GAP))
+priv fn draw_ducking(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
     if w < 120.0 { return }
-    let h = m.editor_h() - TABS_H - TITLE_H - 11.0
     let p = x.params
     let round = catalog.DUCK_BEATS[p[catalog.DUCK_EVERY].to_u64()]
     let levels = [{
@@ -1262,13 +1276,9 @@ priv fn large_idle(values: [f64], i: u64) -> bool {
     i % catalog.BAND_PARAMS == catalog.BAND_Q && cut && values[catalog.LARGE_SLOPE + b] != 1.0
 }
 
-priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, place: u64) {
-    let .Some(p) = catalog.param(x.kind, index) else { return }
-    let id = x.id
-    let value = x.params[index.to_u64()]
-    let (columns, w) = m.columns(x)
-    // A band is named in the title, so its settings need no "Band 2" in front.
-    let name = if x.kind == catalog.LARGE_EQ && index.to_u64() >= catalog.LARGE_SLOPE {
+/// What a setting of an open device is called. A band is named in the title, so its settings need no "Band 2" in front.
+fn Model.setting_label(m: Model, x: session.Device, index: u32, p: catalog.Param) -> str {
+    if x.kind == catalog.LARGE_EQ && index.to_u64() >= catalog.LARGE_SLOPE {
         if index >= catalog.LARGE_MIX { p.name.clone() } else if index.to_u64() >= catalog.LARGE_CHANNEL { "Channel" } else { "Slope" }
     } else if x.kind == catalog.EQUALISER || x.kind == catalog.LARGE_EQ {
         ["", "Shape", "Frequency", "Gain", "Q"][index.to_u64() % catalog.BAND_PARAMS]
@@ -1289,6 +1299,14 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
     } else if x.kind == catalog.HARDWARE { hardware_name(x, index) }
     else if x.kind == catalog.SPLIT { split_setting_name(index, p.name) }
     else if x.kind == catalog.NOTE_RHYTHM && index == catalog.RHYTHM_BASS { "Bass" } else { p.name.clone() }
+}
+
+priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u32, place: u64) {
+    let .Some(p) = catalog.param(x.kind, index) else { return }
+    let id = x.id
+    let value = x.params[index.to_u64()]
+    let (columns, w) = m.columns(x)
+    let name = m.setting_label(x, index, p)
     // What a screen reader says.
     let said = if x.kind == catalog.SAMPLED || x.kind == catalog.LIVE_TUNE { name } else { p.name }
     let idle = setting_idle(x, index)

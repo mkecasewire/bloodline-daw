@@ -1201,6 +1201,7 @@ const CALLS = {
     app_face_layout: ['h'],
     app_face_key: ['h', 'channel'],
     app_face_selected: ['h'],
+    app_face_effect: ['h', 'id'],
     app_face_action: ['h', 'id'],
     app_face_drip: ['h', 'px', 'px', 'time', 'flag', 'outu32'],
     app_face_drip_pixels: ['h', 'px', 'px', 'px', 'px', 'outu32'],
