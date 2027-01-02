@@ -4,7 +4,7 @@ namespace app;
 priv const LOADING_W: f64 = 330.0
 priv const LOADING_H: f64 = 46.0
 // The rest of a very full view stays as it is. Each bar costs a picture of its own.
-priv const MOST_BARS: u64 = 60
+priv const LOADING_BARS: u64 = 60
 
 /// Says what loads and how much is left, below the bar at the top, and with Play pressed also that it waits.
 pub fn draw_waiting(mut v: ui.View<Msg>, m: Model) {
@@ -70,7 +70,7 @@ pub fn draw_coming(mut v: ui.View<Msg>, m: Model, rows: [Row]) {
             // A row can begin above the lanes, where no padding reaches.
             let hidden = std.f64.max(0.0, -top)
             if tall <= hidden { continue }
-            if bars >= MOST_BARS { break }
+            if bars >= LOADING_BARS { break }
             bars += 1
             let pad = ui.Insets { left: from.to_f32(), top: (top + hidden).to_f32(), right: 0.0, bottom: 0.0 }
             v.col_at("clip", id.to_u64(), ui.Box { w: .Fill, h: .Fill, pad, style: quiet }) { mut v =>

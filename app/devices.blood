@@ -1106,7 +1106,7 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
             if x.kind == catalog.LOOPER { draw_looper_note(mut v, m, x) }
         }
         if x.kind == catalog.NOTE_PATTERN { draw_note_pattern(mut v, m, d, x) }
-        if x.kind == catalog.NOTE_SCALE { draw_scale_keys(mut v, m, x) } else if x.kind == catalog.DUCKER { draw_ducking(mut v, m, x) } else if x.kind == catalog.MAKE_ROOM { draw_make_room_areas(mut v, m, x, std.f64.min(480.0, m.w - FILES_W - 24.0 - m.moving_meter_w() - columns.to_f64() * (each + CELL_GAP)), m.editor_h() - TABS_H - TITLE_H - 11.0) } else { draw_effect_picture(mut v, m, x) }
+        if x.kind == catalog.NOTE_SCALE { draw_scale_keys(mut v, m, x) } else if x.kind == catalog.DUCKER { draw_ducking(mut v, m, x, std.f64.min(480.0, m.w - FILES_W - 24.0 - m.moving_meter_w() - columns.to_f64() * (each + CELL_GAP)), m.editor_h() - TABS_H - TITLE_H - 11.0) } else if x.kind == catalog.MAKE_ROOM { draw_make_room_areas(mut v, m, x) } else { draw_effect_picture(mut v, m, x) }
         if has_drawing(x.kind) { v.space() }
         if x.kind == catalog.PHASEFIT { draw_phase_fit(mut v, m, x) }
         draw_moving_meter(mut v, m, x)
@@ -1314,7 +1314,8 @@ priv fn large_idle(values: [f64], i: u64) -> bool {
 }
 
 /// What a setting of an open device is called. A band is named in the title, so its settings need no "Band 2" in front.
-fn Model.setting_label(m: Model, x: session.Device, index: u32, p: catalog.Param) -> str {
+/// `w` is the width of its cell.
+fn Model.setting_label(m: Model, x: session.Device, index: u32, p: catalog.Param, w: f64) -> str {
     if x.kind == catalog.LARGE_EQ && index.to_u64() >= catalog.LARGE_SLOPE {
         if index >= catalog.LARGE_MIX { p.name.clone() } else if index.to_u64() >= catalog.LARGE_CHANNEL { "Channel" } else { "Slope" }
     } else if x.kind == catalog.EQUALISER || x.kind == catalog.LARGE_EQ {
@@ -1347,7 +1348,7 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
     let id = x.id
     let value = x.params[index.to_u64()]
     let (columns, w) = m.columns(x)
-    let name = m.setting_label(x, index, p)
+    let name = m.setting_label(x, index, p, w)
     // What a screen reader says.
     let said = if x.kind == catalog.SAMPLED || x.kind == catalog.LIVE_TUNE { name } else { p.name }
     let idle = setting_idle(x, index)

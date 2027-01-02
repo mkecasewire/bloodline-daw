@@ -218,6 +218,7 @@ priv fn draw_effect_show(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session
         // The panel leaves ten pixels before the curve.
         catalog.EQUALISER | catalog.LARGE_EQ => at_place(mut v, 1, c.x - 10.0, c.y) { mut v => draw_curve(mut v, m, d, x) }
         catalog.DUCKER => at_place(mut v, 1, c.x, c.y) { mut v => draw_ducking(mut v, m, x, c.w, c.h) }
+        catalog.MAKE_ROOM => at_place(mut v, 1, c.x, c.y) { mut v => make_room_areas_show(mut v, m, x, c.w, c.h) }
         kind if has_drawing(kind) => at_place(mut v, 1, c.x, c.y) { mut v => draw_effect_picture(mut v, m, x) }
         _ => at_place(mut v, 1, c.x, c.y) { mut v => draw_sound_show(mut v, m, x, c.w, c.h) }
     }
@@ -303,7 +304,7 @@ priv fn Model.front_name(m: Model, x: session.Device, index: u32) -> str {
     if front_band(x.kind, index) > 0 && (has_band_tabs(x.kind) && index.to_u64() < catalog.LARGE_SLOPE && index.to_u64() % catalog.BAND_PARAMS == 0
         || x.kind == catalog.DYNAMIC_EQ && index.to_u64() % catalog.DYNEQ_BAND_PARAMS == 0
         || x.kind == catalog.MULTIBAND && (index.to_u64() - catalog.MULTIBAND_GLOBALS) % catalog.MULTIBAND_BAND_PARAMS == 6) { return "Band on" }
-    m.setting_label(x, index, p)
+    m.setting_label(x, index, p, 200.0)
 }
 
 // A switch, a list or a button in a row of its own. `left` and `top` are its place in the window, for the menu.

@@ -73,7 +73,7 @@ pub fn agrees_word(c: Option<f64>) -> str {
 }
 
 // Where a spoke points, in words.
-priv fn field_place(spoke: u64) -> str {
+priv fn spoke_name(spoke: u64) -> str {
     let side = if spoke < fx.STEREO_PLACES { "right" } else { "left" }
     let out = std.num.min(spoke, FIELD_SPOKES - spoke)
     if out == 0 { return "Middle" }
@@ -86,8 +86,8 @@ priv fn field_place(spoke: u64) -> str {
 // The level of each direction after the effect. What it was before comes with the one that is being read.
 priv fn field_chart(heard: [f64]) -> poraui.ChartData {
     let (before, after) = (field_levels(heard, false), field_levels(heard, true))
-    let around = [if field_place(i).is_empty() { std.f64.NAN } else { after[i % fx.STEREO_PLACES] } for i in 0..FIELD_SPOKES]
-    poraui.ChartData.new([field_place(i) for i in 0..FIELD_SPOKES],
+    let around = [if spoke_name(i).is_empty() { std.f64.NAN } else { after[i % fx.STEREO_PLACES] } for i in 0..FIELD_SPOKES]
+    poraui.ChartData.new([spoke_name(i) for i in 0..FIELD_SPOKES],
         [poraui.ChartSeries { label: "After", values: move around, color: .Some(pora(LINK)) }],
         .Fixed { places: 0 }).with_unit("", " dB").with_range(.Some(-FIELD_RANGE), .Some(0.0))
         .with_notes(["Before: ${short_number(std.f64.round(before[i % fx.STEREO_PLACES]), 0)} dB" for i in 0..FIELD_SPOKES])

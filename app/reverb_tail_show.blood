@@ -8,7 +8,7 @@ priv const TAIL_LOWS_HZ: f64 = 80.0
 priv const TAIL_CHART_TOP: f64 = 8.0
 priv const TAIL_CHART_EDGE: f64 = 6.0
 /// Pixels to each point of an area.
-priv const TAIL_STEP: f64 = 2.0
+priv const TAIL_AREA_STEP: f64 = 2.0
 priv const TAIL_GRIP: f64 = 11.0
 /// So many reports, about a fifth of a second, tell how loud the room rings.
 priv const TAIL_REPORTS: u64 = 6
@@ -121,7 +121,7 @@ priv fn draw_reverb_tail(mut v: ui.View<Msg>, m: Model, g: Plot, x: session.Devi
     if tail_shown(t.top) > 0.0 {
         // The axis ends a little lower than the picture, because the chart keeps room above it.
         let high = g.high + g.y - TAIL_CHART_TOP
-        let n = std.num.max(2, std.f64.round(g.wide / TAIL_STEP).to_u64() + 1)
+        let n = std.num.max(2, std.f64.round(g.wide / TAIL_AREA_STEP).to_u64() + 1)
         let series = [poraui.ChartSeries { label: "", values: t.area(top, decay, total, g.high, n), color: .Some(pora(colour)) } for (_, colour, top, decay) in parts]
         // The page paints no triangles, and those are the fills of the chart. So these are columns, which reach a little under the next,
         // or gaps show at odd scales. Each
@@ -131,7 +131,7 @@ priv fn draw_reverb_tail(mut v: ui.View<Msg>, m: Model, g: Plot, x: session.Devi
             for (area, colour) in fills { for i in 0..n - 1 {
                 let tall = std.f64.round(area[i + 1])
                 if !(tall >= 1.0) || !area[i].is_finite() { continue }
-                block(mut v, g.x + i.to_f64() * g.wide / (n - 1).to_f64(), floor - tall, TAIL_STEP + 0.5, tall, rgb(g.ink(colour)))
+                block(mut v, g.x + i.to_f64() * g.wide / (n - 1).to_f64(), floor - tall, TAIL_AREA_STEP + 0.5, tall, rgb(g.ink(colour)))
             } }
         }
         let data = poraui.ChartData.new(["" for _ in 0..n], move series, .Compact).with_range(.Some(0.0), .Some(high))
