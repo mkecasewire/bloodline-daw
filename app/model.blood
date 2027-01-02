@@ -728,6 +728,8 @@ pub enum Msg {
     Drummer { msg: DrummerMsg }
     /// For "Add a fill"; see `on_fill`.
     Fill { msg: FillMsg }
+    /// The ruler of Transitions; see `on_sweep`.
+    Sweep { fit: Option<SweepFit> }
     /// For the Ideas panel; see `on_idea`.
     Idea { action: IdeaAction }
     /// For the Meters panel and listening in mono; see `on_mix_view`.

@@ -1,0 +1,91 @@
+namespace app;
+
+// A rise of `length` beats from beat 4 on, with Drop at beat 16, and the playhead in it.
+priv fn sweep_song(length: f64, dur: f64) -> (Rig, u32) {
+    let (w, h) = face_size(catalog.TRANSITIONS)
+    let r = Rig { m: Model.new(w, h), s: ui.web.Surface.open<Msg>(w.to_f32(), h.to_f32(), false), t: 0 }
+    let track = r.m.song.add_track("Sweeps") ?? 0
+    let id = r.m.song.set_instrument(track, catalog.TRANSITIONS) ?? 0
+    r.m.dock = .Some(Dock { track, device: id, instrument: true })
+    r.m.face = FaceNow { device: id, front: true }
+    assert r.m.song.add_marker(0.0, "Verse").is_some() && r.m.song.add_marker(16.0, "Drop").is_some()
+    let clip = r.m.song.add_note_clip(track, "Rise", 4.0, dur, [notes.Note { start: 0.0, length, pitch: 60 }]) ?? 0
+    r.m.marker = 6.0
+    r.redraw()
+    (move r, clip)
+}
+
+priv fn sweep_end(r: Rig) -> f64 { if r.m.sweep_source(6.0) is .Some(x) { x.to } else { -1.0 } }
+
+test "a click on the tick lengthens the note and its clip to the part, in one undo step" {
+    let (r, clip) = sweep_song(10.0, 10.0)
+    assert sweep_end(r) == 14.0
+    r.click_on(0, "End the sweep at Drop")
+    assert sweep_end(r) == 16.0 && r.m.song.clip(clip) is .Some(c) && c.dur == 12.0
+    r.redraw()
+    assert r.controls("End the sweep at Drop").is_empty()
+    assert r.m.song.undo()
+    assert sweep_end(r) == 14.0 && r.m.song.clip(clip) is .Some(c) && c.dur == 10.0
+}
+
+test "a click shortens a note that goes on into the part, and leaves its clip" {
+    let (r, clip) = sweep_song(13.5, 16.0)
+    r.click_on(0, "End the sweep at Drop")
+    assert sweep_end(r) == 16.0 && r.m.song.clip(clip) is .Some(c) && c.dur == 16.0
+}
+
+test "the ruler offers nothing a bar away from a part, or where another clip or note would be cut" {
+    let (r, _) = sweep_song(8.0, 8.0)
+    assert r.controls("End the sweep at Drop").is_empty()
+    let (r, clip) = sweep_song(10.0, 10.0)
+    let track = r.m.song.project().tracks[0].id
+    assert r.m.song.add_note_clip(track, "Next", 15.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }]).is_some()
+    r.redraw()
+    assert r.controls("End the sweep at Drop").is_empty()
+    assert r.m.song.undo()
+    assert r.m.song.set_clip_notes(clip, [notes.Note { start: 0.0, length: 10.0, pitch: 60 }, notes.Note { start: 11.0, length: 1.0, pitch: 72 }])
+    r.redraw()
+    // The clip hides the second note now.
+    assert r.controls("End the sweep at Drop").is_empty()
+}
+
+test "a note on a locked track stays as it is" {
+    let (r, _) = sweep_song(10.0, 10.0)
+    assert r.m.song.set_track_locked(r.m.song.project().tracks[0].id, true)
+    r.click_on(0, "End the sweep at Drop")
+    assert sweep_end(r) == 14.0
+}
+
+test "the ruler puts bars and parts where they sound, also with tempo changes, and its end at that of the note" {
+    let (r, _) = sweep_song(12.0, 12.0)
+    assert r.m.song.add_marker(8.0, "Build").is_some()
+    assert r.m.song.set_tempo(0.0, 60.0, false) && r.m.song.set_tempo(8.0, 120.0, false)
+    let seconds = r.m.bpm().between(4.0, 16.0)
+    assert (seconds - 8.0).abs() < 0.001
+    let bars = sweep_bars(r.m, 4.0, 16.0, seconds, 64.0)
+    assert bars.len() == 4 && bars[0] == (0.0, 2) && (bars[1].0 - 0.5).abs() < 0.001 && (bars[2].0 - 0.75).abs() < 0.001 && bars[3] == (1.0, 5)
+    let parts = sweep_parts(r.m, 4.0, 16.0, seconds)
+    assert parts.len() == 3 && parts[0] == (0.0, "Verse") && (parts[1].0 - 0.5).abs() < 0.001 && parts[1].1 == "Build" && parts[2] == (1.0, "Drop")
+    r.redraw()
+    r.click_on(0, "Where the sweep ends")
+    assert r.m.notice == "Arrives at Drop. Parts during the sweep: Verse, Build, Drop."
+}
+
+test "without a note the ruler shows the live length" {
+    let (r, _) = sweep_song(10.0, 10.0)
+    r.m.marker = 20.0
+    r.redraw()
+    assert r.m.sweep_source(20.0).is_none() && r.controls("End the sweep at Drop").is_empty()
+    let live = if r.m.song.device(r.m.face.device) is .Some(x) { x.params[catalog.TRANSITION_TIME.to_u64()] } else { 0.0 }
+    let to = r.m.bpm().after(20.0, live)
+    r.click_on(0, "Where the sweep ends")
+    assert r.m.notice == "Ends at ${place_text(to, r.m.bars())}. Parts during the sweep: Drop."
+}
+
+test "with less motion the light goes from bar to bar" {
+    let (r, _) = sweep_song(12.0, 12.0)
+    let seconds = r.m.bpm().between(4.0, 16.0)
+    assert sweep_light(r.m, 4.0, 16.0, seconds, 0.5) == 0.5
+    r.m.prefs.calm = true
+    assert (sweep_light(r.m, 4.0, 16.0, seconds, 0.5) - 1.0 / 3.0).abs() < 0.001 && sweep_light(r.m, 4.0, 16.0, seconds, 0.2) == 0.0
+}
