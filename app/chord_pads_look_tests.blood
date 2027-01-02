@@ -1,0 +1,33 @@
+namespace app;
+
+test "the twelve pad shortcuts light the keys returned by the player" {
+    let h = open_surface(1280.0, 720.0, false)
+    let .Some(s) = std.hot.try_box_take<State>(h) else { assert false; return }
+    s.model.use_pads(true)
+    let chords = s.model.pad_chords()
+    let shape = PadShape { turn: 2, wide: 1, bass: 2 }
+    s.model.chord_pads.shapes = [shape; 12]
+    std.hot.box_put<State>(h, move s)
+    for i in 0..PAD_COUNT {
+        let packed = app_chord_pad(h, i.to_u32(), true).to_u64() / 128
+        let heard = [false; 12]
+        while packed > 0 { heard[packed % 128 % 12] = true; packed = packed / 128 }
+        assert heard == pad_lights(chords[i], shape)
+        assert app_chord_pad(h, i.to_u32(), false) == 0.0
+    }
+    let _ = close_surface(h)
+}
+
+test "pad frames move from the tonic's suggestions to the dominant's" {
+    let r = open_pads()
+    let chords = r.m.pad_chords()
+    assert pad_followers(r.m, chords) == [false; 12]
+    for i in 0..PAD_COUNT {
+        r.tab_to("Pad ${i + 1}: ${r.m.pad_name(i)}")
+        r.key(0, 13.0)
+        assert r.m.effects[i] == (295, 101.0 + i.to_f64())
+        let next = pad_followers(r.m, chords)
+        if i == 0 { assert next[3] && next[4] && next[5] && !next[0] }
+        if i == 4 { assert next[0] && next[3] && next[5] && !next[4] }
+    }
+}
