@@ -362,6 +362,8 @@ pub enum Msg {
     EditSound { edit: SoundEdit }
     /// For the panel that cuts a clip at its hits; see `on_slices`.
     Slices { msg: SliceMsg }
+    /// Its choice of where to cut; see `on_slice_places`.
+    SlicePlaces { event: poraui.ToggleGroupEvent }
     /// For the panel that cuts out silent pauses; see `on_cut_pauses`.
     CutPauses { msg: CutPausesMsg }
     Quick { msg: QuickMsg }

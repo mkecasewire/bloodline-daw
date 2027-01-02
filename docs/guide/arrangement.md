@@ -231,6 +231,11 @@ Right-click one audio clip and choose **Sound › Cut at hits…**. The lines ov
 - **Move hits to the grid** tightens a loose loop: each hit starts exactly on its nearest line. Leave it off to keep the
   loop sounding as it was.
 
+Click a piece to hear it, or press **1** to **9**. To move a cut, drag the top of its line. A double click adds a line and a
+right click takes it away. From the keyboard, go to the waveform: the arrow keys choose a piece and play it, and with
+**Shift** they move the line before it. **Add line** cuts the chosen piece in the middle. Lines that you changed by hand stay
+when you change the sensitivity.
+
 Press **Cut** for one clip per slice. Mute, move or repeat them like any other clip. One **Undo** brings the loop back.
 
 To make the loop [swing](words.md#swing), select its clips and choose **Time › Groove…**: see

@@ -820,6 +820,7 @@ const CALLS = {
     app_sounds_coming: ['h', 'out8'],
     app_sounds_finish: ['h', 'json'],
     app_escape: ['h'],
+    app_slice_preview: ['h', 'out64'],
     app_samples: ['h', 'json'],
     app_samples_marks: ['h', 'out8'],
     app_samples_marks_load: ['h', 'json'],

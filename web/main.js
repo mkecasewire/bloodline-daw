@@ -288,6 +288,7 @@ const EFFECT = {
   takeApart: 337,
   keepKeys: 230,
   copyImport: 228,
+  hearSlice: 976,
   findHits: 133,
   copySound: 268,
   stopHits: 134,
@@ -845,6 +846,41 @@ const findPitch = tool(show, async () => (await import('./clip-pitch.js')).creat
 const findLoop = tool(show, async () => (await import('./find-loop.js')).createFindLoop({ ui: () => ui, store }))
 const takeApart = tool(show, async () => (await import('./note-tones.js')).createNoteTones({ ui: () => ui, store, context: () => audio.context() }))
 const lendSound = tool(show, async () => (await import('./sample-lend.js')).createSampleLend({ ui: () => ui, store }))
+// A new preview or closing the panel cancels a read still in flight.
+let sliceVoice, sliceRequest = 0
+async function hearSlice(play) {
+  const request = ++sliceRequest
+  sliceVoice?.stop()
+  sliceVoice = undefined
+  if (!play) return
+  const { exports: x, handle } = ui
+  const [sample, offset, duration, speed, gain] = pull(x, Float64Array, (p, n) => x.app_slice_preview(handle, p, n))
+  if (!sample || !(duration > 0)) return
+  const ctx = audio.context()
+  audio.resume()
+  const recording = await store.sample(sample)
+  if (request !== sliceRequest || handle !== ui?.handle) return
+  if (!recording) throw Error('The recording is missing.')
+  const { rate, channels } = recording
+  const start = Math.max(0, Math.round(offset * rate))
+  const frames = Math.min(channels[0].length - start, Math.max(1, Math.round(duration * rate)))
+  if (frames <= 0) return
+  const buffer = ctx.createBuffer(channels.length, frames, rate)
+  channels.forEach((channel, i) => buffer.copyToChannel(channel.subarray(start, start + frames), i))
+  const voice = ctx.createBufferSource()
+  voice.buffer = buffer
+  voice.playbackRate.value = speed
+  const level = ctx.createGain()
+  level.gain.value = gain
+  voice.connect(level).connect(ctx.destination)
+  voice.onended = () => {
+    level.disconnect()
+    if (sliceVoice === voice) sliceVoice = undefined
+  }
+  sliceVoice = voice
+  voice.start()
+}
+
 const slicing = tool(show, async () => (await import('./slice-worker.js')).createSlicing({ ui: () => ui, store, report: show }), 'stop')
 // Not loaded late: what is dropped on the panel is gone after the event.
 const convertFiles = createConvertFiles({ app: convertApp(() => (appFailed ? null : ui)), loadEngine, download })
@@ -2867,6 +2903,7 @@ function perform(effect, argument) {
     case EFFECT.clipPitch: return findPitch(argument)
     case EFFECT.findLoop: return findLoop(argument)
     case EFFECT.takeApart: return takeApart(argument)
+    case EFFECT.hearSlice: return settle(hearSlice(argument))
     case EFFECT.findHits: return slicing.start(argument)
     case EFFECT.stopHits: return slicing.stop()
     case EFFECT.hearSong: return argument ? songListen.hear(argument) : songListen.stop()
