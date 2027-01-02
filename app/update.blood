@@ -194,7 +194,8 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Beatbox { msg: act } => on_beatbox(mut m, act)
         .StripParts { msg: asked } => m.on_strip_parts(asked)
         .Beat { msg: .Group { event: .Focus { nav }, .. } } => { let _ = nav.focus(mut cmds) }
-        .MidiIn { msg: act } => if m.drag.is_none() { on_midi_in(mut m, act) }
+        // The seconds go on during a drag.
+        .MidiIn { msg: act } => if m.drag.is_none() || act is .Second { .. } { on_midi_in(mut m, act, mut cmds) }
         .OwnTable { msg: act } => on_own_table(mut m, act)
         .ChooseCapture => choose_capture(mut m)
         .PaintOut { msg: act } => on_paint(mut m, act, mut cmds)
