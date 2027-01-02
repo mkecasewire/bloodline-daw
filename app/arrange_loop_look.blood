@@ -1,0 +1,53 @@
+/// Plan previews and the two boundaries of a pair of parts.
+namespace app
+
+fn loop_cards(mut v: ui.View<Msg>, m: Model, w: f64) {
+    let theme = pora_theme(m)
+    let wide = (w + 4.0) / patterns.SONG_PLAN_COUNT.to_f64() - 4.0
+    v.row("plan-pictures", ui.Box { h: px(38.0), gap: 4.0 }) { mut v =>
+        for i in 0..patterns.SONG_PLAN_COUNT {
+            let .Some(plan) = patterns.song_plan(i) else { continue }
+            let current = i == m.loop_song.plan
+            let x = m.loop_song.clone()
+            if !current { x.plan = i; lay_out_plan(mut x) }
+            let total = song_bars(x).to_f64()
+            if total <= 0.0 { continue }
+            v.col_ix(i.to_u64(), ui.Box { w: px(wide), h: px(38.0) }) { mut v =>
+                poraui.card(mut v, "plan", theme, poraui.Card { padding: 2.0, gap: 0.0, bordered: current }) { mut v =>
+                    v.stack("blocks", ui.Box { w: px(wide - 4.0), h: px(34.0) }) { mut v =>
+                        let left = 0.0
+                        for k in 0..x.parts.len() {
+                            let width = (wide - 4.0) * x.parts[k].bars.to_f64() / total
+                            let count = 0u64
+                            for t in x.tracks { if t.plays[k] { count += 1 } }
+                            let height = 18.0 * count.to_f64() / std.num.max(1, x.tracks.len()).to_f64()
+                            if height > 0.0 { block(mut v, left, 18.0 - height, std.f64.max(1.0, width - 1.0), height, rgb(if current { LINK } else { DIM_TEXT })) }
+                            left += width
+                        }
+                        write(mut v, plan.name, 0.0, 19.0, wide - 4.0, 14.0, TEXT, ui.Font.aligned(10.0, 0, .Center))
+                        v.button_box("choose", "Preview plan ${plan.name}", .Fill, .Fill, invisible(mut v), Msg.LoopSong { msg: .Plan { index: i } })
+                        v.describe(if current { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn loop_lengths(mut v: ui.View<Msg>, m: Model, w: f64) {
+    let x: view LoopSong = m.loop_song
+    let i = x.pair
+    if i + 1 >= x.parts.len() { return }
+    let a = x.parts[i].bars
+    let b = x.parts[i + 1].bars
+    let name = "${i + 1} ${x.parts[i].name} $a bars · ${i + 2} ${x.parts[i + 1].name} $b bars"
+    v.row("part-lengths", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
+        button(mut v, "prev", "Previous pair", if i == 0 { .Off } else { .Plain }, 94.0, 24.0, false, Msg.LoopSong { msg: .Pair { index: std.u64.saturating_sub(i, 1) } })
+        button(mut v, "next", "Next pair", if i + 2 >= x.parts.len() { .Off } else { .Plain }, 78.0, 24.0, false, Msg.LoopSong { msg: .Pair { index: i + 1 } })
+        let slider = std.f64.max(128.0, w * 0.42)
+        poraui.range_slider(mut v, "ends", name, poraui.RangeValue { start: a.to_f32(), end: (a + b).to_f32() }, pora_theme(m), poraui.RangeSlider {
+            width: slider.to_f32(), min: 1.0, max: std.f32.max(128.0, (a + b).to_f32()), min_distance: 1.0, show_label: false
+        }, { value => Msg.LoopSong { msg: .Ends { first: value.start.to_u32(), both: value.end.to_u32() } } })
+        whole_line(mut v, "durations", name, 11.0, 0, TEXT)
+    }
+}

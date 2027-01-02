@@ -339,3 +339,18 @@ test "review follow-up: a muted tail does not extend the picked loop" {
     open_song(mut r)
     assert r.m.loop_song.long == 4
 }
+
+test "changing the first two lengths and resting a track changes the clips in one undo" {
+    let r = loop_rig(5)
+    let before = r.m.song.project().to_owned()
+    open_song(mut r)
+    r.m.on_loop_song(.Ends { first: 8, both: 24 })
+    if r.m.loop_song.tracks[0].plays[0] { r.m.on_loop_song(.Square { track: 0, part: 0 }) }
+    r.redraw()
+    assert r.m.loop_song.parts[0].bars == 8 && r.m.loop_song.parts[1].bars == 16
+    assert !r.m.loop_song.tracks[0].plays[0]
+    write_it(mut r)
+    check_song(r.m, 32.0)
+    r.key(CTRL, 122.0)
+    assert r.m.song.project() == before
+}
