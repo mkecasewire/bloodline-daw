@@ -94,3 +94,27 @@ test "closing the panel or changing the clip stops the listening, and bad or lat
     let (p, clip) = cutting()
     assert p.m.song.trim_end(clip, 10.0) && !take_hits(mut p.m, clip, LOOP_ROWS) && p.m.menu is .None
 }
+
+test "a dragged slice stays put when sensitivity changes, and starts a clip there" {
+    let (r, id) = cutting()
+    assert take_hits(mut r.m, id, LOOP_ROWS)
+    r.m.edit_cut(0.26, 0.01, 0)
+    r.m.edit_cut(0.30, 0.01, 2)
+    r.m.edit_cut(0.30, 0.01, 3)
+    r.m.on_slices(.Sensitivity { value: 0 })
+    let cuts = slices_of_clip(r.m)
+    assert cuts.len() == 2 && cuts[1].inside == 0.6
+    r.m.on_slices(.Apply)
+    assert r.m.picked.len() == cuts.len()
+    assert r.m.song.clip(r.m.picked[1]) is .Some(c) && c.start == cuts[1].start
+}
+
+test "a very short slice can be heard from its body below the drag handles" {
+    let (r, id) = cutting()
+    assert take_hits(mut r.m, id, LOOP_ROWS)
+    r.m.edit_cut(0.263, 0.0, 1)
+    r.m.edit_cut(0.261, 0.0, 0)
+    assert r.m.slicing.audition.len() == 4 && r.m.slicing.audition[2] < 0.007
+    r.m.edit_cut(0.263, 0.001, 4)
+    assert slices_of_clip(r.m).len() == 3
+}

@@ -1,0 +1,102 @@
+/// Manual cuts stay with the open recording when the detector threshold moves.
+namespace app
+
+priv const SLICE_PLAY: u32 = 976
+
+priv fn slice_change(msg: SliceMsg) -> Msg { Msg.Slices { msg } }
+
+priv fn Model.hear_piece(mut m: Model, index: u64) {
+    let .Some(c) = m.slicing.source else { return }
+    let cuts = slices_of_clip(m)
+    if index >= cuts.len() { return }
+    let from = cuts[index].inside
+    let end = if index + 1 < cuts.len() { cuts[index + 1].inside } else { c.dur }
+    m.slicing.audition = [c.sample.to_f64(), c.offset + from, end - from, c.speed(m.bpm())]
+    m.ask(SLICE_PLAY, 1.0)
+}
+
+/// The sample and time range of the requested slice.
+@export("app_slice_preview")
+pub fn app_slice_preview(handle: u64, mut out: [f64]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let info = s.model.slicing.audition
+    if out.len() >= info.len() { for i in 0..info.len() { out[i] = info[i] } }
+    info.len().to_u32()
+}
+
+priv fn Model.edit_cut(mut m: Model, at: f64, near: f64, action: u32) {
+    let .Some(c) = m.slicing.source else { return }
+    let cuts = slices_of_clip(m)
+    if cuts.is_empty() { return }
+    let inside = std.f64.clamp(at, 0.0, 1.0) * c.dur
+    let from = m.slicing.holding
+    if action == 3 { m.slicing.holding = .None; return }
+    if action == 2 && from.is_none() { return }
+    let piece: u64 = 0
+    let closest: Option<f64> = .None
+    let distance = near * c.dur
+    for i in 1..cuts.len() {
+        let x = cuts[i].inside
+        if x <= inside { piece = i }
+        if (x - inside).abs() <= distance { distance = (x - inside).abs(); closest = .Some(x) }
+    }
+    if action == 0 {
+        m.slicing.holding = closest
+        if closest.is_none() { m.hear_piece(piece) }
+        return
+    }
+    let replaced = if action == 2 { from } else if action == 4 { closest } else { .None }
+    let gap = SLICE_GAP_S * c.speed(m.bpm())
+    if action != 4 {
+        if inside < std.f64.max(gap, std.f64.max(c.fade_in, c.cross_in * c.speed(m.bpm())))
+            || c.dur - inside < std.f64.max(gap, std.f64.max(c.fade_out, c.cross_out * c.speed(m.bpm()))) { return }
+        for cut in cuts { if replaced != .Some(cut.inside) && (cut.inside - inside).abs() < gap { return } }
+    }
+    if replaced is .Some(old) {
+        if !m.slicing.manual.contains(old) { m.slicing.omit.push(old) }
+        m.slicing.manual.retain { x => x != old }
+    }
+    if action != 4 { m.slicing.manual.push(inside) }
+    m.slicing.holding = if action == 2 { .Some(inside) } else { .None }
+}
+
+priv fn slice_tools(mut v: ui.View<Msg>, m: Model, count: u64, w: f64) {
+    let theme = pora_theme(m)
+    let x = m.slicing
+    let names = ["Hits", "1/4", "1/8", "1/16", "1/32"]
+    let items = [poraui.Item { key: name.clone(), label: name.clone() } for name in names]
+    let chosen = if x.beats == 0.0 { "Hits" } else { grid_label(x.beats) }
+    let selected = poraui.core.SelectedKeys.from_keys([chosen], .Single)
+    v.row("where", ui.Box { w: .Fill, h: px(32.0), align: .Center, gap: 6.0 }) { mut v =>
+        v.stack("places", ui.Box { w: px(260.0), h: px(32.0) }) { mut v =>
+            poraui.toggle_button_group(mut v, "cuts", items, selected, theme, poraui.ToggleButtonGroup { size: .Sm, full_width: true, selection_mode: .Single }, |event| {
+                if event is .Toggle { index } && index > 0 && index < 5 { slice_change(.Grid { beats: [1.0f64, 0.5, 0.25, 0.125][index - 1] }) }
+                else if event is .Toggle { index: 0 } { slice_change(.Hits) } else { slice_change(.Ignore) }
+            })
+        }
+        poraui.slider(mut v, "sensitivity", "Sensitivity", x.sensitivity.to_f32() * 10.0, theme, poraui.Slider {
+            min: 0.0, max: 100.0, step: 10.0, width: std.f64.max(90.0, w - 550.0).to_f32(), show_label: false
+        }) { amount => slice_change(.Sensitivity { value: (amount / 10.0).to_u32() }) }
+        poraui.chip(mut v, "number", "$count pieces", theme, poraui.Chip { color: .Accent })
+        v.space()
+        button(mut v, "fewer", "Fewer hits", if x.sensitivity > 0 { .Plain } else { .Off }, 78.0, 24.0, false, slice_change(.More { up: false }))
+        button(mut v, "more", "More hits", if x.sensitivity < 10 { .Plain } else { .Off }, 78.0, 24.0, false, slice_change(.More { up: true }))
+    }
+}
+
+priv fn slice_pointer(mut v: ui.View<Msg>) {
+    v.rect("pieces", ui.Box { w: .Fill, h: .Fill, style: invisible(mut v) })
+    v.on_input(|move e| {
+        let width = std.f64.max(1.0, e.rect.w.to_f64())
+        let at = e.x.to_f64() / width
+        let near = if e.y < 25.0 { 6.0 / width } else { 0.0 }
+        match e.kind {
+            .Down { button: .Left, clicks } => .Send(slice_change(.Edit { at, near, action: if clicks == 2 { 1 } else { 0 } }))
+            .Down { button: .Right, .. } => .Send(slice_change(.Edit { at, near: 6.0 / width, action: 4 }))
+            .Move => .Send(slice_change(.Edit { at, near, action: 2 }))
+            .Up { .. } | .Cancel => .Send(slice_change(.Edit { at, near, action: 3 }))
+            _ => .Pass
+        }
+    })
+}

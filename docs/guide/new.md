@@ -11,6 +11,8 @@ takes the marks away.
 
 ## January 2027
 
+- **Listen before cutting at hits.** Click a piece or press 1 to 9. Drag the top of a cut, double-click to add one,
+  or right-click to remove it. Hand edits stay when you change Sensitivity.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
