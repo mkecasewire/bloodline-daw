@@ -7,7 +7,7 @@ priv struct OrnamentHand {
     preview: Option<u64> = .None
 }
 
-priv fn Model.ornament_key(mut m: Model, pitch: u32, on: bool) {
+fn Model.ornament_key(mut m: Model, pitch: u32, on: bool) {
     let .Some(d) = m.dock else { return }
     if d.track != m.live_track() || !(m.song.device(d.device) is .Some(x) && x.kind == catalog.NOTE_ORNAMENTS) { return }
     if on {
@@ -45,13 +45,13 @@ priv fn ornament_sample(m: Model, p: [f64], kind: u64) -> Vec<notes.Note> {
     m.song.ornament_output(ornament_a(), sample, m.bpm().at(m.key_beat()))
 }
 
-priv fn Model.ornament_phrase(m: Model) -> Vec<f64> {
+fn Model.ornament_phrase(m: Model) -> Vec<f64> {
     let .Some(d) = m.dock else { return [] }
     let .Some(kind) = m.live_play.ornament.preview else { return [] }
     let .Some(x) = m.song.device(d.device) else { return [] }
     if x.kind != catalog.NOTE_ORNAMENTS { return [] }
     let scale = 60.0 / m.bpm().at(m.key_beat())
-    let out = [d.track.to_f64(), 0.0f64]
+    let out: Vec<f64> = [d.track.to_f64(), 0.0f64]
     for n in ornament_sample(m, m.heard(x).params, kind) {
         for a in [n.start * scale, n.length * scale, n.pitch.to_f64(), n.velocity] { out.push(a) }
     }
@@ -97,7 +97,7 @@ priv fn draw_ornament_line(mut v: ui.View<Msg>, m: Model, x: session.Device, w: 
     let last = ornament_input(m, x.id)
     let n = last ?? ornament_a()
     let note = notes.Note { start: 0.0, length: std.f64.min(n.length, 16.0), ..n }
-    let out = if x.on { m.song.ornament_output(note, x.params, m.bpm().at(m.key_beat())) } else { [note] }
+    let out: Vec<notes.Note> = if x.on { m.song.ornament_output(note, x.params, m.bpm().at(m.key_beat())) } else { [note] }
     let values: Vec<f64> = []
     let labels: Vec<str> = []
     let at = 0u64
