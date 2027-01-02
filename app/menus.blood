@@ -310,9 +310,18 @@ pub fn item(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool, move ms
     if on { v.describe(ui.SELECTABLE | ui.SELECTED, "") }
 }
 
+// Device commands with and without shortcuts share one column.
+priv fn device_item(mut v: ui.View<Msg>, key: str, label: str, w: f64, move msg: Msg) {
+    v.stack(key, ui.Box { w: px(w), h: px(ITEM_H) }) { mut v =>
+        entry_button(mut v, label, w, false, false, move msg)
+        command_icon(mut v, label, TEXT)
+    }
+}
+
 pub fn shortcut_item(mut v: ui.View<Msg>, label: str, shortcut: str, w: f64, move msg: Msg) {
     v.stack(label, ui.Box { w: px(w), h: px(ITEM_H) }) { mut v =>
-        item(mut v, "item", label, w, false, move msg)
+        if msg is .Chain { .. } | .Device { .. } { device_item(mut v, "item", label, w, move msg) }
+        else { item(mut v, "item", label, w, false, move msg) }
         let style = v.style(ui.Style {
             font: ui.Font.aligned(11.0, 0, .Right), color: .Some(rgb(DIM_TEXT)), pad: ui.Insets.xy(10.0, 0.0)
         })
