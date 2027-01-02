@@ -220,6 +220,7 @@ pub struct Edit {
 
 /// What a control or a key asks for.
 pub enum Msg {
+    BassPath { msg: BassPathMsg }
     Spectrum { on: bool }
     Touch { area: Area, t: Touch }
     Hover { grab: Grab }
@@ -1069,6 +1070,8 @@ pub struct Model {
     pub piano: PianoStrings = PianoStrings {}
     pub bass_hand: BassHand = BassHand {}
     pub mallets: MalletMotion = MalletMotion {}
+    /// The open bass players: that of the panel, then that of the window.
+    pub bass_path: Vec<BassPath> = []
     pub chord_pads: ChordPads = ChordPads {}
     pub gamepad: Gamepad = Gamepad {}
     /// The keyboards and controllers that are connected.

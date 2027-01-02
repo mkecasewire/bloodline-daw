@@ -1,0 +1,42 @@
+namespace session
+
+// A track that holds C for two bars and then F, with the chords of the song, and a bass player with this style.
+priv fn bass_song(style: f64) -> (Session, u32) {
+    let s = fixture()
+    assert s.set_instrument(1, catalog.SYNTH).is_some()
+    let bass = s.add_effect(1, catalog.NOTE_BASSPLAYER, 0) ?? 0
+    assert s.set_device_param(bass, catalog.BASS_STYLE, style) && s.set_device_param(bass, catalog.BASS_BUSY, 1.0)
+    assert s.add_note_clip(1, "", 0.0, 16.0, tune([(0.0, 8.0, 60), (0.0, 8.0, 64), (0.0, 8.0, 67), (8.0, 8.0, 60), (8.0, 8.0, 65), (8.0, 8.0, 69)])).is_some()
+    (s, bass)
+}
+
+priv fn line_text(xs: [notes.Note]) -> str { std.text.join(["${std.f64.round(n.start * 1000.0) / 1000.0}:${n.pitch}" for n in xs], " ") }
+
+test "the line of an effect is what the plan plays, without the chords it lets through and what stands behind it" {
+    let (s, bass) = bass_song(3.0)
+    let played = [notes.Note { start: r[5], length: 1.0, pitch: r[2].to_i32(), velocity: 1.0 } for r in note_rows(s.lists, s.project(), Take {}, s.project().heard_ends())[0]]
+    let line = s.effect_line(bass)
+    assert line.notes.len() == 16 && line_text(line.notes) == line_text(played)
+    assert line.keys.len() == 6 && line.keys[0].pitch == 60
+    assert s.set_device_param(bass, catalog.BASS_CHORDS_TOO, 1.0) && s.add_effect(1, catalog.NOTE_ECHO, 1).is_some()
+    assert line_text(s.effect_line(bass).notes) == line_text(played)
+}
+
+test "the line with the kick has the kicks of the other tracks, in the song and in a cell" {
+    let (s, bass) = bass_song(5.0)
+    assert s.set_instrument(2, catalog.DRUMS).is_some()
+    assert s.add_note_clip(2, "", 0.0, 4.0, tune([(0.75, 0.25, 36), (2.5, 0.25, 36)])).is_some()
+    assert [n.start for n in s.effect_line(bass).notes] == [0.75, 2.5]
+    let row = s.add_row("A") ?? 0
+    let cell = s.set_cell_notes(row, 1, "Bass", 4.0, tune([(0.0, 4.0, 60)])) ?? 0
+    assert s.set_cell_notes(row, 2, "Kit", 4.0, tune([(1.5, 0.25, 36)])).is_some()
+    assert [n.start for n in s.effect_cell_line(bass, cell).notes] == [1.5]
+}
+
+test "keys held by hand give a line from the first key on, whether the song plays or not" {
+    let (s, bass) = bass_song(2.0)
+    let keys = [HandKey { beat: 0.0, pitch: 62, on: true }, HandKey { beat: 3.5, pitch: 62, on: false }]
+    assert line_text(s.effect_hand_line(bass, keys, 5.25, false, 8.0).notes) == "0.0:38 1.0:50 2.0:38 3.0:50"
+    // In the song the beats are those of the song, a quarter before the next one.
+    assert line_text(s.effect_hand_line(bass, keys, 5.75, true, 8.0).notes) == "0.0:38 0.25:50 1.25:38 2.25:50 3.25:38"
+}

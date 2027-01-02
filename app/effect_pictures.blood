@@ -23,7 +23,7 @@ priv const HIT_BEFORE: f64 = 0.03
 /// Whether a drawing stands right of the settings.
 priv fn has_drawing(kind: u32) -> bool {
     kind == catalog.DUCKER || has_levels(kind) || kind == catalog.DELAY || kind == catalog.REVERB || kind == catalog.SATURATOR
-        || kind == catalog.BITCRUSHER || kind == catalog.TRANSIENT_SHAPER || kind == catalog.STEREO_TOOL || goes_round(kind)
+        || kind == catalog.BITCRUSHER || kind == catalog.TRANSIENT_SHAPER || kind == catalog.STEREO_TOOL || goes_round(kind) || kind == catalog.NOTE_BASSPLAYER
 }
 
 /// Whether the picture is the level in against the level out.
@@ -34,14 +34,14 @@ priv fn has_levels(kind: u32) -> bool {
 priv fn goes_round(kind: u32) -> bool { kind == catalog.CHORUS || kind == catalog.FLANGER || kind == catalog.PHASER }
 
 // How wide a picture gets where there is room.
-priv fn picture_most(kind: u32) -> f64 { if has_levels(kind) || kind == catalog.STEREO_TOOL { PICTURE_WISH } else { PICTURE_MOST } }
+priv fn picture_most(kind: u32) -> f64 { if has_levels(kind) || kind == catalog.STEREO_TOOL { PICTURE_WISH } else if kind == catalog.NOTE_BASSPLAYER { PATH_MOST } else { PICTURE_MOST } }
 
 /// How wide each column of settings is beside a picture; `.None` if the effect has none or the window is too narrow.
 pub fn Model.beside_picture(m: Model, kind: u32, columns: u64) -> Option<f64> {
     if !has_drawing(kind) { return .None }
     let room = m.w - FILES_W - 24.0 - m.moving_meter_w()
     let n = columns.to_f64()
-    let each = std.f64.clamp(std.f64.floor((room - PICTURE_WISH) / n) - CELL_GAP, PICTURE_CELL, CELL_W)
+    let each = std.f64.clamp(std.f64.floor((room - if kind == catalog.NOTE_BASSPLAYER { PATH_WISH } else { PICTURE_WISH }) / n) - CELL_GAP, PICTURE_CELL, CELL_W)
     if room - n * (each + CELL_GAP) < PICTURE_LEAST { .None } else { .Some(each) }
 }
 
@@ -198,6 +198,7 @@ priv fn Plot.ink(g: Plot, colour: u32) -> u32 { if g.on { colour } else { BUTTON
 /// Draws the picture of an effect, if it has one and there is room.
 priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Device) {
     let .Some(c) = m.picture_plot(stored) else { return }
+    if stored.kind == catalog.NOTE_BASSPLAYER { bass_player_path_show(mut v, m, stored, c.w + PLOT_X + 8.0, c.h + PLOT_Y + 20.0); return }
     let x = m.moved(stored)
     let g = Plot { w: c.w + PLOT_X + 8.0, h: c.h + PLOT_Y + 20.0, x: PLOT_X, y: PLOT_Y, wide: c.w, high: c.h, on: x.on }
     v.col("picture", ui.Box { w: px(g.w + 12.0), h: .Fill }) { mut v =>

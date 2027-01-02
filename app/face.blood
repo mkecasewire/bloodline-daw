@@ -49,7 +49,7 @@ pub fn has_face(kind: u32) -> bool { kind != catalog.HARDWARE && kind != session
 /// The size that the face of an instrument is drawn for. The page scales the whole of it.
 pub fn face_size(kind: u32) -> (f64, f64) {
     if catalog.is_effect(kind) { return EFFECT_FACE }
-    if catalog.is_note_effect(kind) { return NOTE_EFFECT_FACE }
+    if catalog.is_note_effect(kind) { return if has_note_show(kind) { EFFECT_FACE } else { NOTE_EFFECT_FACE } }
     face_dimensions(kind, (760.0, 440.0))
 }
 

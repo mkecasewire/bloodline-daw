@@ -5,7 +5,7 @@ namespace app;
 
 /// The size that the front of an effect is drawn for.
 pub const EFFECT_FACE: (f64, f64) = (960.0, 600.0)
-/// The same for an effect on notes, which has neither a picture nor a sound to measure.
+/// The same for an effect on notes without a picture. None has a sound to measure.
 pub const NOTE_EFFECT_FACE: (f64, f64) = (960.0, 310.0)
 
 priv const FRONT_EDGE: f64 = 16.0
@@ -26,6 +26,9 @@ priv const FRONT_LIST_W: f64 = 94.0
 /// The range of the two meters, in dB.
 priv const FRONT_LOW: f64 = -60.0
 priv const FRONT_HIGH: f64 = 6.0
+
+/// Whether an effect on notes has a picture in its window.
+fn has_note_show(kind: u32) -> bool { kind == catalog.NOTE_BASSPLAYER }
 
 /// The settings behind one tab: those that turn, and the switches and lists.
 struct FrontPage { name: str, knobs: Vec<u32> = [], choices: Vec<u32> = [] }
@@ -188,7 +191,11 @@ pub fn draw_effect_face(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.
         c.y + c.h + FRONT_GAP
     } else {
         at_place(mut v, 2, FRONT_EDGE, FRONT_TOP) { mut v => front_switch(mut v, m, t, stored) }
-        FRONT_TOP + FRONT_HEAD_H
+        if has_note_show(stored.kind) {
+            let h = EFFECT_FACE.1 - 2.0 * FRONT_TOP - FRONT_HEAD_H - front_settings_h(pages.len(), rows)
+            at_place(mut v, 1, FRONT_EDGE, FRONT_TOP + FRONT_HEAD_H) { mut v => bass_player_path_show(mut v, m, stored, FRONT_W, h) }
+            FRONT_TOP + FRONT_HEAD_H + h + FRONT_GAP
+        } else { FRONT_TOP + FRONT_HEAD_H }
     }
     if pages.is_empty() { return }
     let open = front_page(stored, d, pages.len())

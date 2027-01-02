@@ -99,6 +99,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             }
             if !sample_touch(mut m, t) { track_touch(mut m, area, t) }
         }
+        .BassPath { msg: asked } => m.on_bass_path(asked, mut cmds)
         .StepFile { down } => if m.drag.is_none() { m.step_file(down, mut cmds) }
         .ManyFiles { msg: asked } => if m.drag.is_none() { m.finish_edit(); m.on_many_files(asked, mut cmds) }
         .Builtin { msg: asked } => if m.drag.is_none() {
