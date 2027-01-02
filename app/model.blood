@@ -747,6 +747,8 @@ pub enum Msg {
     /// For playing by hand; see `on_live`.
     Live { msg: LiveMsg }
     PanelKeys { msg: PanelKeysMsg }
+    /// A tone of Scale, from its keyboard; see `on_scale_keys`.
+    ScaleKeys { event: poraui.ToggleGroupEvent }
     /// For the named parts of the song; see `on_part`.
     Part { msg: PartMsg }
     /// For the search; see `on_find`.

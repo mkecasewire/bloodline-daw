@@ -1,0 +1,66 @@
+/// The keyboard of Scale against the mapping of the effect.
+namespace app;
+
+priv fn scale_device(tonic: f64, scale: f64) -> session.Device {
+    let params = [p.default for p in catalog.params(catalog.NOTE_SCALE)]
+    params[catalog.SCALE_TONIC.to_u64()] = tonic
+    params[catalog.SCALE_SCALE.to_u64()] = scale
+    session.Device { id: 1, kind: catalog.NOTE_SCALE, on: true, params }
+}
+
+test "C major has the seven white keys" {
+    let x = scale_device(0.0, 0.0)
+    let white = scale_keys_c_major()
+    assert white == [0u32, 2, 4, 5, 7, 9, 11]
+    for class in white { assert scale_keys_in(x, class) }
+    for class in [1u32, 3, 6, 8, 10] { assert !scale_keys_in(x, class) }
+}
+
+test "an arrow goes where the effect sends the tone" {
+    let x = scale_device(0.0, 0.0)
+    // C# is as near to C as to D; Scale takes the lower one.
+    assert scale_keys_to(x, 1) == .Some(0)
+    assert scale_keys_to(x, 3) == .Some(2)
+    assert scale_keys_to(x, 6) == .Some(5)
+    assert scale_keys_to(x, 0) == .Some(0)
+    let drop = scale_device(0.0, 0.0)
+    drop.params[catalog.SCALE_DROP.to_u64()] = 1.0
+    assert scale_keys_to(drop, 1) == .None
+}
+
+test "the Scale arrows agree with played notes even if middle C is outside the range" {
+    for scale in [0u32, catalog.SCALE_OWN] {
+        let x = scale_device(0.0, scale.to_f64())
+        x.params[catalog.SCALE_LOW.to_u64()] = 72.0
+        x.params[catalog.SCALE_HIGH.to_u64()] = 95.0
+        if scale == catalog.SCALE_OWN {
+            x.params[catalog.SCALE_MAP.to_u64() + 2] = 8.0
+            x.params[catalog.SCALE_MAP.to_u64() + 5] = 0.0
+        }
+        for i in 0..12u32 {
+            let note = notes.Note { start: 0.0, length: 1.0, velocity: 0.8, pitch: 72 + i.to_i32() }
+            let played = session.play_notes(.Scale, [note], x.params, 0.0, 2.0)
+            if played.is_empty() { assert scale_keys_to(x, i) == .None }
+            else { assert scale_keys_to(x, i) == .Some(played[0].pitch.to_u32() % 12) }
+        }
+    }
+}
+
+test "taking B out of Own notes keeps D routed to G and F muted in one undo step" {
+    let r = effects_rig()
+    add_named(mut r, "Scale")
+    let id = edited(r)
+    let _ = r.m.song.set_device_param(id, catalog.SCALE_SCALE, catalog.SCALE_OWN.to_f64())
+    for i in 0..12u32 { let _ = r.m.song.set_device_param(id, catalog.SCALE_MAP + i, (i + 1).to_f64()) }
+    let _ = r.m.song.set_device_param(id, catalog.SCALE_MAP + 2, 8.0)
+    let _ = r.m.song.set_device_param(id, catalog.SCALE_MAP + 5, 0.0)
+    let _ = r.m.song.set_device_param(id, catalog.SCALE_MAP + 8, 12.0)
+    let before = r.m.song.save()
+    r.m.on_scale_keys(.Toggle { index: 11 })
+    assert shown_value(r, catalog.SCALE_MAP.to_u64() + 2) == 8.0
+    assert shown_value(r, catalog.SCALE_MAP.to_u64() + 5) == 0.0
+    assert shown_value(r, catalog.SCALE_MAP.to_u64() + 8) != 12.0
+    assert shown_value(r, catalog.SCALE_MAP.to_u64() + 11) != 12.0
+    r.key(CTRL, 122.0)
+    assert r.m.song.save() == before
+}

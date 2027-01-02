@@ -249,6 +249,7 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
 - **Choose which notes reach an instrument.** **Which notes** lets through a part of the keyboard, the highest or
   lowest note, or every second one. Find it under **Notes** in **Effects**. See [Effects on notes](note-effects.md).
 - **Play without wrong notes.** The effect on notes **Scale** moves every key to the nearest one that fits.
+  Its picture is a small keyboard: the tones of the scale are lit, and a click takes a tone in or out.
   [**Arpeggiator**](words.md#arpeggiator), **Chord**, [**Pitch**](words.md#pitch), **Random**, [**Velocity**](words.md#velocity), **Note length** and **Note echo** change what you
   play and what your clips hold too. [Effects of the track](app) See [Effects on notes](note-effects.md).
 - **Make a new beat from a loop.** Bloodline cuts the loop at its hits and puts them in another order. [New beat from
