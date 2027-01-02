@@ -16,7 +16,7 @@ priv fn chord_key_pitch(p: [f64], root: i32, away: u64) -> i32 {
     notefx.walk(root.to_i64(), away.to_i64(), p[notefx.CHORD_TONIC.to_u64()], p[notefx.CHORD_SCALE.to_u64()]).to_i32()
 }
 
-priv fn Model.on_chord_keys(mut m: Model, event: poraui.ToggleGroupEvent) {
+fn Model.on_chord_keys(mut m: Model, event: poraui.ToggleGroupEvent) {
     let .Toggle { index } = event else { return }
     if index >= 12 { return }
     let .Some(d) = m.dock else { return }
