@@ -1,0 +1,123 @@
+/// The window of the Live sets: a table to sort, a search field and a bar of how many were read.
+namespace app;
+
+priv fn state_text(m: Model) -> str {
+    let x = m.live_sets
+    let read = x.rows.len() - std.num.min(x.waiting, x.rows.len())
+    if x.stopped { return "Stopped after $read of ${ableton.count(x.rows.len(), "set")}." }
+    if x.looking { return "Looking for sets… ${ableton.count(x.rows.len(), "set")} so far, $read read." }
+    if x.waiting > 0 { return "Reading… $read of ${ableton.count(x.rows.len(), "set")}." }
+    let (all, whole): (u64, u64) = (0, 0)
+    for r in x.rows { if !r.copy || x.copies { all += 1; if r.complete() { whole += 1 } } }
+    if x.places == 0 { "" } else if all == 0 { "There are no Ableton Live sets here." } else { "${ableton.count(all, "set")}. Everything is there for $whole." }
+}
+
+priv fn empty_text(m: Model) -> str {
+    let x = m.live_sets
+    if !x.rows.is_empty() { return "No set matches this." }
+    if x.looking || x.places > 0 { return "" }
+    if m.prefs.companion is .Ready | .Scanning { return "Choose the folder with your sets, let the companion look on all drives, or open one set. Nothing on your computer is changed." }
+    "Choose the folder with your sets, and folders inside are searched too. Or open one set. Nothing on your computer is changed."
+}
+
+priv fn head_title(name: str, order: SetsOrder, now: SetsOrder, reversed: bool) -> str {
+    if now == order { "$name ${if reversed { "\u{2193}" } else { "\u{2191}" }}" } else { name.clone() }
+}
+
+/// One row of the table. The key is the place of the set, so a tick stays when the list is sorted.
+fn live_item(r: LiveRow, at: u64, brought: bool) -> poraui.Item {
+    let name = "${r.name}${if r.copies == 0 { "" } else { "  + ${ableton.count(r.copies, "backup")}" }}"
+    let audio = if !r.read { "" } else if !r.why.is_empty() { "" } else if r.there + r.missing == 0 { "none" } else if r.missing == 0 { "all ${r.there}" } else { "${r.missing} of ${r.there + r.missing} missing" }
+    let plugins = if !r.read || !r.why.is_empty() { "" } else if !r.plugins.is_empty() { "${r.plugins.len()} missing" } else if r.unchecked > 0 { "${r.unchecked} not checked" } else { "" }
+    let notes: Vec<str> = []
+    if !r.why.is_empty() { notes.push("Not readable: ${r.why}.") }
+    if !r.plugins.is_empty() { notes.push("Missing: ${some_names(r.plugins)}.") }
+    if !r.lost.is_empty() { notes.push("Left out: ${std.text.join(r.lost, " ")}") }
+    if brought { notes.push("Imported.") }
+    let more = std.text.join(notes, " ")
+    let detail = if more.is_empty() { r.folder.clone() } else { "${r.folder}  $more" }
+    let status: Option<poraui.core.Color> = if !r.why.is_empty() || r.missing > 0 || !r.plugins.is_empty() { .Some(.Danger) } else if r.complete() { .Some(.Success) } else { .None }
+    poraui.Item {
+        key: "$at"
+        label: name
+        detail
+        cells: [
+            r.day.clone()
+            r.live.clone()
+            if r.bpm > 0.0 { short_number(r.bpm, 2) } else { "" }
+            if r.read && r.why.is_empty() { if r.seconds > 0.0 { clock_text(r.seconds, 0) } else { "no clips" } } else { "" }
+            if r.read && r.why.is_empty() { "${r.tracks}" } else { "" }
+            audio
+            plugins
+        ]
+        status
+    }
+}
+
+/// Draws the window with the table.
+pub fn draw_live_sets(mut v: ui.View<Msg>, m: Model) {
+    let (w, h) = (sets_w(m), sets_h(m))
+    let x = m.live_sets
+    let theme = pora_theme(m)
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
+        v.col("sets", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.stack("title", ui.Box { h: px(34.0) }) { mut v =>
+                write(mut v, "Ableton Live sets", 14.0, 10.0, 300.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+                write(mut v, state_text(m), 200.0, 11.0, w - 214.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
+            }
+            v.row("tools", ui.Box { h: px(34.0), gap: 8.0, pad: ui.Insets.xy(14.0, 4.0), align: .Center }) { mut v =>
+                poraui.search_field(mut v, "filter", "Find a set by name or folder", x.filter.value, theme, poraui.Input { width: .Fill, size: .Sm }, { move text => Msg.LiveSets { msg: .Find { text } } })
+                v.on_key(.Escape, ui.Mods {}, Msg.Escape)
+                v.on_key(.Down, ui.Mods {}, Msg.LiveSets { msg: .Step { by: 1 } })
+                v.on_key(.Up, ui.Mods {}, Msg.LiveSets { msg: .Step { by: -1 } })
+                v.on_key(.PageDown, ui.Mods {}, Msg.LiveSets { msg: .Step { by: sets_fit(m).to_i64() } })
+                v.on_key(.PageUp, ui.Mods {}, Msg.LiveSets { msg: .Step { by: -sets_fit(m).to_i64() } })
+                v.on_key(.Enter, ui.Mods {}, Msg.LiveSets { msg: .ImportTicked })
+                let kinds: [(SetsShown, str, str, f64); 4] = [
+                    (.All, "all", "All", 50.0), (.Complete, "whole", "Everything is there", 130.0)
+                    (.Incomplete, "part", "Something is missing", 134.0), (.Fresh, "fresh", "Not yet imported", 120.0)
+                ]
+                for (kind, key, name, wide) in kinds {
+                    button(mut v, key, name, if x.only == kind { .On } else { .Plain }, wide, 24.0, false, Msg.LiveSets { msg: .Only { shown: kind } })
+                }
+                button(mut v, "copies", "Backups", if x.copies { .On } else { .Plain }, 70.0, 24.0, false, Msg.LiveSets { msg: .Copies })
+            }
+            v.row("read", ui.Box { h: px(40.0), pad: ui.Insets.xy(14.0, 2.0), align: .Center }) { mut v =>
+                let read = x.rows.len() - std.num.min(x.waiting, x.rows.len())
+                let busy = x.looking || x.waiting > 0
+                let amount: Option<f32> = if busy && x.rows.is_empty() { .None } else if x.rows.is_empty() { .Some(0.0) } else { .Some(read.to_f32() / x.rows.len().to_f32()) }
+                poraui.progress_bar(mut v, "progress", "Sets read", amount, theme, poraui.Progress { width: (w - 28.0).to_f32(), height: 8.0, show_value: true })
+            }
+            if x.shown.is_empty() {
+                v.stack("empty", ui.Box { h: px(22.0) }) { mut v =>
+                    write(mut v, empty_text(m), 20.0, 4.0, w - 40.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
+                }
+            }
+            let columns: [poraui.TableColumn; 8] = [
+                poraui.TableColumn { title: head_title("Name", .Name, x.order, x.reversed), width: .Fill }
+                poraui.TableColumn { title: head_title("Changed", .Day, x.order, x.reversed), width: .Fixed(112.0) }
+                poraui.TableColumn { title: head_title("Live", .Live, x.order, x.reversed), width: .Fixed(78.0) }
+                poraui.TableColumn { title: head_title("Tempo", .Tempo, x.order, x.reversed), width: .Fixed(84.0) }
+                poraui.TableColumn { title: head_title("Length", .Length, x.order, x.reversed), width: .Fixed(84.0) }
+                poraui.TableColumn { title: head_title("Tracks", .Tracks, x.order, x.reversed), width: .Fixed(84.0) }
+                poraui.TableColumn { title: head_title("Recordings", .Audio, x.order, x.reversed), width: .Fixed(132.0) }
+                poraui.TableColumn { title: head_title("Plugins", .Plugins, x.order, x.reversed), width: .Fixed(120.0) }
+            ]
+            let rows = sets_fit(m)
+            poraui.table(mut v, "table", x.table.view(), columns, theme, poraui.ListBox { width: .Fill, row_height: SET_H.to_f32(), rows, checkmarks: true }, { event => Msg.LiveSets { msg: .Table { event } } })
+            v.row("foot", ui.Box { h: px(SETS_FOOT), gap: 8.0, pad: ui.Insets.xy(14.0, 8.0), align: .Center }) { mut v =>
+                let busy = x.looking || x.waiting > 0
+                button(mut v, "folder", if x.places == 0 { "Choose folder…" } else { "Add folder…" }, if x.places == 0 { .On } else { .Plain }, 116.0, 26.0, false, Msg.LiveSets { msg: .Look { computer: false } })
+                button(mut v, "one", "Open one set…", .Plain, 110.0, 26.0, false, Msg.OpenLiveSet)
+                if m.prefs.companion is .Ready | .Scanning {
+                    button(mut v, "computer", "Look on this computer", .Plain, 150.0, 26.0, false, Msg.LiveSets { msg: .Look { computer: true } })
+                }
+                if x.stopped { button(mut v, "on", "Go on", .Plain, 70.0, 26.0, false, Msg.LiveSets { msg: .Stop { on: false } }) }
+                else if busy { button(mut v, "stop", "Stop", .Plain, 70.0, 26.0, false, Msg.LiveSets { msg: .Stop { on: true } }) }
+                button(mut v, "import", "Import", .On, 80.0, 26.0, false, Msg.LiveSets { msg: .ImportTicked })
+                v.space()
+                button(mut v, "close", "Close", .Plain, 80.0, 26.0, false, Msg.Escape)
+            }
+        }
+    }
+}

@@ -220,6 +220,7 @@ pub fn Model.build_live(mut m: Model, ids: [u32]) -> bool {
         x.set = ableton.Set {}
         x.conversions.clear()
         x.done = true
+        m.next_live_set()
     }
     m.live = .Some(x)
     m.stale = true

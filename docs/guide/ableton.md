@@ -135,12 +135,14 @@ Tracks that you dragged out of Live as a set of their own can go into the open s
 If you have many sets, choose **Import › Import from Ableton…** in the project menu. Click **Choose folder…** and pick the
 folder that holds them. Folders inside are searched too. Nothing on your computer is changed.
 
-The list fills while Bloodline reads. For each set it shows when it was changed, its tempo, length and tracks, how many
-recordings are missing, and which plugins you do not have. Below that stands what the import would leave out.
+The list fills while Bloodline reads. A bar shows how many sets were read. For each set the table shows when it was
+changed, the version of Live, its tempo, length and tracks, how many recordings are missing, and which plugins you do
+not have. The line of a set also names what the import would leave out, or why a set could not be read.
 
-- Click a set to import it. **Cancel** brings you back to the list.
+- Tick one or more sets and click **Import**. They open one after the other. **Cancel** brings you back to the list.
 - Click the name of a column to sort by it, and again to turn the order round. **Everything is there** shows the sets that
-  you can open as they were, **Something is missing** the others.
+  you can open as they were, **Something is missing** the others, and **Not yet imported** those you have not opened from
+  this list.
 - **Stop** ends the search, and **Go on** takes it up again.
 - **Add folder…** adds the sets of another folder. Its recordings are also found for the sets already in the list, so pick
   the folder with your samples too.

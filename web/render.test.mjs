@@ -65,6 +65,15 @@ test('of a text with a mark only what stands before it is drawn, where it stands
   assert.equal(target.calls.find(([name]) => name === 'fillText')[1], 'Paper boats')
 })
 
+test('a text in a hug box as wide as Blood guesses is drawn narrower, so that its last letters stay', () => {
+  const target = ink(8)
+  const w = 7 * 11 / 13 * 4
+  labels(target, [run('Name', w)], 500, 500, 1)
+  const scale = target.calls.find(([name]) => name === 'scale')
+  assert(scale && scale[1] < 1, 'narrower than the box')
+  assert.equal(target.calls.find(([name]) => name === 'fillText')[1], 'Name')
+})
+
 test('a system font that is wider than the usual one is drawn narrower, so that its last letters stay', () => {
   const draw = (letter, size) => {
     const target = ink(letter)

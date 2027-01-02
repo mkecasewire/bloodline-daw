@@ -11,16 +11,9 @@ priv const READ_COPIES: u32 = 203
 // More than anybody has, and still quick to sort.
 priv const MAX_SETS: u64 = 20000
 priv const MAX_SETS_JSON: u64 = 16777216
-priv const SET_H: f64 = 36.0
-priv const SETS_TOP: f64 = 94.0
+priv const SET_H: f64 = 40.0
+priv const SETS_TOP: f64 = 156.0
 priv const SETS_FOOT: f64 = 44.0
-// The width of the columns after the name.
-priv const DAY_W: f64 = 82.0
-priv const TEMPO_W: f64 = 62.0
-priv const LENGTH_W: f64 = 62.0
-priv const TRACKS_W: f64 = 54.0
-priv const AUDIO_W: f64 = 116.0
-priv const PLUGINS_W: f64 = 116.0
 
 /// A set as the host describes it. Until it is `read`, only the first five fields count.
 @derive(std.Json)
@@ -47,6 +40,8 @@ pub struct LiveRow {
     pub unchecked: u64 = 0
     /// What an import leaves out.
     pub lost: Vec<str> = []
+    /// The version of Live that saved the set, such as `12.0.5`.
+    pub live: str = ""
 }
 
 @derive(std.Json)
@@ -57,10 +52,10 @@ priv struct ChangedRow { at: u64, row: LiveRow }
 priv struct LiveNews { rows: Vec<ChangedRow>, waiting: u64, looking: bool, stopped: bool, places: u64 = 0 }
 
 @derive(Copy, Eq)
-pub enum SetsOrder { Name, Day, Tempo, Length, Tracks, Audio, Plugins }
+pub enum SetsOrder { Name, Day, Live, Tempo, Length, Tracks, Audio, Plugins }
 
 @derive(Copy, Eq)
-pub enum SetsShown { All, Complete, Incomplete }
+pub enum SetsShown { All, Complete, Incomplete, Fresh }
 
 /// Belongs to this window, not to the project.
 pub struct LiveSets {
@@ -78,6 +73,14 @@ pub struct LiveSets {
     pub stopped: bool = false
     /// Folders that were looked through.
     pub places: u64 = 0
+    /// The table of PoraUI. In a box: the compiler for the browser takes at most 128 KB for `State`.
+    pub table: std.Box<poraui.Collection> = std.Box.new(poraui.Collection.new([], .Multiple))
+    /// Keys of ticked sets. They stay when the order or the filter changes.
+    pub ticks: Vec<str> = []
+    /// Sets that were opened from this list.
+    pub brought: Vec<u64> = []
+    /// Ticked sets still to import, one after the other.
+    pub queue: Vec<u64> = []
     // The import window that is open came from here.
     priv left: bool = false
 }
@@ -89,11 +92,17 @@ pub enum LiveSetsMsg {
     /// Stops, or goes on.
     Stop { on: bool }
     Filter { change: ui.FieldChange }
+    /// The search field of PoraUI hands over the whole text.
+    Find { text: str }
     Sort { order: SetsOrder }
     Only { shown: SetsShown }
     Copies
     Step { by: i64 }
     Import { row: u64 }
+    /// Imports the ticked sets, one after the other.
+    ImportTicked
+    /// A click, a key or the wheel on the table.
+    Table { event: poraui.ListEvent }
 }
 
 /// Handles one message.
@@ -105,7 +114,7 @@ pub fn Model.on_live_sets(mut m: Model, move msg: LiveSetsMsg, mut cmds: ui.Cmds
             m.menu = .LiveSets
             // A page that is paired connects to the companion.
             m.ask(LOOK_FOR_SETS, 2.0)
-            cmds.focus(ui.Id.root().child("root").child("menu").child("place").child("box").child("sets").child("tools").child("filter"))
+            cmds.focus(ui.Id.root().child("root").child("menu").child("place").child("box").child("sets").child("tools").child("filter").child("edit"))
         }
         .Look { computer } => m.ask(LOOK_FOR_SETS, if computer { 1.0 } else { 0.0 })
         .Stop { on } => m.ask(STOP_SETS, if on { 1.0 } else { 0.0 })
@@ -114,13 +123,12 @@ pub fn Model.on_live_sets(mut m: Model, move msg: LiveSetsMsg, mut cmds: ui.Cmds
             m.live_sets.top = 0
             m.live_sets.list()
         }
-        .Sort { order } => {
-            // The newest and the fullest come first at the first click.
-            if m.live_sets.order == order { m.live_sets.reversed = !m.live_sets.reversed } else { m.live_sets.reversed = order != .Name && order != .Audio && order != .Plugins }
-            m.live_sets.order = order
+        .Find { text } => {
+            m.live_sets.filter.set(text)
             m.live_sets.top = 0
             m.live_sets.list()
         }
+        .Sort { order } => m.sort_live_sets(order)
         .Only { shown } => {
             m.live_sets.only = shown
             m.live_sets.top = 0
@@ -132,19 +140,92 @@ pub fn Model.on_live_sets(mut m: Model, move msg: LiveSetsMsg, mut cmds: ui.Cmds
             m.live_sets.list()
         }
         .Step { by } => m.scroll_live_sets(by)
-        .Import { row } => if row < m.live_sets.rows.len() {
-            m.live_sets.left = true
-            m.ask(OPEN_FOUND_SET, row.to_f64())
+        .Import { row } => m.open_found_set(row)
+        .ImportTicked => m.import_ticked_sets()
+        .Table { event } => m.on_live_table(event, mut cmds)
+    }
+}
+
+priv fn Model.sort_live_sets(mut m: Model, order: SetsOrder) {
+    // The newest and the fullest come first at the first click.
+    if m.live_sets.order == order { m.live_sets.reversed = !m.live_sets.reversed } else { m.live_sets.reversed = order != .Name && order != .Live && order != .Audio && order != .Plugins }
+    m.live_sets.order = order
+    m.live_sets.top = 0
+    m.live_sets.list()
+}
+
+priv fn Model.on_live_table(mut m: Model, event: poraui.ListEvent, mut cmds: ui.Cmds<Msg>) {
+    match event {
+        .Sort { column } => {
+            let order = match column {
+                0 => SetsOrder.Name
+                1 => SetsOrder.Day
+                2 => SetsOrder.Live
+                3 => SetsOrder.Tempo
+                4 => SetsOrder.Length
+                5 => SetsOrder.Tracks
+                6 => SetsOrder.Audio
+                _ => SetsOrder.Plugins
+            }
+            m.sort_live_sets(order)
+        }
+        .Pick { index } => {
+            let table = m.live_sets.table.take()
+            let _ = table.apply(event, mut cmds)
+            m.live_sets.table.set(move table)
+            m.live_sets.remember_ticks()
+        }
+        _ => {
+            let table = m.live_sets.table.take()
+            let _ = table.apply(event, mut cmds)
+            m.live_sets.table.set(move table)
         }
     }
+}
+
+priv fn Model.open_found_set(mut m: Model, row: u64) {
+    if row >= m.live_sets.rows.len() { return }
+    if !m.live_sets.brought.contains(row) { m.live_sets.brought.push(row) }
+    m.live_sets.left = true
+    m.ask(OPEN_FOUND_SET, row.to_f64())
+}
+
+priv fn Model.import_ticked_sets(mut m: Model) {
+    let keys = m.live_sets.ticks.view_of()
+    let rows: Vec<u64> = []
+    for k in keys {
+        let n = std.text.parse_u64(k) catch { std.Malformed | std.Overflow => continue }
+        if n < m.live_sets.rows.len() { rows.push(n) }
+    }
+    // Keep the order of the table.
+    let ordered: Vec<u64> = []
+    for i in m.live_sets.shown { if rows.contains(i) { ordered.push(i) } }
+    for n in rows { if !ordered.contains(n) { ordered.push(n) } }
+    if ordered.is_empty() {
+        if m.live_sets.table.view().active() is .Some(i) { m.open_found_set(i) }
+        return
+    }
+    m.live_sets.queue = [ordered[i] for i in 1..ordered.len()]
+    m.open_found_set(ordered[0])
 }
 
 /// Goes from the import window back to the list it came from. False if it did not.
 pub fn Model.back_to_live_sets(mut m: Model) -> bool {
     let back = m.live_sets.left && m.menu is .LiveSet
     m.live_sets.left = false
-    if back { m.menu = .LiveSets }
-    back
+    if !back { return false }
+    m.live_sets.queue = []
+    m.menu = .LiveSets
+    true
+}
+
+/// After a set from the list is imported, opens the next ticked one.
+pub fn Model.next_live_set(mut m: Model) {
+    m.live_sets.left = false
+    if m.live_sets.queue.is_empty() { return }
+    let next = m.live_sets.queue[0]
+    m.live_sets.queue = [m.live_sets.queue[i] for i in 1..m.live_sets.queue.len()]
+    m.open_found_set(next)
 }
 
 /// Whether nothing that was looked for is missing.
@@ -152,9 +233,10 @@ pub fn LiveRow.complete(r: LiveRow) -> bool { r.read && r.why.is_empty() && r.mi
 
 priv fn LiveRow.incomplete(r: LiveRow) -> bool { r.read && !r.complete() }
 
-priv fn LiveSets.is_listed(x: LiveSets, r: LiveRow, words: [str]) -> bool {
+priv fn LiveSets.is_listed(x: LiveSets, r: LiveRow, at: u64, words: [str]) -> bool {
     if r.copy && !x.copies { return false }
     if x.only is .Complete && !r.complete() || x.only is .Incomplete && !r.incomplete() { return false }
+    if x.only is .Fresh && x.brought.contains(at) { return false }
     if words.is_empty() { return true }
     let text = std.text.lower("${r.name} ${r.folder}")
     words.all({ w => text.contains(w) })
@@ -163,30 +245,62 @@ priv fn LiveSets.is_listed(x: LiveSets, r: LiveRow, words: [str]) -> bool {
 // Brings the list up to date with the rows, the filter and the order. Sets that are not read yet come last.
 priv fn LiveSets.list(mut x: LiveSets) {
     let words = [w.clone() for w in std.text.lower(x.filter.value).split(" ") if !w.is_empty()]
-    let keys: Vec<(bool, f64, str, u64)> = []
+    let keys: Vec<(bool, f64, str, str, u64)> = []
     for i in 0..x.rows.len() {
         let r: view LiveRow = x.rows[i]
-        if !x.is_listed(r, words) { continue }
+        if !x.is_listed(r, i, words) { continue }
         let n = match x.order {
             .Name => 0.0
             .Day => r.time
+            .Live => 0.0
             .Tempo => r.bpm
             .Length => r.seconds
             .Tracks => r.tracks.to_f64()
             .Audio => r.missing.to_f64()
             .Plugins => r.plugins.len().to_f64()
         }
-        let late = x.order is .Tempo | .Length | .Tracks | .Audio | .Plugins && (!r.read || !r.why.is_empty())
-        keys.push((late, n, std.text.lower(r.name), i))
+        let late = x.order is .Tempo | .Length | .Tracks | .Audio | .Plugins | .Live && (!r.read || !r.why.is_empty())
+        keys.push((late, n, std.text.lower(r.live), std.text.lower(r.name), i))
     }
-    let (reversed, by_name) = (x.reversed, x.order is .Name)
+    let (reversed, by_name, by_live) = (x.reversed, x.order is .Name, x.order is .Live)
     keys.sort_by { a, b =>
         if a.0 != b.0 { return if a.0 { .Greater } else { .Less } }
+        if by_live && a.2 != b.2 { return if (a.2.cmp(b.2) is .Less) != reversed { .Less } else { .Greater } }
         if a.1 != b.1 { return if (a.1 < b.1) != reversed { .Less } else { .Greater } }
-        let names = if by_name && reversed { b.2.cmp(a.2) } else { a.2.cmp(b.2) }
-        if names is .Equal { a.3.cmp(b.3) } else { names }
+        let names = if by_name && reversed { b.3.cmp(a.3) } else { a.3.cmp(b.3) }
+        if names is .Equal { a.4.cmp(b.4) } else { names }
     }
-    x.shown = [k.3 for k in keys]
+    x.shown = [k.4 for k in keys]
+    x.fill_table()
+}
+
+/// Keeps the ticks of rows the table hides, and takes those of the rows it shows.
+priv fn LiveSets.remember_ticks(mut x: LiveSets) {
+    let shown: Vec<str> = []
+    for i in 0..x.table.view().total() {
+        if x.table.view().item(i) is .Some(row) { shown.push(row.key.clone()) }
+    }
+    let next: Vec<str> = [k.clone() for k in x.ticks if !shown.contains(k)]
+    for k in x.table.view().selected.items() { if !next.contains(k) { next.push(k.clone()) } }
+    x.ticks = next
+}
+
+/// Rebuilds the table from the rows that the list shows. Ticks stay with a set.
+fn LiveSets.fill_table(mut x: LiveSets) {
+    let items: Vec<poraui.Item> = []
+    for i in x.shown { items.push(live_item(x.rows[i], i, x.brought.contains(i))) }
+    let offset = x.table.view().scroll_offset()
+    let table = x.table.take()
+    table.replace(move items)
+    let shown: Vec<str> = []
+    for i in 0..table.total() {
+        if table.item(i) is .Some(row) { shown.push(row.key.clone()) }
+    }
+    let visible = [k.clone() for k in x.ticks if shown.contains(k)]
+    table.selected = poraui.core.SelectedKeys.from_keys(visible.view_of(), .Multiple)
+    let cmds = ui.Cmds.new<Msg>()
+    let _ = table.apply(.Scroll { offset, smooth: false }, mut cmds)
+    x.table.set(move table)
 }
 
 /// Takes news of the sets as JSON. False, and no change, if it is damaged.
@@ -220,10 +334,22 @@ pub fn app_live_sets(handle: u64, json: [u8]) -> bool {
 // Reading one set
 
 @derive(std.Json)
-priv struct LiveSummary { bpm: f64, seconds: f64, tracks: u64, files: Vec<ableton.File>, plugins: Vec<str>, unchecked: u64, lost: Vec<str> }
+priv struct LiveSummary { bpm: f64, seconds: f64, tracks: u64, files: Vec<ableton.File>, plugins: Vec<str>, unchecked: u64, lost: Vec<str>, live: str }
 
 @derive(std.Json)
 priv struct SetRefused { why: str }
+
+/// The version of Live named in the first line of a set, or empty.
+priv fn live_version(xml: [u8]) -> str {
+    let n = std.num.min(xml.len(), 512)
+    let head = std.text.from_utf8_lossy(xml[0..n])
+    let at = std.text.find(head, "Creator=\"") catch { std.NotFound => return "" }
+    let start = at + 9
+    let end = std.text.find_from(head, "\"", start) catch { std.NotFound => return "" }
+    let creator = head[start..end].clone()
+    let prefix = "Ableton Live "
+    if creator.starts_with(prefix) { creator[prefix.len()..].clone() } else { creator }
+}
 
 /// What the list says about a set, as JSON for the host, which looks for its files; `{ why }` if it cannot be read. `known` are the
 /// plugins of this computer, none if nobody could look.
@@ -243,7 +369,7 @@ pub fn sum_up_live(xml: [u8], move known: Vec<Known>) -> str {
     // The missing plugins have a list of their own.
     let lost = [x.clone() for x in report.left_out if !x.contains(KEPT_PLUGIN)]
     std.json.encode(LiveSummary {
-        bpm: song.bpm, seconds: session.beats_to_seconds(end, tempo), tracks: set.tracks.len(), files: set.files.clone(), plugins, unchecked, lost
+        bpm: song.bpm, seconds: session.beats_to_seconds(end, tempo), tracks: set.tracks.len(), files: set.files.clone(), plugins, unchecked, lost, live: live_version(xml)
     })
 }
 
@@ -270,7 +396,7 @@ pub fn app_live_summary(xml: [u8], plugins: [u8], mut out: [u8]) -> u32 {
 
 // The window
 
-priv fn sets_w(m: Model) -> f64 { std.f64.clamp(m.w - 40.0, 760.0, 1100.0) }
+priv fn sets_w(m: Model) -> f64 { std.f64.clamp(m.w - 40.0, 920.0, 1180.0) }
 
 priv fn sets_h(m: Model) -> f64 { std.f64.max(240.0, m.h - 80.0) }
 
@@ -280,6 +406,10 @@ priv fn sets_fit(m: Model) -> u64 { std.f64.max(1.0, std.f64.floor((sets_h(m) - 
 pub fn Model.scroll_live_sets(mut m: Model, by: i64) {
     let most = std.num.max(0, m.live_sets.shown.len().to_i64() - sets_fit(m).to_i64())
     m.live_sets.top = std.num.clamp(m.live_sets.top.to_i64() + by, 0, most).to_u64()
+    let cmds = ui.Cmds.new<Msg>()
+    let table = m.live_sets.table.take()
+    let _ = table.apply(.Scroll { offset: m.live_sets.top.to_f32() * SET_H.to_f32(), smooth: false }, mut cmds)
+    m.live_sets.table.set(move table)
 }
 
 /// The wheel over the window scrolls the list.
@@ -288,120 +418,4 @@ pub fn Model.wheel_live_sets(mut m: Model, dy: f64) -> bool {
     m.scroll_live_sets(rows)
     m.stale = true
     true
-}
-
-priv fn state_text(m: Model) -> str {
-    let x = m.live_sets
-    let read = x.rows.len() - std.num.min(x.waiting, x.rows.len())
-    if x.stopped { return "Stopped after $read of ${ableton.count(x.rows.len(), "set")}." }
-    if x.looking { return "Looking for sets… ${ableton.count(x.rows.len(), "set")} so far, $read read." }
-    if x.waiting > 0 { return "Reading… $read of ${ableton.count(x.rows.len(), "set")}." }
-    let (all, whole): (u64, u64) = (0, 0)
-    for r in x.rows { if !r.copy || x.copies { all += 1; if r.complete() { whole += 1 } } }
-    if x.places == 0 { "" } else if all == 0 { "There are no Ableton Live sets here." } else { "${ableton.count(all, "set")}. Everything is there for $whole." }
-}
-
-/// Draws the window with the list.
-pub fn draw_live_sets(mut v: ui.View<Msg>, m: Model) {
-    let (w, h) = (sets_w(m), sets_h(m))
-    let x = m.live_sets
-    let small = ui.Font.sized(11.0, 0)
-    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
-        v.col("sets", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            v.stack("title", ui.Box { h: px(34.0) }) { mut v =>
-                write(mut v, "Ableton Live sets", 14.0, 10.0, 300.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-                write(mut v, state_text(m), 200.0, 11.0, w - 214.0, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Right))
-            }
-            v.row("tools", ui.Box { h: px(34.0), gap: 8.0, pad: ui.Insets.xy(14.0, 4.0), align: .Center }) { mut v =>
-                let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(BUTTON_EDGE)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(6.0, 0.0) })
-                let spec = ui.FieldSpec { w: .Fill, h: px(24.0), style, font: .Some(small) }
-                v.text_field("filter", "Find a set by name or folder", x.filter, spec, |move change| Msg.LiveSets { msg: .Filter { change } })
-                v.on_key(.Escape, ui.Mods {}, Msg.Escape)
-                v.on_key(.Down, ui.Mods {}, Msg.LiveSets { msg: .Step { by: 1 } })
-                v.on_key(.Up, ui.Mods {}, Msg.LiveSets { msg: .Step { by: -1 } })
-                v.on_key(.PageDown, ui.Mods {}, Msg.LiveSets { msg: .Step { by: sets_fit(m).to_i64() } })
-                v.on_key(.PageUp, ui.Mods {}, Msg.LiveSets { msg: .Step { by: -sets_fit(m).to_i64() } })
-                let kinds: [(SetsShown, str, str, f64); 3] = [(.All, "all", "All", 50.0), (.Complete, "whole", "Everything is there", 130.0), (.Incomplete, "part", "Something is missing", 134.0)]
-                for (kind, key, name, wide) in kinds {
-                    button(mut v, key, name, if x.only == kind { .On } else { .Plain }, wide, 24.0, false, Msg.LiveSets { msg: .Only { shown: kind } })
-                }
-                button(mut v, "copies", "Backups", if x.copies { .On } else { .Plain }, 70.0, 24.0, false, Msg.LiveSets { msg: .Copies })
-            }
-            v.row("head", ui.Box { h: px(26.0), pad: ui.Insets.xy(14.0, 2.0) }) { mut v =>
-                let name_w = w - 28.0 - DAY_W - TEMPO_W - LENGTH_W - TRACKS_W - AUDIO_W - PLUGINS_W
-                let heads: [(SetsOrder, str, str, f64); 7] = [
-                    (.Name, "name", "Name", name_w), (.Day, "day", "Changed", DAY_W), (.Tempo, "tempo", "Tempo", TEMPO_W), (.Length, "length", "Length", LENGTH_W)
-                    (.Tracks, "tracks", "Tracks", TRACKS_W), (.Audio, "audio", "Recordings", AUDIO_W), (.Plugins, "plugins", "Plugins", PLUGINS_W)
-                ]
-                for (order, key, name, wide) in heads {
-                    let on = x.order == order
-                    let text = if on { "$name ${if x.reversed { "\u{2193}" } else { "\u{2191}" }}" } else { name.clone() }
-                    let label = if on { "Sorted by $name. Click to turn the order round" } else { "Sort by $name" }
-                    value_button(mut v, key, label, text, .Bare, wide, 22.0, ui.Font.sized(11.0, if on { ui.FACE_SEMIBOLD } else { 0 }), Msg.LiveSets { msg: .Sort { order } })
-                }
-            }
-            v.col("rows", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                if x.shown.is_empty() { write(mut v, empty_text(m), 20.0, 14.0, w - 40.0, 14.0, DIM_TEXT, small) }
-                for i in x.top..std.num.min(x.shown.len(), x.top + sets_fit(m)) { set_row(mut v, x.rows[x.shown[i]], x.shown[i], w) }
-            }
-            v.row("foot", ui.Box { h: px(SETS_FOOT), gap: 8.0, pad: ui.Insets.xy(14.0, 8.0), align: .Center }) { mut v =>
-                let busy = x.looking || x.waiting > 0
-                button(mut v, "folder", if x.places == 0 { "Choose folder…" } else { "Add folder…" }, if x.places == 0 { .On } else { .Plain }, 116.0, 26.0, false, Msg.LiveSets { msg: .Look { computer: false } })
-                button(mut v, "one", "Open one set…", .Plain, 110.0, 26.0, false, Msg.OpenLiveSet)
-                if m.prefs.companion is .Ready | .Scanning {
-                    button(mut v, "computer", "Look on this computer", .Plain, 150.0, 26.0, false, Msg.LiveSets { msg: .Look { computer: true } })
-                }
-                if x.stopped { button(mut v, "on", "Go on", .Plain, 70.0, 26.0, false, Msg.LiveSets { msg: .Stop { on: false } }) }
-                else if busy { button(mut v, "stop", "Stop", .Plain, 70.0, 26.0, false, Msg.LiveSets { msg: .Stop { on: true } }) }
-                v.space()
-                button(mut v, "close", "Close", .Plain, 80.0, 26.0, false, Msg.Escape)
-            }
-        }
-    }
-}
-
-priv fn empty_text(m: Model) -> str {
-    let x = m.live_sets
-    if !x.rows.is_empty() { return "No set matches this." }
-    if x.looking || x.places > 0 { return "" }
-    if m.prefs.companion is .Ready | .Scanning { return "Choose the folder with your sets, let the companion look on all drives, or open one set. Nothing on your computer is changed." }
-    "Choose the folder with your sets, and folders inside are searched too. Or open one set. Nothing on your computer is changed."
-}
-
-priv fn set_row(mut v: ui.View<Msg>, r: LiveRow, at: u64, w: f64) {
-    let name = "${r.name}${if r.copies == 0 { "" } else { "  + ${ableton.count(r.copies, "backup")}" }}"
-    let audio = if !r.read { "" } else if !r.why.is_empty() { "" } else if r.there + r.missing == 0 { "none" } else if r.missing == 0 { "all ${r.there}" } else { "${r.missing} of ${r.there + r.missing} missing" }
-    let plugins = if !r.read || !r.why.is_empty() { "" } else if !r.plugins.is_empty() { "${r.plugins.len()} missing" } else if r.unchecked > 0 { "${r.unchecked} not checked" } else { "" }
-    let notes: Vec<str> = []
-    if !r.why.is_empty() { notes.push("Not readable: ${r.why}.") }
-    if !r.plugins.is_empty() { notes.push("Missing: ${some_names(r.plugins)}.") }
-    if !r.lost.is_empty() { notes.push("Left out: ${std.text.join(r.lost, " ")}") }
-    let more = std.text.join(notes, " ")
-    v.stack_ix(at, ui.Box { w: .Fill, h: px(SET_H) }) { mut v =>
-        let style = v.style(ui.Style {
-            bg: .Some(rgb(FIELD)), hover_bg: .Some(rgb(ROW_PICKED)), pressed_bg: .Some(rgb(PANEL)), corners: .Sharp, font: ui.Font.sized(0.0, 0)
-        })
-        v.button_box("open", "Import ${r.name}", .Fill, .Fill, style, Msg.LiveSets { msg: .Import { row: at } })
-        v.describe(0, std.text.join([y.clone() for y in [r.day.clone(), audio.clone(), plugins.clone(), more.clone()] if !y.is_empty()], ", "))
-        v.stack("text", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            v.decorative()
-            let small = ui.Font.sized(11.0, 0)
-            let bold = ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
-            let x = w - 14.0 - PLUGINS_W - AUDIO_W - TRACKS_W - LENGTH_W - TEMPO_W - DAY_W
-            write(mut v, name, 20.0, 4.0, x - 28.0, 14.0, TEXT, bold)
-            for (text, wide, warns) in [
-                (r.day.clone(), DAY_W, false), (if r.bpm > 0.0 { short_number(r.bpm, 2) } else { "" }, TEMPO_W, false)
-                (if r.read && r.why.is_empty() { if r.seconds > 0.0 { clock_text(r.seconds, 0) } else { "no clips" } } else { "" }, LENGTH_W, false)
-                (if r.read && r.why.is_empty() { "${r.tracks}" } else { "" }, TRACKS_W, false), (audio, AUDIO_W, r.missing > 0), (plugins, PLUGINS_W, !r.plugins.is_empty())
-            ] {
-                if !text.is_empty() { write(mut v, text, x + 6.0, 4.0, wide - 8.0, 14.0, TEXT, if warns { bold } else { small }) }
-                x += wide
-            }
-            // The folder gives way to what is wrong.
-            let folder_w = if more.is_empty() { w - 40.0 } else { (w - 40.0) * 0.4 }
-            write(mut v, r.folder, 20.0, 19.0, folder_w - 8.0, 13.0, DIM_TEXT, small)
-            if !more.is_empty() { write(mut v, more, 20.0 + folder_w, 19.0, w - 40.0 - folder_w, 13.0, DIM_TEXT, small) }
-            block(mut v, 14.0, SET_H - 1.0, w - 28.0, 1.0, rgb(SOFT_RULE))
-        }
-    }
 }
