@@ -553,14 +553,20 @@ export function createRecorder({ context: browser, driver = null, onLevel, onPro
   /** Opens the device of an input again after a stall, which ends the lag that the browser would keep. See `KEEPS_LAG`. */
   async function freshen(opened) {
     opened.stalled = false
-    opened.slip = new Slip(rate)
+    opened.reopening = true
     unplug(opened)
     let stream
     try {
       await new Promise((resolve) => setTimeout(resolve, CLOSING_MS))
       if (opened !== input) return
       stream = await ask(opened.deviceId)
-      if (opened === input) return plug(opened, stream.getAudioTracks()[0], context.createMediaStreamSource(stream))
+      if (opened === input) {
+        plug(opened, stream.getAudioTracks()[0], context.createMediaStreamSource(stream))
+        // Opening it can stall the sound as well, which must not open it once more.
+        opened.slip = new Slip(rate)
+        opened.reopening = false
+        return
+      }
     } catch (error) {
       lose(opened, explain(error))
     }
@@ -600,7 +606,7 @@ export function createRecorder({ context: browser, driver = null, onLevel, onPro
       if (from !== input) return
       onLevel(message.peaks, message.song)
       if (take && !take.over) for (const lost of take.audio.reach(Math.min(message.at, take.to))) reportLoss(lost)
-      if (from.slip && from.slip.hear(message.at, sentAt(message)) > STALL_MS) from.stalled = true
+      if (from.slip && !from.reopening && from.slip.hear(message.at, sentAt(message)) > STALL_MS) from.stalled = true
       if (from.stalled && !take) freshen(from)
       return
     }

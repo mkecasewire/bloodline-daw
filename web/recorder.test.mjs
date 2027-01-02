@@ -706,6 +706,41 @@ test('after a stall Firefox on Linux gets its input opened again, but never duri
   assert.match(problems[0][0], /Another program may be using it/)
 })
 
+test('a stall while an input is opened again does not open it a second time beside the first', async (t) => {
+  const sources = []
+  context.createMediaStreamSource = () => (sources.push(new FakeNode()), sources.at(-1))
+  let late = 0
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  followClock(t, { slow: () => late })
+  Object.assign(navigator, { userAgent: 'X11; Linux x86_64 Firefox/162.0' })
+  await recorder.open()
+  const { mediaDevices } = navigator
+  const ask = mediaDevices.getUserMedia
+  const waiting = []
+  mediaDevices.getUserMedia = async (wanted) => {
+    await new Promise((resolve) => waiting.push(resolve))
+    return ask(wanted)
+  }
+  const wait = async () => {
+    t.mock.timers.tick(500)
+    await new Promise(setImmediate)
+  }
+  render(RATE)
+  late += 60
+  render(RATE)
+  await wait()
+  // The device takes its time, and the computer is busy again.
+  late += 60
+  render(RATE)
+  await wait()
+  for (const go of waiting) go()
+  await new Promise(setImmediate)
+  render(RATE)
+  await wait()
+  assert.equal(waiting.length, 1)
+  assert.deepEqual(sources.map((source) => source.targets.size), [0, 2])
+})
+
 test('setting the clock or a frozen page is not lost sound; falling behind is', async (t) => {
   const after = (ms) => () => (context.frame > RATE * 2 ? ms : 0)
   followClock(t, { set: after(100) })
