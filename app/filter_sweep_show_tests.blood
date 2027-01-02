@@ -1,0 +1,7 @@
+namespace app;
+
+test "without modulation Filter has no sweep band and either sign of envelope extends one side" {
+    assert sweep_band(1000.0, 0.0, 0.0) == (1000.0, 1000.0)
+    assert sweep_band(1000.0, 1.0, 2.0) == (500.0, 8000.0)
+    assert sweep_band(1000.0, -1.0, -2.0) == (125.0, 2000.0)
+}

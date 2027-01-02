@@ -36,6 +36,8 @@ pub struct EffectMeters {
     pub recent: Vec<f32> = []
     /// The moving meter's last reports, the newest last.
     pub passed: Vec<Passed> = []
+    /// Filter cutoffs, base and sample rate from the latest live report.
+    pub filter_hz: Vec<f32> = []
     /// Its settings, and the reports since they changed.
     pub settings: Vec<f64> = []
     pub steady: u64 = 0
@@ -86,7 +88,8 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     if values.len() < WATCHED { return false }
     let x = found.to_owned()
     // What Phase fit heard comes behind the others.
-    if values.len() != WATCHED && !(x.kind == catalog.PHASEFIT && values.len() == WATCHED + fx.PHASE_HEARD) { return false }
+    let filter = x.kind == catalog.FILTER && values.len() == WATCHED + 4
+    if !filter && values.len() != WATCHED && !(x.kind == catalog.PHASEFIT && values.len() == WATCHED + fx.PHASE_HEARD) { return false }
     for y in values[..WATCHED] { if !(y.abs() <= 1000.0) { return false } }
     for y in values[WATCHED..] { if !y.is_finite() { return false } }
     let settings = x.params.clone()
@@ -99,6 +102,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     if !quiet { recent.push(values[CUT]) }
     m.effect_meters.recent = move recent
     m.effect_meters.values = values[..WATCHED].to_vec()
+    m.effect_meters.filter_hz = if filter && !quiet { values[WATCHED..].to_vec() } else { [] }
     m.hear_noise(device, values)
     m.measured_ears(device)
     m.hear_phase(x, values[WATCHED..])

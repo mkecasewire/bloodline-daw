@@ -139,3 +139,30 @@ pub fn picture_high_decay(v: [f64], rate: f64) -> f64 {
 
 /// When the first echo of a reverb arrives, in seconds.
 pub fn picture_first_echo(v: [f64]) -> f64 { v[REVERB_PRE_DELAY] / 1000.0 + LINE_MS[0] / 1000.0 * v[REVERB_SIZE] / 100.0 }
+
+/// Cutoffs of the most recent processed frame, including note, envelope and LFO modulation.
+pub fn Device.filter_cutoffs(d: Device) -> (f64, f64, f64) {
+    if d.unit is .Filter(u) { return (u.coeff_l.fc, u.coeff_r.fc, u.cutoff.now) }
+    (0.0, 0.0, 0.0)
+}
+
+/// Frequency response of the two-pole stage with the same prewarping and blend as filter_process.
+/// Work in complex amplitudes until after the optional second stage and the dry/wet mix.
+pub fn filter_curve_db(p: [f64], hz: f64, cutoff: f64, rate: f64) -> f64 {
+    let fc = std.f64.clamp(cutoff, FLT_MIN_FC, std.f64.min(FLT_MAX_FC, rate * 0.45))
+    let ratio = std.f64.tan(std.f64.PI * hz / rate) / std.f64.tan(std.f64.PI * fc / rate)
+    let resonance = 1.0 - p[catalog.FLT_RESONANCE] / 100.0
+    let re = 1.0 - ratio * ratio
+    let im = FLT_SQRT2 * resonance * resonance * ratio
+    let den = std.f64.max(1.0e-16, re * re + im * im)
+    let parts = filter_parts(p[catalog.FLT_TYPE].to_u32(), p[catalog.FLT_MORPH] * 0.03)
+    let a = parts[0] - parts[2] * ratio * ratio
+    let b = parts[1] * im
+    let x = (a * re + b * im) / den
+    let y = (b * re - a * im) / den
+    let steep = p[catalog.FLT_SLOPE] >= 0.5
+    let wet = p[catalog.FLT_MIX] / 100.0
+    let real = 1.0 - wet + wet * (if steep { x * x - y * y } else { x })
+    let imag = wet * (if steep { 2.0 * x * y } else { y })
+    10.0 * std.f64.log10(std.f64.max(1.0e-12, real * real + imag * imag))
+}

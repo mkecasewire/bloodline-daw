@@ -113,8 +113,16 @@ pub fn Engine.read_watch(mut e: Engine, mut out: [f32]) -> u64 {
     }
     let id = e.watch[0].id
     let fits = e.units.find_index({ u => u.id == id && u.kind == catalog.PHASEFIT }).is_some()
-    let need = if fits { WATCHED + fx.PHASE_HEARD } else { WATCHED }
+    let filter = e.units.find_index({ u => u.id == id && u.kind == catalog.FILTER })
+    let need = if fits { WATCHED + fx.PHASE_HEARD } else if filter.is_some() { WATCHED + 4 } else { WATCHED }
     if out.len() < need { return need }
+    if filter is .Some(slot) {
+        let (left, right, base) = e.units[slot].device.filter_cutoffs()
+        out[WATCHED] = left.to_f32()
+        out[WATCHED + 1] = right.to_f32()
+        out[WATCHED + 2] = base.to_f32()
+        out[WATCHED + 3] = e.rate.to_f32()
+    }
     if fits { e.watch[0].pair.read(mut out[WATCHED..]) }
     let before = e.watch[0].before.read()
     let after = e.watch[0].after.read()
