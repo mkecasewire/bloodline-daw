@@ -199,7 +199,7 @@ priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Devic
     v.col("picture", ui.Box { w: px(g.w + 12.0), h: .Fill }) { mut v =>
         let bg = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(RULE)), corners: .Sharp, clip_children: true })
         v.stack("box", ui.Box { w: px(g.w), h: px(g.h), style: bg }) { mut v =>
-            if x.kind == catalog.NOTE_CHORD { chord_notes_show(mut v, m, stored, g.w, g.h); return }
+            if x.kind == catalog.NOTE_CHORD { chord_notes_show(mut v, m, x, stored, g.w, g.h); return }
             v.decorative()
             if has_levels(x.kind) { draw_levels(mut v, m, g, x, stored) }
             else if x.kind == catalog.DELAY { draw_echoes(mut v, m, g, x.params) }

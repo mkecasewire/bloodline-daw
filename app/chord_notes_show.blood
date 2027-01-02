@@ -1,78 +1,206 @@
-/// A one-key preview using the same note effect as playback.
+/// The notes that Chord makes of the keys that are down, on a small keyboard. Without a key it shows an example on C.
 namespace app;
 
-priv fn chord_preview(p: [f64], root: i32) -> Vec<notes.Note> {
-    session.play_notes(.Chord, [notes.Note { start: 0.0, length: 1.0, pitch: root, velocity: 1.0 }], p, 0.0, 2.0)
+/// A note of the effect is at most this far away.
+priv const CHORD_FAR: i32 = 36
+// The edges, the name, a row of buttons, and the gap between them.
+priv const CHORD_EDGE_X: f64 = 8.0
+priv const CHORD_EDGE_Y: f64 = 6.0
+priv const CHORD_NAME_H: f64 = 20.0
+priv const CHORD_ROW: f64 = 32.0
+priv const CHORD_GAP: f64 = 4.0
+
+/// The part of the keyboard in the picture, and what a step of the effect means there.
+@derive(Copy)
+struct ChordKeys {
+    /// The lowest key that is down. The steps are counted from it.
+    root: i32
+    /// The first and the last key, both white.
+    low: i32
+    high: i32
+    follow: bool
+    tonic: f64
+    scale: f64
 }
 
-priv fn chord_input(m: Model, x: session.Device) -> i32 {
+/// What the effect lets out for these keys, from the code that the engine runs.
+priv fn chord_preview(p: [f64], down: [bool; 128]) -> Vec<notes.Note> {
+    let keys = [notes.Note { start: 0.0, length: 1.0, pitch: i.to_i32(), velocity: 1.0 } for i in 0..128u64 if down[i]]
+    session.play_notes(.Chord, keys, p, 0.0, 2.0)
+}
+
+/// The keys that come to the effect now, or C4.
+priv fn chord_input(m: Model, x: session.Device) -> [bool; 128] {
     let down = m.sounding_on(m.track_of(x.id))
-    for i in 0..128u64 { if down[i] { return i.to_i32() } }
-    60
+    if !down.any({ on => on }) { down[60] = true }
+    down
 }
 
-priv fn chord_key_pitch(p: [f64], root: i32, away: u64) -> i32 {
-    if p[notefx.CHORD_FOLLOW.to_u64()] == 0.0 { return root + away.to_i32() }
-    notefx.walk(root.to_i64(), away.to_i64(), p[notefx.CHORD_TONIC.to_u64()], p[notefx.CHORD_SCALE.to_u64()]).to_i32()
+/// The keyboard from an octave below the lowest key to an octave above it, and as much more as the notes need.
+priv fn chord_keyboard(p: [f64], down: [bool; 128], played: [notes.Note]) -> ChordKeys {
+    let root = (down.find_index({ on => on }) ?? 60).to_i32()
+    let (low, high) = (root - 12, root + 12)
+    for n in played { low = std.num.min(low, n.pitch); high = std.num.max(high, n.pitch) }
+    low = std.num.max(0, low)
+    high = std.num.min(127, high)
+    if is_black(low) { low -= 1 }
+    if is_black(high) { high += 1 }
+    ChordKeys { root, low, high, follow: p[notefx.CHORD_FOLLOW.to_u64()] == 1.0, tonic: p[notefx.CHORD_TONIC.to_u64()], scale: p[notefx.CHORD_SCALE.to_u64()] }
 }
 
+/// The key of a step. It can lie off the keyboard, and then it is silent.
+fn ChordKeys.pitch(k: ChordKeys, away: i32) -> i32 {
+    if k.follow { notefx.walk(k.root.to_i64(), away.to_i64(), k.tonic, k.scale).to_i32() } else { k.root + away }
+}
+
+/// The step that leads to a key. None for the played key, and for one that the scale does not have.
+fn ChordKeys.away(k: ChordKeys, pitch: i32) -> Option<i32> {
+    if pitch == k.root { return .None }
+    for i in 1..CHORD_FAR + 1 {
+        if k.pitch(i) == pitch { return .Some(i) }
+        if k.pitch(-i) == pitch { return .Some(-i) }
+    }
+    .None
+}
+
+fn ChordKeys.whites(k: ChordKeys) -> u64 {
+    let n = 0u64
+    for i in k.low..k.high + 1 { if !is_black(i) { n += 1 } }
+    n
+}
+
+/// Where a key lies in a keyboard `w` wide and `h` high: its left side, its width and its height.
+fn ChordKeys.place(k: ChordKeys, pitch: i32, w: f64, h: f64) -> (f64, f64, f64) {
+    let each = w / k.whites().to_f64()
+    let before = 0u64
+    for i in k.low..pitch { if !is_black(i) { before += 1 } }
+    let left = each * before.to_f64()
+    if is_black(pitch) { (left - each * 0.31, each * 0.62, std.f64.round(h * 0.62)) } else { (left, each, h) }
+}
+
+/// The key under a point. The black ones lie above the others.
+fn ChordKeys.key_at(k: ChordKeys, x: f64, y: f64, w: f64, h: f64) -> Option<i32> {
+    for black in [true, false] {
+        for i in k.low..k.high + 1 {
+            if is_black(i) != black { continue }
+            let (left, wide, tall) = k.place(i, w, h)
+            if x >= left && x < left + wide && y >= 0.0 && y < tall { return .Some(i) }
+        }
+    }
+    .None
+}
+
+/// The notes of the effect that have no button among the twelve steps up, each once.
+priv fn far_steps(p: [f64]) -> Vec<i32> {
+    let out: Vec<i32> = []
+    for i in 0..6u64 {
+        let away = p[i].to_i32()
+        if (away < 0 || away > 12) && !out.contains(away) { out.push(away) }
+    }
+    out.sort()
+    out
+}
+
+/// A button or a key of the picture. A place cannot be below 0, so it is the step and `CHORD_FAR`.
 fn Model.on_chord_keys(mut m: Model, event: poraui.ToggleGroupEvent) {
-    let .Toggle { index } = event else { return }
-    if index >= 12 { return }
+    if event is .Toggle { index } && index <= 2 * CHORD_FAR.to_u64() { m.turn_chord_note(index.to_i32() - CHORD_FAR) }
+}
+
+/// Adds the note so many steps from the key, or takes it out.
+fn Model.turn_chord_note(mut m: Model, away: i32) {
     let .Some(d) = m.dock else { return }
     let .Some(found) = m.song.device(d.device) else { return }
-    if found.kind != catalog.NOTE_CHORD { return }
-    let x = found.to_owned()
-    let away = (index + 1).to_f64()
-    let empty: Option<u32> = .None
-    for i in 0..6u32 {
-        let value = x.params[i.to_u64()]
-        if value == away { let _ = write_setting(mut m, x.id, i, 0.0); return }
-        if value == 0.0 && empty.is_none() { empty = .Some(i) }
+    if found.kind != catalog.NOTE_CHORD || away == 0 { return }
+    let (id, p) = (found.id, found.params.clone())
+    let there = [i for i in 0..6u32 if p[i.to_u64()] == away.to_f64()]
+    if there.is_empty() {
+        for i in 0..6u32 { if p[i.to_u64()] == 0.0 { let _ = write_setting(mut m, id, i, away.to_f64()); return } }
+        m.notice = "All six notes are in use. Remove one first."
+        return
     }
-    let .Some(i) = empty else { m.notice = "All six notes are in use. Remove one first."; return }
-    let _ = write_setting(mut m, x.id, i, away)
+    // The same note can be set twice, which sounds once.
+    m.song.begin()
+    for i in there { let _ = write_setting(mut m, id, i, 0.0) }
+    m.song.commit()
 }
 
-priv fn chord_notes_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
-    let root = chord_input(m, x)
-    let played = chord_preview(x.params, root)
-    let keys = [false; 128]
+// The keyboard gets what the name above it and the rows of buttons below it leave.
+priv fn chord_keys_high(h: f64, rows: u64) -> f64 { std.f64.max(24.0, h - 2.0 * CHORD_EDGE_Y - CHORD_NAME_H - CHORD_GAP - rows.to_f64() * (CHORD_ROW + CHORD_GAP)) }
+
+/// `x` has the settings as they sound now, and `stored` those that a button changes.
+priv fn chord_notes_show(mut v: ui.View<Msg>, m: Model, x: session.Device, stored: session.Device, w: f64, h: f64) {
+    let down = chord_input(m, x)
+    let played = chord_preview(x.params, down)
+    let keys = chord_keyboard(x.params, down, played)
+    let sounds = [false; 128]
     let level = [0.0f64; 128]
     for n in played {
-        keys[n.pitch.to_u64()] = true
-        level[n.pitch.to_u64()] = n.velocity
+        sounds[n.pitch.to_u64()] = true
+        level[n.pitch.to_u64()] = std.f64.max(level[n.pitch.to_u64()], n.velocity)
     }
-    let name = if name_held(keys, m.song.song_key()) is .Some(c) { m.prefs.notes.shown(c.name) } else { m.pitch_text(root) }
+    let name = if name_held(sounds, m.song.song_key()) is .Some(c) { m.prefs.notes.shown(c.name) } else { m.pitch_text(keys.root) }
     let theme = pora_theme(m)
     let spec = poraui.ToggleButtonGroup { selection_mode: .Multiple, detached: true, separators: false, full_width: true, size: .Sm, radius: .Sm }
-    let selected = poraui.core.SelectedKeys.from_keys(["${x.params[i].to_u64()}" for i in 0..6u64 if x.params[i] > 0.0], .Multiple)
-    v.col("chord-notes", ui.Box { w: px(w), h: px(h), gap: 4.0 }) { mut v =>
-        poraui.chip(mut v, "name", name, theme, poraui.Chip { color: .Accent, size: .Sm })
-        let high = std.f64.max(18.0, h - 106.0)
-        v.stack("keys", ui.Box { w: px(w), h: px(high) }) { mut v =>
-            v.describe_image("Played key ${m.pitch_text(root)}, chord $name")
-            let slot = w / 13.0
-            for i in 0..13u64 {
-                let pitch = if i == 0 { root } else { chord_key_pitch(x.params, root, i) }
-                if pitch > 127 { continue }
-                let dark = (0x54au32 >> (pitch.to_u32() % 12)) & 1 == 1
-                let paper = rgb(if dark { EBONY } else { IVORY })
-                let ink = if i == 0 { rgb(SIGNAL) } else { ui.Color.mix_srgb(paper, rgb(LINK), level[pitch.to_u64()].to_f32()) }
-                block(mut v, slot * i.to_f64(), 0.0, slot - 1.0, if dark { high * 0.65 } else { high }, ink)
+    let selected = poraui.core.SelectedKeys.from_keys(["${stored.params[i].to_i32()}" for i in 0..6u64 if stored.params[i] != 0.0], .Multiple)
+    let steps: Vec<Vec<i32>> = [[i for i in 1i32..7], [i for i in 7i32..13]]
+    let far = far_steps(stored.params)
+    if !far.is_empty() { steps.push(move far) }
+    let inside = w - 2.0 * CHORD_EDGE_X
+    v.col("chord-notes", ui.Box { w: px(w), h: px(h), gap: CHORD_GAP.to_f32(), pad: ui.Insets.xy(CHORD_EDGE_X.to_f32(), CHORD_EDGE_Y.to_f32()) }) { mut v =>
+        // Blood gives a short text less room than its letters take, so spaces keep them whole.
+        poraui.chip(mut v, "name", " $name ", theme, poraui.Chip { color: .Accent, size: .Sm })
+        let high = chord_keys_high(h, steps.len())
+        v.stack("keys", ui.Box { w: px(inside), h: px(high) }) { mut v =>
+            v.describe_image(chord_words(m, down, sounds, name))
+            for black in [false, true] {
+                for pitch in keys.low..keys.high + 1 {
+                    if is_black(pitch) != black { continue }
+                    let (left, wide, tall) = keys.place(pitch, inside, high)
+                    let i = pitch.to_u64()
+                    block(mut v, left, 0.0, wide, tall, rgb(BUTTON_EDGE))
+                    let (at, each, full) = (left + 0.5, wide - 1.0, tall - 1.0)
+                    block(mut v, at, 0.0, each, full, rgb(if black { EBONY } else { IVORY }))
+                    if !sounds[i] { continue }
+                    // The colour fills as much of the key as the note is strong. A played key is always full.
+                    let part = if down[i] { full } else { std.f64.clamp(std.f64.round(full * level[i]), 5.0, full) }
+                    block(mut v, at, full - part, each, part, rgb(if down[i] { SIGNAL } else if !x.on { BUTTON_EDGE } else if black { KEY_DOWN } else { LINK }))
+                }
             }
         }
-        for row in 0..2u64 {
-            let from = row * 6
-            let items = [poraui.Item { key: "$i", label: m.tone(chord_key_pitch(x.params, root, i)) } for i in from + 1..from + 7]
+        v.on_input(|move e| {
+            if e.kind is .Down { button: .Left, .. } && keys.key_at(e.x.to_f64(), e.y.to_f64(), e.rect.w.to_f64(), e.rect.h.to_f64()) is .Some(pitch) && keys.away(pitch) is .Some(away) {
+                return .Send(Msg.ChordKeys { event: .Toggle { index: (away + CHORD_FAR).to_u64() } })
+            }
+            .Pass
+        })
+        for row in 0..steps.len() {
+            let items = [poraui.Item { key: "$away", label: chord_step_name(m, keys.pitch(away), away) } for away in steps[row]]
+            let places = [(away + CHORD_FAR).to_u64() for away in steps[row]]
             v.col_ix(row, ui.Box { w: .Fill, h: .Hug }) { mut v =>
                 poraui.toggle_button_group(mut v, "notes", items, selected, theme, spec) { e =>
                     match e {
-                        .Toggle { index } => Msg.ChordKeys { event: .Toggle { index: from + index } }
+                        .Toggle { index } => Msg.ChordKeys { event: .Toggle { index: if index < places.len() { places[index] } else { CHORD_FAR.to_u64() } } }
                         .Focus { nav } => Msg.ChordKeys { event: .Focus { nav } }
                     }
                 }
             }
         }
     }
+}
+
+/// A button says its note, one far away with its octave. Off the keyboard only the steps are left.
+priv fn chord_step_name(m: Model, pitch: i32, away: i32) -> str {
+    if pitch < 0 || pitch > 127 { return if away > 0 { "+$away" } else { "$away" } }
+    if away < 0 || away > 12 { m.pitch_text(pitch) } else { m.tone(pitch % 12) }
+}
+
+/// The picture in words.
+priv fn chord_words(m: Model, down: [bool; 128], sounds: [bool; 128], name: str) -> str {
+    let (keys, added) = ("", "")
+    for i in 0..128u64 {
+        if !sounds[i] { continue }
+        let text = m.pitch_text(i.to_i32())
+        if down[i] { keys = if keys.is_empty() { text } else { "$keys, $text" } } else { added = if added.is_empty() { text } else { "$added, $text" } }
+    }
+    "Played: $keys. Added: ${if added.is_empty() { "nothing" } else { added }}. Together: $name."
 }
