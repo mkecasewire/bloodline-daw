@@ -184,19 +184,22 @@ fn Model.on_slice_places(mut m: Model, event: poraui.ToggleGroupEvent) {
 // Two rows: where to cut with the number of pieces, and how quiet a hit may be.
 priv fn slice_tools(mut v: ui.View<Msg>, m: Model, count: u64, w: f64) {
     let theme = pora_theme(m)
+    // The choice on its tint must stay easy to read in the dark themes too, so its blue is a deep one.
+    let deep = pora_theme(m)
+    deep.accent = pora(0x0A1830)
     let x = m.slicing
     let items: Vec<poraui.Item> = [poraui.Item { key: "Hits", label: "Hits" }]
     for beats in SLICE_STEPS { items.push(poraui.Item { key: grid_label(beats), label: grid_label(beats) }) }
     let selected = poraui.core.SelectedKeys.from_keys([if x.beats == 0.0 { "Hits" } else { grid_label(x.beats) }], .Single)
     v.row("where", ui.Box { w: .Fill, h: px(32.0), align: .Center, gap: 8.0 }) { mut v =>
         v.stack("places", ui.Box { w: px(250.0), h: px(32.0) }) { mut v =>
-            poraui.toggle_button_group(mut v, "cuts", items, selected, theme, poraui.ToggleButtonGroup { size: .Sm, radius: .Sm, full_width: true, selection_mode: .Single }) { event =>
+            poraui.toggle_button_group(mut v, "cuts", items, selected, deep, poraui.ToggleButtonGroup { size: .Sm, radius: .Sm, full_width: true, selection_mode: .Single }) { event =>
                 Msg.SlicePlaces { event }
             }
         }
         v.space()
         // Blood gives a short text less room than its letters take, so spaces keep them whole.
-        poraui.chip(mut v, "number", if count == 1 { " 1 piece " } else { " $count pieces " }, theme, poraui.Chip { color: .Accent, size: .Sm })
+        poraui.chip(mut v, "number", if count == 1 { " 1 piece " } else { " $count pieces " }, theme, poraui.Chip { size: .Sm })
     }
     v.row("quiet", ui.Box { w: .Fill, h: px(32.0), align: .Center, gap: 8.0 }) { mut v =>
         v.stack("amount", ui.Box { w: px(96.0), h: px(14.0) }) { mut v => line(mut v, "sensitivity", "Sensitivity ${x.sensitivity * 10}%", 11.0, 0, TEXT) }
