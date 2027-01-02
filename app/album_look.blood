@@ -21,6 +21,14 @@ priv fn album_field(mut v: ui.View<Msg>, key: str, label: str, field: ui.TextFie
     v.on_key(.Escape, ui.Mods {}, Msg.Escape)
 }
 
+// A field of a song. The page lays its own text inputs over the picture, also over the open list of saved songs,
+// so while that is open the fields are only drawn.
+priv fn album_song_field(mut v: ui.View<Msg>, m: Model, key: str, label: str, field: ui.TextField, what: AlbumField, w: f64) {
+    if !m.album_now().saved.overlay.open { album_field(mut v, key, label, field, what, w); return }
+    let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), color: .Some(rgb(TEXT)), corners: .Sharp, border: .Some(rgb(BUTTON_EDGE)), border_w: 1.0, pad: ui.Insets.xy(6.0, 3.0), font: ui.Font.sized(12.0, 0) })
+    v.text_box(key, field.value, px(w), px(22.0), style)
+}
+
 /// A caption whose guessed width would cut the last letter.
 priv fn album_label(mut v: ui.View<Msg>, key: str, text: str, w: f64) {
     let style = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(DIM_TEXT)) })
@@ -185,10 +193,10 @@ priv fn album_song_row(mut v: ui.View<Msg>, m: Model, i: u64, running: bool, wid
             album_label(mut v, "order", order, ALBUM_COL_HOLD)
             value_button(mut v, "up", "Move up · $n", "↑", if i == 0 || running { .Off } else { .Plain }, 28.0, 22.0, ui.Font.aligned(12.0, 0, .Center), album_msg(.Move { index: i, by: -1 }))
             value_button(mut v, "down", "Move down · $n", "↓", if last || running { .Off } else { .Plain }, 28.0, 22.0, ui.Font.aligned(12.0, 0, .Center), album_msg(.Move { index: i, by: 1 }))
-            album_field(mut v, "title", "Title · $n", t.title, .Title { index: i }, ALBUM_COL_TITLE)
+            album_song_field(mut v, m, "title", "Title · $n", t.title, .Title { index: i }, ALBUM_COL_TITLE)
             album_label(mut v, "loud", loud, ALBUM_COL_LOUD)
             album_label(mut v, "peak", peak, ALBUM_COL_PEAK)
-            album_field(mut v, "trim", "Trim in dB · $n", t.trim, .Trim { index: i }, ALBUM_COL_TRIM)
+            album_song_field(mut v, m, "trim", "Trim in dB · $n", t.trim, .Trim { index: i }, ALBUM_COL_TRIM)
             if wide {
                 v.row("curve", ui.Box { w: px(ALBUM_COL_CURVE), h: px(24.0) }) { mut v =>
                     if t.curve.len() >= 2 {
@@ -225,7 +233,7 @@ priv fn album_gap_row(mut v: ui.View<Msg>, m: Model, i: u64, running: bool) {
         album_label(mut v, "then", "Then", 36.0)
         value_button(mut v, "pause", "Transition · $n", "Pause", if running { .Off } else if blend { .Plain } else { .On }, 64.0, 22.0, ui.Font.aligned(11.0, 0, .Center), album_msg(.Pause { index: i }))
         button(mut v, "blend", "Blend · $n", if running { .Off } else if blend { .On } else { .Plain }, 64.0, 22.0, false, album_msg(.Blend { index: i }))
-        album_field(mut v, "seconds", "Seconds · $n", t.seconds, .Seconds { index: i }, 48.0)
+        album_song_field(mut v, m, "seconds", "Seconds · $n", t.seconds, .Seconds { index: i }, 48.0)
         v.stack("gap_drag", ui.Box { w: px(120.0), h: px(16.0) }) { mut v =>
             let bg = fill(mut v, TROUGH)
             v.rect("bar", ui.Box { w: .Fill, h: .Fill, style: bg })

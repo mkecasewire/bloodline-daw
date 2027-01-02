@@ -252,6 +252,8 @@ test "the list of saved songs lies over the songs, so that each can be chosen" {
             r.click(0, x - 120.0, y + h / 2.0)
             // The list slides into its place.
             for _ in 0..30 { r.redraw() }
+            // The page would lay its text inputs over the list.
+            assert r.controls("Title · 1").is_empty() && painted_text(r).contains("A")
             let bytes = Vec.filled<u8>(60000, 0)
             let _ = r.s.copy_names(mut bytes)
             // PoraUI says an option in the value of its row. The lower part of each row lies over a field of a song.
