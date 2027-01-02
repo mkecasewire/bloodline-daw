@@ -1745,7 +1745,7 @@ dB; and 31 bands of the spectrum from 20 Hz to 20 kHz in dB. −120 is silence. 
 after it are measured, after the main fader and without the metronome. Playing from 0 s starts again, by a play, a seek or a count-in; loops and other seeks
 continue. `bl_measure` allocates, `bl_render` does not. Without a measurement there is only a check in each render step.
 
-`bl_watched` writes 70 numbers (456 for Phase fit, 134 for a Vocoder, 74 for Rotating speaker, 79 for Sing back, 72 for the gate, 71 for Bad line, 71 for Wooden body) about the effect that is open in the app: the most it turned down since the last call, in dB,
+`bl_watched` writes 70 numbers (456 for Phase fit, 134 for a Vocoder, 74 for Rotating speaker, 79 for Sing back, 72 for the gate, 71 for Bad line, 71 for Wooden body, 71 for Chorus, Flanger and Phaser) about the effect that is open in the app: the most it turned down since the last call, in dB,
 and the peak of the sound it goes by, which is another track's if it follows one; the level before and after it over 300 ms, and the
 loudness before and after over three seconds, −120 until those have passed; then 31 bands from 20 Hz to 20 kHz before it
 and 31 after it, and the peaks before and after it since the last call. Levels are in dB, −120 for silence. Only one effect is watched; the app asks the host for it with request 227 when
@@ -1767,6 +1767,9 @@ Wild moves it; the multiple it climbs to; and the levels of its first five multi
 For the gate (11) two more follow: how often it opened since the last call, and for which part of that time it was open, from 0 to 1.
 `app/gate_marks_show.blood` draws the last four seconds from them.
 For Wooden body (48) one more follows: the frequency in Hz that its notch takes out now, also one that it found by itself, or 0.
+For Chorus, Flanger and Phaser one more follows: where the left side is in its round, from 0 to 1. `app/moving_copies_show.blood` draws
+the picture at that place, goes on by the rate for at most a tenth of a second until the next report, and rests in silence. Above 8 rounds
+a second it shows both ends and does not move.
 For a Sampler or Granular whose panel is open, `bl_watched` writes instead where each voice or grain is in the recording, from 0 to 1.
 Nothing is written while it is silent.
 For an open Patchwork it returns 16 linear levels in box order, or nothing at rest. Each audio box gives its largest absolute

@@ -116,6 +116,23 @@ pub fn picture_notches(v: [f64], turn: f64, rate: f64) -> Vec<f64> {
     } for k in 0..(stages / 2.0).to_u64()]
 }
 
+/// How loud a phaser lets a frequency through at a place in its round, as a gain: what goes in and what it makes of it, mixed.
+pub fn picture_phased(v: [f64], hz: f64, turn: f64, rate: f64) -> f64 {
+    let c = phaser_coeff(v[PHASER_CENTER], v[PHASER_DEPTH] / 100.0, turn, PHASER_MAX_FC_RATIO * rate, 1.0 / rate)
+    let stages = [4.0f64, 6.0, 8.0, 12.0][v[PHASER_STAGES].to_u64()]
+    let angle = -2.0 * stages * std.f64.atan(std.f64.tan(PI_F64 * hz / rate) * (1.0 - c) / c)
+    // What comes back is a sample late.
+    let back = angle - TAU_F64 * hz / rate
+    let feedback = v[PHASER_FEEDBACK] / 100.0
+    let (x, y) = (1.0 - feedback * std.f64.cos(back), -feedback * std.f64.sin(back))
+    let size = x * x + y * y
+    let mix = v[PHASER_MIX] / 100.0
+    let (sin, cos) = std.f64.sin_cos(angle)
+    let real = 1.0 - mix + mix * (cos * x + sin * y) / size
+    let other = mix * (sin * x - cos * y) / size
+    std.f64.sqrt(real * real + other * other)
+}
+
 /// How long the highs of a reverb, at 8 kHz, take to fall by 60 dB, in seconds.
 pub fn picture_high_decay(v: [f64], rate: f64) -> f64 {
     let decay = v[REVERB_DECAY]

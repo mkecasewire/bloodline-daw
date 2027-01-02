@@ -137,3 +137,19 @@ test "the tail of the reverb starts and dies as its picture says" {
         assert std.f64.abs(level[0] - level[1] - 15.0) < 2.5
     }
 }
+
+test "the phaser is as loud as its picture says, and says where it is in its round" {
+    for (feedback, mix) in [(0.0f64, 50.0f64), (70.0, 50.0), (-60.0, 80.0)] {
+        for hz in [150.0f64, 700.0, 2500.0, 9000.0] {
+            let (d, v) = effect_with(PHASER, 48000.0, [(PHASER_DEPTH, 0.0), (PHASER_FEEDBACK, feedback), (PHASER_MIX, mix), (PHASER_RATE, 2.0)])
+            let (left, _) = ran(mut d, [std.f64.sin(TAU_F64 * hz * i.to_f64() / 48000.0).to_f32() for i in 0..36000u64])
+            let power: f64 = 0.0
+            for x in left[26400..36000] { power += x.to_f64() * x.to_f64() / 4800.0 }
+            assert std.f64.abs(std.f64.sqrt(power) - picture_phased(v, hz, 0.0, 48000.0)) < 0.01
+            // A round and a half in three quarters of a second, a little more while the rate gets there.
+            assert d.turn() is .Some(at) && at > 0.3 && at < 0.55
+        }
+    }
+    let (other, _) = effect_with(DELAY, 48000.0, [])
+    assert other.turn().is_none()
+}

@@ -64,6 +64,8 @@ takes the marks away.
   light up its wide part and highs its top, and a mark shows the frequency that **Notch** cuts, also when **Auto** found it. See
   [Effects](effects.md).
 - **See how hard Amp and Amp capture are working.** Three glass tubes glow with the level after Input and Gain, and dim for a moment when Sag lets the voltage drop. Amp capture shows the same drawing with the name of its capture. See [Each effect](each-effect.md).
+- **See where a chorus, flanger or phaser is at this moment.** Rings drift apart and together, lines spread, and dark gaps
+  move through the frequencies, in step with the sound. Left and right stand one above the other where they differ.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on
