@@ -78,6 +78,7 @@ takes the marks away.
 - **See the voices of Canon.** Compare your notes with the voices below them. A thicker note is louder. When
   **Fit the chords** changes a pitch, the small name shows the original note. See [Effects](effects.md).
 
+- **Switch between Words, Times and Sing in Lyrics.** Paste on Words, choose a line on Times and press T to set its time. Sing shows the next line below the current one. Open Files to import or save.
 - **Try real instruments while the song plays.** Choosing another bass, piano or brass section in the panel of a
   [blood-sound instrument](each-instrument.md) no longer interrupts the music.
 - **Play a piano with strings, or a bass on the left and a piano on the right.** Thirty ready sounds put two to four instruments on your

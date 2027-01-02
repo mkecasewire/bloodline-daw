@@ -1,0 +1,40 @@
+/// The pages of the lyrics panel, used by the names of their buttons.
+namespace app;
+
+test "a line chosen on the Times page gets the time, also in a list that is scrolled" {
+    let r = Rig.new()
+    assert r.m.song.set_lyrics([session.LyricLine { text: "Verse $i" } for i in 0..16u64])
+    r.m.open_lyrics(.None)
+    r.redraw()
+    r.press_button("Times")
+    r.m.scroll_lyrics(-16)
+    r.m.scroll_lyrics(5)
+    r.redraw()
+    assert painted_text(r).contains("16 lines, 16 without a time")
+    r.press_button("Verse 8")
+    r.m.marker = 3.0
+    r.press_button("Set time (T)")
+    assert r.m.song.lyrics()[8].beat == .Some(3.0) && r.m.song.lyrics()[3].beat.is_none()
+    assert r.m.lyrics.tab == 1 && r.m.lyrics.chosen == .Some(9)
+}
+
+test "opening and saving lyrics is one menu, and choosing a page closes it" {
+    let r = Rig.new()
+    assert r.m.song.set_lyrics([session.LyricLine { text: "One", beat: .Some(0.0) }])
+    r.m.open_lyrics(.None)
+    r.redraw()
+    r.press_button("Files…")
+    for name in ["Import…", "Save the lyrics as LRC", "Save the lyrics as SRT", "Save the lyrics as VTT", "Save the lyrics as Text"] { let _ = r.control(name) }
+    r.press_button("Sing")
+    assert !r.m.lyrics.files && r.m.lyrics.tab == 2
+}
+
+test "Lyrics Sing follows the marker without sliding or splitting a Greek word" {
+    let r = Rig.new()
+    r.m.prefs.calm = true
+    assert r.m.song.set_lyrics([session.LyricLine { text: "Αέρας", beat: .Some(0.0) }, session.LyricLine { text: "Θάλασσα", beat: .Some(4.0) }])
+    let (now, next) = lyric_sing_lines(r.m)
+    assert now == "Αέρας" && next == "Θάλασσα"
+    r.m.marker = 4.0
+    assert lyric_sing_lines(r.m).0 == next
+}
