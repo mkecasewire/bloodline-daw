@@ -386,12 +386,16 @@ priv fn acc_silence(mut a: Accordion) {
     a.ck_r0 = 0.0; a.ck_i0 = 0.0; a.ck_r1 = 0.0; a.ck_i1 = 0.0; a.ck_n = 0.0
 }
 
+// Makes a part of the measured tables. True if it had something to do.
+fn Accordion.table_step(mut a: Accordion, mut w: HornWarm) -> bool {
+    rd_table_step(RD_ACC_ROWS, HornV2Meta { body: RD_ACC_BODY }, 8.0, 68.0, mut a.data, mut w)
+}
+
 impl Playable for Accordion {
     fn prepare(mut a: Self, spec: StreamSpec) {
         a.rate = spec.rate
-        let t = HornV2Table.decode(RD_ACC_ROWS, HornV2Meta { body: RD_ACC_BODY })
-        rd_polish_table(mut t, 8.0, 68.0)
-        a.data = move t
+        let w = HornWarm {}
+        while a.table_step(mut w) {}
         a.voices = []
         for _ in 0..ACC_VOICES { a.voices.push(AccVoice {}) }
         let z = std.simd.f32x4.splat(0.0)

@@ -1,9 +1,10 @@
-/// Two phase maps and the three shapes of a note.
+/// Two phase maps behind ribbed glass, the wave they make together, and the three shapes of a note.
 namespace app;
 
-pub const PHASE_FACE: (f64, f64) = (1080.0, 542.0)
+pub const PHASE_FACE: (f64, f64) = (1080.0, 620.0)
 
 priv const BEND_INK: u32 = 0xeff5ff
+priv const PHASE_SHIFT: f64 = 78.0
 
 priv fn phase_scope(mut v: ui.View<Msg>, m: Model, x: session.Device, side: u32) {
     let index = catalog.PHASE_BEND_A + side
@@ -13,23 +14,20 @@ priv fn phase_scope(mut v: ui.View<Msg>, m: Model, x: session.Device, side: u32)
     let base = if side == 0 { 18.0f64 } else { 548.0f64 }
     // Whistles make several turns. Keep the scale fixed while dragging.
     let turns = if shape >= 4 { shape.to_f64() } else { 1.0 }
-    let wave: Vec<(f64, f64)> = []
     let map: Vec<(f64, f64)> = []
     for i in 0..117 {
         let t = i.to_f64() / 116.0
         let at = 24.0 + 4.0 * i.to_f64()
-        wave.push((at, 51.0 - 25.0 * bent_wave(shape, bend, t)))
         map.push((at, 193.0 - 84.0 * bent_phase(shape, bend, t).0 / turns))
     }
     at_place(mut v, 10 + side.to_u64(), base, 14.0) { mut v =>
         v.stack("scope", ui.Box { w: px(512.0), h: px(208.0) }) { mut v =>
             block(mut v, 0.0, 0.0, 512.0, 208.0, rgb(0x0c1421))
-            for i in 0..9 { block(mut v, 24.0 + 58.0 * i.to_f64(), 22.0, 1.0, 172.0, rgb(0x243144)) }
             for y in [51.0f64, 94.0, 151.0, 193.0] { block(mut v, 24.0, y, 464.0, 1.0, rgb(0x344156)) }
             write(mut v, if side == 0 { "A   /   WAVE" } else { "B   /   WAVE" }, 24.0, 5.0, 160.0, 14.0, ink, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
             write(mut v, "PHASE    /    Drag up to bend", 24.0, 96.0, 210.0, 14.0, BEND_INK, ui.Font.sized(11.0, 0))
+            phase_glass_pane(mut v, m, x, side)
             v.canvas_static("traces", ui.Size { w: 512.0, h: 208.0 }, |mut c| {
-                join(mut c, wave, BEND_INK)
                 join(mut c, map, ink)
             })
             let grip = map[29]
@@ -43,7 +41,7 @@ priv fn phase_shape_face(mut v: ui.View<Msg>, m: Model, x: session.Device, shape
     let name = ["Volume", "Bend", "Pitch"][shape]
     let (line, each) = m.phase_line(x, first, 348.0, 98.0)
     let left = 10.0 + 356.0 * shape.to_f64()
-    at_place(mut v, 30 + shape, left, 358.0) { mut v =>
+    at_place(mut v, 30 + shape, left, 358.0 + PHASE_SHIFT) { mut v =>
         v.stack("curve", ui.Box { w: px(348.0), h: px(98.0) }) { mut v =>
             block(mut v, 0.0, 0.0, 348.0, 98.0, rgb(0x0c1421))
             block(mut v, line[6].0, 0.0, 1.0, 98.0, rgb(0x59677d))
@@ -58,27 +56,28 @@ priv fn phase_shape_face(mut v: ui.View<Msg>, m: Model, x: session.Device, shape
     for step in 0..PHASE_STEPS {
         let pos = left + 58.0 * step.to_f64()
         let key = 100 + shape * 20 + step.to_u64()
-        at_place(mut v, key, pos, 460.0) { mut v => readout(mut v, m, x, first + 2 * step, "Time ${step + 1}", 58.0) }
+        at_place(mut v, key, pos, 460.0 + PHASE_SHIFT) { mut v => readout(mut v, m, x, first + 2 * step, "Time ${step + 1}", 58.0) }
         if phase_step_level(first, step) is .Some(i) {
-            at_place(mut v, key + 6, pos, 494.0) { mut v => readout(mut v, m, x, i, "$name ${step + 1}", 58.0) }
+            at_place(mut v, key + 6, pos, 494.0 + PHASE_SHIFT) { mut v => readout(mut v, m, x, i, "$name ${step + 1}", 58.0) }
         }
     }
 }
 
 pub fn draw_phase_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
-    block(mut v, 0.0, 0.0, 1080.0, 542.0, rgb(0x202d40))
+    block(mut v, 0.0, 0.0, 1080.0, 620.0, rgb(0x202d40))
     // Keep the brushed trim clear of the moving arcs.
     for i in 0..8 {
-        picture(mut v, "case-steel-1", 0, 135.0 * i.to_f64(), 222.0, 135.0, 6.0)
+        picture(mut v, "case-steel-1", 0, 135.0 * i.to_f64(), 222.0 + PHASE_SHIFT, 135.0, 6.0)
     }
     for i in 0..3 {
         let name = ["Volume", "Bend", "Pitch"][i]
         let left = 10.0 + 356.0 * i.to_f64()
-        write(mut v, name, left, 338.0, 120.0, 16.0, BEND_INK, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-        block(mut v, left, 456.0, 348.0, 72.0, rgb(BASE))
+        write(mut v, name, left, 338.0 + PHASE_SHIFT, 120.0, 16.0, BEND_INK, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+        block(mut v, left, 456.0 + PHASE_SHIFT, 348.0, 72.0, rgb(BASE))
     }
     phase_scope(mut v, m, x, 0)
     phase_scope(mut v, m, x, 1)
+    at_place(mut v, 20, 10.0, 226.0) { mut v => phase_heard_pane(mut v, m, x) }
     let knobs: [(u32, str)] = [
         (catalog.PHASE_WAVE_A, "Wave A"), (catalog.PHASE_BEND_A, "Bend A"), (catalog.PHASE_VIBRATO, "Vibrato")
         (catalog.PHASE_RATE, "Rate"), (catalog.PHASE_VELOCITY, "Velocity"), (catalog.PHASE_PRESSURE, "Pressure")
@@ -88,7 +87,7 @@ pub fn draw_phase_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     for i in 0..knobs.len() {
         let (index, name) = knobs[i]
         let big = i == 1 || i == 6 || i >= 11
-        at_place(mut v, 50 + i, 7.0 + 82.0 * i.to_f64(), if big { 232.0 } else { 242.0 }) { mut v =>
+        at_place(mut v, 50 + i, 7.0 + 82.0 * i.to_f64(), if big { 232.0 + PHASE_SHIFT } else { 242.0 + PHASE_SHIFT }) { mut v =>
             picture_knob(mut v, m, x, index, name, "knob-metal-64", if big { 60.0 } else { 40.0 }, 82.0, BEND_INK)
         }
     }

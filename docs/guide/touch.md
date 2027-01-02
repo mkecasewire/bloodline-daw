@@ -35,7 +35,7 @@ After your first touch, five buttons show at the bottom.
 ## Smaller windows
 
 From 768 pixels wide, everything is there. In a window under 1000 pixels the files fold into a strip at the left edge. Tap the
-arrow to open them. The track headers leave out **R** and [pan](words.md#pan), which the mixer has.
+arrow to open them. The track headers leave out **●** and [pan](words.md#pan), which the mixer has.
 
 A phone gets a smaller view: play, stop, loop and undo, the song to look at, and the name, [mute](words.md#mute), [solo](words.md#solo) and volume of each track.
 Tap the song to set the start marker. Clips cannot be changed there. Many phones are wide enough for the whole program when turned sideways.
