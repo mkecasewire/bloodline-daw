@@ -53,9 +53,10 @@ export const TRI = Object.freeze({
   a: 0,
   b: 8,
   c: 16,
-  ink: 24,
-  clip: 48,
-  flags: 52,
+  inkA: 24,
+  inkB: 32,
+  inkC: 40,
+  meta: 48,
 })
 
 export const EDIT_OP = Object.freeze({

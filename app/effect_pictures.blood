@@ -30,6 +30,7 @@ priv fn has_drawing(kind: u32) -> bool {
         || kind == catalog.SINGBACK
         || kind == catalog.BADLINE
         || has_amp_glow(kind)
+        || kind == catalog.ENDLESS
 }
 
 /// Whether the picture is the level in against the level out.
@@ -208,7 +209,7 @@ priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Devic
             if x.kind == catalog.VOCODER { draw_vocoder_show(mut v, m, x, g.w, g.h); return }
             if has_amp_glow(x.kind) { m.amp_glow_show(mut v, stored, g.w, g.h); return }
             if goes_round(x.kind) { draw_moving_copies(mut v, m, x, g.w, g.h); return }
-            if x.kind != catalog.BADLINE { v.decorative() }
+            if x.kind != catalog.BADLINE && x.kind != catalog.ENDLESS { v.decorative() }
             if x.kind == catalog.BODY { draw_wooden_body(mut v, m, x, g.w, g.h); return }
             if x.kind == catalog.SPACE { draw_space_show(mut v, m, x, g.w, g.h); return }
             if x.kind == catalog.GATE { draw_gate_marks(mut v, m, stored, g.w, g.h) }
@@ -224,6 +225,7 @@ priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Devic
             else if x.kind == catalog.AROUND { around_head_show(mut v, m, stored, g.w, g.h) }
             else if x.kind == catalog.SINGBACK { draw_sing_back(mut v, m, x, g.w, g.h) }
             else if x.kind == catalog.BADLINE { bad_line_words_show(mut v, m, m.heard(stored), g.w, g.h) }
+            else if x.kind == catalog.ENDLESS { draw_endless_ring(mut v, m, stored, g.w, g.h) }
             else { draw_width(mut v, g, x.params) }
         }
         if has_levels(x.kind) || x.kind == catalog.AROUND || x.kind == catalog.GATE { v.on_input(|move e| { pointer(m, e, .Curve) }) }

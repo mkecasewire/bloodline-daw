@@ -271,7 +271,7 @@ export function createChanges(now = () => performance.now()) {
       last = {
         keys, quads, clips, strokes, tris, runs, cells: [null, null], boxes: [null, null],
         quadsOf: sorted(count, (i) => quads[i * WORDS + QUAD.flags / 4] & QUAD_OVERLAY),
-        trisOf: sorted(triCount, (i) => tris[i * TRI_WORDS + TRI.flags / 4] & QUAD_OVERLAY),
+        trisOf: sorted(triCount, (i) => tris[i * TRI_WORDS + TRI.meta / 4 + 1] & QUAD_OVERLAY),
         strokesOf: sorted(strokeCount, (i) => strokes[i * STROKE_WORDS + STROKE.meta / 4 + 2] & QUAD_OVERLAY),
         runsOf: sorted(runs.length, (i) => runs[i].overlay),
       }

@@ -759,15 +759,15 @@ function drawTris2d(ctx, frame, wantOverlay, scale) {
   const clipCount = validCount(frame.clips, frame.clipCount, STRIDE.clip)
   for (let i = 0; i < count; i++) {
     const p = i * STRIDE.tri
-    const flags = data.getUint32(p + TRI.flags, true)
+    const flags = data.getUint32(p + TRI.meta + 4, true)
     if (((flags & QUAD_OVERLAY) !== 0) !== wantOverlay) continue
     const ax = data.getFloat32(p + TRI.a, true), ay = data.getFloat32(p + TRI.a + 4, true)
     const bx = data.getFloat32(p + TRI.b, true), by = data.getFloat32(p + TRI.b + 4, true)
     const cx = data.getFloat32(p + TRI.c, true), cy = data.getFloat32(p + TRI.c + 4, true)
     if (![ax, ay, bx, by, cx, cy].every(Number.isFinite)) continue
-    const col = decodePremulColor(data, p + TRI.ink)
-    if (col === 'transparent') continue
-    const clipIx = data.getUint32(p + TRI.clip, true)
+    const inks = [TRI.inkA, TRI.inkB, TRI.inkC].map((at) => decodePremulColor(data, p + at))
+    if (inks.every((one) => one === 'transparent')) continue
+    const clipIx = data.getUint32(p + TRI.meta, true)
     if (!strokeClipOk(clipIx, clipCount)) continue
     ctx.save()
     try {
@@ -781,6 +781,17 @@ function drawTris2d(ctx, frame, wantOverlay, scale) {
       ctx.lineTo(bx, by)
       ctx.lineTo(cx, cy)
       ctx.closePath()
+      let col = inks[0]
+      // Canvas 2D has no blend between three corners: it goes from the first to the middle of the side across.
+      if (inks[1] !== col || inks[2] !== col) {
+        const [from, to] = decodeGradientStops(data, p + TRI.inkA, p + TRI.inkB)
+        const across = ctx.createLinearGradient?.(ax, ay, (bx + cx) / 2, (by + cy) / 2)
+        if (across) {
+          across.addColorStop(0, from)
+          across.addColorStop(1, to)
+          col = across
+        }
+      }
       ctx.fillStyle = col
       ctx.fill()
       ctx.strokeStyle = col
@@ -1283,7 +1294,7 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
     if (triCount) {
       const triData = new DataView(frame.tris.buffer, frame.tris.byteOffset, triCount * STRIDE.tri)
       for (let i = 0; i < triCount; i++) {
-        if ((triData.getUint32(i * STRIDE.tri + TRI.flags, true) & QUAD_OVERLAY) !== 0) ovTriCount++
+        if ((triData.getUint32(i * STRIDE.tri + TRI.meta + 4, true) & QUAD_OVERLAY) !== 0) ovTriCount++
         else baseTriCount++
       }
     }
@@ -1452,7 +1463,7 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
     if (tris) {
       const triData = new DataView(frame.tris.buffer, frame.tris.byteOffset, tris * STRIDE.tri)
       for (let i = 0; i < tris; i++) {
-        if ((triData.getUint32(i * STRIDE.tri + TRI.flags, true) & QUAD_OVERLAY) !== 0) ovTris++
+        if ((triData.getUint32(i * STRIDE.tri + TRI.meta + 4, true) & QUAD_OVERLAY) !== 0) ovTris++
         else baseTris++
       }
     }
