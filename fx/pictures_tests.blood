@@ -158,3 +158,25 @@ test "the phaser is as loud as its picture says, and says where it is in its rou
     let (other, _) = effect_with(DELAY, 48000.0, [])
     assert other.turn().is_none()
 }
+
+test "a reverb is first heard at the first of its pictured reflections" {
+    let .Some(d) = move Device.new(catalog.REVERB, 48000.0) else { assert false; return }
+    let v = [p.default for p in catalog.params(catalog.REVERB)]
+    for (index, value) in [(REVERB_PRE_DELAY, 50.0f64), (REVERB_SIZE, 150.0), (REVERB_MIX, 100.0)] {
+        assert d.set(index.to_u32(), value)
+        v[index] = value
+    }
+    d.reset()
+    let heard: Vec<f32> = []
+    for block in 0..8u64 {
+        let left = [if block == 0 && i == 0 { 1.0f32 } else { 0.0f32 } for i in 0..1000u64]
+        let right = left.clone()
+        d.process(mut left, mut right)
+        for x in left { heard.push(x) }
+    }
+    let times = picture_reflections(v)
+    assert times.len() == 16 && times[0] == picture_first_echo(v)
+    // The click itself is over after a thousandth of a second.
+    let assert .Some(after) = heard[48..].find_index({ x => x.abs() > 1.0e-6 })
+    assert std.f64.abs((after + 48).to_f64() / 48000.0 - times[0]) < 0.001
+}

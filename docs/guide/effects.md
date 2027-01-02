@@ -226,7 +226,10 @@ Beside the settings, a picture shows what they do. It changes while you drag:
   Drag the **Threshold** up or down, and the white square at the right for the **Range**. Above it is the sound now with the part
   that the effect listens to: drag that sideways for the **Frequency**. Press **Listen** to hear only what is taken away.
   The threshold is for the sound at that frequency, so the line can be over it without a mark.
-- **Delay** shows the echoes over the beats of the song and how loud they are, **Reverb** how fast the lows and the highs die away.
+- **Delay** shows the echoes over the beats of the song and how loud they are.
+- **Reverb** shows the room fade away: a gap for the **Pre-delay**, the first reflections as thin lines, then the tail. Its highs end earlier by
+  **Damping**, and its lows are weaker by the **Low cut**. Drag the upper square sideways for the **Pre-delay** and the lower one for the **Decay**.
+  When the sound stops, the dark square runs down the tail with what still rings.
 - **Saturator** and **Bitcrusher** show a wave before and after.
 - **Transient shaper** shows the newest hit while the song plays, pale as it came in and dark as it comes out. Blue is what **Attack**
   changed, yellow what **Sustain** changed. Drag the start of the hit up or down for **Attack** and its end for **Sustain**. The five

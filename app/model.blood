@@ -208,6 +208,7 @@ pub struct Drag {
     pub heights: Map<u32, Height>
     pub notes_h: f64 = 0.0
     /// Where a slider or fader stood when it began: `restart` brings back only the song, not the file preview or a crossfader on its way.
+    /// For the picture of a reverb the seconds across it.
     pub stood: f64 = 0.0
     pub end: f64
     /// The steps of a motion or a pattern as drawn so far.
