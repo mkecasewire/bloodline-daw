@@ -139,3 +139,41 @@ test "a track named Melody from Ideas is no snare, and no instrument without dru
         let _ = on(mut r.m, .Escape, ui.Cmds.new())
     }
 }
+
+test "correcting a first balance changes only that track and zero restores the original levels" {
+    let r = balance_rig()
+    let before = r.m.song.save()
+    open_levels(mut r)
+    let old = r.m.levels_start.made.moves[0]
+    r.press_button("Part after, Guitar")
+    let same = r.m.levels_start.made.moves[0]
+    assert old.gain == same.gain && old.pan == same.pan && old.low_cut == same.low_cut
+    assert track_db(r, 1) == -13.0
+    r.m.on_levels(.Amount { percent: 0.0 })
+    assert r.m.song.save() == before
+}
+
+test "leaving a track makes the others fit to it, and closing and opening changes nothing" {
+    let r = balance_rig()
+    open_levels(mut r)
+    let before = track_db(r, 0)
+    r.press_button("Leave Guitar as it is")
+    let fitted = track_db(r, 0)
+    assert track_db(r, 1) == 0.0 && fitted > before
+    r.key(0, 27.0)
+    r.click_on(0, "Project menu")
+    r.click_on(0, "First balance…")
+    assert r.m.trying_levels() && track_db(r, 0) == fitted && track_db(r, 1) == 0.0
+}
+
+test "the list of parts opens over the rows below it, and a click on them chooses from it" {
+    let r = balance_rig()
+    open_levels(mut r)
+    let (left, top, _, h) = r.control("Part after, Vocals")
+    let (x, y) = (left - 70.0, top + h / 2.0)
+    r.click(0, x, y)
+    assert r.m.levels_start.selectors[0].overlay.open && !r.m.levels_start.picks[0].chosen
+    // The field of the second track lies here.
+    r.click(0, x, y + LEVELS_ROW)
+    assert r.m.levels_start.picks[0].chosen && !r.m.levels_start.selectors[0].overlay.open && !r.m.levels_start.selectors[1].overlay.open
+}

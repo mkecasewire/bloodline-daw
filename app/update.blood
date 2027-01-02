@@ -170,6 +170,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .CopySound { msg: asked } => if m.drag.is_none() { m.on_copy_sound(asked) }
         .NoteTones { msg: asked } => if m.drag.is_none() { m.on_note_tones(asked) }
         .Alike { msg: asked } => if m.drag.is_none() { m.on_alike(asked) }
+        .LevelsPart { i, event } => m.pick_level_part(i, event, mut cmds)
         .StartLevels { msg: asked } => if m.drag.is_none() { m.finish_edit(); m.on_levels(asked) }
         .Room { msg: asked } => if m.drag.is_none() { m.finish_edit(); m.on_room(asked) }
         .VowelField { msg: asked } => if m.drag.is_none() { m.on_vowel_field(asked) }
