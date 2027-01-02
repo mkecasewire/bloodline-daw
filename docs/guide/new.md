@@ -151,6 +151,7 @@ takes the marks away.
   A cell that waits shows the beats until it starts. A row that plays as a whole has a larger ring at its head.
 - **See each word of your lyrics as a block over the voice.** In **Word times…** the blocks touch, so dragging where two meet moves
   both. Guessed words are pale, and **Next guess →** takes you through them. See [Lyrics](lyrics.md).
+- **See how far each drum pad has played.** In the window of the [Drum machine](each-instrument.md), a ring around each pad runs from the hit to the end of its sound, as bright as it is loud now. Pads that cut each other off share a small mark, and a ring that is cut off ends.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

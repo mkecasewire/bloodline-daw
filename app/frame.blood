@@ -62,8 +62,9 @@ pub fn step_surface(
         }
         s.model.stale = true
     }
-    // The page moves the clock.
+    // The page moves the clock. The window still needs the time of a hit, so a ring can start after the song has rested.
     if !s.model.face.front { s.model.tick(now_ns) }
+    else { s.model.clock.now = std.num.max(now_ns, s.model.clock.now) }
     let zoom_wake: Option<ui.Wakeup> = if s.model.face.front { .None } else { s.model.pace_zoom(now_ns) }
     let lift_wake: Option<ui.Wakeup> = if s.model.face.front { .None } else { s.model.tell_lifted(now_ns) }
     if s.model.stale || s.model.ticked {
@@ -95,7 +96,7 @@ pub fn step_surface(
     if zoom_wake is .Some(soon) { h.wakeup = sooner(h.wakeup, soon) }
     if lift_wake is .Some(soon) { h.wakeup = sooner(h.wakeup, soon) }
     // The playhead moves on every frame, and so does the view while a drag scrolls it.
-    if s.model.clock.playing || s.model.drag_scrolls() || s.model.notes_scroll() || s.model.fades() || s.model.rotor.turns || s.model.space_shines() || s.model.rotary_flies() || s.model.chain_ready() { h.wakeup = .Now }
+    if s.model.clock.playing || s.model.drag_scrolls() || s.model.notes_scroll() || s.model.fades() || s.model.rotor.turns || s.model.space_shines() || s.model.rotary_flies() || s.model.chain_ready() || s.model.drums_show_live() { h.wakeup = .Now }
     if s.model.point_tour(s.surface) { s.model.stale = true; h.wakeup = .Now }
     ui.web.write_header(h, mut header)
 }

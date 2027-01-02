@@ -462,6 +462,8 @@ pub enum Msg {
     Instrument { msg: InstrumentMsg }
     /// For the pads of a drum machine; see `on_drum`.
     Drum { msg: DrumMsg }
+    /// A ring of the Drum machine window; the charts take no input.
+    DrumShow { event: poraui.ChartEvent }
     FolderKit { msg: FolderKitMsg }
     /// For the steps of the Bass line; see `on_bass`.
     Bass { msg: BassMsg }
@@ -1086,6 +1088,7 @@ pub struct Model {
     pub convert: ConvertFiles = ConvertFiles {}
     pub dropped: Option<Dropped>
     pub drums: DrumView = DrumView {}
+    pub drum_hits: Option<std.Box<DrumHitLog>> = .None
     pub kits: FolderKits = FolderKits {}
     pub recorded: Recorded = Recorded {}
     pub locked: LockOffer = LockOffer {}
@@ -1337,6 +1340,7 @@ pub fn Model.reset_view(mut m: Model) {
     m.edit = .None
     m.dropped = .None
     m.drums = DrumView {}
+    m.drum_hits = .None
     m.kits = FolderKits { turn: m.kits.turn }
     m.vst.stands.checking = false
     m.vst.stands.missing = 0
