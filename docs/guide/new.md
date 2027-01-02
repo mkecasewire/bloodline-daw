@@ -11,6 +11,9 @@ takes the marks away.
 
 ## January 2027
 
+- **Draw a chord rhythm.** Choose a style and a pattern or drag across its steps. Click a step to cycle through off, hit, hold and accent.
+  Holds lengthen a block and accents make it taller. A new pattern waits for the next beat during playback.
+
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

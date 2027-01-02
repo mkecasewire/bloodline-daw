@@ -1,0 +1,184 @@
+/// Chord rhythm. The blocks and the buttons underneath them read the same step values.
+namespace app;
+
+@derive(Copy)
+pub struct RhythmRow {
+    page: Option<u64> = .None
+    queued: Option<(u32, u64, f64)> = .None
+    drawing: Option<(u64, u64)> = .None
+}
+
+@derive(Copy, Eq)
+pub enum RhythmRowMsg {
+    Page { nav: poraui.Navigation }
+    Choose { first: u64, event: poraui.ToggleGroupEvent }
+    Start { at: u64 }
+    Extend { at: u64 }
+    Finish
+    Cancel
+    Cycle { at: u64 }
+}
+
+priv fn rhythm_ask(msg: RhythmRowMsg) -> Msg { Msg.Device { msg: .RhythmRow { msg } } }
+
+priv fn rhythm_cells(x: session.Device) -> Vec<u32> {
+    let p = x.params
+    let kind = p[catalog.RHYTHM_PATTERN.to_u64()].to_u64()
+    if kind >= 2 {
+        let text = catalog.RHYTHMS[kind - 2].1
+        return [match text.byte(i) { 120 => 1u32, 88 => 3, 45 => 2, _ => 0 } for i in 0..text.len()]
+    }
+    let count = p[catalog.RHYTHM_STEPS.to_u64()].to_u64()
+    let hits = std.num.min(count, p[catalog.RHYTHM_HITS.to_u64()].to_u64())
+    if kind == 1 { return [if i * hits % count >= hits { 0u32 } else if i == 0 { 3 } else { 1 } for i in 0..count] }
+    [p[catalog.RHYTHM_STEP_1.to_u64() + i].to_u32() for i in 0..count]
+}
+
+// How many cells a single hit occupies, ending before the next hit or rest.
+priv fn rhythm_span(cells: [u32], at: u64) -> u64 {
+    if cells[at] != 1 && cells[at] != 3 { return 0 }
+    let end = at + 1
+    while end < cells.len && cells[end] == 2 { end += 1 }
+    end - at
+}
+
+priv fn Model.rhythm_paint(mut m: Model, id: u32, first: u64, last: u64) {
+    let .Some(x) = m.song.device(id) else { return }
+    if x.kind != catalog.NOTE_RHYTHM { return }
+    let cells = rhythm_cells(x.to_owned())
+    if first >= cells.len() || last >= cells.len() { return }
+    let named = x.params[catalog.RHYTHM_PATTERN.to_u64()] != 0.0
+    let next = ((cells[first] + 1) % 4).to_f64()
+    m.song.begin()
+    if named {
+        let _ = write_setting(mut m, id, catalog.RHYTHM_PATTERN, 0.0)
+        let _ = write_setting(mut m, id, catalog.RHYTHM_STEPS, cells.len().to_f64())
+        for i in 0..cells.len() { let _ = write_setting(mut m, id, catalog.RHYTHM_STEP_1 + i.to_u32(), cells[i].to_f64()) }
+    }
+    for i in std.num.min(first, last)..=std.num.max(first, last) {
+        let _ = write_setting(mut m, id, catalog.RHYTHM_STEP_1 + i.to_u32(), next)
+    }
+    m.song.commit()
+}
+
+priv fn Model.rhythm_due(mut m: Model) {
+    let .Some(d) = m.dock else { return }
+    let .Some((id, choice, beat)) = d.rhythm.queued else { return }
+    if m.clock.playing && m.playhead() < beat && m.playhead() >= beat - 1.0 { return }
+    d.rhythm.queued = .None
+    m.dock = .Some(d)
+    if m.song.device(id) is .Some(x) && x.kind == catalog.NOTE_RHYTHM {
+        let _ = write_setting(mut m, id, catalog.RHYTHM_PATTERN, choice.to_f64())
+        m.stale = true
+    }
+}
+
+priv fn Model.rhythm_action(mut m: Model, msg: RhythmRowMsg, mut cmds: ui.Cmds<Msg>) {
+    let .Some(d) = m.dock else { return }
+    match msg {
+        .Page { nav } => d.rhythm.page = .Some(nav.focus(mut cmds))
+        .Choose { first, event } => match event {
+            .Focus { nav } => { let _ = nav.focus(mut cmds) }
+            .Toggle { index } => {
+                let choice = first + index + 2
+                if m.clock.playing { d.rhythm.queued = .Some((d.device, choice, std.f64.floor(m.playhead()) + 1.0)) }
+                else { let _ = write_setting(mut m, d.device, catalog.RHYTHM_PATTERN, choice.to_f64()) }
+            }
+        }
+        .Start { at } => { d.rhythm.queued = .None; d.rhythm.drawing = .Some((at, at)) }
+        .Extend { at } => if d.rhythm.drawing is .Some((first, _)) { d.rhythm.drawing = .Some((first, at)) }
+        .Finish => {
+            if d.rhythm.drawing is .Some((first, last)) { m.rhythm_paint(d.device, first, last) }
+            d.rhythm.drawing = .None
+        }
+        .Cancel => d.rhythm.drawing = .None
+        .Cycle { at } => { d.rhythm.queued = .None; m.rhythm_paint(d.device, at, at) }
+    }
+    m.dock = .Some(d)
+}
+
+priv fn rhythm_choices(mut v: ui.View<Msg>, m: Model, d: Dock, x: session.Device, w: f64) {
+    let names = ["Pulse", "Clave", "Latin", "Dance", "Swing"]
+    let tabs = [poraui.Item { key: name.clone(), label: name.clone() } for name in names]
+    let choice = if d.rhythm.queued is .Some((_, next, _)) { next } else { x.params[catalog.RHYTHM_PATTERN.to_u64()].to_u64() }
+    let page = d.rhythm.page ?? (std.u64.saturating_sub(choice, 2) / 6)
+    let theme = pora_theme(m)
+    v.col("styles", ui.Box { w: px(w), h: .Fill }) { mut v =>
+        poraui.tabs(mut v, "style", tabs, page, theme, poraui.Tabs { size: .Sm, item_width: ((w - 8.0) / 5.0).to_f32() }, |nav| rhythm_ask(.Page { nav }))
+        for row in 0..2u64 { v.stack_at("choices", row, ui.Box { w: px(w), h: px(32.0) }) { mut v =>
+            let first = page * 6 + row * 3
+            let items = [poraui.Item { key: "${i + 2}", label: catalog.RHYTHMS[i].0.clone() } for i in first..first + 3]
+            let selected = poraui.core.SelectedKeys.from_keys(["$choice"], .Single)
+            poraui.toggle_button_group(mut v, "patterns", items, selected, theme, poraui.ToggleButtonGroup { size: .Sm, radius: .Sm, full_width: true, selection_mode: .Single }, |event| rhythm_ask(.Choose { first, event }))
+            for i in 0..3u64 {
+                let text = catalog.RHYTHMS[first + i].1
+                let each = (w / 3.0 - 12.0) / text.len().to_f64()
+                for j in 0..text.len() {
+                    let code = text.byte(j)
+                    if code == 46 { continue }
+                    let height = if code == 88 { 6.0 } else { 3.0 }
+                    block(mut v, i.to_f64() * w / 3.0 + 6.0 + each * j.to_f64(), 30.0 - height, each - 1.0, height, rgb(LINK))
+                }
+            }
+        } }
+    }
+}
+
+priv fn draw_rhythm_row(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let .Some(d) = m.dock else { return }
+    if w < 730.0 { draw_rhythm_steps(mut v, m, x); return }
+    let cells = rhythm_cells(x)
+    let count = cells.len()
+    let keys = grid_keys_now(m)
+    let beat = if m.clock.playing || keys.is_empty() { m.key_beat() } else { m.canon_beat() - m.live_play.canon.from }
+    let (step, start) = grid_step_at(beat, x.params[catalog.RHYTHM_SIZE.to_u64()], x.params[catalog.RHYTHM_FEEL.to_u64()], x.params[catalog.RHYTHM_SWING.to_u64()])
+    let now = std.f64.rem_euclid(step - x.params[catalog.RHYTHM_TURN.to_u64()], count.to_f64()).to_u64()
+    let custom = x.params[catalog.RHYTHM_PATTERN.to_u64()] == 0.0
+    let width = w - 432.0
+    let columns = std.num.min(16u64, count)
+    let each = width / columns.to_f64()
+    let row_h = (h - 18.0) / rows_of(count, columns).to_f64()
+    if d.rhythm.drawing is .Some((a, b)) && a < count && b < count {
+        let next = (cells[a] + 1) % 4
+        for j in std.num.min(a, b)..=std.num.max(a, b) { cells[j] = next }
+    }
+    v.row("rhythm", ui.Box { w: px(w), h: px(h), gap: 12.0 }) { mut v =>
+        rhythm_choices(mut v, m, d, x, 420.0)
+        v.stack("steps", ui.Box { w: px(width), h: px(h) }) { mut v =>
+            let text = if d.rhythm.queued.is_some() { "Starts on the next beat" } else { grid_output(x, keys, start, m.prefs.notes) }
+            write(mut v, text, 0.0, 1.0, width, 14.0, TEXT, ui.Font.sized(11.0, 0))
+            for i in 0..count {
+                let left = (i % columns).to_f64() * each
+                let top = 18.0 + (i / columns).to_f64() * row_h
+                let span = rhythm_span(cells, i)
+                let high = if cells[i] == 3 { row_h - 17.0 } else { (row_h - 17.0) * 0.58 }
+                block(mut v, left, top + row_h - 3.0, each - 2.0, 1.0, rgb(RULE))
+                if span > 0 {
+                    let here = std.num.min(span, columns - i % columns)
+                    block(mut v, left, top + row_h - high - 4.0, each * here.to_f64() - 2.0, high, rgb(if x.on { LINK } else { RULE }))
+                    if span > here { block(mut v, 0.0, top + row_h * 2.0 - high - 4.0, each * (span - here).to_f64() - 2.0, high, rgb(LINK)) }
+                }
+                if x.on && i == now && !keys.is_empty() { block(mut v, left, top + row_h - 4.0, each - 2.0, 3.0, rgb(SIGNAL)) }
+                write(mut v, "${i + 1}", left, top, each, 12.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Center))
+                v.col_ix(i, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: left.to_f32(), top: top.to_f32() } }) { mut v =>
+                    let clear = invisible(mut v)
+                    let name = if custom { "Step ${i + 1}" } else { "Edit rhythm step ${i + 1}" }
+                    v.button_box("press", name, px(each), px(row_h), clear, rhythm_ask(.Cycle { at: i }))
+                    v.describe(0, ["Off", "Hit", "Hold", "Accent"][cells[i].to_u64()])
+                    let held = d.rhythm.drawing.is_some()
+                    v.on_input(|move e| {
+                        let column = std.f64.clamp(std.f64.floor((left + e.x.to_f64()) / each), 0.0, columns.to_f64() - 1.0).to_u64()
+                        let row = std.f64.clamp(std.f64.floor((top + e.y.to_f64() - 18.0) / row_h), 0.0, 1.0).to_u64()
+                        match e.kind {
+                            .Down { button: .Left, .. } => .Send(rhythm_ask(.Start { at: i }))
+                            .Move if held => .Send(rhythm_ask(.Extend { at: std.num.min(count - 1, row * columns + column) }))
+                            .Up { .. } if held => .Send(rhythm_ask(.Finish))
+                            .Cancel if held => .Send(rhythm_ask(.Cancel))
+                            _ => .Pass
+                        }
+                    })
+                }
+            }
+        }
+    }
+}

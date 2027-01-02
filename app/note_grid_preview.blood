@@ -1,0 +1,39 @@
+/// A fresh press of the held keys at a step boundary, processed by the note effect itself.
+namespace app;
+
+priv fn grid_keys_now(m: Model) -> Vec<notefx.Event> {
+    let .Some(d) = m.dock else { return [] }
+    let keys: Vec<notefx.Event> = []
+    if m.live_track() == d.track {
+        for i in 0..128u64 { if m.live_play.held[i] {
+            keys.push(notefx.Event { frame: 0, pitch: i.to_u32(), on: true, velocity: m.live_play.velocity })
+        } }
+    }
+    if m.clock.playing {
+        let beat = m.playhead()
+        for c in m.song.project().clips {
+            if c.track != d.track || c.mute.is_some() || c.start > beat || c.start + c.dur <= beat { continue }
+            let at = beat - c.start + c.offset
+            for n in m.song.clip_notes(c.id) ?? [] { if !n.mute && n.start <= at && n.start + n.length > at {
+                keys.push(notefx.Event { frame: 0, pitch: n.pitch.to_u32(), on: true, velocity: n.velocity })
+            } }
+        }
+    }
+    keys
+}
+
+priv fn grid_output(x: session.Device, input: [notefx.Event], start: f64, names: NoteNames) -> str {
+    if !x.on || input.is_empty() { return "" }
+    let .Some(e) = notefx.Effect.new(if x.kind == catalog.NOTE_PATTERN { .Pattern } else { .Rhythm }, 8000.0) else { return "" }
+    for i in 0..x.params.len() { let _ = e.set(i.to_u32(), x.params[i]) }
+    if !e.process(input, notefx.Time { beat: start, playing: true }, 1) { return "" }
+    std.text.join([names.pitch(n.pitch.to_i32()) for n in e.events() if n.on], " ")
+}
+
+// Count the delayed odd step with its preceding even one until it actually starts.
+priv fn grid_step_at(beat: f64, size: f64, feel: f64, swing: f64) -> (f64, f64) {
+    let unit = 4.0 / (1u64 << size.to_u64()).to_f64() * (if feel == 1.0 { 2.0 / 3.0 } else if feel == 2.0 { 1.5 } else { 1.0 })
+    let pair = 2.0 * std.f64.floor(beat / (unit * 2.0))
+    let odd = (pair + 1.0 + swing) * unit
+    if beat >= odd { (pair + 1.0, odd) } else { (pair, pair * unit) }
+}
