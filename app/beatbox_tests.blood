@@ -33,8 +33,9 @@ priv fn choose_beatbox(mut r: Rig, group: u64, drum: str) {
     let _ = r.s.copy_names(mut bytes)
     let found: Option<(f64, f64)> = .None
     for n in r.s.controls {
-        let below = n.y.to_f64() > top + 100.0 && n.x.to_f64() >= left && n.x.to_f64() < left + 60.0
-        if below && spoken_part(bytes, n.value_at, n.value_len) == drum { found = .Some((n.x.to_f64() + n.w.to_f64() / 2.0, n.y.to_f64() + n.h.to_f64() / 2.0)) }
+        // The list opens upwards in a low window. A row of it is lower than a closed select.
+        let row = n.h < 30.0 && (n.x.to_f64() - left).abs() < 60.0
+        if row && spoken_part(bytes, n.value_at, n.value_len) == drum { found = .Some((n.x.to_f64() + n.w.to_f64() / 2.0, n.y.to_f64() + n.h.to_f64() / 2.0)) }
     }
     let .Some((x, y)) = found else { assert false; return }
     r.click(0, x, y)
@@ -167,6 +168,11 @@ test "the cards stand where a dropped hit looks for them, and every group has it
         assert y + bh <= h
         let text = painted_text(r)
         for i in 0..4 { assert text.contains("Group ${i + 1}") }
+        // The open list lies over the cards below it and over the buttons.
+        for (group, drum, place) in [(0u64, "Leave out", 5u64), (3, "Clap", 2), (0, "Snare", 1)] {
+            choose_beatbox(mut r, group, drum)
+            assert r.m.beatboxing.groups[group] == place && r.m.menu is .Beatbox
+        }
     }
 }
 

@@ -71,44 +71,23 @@ fn beatbox_panel(mut v: ui.View<Msg>, m: Model) {
     let .Some(c) = x.of else { return }
     let p = beatbox_plan(m)
     let inner = p.w - 2.0 * BEATBOX_PAD
-    let wide = inner >= 500.0
     over_all(mut v, m) { mut v =>
         box_at(mut v, m, "place", p.x, p.y, p.w, p.h) { mut v =>
-            v.col("beatbox", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(BEATBOX_PAD.to_f32()) }) { mut v =>
-                v.col("head", ui.Box { h: px(BEATBOX_HEAD), gap: 3.0 }) { mut v =>
-                    line(mut v, "title", "Turn into drums", 13.0, ui.FACE_SEMIBOLD, TEXT)
-                    whole_line(mut v, "clip", c.name, 11.0, 0, DIM_TEXT)
-                    let about = if !x.heard { "Listening for hits…" } else if wide { "Listen to each group and choose its drum. Drag a wrong hit from the wave to its group." } else { "Drag a wrong hit from the wave to its group." }
-                    whole_line(mut v, "about", about, 11.0, 0, TEXT)
-                }
-                beatbox_wave(mut v, m, c, inner, p.wave)
-                if x.heard {
-                    v.col("groups", ui.Box { h: .Hug, gap: BEATBOX_GAP.to_f32(), pad: ui.Insets { top: BEATBOX_GAP.to_f32() } }) { mut v =>
-                        for row in 0..(x.groups.len() + p.across - 1) / p.across {
-                            v.row_ix(row, ui.Box { h: px(BEATBOX_CARD_H), gap: BEATBOX_GAP.to_f32() }) { mut v =>
-                                for i in row * p.across..std.num.min(x.groups.len(), (row + 1) * p.across) { beatbox_group(mut v, m, i, p.card) }
-                            }
-                        }
+            v.stack("beatbox", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                placed(mut v, "top", BEATBOX_PAD, BEATBOX_PAD) { mut v =>
+                    v.col("head", ui.Box { h: px(BEATBOX_HEAD), gap: 3.0 }) { mut v =>
+                        line(mut v, "title", "Turn into drums", 13.0, ui.FACE_SEMIBOLD, TEXT)
+                        whole_line(mut v, "clip", c.name, 11.0, 0, DIM_TEXT)
+                        let about = if !x.heard { "Listening for hits…" } else if beatbox_wide(p) { "Listen to each group and choose its drum. Drag a wrong hit from the wave to its group." } else { "Drag a wrong hit from the wave to its group." }
+                        whole_line(mut v, "about", about, 11.0, 0, TEXT)
                     }
-                    v.col("time", ui.Box { h: .Hug, gap: 6.0, pad: ui.Insets { top: 8.0 } }) { mut v =>
-                        v.row("tempo", ui.Box { h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
-                            let caption = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(TEXT)) })
-                            v.text_box("label", "Tempo", px(if wide { 120.0 } else { 70.0 }), px(16.0), caption)
-                            beatbox_choice(mut v, "song", "Of the song", 100.0, !x.spoken, .Spoken { on: false })
-                            if x.bpm > 0.0 { beatbox_choice(mut v, "spoken", "As spoken, ${short_number(x.bpm, 1)}", 130.0, x.spoken, .Spoken { on: true }) }
-                        }
-                        beatbox_slider(mut v, x, std.f64.min(260.0, inner - 190.0))
-                    }
+                    beatbox_wave(mut v, m, c, inner, p.wave)
                 }
-                v.space()
-                let ready = x.heard && x.groups.view_of().any({ d => BEATBOX_DRUMS[d].1 != 0 })
-                v.row("buttons", ui.Box { h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
-                    if x.heard && x.spoken && wide { line(mut v, "note", "The beat is made to fit the tempo of the song.", 11.0, 0, DIM_TEXT) }
-                    v.space()
-                    button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
-                    button(mut v, "apply", "Add drums", if ready { .On } else { .Off }, 90.0, 26.0, false, Msg.Beatbox { msg: .Apply })
-                    v.describe(if ready { 0 } else { ui.DISABLED }, "")
-                }
+                // What is drawn last lies on top, so an open list of drums needs its card at the end. Otherwise the order is that of the Tab key.
+                let open = x.picks.view_of().find_index({ s => s.overlay.open })
+                if open.is_none() { beatbox_cards(mut v, m, p, open) }
+                beatbox_foot(mut v, x, p)
+                if open.is_some() { beatbox_cards(mut v, m, p, open) }
             }
         }
         // The carried hit lies over everything.
@@ -120,10 +99,45 @@ fn beatbox_panel(mut v: ui.View<Msg>, m: Model) {
     }
 }
 
+priv fn beatbox_wide(p: BeatboxPlan) -> bool { p.w >= 530.0 }
+
+priv fn beatbox_cards(mut v: ui.View<Msg>, m: Model, p: BeatboxPlan, open: Option<u64>) {
+    v.stack("groups", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        for i in 0..m.beatboxing.groups.len() { if open != .Some(i) { beatbox_group(mut v, m, p, i) } }
+        if open is .Some(i) { beatbox_group(mut v, m, p, i) }
+    }
+}
+
+priv fn beatbox_foot(mut v: ui.View<Msg>, x: Beatboxing, p: BeatboxPlan) {
+    let inner = p.w - 2.0 * BEATBOX_PAD
+    let wide = beatbox_wide(p)
+    if x.heard {
+        placed(mut v, "time", BEATBOX_PAD, p.h - BEATBOX_PAD - 92.0) { mut v =>
+            v.row("tempo", ui.Box { h: px(30.0), gap: 6.0 }) { mut v =>
+                let caption = v.style(ui.Style { font: ui.Font.sized(11.0, 0), color: .Some(rgb(TEXT)) })
+                v.col("name", ui.Box { w: px(if wide { 120.0 } else { 70.0 }), pad: ui.Insets { top: 3.0 } }) { mut v => v.text_box("label", "Tempo", .Fill, px(16.0), caption) }
+                beatbox_choice(mut v, "song", "Of the song", 100.0, !x.spoken, .Spoken { on: false })
+                if x.bpm > 0.0 { beatbox_choice(mut v, "spoken", "As spoken, ${short_number(x.bpm, 1)}", 130.0, x.spoken, .Spoken { on: true }) }
+            }
+            beatbox_slider(mut v, x, std.f64.min(260.0, inner - 190.0))
+        }
+    }
+    placed(mut v, "end", BEATBOX_PAD, p.h - BEATBOX_PAD - 26.0) { mut v =>
+        let ready = x.heard && x.groups.view_of().any({ d => BEATBOX_DRUMS[d].1 != 0 })
+        v.row("buttons", ui.Box { w: px(inner), h: px(26.0), gap: 8.0, align: .Center }) { mut v =>
+            if x.heard && x.spoken && wide { line(mut v, "note", "The beat is made to fit the tempo of the song.", 11.0, 0, DIM_TEXT) }
+            v.space()
+            button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+            button(mut v, "apply", "Add drums", if ready { .On } else { .Off }, 90.0, 26.0, false, Msg.Beatbox { msg: .Apply })
+            v.describe(if ready { 0 } else { ui.DISABLED }, "")
+        }
+    }
+}
+
 // The number of a group on its colour, so that the colour alone never has to tell.
 priv fn beatbox_badge(mut v: ui.View<Msg>, group: u64, x: f64, y: f64, w: f64, h: f64) {
     block(mut v, x, y, w, h, beatbox_hue(group))
-    write(mut v, "${group + 1}", x, y + (h - 14.0) / 2.0, w, 14.0, 0, ui.Font.aligned(11.0, ui.FACE_BOLD, .Center))
+    write(mut v, "${group + 1}", x, y + (h - 14.0) / 2.0, w, 14.0, TEXT, ui.Font.aligned(11.0, ui.FACE_BOLD, .Center))
 }
 
 priv fn beatbox_hue(group: u64) -> ui.Color { track_colour(BEATBOX_HUES[group % BEATBOX_HUES.len()]) }
@@ -198,19 +212,22 @@ priv fn paint_beatbox(mut v: ui.View<Msg>, m: Model, c: session.Clip, w: f64, h:
     }
 }
 
-priv fn beatbox_group(mut v: ui.View<Msg>, m: Model, i: u64, w: f64) {
+priv fn beatbox_group(mut v: ui.View<Msg>, m: Model, p: BeatboxPlan, i: u64) {
+    let w = p.card
+    let (left, top) = beatbox_card(p, i)
     let x: view Beatboxing = m.beatboxing
-    let theme = pora_theme(m)
+    // PoraUI mixes the ground of the chosen drum from the accent, and blue on that is hard to read in the dark themes.
+    let theme = poraui.theme.Theme { accent: pora(TEXT), ..pora_theme(m) }
     let mine = [k for k in 0..x.hits.len() if x.hits[k].group == i]
-    let over = x.carried is .Some((left, top)) && beatbox_card_at(m, left, top) == .Some(i)
+    let over = x.carried is .Some((at, down)) && beatbox_card_at(m, at, down) == .Some(i)
     let inner = w - 12.0
-    v.stack_ix(i, ui.Box { w: px(w), h: px(BEATBOX_CARD_H) }) { mut v =>
+    at_place(mut v, i, left - p.x - 1.0, top - p.y - 1.0) { mut v => v.stack("group", ui.Box { w: px(w), h: px(BEATBOX_CARD_H) }) { mut v =>
         if over { block(mut v, -3.0, -3.0, w + 6.0, BEATBOX_CARD_H + 6.0, beatbox_hue(i)) }
         poraui.card(mut v, "card", theme, poraui.Card { width: px(w), padding: 6.0, gap: 6.0 }) { mut v =>
             v.row("head", ui.Box { h: px(20.0), gap: 6.0, align: .Center }) { mut v =>
                 v.stack("name", ui.Box { w: px(56.0), h: px(20.0) }) { mut v =>
                     block(mut v, 0.0, 0.0, 56.0, 20.0, beatbox_hue(i))
-                    write(mut v, "Group ${i + 1}", 0.0, 3.0, 56.0, 14.0, 0, ui.Font.aligned(11.0, ui.FACE_BOLD, .Center))
+                    write(mut v, "Group ${i + 1}", 0.0, 3.0, 56.0, 14.0, TEXT, ui.Font.aligned(11.0, ui.FACE_BOLD, .Center))
                 }
                 poraui.chip(mut v, "count", counted(mine.len(), "hit"), theme, poraui.Chip { size: .Sm })
             }
@@ -229,7 +246,7 @@ priv fn beatbox_group(mut v: ui.View<Msg>, m: Model, i: u64, w: f64) {
                 Msg.BeatboxPick { group: i, event }
             }
         }
-    }
+    } }
 }
 
 priv fn beatbox_choice(mut v: ui.View<Msg>, key: str, label: str, w: f64, on: bool, msg: BeatboxMsg) {
