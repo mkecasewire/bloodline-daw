@@ -253,6 +253,8 @@ takes the marks away.
   to the right, a harder hit makes it longer and the pale end shows how much chance can change it. See [Effects](effects.md).
 - **See Step pattern as a wheel.** Click a piece to switch a step. Longer pieces play louder.
   **Turn left** and **Turn right** rotate all the step settings together, including ties and rolls.
+- **Look inside the Piano.** Open the lid and play a note. Turn up **Pedal** and **Ring along** to see related strings
+  move. **Size** lengthens the case and **Soft pedal** shifts the hammers.
 
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
