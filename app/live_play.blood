@@ -251,14 +251,14 @@ pub fn app_live_keys(handle: u64, octave: i32, velocity: f64) -> bool {
     true
 }
 
-/// A key went down or up, on any keyboard.
+/// A key went down or up, on any keyboard, and how hard (0 to 1).
 @export("app_live_note")
-pub fn app_live_note(handle: u64, pitch: u32, on: bool) -> bool {
+pub fn app_live_note(handle: u64, pitch: u32, velocity: f64, on: bool) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     if pitch > 127 { return false }
     s.model.live_play.held[pitch.to_u64()] = on
-    if on { s.model.hear_velocity(s.model.live_play.velocity); s.model.press_style(pitch); s.model.explain_silent_key(pitch) }
+    if on { s.model.hear_velocity(s.model.live_track(), velocity); s.model.press_style(pitch); s.model.explain_silent_key(pitch) }
     if s.model.canon_key(on) || s.model.live_play.on || s.model.panel_keys_h() > 0.0 || s.model.open_drums().is_some() { s.model.stale = true }
     true
 }

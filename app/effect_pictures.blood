@@ -173,6 +173,9 @@ pub fn Model.drag_picture(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) 
 /// What a drag of a handle does, for the line at the bottom.
 pub fn Model.picture_hint(m: Model, index: u32) -> str {
     let kind = if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) { x.kind } else { 0 }
+    if kind == catalog.NOTE_VELOCITY && (index == notefx.STRENGTH_OUT_FROM || index == notefx.STRENGTH_OUT_TO) {
+        return "Drag sideways for how hard you play, up or down for how loud it comes out. Hold Shift first for fine changes."
+    }
     let name = if catalog.param(kind, index) is .Some(p) { std.text.lower(p.name) } else { "" }
     "Drag ${if index == threshold_of(kind) || kind == catalog.GATE { "sideways" } else { "up or down" }} for the $name. Hold Shift first for fine changes."
 }
@@ -213,7 +216,7 @@ priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Devic
             else if x.kind == catalog.NOTE_VELOCITY { velocity_curve_show(mut v, m, x, g.w, g.h) }
             else { draw_rounds(mut v, m, g, x) }
         }
-        if has_levels(x.kind) || x.kind == catalog.NOTE_VELOCITY { v.on_input(|move e| { pointer(m, e, .Curve) }) }
+        if has_levels(x.kind) { v.on_input(|move e| { pointer(m, e, .Curve) }) }
     }
 }
 

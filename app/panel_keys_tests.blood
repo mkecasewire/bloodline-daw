@@ -198,7 +198,7 @@ test "Piccolo starts at C5 with grey keys below and keeps the computer octave un
     assert ((layout >> 49) & 127) == 60 && (layout & 4095) == 0 && (layout & 4096) != 0
     assert app_face_close(h)
     assert app_live_keys(h, 4, 0.8) && app_live_octave(h) == -2
-    assert app_live_note(h, 60, true)
+    assert app_live_note(h, 60, 0.8, true)
     let .Some(after) = std.hot.try_box_take<State>(h) else { assert false; return }
     assert after.model.notice == "Piccolo plays from C5 to C8."
     assert after.model.song.set_device_param(id, 0, 0.0)

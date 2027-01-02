@@ -52,7 +52,7 @@ test "the exports for playing refuse damaged input" {
     assert app_live_track(0) == 0 && app_live_track(h) == 0
     assert app_live_keys(h, 5, 0.5) && !app_live_keys(0, 5, 0.5)
     assert !app_live_keys(h, 10, 0.5) && !app_live_keys(h, -2, 0.5) && !app_live_keys(h, 5, std.f64.NAN)
-    assert app_live_note(h, 127, true) && !app_live_note(h, 128, true) && !app_live_note(0, 1, true)
+    assert app_live_note(h, 127, 1.0, true) && !app_live_note(h, 128, 1.0, true) && !app_live_note(0, 1, 1.0, true) && app_live_note(h, 1, std.f64.NAN, true)
     assert app_live_midi(h, std.bytes.of_str("Keys\nPads")) && !app_live_midi(h, [255u8]) && !app_live_midi(0, [])
     assert app_finger_mode(h, 2) && !app_finger_mode(h, 3) && !app_finger_mode(0, 1)
     let _ = close_surface(h)

@@ -1031,8 +1031,7 @@ pub struct Model {
     pub locked: LockOffer = LockOffer {}
     pub loudness: Option<Loudness> = .None
     pub effect_meters: EffectMeters = EffectMeters {}
-    /// Strengths of the last keys played by hand, oldest first, for the picture of Velocity.
-    pub velocity_heard: Vec<f64> = []
+    pub velocity_heard: VelocityHeard = VelocityHeard {}
     pub learning: NoiseLearning = NoiseLearning {}
     /// The loopers that have memory in the engine.
     pub loops: Vec<LoopNow> = []
