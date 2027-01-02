@@ -52,9 +52,9 @@ priv fn version_row(mut v: ui.View<Msg>, x: Version, writable: bool, state: Vers
             if x.name.is_empty() {
                 label(mut v, "name", x.time, true)
             } else {
-                poraui.badge(mut v, "named", "Pinned", theme, .Accent) { mut v =>
-                    label(mut v, "name", x.name, true)
-                }
+                label(mut v, "name", x.name, true)
+                // Beside the name: a badge lies over what it holds, and would hide a short one.
+                poraui.badge(mut v, "named", "Pinned", theme, .Accent) { mut v => v.row("room", ui.Box { w: px(44.0), h: px(15.0) }) { _ => } }
             }
             if !narrow {
                 v.space()
