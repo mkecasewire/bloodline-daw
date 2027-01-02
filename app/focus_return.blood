@@ -7,9 +7,13 @@ priv struct Opener { id: u64, near: Vec<u64> }
 /// The controls that came with one press or key, and what led there, the last step first: a line of a menu, then the button of that menu.
 priv struct Opening { path: Vec<Opener>, shown: Vec<u64> }
 
+/// A window that still fades in: what was there before it, and what opened it. Until its first frame it has no controls, and nothing has the focus.
+priv struct FadingIn { before: Vec<ui.engine.A11yNode>, from: u64 }
+
 /// The panels and menus that opened last. It belongs to the window.
 pub struct Openings {
     priv list: Vec<Opening> = []
+    priv fading: Option<FadingIn> = .None
     /// What a click beside the panels gave the focus, or 0. It does not keep the focus when a panel closes.
     priv beside: u64 = 0
     /// An open panel went along to the track that was clicked, so the click did not open it.
@@ -32,6 +36,7 @@ pub fn step_app(mut m: Model, mut s: ui.web.Surface<Msg>, now_ns: u64, kind: u32
     if !press && kind != ui.engine.EV_KEY && kind != ui.engine.EV_DOWN && kind != ui.engine.EV_UP { return s.step_with(mut m, now_ns, kind, mods, a, b, draw_either, on) }
     if kind == ui.engine.EV_DOWN { m.pref_pointer(true) }
     let before = s.controls.clone()
+    if m.openings.fading.take() is .Some(f) { let _ = m.openings.note(f.before, before, f.from) }
     // A press through the page names its control, which may not have the focus yet.
     let from = if press { ui.engine.a11y_event_id(ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }).bits }
         else if kind == ui.engine.EV_DOWN { under_pointer(s.controls, a.to_f32() / 16.0, b.to_f32() / 16.0) } else { s.win.focused().bits }
@@ -44,7 +49,10 @@ pub fn step_app(mut m: Model, mut s: ui.web.Surface<Msg>, now_ns: u64, kind: u32
     let to = s.win.focused().bits
     let followed = std.mem.replace(mut m.openings.followed, false)
     if !closes {
-        if !followed { m.openings.note(before, s.controls, from) }
+        if !followed {
+            let came = m.openings.note(before, s.controls, from)
+            if !came && to == 0 && from != 0 { m.openings.fading = .Some(FadingIn { before, from }) }
+        }
         // A button that turned the panel to another track is what opened it now.
         m.openings.beside = if kind != ui.engine.EV_DOWN && kind != ui.engine.EV_UP || panel_track(m) != track && !followed { 0 } else { to }
         return h
@@ -108,10 +116,10 @@ priv fn neighbours(all: [ui.engine.A11yNode], id: u64) -> Vec<u64> {
     [n.1 for n in rest[0..std.num.min(NEIGHBOURS, rest.len())]]
 }
 
-// Remembers what a press or key brought.
-priv fn Openings.note(mut o: Openings, before: [ui.engine.A11yNode], after: [ui.engine.A11yNode], from: u64) {
+// Remembers what a press or key brought. Returns whether that was anything.
+priv fn Openings.note(mut o: Openings, before: [ui.engine.A11yNode], after: [ui.engine.A11yNode], from: u64) -> bool {
     let shown = [n.id for n in after if !before.any({ x => x.id == n.id })]
-    if shown.is_empty() { return }
+    if shown.is_empty() { return false }
     let path: Vec<Opener> = []
     if from != 0 { path.push(Opener { id: from, near: neighbours(before, from) }) }
     if from != 0 && o.opening_of(before, after, from) is .Some(i) {
@@ -119,6 +127,7 @@ priv fn Openings.note(mut o: Openings, before: [ui.engine.A11yNode], after: [ui.
     }
     if o.list.len() >= OPENINGS_KEPT { o.list = [x.clone() for x in o.list[1..]] }
     o.list.push(Opening { path, shown })
+    true
 }
 
 // What brought the control with the focus. Without one, it is what went away just now.

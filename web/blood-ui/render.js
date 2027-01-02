@@ -1635,6 +1635,24 @@ function paintPart(ink, r, scale, state = null) {
   if (state) resetTextState(state)
 }
 
+// Bloodline: what stands between two of these marks is bold. Only the browser knows how wide the letters of its font are.
+const BOLD = '\u0005'
+function paintBold(ink, r, scale, state) {
+  const parts = r.text.split(BOLD)
+  // Letters that join, and those that run to the left, stay in one piece.
+  if (/[\u0590-\u08ff]/.test(r.text)) return paintRun(ink, { ...r, text: parts.join('') }, scale, state)
+  const end = r.x + r.w
+  let x = r.x
+  parts.forEach((text, i) => {
+    if (!text || x >= end) return
+    const face = i % 2 ? FACE.bold : r.face
+    paintRun(ink, { ...r, text, face, x, w: end - x, align: 0 }, scale, state)
+    const font = ink.font = fontOf(face, r.size)
+    if (state) state.font = font
+    x += ink.measureText(text).width * narrowing(ink, font, r.size)
+  })
+}
+
 // Bloodline: cache formatted CSS font strings by exact face and size so repeated text runs do not allocate them.
 const fontCache = new Map()
 function fontOf(face, size) {
@@ -1664,6 +1682,7 @@ function paintRun(ink, r, scale, state = null) {
     return
   }
   if (r.text.includes(PART)) return paintPart(ink, r, scale, state)
+  if (r.text.includes(BOLD)) return paintBold(ink, r, scale, state)
   const { text, face, size, scaleY = 1, align, ink: fill, x, y, w, h, bounds, radii } = r
   // Bloodline: skip zero-alpha text runs and runs clipped wholly out before changing font or measuring.
   if (isTransparentInk(fill)) return

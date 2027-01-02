@@ -628,6 +628,7 @@ export const ACCEPTED = [
   [/^(guide|what is new): Control too small: "Drums, audio clip on Drums/, 'a clip that begins just before the edge of the arrangement shows its first pixels'],
   [/^drum steps: Hard to read: "Melody"/, 'the shadow of the open panel darkens a clip half behind it'],
   [/^(guide|what is new): Controls overlap: .*"(Beats per bar|Play \(Space\)|Stop and return to the start marker|Loop \(Ctrl\+L\)|Metronome|Record|Go to position|Tap)"/, 'the guide takes a part of the width while it is open at large scale'],
+  [/^command search: Controls overlap: "Dismiss dialog"/, 'a click beside the window of PoraUI closes it, so the button for that lies behind the whole window'],
 ]
 
 // OFF_TEXT of app/theme.blood and app/themes.blood.

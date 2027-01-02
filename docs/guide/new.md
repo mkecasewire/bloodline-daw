@@ -175,6 +175,8 @@ takes the marks away.
   side over there, and drag the border on the bar below to keep the lows in the middle. See [stereo](words.md#stereo).
 - **See where the bass is going.** **Bass player** draws its next two bars over the chords, with a button for each style.
   Drag **Busy** and watch the line change. See [Effects on notes](note-effects.md).
+- **Find a command more easily.** Press **Ctrl+K**. Commands, panels, instruments, effects and the parts of your song now stand
+  in groups, the letters you typed are bold, and the keys of a command are at its right. See [Shortcuts](shortcuts.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

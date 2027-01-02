@@ -40,7 +40,8 @@ pub enum Need { Nothing, Selected, Chosen, Clip, Audio, AudioClips, Recording, N
 pub enum Target { Command { name: str }, Track { id: u32 }, Clip { id: u32 }, File { id: u32 }, Jump { text: str }, Question { at: u64 }, Definition { at: u64 }, Sound { of: SoundOf }, Sounds }
 
 /// A line of the results. `side` is its shortcut, or what it is, `why` says what it still needs and `place` where it is in the menus.
-pub struct Found { pub target: Target, pub name: str, pub side: str, pub why: str, pub place: str = "", pub words: str = "" }
+/// `fits` says that it works on what is selected now, and `keyed` that `side` is a shortcut.
+pub struct Found { pub target: Target, pub name: str, pub side: str, pub why: str, pub place: str = "", pub words: str = "", pub fits: bool = false, pub keyed: bool = false }
 
 // What the search can find, with its texts in small letters: `name`, `whole` with the side and a space before each, and `also`
 // for other words.
@@ -54,7 +55,10 @@ pub struct Finder {
     made_at: u64 = 0
     made_files: u64 = 0
     pub found: Vec<Found> = []
+    /// Where each group of them begins.
+    pub titles: Vec<SearchTitle> = []
     pub at: u64 = 0
+    /// The first row that shows, with the titles counted.
     pub top: u64 = 0
     pub used: Vec<Target> = []
 }
@@ -76,10 +80,7 @@ pub enum FindMsg {
     HandBeat { index: u64 }
 }
 
-priv const FIND_W: f64 = 540.0
-priv const FIND_ROWS: u64 = 12
 priv const FIND_SOUNDS: u64 = 8
-priv const SIDE_W: f64 = 220.0
 priv const USED_KEPT: u64 = 20
 priv const LOOSE_QUESTION: u64 = USED_KEPT + 6
 
@@ -875,7 +876,7 @@ pub fn on_find(mut m: Model, move msg: FindMsg, move cmds: ui.Cmds<Msg>) -> ui.C
             m.find.field = ui.TextField {}
             m.sounds_for_search()
             m.look_up()
-            cmds.focus(ui.Id.root().child("root").child("menu").child("place").child("box").child("find").child("text"))
+            cmds.focus(ui.Id.root().child("root").child("menu").child("place").child("panel").child("find").child("bar").child("text"))
         }
         .Typed { change } => if m.menu is .Find {
             let _ = m.find.field.apply_change(change)
@@ -884,8 +885,7 @@ pub fn on_find(mut m: Model, move msg: FindMsg, move cmds: ui.Cmds<Msg>) -> ui.C
         }
         .Step { by } => if m.menu is .Find && !m.find.found.is_empty() {
             m.find.at = std.num.clamp(m.find.at.to_i64() + by, 0, m.find.found.len().to_i64() - 1).to_u64()
-            if m.find.at < m.find.top { m.find.top = m.find.at }
-            if m.find.at >= m.find.top + FIND_ROWS { m.find.top = m.find.at + 1 - FIND_ROWS }
+            m.find.reveal(m.search_rows_shown())
         }
         .Enter => {
             let at = m.find.at
@@ -915,6 +915,7 @@ pub fn on_find(mut m: Model, move msg: FindMsg, move cmds: ui.Cmds<Msg>) -> ui.C
                 m.gather_findable()
                 // Preserve lane order even if a take was chosen recently.
                 m.find.found = [f.found.clone() for f in m.find.all if f.found.target is .Command { .. } && f.name.starts_with("play take ")]
+                m.find.titles.clear()
                 m.find.at = 0
                 m.find.top = 0
             } else {
@@ -922,7 +923,7 @@ pub fn on_find(mut m: Model, move msg: FindMsg, move cmds: ui.Cmds<Msg>) -> ui.C
                 m.sounds_for_search()
                 m.look_up()
             }
-            cmds.focus(ui.Id.root().child("root").child("menu").child("place").child("box").child("find").child("text"))
+            cmds.focus(ui.Id.root().child("root").child("menu").child("place").child("panel").child("find").child("bar").child("text"))
         }
         .HandBeat { index } => add_hand_beat(mut m, index)
         .UseKit { index } => if chosen_track(m) is .Some(id) { use_kit(mut m, id, index) }
@@ -1101,8 +1102,17 @@ priv fn Model.rank_findable(mut m: Model) {
             m.find.found.push(Found { target: .Sounds, name: "All sounds with \"$raw\"…", side: "Find a sound", why: "" })
         }
     }
+    let loose = last.len()
     m.find.found.append_move(last)
     m.find.offer_definition(text)
+    let found = std.mem.replace(mut m.find.found, [])
+    let (lines, titles) = if text.is_empty() {
+        let used: u64 = 0
+        for f in found { if m.find.used.contains(f.target) { used += 1 } else { break } }
+        opening_found(move found, used)
+    } else { grouped_found(move found, loose) }
+    m.find.found = lines
+    m.find.titles = titles
     m.find.at = 0
     m.find.top = 0
 }
@@ -1117,7 +1127,8 @@ pub fn Model.find_again(mut m: Model) {
     let .Some(target) = chosen else { return }
     let .Some(now) = m.find.found.find_index({ f => f.target == target }) else { return }
     m.find.at = now
-    m.find.top = std.num.clamp(top, now + 1 - std.num.min(now + 1, FIND_ROWS), now)
+    m.find.top = top
+    m.find.reveal(m.search_rows_shown())
 }
 
 priv fn findable(m: Model) -> Vec<Found> {
@@ -1128,9 +1139,11 @@ priv fn findable(m: Model) -> Vec<Found> {
     for (name, place) in move menu_paths() { if !paths.contains_str(name) { paths.put(move name, move place) } }
     for c in commands(m) {
         let why = missing(m, c.needs)
+        let why_free = why.is_empty()
         let keys = m.with_own_keys(m.keys_of(c))
-        let side = if !keys.is_empty() { keys } else if c.track && why.is_empty() { target_name(m) } else { "" }
-        all.push(Found { target: .Command { name: c.name.clone() }, name: c.name.clone(), side, why, words: c.words.clone(), place: (paths.get_str(c.name) ?? "").clone() })
+        let keyed = !keys.is_empty()
+        let side = if keyed { keys } else if c.track && why.is_empty() { target_name(m) } else { "" }
+        all.push(Found { target: .Command { name: c.name.clone() }, name: c.name.clone(), side, why, words: c.words.clone(), place: (paths.get_str(c.name) ?? "").clone(), fits: why_free && c.needs.on_selection(), keyed })
     }
     for t in p.tracks {
         let side = if t.kind == session.GROUP { "Group" } else if t.kind == session.RETURN { "Return" } else { "Track" }
@@ -1149,90 +1162,8 @@ priv fn target_name(m: Model) -> str { if m.song.track(chosen_track(m) ?? 0) is 
 
 /// The wheel over the search scrolls its results.
 pub fn Model.wheel_find(mut m: Model, dy: f64) -> bool {
-    let most = std.u64.saturating_sub(m.find.found.len(), FIND_ROWS)
+    let most = std.u64.saturating_sub(m.find.rows(), m.search_rows_shown())
     m.find.top = std.num.min(scrolled(m.find.top, m.wheel_rows(dy, ITEM_H)), most)
     m.stale = true
     true
-}
-
-/// Draws the search.
-pub fn draw_find(mut v: ui.View<Msg>, m: Model) {
-    let h = 62.0 + ITEM_H * FIND_ROWS.to_f64()
-    panel(mut v, m, (m.w - FIND_W) / 2.0, std.f64.min(80.0, m.h / 8.0), FIND_W, h) { mut v =>
-        v.col("find", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(9.0, 0.0) })
-            let spec = ui.FieldSpec { h: px(34.0), style, font: .Some(ui.Font.sized(14.0, 0)) }
-            v.text_field("text", "Find a command, track, clip or audio file", m.find.field, spec, |move change| Msg.Find { msg: .Typed { change } })
-            v.on_key(.Enter, ui.Mods {}, Msg.Find { msg: .Enter })
-            v.on_key(.Escape, ui.Mods {}, Msg.Escape)
-            v.on_key(.Down, ui.Mods {}, Msg.Find { msg: .Step { by: 1 } })
-            v.on_key(.Up, ui.Mods {}, Msg.Find { msg: .Step { by: -1 } })
-            v.on_key(.PageDown, ui.Mods {}, Msg.Find { msg: .Step { by: FIND_ROWS.to_i64() } })
-            v.on_key(.PageUp, ui.Mods {}, Msg.Find { msg: .Step { by: -FIND_ROWS.to_i64() } })
-            v.col("rows", ui.Box { h: px(ITEM_H * FIND_ROWS.to_f64()) }) { mut v =>
-                if m.find.found.is_empty() { empty_search(mut v, m, "Nothing has this in its name.", .Commands) }
-                for i in m.find.top..std.num.min(m.find.found.len(), m.find.top + FIND_ROWS) { found_row(mut v, m.find.found[i], i, i == m.find.at) }
-            }
-            v.stack("foot", ui.Box { h: px(28.0) }) { mut v =>
-                block(mut v, 0.0, 0.0, FIND_W, 1.0, rgb(SOFT_RULE))
-                write(mut v, "Type parts of words, or what is wrong. Up and Down choose, Enter runs it or goes there, Esc closes.", 10.0, 8.0, FIND_W - 20.0, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
-            }
-        }
-    }
-}
-
-// A single left edge for all command labels, even when the command has no icon.
-priv const COMMAND_LEFT: f64 = 28.0
-
-// Use the command name from the table, never a translated or shortened menu label.
-priv fn command_icon(mut v: ui.View<Msg>, name: str, ink: u32) {
-    let action = try { std.text.strip_prefix(name, "Launcher: ")? } catch { NotFound { .. } => name }
-    if action.is_empty() { return }
-    let first = action.split(" ")
-    match first[0] {
-        "Cut" => if !name.starts_with("Cut below") { command_mark(mut v, "scissors", ink) }
-        "Copy" => command_mark(mut v, "copy", ink)
-        "Paste" => command_mark(mut v, "paste", ink)
-        "Duplicate" => command_mark(mut v, "duplicate", ink)
-        "Delete" | "Remove" | "Clear" => command_mark(mut v, "trash", ink)
-        "Split" => command_mark(mut v, "split-clip", ink)
-        "Join" => command_mark(mut v, "merge-files", ink)
-        "Export" => command_mark(mut v, "export", ink)
-        "Import" => command_mark(mut v, "import", ink)
-        "Save" => command_mark(mut v, "save", ink)
-        "Open" => if name.starts_with("Open file") { command_mark(mut v, "folder-open", ink) }
-        "New" => command_mark(mut v, "file-plus", ink)
-        "Undo" => command_mark(mut v, "undo", ink)
-        "Redo" => command_mark(mut v, "redo", ink)
-        "Rename" => command_mark(mut v, "rename", ink)
-        "Colour" => command_mark(mut v, "palette", ink)
-        "Loop" => command_mark(mut v, "repeat", ink)
-        "Mute" => command_mark(mut v, "volume-off", ink)
-        "Freeze" | "Unfreeze" => command_mark(mut v, "snowflake", ink)
-        _ => if name == "Look through Ableton sets…" || name == "Add tracks from a file…" { command_mark(mut v, "import", ink) }
-    }
-}
-
-priv fn command_mark(mut v: ui.View<Msg>, glyph: str, ink: u32) {
-    icon_within(mut v, glyph, COMMAND_LEFT, ITEM_H, 16.0, ink)
-}
-
-priv fn found_row(mut v: ui.View<Msg>, f: Found, at: u64, on: bool) {
-    let side = if f.place.is_empty() { f.side.clone() } else if f.side.is_empty() { f.place.clone() } else { "${f.place} · ${f.side}" }
-    v.stack_ix(at, ui.Box { w: .Fill, h: px(ITEM_H) }) { mut v =>
-        let ink = if on { WHITE } else if f.why.is_empty() { TEXT } else { FILL }
-        let pad = ui.Insets { left: COMMAND_LEFT.to_f32(), top: 0.0, right: SIDE_W.to_f32(), bottom: 0.0 }
-        let style = v.style(ui.Style {
-            bg: .Some(rgb(if on { ON } else { FIELD })), hover_bg: .Some(rgb(if on { ON } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { PANEL }))
-            border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE))
-            color: .Some(rgb(ink)), corners: .Sharp, font: ui.Font.sized(11.0, 0), pad
-        })
-        v.button_box("run", f.name, .Fill, .Fill, style, Msg.Find { msg: .Run { at } })
-        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, if f.why.is_empty() { side } else { f.why })
-        if f.target is .Command { name } { command_icon(mut v, name, ink) }
-        let place = ui.Insets { left: (FIND_W - SIDE_W).to_f32(), top: 0.0, right: 10.0, bottom: 0.0 }
-        let dim = v.style(ui.Style { font: ui.Font.aligned(11.0, 0, .Right), color: .Some(rgb(if on { WHITE } else { DIM_TEXT })), pad: place })
-        v.text_box("side", side, .Fill, .Fill, dim)
-        v.decorative()
-    }
 }
