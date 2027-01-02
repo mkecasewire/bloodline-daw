@@ -176,6 +176,15 @@ test "the label at the pointer names the real level of each source" {
     assert r.controls("Spectrum beside").is_empty() && r.controls("Spectrum fill").is_empty() && r.controls("Spectrum").len() == 2
 }
 
+test "the pointer over the spectrum leaves a menu and a message alone" {
+    let r = Rig.new()
+    on(mut r.m, .MixView { msg: .Toggle }, ui.Cmds.new())
+    r.m.menu = .Groove
+    r.m.notice = "Saved."
+    on(mut r.m, .MixView { msg: .Chart { event: .Inspect { index: 15 } } }, ui.Cmds.new())
+    assert r.m.menu is .Groove && r.m.notice == "Saved."
+}
+
 test "the numbers stay the same when a large view is chosen" {
     let r = Rig.new()
     on(mut r.m, .MixView { msg: .Toggle }, ui.Cmds.new())

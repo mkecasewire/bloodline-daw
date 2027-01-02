@@ -217,6 +217,8 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             else if m.mix_view.open { m.mix_view.open = false }
             else { m.mixer = false }
         }
+        // The pointer moves over the spectrum: that ends no typing, and closes no menu or message.
+        .MixView { msg: .Chart { event } } => if m.drag.is_none() { m.mix_view.spectrum_state.apply(event) }
         .MixView { msg: asked } => if m.drag.is_none() {
             m.notice = ""
             m.finish_edit()
