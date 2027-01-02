@@ -1,0 +1,57 @@
+namespace app;
+
+priv fn patch_show_rig() -> (Rig, u32) {
+    let (r, id) = drawn_sound(catalog.PATCHWORK)
+    r.m.check_watch()
+    (move r, id)
+}
+
+priv fn feed_patch(mut r: Rig, id: u32, values: [f32], n: u64) {
+    for _ in 0..n { assert r.m.measured_effect(id, values) }
+}
+
+test "a slow wave draws its curve from the last three seconds" {
+    let (r, id) = patch_show_rig()
+    let kind = catalog.box_setting(0, 0)
+    let _ = on(mut r.m, .Device { msg: .Set { index: kind, value: catalog.BOX_SLOW.to_f64() } }, ui.Cmds.new())
+    r.m.effect_meters.device = id
+    for i in 0..PATCH_SHOW_KEPT {
+        let wave = (0.5 + 0.5 * std.f64.sin(i.to_f64() * 0.2)).to_f32()
+        let values = [0.0f32; 16]
+        values[0] = wave
+        assert r.m.measured_effect(id, values)
+    }
+    let row = patch_show_row(r.m.effect_meters, 0)
+    assert row.len() == PATCH_SHOW_KEPT
+    let lo = 1.0f32
+    let hi = 0.0f32
+    for y in row { lo = std.f32.min(lo, y); hi = std.f32.max(hi, y) }
+    assert hi - lo > 0.5
+    let .Some(dev) = r.m.song.device(id) else { assert false; return }
+    assert patch_show_reason(r.m, dev.to_owned(), 0).is_empty()
+    r.redraw()
+    assert !r.controls("Box 1 last three seconds").is_empty()
+}
+
+test "a box without a cable stays flat and names the reason" {
+    let (r, id) = patch_show_rig()
+    let kind = catalog.box_setting(0, 0)
+    let _ = on(mut r.m, .Device { msg: .Set { index: kind, value: catalog.BOX_FILTER.to_f64() } }, ui.Cmds.new())
+    r.m.effect_meters.device = id
+    feed_patch(mut r, id, [0.0f32; 16], PATCH_SHOW_KEPT)
+    let row = patch_show_row(r.m.effect_meters, 0)
+    assert row.len() == PATCH_SHOW_KEPT && row.all({ y => y == 0.0 })
+    let .Some(dev) = r.m.song.device(id) else { assert false; return }
+    assert patch_show_reason(r.m, dev.to_owned(), 0) == "no cable"
+    r.m.hover = .PatchShow { id, pad: 0 }
+    r.redraw()
+    assert !r.controls("Box 1 last three seconds, no cable").is_empty()
+}
+
+test "Patchwork memory of the last three seconds has an end" {
+    let (r, id) = patch_show_rig()
+    r.m.effect_meters.device = id
+    feed_patch(mut r, id, [0.2f32; 16], PATCH_SHOW_KEPT + 40)
+    for b in 0..catalog.PATCH_COUNT { assert patch_show_row(r.m.effect_meters, b).len() == PATCH_SHOW_KEPT }
+    assert r.m.effect_meters.patch_rows.len() == catalog.PATCH_COUNT.to_u64()
+}

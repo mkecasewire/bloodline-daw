@@ -39,6 +39,8 @@ pub struct EffectMeters {
     /// Its settings, and the reports since they changed.
     pub settings: Vec<f64> = []
     pub steady: u64 = 0
+    /// Last three seconds of each Patchwork box, the newest last.
+    pub patch_rows: Vec<Vec<f32>> = []
 }
 
 priv fn watch_instrument(kind: u32) -> bool { kind == catalog.PATCHWORK || has_sample_view(kind) }
@@ -70,6 +72,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
         if !m.effect_meters.values.is_empty() {
             m.effect_meters.values = []
             m.effect_meters.recent = []
+            m.effect_meters.patch_rows = []
             m.effect_meters.steady = 0
             m.stale = true
         }
@@ -80,6 +83,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     if found.kind == catalog.PATCHWORK {
         if values.len() != catalog.PATCH_COUNT.to_u64() || !values.all({ y => y >= 0.0 && y <= 4.0 }) { return false }
         m.effect_meters.values = values.to_vec()
+        m.keep_patch_show(values)
         m.stale = true
         return true
     }

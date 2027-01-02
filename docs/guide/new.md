@@ -11,6 +11,7 @@ takes the marks away.
 
 ## January 2027
 
+- **See the last three seconds of every Patchwork box.** Open the window of **Patchwork**. Each box draws what came out of it, cables grow brighter with what runs through them, and a box that has given nothing says why when you point at it. See [Choose an instrument](instruments.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
