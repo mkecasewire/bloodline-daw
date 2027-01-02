@@ -1,0 +1,78 @@
+/// Tests for the look of "Match a song".
+namespace app;
+
+priv fn look_report(eq0: f64, eq3: f64) -> [f64; 30] {
+    [
+        1.0,
+        eq0, 0.0, 0.0, eq3,
+        -18.0, 1.8, 3.0, -1.0, 0.0,
+        1.0, 0.7,
+        -24.0, -22.0, -20.0, -18.0,
+        -20.0, -4.0, 16.0, 0.2, 1.0,
+        -20.0, -22.0, -24.0, -26.0,
+        -14.0, -1.0, 12.0, 0.4, 1.0
+    ]
+}
+
+test "at 0 nothing changes and the difference line stays as it is" {
+    let report = look_report(0.0, 0.0)
+    let left = match_tone_left(report, 0, 4)
+    assert match_tone_span(report, 0, 4) > 1.0
+    assert left[0].abs() > 0.5
+    let r = Rig.new()
+    r.click_on(0, "Project menu")
+    r.click_on(0, "Match a song…")
+    r.m.on_match(.Amount { percent: 0 })
+    assert r.m.match_song.percent == 0
+    r.click_on(0, "Start")
+    assert r.m.effects == [(165, 0.0)]
+    let quiet: [f64; 30] = [
+        0.0,
+        0.0, 0.0, 0.0, 0.0,
+        -18.0, 1.0, 0.0, -1.0, 0.0,
+        1.0, 1.0,
+        -24.0, -22.0, -20.0, -18.0,
+        -20.0, -4.0, 16.0, 0.2, 1.0,
+        -20.0, -22.0, -24.0, -26.0,
+        -14.0, -1.0, 12.0, 0.4, 1.0
+    ]
+    assert r.m.match_report(3, quiet, "")
+    r.redraw()
+    let before = r.m.song.save()
+    r.click_on(0, "Add to Main")
+    assert r.m.song.project().main_effects.len() == 3
+    assert r.m.song.project().main_effects.view_of().all({ d => !d.on })
+    assert r.m.song.undo() && r.m.song.save() == before
+}
+
+test "at 100% the difference line is as flat as the settings can make it" {
+    let report = look_report(3.0, -3.0)
+    let open = match_tone_span(report, 0, 4)
+    let shut = match_tone_span(report, 100, 4)
+    assert shut < open
+    assert shut <= 3.05
+    let mid = match_tone_span(report, 50, 4)
+    assert mid < open && mid > shut
+    assert match_tone_span(report, 100, 0) == 0.0
+}
+
+test "one undo step takes the matched effects off again" {
+    let r = Rig.new()
+    r.click_on(0, "Project menu")
+    r.click_on(0, "Match a song…")
+    r.click_on(0, "100%")
+    r.click_on(0, "Start")
+    assert r.m.match_report(3, look_report(1.5, -1.5), "")
+    r.redraw()
+    r.click_on(0, "Add to Main")
+    assert r.m.song.project().main_effects.len() == 3
+    assert r.m.song.undo()
+    assert r.m.song.project().main_effects.is_empty()
+}
+
+test "loudness, width and how much it moves are yours then theirs" {
+    let lines = match_pair_lines(look_report(0.0, 0.0))
+    assert lines[0].contains("Loudness") && lines[0].contains("yours") && lines[0].contains("theirs")
+    assert lines[1].contains("Width") && lines[1].contains("yours") && lines[1].contains("theirs")
+    assert lines[2].contains("How much it moves") && lines[2].contains("yours") && lines[2].contains("theirs")
+}

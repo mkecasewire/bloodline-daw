@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { QUAD, QUAD_OVERLAY, STRIDE, STROKE, STROKE_KIND } from './blood-ui/abi.js'
+import { QUAD, QUAD_OVERLAY, STRIDE, STROKE, STROKE_KIND, TRI, NO_CLIP } from './blood-ui/abi.js'
 import { createChanges } from './blood-ui/changes.js'
 
 /** A frame of rectangles `[x, y, w, h, ink, shadow]`, texts `[x, y, w, h, text]` and strokes `[kind, numbers from the first point to half the width]`. */
@@ -39,6 +39,20 @@ test('a moved playhead is painted where it was and where it is', () => {
 
 test('an unchanged frame paints nothing', () => {
   assert.deepEqual(after(frame(wave), frame(wave)), [])
+})
+
+test('a moved triangle is painted where it was and where it is', () => {
+  const tri = (x) => {
+    const data = new DataView(new ArrayBuffer(STRIDE.tri))
+    data.setFloat32(TRI.a, x, true); data.setFloat32(TRI.a + 4, 10, true)
+    data.setFloat32(TRI.b, x + 20, true); data.setFloat32(TRI.b + 4, 10, true)
+    data.setFloat32(TRI.c, x + 10, true); data.setFloat32(TRI.c + 4, 30, true)
+    data.setUint32(TRI.clip, NO_CLIP, true)
+    return { ...frame(wave), tris: new Uint8Array(data.buffer), triCount: 1 }
+  }
+  const rects = after(tri(40), tri(50))
+  assert(rects.some((r) => r[0] <= 40 && r[2] >= 60), JSON.stringify(rects))
+  assert(rects.some((r) => r[0] <= 50 && r[2] >= 70), JSON.stringify(rects))
 })
 
 test('what comes or goes in the middle leaves the rest alone', () => {

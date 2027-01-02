@@ -92,8 +92,9 @@ filtering change only what you hear. Recordings and exports never contain the re
 Open the project menu and choose **Finish and share › Match a song…** to bring your mix closer to a built-in
 goal (**Streaming**, **Balanced**, **Warm** or **Bright**) or a finished song from your
 computer. A file opened directly in **Match a song…** is only measured on your computer.
-It is never stored or added to the project. Choose an **Amount** and press **Start** to see what differs in plain words
-and the suggested settings for an equaliser, a [compressor](words.md#compressor) and a [limiter](words.md#limiter).
+It is never stored or added to the project. Choose **How much** and press **Start** to see both tone curves, the
+difference between them, loudness, width and how much the sound moves, and the suggested settings for an equaliser, a
+[compressor](words.md#compressor) and a [limiter](words.md#limiter). The difference gets flatter as **How much** rises.
 
 Use **Hear before** and **Hear after** to compare both versions at the same loudness.
 Click **Add to Main** to place the three [effects](words.md#effect) at the end of **Main** as one undo step. They also set the level, so the
