@@ -2,7 +2,8 @@
 namespace app;
 
 priv fn lyric_header(mut v: ui.View<Msg>, m: Model) {
-    let pages = [poraui.Item { key: name.clone(), label: name.clone() } for name in ["Words", "Times", "Sing"]]
+    // The space after each word keeps its last letter whole.
+    let pages = [poraui.Item { key: name.clone(), label: "$name\u{a0}" } for name in ["Words", "Times", "Sing"]]
     v.row("head", ui.Box { w: .Fill, h: px(36.0), align: .Center, gap: 6.0 }) { mut v =>
         poraui.tabs(mut v, "views", pages, m.lyrics.tab, pora_theme(m), poraui.Tabs { secondary: true, size: .Sm, item_width: 65.0 }) { nav => ask_lyrics(.Page { nav }) }
         v.space()
