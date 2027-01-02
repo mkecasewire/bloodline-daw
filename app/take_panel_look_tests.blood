@@ -4,9 +4,10 @@ test "the Takes panel changes a playing take with the arrows without moving the 
     let (r, _) = take_rig()
     r.m.take_panel.open = true
     r.m.place(2.0, true)
-    let before = r.m.position()
+    let since = r.m.clock.since
     r.key(CTRL, UP_KEY)
-    assert r.m.clock.playing && r.m.position() == before
+    // It goes on from where it was: 2 seconds and the time since then.
+    assert r.m.clock.playing && r.m.clock.since == since && r.m.clock.at == 2.0
     assert r.m.song.clip(r.m.picked[0]) is .Some(c) && c.takes is .Some(t) && t.take == 2
 }
 
