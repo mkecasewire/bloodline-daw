@@ -3803,6 +3803,7 @@ const compareEffects = createComparison(readPlan, () => audio.opened()?.sampleRa
 function onState(state) {
   const { position, time, playing, ringing = false, mixing, peaks, measured, effect, views = [], cuts = new Float64Array(0), loops = new Float64Array(0), latency, launches = new Float64Array(0), switches } = state
   if (!ui || appFailed) return
+  if (state.comparison && ui.exports.app_reference_takes(ui.handle)) matcher.compare(state.comparison)
   if (playing !== songPlaying) activeExport?.worker?.postMessage({ type: 'playing', playing: playing && fewCores })
   songPlaying = playing
   refreshReload()

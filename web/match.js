@@ -234,6 +234,7 @@ export function createMatch({ context, sample, readPlan, readSpan = () => ({}), 
 
   return {
     references: library.perform,
+    compare: library.compare,
     resetReferences: library.reset,
     /** Requests 165 to 167 of the app. */
     perform(effect, argument) {
