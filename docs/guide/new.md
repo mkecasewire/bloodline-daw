@@ -11,6 +11,9 @@ takes the marks away.
 
 ## January 2027
 
+- **Follow a Split through its branches.** Click an effect in a lane to open it. Scroll down a long lane to reach the rest.
+  **On** unmutes a branch and **Alone** solos it. The number is the branch gain. Drag **Border** in the settings to move a crossover.
+
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

@@ -1,0 +1,27 @@
+/// The branch map uses the exact chain order and obeys the same mute and solo rules as playback.
+namespace app;
+
+test "Split chips stay in chain order, empty lanes have none, and clicking a chip opens it" {
+    let r = split_rig()
+    let id = edited(r)
+    let .Some(delay) = r.m.song.add_to_branch(id, 1, catalog.DELAY) else { assert false; return }
+    let .Some(gate) = r.m.song.add_to_branch(id, 1, catalog.GATE) else { assert false; return }
+    let chain = r.m.song.project().tracks[0].effects
+    assert [x.id for x in split_lane(chain, 0, 1)] == [delay, gate]
+    assert split_lane(chain, 0, 2).is_empty()
+    r.redraw()
+    press_on(mut r, "Branch 1, effect 1, Delay", 0)
+    assert edited(r) == delay
+}
+
+test "Split lanes turn pale for mute, another solo and the lowest gain" {
+    let x = new_device(catalog.SPLIT)
+    assert split_lane_ink(x, 0) == LINK
+    x.params[catalog.split_param_of(1, catalog.SPLIT_SOLO)] = 1.0
+    assert split_lane_ink(x, 0) == RULE && split_lane_ink(x, 1) == LINK
+    x.params[catalog.split_param_of(1, catalog.SPLIT_MUTE)] = 1.0
+    assert split_lane_ink(x, 1) == RULE
+    x.params[catalog.split_param_of(1, catalog.SPLIT_SOLO)] = 0.0
+    x.params[catalog.split_param_of(0, catalog.SPLIT_VOLUME)] = catalog.SPLIT_SILENT
+    assert split_lane_ink(x, 0) == RULE
+}
