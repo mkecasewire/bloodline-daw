@@ -11,6 +11,9 @@ takes the marks away.
 
 ## January 2027
 
+- **Compare notes before and after Note length.** The pale bars show the notes you play. Drag the end of a dark bar
+  to change the length of every note. The line counts the notes sounding on each beat. See [Effects](effects.md).
+
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

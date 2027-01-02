@@ -1,0 +1,82 @@
+/// The two rows use the same beats. A drag writes through the ordinary setting gesture.
+namespace app;
+
+priv fn length_notes(keys: [notes.Note], length: f64) -> Vec<notes.Note> {
+    if keys.is_empty() { return [] }
+    let first = keys[0].start
+    let local = [notes.Note { start: n.start - first, ..n } for n in keys]
+    session.play_notes(.Length, local, [length], first, keys[keys.len() - 1].start + length + 0.1)
+}
+
+priv fn length_span(keys: [notes.Note], length: f64) -> f64 {
+    if keys.is_empty() { return 4.0 }
+    let span = 4.0f64
+    for n in keys { span = std.f64.max(span, n.start - keys[0].start + std.f64.max(n.length, length)) }
+    std.f64.ceil(span)
+}
+
+priv fn length_grab(m: Model, device: session.Device, c: Frame, x: f64, y: f64) -> Grab {
+    if !device.on || std.f64.abs(y - c.y - c.h * 0.57) > 12.0 { return .None }
+    let keys = note_picture_keys(m)
+    let scale = c.w / length_span(keys, device.params[0])
+    for n in length_notes(keys, device.params[0]) {
+        if std.f64.abs(x - c.x - (n.start + n.length) * scale) <= HANDLE_NEAR { return .PictureHandle { id: device.id, index: 0 } }
+    }
+    .None
+}
+
+priv fn length_drag(mut m: Model, id: u32, c: Frame, old: f64, d: Drag, t: Touch) {
+    if d.x == t.x { return }
+    let each = length_span(note_picture_keys(m), old) / c.w
+    let want = old + (t.x - d.x) * each * if d.shift { 0.1 } else { 1.0 }
+    let _ = write_setting(mut m, id, 0, std.f64.clamp(three_digits(want), 0.03125, 16.0))
+}
+
+priv fn note_length_bars_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let keys = note_picture_keys(m)
+    let .Some(memo) = v.begin_memo("length-bars", note_picture_stamp(keys, x, w, h)) else { return }
+    let wide = w - PLOT_X - 8.0
+    let high = h - PLOT_Y - 20.0
+    let length = x.params[0]
+    let span = length_span(keys, length)
+    let scale = wide / span
+    let made = if x.on { length_notes(keys, length) } else { [] }
+    let theme = pora_theme(m)
+    let beats = [i.to_f64() for i in 0..span.to_u64() + 1]
+    let data = poraui.ChartData.new([short_number(b, 0) for b in beats], [
+        poraui.ChartSeries { label: "Notes sounding", values: [[n.pitch for n in made if b >= n.start && b < n.start + n.length].len().to_f64() for b in beats], color: .Some(pora(LINK)) }
+    ], .Decimal)
+    v.col("voices", ui.Box { w: px(w), h: px(h), justify: .End }) { mut v =>
+        poraui.line_chart(mut v, "line", "Notes sounding at each beat", data, poraui.ChartState.new(), theme, poraui.Chart {
+            width: w.to_f32(), height: (high * 0.22).to_f32(), axes: false, grid: false, curve: .Step
+            animate: false, legend: false, tooltip: false, disabled: true
+        }) { _ => .Hover { grab: .None } }
+    }
+    let font = ui.Font.sized(11.0, 0)
+    let shown = if !x.on { "Off" } else if keys.is_empty() { "Play a note" } else { "${short_number(length, 3)} beats" }
+    write(mut v, shown, 6.0, 3.0, w - 12.0, 15.0, TEXT, font)
+    for (fraction, label) in [(0.3f64, "In"), (0.57, "Out")] {
+        write(mut v, label, 4.0, PLOT_Y + high * fraction - 7.0, 25.0, 14.0, DIM_TEXT, font)
+    }
+    for i in 0..span.to_u64() + 1 {
+        block(mut v, PLOT_X + i.to_f64() * scale, PLOT_Y + high * 0.19, 1.0, high * 0.49, rgb(RULE))
+    }
+    for n in keys {
+        block(mut v, PLOT_X + (n.start - keys[0].start) * scale, PLOT_Y + high * 0.3 - 6.0, n.length * scale, 12.0, rgb(MAP_VIEW))
+    }
+    for n in made {
+        let end = PLOT_X + (n.start + n.length) * scale
+        let top = PLOT_Y + high * 0.57
+        block(mut v, PLOT_X + n.start * scale, top - 6.0, std.f64.max(1.0, n.length * scale), 12.0, rgb(LINK))
+        block(mut v, end - 2.0, top - 10.0, 4.0, 20.0, rgb(TEXT))
+    }
+    // A readout of the most recent interval. The named Length control remains the keyboard editor.
+    if !made.is_empty() {
+        let n = made[made.len() - 1]
+        v.col("last", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: (PLOT_X - 12.0).to_f32(), top: (PLOT_Y + high * 0.68).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+            poraui.range_slider(mut v, "interval", "Last note in beats", poraui.RangeValue { start: n.start.to_f32(), end: (n.start + n.length).to_f32() }, theme,
+                poraui.RangeSlider { max: span.to_f32(), width: (wide + 24.0).to_f32(), step: 0.0, disabled: true, show_label: false }) { _ => .Hover { grab: .None } }
+        }
+    }
+    v.end_memo(move memo)
+}
