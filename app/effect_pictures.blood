@@ -22,19 +22,26 @@ priv const HIT_BEFORE: f64 = 0.03
 
 /// Whether a drawing stands right of the settings.
 priv fn has_drawing(kind: u32) -> bool {
-    kind == catalog.NOTE_ORNAMENTS || kind == catalog.DUCKER || has_levels(kind) || kind == catalog.DELAY || kind == catalog.REVERB || kind == catalog.SATURATOR
-        || kind == catalog.BITCRUSHER || kind == catalog.TRANSIENT_SHAPER || kind == catalog.STEREO_TOOL || goes_round(kind)
+    kind == catalog.NOTE_ORNAMENTS || kind == catalog.DUCKER || kind == catalog.GATE || has_levels(kind) || kind == catalog.DELAY || kind == catalog.REVERB || kind == catalog.SATURATOR
+        || kind == catalog.BITCRUSHER || kind == catalog.TRANSIENT_SHAPER || kind == catalog.STEREO_TOOL || kind == catalog.SPACE || kind == catalog.VOCODER || kind == catalog.ROTARY || kind == catalog.BODY || goes_round(kind)
+        || kind == catalog.GRAINS
+        || kind == catalog.SPECTRAL
+        || kind == catalog.AROUND
+        || kind == catalog.SINGBACK
+        || kind == catalog.BADLINE
+        || has_amp_glow(kind)
+        || kind == catalog.ENDLESS
 }
 
 /// Whether the picture is the level in against the level out.
 priv fn has_levels(kind: u32) -> bool {
-    kind == catalog.COMPRESSOR || kind == catalog.GATE || kind == catalog.LIMITER || kind == catalog.DE_ESSER
+    kind == catalog.COMPRESSOR || kind == catalog.LIMITER || kind == catalog.DE_ESSER
 }
 
 priv fn goes_round(kind: u32) -> bool { kind == catalog.CHORUS || kind == catalog.FLANGER || kind == catalog.PHASER }
 
 // How wide a picture gets where there is room.
-priv fn picture_most(kind: u32) -> f64 { if has_levels(kind) || kind == catalog.STEREO_TOOL { PICTURE_WISH } else { PICTURE_MOST } }
+priv fn picture_most(kind: u32) -> f64 { if has_levels(kind) || kind == catalog.STEREO_TOOL || kind == catalog.BODY { PICTURE_WISH } else { PICTURE_MOST } }
 
 /// How wide each column of settings is beside a picture; `.None` if the effect has none or the window is too narrow.
 pub fn Model.beside_picture(m: Model, kind: u32, columns: u64) -> Option<f64> {
@@ -93,29 +100,27 @@ priv fn threshold_of(kind: u32) -> u32 {
 /// The setting of the other handle: how strongly the effect turns down. A limiter has none.
 priv fn strength_of(kind: u32) -> Option<u32> {
     if kind == catalog.COMPRESSOR { return .Some(catalog.COMP_RATIO.to_u32()) }
-    if kind == catalog.GATE { return .Some(catalog.GATE_RATIO.to_u32()) }
     if kind == catalog.DE_ESSER { return .Some(catalog.DE_ESS_RANGE.to_u32()) }
     .None
 }
 
-/// How far below its threshold the handle of a gate's ratio lies, in dB.
-priv fn gate_drop(v: [f64]) -> f64 { std.f64.max(8.0, (v[catalog.GATE_THRESHOLD] + 80.0) / 2.0) }
-
 /// Where the handle for the strength is, as the level in and out. It lies on the curve.
 priv fn strength_spot(kind: u32, v: [f64]) -> (f64, f64) {
     let (low, high) = level_range(kind)
-    let at = if kind == catalog.GATE { std.f64.max(low, v[catalog.GATE_THRESHOLD] - gate_drop(v) / v[catalog.GATE_RATIO]) } else { high }
-    (at, std.f64.clamp(at - steady_cut(kind, v, at), low, high))
+    (high, std.f64.clamp(high - steady_cut(kind, v, high), low, high))
 }
 
 /// The handle of the open effect's picture under a point. A press beside the handles brings the threshold there.
 pub fn Model.grab_handle(m: Model, x: f64, y: f64) -> Grab {
     let .Some(d) = m.dock else { return .None }
     let .Some(found) = m.song.device(d.device) else { return .None }
-    if d.instrument || !has_levels(found.kind) { return .None }
+    if d.instrument { return .None }
+    if found.kind == catalog.AROUND { return m.grab_around_head(x, y) }
+    if !(has_levels(found.kind) || found.kind == catalog.GATE) { return .None }
     let device = m.heard(found.to_owned())
     let .Some(c) = m.picture_plot(device) else { return .None }
     if x < c.x - HANDLE_NEAR || x > c.x + c.w + HANDLE_NEAR || y < c.y - HANDLE_NEAR || y > c.y + c.h + HANDLE_NEAR { return .None }
+    if device.kind == catalog.GATE { return .PictureHandle { id: device.id, index: gate_handle(device.params, c, x, y) } }
     if strength_of(device.kind) is .Some(index) {
         let (low, high) = level_range(device.kind)
         let (before, after) = strength_spot(device.kind, device.params)
@@ -130,11 +135,16 @@ pub fn Model.grab_handle(m: Model, x: f64, y: f64) -> Grab {
 pub fn Model.drag_picture(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) {
     let .Some(found) = m.song.device(id) else { return }
     let x = found.to_owned()
+    if x.kind == catalog.AROUND { m.drag_around_head(id, d, t); return }
     let .Some(c) = m.picture_plot(x) else { return }
     let .Some((p, stored)) = m.setting(id, index) else { return }
     let old = m.held_from(m.setting_control(id, index)) ?? stored
     let v = m.heard(x).params.clone()
     v[index.to_u64()] = old
+    if x.kind == catalog.GATE {
+        if gate_dragged(v, index, p.max, c, d, t) is .Some(want) { let _ = write_setting(mut m, id, index, std.f64.clamp(three_digits(want), p.min, p.max)) }
+        return
+    }
     let (low, high) = level_range(x.kind)
     let each = (high - low) / c.w * if d.shift { 0.1 } else { 1.0 }
     let right = (t.x - d.x) * each
@@ -145,10 +155,6 @@ pub fn Model.drag_picture(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) 
         let held = d.shift || std.f64.abs(d.x - from) <= HANDLE_NEAR
         if held && right == 0.0 { return }
         if held { old + right } else { low + (t.x - c.x) * (high - low) / c.w }
-    } else if x.kind == catalog.GATE {
-        if right == 0.0 { return }
-        let drop = gate_drop(v)
-        drop / std.f64.max(drop / p.max, drop / old - right)
     } else {
         if down == 0.0 { return }
         let cut = steady_cut(x.kind, v, high)
@@ -169,18 +175,19 @@ pub fn Model.drag_picture(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) 
 /// What a drag of a handle does, for the line at the bottom.
 pub fn Model.picture_hint(m: Model, index: u32) -> str {
     let kind = if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) { x.kind } else { 0 }
+    if kind == catalog.AROUND { return "Drag to place the sound around the head. Hold Shift first for fine changes." }
     let name = if catalog.param(kind, index) is .Some(p) { std.text.lower(p.name) } else { "" }
-    "Drag ${if index == threshold_of(kind) || kind == catalog.GATE { "sideways" } else { "up or down" }} for the $name. Hold Shift first for fine changes."
+    "Drag ${if index == threshold_of(kind) && kind != catalog.GATE { "sideways" } else { "up or down" }} for the $name. Hold Shift first for fine changes."
 }
 
 // Drawing
 
 /// The box of a picture, with the place of its plot inside.
 @derive(Copy)
-priv struct Plot { w: f64, h: f64, x: f64, y: f64, wide: f64, high: f64, on: bool }
+struct Plot { w: f64, h: f64, x: f64, y: f64, wide: f64, high: f64, on: bool }
 
-priv fn Plot.across(g: Plot, part: f64) -> f64 { g.x + g.wide * std.f64.clamp(part, 0.0, 1.0) }
-priv fn Plot.down(g: Plot, part: f64) -> f64 { g.y + g.high * std.f64.clamp(part, 0.0, 1.0) }
+fn Plot.across(g: Plot, part: f64) -> f64 { g.x + g.wide * std.f64.clamp(part, 0.0, 1.0) }
+fn Plot.down(g: Plot, part: f64) -> f64 { g.y + g.high * std.f64.clamp(part, 0.0, 1.0) }
 
 // A place in the picture of a level in and out.
 priv fn Plot.level_at(g: Plot, kind: u32, before: f64, after: f64) -> (f64, f64) {
@@ -189,27 +196,40 @@ priv fn Plot.level_at(g: Plot, kind: u32, before: f64, after: f64) -> (f64, f64)
 }
 
 // A colour for the result, which is grey while the effect is off.
-priv fn Plot.ink(g: Plot, colour: u32) -> u32 { if g.on { colour } else { BUTTON_EDGE } }
+fn Plot.ink(g: Plot, colour: u32) -> u32 { if g.on { colour } else { BUTTON_EDGE } }
 
 /// Draws the picture of an effect, if it has one and there is room.
 priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Device) {
     let .Some(c) = m.picture_plot(stored) else { return }
-    let x = m.moved(stored)
+    let x = m.moved(if goes_round(stored.kind) { m.heard(stored) } else { stored })
     let g = Plot { w: c.w + PLOT_X + 8.0, h: c.h + PLOT_Y + 20.0, x: PLOT_X, y: PLOT_Y, wide: c.w, high: c.h, on: x.on }
     v.col("picture", ui.Box { w: px(g.w + 12.0), h: .Fill }) { mut v =>
         let bg = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(RULE)), corners: .Sharp, clip_children: true })
         v.stack("box", ui.Box { w: px(g.w), h: px(g.h), style: bg }) { mut v =>
             if x.kind == catalog.NOTE_ORNAMENTS { draw_ornament_line(mut v, m, stored, g.w, g.h); return }
-            v.decorative()
-            if has_levels(x.kind) { draw_levels(mut v, m, g, x, stored) }
+            if x.kind == catalog.VOCODER { draw_vocoder_show(mut v, m, x, g.w, g.h); return }
+            if has_amp_glow(x.kind) { m.amp_glow_show(mut v, stored, g.w, g.h); return }
+            if goes_round(x.kind) { draw_moving_copies(mut v, m, x, g.w, g.h); return }
+            if x.kind != catalog.BADLINE && x.kind != catalog.ENDLESS { v.decorative() }
+            if x.kind == catalog.BODY { draw_wooden_body(mut v, m, x, g.w, g.h); return }
+            if x.kind == catalog.SPACE { draw_space_show(mut v, m, x, g.w, g.h); return }
+            if x.kind == catalog.GATE { draw_gate_marks(mut v, m, stored, g.w, g.h) }
+            else if has_levels(x.kind) { draw_levels(mut v, m, g, x, stored) }
             else if x.kind == catalog.DELAY { draw_echoes(mut v, m, g, x.params) }
             else if x.kind == catalog.REVERB { draw_tail(mut v, m, g, x.params) }
-            else if x.kind == catalog.SATURATOR || x.kind == catalog.BITCRUSHER { draw_wave(mut v, m, g, x) }
+            else if x.kind == catalog.BITCRUSHER { draw_bitcrusher(mut v, m, x, g.w, g.h) }
+            else if x.kind == catalog.SATURATOR { draw_wave(mut v, g, x) }
             else if x.kind == catalog.TRANSIENT_SHAPER { draw_hit(mut v, g, x.params) }
-            else if x.kind == catalog.STEREO_TOOL { draw_width(mut v, g, x.params) }
-            else { draw_rounds(mut v, m, g, x) }
+            else if x.kind == catalog.GRAINS { draw_grain_cloud(mut v, m, x, g.w, g.h) }
+            else if x.kind == catalog.ROTARY { draw_rotary(mut v, m, x, g.w, g.h) }
+            else if x.kind == catalog.SPECTRAL { freeze_field_show(mut v, m, m.heard(stored), g.w, g.h) }
+            else if x.kind == catalog.AROUND { around_head_show(mut v, m, stored, g.w, g.h) }
+            else if x.kind == catalog.SINGBACK { draw_sing_back(mut v, m, x, g.w, g.h) }
+            else if x.kind == catalog.BADLINE { bad_line_words_show(mut v, m, m.heard(stored), g.w, g.h) }
+            else if x.kind == catalog.ENDLESS { draw_endless_ring(mut v, m, stored, g.w, g.h) }
+            else { draw_width(mut v, g, x.params) }
         }
-        if has_levels(x.kind) { v.on_input(|move e| { pointer(m, e, .Curve) }) }
+        if has_levels(x.kind) || x.kind == catalog.AROUND || x.kind == catalog.GATE { v.on_input(|move e| { pointer(m, e, .Curve) }) }
     }
 }
 
@@ -382,30 +402,14 @@ priv fn draw_tail(mut v: ui.View<Msg>, m: Model, g: Plot, p: [f64]) {
 // Full level is a little inside, because the output can go above it.
 priv fn wave_part(value: f64) -> f64 { 0.5 - value * 0.42 }
 
-/// Two periods of a wave before and after the saturator or the bitcrusher.
-priv fn draw_wave(mut v: ui.View<Msg>, m: Model, g: Plot, x: session.Device) {
-    let steps = x.kind == catalog.BITCRUSHER
-    let wave = if steps { fx.picture_crushed(x.params, m.rate()) } else { fx.picture_saturated(x.params, STROKES / 2) }
+/// Two periods of a wave before and after the saturator.
+priv fn draw_wave(mut v: ui.View<Msg>, g: Plot, x: session.Device) {
+    let wave = fx.picture_saturated(x.params, STROKES / 2)
     for (value, text) in [(1.0f64, "0 dB"), (0.0, ""), (-1.0, "0 dB")] { rung(mut v, g, wave_part(value), text) }
     let n = wave.len()
     let last = n - 1
     effect_line(mut v, "before", g, [(g.across(i.to_f64() / 200.0), g.down(wave_part(fx.picture_wave(2.0 * i.to_f64() / 200.0)))) for i in 0..201u64], FILL, 1.0)
-    if steps {
-        // Steps stay sharp as columns, and any number of them fits.
-        let columns = g.wide.to_u64()
-        v.stack("after", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            let was = std.f64.round(g.down(wave_part(wave[0])))
-            let from: u64 = 0
-            for c in 1..columns + 1 {
-                let now = std.f64.round(g.down(wave_part(wave[std.num.min(last, c * n / columns)])))
-                if now == was && c < columns { continue }
-                block(mut v, g.x + from.to_f64(), was - 1.0, (c - from).to_f64(), 2.0, rgb(g.ink(LINK)))
-                block(mut v, g.x + c.to_f64() - 1.0, std.f64.min(was, now) - 1.0, 2.0, std.f64.abs(was - now) + 2.0, rgb(g.ink(LINK)))
-                was = now
-                from = c
-            }
-        }
-    } else { effect_line(mut v, "after", g, [(g.across(i.to_f64() / last.to_f64()), g.down(wave_part(wave[i]))) for i in 0..n], g.ink(LINK), 2.0) }
+    effect_line(mut v, "after", g, [(g.across(i.to_f64() / last.to_f64()), g.down(wave_part(wave[i]))) for i in 0..n], g.ink(LINK), 2.0)
     legend(mut v, g, "Before", "After")
 }
 
@@ -453,44 +457,3 @@ priv fn draw_width(mut v: ui.View<Msg>, g: Plot, p: [f64]) {
 
 // Even steps from 0, or even octaves from anything else.
 priv fn scale_part(value: f64, low: f64, high: f64) -> f64 { if low > 0.0 { 1.0 - std.f64.ln(value / low) / std.f64.ln(high / low) } else { 1.0 - value / high } }
-
-/// How the chorus, flanger or phaser moves on each side: how late the sound is, or which frequencies it takes away.
-priv fn draw_rounds(mut v: ui.View<Msg>, m: Model, g: Plot, x: session.Device) {
-    let p = x.params
-    let bpm = m.tempo_now()
-    let turns = fx.picture_turns(p, bpm)
-    // Beats if it keeps to them, else seconds.
-    let sync = p[catalog.CHORUS_SYNC] >= 0.5
-    let total: f64 = if sync { 8.0 } else { 4.0 }
-    let unit = if sync { 60.0 / bpm } else { 1.0 }
-    if turns * total * unit > 10.0 { total /= 4.0 }
-    for i in 0..5 {
-        let at = total * i.to_f64() / 4.0
-        post(mut v, g, i.to_f64() / 4.0, if i == 4 { if sync { "${short_number(at, 0)} beats" } else { "${short_number(at, 0)} s" } } else if g.wide < 220.0 && i % 2 == 1 { "" } else { short_number(at, 2) })
-    }
-    let phaser = x.kind == catalog.PHASER
-    let marks: Vec<(f64, str)> = if phaser { [(20.0, "20"), (200.0, "200"), (2000.0, "2k"), (20000.0, "Hz")] }
-        else if x.kind == catalog.FLANGER { [(0.25, ""), (0.5, "0.5"), (1.0, "1"), (2.0, "2"), (4.0, "4"), (8.0, "ms")] }
-        else { [(0.0, "0"), (5.0, "5"), (10.0, "10"), (15.0, "15"), (20.0, "ms")] }
-    let (low, high) = (marks[0].0, marks[marks.len() - 1].0)
-    for (value, text) in marks { rung(mut v, g, scale_part(value, low, high), text) }
-    let rate = m.rate()
-    let ahead = p[catalog.CHORUS_SPREAD] / 200.0
-    let steps: u64 = if phaser { 120 } else { STROKES }
-    // Left last, on top.
-    for right in [true, false] {
-        if right && ahead == 0.0 { continue }
-        let lines: Vec<Vec<(f64, f64)>> = []
-        for i in 0..steps + 1 {
-            let part = i.to_f64() / steps.to_f64()
-            let turn = part * total * unit * turns + if right { ahead } else { 0.0 }
-            let values: Vec<f64> = if phaser { fx.picture_notches(p, turn, rate) } else { [fx.picture_lag(x.kind, p, turn, rate)] }
-            for k in 0..values.len() {
-                if lines.len() == k { lines.push([]) }
-                lines[k].push((g.across(part), g.down(scale_part(values[k], low, high))))
-            }
-        }
-        for k in 0..lines.len() { effect_line(mut v, "${if right { "right" } else { "left" }}$k", g, lines[k], if right { FILL } else { g.ink(LINK) }, if right { 1.0 } else { 2.0 }) }
-    }
-    if ahead > 0.0 { legend(mut v, g, "Right", "Left") }
-}

@@ -25,8 +25,21 @@ priv fn ornament_input(m: Model, id: u32) -> Option<notes.Note> {
         if n.length == 0.0 { return .Some(notes.Note { length: std.f64.max(notes.MIN_LENGTH, m.canon_beat() - n.start), ..n }) }
         return .Some(n)
     }
-    let at = m.key_beat()
     let last: Option<notes.Note> = .None
+    let p = m.playing(d.track)
+    if p.now != 0.0 {
+        // The track plays a cell or is stopped, so its clips in the song are silent.
+        if p.now < 1.0 { return .None }
+        let .Some(cell) = m.song.cell_of(p.now.to_u32()) else { return .None }
+        let .Some(c) = cell.clip else { return .None }
+        let at = c.offset + p.progress * c.dur
+        for n in m.song.clip_notes(c.id) ?? [] {
+            if n.mute || n.start < c.offset || n.start > at { continue }
+            if !(last is .Some(prev) && prev.start > n.start) { last = .Some(notes.Note { length: std.f64.min(n.length, c.offset + c.dur - n.start), ..n }) }
+        }
+        return last
+    }
+    let at = m.key_beat()
     for c in m.song.project().clips {
         if c.track != d.track || c.start > at || c.mute.is_some() { continue }
         for n in m.song.placed_notes(c) {
@@ -51,7 +64,8 @@ fn Model.ornament_phrase(m: Model) -> Vec<f64> {
     let .Some(x) = m.song.device(d.device) else { return [] }
     if x.kind != catalog.NOTE_ORNAMENTS { return [] }
     let scale = 60.0 / m.bpm().at(m.key_beat())
-    let out: Vec<f64> = [d.track.to_f64(), 0.0f64]
+    // They have their ornament already. A negative track keeps them from getting it again.
+    let out: Vec<f64> = [-d.track.to_f64(), 0.0f64]
     for n in ornament_sample(m, m.heard(x).params, kind) {
         for a in [n.start * scale, n.length * scale, n.pitch.to_f64(), n.velocity] { out.push(a) }
     }
@@ -96,6 +110,21 @@ priv fn ornament_choices(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f6
     }
 }
 
+/// Where a length lies on the scale of Long from, each doubling as wide as the next: from an eighth of a beat to 16 beats.
+fn ornament_long_part(beats: f64) -> f64 { std.f64.clamp((std.f64.log2(std.f64.max(beats, 0.125)) + 3.0) / 7.0, 0.0, 1.0) }
+
+// A scale from left to right with a line at the limit. What lies right of it gets an ornament, and the last note is a square on it.
+// It is grey while the limit does not count.
+priv fn ornament_gate(mut v: ui.View<Msg>, text: str, left: f64, top: f64, w: f64, limit: f64, note: Option<f64>, counts: bool) {
+    let (x, long) = (left + 8.0, w - 16.0)
+    let at = x + limit * long
+    write(mut v, text, left, top, w, 15.0, if counts { LINK } else { DIM_TEXT }, ui.Font.aligned(10.0, 0, .Center))
+    block(mut v, x, top + 21.0, long, 2.0, rgb(RULE))
+    block(mut v, at, top + 21.0, x + long - at, 2.0, rgb(if counts { LINK } else { BUTTON_EDGE }))
+    block(mut v, at - 1.0, top + 16.0, 2.0, 12.0, rgb(if counts { LINK } else { BUTTON_EDGE }))
+    if note is .Some(part) { block(mut v, x + part * long - 3.0, top + 19.0, 6.0, 6.0, rgb(if counts && part < limit { DIM_TEXT } else { TEXT })) }
+}
+
 priv fn draw_ornament_line(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
     let last = ornament_input(m, x.id)
     let n = last ?? ornament_a()
@@ -117,14 +146,18 @@ priv fn draw_ornament_line(mut v: ui.View<Msg>, m: Model, x: session.Device, w: 
         .with_range(.Some(n.pitch.to_f64() - range), .Some(n.pitch.to_f64() + range))
     let font = ui.Font.aligned(10.0, 0, .Center)
     let info = if last.is_none() { "Example A" } else { m.pitch_text(n.pitch) }
-    write(mut v, "0   ·   ${out.len()} notes   ·   ${short_number(note.length, 2)} beats", 0.0, h - 49.0, w, 15.0, DIM_TEXT, font)
-    write(mut v, "$info   ${short_number(n.length, 2)} beats   ${(n.velocity * 100.0).to_u32()}%", 0.0, h - 33.0, w, 15.0, TEXT, font)
-    write(mut v, "Long from ${short_number(x.params[5], 2)}", 0.0, h - 17.0, w / 2.0, 15.0, if x.params[4] == 1.0 { LINK } else { DIM_TEXT }, font)
-    write(mut v, "Hard from ${(x.params[6] * 100.0).to_u32()}%", w / 2.0, h - 17.0, w / 2.0, 15.0, if x.params[4] == 2.0 { LINK } else { DIM_TEXT }, font)
+    write(mut v, "0   ·   ${out.len()} notes   ·   ${short_number(note.length, 2)} beats", 0.0, h - 61.0, w, 15.0, DIM_TEXT, font)
+    write(mut v, "$info   ${short_number(n.length, 2)} beats   ${(n.velocity * 100.0).to_u32()}%", 0.0, h - 46.0, w, 15.0, TEXT, font)
+    let half = w / 2.0
+    let (long, hard) = (x.params[catalog.ORNAMENT_LONG.to_u64()], x.params[catalog.ORNAMENT_HARD.to_u64()])
+    let when = x.params[catalog.ORNAMENT_WHEN.to_u64()]
+    ornament_gate(mut v, "Long from ${short_number(long, 2)}", 0.0, h - 31.0, half, ornament_long_part(long), if last.is_some() { .Some(ornament_long_part(n.length)) } else { .None }, x.on && when == 1.0)
+    ornament_gate(mut v, "Hard from ${(hard * 100.0).to_u32()}%", half, h - 31.0, half, hard, if last.is_some() { .Some(n.velocity) } else { .None }, x.on && when == 2.0)
     ornament_choices(mut v, m, x, w)
+    let told = "Ornaments over beats. $info, ${short_number(n.length, 2)} beats, ${(n.velocity * 100.0).to_u32()}%: ${out.len()} notes. Long from ${short_number(long, 2)} beats, hard from ${(hard * 100.0).to_u32()}%"
     placed(mut v, "played", 0.0, 41.0) { mut v =>
-        poraui.line_chart(mut v, "steps", "Ornaments over beats", data, poraui.ChartState.new(), pora_theme(m), poraui.Chart {
-            width: w.to_f32(), height: (h - 93.0).to_f32(), axes: false, legend: false, curve: .Step, animate: false, disabled: true, from_zero: false
+        poraui.line_chart(mut v, "steps", told, data, poraui.ChartState.new(), pora_theme(m), poraui.Chart {
+            width: w.to_f32(), height: (h - 104.0).to_f32(), axes: false, legend: false, curve: .Step, animate: false, disabled: true, from_zero: false
         }) { _ => .Hover { grab: .None } }
     }
 }

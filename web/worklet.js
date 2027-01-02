@@ -258,7 +258,7 @@ class Player extends AudioWorkletProcessor {
         return
       case 'live':
         // Heard in the block that comes next.
-        if (this.turned === message.track) {
+        if (this.turned === message.track && !message.past) {
           this.midi = message.midi ?? 0
           x.bl_note_key(handle, message.pitch, message.velocity, message.on)
         } else if (!message.midi) this.key(message.track, message.pitch, message.velocity, message.on)

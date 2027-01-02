@@ -1,0 +1,197 @@
+/// The picture of the gate: the last four seconds as bars, in colour where it was open and grey where it was closed, with the
+/// line at which it opens and the lower one at which it closes. Right of them, on the same scale, what it lets out at each level.
+/// The engine counts the openings and how long they last; see `bl_watched` in docs/architecture.md.
+namespace app;
+
+/// Four seconds of reports, and one. The host sends about 29 in a second.
+pub const GATE_KEPT: u64 = 115
+priv const GATE_SECOND: u64 = 29
+/// More openings than this in a second are a flutter.
+priv const GATE_FLUTTER: f64 = 20.0
+/// Each opening lasts at least as long as Hold, so with this many milliseconds there cannot be more than 20 in a second.
+priv const GATE_CALM_HOLD: f64 = 50.0
+/// The quietest level in the picture, in dB.
+priv const GATE_LOW: f64 = -80.0
+/// The release is over once it turns down as much as it will, but for this, in dB.
+priv const GATE_SHUT: f64 = 1.0
+
+// Where the curve begins in the plot and how wide it is. The bars end a little before it.
+priv fn gate_curve_room(wide: f64) -> (f64, f64) {
+    let w = std.f64.round(std.f64.clamp(wide * 0.26, 44.0, 96.0))
+    (wide - w, w)
+}
+priv const GATE_GAP: f64 = 8.0
+
+// How far below the top of the plot a level lies.
+priv fn gate_y(db: f64, high: f64) -> f64 { high * std.f64.clamp(db / GATE_LOW, 0.0, 1.0) }
+
+/// The level at which an open gate closes.
+pub fn gate_closes(v: [f64]) -> f64 { v[catalog.GATE_THRESHOLD] - v[catalog.GATE_HYSTERESIS] }
+
+/// For each report the loudest sound that came, and what of it went through, both in dB. `.None` is a closed gate. After an
+/// opening the release belongs to it, as long as it turns down less than it will in the end.
+pub fn gate_bars(passed: [Passed], v: [f64]) -> Vec<(f64, Option<f64>)> {
+    let out: Vec<(f64, Option<f64>)> = []
+    let through = false
+    for p in passed {
+        let fading = through && p.cut + GATE_SHUT < steady_cut(catalog.GATE, v, p.before) && p.before - p.cut > GATE_LOW
+        through = p.open > 0.0 || p.openings > 0.0 || fading
+        out.push((p.before, if !through { .None } else if fading && p.open <= 0.0 { .Some(p.before - p.cut) } else { .Some(p.before) }))
+    }
+    out
+}
+
+/// The most openings in one of these seconds, if that is a flutter.
+pub fn gate_flutter(passed: [Passed], v: [f64]) -> Option<u64> {
+    // Reports from before Hold was raised say nothing about it.
+    if v[catalog.GATE_HOLD] >= GATE_CALM_HOLD { return .None }
+    let most: f64 = 0.0
+    let now: f64 = 0.0
+    for i in 0..passed.len() {
+        now += passed[i].openings
+        if i >= GATE_SECOND { now -= passed[i - GATE_SECOND].openings }
+        most = std.f64.max(most, now)
+    }
+    if most > GATE_FLUTTER { .Some(std.f64.round(most).to_u64()) } else { .None }
+}
+
+/// What the slider of Hold says besides its value while the open gate flutters, for those who cannot see the picture.
+pub fn Model.gate_advice(m: Model, x: session.Device, index: u32) -> str {
+    if x.kind != catalog.GATE || index.to_u64() != catalog.GATE_HOLD || m.effect_meters.device != x.id { return "" }
+    if gate_flutter(m.effect_meters.passed, x.params) is .Some(n) { ". ${gate_says(n)} ${GATE_HELPS}" } else { "" }
+}
+
+priv fn gate_says(n: u64) -> str { "It flutters: it opened $n times in a second." }
+priv const GATE_HELPS: str = "Set Hold to 50 ms or more."
+
+// The handles
+
+/// The level at the handle of the ratio. It lies on the curve, and lower with a smaller ratio.
+priv fn gate_ratio_level(v: [f64]) -> f64 { std.f64.max(GATE_LOW, v[catalog.GATE_THRESHOLD] - gate_drop(v) / v[catalog.GATE_RATIO]) }
+
+/// How far below its threshold the sound at the handle of the ratio comes out, in dB.
+priv fn gate_drop(v: [f64]) -> f64 { std.f64.max(8.0, (v[catalog.GATE_THRESHOLD] - GATE_LOW) / 2.0) }
+
+// Where the handle of the ratio is in a plot of this size.
+priv fn gate_ratio_spot(v: [f64], wide: f64, high: f64) -> (f64, f64) {
+    let (x, w) = gate_curve_room(wide)
+    let db = gate_ratio_level(v)
+    (x + w * (1.0 - gate_y(db - steady_cut(catalog.GATE, v, db), 1.0)), gate_y(db, high))
+}
+
+/// The setting under a point of the plot `c`. Just below the line to close it is the hysteresis; a press away from both lines
+/// brings the threshold there.
+pub fn gate_handle(v: [f64], c: Frame, x: f64, y: f64) -> u32 {
+    let (rx, ry) = gate_ratio_spot(v, c.w, c.h)
+    if std.f64.abs(x - c.x - rx) <= HANDLE_NEAR && std.f64.abs(y - c.y - ry) <= HANDLE_NEAR { return catalog.GATE_RATIO.to_u32() }
+    let opens = c.y + gate_y(v[catalog.GATE_THRESHOLD], c.h)
+    let closes = c.y + gate_y(gate_closes(v), c.h)
+    // Where both lines are near, the nearer one. With both in one place, the one on the side of the press.
+    if y > (opens + closes) / 2.0 && y <= closes + HANDLE_NEAR { catalog.GATE_HYSTERESIS.to_u32() } else { catalog.GATE_THRESHOLD.to_u32() }
+}
+
+/// The value of a setting after a drag in the plot `c`, before its limits; `.None` if the press alone changes nothing.
+/// `v` has the settings as they were at the press.
+pub fn gate_dragged(v: [f64], index: u32, most: f64, c: Frame, d: Drag, t: Touch) -> Option<f64> {
+    let up = (d.y - t.y) * -GATE_LOW / c.h * if d.shift { 0.1 } else { 1.0 }
+    let old = v[index.to_u64()]
+    if index.to_u64() == catalog.GATE_THRESHOLD {
+        let held = d.shift || std.f64.abs(d.y - c.y - gate_y(old, c.h)) <= HANDLE_NEAR
+        if !held { return .Some((t.y - c.y) * GATE_LOW / c.h) }
+        return if up == 0.0 { .None } else { .Some(old + up) }
+    }
+    if up == 0.0 { return .None }
+    if index.to_u64() == catalog.GATE_HYSTERESIS { return .Some(old - up) }
+    let drop = gate_drop(v)
+    .Some(drop / std.f64.max(drop / most, drop / old - up))
+}
+
+// Drawing
+
+/// Draws the gate `stored` in a box of `w` by `h`.
+pub fn draw_gate_marks(mut v: ui.View<Msg>, m: Model, stored: session.Device, w: f64, h: f64) {
+    let g = Plot { w, h, x: PLOT_X, y: PLOT_Y, wide: w - PLOT_X - 8.0, high: h - PLOT_Y - 20.0, on: stored.on }
+    let p = stored.params
+    let (curve_x, curve_w) = gate_curve_room(g.wide)
+    let bars_w = curve_x - GATE_GAP
+    for i in 0..5 { rung(mut v, g, i.to_f64() / 4.0, level_name(GATE_LOW * i.to_f64() / 4.0)) }
+    let small = ui.Font.sized(10.0, 0)
+    write(mut v, "4 s ago", g.x, g.h - 17.0, 42.0, 13.0, DIM_TEXT, small)
+    write(mut v, "now", g.x + bars_w - 30.0, g.h - 17.0, 30.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
+    write(mut v, "Out", g.x + curve_x, g.h - 17.0, curve_w, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Center))
+    let passed: [Passed] = if m.effect_meters.device == stored.id { m.effect_meters.passed } else { [] }
+    gate_sparkline(mut v, g, gate_bars(passed, p), bars_w)
+    block(mut v, g.x + curve_x, g.y, 1.0, g.high, rgb(MAP_VIEW))
+    // The lines go through the curve too, which bends there. Their tabs are what one takes hold of.
+    let opens = std.f64.round(g.y + gate_y(p[catalog.GATE_THRESHOLD], g.high))
+    let closes = std.f64.round(g.y + gate_y(gate_closes(p), g.high))
+    // Light edges keep them apart from the bars.
+    for y in [closes, opens] { block(mut v, g.x, y - 1.0, g.wide, 3.0, rgb(FIELD)) }
+    block(mut v, g.x, closes, g.wide, 1.0, rgb(FILL))
+    block(mut v, g.x, opens, g.wide, 1.0, rgb(TEXT))
+    block(mut v, g.x + bars_w - 9.0, opens - 7.0, 9.0, 8.0, rgb(TEXT))
+    block(mut v, g.x + bars_w - 9.0, closes, 9.0, 8.0, rgb(FILL))
+    gate_word(mut v, "Opens", g.x + 3.0, if opens - 16.0 >= g.y { opens - 16.0 } else { opens + 3.0 }, 34.0)
+    if opens - 16.0 >= g.y && closes + 18.0 <= g.y + g.high { gate_word(mut v, "Closes", g.x + 3.0, closes + 3.0, 38.0) }
+    if gate_flutter(passed, p) is .Some(n) { gate_warning(mut v, g, n, p[catalog.GATE_THRESHOLD] > GATE_LOW / 2.0) }
+    else if passed.is_empty() {
+        write(mut v, if stored.on { "Play to see it" } else { "Switched off" }, g.x, g.y + 3.0, bars_w, 14.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Center))
+    }
+    let now = m.moved(stored).params
+    let points: Vec<(f64, f64)> = []
+    for i in 0..81 {
+        let db = GATE_LOW * i.to_f64() / 80.0
+        let out = db - steady_cut(catalog.GATE, now, db)
+        if out >= GATE_LOW { points.push((g.x + curve_x + curve_w * (1.0 - out / GATE_LOW), g.y + gate_y(db, g.high))) }
+    }
+    if points.len() > 1 { effect_line(mut v, "line", g, points, g.ink(LINK), 2.0) }
+    let (rx, ry) = gate_ratio_spot(p, g.wide, g.high)
+    v.stack("spots", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        gate_spot(mut v, g.x + rx, g.y + ry, 13.0, g.ink(LINK), WHITE)
+        if m.level_now(stored) is .Some((before, after)) {
+            gate_spot(mut v, g.x + curve_x + curve_w * (1.0 - gate_y(after, 1.0)), g.y + gate_y(before, g.high), 11.0, WHITE, TEXT)
+        }
+    }
+}
+
+priv fn gate_spot(mut v: ui.View<Msg>, x: f64, y: f64, size: f64, edge: u32, inside: u32) {
+    let (left, top) = (std.f64.round(x) - (size - 1.0) / 2.0, std.f64.round(y) - (size - 1.0) / 2.0)
+    block(mut v, left, top, size, size, rgb(edge))
+    block(mut v, left + 1.0, top + 1.0, size - 2.0, size - 2.0, rgb(inside))
+}
+
+// A word on a ground of its own, to be read over the bars.
+priv fn gate_word(mut v: ui.View<Msg>, text: str, x: f64, y: f64, w: f64) {
+    block(mut v, x, y, w, 13.0, rgb(FIELD))
+    write(mut v, text, x + 2.0, y, w, 13.0, TEXT, ui.Font.sized(10.0, ui.FACE_SEMIBOLD))
+}
+
+// It stands at the top or the bottom, away from the threshold.
+priv fn gate_warning(mut v: ui.View<Msg>, g: Plot, n: u64, low: bool) {
+    let lines: Vec<str> = if g.wide >= 260.0 { [gate_says(n), GATE_HELPS] } else { ["It flutters: it opened", "$n times in a second.", "Set Hold to 50 ms", "or more."] }
+    let tall = 6.0 + 14.0 * lines.len().to_f64()
+    let top = if low { g.y + g.high - tall } else { g.y }
+    block(mut v, g.x, top, g.wide, tall, rgb(FIELD))
+    for i in 0..lines.len() { write(mut v, lines[i], g.x + 4.0, top + 3.0 + 14.0 * i.to_f64(), g.wide - 4.0, 14.0, RED, ui.Font.sized(11.0, ui.FACE_SEMIBOLD)) }
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi: the bars of `sparkline`, here on a fixed scale of levels and with two
+// colours. The newest is at the right.
+priv fn gate_sparkline(mut v: ui.View<Msg>, g: Plot, bars: [(f64, Option<f64>)], w: f64) {
+    let count = std.num.min(bars.len(), GATE_KEPT)
+    let first = GATE_KEPT - count
+    let each = w / GATE_KEPT.to_f64()
+    // Narrow bars stand without a gap.
+    let gap: f64 = if each >= 3.0 { 1.0 } else { 0.0 }
+    for i in 0..count {
+        let (level, through) = bars[bars.len() - count + i]
+        let from = std.f64.round((first + i).to_f64() * each)
+        let wide = std.f64.round((first + i + 1).to_f64() * each) - from - gap
+        let top = std.f64.round(gate_y(level, g.high))
+        block(mut v, g.x + from, g.y + top, wide, g.high - top, rgb(SOFT_RULE))
+        if through is .Some(out) {
+            let y = std.f64.round(gate_y(out, g.high))
+            block(mut v, g.x + from, g.y + y, wide, g.high - y, rgb(g.ink(LINK)))
+        }
+    }
+}

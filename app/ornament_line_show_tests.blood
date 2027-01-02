@@ -18,3 +18,44 @@ test "ornament line leaves a soft short note alone" {
         assert out.len() == 1 && out[0].pitch == 67
     }
 }
+
+// A track with Ornaments, whose panel is open.
+priv fn ornament_rig() -> (Rig, u32, u32) {
+    let r = Rig.new()
+    let track = r.m.song.project().tracks[0].id
+    r.m.song.set_instrument(track, catalog.SYNTH)
+    let id = r.m.song.add_effect(track, catalog.NOTE_ORNAMENTS, 0) ?? 0
+    r.m.dock = .Some(Dock { track, device: id })
+    (move r, track, id)
+}
+
+test "ornament line sends its finished notes past the effects on notes" {
+    let (r, track, _) = ornament_rig()
+    r.m.live_play.ornament.preview = .Some(3)
+    let words = r.m.sound_phrase()
+    // The track is negative: in the effect each of these notes would get a trill of its own.
+    assert words[0] == -track.to_f64() && words.len() > 10
+}
+
+test "ornament line shows the last note of the cell that plays, not of the song" {
+    let (r, track, id) = ornament_rig()
+    assert r.m.song.add_note_clip(track, "Line", 0.0, 4.0, [notes.Note { start: 0.0, length: 1.0, pitch: 60 }]).is_some()
+    let row = r.m.song.add_row("One") ?? 0
+    let cell = r.m.song.set_cell_notes(row, track, "Cell", 4.0, [
+        notes.Note { start: 0.0, length: 1.0, pitch: 72 }
+        notes.Note { start: 2.0, length: 1.0, pitch: 74 }
+    ]) ?? 0
+    r.m.place(0.5, true)
+    let shown: Vec<i32> = []
+    // The song, the cell at its first and second note, and a track that the launcher has stopped.
+    for (now, progress) in [(0.0f64, 0.0f64), (cell.to_f64(), 0.1), (cell.to_f64(), 0.6), (-1.0, 0.0)] {
+        assert r.m.set_playing([track.to_f64(), now, progress, 0.0, 0.0, 0.0])
+        shown.push(if ornament_input(r.m, id) is .Some(n) { n.pitch } else { 0 })
+    }
+    assert shown == [60, 72, 74, 0]
+}
+
+test "ornament line has the scale of lengths from an eighth of a beat to sixteen beats" {
+    assert ornament_long_part(0.125) == 0.0 && ornament_long_part(16.0) == 1.0 && ornament_long_part(0.01) == 0.0
+    assert ornament_long_part(0.5) < ornament_long_part(1.0) && ornament_long_part(1.0) < ornament_long_part(2.0)
+}

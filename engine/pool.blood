@@ -299,6 +299,7 @@ priv fn run_chain(
             if key_of[i] != NO_UNIT {
                 let k = key_of[i]
                 units[slot].device.process_keyed(mut left[at..to], mut right[at..to], keys[k].now.left[at..to], keys[k].now.right[at..to], keys[k].open)
+                if watched { units[slot].device.watch_vocoder(mut watch[0].bands) }
             } else if !units[slot].lead.is_empty() {
                 run_led(mut units[slot], clock, late[i], paces, at, to, mut left, mut right)
             } else if units[slot].kind is catalog.GLITCH | catalog.DUCKER | catalog.FILTER | catalog.TREMOLO | catalog.SHIFTER | catalog.GRAINS | catalog.STEP_FX | catalog.TAPS | catalog.VOWEL | catalog.VOLUME_SHAPE | catalog.DOUBLER | catalog.AROUND | catalog.STOPPER | catalog.ENDLESS | catalog.CROWD {
@@ -316,7 +317,10 @@ priv fn run_chain(
             units[slot].begun = true
             leave_unit(mut units[slot], dry, mut left[at..to], mut right[at..to])
             units[slot].cut = std.num.max(units[slot].cut, units[slot].device.reduction())
-            if watched { leave_watch(mut watch[0], left[at..to], right[at..to], units[slot].device.reduction()) }
+            if watched {
+                leave_watch(mut watch[0], left[at..to], right[at..to], units[slot].device.reduction())
+                if units[slot].device.bad_line_gap() { watch[0].gap = 1.0 }
+            }
         }
         if !forks.is_empty() { end_fork(mut forks, c.limit, slots, mut units, mut watch, mut left[at..to], mut right[at..to]) }
         last = std.num.max(last, sound_end(left[at..to], right[at..to], QUIET))

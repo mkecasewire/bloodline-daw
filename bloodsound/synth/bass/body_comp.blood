@@ -44,25 +44,65 @@ priv fn ub4_bank_mag_db(hz: f64, sr: f64, body_mix: f64) -> f64 {
     clamp_f64(10.0 * std.f64.log10(std.num.max(1.0e-4, pw)), -10.0, 10.0)
 }
 
+priv fn ub4_bank_mag_db_pre(hz: f64, sr: f64, body_mix: f64, tan_fc: [f64]) -> f64 {
+    if !(hz > 5.0) || hz >= 0.48 * sr || body_mix <= 0.0 { return 0.0 }
+    let tf = std.f64.tan(std.f64.PI * hz / sr)
+    let dry_g = 1.0 - 0.22 * body_mix
+    let rl = dry_g; let il: f64 = 0.0
+    let rr = dry_g; let ir: f64 = 0.0
+    for m in 0..UB3_BODY_MODES_N {
+        let tc = tan_fc[m]
+        if !(tc > 0.0) { continue }
+        let k = 1.0 / UB3_BODY_MODES[m][1].to_f64()
+        let u = tf / tc
+        let dr = 1.0 - u * u
+        let di = k * u
+        let den = dr * dr + di * di + 1.0e-24
+        // H_v1(u) = j*u / (dr + j*di) = (u*di + j*u*dr) / den
+        let hr = (u * di) / den
+        let hi = (u * dr) / den
+        let sc = ub4_mode_pol(m) * k * 1.15 * body_mix
+        let gl = UB3_BODY_MODES[m][2].to_f64()
+        let gr = UB3_BODY_MODES[m][3].to_f64()
+        rl += sc * gl * hr; il += sc * gl * hi
+        rr += sc * gr * hr; ir += sc * gr * hi
+    }
+    let pw = 0.5 * (rl * rl + il * il + rr * rr + ir * ir)
+    clamp_f64(10.0 * std.f64.log10(std.num.max(1.0e-4, pw)), -10.0, 10.0)
+}
+
 /// Builds the 224-bin compensated body curve (dB) and its Bode minimum-phase curve (radians).
 priv fn ub4_build_body_tables(rate: SampleRate, nom_mix: f64) -> (Vec<f32>, Vec<f32>) {
-    let sr = rate.hz()
+    (ub4_build_body_curve(rate, nom_mix), ub4_build_body_phase())
+}
+
+priv fn ub4_build_body_phase() -> Vec<f32> {
     let raw: Vec<f32> = Vec.with_capacity(UBD_BODY_BINS)
+    for i in 0..UBD_BODY_BINS { raw.push((UBD_BODY_DB[i].to_f32() - 128.0) * 0.25) }
+    let hi_hz = UBD_BODY_LO_HZ.to_f64() * std.f64.pow(2.0, (UBD_BODY_BINS - 1).to_f64() / UBD_BODY_BPO.to_f64())
+    h2_bode_phase(raw.view_of(), UBD_BODY_LO_HZ.to_f64(), hi_hz)
+}
+
+priv fn ub4_build_body_curve(rate: SampleRate, nom_mix: f64) -> Vec<f32> {
+    let sr = rate.hz()
+    let tan_fc: Vec<f64> = Vec.with_capacity(UB3_BODY_MODES_N)
+    for m in 0..UB3_BODY_MODES_N {
+        let fc = UB3_BODY_MODES[m][0].to_f64()
+        let qv = UB3_BODY_MODES[m][1].to_f64()
+        tan_fc.push(if fc > 10.0 && fc < 0.45 * sr && qv > 0.1 { std.f64.tan(std.f64.PI * fc / sr) } else { 0.0 })
+    }
     let comp: Vec<f32> = Vec.with_capacity(UBD_BODY_BINS)
     for i in 0..UBD_BODY_BINS {
         let hz = UBD_BODY_LO_HZ.to_f64() * std.f64.pow(2.0, i.to_f64() / UBD_BODY_BPO.to_f64())
         let bd = (UBD_BODY_DB[i].to_f32() - 128.0) * 0.25
-        raw.push(bd)
         // Average 3 sub-bin points across each 1/24-oct bin so narrow high-Q modes don't spike.
-        let m0 = ub4_bank_mag_db(hz * 0.9904, sr, nom_mix)
-        let m1 = ub4_bank_mag_db(hz, sr, nom_mix)
-        let m2 = ub4_bank_mag_db(hz * 1.0097, sr, nom_mix)
+        let m0 = ub4_bank_mag_db_pre(hz * 0.9904, sr, nom_mix, tan_fc.view_of())
+        let m1 = ub4_bank_mag_db_pre(hz, sr, nom_mix, tan_fc.view_of())
+        let m2 = ub4_bank_mag_db_pre(hz * 1.0097, sr, nom_mix, tan_fc.view_of())
         let sub = (0.25 * m0 + 0.50 * m1 + 0.25 * m2).to_f32()
         comp.push(bd - sub)
     }
-    let hi_hz = UBD_BODY_LO_HZ.to_f64() * std.f64.pow(2.0, (UBD_BODY_BINS - 1).to_f64() / UBD_BODY_BPO.to_f64())
-    let ph = h2_bode_phase(raw.view_of(), UBD_BODY_LO_HZ.to_f64(), hi_hz)
-    (comp, ph)
+    comp
 }
 
 /// Linearly samples a 224-bin log-spaced LUT (24 bins/oct from 28 Hz).
