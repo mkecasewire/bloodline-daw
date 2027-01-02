@@ -63,6 +63,8 @@ test "a canon line begins anew after a pause, and its picture is empty when all 
 
 test "keys held by hand turn around the key that the line began with" {
     let (r, p) = canon_rig(1.0, [])
+    r.m.track = .Some(r.m.song.project().tracks[0].id)
+    r.m.picked = []
     r.m.live_play.held[60] = true
     r.m.canon_key(true)
     r.m.clock.now += 500_000_000
@@ -80,12 +82,12 @@ test "the picture of a canon takes the notes of the cell that plays, and none wh
     let (r, _) = canon_rig(0.0, canon_scale_up(8))
     let track = r.m.song.project().tracks[0].id
     r.m.place(session.beats_to_seconds(5.1, r.m.bpm()), true)
-    assert note_picture_song(r.m).keys.len() == 6
+    assert canon_song(r.m).keys.len() == 6
     assert r.m.set_playing([track.to_f64(), -1.0, 0.0, 0.0, 0.0, 0.0])
-    assert note_picture_song(r.m).keys.is_empty()
+    assert canon_song(r.m).keys.is_empty()
     assert r.m.set_playing([])
     assert r.m.song.set_track_mute(track, true)
-    assert note_picture_song(r.m).keys.is_empty()
+    assert canon_song(r.m).keys.is_empty()
 }
 
 test "the mark of a fitted canon note names its own key, not that of another in the chord" {

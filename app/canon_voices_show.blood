@@ -7,6 +7,34 @@ priv const CANON_BEATS: f64 = 4.0
 /// The line that the voices follow now. `shown` is where its keys begin: what lies before only says how the line began.
 struct CanonKeys { keys: Vec<notes.Note> = [], shown: f64 = 0.0, now: f64 = 0.0, place: session.CanonPlace = .Song }
 
+/// The notes that the effect has had up to now, in order, and the beat that is now. They are all of them, from the first one of the track:
+/// the plan, too, runs a track through its effects from there, wherever playback begins.
+struct CanonSong { keys: Vec<notes.Note> = [], now: f64 = 0.0, cell: bool = false }
+
+/// The notes of the song, or of the cell that the track plays. None while the track is stopped or silent.
+priv fn canon_song(m: Model) -> CanonSong {
+    let out = CanonSong { now: m.key_beat() }
+    let .Some(d) = m.dock else { return out }
+    let .Some(t) = m.song.track(d.track) else { return out }
+    let state = m.playing(d.track)
+    if m.clock.playing && (state.now < 0.0 || !m.song.project().audible(t)) { return out }
+    if m.clock.playing && state.now > 0.0 {
+        out.cell = true
+        if m.song.cell_of(state.now.to_u32()) is .Some(c) && c.clip is .Some(x) {
+            out.now = state.progress * x.dur
+            out.keys = m.song.thrown_cell_notes(x)
+        }
+    } else {
+        for c in m.song.project().clips {
+            if c.track == d.track && c.mute.is_none() && c.start <= out.now { out.keys.append_move(m.song.thrown_notes(c)) }
+        }
+    }
+    let now = out.now
+    out.keys.retain({ n => n.start <= now })
+    out.keys.sort_by { a, b => if a.start == b.start { a.pitch.cmp(b.pitch) } else { a.start.cmp(b.start) } }
+    out
+}
+
 // The place of the first note of the last line: the effect begins a new one after a pause.
 priv fn canon_begins(keys: [notes.Note]) -> u64 {
     let (first, up) = (0u64, std.f64.INFINITY)
@@ -19,8 +47,9 @@ priv fn canon_begins(keys: [notes.Note]) -> u64 {
 }
 
 priv fn canon_line_now(m: Model) -> CanonKeys {
-    if !some_held(m) {
-        let song = note_picture_song(m)
+    // Keys that play another track do not go through this effect.
+    if !some_held(m) || !(m.dock is .Some(d) && d.track == m.live_track()) {
+        let song = canon_song(m)
         let keys = song.keys[canon_begins(song.keys)..].to_vec()
         return CanonKeys { shown: if keys.is_empty() { 0.0 } else { keys[0].start }, keys, now: song.now, place: if song.cell { .Cell } else { .Song } }
     }
