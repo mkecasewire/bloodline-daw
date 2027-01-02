@@ -175,6 +175,15 @@ priv fn rotary_reset(mut u: Rotary) {
     glide_to(mut u.mic_dist, u.mic_dist.target, 0)
 }
 
+/// Numbers of `Device.rotors`.
+pub const ROTORS: u64 = 4
+
+/// Where the horn and the drum point, in turns from 0 to 1, and how fast they turn now, in turns a second. 0 is halfway
+/// between the microphones; from there they turn towards the left one. Nothing for other effects.
+pub fn Device.rotors(d: Device) -> Option<[f64; 4]> {
+    if d.unit is .Rotary(u) { .Some([u.horn_phase, u.drum_phase, u.horn_speed, u.drum_speed]) } else { .None }
+}
+
 @budget(max_heap_allocs: 0)
 priv fn rotary_process(mut u: Rotary, mut left: [f32], mut right: [f32]) {
     let sr = u.rate

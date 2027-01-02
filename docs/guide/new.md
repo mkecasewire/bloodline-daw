@@ -11,6 +11,9 @@ takes the marks away.
 
 ## January 2027
 
+- **See the horn and the drum of a Rotating speaker turn.** Two discs beside its settings show where each points and how
+  fast it turns, so you can watch them speed up and slow down between **Slow** and **Fast**. See [Effects](effects.md).
+
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

@@ -1,0 +1,169 @@
+/// The picture of the rotating speaker: the horn and the drum from above, each where it points now and as fast as it turns now.
+/// The engine reports both about 30 times a second (`fx.Device.rotors`); in between they turn on at the reported speed.
+namespace app;
+
+/// What the engine last said about the open rotating speaker, and where the picture is by now.
+@derive(Copy)
+pub struct RotaryShow {
+    pub device: u32 = 0
+    /// Where the horn and the drum point, in turns from halfway between the microphones towards the left one.
+    pub at: [f64; 2] = [0.0, 0.0]
+    /// Turns in a second.
+    pub speed: [f64; 2] = [0.0, 0.0]
+    /// Both as reported, and the seconds since then.
+    told: [f64; 2] = [0.0, 0.0]
+    age: f64 = 0.0
+    /// The speaker turns. In silence the engine lets it rest, and so does the picture.
+    pub turns: bool = false
+}
+
+// Reports come a little unevenly. A small difference is made up for softly, a larger one at once.
+priv const ROTARY_JUMP: f64 = 0.15
+priv const ROTARY_SOFTLY: f64 = 0.25
+// Without a report for this long, in seconds, nothing is known about the speaker.
+priv const ROTARY_SILENCE: f64 = 0.25
+// The end of the needles' scale, in turns a second. The fastest setting is 10.
+priv const ROTARY_MOST: f64 = 10.0
+// From the first speed on the pattern blurs, and at the second nothing of it is left to seem to stand or to turn backwards.
+priv const ROTARY_BLURS: f64 = 3.0
+priv const ROTARY_BLURRED: f64 = 5.0
+
+/// Whether these are the numbers of `fx.Device.rotors`.
+priv fn rotary_numbers(more: [f32]) -> bool {
+    more.len() == fx.ROTORS && more[..2].all({ x => x >= 0.0 && x <= 1.0 }) && more[2..].all({ x => x >= 0.0 && x <= ROTARY_MOST.to_f32() })
+}
+
+/// Takes the report about a rotating speaker.
+fn Model.hear_rotary(mut m: Model, x: session.Device, more: [f32]) {
+    if x.kind != catalog.ROTARY || !rotary_numbers(more) { return }
+    let s = m.rotary
+    let told = [more[0].to_f64(), more[1].to_f64()]
+    let known = s.device == x.id
+    s.turns = known && told != s.told && (more[2] > 0.0 || more[3] > 0.0)
+    for i in 0..2u64 {
+        let error = std.f64.rem_euclid(told[i] - s.at[i] + 0.5, 1.0) - 0.5
+        s.at[i] = if s.turns && std.f64.abs(error) <= ROTARY_JUMP { std.f64.rem_euclid(s.at[i] + ROTARY_SOFTLY * error, 1.0) } else { told[i] }
+        s.speed[i] = more[2 + i].to_f64()
+    }
+    s.device = x.id
+    s.told = told
+    s.age = 0.0
+    m.rotary = s
+}
+
+/// Turns the open speaker on by `s` seconds.
+pub fn Model.turn_rotary(mut m: Model, s: f64) {
+    if !m.rotary.turns { return }
+    m.rotary.age += s
+    if m.effect_meters.device != m.rotary.device || m.effect_meters.values.is_empty() || m.rotary.age > ROTARY_SILENCE {
+        m.rotary.turns = false
+        m.stale = true
+        return
+    }
+    for i in 0..2u64 { m.rotary.at[i] = std.f64.rem_euclid(m.rotary.at[i] + m.rotary.speed[i] * s, 1.0) }
+    if m.rotary_flies() { m.stale = true }
+}
+
+/// Whether the picture needs every frame. With less motion it has needles, which change with the reports.
+pub fn Model.rotary_flies(m: Model) -> bool { m.rotary.turns && !m.prefs.calm }
+
+/// How fast the horn and the drum of this device turn now, in turns a second.
+pub fn Model.rotary_speed(m: Model, x: session.Device) -> [f64; 2] { if m.rotary.device == x.id && m.rotary.turns { m.rotary.speed } else { [0.0, 0.0] } }
+
+/// How much of the pattern is blurred at a speed, from 0 to 1.
+pub fn rotary_blur(speed: f64) -> f64 { std.f64.clamp((speed - ROTARY_BLURS) / (ROTARY_BLURRED - ROTARY_BLURS), 0.0, 1.0) }
+
+// Drawing
+
+// Ahead is up, and the turns go to the left. Arcs of a canvas begin at the right and go to the right.
+priv fn rotary_angle(turn: f64) -> f32 { (-std.f64.TAU * (0.25 + turn)).to_f32() }
+priv fn rotary_spot(x: f64, y: f64, turn: f64, far: f64) -> (f64, f64) { (x - far * std.f64.sin(std.f64.TAU * turn), y - far * std.f64.cos(std.f64.TAU * turn)) }
+
+/// Draws the speaker of a device in a box of this size: the horn left, the drum right.
+priv fn draw_rotary(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let speed = m.rotary_speed(x)
+    let at = if m.rotary.device == x.id { m.rotary.at } else { [0.0f64, 0.0] }
+    // Room for the microphones around the discs and for a line of text below them.
+    let drum = std.f64.max(12.0, std.f64.min((h - 58.0) / 2.0, (w - 112.0) / 3.4))
+    let sizes = [0.7 * drum, drum]
+    let space = (w - 2.0 * (sizes[0] + sizes[1])) / 4.0
+    let middles = [space + sizes[0], w - space - sizes[1]]
+    let y = (h - 6.0) / 2.0
+    let half = x.params[4] / 720.0
+    let calm = m.prefs.calm
+    let on = x.on
+    for i in 0..2u64 {
+        let (cx, r, turn, fast) = (middles[i], sizes[i], at[i], speed[i])
+        v.canvas_static(["horn", "drum"][i], ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
+            let middle = ui.canvas.Pt.new(cx.to_f32(), y.to_f32())
+            rotary_hypnotic_pattern(mut c, middle, r, if calm { 0.0 } else { turn }, if calm { 0.0 } else { rotary_blur(fast) }, on)
+            if calm { rotary_needle(mut c, cx, y, r, fast, on) } else { rotary_cone(mut c, middle, r + 12.0, turn, fast, on) }
+        })
+        v.stack_at("names", i, ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            let words = if fast > 0.0 { "${short_number(fast, if fast < 2.0 { 2 } else { 1 })} Hz" } else { "at rest" }
+            write(mut v, "${["Horn", "Drum"][i]} $words", cx - 60.0, h - 17.0, 120.0, 13.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Center))
+            if calm {
+                for (turns, text) in [(0.0f64, "0"), (5.0, "5"), (10.0, "10")] { rotary_letter(mut v, text, rotary_spot(cx, y, rotary_dial(turns), r + 9.0), 16.0) }
+                return
+            }
+            // The microphones, nearer or further as their distance is set.
+            let far = r + 9.0 + 8.0 * x.params[5] / 100.0
+            if far * std.f64.sin(std.f64.TAU * half) < 6.0 { rotary_letter(mut v, "L R", rotary_spot(cx, y, 0.0, far), 30.0) }
+            else {
+                rotary_letter(mut v, "L", rotary_spot(cx, y, half, far), 16.0)
+                rotary_letter(mut v, "R", rotary_spot(cx, y, -half, far), 16.0)
+            }
+        }
+    }
+}
+
+priv fn rotary_letter(mut v: ui.View<Msg>, text: str, at: (f64, f64), w: f64) {
+    write(mut v, text, at.0 - w / 2.0, at.1 - 7.0, w, 13.0, TEXT, ui.Font.aligned(10.0, ui.FACE_SEMIBOLD, .Center))
+}
+
+// Where the rotor points, as a soft cone. What it passes in one picture at 60 a second is filled evenly.
+priv fn rotary_cone(mut c: ui.canvas.Ctx, middle: ui.canvas.Pt, r: f64, turn: f64, speed: f64, on: bool) {
+    let copies = 1 + std.f64.ceil(speed).to_u64() / 2
+    let ink = rgb(if on { LINK } else { BUTTON_EDGE }).with_alpha((0.14 / copies.to_f64()).to_f32())
+    for n in 0..copies {
+        let a = rotary_angle(turn - speed / 60.0 * n.to_f64() / copies.to_f64())
+        for wide in [0.5f32, 0.42, 0.34, 0.26, 0.18] { c.arc(middle, 0.0, a - wide, a + wide, ui.canvas.StrokeStyle { width: 2.0 * r.to_f32(), ink }) }
+    }
+}
+
+// The needle stands left for no turns and right for ten a second.
+priv fn rotary_dial(turns: f64) -> f64 { 0.3 - 0.6 * std.f64.min(1.0, turns / ROTARY_MOST) }
+priv fn rotary_needle(mut c: ui.canvas.Ctx, x: f64, y: f64, r: f64, speed: f64, on: bool) {
+    let (ax, ay) = rotary_spot(x, y, rotary_dial(speed), r)
+    c.line(ui.canvas.Pt.new(x.to_f32(), y.to_f32()), ui.canvas.Pt.new(ax.to_f32(), ay.to_f32()), ui.canvas.StrokeStyle { width: 3.0, ink: rgb(if on { TEXT } else { BUTTON_EDGE }) })
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi: `hypnotic_pattern`, here in any size and at a given turn.
+// Each rib is an arc instead of a triangle, because our drawing on Canvas 2D has no triangles. `blur` of it gives way to what the
+// eye sees of a fast turn: every rib all the way round, in the colour that its four inks have together.
+priv fn rotary_hypnotic_pattern(mut c: ui.canvas.Ctx, middle: ui.canvas.Pt, size: f64, turn: f64, blur: f64, on: bool) {
+    let petals: u64 = 8
+    let ribs: u64 = 12
+    let inks = if on { [rgb(LINK), rgb(FILL), rgb(TEXT), rgb(ON_EDGE)] } else { [rgb(BUTTON_EDGE), rgb(FILL), rgb(BUTTON_EDGE), rgb(RULE)] }
+    let all = ui.Color.mix_srgb(ui.Color.mix_srgb(inks[0], inks[1], 0.5), ui.Color.mix_srgb(inks[2], inks[3], 0.5), 0.5)
+    let round = std.f64.TAU.to_f32()
+    let hub = 0.08 * size
+    // The longest rib ends at 0.7 of the way that its petal could go.
+    let reach = (size - hub) / 0.7
+    c.arc(middle, 0.0, 0.0, round, ui.canvas.StrokeStyle { width: (2.0 * size).to_f32(), ink: rgb(MAP_VIEW) })
+    for petal in 0..petals {
+        // The even and the odd petals are two sorts, so two of them stand for all when blurred.
+        let a = rotary_angle(turn + petal.to_f64() / petals.to_f64())
+        for rib in 0..ribs {
+            let (f0, f1) = (rib.to_f64() / ribs.to_f64(), (rib + 1).to_f64() / ribs.to_f64())
+            let amp = 0.45 + 0.55 * std.f64.sin((f0 + (petal % 2).to_f64() * 0.5) * std.f64.PI)
+            let (r0, r1) = (hub + f0 * reach * amp, hub + f1 * reach * amp)
+            if amp <= 0.0 { continue }
+            let (far, width) = (((r0 + r1) / 2.0).to_f32(), (r1 - r0).to_f32())
+            let strong = 0.35 + 0.55 * f0
+            if blur < 1.0 { c.arc(middle, far, a - round / petals.to_f32(), a, ui.canvas.StrokeStyle { width, ink: inks[(petal + rib / 3) % 4].with_alpha((strong * (1.0 - blur)).to_f32()) }) }
+            if blur > 0.0 && petal < 2 { c.arc(middle, far, 0.0, round, ui.canvas.StrokeStyle { width, ink: all.with_alpha((0.5 * strong * blur).to_f32()) }) }
+        }
+    }
+    c.arc(middle, 0.0, 0.0, round, ui.canvas.StrokeStyle { width: (2.0 * hub).to_f32(), ink: ui.Color.mix_srgb(inks[2], inks[0], 0.5) })
+}
