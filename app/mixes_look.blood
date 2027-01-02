@@ -24,8 +24,39 @@ priv fn mix_date(kept: u64) -> str {
 }
 
 priv fn mix_diffs_line(m: Model) -> str {
-    let bits = m.song.mix_bits(m.mixing.side_a, m.mixing.other)
+    let bits = m.song.mix_bits_for(m.mixing.side_a, m.mixing.other, m.mixing.volumes, m.mix_tracks())
     if bits.is_empty() { "Nothing differs." } else { std.text.join(bits, ", ") }
+}
+
+// Reserve space for the comparison, Stop and the scroll buttons outside the list.
+priv fn mix_room(m: Model) -> f64 { if m.mixing.stage is .Idle { 166.0 } else { 360.0 } }
+
+priv fn mix_visible(m: Model) -> u64 {
+    std.f64.max(1.0, std.f64.floor((m.h - STATUS_H - 8.0 - mix_room(m)) / (MIX_CARD_H + 6.0))).to_u64()
+}
+
+fn Model.scroll_mixes(mut m: Model, by: i64) {
+    let last = std.u64.saturating_sub(m.song.mixes().len(), mix_visible(m))
+    m.mixing.first = std.num.min(last, scrolled(std.num.min(last, m.mixing.first), by))
+    m.stale = true
+}
+
+priv fn mix_bounds(m: Model, count: u64) -> (f64, f64, f64, f64) {
+    let cards = if count == 0 { MIX_ROW_H } else { std.num.min(count, mix_visible(m)).to_f64() * (MIX_CARD_H + 6.0) }
+    let h = cards + mix_room(m)
+    let w = std.f64.min(MIXES_W, std.f64.max(260.0, m.w - 16.0))
+    let left = std.f64.max(0.0, m.w - HEADS_W - w - 10.0)
+    let top = std.f64.clamp(m.h - STATUS_H - h - 8.0, 0.0, LANES_Y + 6.0)
+    (left, top, w, h)
+}
+
+fn Model.wheel_mixes(mut m: Model, x: f64, y: f64, dy: f64) -> bool {
+    if !m.mixing.open || !(m.menu is .None) { return false }
+    let (left, top, w, h) = mix_bounds(m, m.song.mixes().len())
+    if x < left || x >= left + w || y < top || y >= top + h { return false }
+    let rows = m.wheel_rows(dy, MIX_CARD_H)
+    if rows != 0 { m.scroll_mixes(rows) }
+    true
 }
 
 /// Draws the panel beside the main track. Everything around it stays in use.
@@ -33,14 +64,14 @@ pub fn draw_mixes(mut v: ui.View<Msg>, m: Model) {
     if !m.mixing.open { return }
     let x = m.mixing
     let all = m.song.mixes()
-    let n = all.len().to_f64()
-    let cards = if all.is_empty() { MIX_ROW_H } else { n * MIX_CARD_H + (n - 1.0) * 6.0 }
+    let visible = mix_visible(m)
+    let start = std.num.min(x.first, std.u64.saturating_sub(all.len(), visible))
+    let end = std.num.min(all.len(), start + visible)
     let comparing = !(x.stage is .Idle)
-    let h = cards + if comparing { 268.0 } else { 124.0 }
-    let w = std.f64.min(MIXES_W, std.f64.max(260.0, m.w - 16.0))
+    let (left, top, w, h) = mix_bounds(m, all.len())
+    let cards = h - mix_room(m)
     let over = v.style(ui.Style { overlay: true, blocks_input: false })
-    let left = std.f64.max(0.0, m.w - HEADS_W - w - 10.0)
-    let pad = ui.Insets { left: left.to_f32(), top: std.f64.clamp(m.h - STATUS_H - h - 8.0, 0.0, LANES_Y + 6.0).to_f32(), right: 0.0, bottom: 0.0 }
+    let pad = ui.Insets { left: left.to_f32(), top: top.to_f32(), right: 0.0, bottom: 0.0 }
     v.stack("mixes", ui.Box { w: .Fill, h: .Fill, style: over, pad }) { mut v =>
         let frame = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(DETAIL_RULE)), corners: .Sharp, pad: ui.Insets.all(1.0), overlay: true, blocks_input: true })
         v.stack("box", ui.Box { w: px(w), h: px(h), style: frame }) { mut v =>
@@ -72,7 +103,14 @@ pub fn draw_mixes(mut v: ui.View<Msg>, m: Model) {
                 if comparing { mix_ab(mut v, m) }
                 v.col("list", ui.Box { h: px(cards), gap: 6.0 }) { mut v =>
                     if all.is_empty() { whole_line(mut v, "none", "Keep a mix, go on working, and click its name to have it back.", 11.0, 0, TEXT) }
-                    for (id, name) in all { mix_card(mut v, m, id, name) }
+                    for i in start..end { mix_card(mut v, m, all[i].0, all[i].1) }
+                }
+                if all.len() > visible {
+                    v.row("scroll", ui.Box { h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
+                        button(mut v, "previous", "Earlier mixes", if start > 0 { .Plain } else { .Off }, 98.0, 24.0, false, ask_mix(.Scroll { forward: false }))
+                        whole_line(mut v, "range", "${start + 1}–$end of ${all.len()}", 11.0, 0, DIM_TEXT)
+                        button(mut v, "next", "Later mixes", if end < all.len() { .Plain } else { .Off }, 98.0, 24.0, false, ask_mix(.Scroll { forward: true }))
+                    }
                 }
                 if comparing { mix_bar(mut v, m) }
             }
@@ -141,7 +179,7 @@ priv fn mix_bar(mut v: ui.View<Msg>, m: Model) {
         .Measuring => "Measuring how loud both are…"
         _ => if !x.even { "As they are: equally loud is off." } else if x.levels is .Some((own, its)) { if std.f64.min(own, its) > 0.994 { "Both are equally loud as they are." } else { "Equally loud: ${if own < its { other_name } else { "“$name”" }} is ${short_number(-20.0 * std.f64.log10(std.f64.min(own, its)), 1)} dB lower." } } else { "Not equally loud: there was no sound to measure here." }
     }
-    v.col("bar", ui.Box { h: px(36.0), gap: 5.0 }) { mut v =>
+    v.col("bar", ui.Box { h: px(46.0), gap: 5.0 }) { mut v =>
         whole_line(mut v, "state", text, 11.0, 0, TEXT)
         v.row("sides", ui.Box { h: px(24.0), gap: 8.0 }) { mut v =>
             button(mut v, "end", "Stop", .Plain, 50.0, 24.0, false, ask_mix(.End))

@@ -15,6 +15,7 @@ priv const MIX_SILENT: f64 = -70.0
 @derive(Copy)
 pub enum MixMsg {
     Toggle
+    Scroll { forward: bool }
     Keep
     Use { id: u32 }
     Compare { id: u32 }
@@ -45,6 +46,7 @@ priv enum MixStage { Idle, Measuring, Comparing, Exporting }
 @derive(Copy)
 pub struct Mixing {
     pub open: bool = false
+    first: u64 = 0
     /// Only the volumes of a mix are taken over, or only those of the selected tracks.
     volumes: bool = false
     some: bool = false
@@ -94,6 +96,10 @@ pub fn Model.on_mixes(mut m: Model, msg: MixMsg, move cmds: ui.Cmds<Msg>) -> ui.
     if msg is .Ignore { return cmds }
     m.finish_edit()
     m.check_mix()
+    if msg is .Scroll { forward } {
+        m.scroll_mixes(if forward { 1 } else { -1 })
+        return cmds
+    }
     if msg is .Heard { event } {
         if m.mixing.stage is .Comparing {
             let items = m.mix_hear_items()
@@ -111,7 +117,9 @@ pub fn Model.on_mixes(mut m: Model, msg: MixMsg, move cmds: ui.Cmds<Msg>) -> ui.
     }
     if msg is .Even { on } {
         m.mixing.even = on
-        if m.mixing.stage is .Comparing { m.hear_mix(m.mixing.hears) }
+        if m.mixing.stage is .Comparing {
+            if on && m.mixing.levels.is_none() { m.refresh_mix_pair() } else { m.hear_mix(m.mixing.hears) }
+        }
         return cmds
     }
     if msg is .Side { other } {
@@ -130,7 +138,7 @@ pub fn Model.on_mixes(mut m: Model, msg: MixMsg, move cmds: ui.Cmds<Msg>) -> ui.
             if m.song.project().tracks.is_empty() { m.notice = "Add a track first."; return cmds }
             if m.song.mixes().len() >= session.MAX_MIXES { m.notice = "A song keeps up to ${session.MAX_MIXES} mixes. Delete one first."; return cmds }
             // Its name is there to be typed over.
-            if m.song.keep_mix_at(m.next_mix_name(), m.mix_wall()) is .Some(id) { m.start_edit(.Mix { id }) } else { m.notice = "The settings of the plugins need too much room for another mix." }
+            if m.song.keep_mix_at(m.next_mix_name(), m.mix_wall()) is .Some(id) { m.scroll_mixes(session.MAX_MIXES.to_i64()); m.start_edit(.Mix { id }) } else { m.notice = "The settings of the plugins need too much room for another mix." }
         }
         .Use { id } => {
             if m.no_mix_tracks() { return cmds }
@@ -156,7 +164,7 @@ pub fn Model.on_mixes(mut m: Model, msg: MixMsg, move cmds: ui.Cmds<Msg>) -> ui.
         }
         .Rename { id } => m.start_edit(.Mix { id })
         .Delete { id } => if m.song.delete_mix(id) { m.notice = "Deleted a mix. Undo brings it back." }
-        .End | .Hear { .. } | .Ignore | .Side { .. } | .Even { .. } | .Heard { .. } => ()
+        .Scroll { .. } | .End | .Hear { .. } | .Ignore | .Side { .. } | .Even { .. } | .Heard { .. } => ()
     }
     cmds
 }
@@ -198,16 +206,26 @@ priv fn Model.pick_mix_side(mut m: Model, other: bool) {
     let at = ids.find_index({ x => x == now }) ?? 0
     let next = ids[(at + 1) % ids.len()]
     if other { m.mixing.other = next } else { m.mixing.side_a = next }
-    if m.mixing.side_a == m.mixing.other && m.mixing.other != 0 {
-        let again = (ids.find_index({ x => x == next }) ?? 0) + 1
-        m.mixing.other = ids[again % ids.len()]
+    if m.mixing.side_a == m.mixing.other {
+        if other { m.mixing.side_a = now } else { m.mixing.other = now }
     }
-    if !(m.mixing.stage is .Idle | .Exporting) && m.mixing.other != 0 {
-        m.mixing.levels = .None
-        let measure = m.mixing.even && !m.song.project().clips.is_empty()
-        if m.trying_mix() { m.song.restart(); m.song.turn_down(1.0) } else { m.start_job(if measure { .Measuring } else { .Comparing }) }
-        if measure && m.trying_mix() { m.mixing.stage = .Measuring; m.mixing.turn = std.u32.wrapping_add(m.mixing.turn, 1); m.mixing.span = .Some(m.mix_span()); m.ask(MIX_JOB, 0.0) }
-        else if m.mixing.stage is .Comparing { m.hear_mix(m.mixing.hears) }
+    m.refresh_mix_pair()
+}
+
+// Invalidate both gains, including when either side is the song as it is now.
+priv fn Model.refresh_mix_pair(mut m: Model) {
+    if !m.trying_mix() || m.mixing.stage is .Exporting { return }
+    m.mixing.levels = .None
+    let _ = m.song.restart()
+    m.song.turn_down(1.0)
+    if m.mixing.even && !m.song.project().clips.is_empty() {
+        m.mixing.stage = .Measuring
+        m.mixing.turn = std.u32.wrapping_add(m.mixing.turn, 1)
+        m.mixing.span = .Some(m.mix_span())
+        m.ask(MIX_JOB, 0.0)
+    } else {
+        m.mixing.stage = .Comparing
+        m.hear_mix(m.mixing.hears)
     }
 }
 
@@ -218,7 +236,7 @@ priv fn Model.no_mix_tracks(mut m: Model) -> bool {
     none
 }
 
-priv fn Model.mix_tracks(m: Model) -> Option<Vec<u32>> { if m.mixing.some { .Some(m.chosen_tracks()) } else { .None } }
+fn Model.mix_tracks(m: Model) -> Option<Vec<u32>> { if m.mixing.some { .Some(m.chosen_tracks()) } else { .None } }
 
 /// The name of a mix.
 pub fn Model.mix_name(m: Model, id: u32) -> str {

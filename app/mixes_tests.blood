@@ -167,3 +167,55 @@ test "every mix is asked for at its place, whole, and the song is as before" {
     assert r.m.show_mix(1) && gain_at(r.m, 0) == 0.5 && r.m.show_mix(2) && gain_at(r.m, 0) == 0.25
     assert r.m.end_mix_job([]) && r.m.song.save() == before && !r.m.trying_mix()
 }
+
+test "the last of sixteen mixes and Stop are reachable in a low window" {
+    let r = two_mixes()
+    for i in 2..17u64 { assert r.m.song.keep_mix("Mix $i").is_some() }
+    r.m.h = 600.0
+    r.s = ui.web.Surface.open<Msg>(1440.0, 600.0, false)
+    r.redraw()
+    r.press_button("Compare")
+    assert r.m.end_mix_job([-10.0, -11.0])
+    r.redraw()
+    let (x, y, _, _) = r.control("Later mixes")
+    assert r.m.wheel(x + 4.0, y + 4.0, 0.0, 2000.0, 0)
+    r.redraw()
+    for name in ["Use the mix Mix 16", "Stop"] {
+        let (_, top, _, h) = r.control(name)
+        assert top >= 0.0 && top + h <= r.m.h
+    }
+    r.press_button("Stop")
+    assert !r.m.song.in_trial()
+    r.redraw()
+    r.press_button("Use the mix Mix 16")
+    assert r.m.notice.contains("Mix 16")
+}
+
+test "mix comparison tracks sends by id even with two identical names" {
+    let r = Rig.new()
+    let first = r.m.song.project().tracks[0].id
+    let second = r.m.song.project().tracks[1].id
+    assert r.m.song.rename_track(first, "Voice") && r.m.song.rename_track(second, "Voice")
+    let bus = r.m.song.add_return("Space") ?? 0
+    assert r.m.song.set_track_pan(second, 0.5)
+    let a = r.m.song.keep_mix("Dry") ?? 0
+    assert r.m.song.set_send(second, bus, 0.4)
+    let b = r.m.song.keep_mix("Wet") ?? 0
+    assert r.m.song.mix_bits(a, b) == ["Voice send"]
+    assert r.m.song.mix_bits_for(a, b, true, .None).is_empty()
+    assert r.m.song.rename_track(first, "New voice")
+    assert r.m.song.mix_bits(b, 0).is_empty()
+}
+
+test "turning on equal loudness later measures again also when B is the current song" {
+    let r = two_mixes()
+    r.m.mixing.even = false
+    r.press_button("Compare")
+    assert r.m.mixing.stage is .Comparing && r.m.mix_job().is_empty()
+    let _ = on(mut r.m, ask_mix(.Even { on: true }), ui.Cmds.new())
+    assert r.m.mixing.stage is .Measuring && r.m.mix_job().contains("\"places\":[0,1]")
+    assert r.m.end_mix_job([-10.0, -16.0])
+    let _ = on(mut r.m, ask_mix(.Side { other: true }), ui.Cmds.new())
+    assert r.m.mixing.levels.is_none() && r.m.mixing.stage is .Measuring
+    assert r.m.mix_job().contains("\"places\":[1,0]")
+}
