@@ -48,8 +48,8 @@ test "a CLAP plugin stands beside its VST3 version, each with its kind, and the 
     assert r.m.set_plugins(std.bytes.of_str("[{\"id\":\"$vst\",$rest},{\"id\":\"$clap\",$rest}]"))
     r.click_on(0, "+ Add")
     r.click_on(0, "Plugin…")
-    assert r.controls("Air, Studio").len() == 2
-    assert plugin_format(vst) == "VST3" && plugin_format(clap) == "CLAP"
+    assert [x.1.clone() for x in spoken_controls(r) if x.0 == "Air, Studio"] == ["VST3", "CLAP"]
+    assert r.controls("Select Air, Studio, CLAP").len() == 1
     // Old VST2 settings go to the VST3 version only.
     assert r.m.vst.replacement("", "Air", "Studio", false) == vst
     // The arrows say which of the two it is.

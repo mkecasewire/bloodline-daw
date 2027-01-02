@@ -85,6 +85,11 @@ const madeUpDriver = `(() => {
   }
   window.endDriver = () => { window.Worker = Real; companion?.onerror?.() }
 })()`
+// The same companion with plugins and a file that failed, for the plugin list.
+const madeUpPlugins = madeUpDriver.replace('plugins: [], failed: []', `plugins: ${JSON.stringify([
+  { id: '434C4150' + '0'.repeat(24), name: 'Air Delay', vendor: 'Studio', instrument: false, kind: 'Delay', version: '1.0' },
+  { id: '1'.repeat(32), name: 'Air Delay', vendor: 'Studio', instrument: false, kind: 'Delay', version: '1.0' },
+])}, failed: [{ file: 'Broken.vst3', why: 'not a VST3 file' }]`)
 // A file of settings, dropped on the page.
 const settingsFile = `(async () => {
   const { writeSettings } = await import('./settings-file.js')
@@ -290,7 +295,7 @@ export const PANELS = [
   panel('my sounds', 'My sounds…'),
   panel('sounds of a DX7', { drop: fileURLToPath(new URL('../fuzz/sample.syx', import.meta.url)) }),
   panel('missing plugins', 'Missing plugins…'),
-  panel('plugin list', 'Add effect: Plugin…'),
+  { name: 'plugin list', open: [{ run: madeUpPlugins }, 'Add effect: Plugin…', shows('Select Air Delay v1.0, Studio, Delay, CLAP')], after: [{ run: 'endDriver()' }] },
   panel('finish for release', 'Finish for release…'),
   { name: 'finish for release, done', open: ['Finish for release…', { click: 'Start' }, ...Array(6).fill(shows('Hear after')), { click: 'MP3' }, { click: 'Save MP3' }, { run: 'new Promise((done) => setTimeout(done, 5000))' }], after: ['Finish for release…', { click: 'Change settings' }, { press: 'Escape' }] },
   { name: 'record the synth', open: [{ run: synthReturn }], after: [] },

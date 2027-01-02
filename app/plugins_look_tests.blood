@@ -66,12 +66,12 @@ test "plugin Enter follows favourites and selection by pointer without adding th
 test "a plugin skipped by maker folding is not selected and another file cannot mark Air as failed" {
     let r = effects_rig()
     assert r.m.set_plugins(std.bytes.of_str(r#"[{"id":"A1","name":"Air","vendor":"A","instrument":false},{"id":"B2","name":"Studio","vendor":"B","instrument":false}]"#))
-    r.m.prefs.failed = ["Airwindows: did not load"]
+    r.m.prefs.failed = ["Airwindows: did not load: error 5"]
     r.click_on(0, "+ Add")
     r.click_on(0, "Plugin…")
     let items = plugin_look_items(r.m)
     assert items[0].key == "A1" && !items[0].disabled && items[0].detail.is_empty()
-    assert items[2].key == "fail:Airwindows" && items[2].detail == "did not load"
+    assert items[2].key == "fail:Airwindows" && items[2].detail == "did not load: error 5"
     r.click_on(0, "By maker")
     r.click_on(0, "▾ A")
     assert plugin_look_items(r.m)[r.m.vst.browser.at].key == "B2"
@@ -88,4 +88,34 @@ test "a plugin stays chosen when its star moves it, so pressing again takes its 
     assert plugin_starred(r.m, "A1") && plugin_starred(r.m, "B2")
     r.click_on(0, "Starred")
     assert plugin_starred(r.m, "A1") && !plugin_starred(r.m, "B2")
+}
+
+test "Enter on a button of the plugin list presses that button, and in the search field adds the plugin" {
+    let r = effects_rig()
+    assert r.m.set_plugins(std.bytes.of_str(r#"[{"id":"A1","name":"Air","vendor":"A","instrument":false}]"#))
+    r.click_on(0, "+ Add")
+    r.click_on(0, "Plugin…")
+    r.tab_to("By maker")
+    r.key(0, 13.0)
+    assert r.m.menu is .Plugins && r.m.vst.browser.order is .Maker
+    r.tab_to("Cancel")
+    r.key(0, 13.0)
+    assert r.m.menu is .None && r.m.vst.browser.marks.recent.is_empty()
+    r.click_on(0, "+ Add")
+    r.click_on(0, "Plugin…")
+    r.key(0, 13.0)
+    assert r.m.menu is .None && r.m.vst.browser.marks.recent == ["A1"]
+}
+
+test "in a narrow window every button of the plugin list is inside it" {
+    let r = effects_rig()
+    assert r.m.set_plugins(std.bytes.of_str(r#"[{"id":"A1","name":"Air","vendor":"A","instrument":false}]"#))
+    r.click_on(0, "+ Add")
+    r.click_on(0, "Plugin…")
+    r.m.w = 390.0
+    r.redraw()
+    for name in ["All", "Hidden", "By name", "By maker", "By kind", "Select Air, A", "Hide", "Cancel"] {
+        let (x, _, w, _) = r.controls(name)[0]
+        assert x >= 0.0 && x + w <= 390.0
+    }
 }

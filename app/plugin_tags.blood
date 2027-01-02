@@ -201,17 +201,23 @@ priv fn Known.plugin_label(x: Known, order: PluginOrder) -> str {
 
 priv fn browse_action(move action: PluginAction) -> Msg { Msg.Plugin { msg: .Browse { action } } }
 
-priv fn plugin_filters(mut v: ui.View<Msg>, b: PluginBrowser) {
+// In a narrow window the order stands below what is shown.
+priv fn plugin_filters(mut v: ui.View<Msg>, b: PluginBrowser, narrow: bool) {
     v.row("sort", ui.Box { h: px(24.0), gap: 4.0 }) { mut v =>
         for (which, label, width) in [(PluginView.All, "All", 42.0f64), (.Stars, "Favourites", 80.0), (.Recent, "Last ten", 70.0), (.Hidden, "Hidden", 62.0)] {
             button(mut v, label, label, if b.show == which { .On } else { .Plain }, width, 24.0, false, browse_action(.Show { which }))
             v.describe(if b.show == which { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Show plugins")
         }
         v.space()
-        for (order, label) in [(PluginOrder.Name, "By name"), (.Maker, "By maker"), (.Kind, "By kind")] {
-            button(mut v, label, label, if b.show is .Recent { .Off } else if b.order == order { .On } else { .Plain }, 72.0, 24.0, false, browse_action(.Order { order }))
-            v.describe(if b.order == order && !(b.show is .Recent) { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Group plugins")
-        }
+        if !narrow { plugin_orders(mut v, b) }
+    }
+    if narrow { v.row("order", ui.Box { h: px(24.0), gap: 4.0 }) { mut v => plugin_orders(mut v, b) } }
+}
+
+priv fn plugin_orders(mut v: ui.View<Msg>, b: PluginBrowser) {
+    for (order, label) in [(PluginOrder.Name, "By name"), (.Maker, "By maker"), (.Kind, "By kind")] {
+        button(mut v, label, label, if b.show is .Recent { .Off } else if b.order == order { .On } else { .Plain }, 72.0, 24.0, false, browse_action(.Order { order }))
+        v.describe(if b.order == order && !(b.show is .Recent) { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "Group plugins")
     }
 }
 

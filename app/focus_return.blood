@@ -29,6 +29,11 @@ pub fn step_app(mut m: Model, mut s: ui.web.Surface<Msg>, now_ns: u64, kind: u32
     let press = kind == ui.engine.EV_A11Y_ACTION && mods == ui.engine.A11Y_ACT_PRESS
     // Moves and frames, which come all the time, cost nothing here.
     if !press && kind != ui.engine.EV_KEY && kind != ui.engine.EV_DOWN && kind != ui.engine.EV_UP { return s.step_with(mut m, now_ns, kind, mods, a, b, draw_either, on) }
+    // The plugin list takes Enter for its chosen plugin. On a button, Enter presses that button as anywhere else.
+    if kind == ui.engine.EV_KEY && a == ENTER_KEY && mods == 0 && m.menu is .Plugins {
+        let id = s.win.focused().bits
+        if is_there(s.controls, id) && !is_field(s.controls, id) { return step_app(mut m, mut s, now_ns, ui.engine.EV_A11Y_ACTION, ui.engine.A11Y_ACT_PRESS, id.to_u32().to_i32(), (id >> 32).to_u32().to_i32()) }
+    }
     let before = s.controls.clone()
     // A press through the page names its control, which may not have the focus yet.
     let from = if press { ui.engine.a11y_event_id(ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }).bits }
@@ -56,6 +61,7 @@ priv fn panel_track(m: Model) -> Option<u32> { if m.dock is .Some(d) { .Some(d.t
 
 priv const ESCAPE_KEY: i32 = 27
 priv const TAB_KEY: i32 = 9
+priv const ENTER_KEY: i32 = 13
 // `ROLE.textField` of `web/blood-ui/abi.js`.
 priv const TEXT_FIELD: u8 = 8
 
