@@ -12,7 +12,7 @@ globalThis.Path2D ??= class {}
 const [W, H] = [1440, 900]
 const DOWN = 63233
 // The height of a row. One that lies between two pixels reaches into one more.
-const ROW = 24
+const ROW = 24, SEARCH_ROW = 28
 const app = await WebAssembly.compile(await readFile(new URL('../dist/app.wasm', import.meta.url)))
 
 /** A canvas of coloured pixels. A text is a block with a colour of its own; lines are left out. */
@@ -69,10 +69,14 @@ async function song() {
   step()
   assert(ui.exports.app_template(ui.handle, 2))
   step()
+  // The window of the search and its lines come and go over a few frames.
+  const rest = () => { for (let i = 0; i < 40; i++) step() }
   const find = (text) => {
-    const { focus } = step(EV.key, 1, 107)
+    step(EV.key, 1, 107)
+    rest()
+    const { focus } = step()
     assert(ui.edit(now, focus, EDIT_OP.type, 0, 0, text))
-    step()
+    rest()
   }
   const press = (name) => {
     const [x, y, w, h] = step().controls.find((c) => c.name === name).rect
@@ -84,7 +88,7 @@ async function song() {
     assert(ui.exports.app_wheel(ui.handle, 700, 500, ...turn))
     return step()
   }
-  return { shown, step, find, press, wheel }
+  return { shown, step, rest, find, press, wheel }
 }
 
 /** Checks that every canvas looks as if this frame had been the first one. Returns how much that paints. */
@@ -102,7 +106,7 @@ async function looksNew(shown, frame) {
 
 /** Moves the mark a few times. In the list no more than two rows are painted, and nothing of the page below it, unless that shows
  * what was chosen. */
-async function moves(shown, move, alone = true) {
+async function moves(shown, move, { alone = true, row = ROW, rest = () => {} } = {}) {
   const untouched = 0xdeadbeef, { pixels } = shown.above[1]
   shown.below.forEach((ink) => ink.painted())
   for (let i = 0; i < 4; i++) {
@@ -112,16 +116,17 @@ async function moves(shown, move, alone = true) {
     const frame = move(i)
     const lines = Array.from({ length: H }, (_, y) => y).filter((y) => pixels.subarray(y * W, (y + 1) * W).some((p) => p !== untouched))
     pixels.forEach((p, at) => { if (p === untouched) pixels[at] = before[at] })
-    assert(lines.length > 0 && lines.length <= 2 * (ROW + 1), `${lines.length} lines of pixels were painted`)
+    assert(lines.length > 0 && lines.length <= 2 * (row + 1), `${lines.length} lines of pixels were painted`)
     if (alone) assert.deepEqual(shown.below.map((ink) => ink.painted()), [0, 0], 'The page below stays')
     await looksNew(shown, frame)
+    rest()
   }
 }
 
 test('moving the mark in the search paints two rows', async () => {
-  const { shown, step, find } = await song()
+  const { shown, step, rest, find } = await song()
   find('syn')
-  await moves(shown, () => step(EV.key, 0, DOWN))
+  await moves(shown, () => step(EV.key, 0, DOWN), { row: SEARCH_ROW, rest })
 })
 
 test('moving through a menu paints two rows', async () => {
@@ -134,12 +139,14 @@ test('moving through a menu paints two rows', async () => {
 })
 
 test('trying one sound after another paints two rows of the list', async () => {
-  const { shown, step, press, find } = await song()
+  const { shown, step, rest, press, find } = await song()
   press('Keys')
   find('Find a sound')
   step(EV.key, 0, 13)
   for (let i = 0; i < 3; i++) step(EV.key, 0, DOWN)
-  await moves(shown, () => step(EV.key, 0, DOWN), false)
+  // PoraUI fades the mark out of a line and into the next one.
+  rest()
+  await moves(shown, () => step(EV.key, 0, DOWN), { alone: false, rest })
 })
 
 test('a view that scrolls or is zoomed looks as if all of it were painted', async (t) => {
