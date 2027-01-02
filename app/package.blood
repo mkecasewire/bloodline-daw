@@ -27,6 +27,7 @@ Package {
         // How loud a relative of a sound is.
         Dep { name: "meter", caps: [.Fs] },
         Dep { name: "fx", caps: [.Fs] }, Dep { name: "captures", caps: [] },
+        Dep { name: "convolve", caps: [.Fs] },
         Dep { name: "harmony", caps: [.Fs] },
         Dep { name: "catalog", caps: [] }, Dep { name: "multisample", caps: [] }, Dep { name: "tuning", caps: [] },
         Dep { name: "midi", caps: [] },
@@ -48,6 +49,9 @@ Package {
         Dep { name: "ui.web", source: .Blood, caps: [] },
         Dep { name: "ui.doc", source: .Blood, caps: [] },
         Dep { name: "color", source: .Blood, caps: [] },
+        Dep { name: "poraui.core", source: .Git { url: "https://github.com/Porabuild/PoraUI.git", tag: "v0.4.0", path: "bindings/blood/packages/core" } },
+        Dep { name: "poraui.theme", source: .Git { url: "https://github.com/Porabuild/PoraUI.git", tag: "v0.4.0", path: "bindings/blood/packages/theme" } },
+        Dep { name: "poraui", source: .Git { url: "https://github.com/Porabuild/PoraUI.git", tag: "v0.4.0", path: "bindings/blood/packages/components" } },
     ]
     ffi: Ffi { symbols: ["open_surface", "close_surface", "step_surface", "edit_surface", "read_surface_*", "app_*"] }
 }

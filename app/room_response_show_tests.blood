@@ -1,0 +1,83 @@
+/// The Room picture against the settings it draws, and the cost of a long recording.
+namespace app;
+
+priv fn room_response_rig() -> Rig {
+    let r = Rig.new()
+    press_on(mut r, "Effects of A", 0)
+    add_named(mut r, "Room")
+    r
+}
+
+test "the end of the room picture lies at the length of the setting" {
+    let r = room_response_rig()
+    let id = edited(r)
+    let .Some(found) = r.m.song.device(id) else { assert false; return }
+    let x = found.to_owned()
+    let picture = room_response_of(r.m, x)
+    assert picture.duration > 0.0
+    let peak = 0.0
+    for v in picture.env { peak = std.f64.max(peak, v) }
+    assert peak > 0.0
+    assert picture.early.len() > 0
+    let loud = 0.0
+    for i in 0..picture.env.len() {
+        let t = picture.duration * (i.to_f64() + 0.5) / picture.env.len().to_f64()
+        loud = std.f64.max(loud, room_bin_for_test(picture.env, picture.duration, t) / peak)
+    }
+    assert loud > 0.9
+    let full = room_response_end(r.m, x)
+    assert std.f64.abs(full - (x.params[0] / 1000.0 + picture.duration)) < 1.0e-9
+    assert r.m.song.set_device_param(id, 1, 40.0)
+    assert r.m.song.set_device_param(id, 0, 50.0)
+    let .Some(changed) = r.m.song.device(id) else { assert false; return }
+    let y = changed.to_owned()
+    let end = room_response_end(r.m, y)
+    let want = 0.05 + picture.duration * 0.4
+    assert std.f64.abs(end - want) < 1.0e-6
+}
+
+test "a recorded response of 10 s draws in under 4 ms" {
+    let r = Rig.new()
+    let n: u64 = (10.0f64 * 8000.0).to_u64()
+    let data: Vec<f32> = [0.25f32 for _ in 0..n]
+    let sample = r.m.song.begin_sample("room", 8000.0, 1, n) ?? 0
+    assert r.m.song.feed_sample(sample, data, data)
+    press_on(mut r, "Effects of A", 0)
+    add_named(mut r, "Room")
+    let id = edited(r)
+    assert r.m.song.set_device_sample(id, 0, sample)
+    assert r.m.song.set_device_param(id, catalog.ROOM_SOURCE, catalog.ROOM_RECORDING.to_f64())
+    let .Some(found) = r.m.song.device(id) else { assert false; return }
+    let x = found.to_owned()
+    let t0 = std.perf.now_ns()
+    let picture = room_response_of(r.m, x)
+    let peak = 0.0
+    for v in picture.env { peak = std.f64.max(peak, v) }
+    let kept: Vec<f64> = []
+    for i in 0..picture.env.len() {
+        let t = picture.duration * (i.to_f64() + 0.5) / picture.env.len().to_f64()
+        kept.push(room_kept_for_test(picture.env[i] / std.f64.max(peak, 1.0e-9), t, picture.duration, x.params[1], x.params[2]))
+    }
+    let t1 = std.perf.now_ns()
+    assert picture.duration >= 9.9
+    assert picture.env.len() > 0
+    assert peak > 0.0
+    assert kept.len() == picture.env.len()
+    assert t1 - t0 < 4_000_000
+}
+
+priv fn room_bin_for_test(env: [f64], duration: f64, t: f64) -> f64 {
+    if env.is_empty() || duration <= 0.0 || t < 0.0 || t >= duration { return 0.0 }
+    let i = std.num.min(env.len() - 1, (t / duration * env.len().to_f64()).to_u64())
+    env[i]
+}
+
+priv fn room_kept_for_test(env: f64, t: f64, duration: f64, length: f64, fade: f64) -> f64 {
+    if duration <= 0.0 { return 0.0 }
+    let keep = duration * length / 100.0
+    if t > keep { return 0.0 }
+    if fade <= 0.0 || keep <= 0.0 { return env }
+    let fade_s = keep * fade / 100.0
+    if fade_s <= 0.0 || t < keep - fade_s { return env }
+    env * (keep - t) / fade_s
+}

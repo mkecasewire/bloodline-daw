@@ -1,0 +1,271 @@
+/// The echo of a Room over time: early reflections as lines, the tail as an area, and in pale what Length and Fade-out take away.
+namespace app;
+
+/// How many columns the envelope uses. Cost follows this, not the length of a recording.
+priv const ROOM_SHOW_BINS: u64 = 240
+/// Early reflections are the first hits in this time, in seconds.
+priv const ROOM_EARLY_S: f64 = 0.08
+/// Quietest level the picture shows, as a share of the loudest tap.
+priv const ROOM_SHOW_FLOOR: f64 = 0.02
+/// Places in `bl_watched` for the level that goes in and comes out.
+priv const ROOM_LEVEL_IN: u64 = 2
+priv const ROOM_LEVEL_OUT: u64 = 3
+priv const ROOM_SILENT: f64 = -120.0
+
+/// The envelope of one Room, before Length and Fade-out cut it.
+pub struct RoomResponse {
+    /// Seconds of the response itself, without pre-delay.
+    pub duration: f64
+    /// Loudest absolute tap in each column of that duration.
+    pub env: Vec<f64>
+    /// Early reflections as (seconds from the first tap, level 0 to 1).
+    pub early: Vec<(f64, f64)>
+}
+
+/// Seconds from the start of the picture to the end of what Length keeps.
+pub fn room_response_end(m: Model, x: session.Device) -> f64 {
+    let heard = m.heard(x)
+    let picture = room_response_of(m, heard)
+    heard.params[0] / 1000.0 + picture.duration * heard.params[1] / 100.0
+}
+
+/// Seconds the picture covers: the pre-delay now plus the whole response.
+pub fn room_response_span(m: Model, x: session.Device) -> f64 {
+    let heard = m.heard(x)
+    let picture = room_response_of(m, heard)
+    std.f64.max(0.001, heard.params[0] / 1000.0 + picture.duration)
+}
+
+/// Builds the envelope the picture draws. Columns stay few, so a recording of ten seconds stays cheap.
+pub fn room_response_of(m: Model, x: session.Device) -> RoomResponse {
+    let source = x.params[catalog.ROOM_SOURCE.to_u64()].to_u32()
+    if source == catalog.ROOM_RECORDING {
+        if x.samples.is_empty() { return RoomResponse { duration: 0.0, env: [], early: [] } }
+        return room_from_recording(m, x.samples[0])
+    }
+    room_from_preset(source, m.rate())
+}
+
+priv fn room_from_recording(m: Model, id: u32) -> RoomResponse {
+    let .Some(sample) = m.song.sample(id) else { return RoomResponse { duration: 0.0, env: [], early: [] } }
+    let duration = sample.seconds()
+    if duration <= 0.0 { return RoomResponse { duration: 0.0, env: [], early: [] } }
+    let peaks = Vec.filled(ROOM_SHOW_BINS, session.Peak { min: 0.0, max: 0.0 })
+    if !m.song.peaks(id, 0.0, duration, mut peaks) { return RoomResponse { duration, env: [], early: [] } }
+    let env = [std.f64.max(p.max.to_f64().abs(), p.min.to_f64().abs()) for p in peaks]
+    RoomResponse { duration, early: room_early(env, duration), env: move env }
+}
+
+priv fn room_from_preset(index: u32, rate: f64) -> RoomResponse {
+    let .Some(ir) = convolve.preset(index, rate.to_f32()) else { return RoomResponse { duration: 0.0, env: [], early: [] } }
+    if ir.is_empty() || ir[0].is_empty() { return RoomResponse { duration: 0.0, env: [], early: [] } }
+    let frames = ir[0].len()
+    let duration = frames.to_f64() / rate
+    let env: Vec<f64> = Vec.filled(ROOM_SHOW_BINS, 0.0)
+    for i in 0..frames {
+        let loud = 0.0
+        for path in ir { loud = std.f64.max(loud, path[i].to_f64().abs()) }
+        let bin = std.num.min(ROOM_SHOW_BINS - 1, i * ROOM_SHOW_BINS / frames)
+        env[bin] = std.f64.max(env[bin], loud)
+    }
+    RoomResponse { duration, early: room_early(env, duration), env: move env }
+}
+
+priv fn room_early(env: [f64], duration: f64) -> Vec<(f64, f64)> {
+    let early: Vec<(f64, f64)> = []
+    if env.is_empty() || duration <= 0.0 { return early }
+    let last = std.num.min(env.len(), std.num.max(1, (ROOM_EARLY_S / duration * env.len().to_f64()).to_u64()))
+    let peak = 0.0
+    for i in 0..last { peak = std.f64.max(peak, env[i]) }
+    if peak <= 0.0 { return early }
+    for i in 0..last {
+        let before = if i == 0 { 0.0 } else { env[i - 1] }
+        let after = if i + 1 == last { 0.0 } else { env[i + 1] }
+        if env[i] >= before && env[i] >= after && env[i] >= peak * 0.2 {
+            early.push((duration * (i.to_f64() + 0.5) / env.len().to_f64(), env[i] / peak))
+        }
+    }
+    early
+}
+
+/// Gain of the two cuts at one frequency. Zero leaves that cut off, as the Room does.
+priv fn room_cut_gain(hz: f64, low_cut: f64, high_cut: f64) -> f64 {
+    let gain = 1.0
+    if low_cut > 0.0 {
+        let r = hz / low_cut
+        let r2 = r * r
+        gain *= r2 / std.f64.sqrt(1.0 + r2 * r2)
+    }
+    if high_cut > 0.0 {
+        let r = hz / high_cut
+        let r2 = r * r
+        gain *= 1.0 / std.f64.sqrt(1.0 + r2 * r2)
+    }
+    gain
+}
+
+priv fn room_kept(env: f64, t: f64, duration: f64, length: f64, fade: f64) -> f64 {
+    if duration <= 0.0 { return 0.0 }
+    let keep = duration * length / 100.0
+    if t > keep { return 0.0 }
+    if fade <= 0.0 || keep <= 0.0 { return env }
+    let fade_s = keep * fade / 100.0
+    if fade_s <= 0.0 || t < keep - fade_s { return env }
+    env * (keep - t) / fade_s
+}
+
+priv fn room_bin(env: [f64], duration: f64, t: f64) -> f64 {
+    if env.is_empty() || duration <= 0.0 || t < 0.0 || t >= duration { return 0.0 }
+    let i = std.num.min(env.len() - 1, (t / duration * env.len().to_f64()).to_u64())
+    env[i]
+}
+
+priv fn room_peak(env: [f64]) -> f64 {
+    let peak = 0.0
+    for x in env { peak = std.f64.max(peak, x) }
+    std.f64.max(peak, 1.0e-9)
+}
+
+/// Height of a share of the loudest tap, from silence at −60 dB to the peak. The tail stays readable.
+priv fn room_show_level(share: f64) -> f64 {
+    if share <= 0.0 { return 0.0 }
+    std.f64.clamp((20.0 * std.f64.log10(share) + 60.0) / 60.0, 0.0, 1.0)
+}
+
+/// Draws the response of one Room in a box of this size. The effects panel and a later window both use this.
+pub fn room_response_show(mut v: ui.View<Msg>, m: Model, stored: session.Device, w: f64, h: f64) {
+    let x = m.heard(stored)
+    let picture = room_response_of(m, x)
+    let delay = x.params[0] / 1000.0
+    let span = std.f64.max(0.001, delay + picture.duration)
+    let length = x.params[1]
+    let fade = x.params[2]
+    let peak = room_peak(picture.env)
+    let columns = std.num.max(8, std.num.min(ROOM_SHOW_BINS, w.to_u64()))
+    let labels: Vec<str> = []
+    let kept: Vec<f64> = []
+    let taken: Vec<f64> = []
+    let lows: Vec<f64> = []
+    let mids: Vec<f64> = []
+    let highs: Vec<f64> = []
+    let low_g = room_cut_gain(150.0, x.params[3], x.params[4])
+    let mid_g = room_cut_gain(1000.0, x.params[3], x.params[4])
+    let high_g = room_cut_gain(6000.0, x.params[3], x.params[4])
+    for i in 0..columns {
+        let t = span * (i.to_f64() + 0.5) / columns.to_f64()
+        labels.push(if i == 0 { "0" } else if i + 1 == columns { "${short_number(span, 1)} s" } else { "" })
+        let local = t - delay
+        let raw = room_bin(picture.env, picture.duration, local) / peak
+        let now = room_kept(raw, local, picture.duration, length, fade)
+        kept.push(room_show_level(now))
+        taken.push(if raw > now { room_show_level(raw) } else { 0.0 })
+        lows.push(room_show_level(now * low_g))
+        mids.push(room_show_level(now * mid_g))
+        highs.push(room_show_level(now * high_g))
+    }
+    let theme = pora_theme(m)
+    let data = poraui.ChartData.new(move labels, [
+        poraui.ChartSeries { label: "Taken away", values: move taken, color: .Some(pora(SOFT_RULE)) },
+        poraui.ChartSeries { label: "Heard", values: move kept, color: .Some(pora(if x.on { LINK } else { BUTTON_EDGE })) },
+        poraui.ChartSeries { label: "Lows", values: move lows, color: .Some(pora(FILL)), line: true },
+        poraui.ChartSeries { label: "Mids", values: move mids, color: .Some(pora(TEXT)), line: true },
+        poraui.ChartSeries { label: "Highs", values: move highs, color: .Some(pora(LINK)), line: true },
+    ], poraui.core.ChartFormat.Fixed { places: 2 }).with_range(.Some(0.0), .Some(1.0)).with_titles("Level", "Time")
+    let spec = poraui.Chart {
+        width: w.to_f32(), height: h.to_f32(), stretch: true, curve: .Linear, legend: false, tooltip: false
+        animate: false, grid: false, axes: false, points: false
+    }
+    v.col("room-chart", ui.Box { w: px(w), h: px(h), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v =>
+        v.decorative()
+        poraui.area_chart(mut v, "room-response", "Room response", data, poraui.ChartState.new(), theme, spec) { _ => Msg.Room { msg: .Ignore } }
+    }
+    room_response_handles(mut v, m, x, w, h, span, delay, picture.duration, length)
+    // Early reflections as single lines over the area, after the handles so a hit at the start stays visible.
+    let ink = rgb(if x.on { TEXT } else { BUTTON_EDGE })
+    let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+    v.stack("room-early", ui.Box { w: .Fill, h: .Fill, style: clear }) { mut v =>
+        for (at, level) in picture.early {
+            let px = (delay + at) / span * w
+            let tall = h * std.f64.max(ROOM_SHOW_FLOOR, room_show_level(level))
+            block(mut v, px, h - tall, 1.5, tall, ink)
+        }
+    }
+    room_response_heard(mut v, m, x, w, h)
+}
+
+priv fn room_response_handles(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64, span: f64, delay: f64, duration: f64, length: f64) {
+    let start = delay / span * w
+    let end = (delay + duration * length / 100.0) / span * w
+    room_handle(mut v, m, x, "room-start", "Pre-delay handle", 0, start, w, h)
+    room_handle(mut v, m, x, "room-end", "Length handle", 1, end, w, h)
+}
+
+priv fn room_handle(mut v: ui.View<Msg>, m: Model, x: session.Device, key: str, name: str, index: u32, at: f64, w: f64, h: f64) {
+    let left = std.f64.clamp(at - 10.0, 0.0, std.f64.max(0.0, w - 20.0))
+    let clear = v.style(ui.Style { bg: .Some(ui.Color.clear()) })
+    v.stack(key, ui.Box { w: .Fill, h: .Fill, style: clear }) { mut v =>
+        block(mut v, std.f64.round(at), 0.0, 2.0, h, rgb(if x.on { ON } else { BUTTON_EDGE }))
+        v.row_at(key, 0, ui.Box { w: .Hug, pad: ui.Insets { left: left.to_f32(), top: 0.0 } }) { mut v =>
+            v.button_box("hit", name, px(20.0), px(h), invisible(mut v), Msg.Device { msg: .Set { index, value: x.params[index.to_u64()] } })
+            v.describe(ui.SELECTABLE, name)
+            for fine in [false, true] {
+                for (key_in, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
+                    v.on_key(key_in, ui.Mods { shift: fine }, Msg.Device { msg: .Nudge { index, up, fine } })
+                }
+            }
+        }
+    }
+    let _ = m
+}
+
+/// A mark for the level that comes out now. In silence it stays away and asks for no frames.
+priv fn room_response_heard(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    if m.effect_meters.device != x.id || m.effect_meters.values.len() < 4 { return }
+    let inn = m.effect_meters.values[ROOM_LEVEL_IN].to_f64()
+    let out = m.effect_meters.values[ROOM_LEVEL_OUT].to_f64()
+    if inn <= ROOM_SILENT { return }
+    let part = std.f64.clamp((out + 60.0) / 60.0, 0.0, 1.0)
+    block(mut v, 0.0, std.f64.round(h * (1.0 - part)), w, 2.0, rgb(LINK))
+}
+
+/// The box the Room picture fills: the same size `draw_effect_picture` gives `room_response_show`.
+priv fn Model.room_response_box(m: Model, x: session.Device) -> Option<Frame> {
+    let .Some(c) = m.picture_plot(x) else { return .None }
+    .Some(Frame { x: c.x - PLOT_X, y: c.y - PLOT_Y, w: c.w + PLOT_X + 8.0, h: c.h + PLOT_Y + 20.0 })
+}
+
+/// The handle of the Room picture under a point: the start for pre-delay, the end for length.
+pub fn Model.grab_room_response(m: Model, x: f64, y: f64) -> Grab {
+    let .Some(d) = m.dock else { return .None }
+    let .Some(found) = m.song.device(d.device) else { return .None }
+    let device = m.heard(found.to_owned())
+    let .Some(c) = m.room_response_box(device) else { return .None }
+    if x < c.x - HANDLE_NEAR || x > c.x + c.w + HANDLE_NEAR || y < c.y - HANDLE_NEAR || y > c.y + c.h + HANDLE_NEAR { return .None }
+    let span = room_response_span(m, device)
+    let delay = device.params[0] / 1000.0
+    let duration = room_response_of(m, device).duration
+    let start = c.x + c.w * delay / span
+    let end = c.x + c.w * (delay + duration * device.params[1] / 100.0) / span
+    if std.f64.abs(x - start) <= HANDLE_NEAR { return .PictureHandle { id: device.id, index: 0 } }
+    if std.f64.abs(x - end) <= HANDLE_NEAR { return .PictureHandle { id: device.id, index: 1 } }
+    if std.f64.abs(x - start) < std.f64.abs(x - end) { .PictureHandle { id: device.id, index: 0 } } else { .PictureHandle { id: device.id, index: 1 } }
+}
+
+/// Moves pre-delay or length from a drag on the picture. One press is one undo step, as with the sliders.
+pub fn Model.drag_room_response(mut m: Model, id: u32, index: u32, d: Drag, t: Touch) {
+    let .Some(found) = m.song.device(id) else { return }
+    let x = m.heard(found.to_owned())
+    let .Some(c) = m.room_response_box(x) else { return }
+    let .Some((p, stored)) = m.setting(id, index) else { return }
+    let old = m.held_from(m.setting_control(id, index)) ?? stored
+    let span = room_response_span(m, x)
+    let duration = std.f64.max(0.001, room_response_of(m, x).duration)
+    let part = std.f64.clamp((t.x - c.x) / std.f64.max(1.0, c.w), 0.0, 1.0)
+    let time = part * span
+    let want = if index == 0 { time * 1000.0 } else {
+        let delay = x.params[0] / 1000.0
+        (time - delay) / duration * 100.0
+    }
+    let slow = if d.shift { old + (want - old) * 0.1 } else { want }
+    let _ = write_setting(mut m, id, index, std.f64.clamp(slow, p.min, p.max))
+}
