@@ -1340,7 +1340,16 @@ priv fn draw_setting(mut v: ui.View<Msg>, m: Model, x: session.Device, index: u3
         write(mut v, name, 0.0, 1.0, w * 0.68, 14.0, ink, ui.Font.sized(11.0, 0))
         let what = Editing.Setting { id, index }
         let typing = m.edit is .Some(e) && e.what == what
-        if !typing { write(mut v, if idle { "Off" } else { setting_text(m.prefs.notes, p, value) }, w * 0.5, 1.0, w * 0.5, 14.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Right)) }
+        if !typing {
+            if idle {
+                // Right-aligned "Off" clips the last letter; a left-aligned box holds the whole word.
+                let font = ui.Font.sized(11.0, ui.FACE_SEMIBOLD)
+                let off_w = v.measure_text("Off", font).to_f64()
+                write(mut v, "Off", w - off_w, 1.0, off_w + 3.0, 14.0, ink, font)
+            } else {
+                write(mut v, setting_text(m.prefs.notes, p, value), w * 0.5, 1.0, w * 0.5, 14.0, ink, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Right))
+            }
+        }
         let at = std.f64.round(w * travel_of(p, value))
         // A setting with a middle fills from there.
         let zero = if p.min < 0.0 && p.max > 0.0 { std.f64.round(w * travel_of(p, 0.0)) } else { 0.0 }

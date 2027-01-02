@@ -18,6 +18,32 @@ https://github.com/rishabhx29/serumui
   The Bayer dither of `dither_grid` was copied into `app/freeze_field_show.blood` and given the size, values and colours of
   Freeze and blur. The rest of SerumUI is not here.
 
+SerumUI (commit 784d1c2b933269817c002be8c4ddd15ef72f3361)
+MIT License
+
+Copyright (c) 2026 Rishabh Tripathi
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+https://github.com/rishabhx29/serumui
+  `app/around_head_show.blood` draws the face from `agent_face`, made plainer, with a size, the place of the sound and the colours of the window.
+
 Stem Fission (version 5f4ab8b5 of 30 December 2026)
 Copyright (c) Meta Platforms, Inc. and affiliates, MIT licence
 https://github.com/facebookresearch/stem-fission
