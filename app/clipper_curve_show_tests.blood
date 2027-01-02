@@ -45,3 +45,10 @@ test "dragging over the Clipper chart edits the plateau and the knee separately"
     r.drag(0, (c.x + c.w * 0.4, y), (c.x + c.w * 0.25, y))
     assert shown_value(r, 1) > knee && shown_value(r, 0) == ceiling
 }
+
+test "the Clipper's picture says how much was cut in the last three seconds" {
+    let (r, id) = metered("Clipper")
+    // The peaks of a report lie 3 dB over its levels: -3 in and -7 out.
+    hear_reports(mut r, id, report_of(4.0, -6.0, -6.0, -10.0), 2)
+    assert painted_text(r).contains("Largest cut  4 dB")
+}
