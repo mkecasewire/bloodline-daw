@@ -231,6 +231,21 @@ fn Sampled.sounding(s: Sampled) -> u64 {
     count
 }
 
+/// See `Instrument.zones_now`. A float holds these numbers exactly.
+fn Sampled.zones_now(s: Sampled, mut out: [f32]) -> u64 {
+    let need = 3 * s.sounding()
+    if out.len() < need { return need }
+    let at: u64 = 0
+    for v in s.voices {
+        if !v.used || v.fading { continue }
+        out[at] = v.zone.to_f32()
+        out[at + 1] = v.key.to_f32()
+        out[at + 2] = (v.press % 16_000_000).to_f32()
+        at += 3
+    }
+    need
+}
+
 fn Sampled.quietest(s: Sampled) -> Option<(u64, f64)> {
     let best: Option<(u64, f64)> = .None
     for i in 0..s.voices.len() {

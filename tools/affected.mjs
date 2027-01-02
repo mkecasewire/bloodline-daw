@@ -27,7 +27,8 @@ export function readPackages(root) {
     if (!name || unknown || deps.length !== (text.match(/\bDep\b/g) ?? []).length) {
       throw Error(`cannot read ${folder}/package.blood`)
     }
-    const own = deps.filter((dep) => !/source: \.Blood\b/.test(dep)).map((dep) => dep.match(/name: "([^"]+)"/)?.[1])
+    // package.lock says exactly which code comes from elsewhere.
+    const own = deps.filter((dep) => !/source: \.(Blood|Git)\b/.test(dep)).map((dep) => dep.match(/name: "([^"]+)"/)?.[1])
     packages.set(name, { folder, deps: own })
   }
   for (const [name, { deps }] of packages) {

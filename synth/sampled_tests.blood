@@ -240,3 +240,19 @@ test "Decent Sampler retires both layers of the oldest key at a two-voice tag li
     assert strings.note_on(61, 1.0)
     assert (play_bank(mut strings, bank, 512, 128)[511] - 0.7).abs() < 0.001
 }
+
+test "a sampled instrument says exactly which zones play, and nothing after they have faded" {
+    let i = four()
+    let none: [f32; 0] = []
+    assert i.zones_now(mut none) == 0
+    assert i.note_on(48, 0.9) && i.note_on(72, 0.2)
+    let out = [0.0f32; 64]
+    assert i.zones_now(mut none) == 6 && i.zones_now(mut out) == 6
+    // The loud zone of the low key and the soft one of the high key, each from a press of its own.
+    let said = [(out[3 * k], out[3 * k + 1]) for k in 0..2u64]
+    assert said.contains((1.0f32, 48.0f32)) && said.contains((2.0f32, 72.0f32)) && out[2] != out[5]
+    i.note_off(48)
+    i.note_off(72)
+    let _ = play_bank(mut i, steady(), 48_000, 128)
+    assert i.zones_now(mut out) == 0
+}
