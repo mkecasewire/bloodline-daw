@@ -1,0 +1,141 @@
+/// Cards, alerts and buttons of Check the mix, drawn with PoraUI.
+namespace app
+
+priv fn look_button(mut v: ui.View<Msg>, key: str, label: str, t: poraui.theme.Theme, kind: poraui.core.Variant, move press: Msg) {
+    poraui.button(mut v, key, label, t, poraui.Button { variant: kind, size: .Sm, radius: .Sm }, move press)
+}
+
+/// A text of a card at most `w` wide, in as many lines as it needs. The browser does not break a line by itself.
+priv fn card_lines(mut v: ui.View<Msg>, key: str, text: str, w: f64, t: poraui.theme.Theme) {
+    // `in_lines` knows letters of 11 pixels, and these have 12.
+    let lines = in_lines(text, w * 11.0 / 12.0)
+    v.col(key, ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+        for i in 0..lines.len() { v.col_ix(i, ui.Box { w: .Fill }) { mut v => poraui.card_description(mut v, lines[i], t) } }
+    }
+}
+
+priv fn draw_finding_card(mut v: ui.View<Msg>, m: Model, index: u64, w: f64, t: poraui.theme.Theme) {
+    let row = m.check.rows[index]
+    let place = finding_place(m, row)
+    let names = track_label(m, row.id)
+    if row.other != 0 { names.push(" + ${track_label(m, row.other)}") }
+    v.col_ix(index, ui.Box { w: .Fill }) { mut v =>
+        poraui.card(mut v, "finding", t, poraui.Card { padding: 12.0, gap: 8.0 }, { mut v =>
+            v.stack("jump", ui.Box { w: .Fill }) { mut v =>
+                v.col("words", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                    poraui.card_header(mut v) { mut v =>
+                        poraui.card_title(mut v, row.title, t)
+                        poraui.card_description(mut v, row.detail, t)
+                    }
+                    poraui.card_content(mut v) { mut v =>
+                        card_lines(mut v, "place", place, w, t)
+                        card_lines(mut v, "action", row.action, w, t)
+                    }
+                }
+                let clear = invisible(mut v)
+                v.button_box("go", row.title, .Fill, .Fill, clear, Msg.CheckMix { action: .Visit { index } })
+                v.describe(0, "$names  ${row.detail}  ${row.action}")
+            }
+            poraui.card_footer(mut v) { mut v =>
+                look_button(mut v, "listen", "Listen", t, .Tertiary, Msg.CheckMix { action: .Listen { index } })
+                look_button(mut v, "change", "Change it", t, .Primary, Msg.CheckMix { action: .Change { index } })
+                look_button(mut v, "aside", "Set aside", t, .Tertiary, Msg.CheckMix { action: .Ignore { index } })
+            }
+        })
+    }
+}
+
+priv fn draw_fix_line(mut v: ui.View<Msg>, index: u64, t: poraui.theme.Theme, fix: CheckFix, can_undo: bool) {
+    v.row_ix(index, ui.Box { w: .Fill, h: px(FIX_H), gap: 8.0, align: .Center }) { mut v =>
+        v.col("note", ui.Box { w: .Fill }) { mut v =>
+            poraui.card_description(mut v, fix.row.title, t)
+            poraui.card_description(mut v, fix.note, t)
+        }
+        if can_undo {
+            // The width that a button guesses for this word cuts its first and last letter.
+            v.col("last", ui.Box { w: px(64.0) }) { mut v =>
+                poraui.button(mut v, "undo", "Undo", t, poraui.Button { variant: .Tertiary, size: .Sm, radius: .Sm, full_width: true }, Msg.CheckMix { action: .UndoFix { index } })
+            }
+        }
+    }
+}
+
+priv const FIX_H: f64 = 40.0
+
+/// What stands above the cards: at most the age of the report and its state.
+priv fn check_alerts(m: Model) -> Vec<poraui.Alert> {
+    let c = m.check
+    let out: Vec<poraui.Alert> = []
+    if c.revision != 0 && c.revision != m.song.revision() {
+        out.push(if c.fixes.is_empty() {
+            poraui.Alert { title: "Out of date", description: "The song has changed. Check again.", color: .Warning }
+        } else {
+            poraui.Alert { title: "Changed since the check", description: "Check again to measure what is left." }
+        })
+    }
+    if c.running {
+        out.push(poraui.Alert { title: "Checking the mix", description: "${short_number(c.progress * 100.0, 0)}% done" })
+    } else if !c.status.is_empty() {
+        // A title stays on one line and would be cut in a narrow window. What follows the first sentence wraps.
+        let cut = c.status.find(". ") ?? c.status.len()
+        let title = c.status[0..cut].clone()
+        let description = if cut < c.status.len() { c.status[cut + 2..].clone() } else { "" }
+        out.push(poraui.Alert { title, description, color: if c.status.starts_with("All is well") { .Success } else { .Default } })
+    }
+    out
+}
+
+priv fn check_counts(m: Model) -> bool { !m.check.running && m.check.status.is_empty() && !m.check.rows.is_empty() }
+
+/// How high the panel is at this width. The cards scroll if the window is too low for them.
+priv fn check_height(m: Model, w: f64, alerts: [poraui.Alert]) -> f64 {
+    let cards = std.num.min(m.check.rows.len() - std.num.min(m.check.first, m.check.rows.len()), PAGE_SIZE)
+    // The title, the buttons and the space around them, then all that lies between.
+    let h = 104.0 + cards.to_f64() * 142.0 + m.check.fixes.len().to_f64() * (FIX_H + 8.0)
+    for a in alerts {
+        h += if a.description.is_empty() { 52.0 } else { 68.0 }
+        if w < 420.0 && a.description.len() > 36 { h += 20.0 }
+    }
+    if check_counts(m) { h += 28.0 }
+    std.f64.min(m.h - 24.0, h)
+}
+
+/// Draw the current findings, progress or empty state.
+pub fn check_panel(mut v: ui.View<Msg>, m: Model) {
+    let c = m.check
+    let t = pora_theme(m)
+    let total = c.rows.len()
+    let end = std.num.min(c.first + PAGE_SIZE, total)
+    let w = std.f64.clamp(m.w - 24.0, 280.0, 620.0)
+    let alerts = check_alerts(m)
+    let count = check_counts(m)
+    let h = check_height(m, w, alerts)
+    panel(mut v, m, (m.w - w) / 2.0, (m.h - h) / 2.0, w, h) { mut v =>
+        v.col("report", ui.Box { h: .Fill, pad: ui.Insets.all(12.0), gap: 8.0 }) { mut v =>
+            v.row("title", ui.Box { h: px(24.0), justify: .SpaceBetween, align: .Center }) { mut v =>
+                whole_line(mut v, "heading", "Check the mix", 14.0, ui.FACE_SEMIBOLD, TEXT)
+            }
+            for i in 0..alerts.len() {
+                v.col_ix(i, ui.Box { w: .Fill }) { mut v => poraui.alert(mut v, "alert", t, alerts[i], .None) }
+            }
+            if count { poraui.card_description(mut v, "${c.first + 1}–$end of $total, most important first.", t) }
+            v.scroll("cards", ui.Box { h: .Fill, w: .Fill }) { mut v =>
+                v.col("list", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                    for i in c.first..end { draw_finding_card(mut v, m, i, w - 50.0, t) }
+                    for i in 0..c.fixes.len() {
+                        let fix = c.fixes[i].clone()
+                        draw_fix_line(mut v, i, t, fix, fix.revision == m.song.revision())
+                    }
+                }
+            }
+            v.row("controls", ui.Box { h: px(32.0), gap: 8.0, align: .Center }) { mut v =>
+                if c.first > 0 { look_button(mut v, "back", "Previous", t, .Tertiary, Msg.CheckMix { action: .Previous }) }
+                if end < total { look_button(mut v, "more", "Next", t, .Tertiary, Msg.CheckMix { action: .Next }) }
+                v.space()
+                if c.running { look_button(mut v, "stop", "Stop check", t, .Primary, Msg.CheckMix { action: .Stop }) }
+                else { look_button(mut v, "again", "Check again", t, .Primary, Msg.CheckMix { action: .Again }) }
+                look_button(mut v, "close", "Close", t, .Tertiary, Msg.Escape)
+            }
+        }
+    }
+}
