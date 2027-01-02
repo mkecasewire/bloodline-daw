@@ -134,6 +134,9 @@ takes the marks away.
   recordings. Release to leave the start marker there. See [The arrangement](arrangement.md).
 - **Choose how new devices start.** Set the controls once and choose **Start with these settings from now on**.
   See [Choose starting settings](sounds.md).
+- **See where two tracks get in each other's way.** Open **Make room**: two areas over frequency show the other track
+  and this one. Where they meet is coloured, and what was taken away is a gap. Drag **From** and **To** on the picture.
+  See [Each effect in detail](each-effect.md).
 
 - **Set the level of a bad phone line.** [Bad line](mixing.md) has an **Output** knob, and its two radio sounds are rough again
   without being louder than what goes in. **Guess all lines** in the lyrics no longer gives words a time after the voice has ended.

@@ -1530,3 +1530,11 @@ pub fn Device.dyneq_heard(d: Device, mut out: [f32]) -> bool {
 pub fn Device.resonator_rings(d: Device) -> Option<[f32; 6]> {
     match d.unit { .Resonators(u) => .Some(resonators_heard(u)), _ => .None }
 }
+
+/// What Make room hears of the other track and how far it turns each band down. Empty for other kinds.
+pub fn Device.make_room_heard(d: Device, mut out: [f32]) {
+    match d.unit {
+        .MakeRoom(u) => make_room_heard(u, mut out)
+        _ => ()
+    }
+}

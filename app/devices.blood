@@ -799,6 +799,7 @@ pub fn Model.grab_band(m: Model, x: f64, y: f64) -> Grab {
         return best
     }
     if m.grab_dyneq_band(x, y) is .Band { id, band } { return .Band { id, band } }
+    if m.dock is .Some(dock) && m.song.device(dock.device) is .Some(found) && found.kind == catalog.MAKE_ROOM { return m.grab_make_room_border(x, y) }
     m.grab_handle(x, y)
 }
 
@@ -1076,7 +1077,7 @@ priv fn draw_fields(mut v: ui.View<Msg>, m: Model, d: Dock, stored: session.Devi
             if x.kind == catalog.LOOPER { draw_looper_note(mut v, m, x) }
         }
         if x.kind == catalog.NOTE_PATTERN { draw_note_pattern(mut v, m, d, x) }
-        if x.kind == catalog.NOTE_SCALE { draw_scale_keys(mut v, m, x) } else if x.kind == catalog.DUCKER { draw_ducking(mut v, m, x) } else { draw_effect_picture(mut v, m, x) }
+        if x.kind == catalog.NOTE_SCALE { draw_scale_keys(mut v, m, x) } else if x.kind == catalog.DUCKER { draw_ducking(mut v, m, x) } else if x.kind == catalog.MAKE_ROOM { draw_make_room_areas(mut v, m, x) } else { draw_effect_picture(mut v, m, x) }
         if has_drawing(x.kind) { v.space() }
         if x.kind == catalog.PHASEFIT { draw_phase_fit(mut v, m, x) }
         draw_moving_meter(mut v, m, x)

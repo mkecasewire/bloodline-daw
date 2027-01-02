@@ -589,6 +589,8 @@ pub enum Msg {
     FitPhase { track: u32 }
     /// A key or the pointer on the picture of Steady level.
     RideChart { event: poraui.ChartEvent }
+    /// What the reader did on the picture of Make room.
+    MakeRoomChart { event: poraui.ChartEvent }
     /// For the panel that finishes a mix; see `on_finish`.
     Finish { action: FinishAction }
     /// For the panel that matches a song; see `on_match`.
@@ -1090,6 +1092,8 @@ pub struct Model {
     pub ride_seen: std.Box<RideSeen> = std.Box.new(RideSeen.new())
     /// What the open transient shaper has heard.
     pub heard_hits: HeardHits = HeardHits {}
+    /// What the reader is looking at on the picture of Make room.
+    pub make_room_chart: poraui.ChartState = poraui.ChartState.new()
     /// The picture of the open Sampler or Granular.
     pub sample_view: SampleView = SampleView {}
     /// One while the window of a sampled instrument is open, else none. In a list, because the whole state must stay small.
