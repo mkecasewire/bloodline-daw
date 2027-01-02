@@ -41,6 +41,10 @@ pub struct FaceNow {
     pub last_head: u32 = 0
     pub last_press: u64 = 0
     pub juniper_phase: f64 = 0.0
+    /// Clock time when the newest live key went down, for the Phase synth glass.
+    pub phase_live_at: u64 = 0
+    /// Bend envelope of the newest Phase synth note. 1 while nothing sounds.
+    pub phase_bend: f64 = 1.0
 }
 
 /// Whether an instrument has a face of its own. Others show their settings as knobs.

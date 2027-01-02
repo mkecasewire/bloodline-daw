@@ -11,6 +11,7 @@ takes the marks away.
 
 ## January 2027
 
+- **See how Phase synth bends a wave.** Its window shows each line behind ribbed glass. The ribs lie close where the phase runs fast, and the wave below is what Mix, Ring and Noise make. See [Each instrument](each-instrument.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
