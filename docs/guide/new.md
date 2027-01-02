@@ -177,6 +177,9 @@ takes the marks away.
   Drag **Busy** and watch the line change. See [Effects on notes](note-effects.md).
 - **Find a command more easily.** Press **Ctrl+K**. Commands, panels, instruments, effects and the parts of your song now stand
   in groups, the letters you typed are bold, and the keys of a command are at its right. See [Shortcuts](shortcuts.md).
+- **Browse sounds by their character.** **Find a sound** shows a small picture of every built-in sound. Choose **Warm**, **Short**,
+  **Bass** or **Moving**, and click **Like this** beside a sound to list the ones nearest to it.
+  See [Find a sound](instruments.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

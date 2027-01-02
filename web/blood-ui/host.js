@@ -392,8 +392,11 @@ export function controlRole(value) {
 // keyboard and screen readers would stop at them for nothing. PoraUI gives the tabs and the choices of a list only a value, which is
 // then the name.
 // Bloodline: a row in a list of PoraUI has its text as its value and no name, and is named by it.
-// A tab of PoraUI says its text only as a value, which is its name then.
+// A tab of PoraUI says its text only as a value, which is its name then. PoraUI gives the tabs and the choices of a list only a value, which is
+// then the name.
 export const forKeys = controls => controls
+  
+  .map(c => c.name || !(c.flags & A11Y_FLAG.selectable) || c.value?.startsWith('\u0001') ? c : { ...c, name: c.value })
   .map(c => c.name || !c.value || !(c.flags & A11Y_FLAG.selectable || c.role === ROLE.listItem) || c.value.startsWith('\u0001') ? c : { ...c, name: c.value.trim(), value: '' })
   
   .map(c => c.name || !(c.flags & A11Y_FLAG.selectable) || c.value?.startsWith('\u0001') ? c : { ...c, name: c.value })

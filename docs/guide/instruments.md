@@ -63,7 +63,10 @@ Click the name of the sound, or press **Ctrl+K** and type **Find a sound**. The 
   the panel, brings back the sound from before.
 - **All instruments** shows the sounds of the others too. Such a sound changes the instrument of the track. You are asked
   first if settings you changed or files you put in would be lost.
-- The star beside a sound puts it under **Favourites**. **Used last** has the sounds you kept. Both stay in this browser,
+- **Warm**, **Short**, **Bass** and **Moving** leave only sounds like that. Choose several to narrow the list further.
+- The small picture beside a sound shows a note of it from its beginning to its end. Your own sounds and the sounds of **Bloodsynth** have none.
+- **Like this** beside a sound lists the sounds that are nearest to it, of all instruments. **All sounds again** goes back.
+- The heart beside a sound puts it under **Favourites**. **Used last** has the sounds you kept. Both stay in this browser,
   for all your songs.
 
 **Previous** and **Next** in the panel of the instrument go through what you searched for last. If the sound you have is not

@@ -23,6 +23,8 @@ priv const MOST_STARS: u64 = 1000
 priv const MOST_USED: u64 = 30
 priv const MOST_PHRASE_NOTES: u64 = 400
 priv const PHRASE_S: f64 = 6.0
+// Two clicks on a sound within this time keep it.
+priv const TWICE_NS: u64 = 500000000
 /// How long the engine takes at most to have a new instrument, and one with recordings.
 priv const READY_S: f64 = 0.1
 priv const RECORDINGS_S: f64 = 0.4
@@ -30,14 +32,14 @@ priv const RECORDINGS_S: f64 = 0.4
 priv const BROWSER_W: f64 = 740.0
 priv const SOUND_GROUPS_W: f64 = 144.0
 /// Everything above and below the list, with the frame.
-priv const AROUND_H: f64 = 98.0
+priv const AROUND_H: f64 = 130.0
 
 /// Which sound it is, in every song of this browser. The place of a factory sound in its list never changes.
 @derive(Copy, Eq)
 pub enum SoundOf { Factory { kind: u32, index: u32 }, Own { id: u32 }, File { index: u32 } }
 
 /// A sound in the list. `low` is what the search looks through, with the name up to `name_end`.
-pub struct ListedSound { pub of: SoundOf, pub name: str, pub kind: u32, pub group: u64, pub low: str, pub name_end: u64, favourite: bool = false, pub layers: u64 = 0 }
+pub struct ListedSound { pub of: SoundOf, pub name: str, pub kind: u32, pub group: u64, pub low: str, pub name_end: u64, favourite: bool = false, pub layers: u64 = 0, look: Option<SoundLook> = .None }
 
 @derive(std.Json)
 priv struct SoundMarks { stars: Vec<u64>, used: Vec<u64>, starts: Vec<str> = [] }
@@ -61,6 +63,19 @@ pub struct SoundBrowser {
     /// The sounds of every instrument, not only of `kind`.
     pub all: bool = false
     pub group: u64 = 0
+    /// Which of `SOUND_TAGS` a sound must have, all of them, and the sound that the list shows the nearest to.
+    pub tags: [bool; 4] = [false; 4]
+    pub like: Option<SoundOf> = .None
+    /// The small sign beside the sound that is heard; see `Model.pace_sign`.
+    sign: SoundSign = SoundSign {}
+    /// The key that is being handled is Escape, with which the search of PoraUI would only empty itself.
+    escape: bool = false
+    /// Timestamp of the surface displaying the list, including a separate instrument window.
+    surface_ns: u64 = 0
+    /// When a sound of the list was last clicked.
+    clicked: Option<u64> = .None
+    /// The keyboard is at another control of the panel than the search.
+    elsewhere: bool = false
     pub rows: Vec<ListedSound> = []
     // The sounds of every instrument, made once: they never change.
     factory: Vec<ListedSound> = []
@@ -107,14 +122,17 @@ pub enum BrowseMsg {
     On { track: u32 }
     /// Takes the next sound, or the one before, without the panel.
     Skip { down: bool }
-    Typed { change: ui.FieldChange }
+    Typed { text: str }
+    /// Asks for one of `SOUND_TAGS` more, or no longer.
+    Tag { at: u64 }
+    /// Lists the sounds nearest to this one, or all again.
+    Like { at: u64 }
+    Unlike
     All { on: bool }
     /// `stay` keeps the keyboard on the groups.
     Group { at: u64, stay: bool }
     Step { by: i64 }
     Pick { at: u64 }
-    /// Keeps the sound that was just picked, after a double click.
-    Keep { at: u64 }
     Enter
     /// Does not lose work after all.
     Back
@@ -255,9 +273,28 @@ pub fn Model.on_browse(mut m: Model, move msg: BrowseMsg, mut cmds: ui.Cmds<Msg>
 
 priv fn Model.in_sounds(mut m: Model, move msg: BrowseMsg, mut cmds: ui.Cmds<Msg>) {
     match move msg {
-        .Typed { change } => {
-            let _ = m.browse.field.apply_change(change)
+        .Typed { text } => {
+            if m.browse.escape && text.is_empty() {
+                m.close_sounds()
+                return
+            }
+            m.browse.field.set(text)
+            m.browse.like = .None
             m.find_sounds()
+        }
+        .Tag { at } => if at < SOUND_TAGS.len() {
+            m.browse.tags[at] = !m.browse.tags[at]
+            m.browse.like = .None
+            m.find_sounds()
+        }
+        .Like { at } => if at < m.browse.found.len() {
+            m.like_sound(m.browse.rows[m.browse.found[at]].of)
+            cmds.focus(sound_search_id())
+        }
+        .Unlike => {
+            m.browse.like = .None
+            m.find_sounds()
+            cmds.focus(sound_search_id())
         }
         .All { on } => {
             m.browse.all = on
@@ -266,6 +303,7 @@ priv fn Model.in_sounds(mut m: Model, move msg: BrowseMsg, mut cmds: ui.Cmds<Msg
         }
         .Group { at, stay } => {
             m.browse.group = std.num.min(at, GROUP_COUNT - 1)
+            m.browse.like = .None
             m.find_sounds()
             cmds.focus(if stay { browser_id().child("middle").child("groups").child("group").index(m.browse.group).child("press") }
                 else { sound_search_id() })
@@ -275,11 +313,18 @@ priv fn Model.in_sounds(mut m: Model, move msg: BrowseMsg, mut cmds: ui.Cmds<Msg
             m.try_sound(if m.browse.at is .Some(i) { std.num.clamp(i.to_i64() + by, 0, last).to_u64() } else { 0 })
         }
         .Pick { at } => {
+            // PoraUI's list tells of single clicks only.
+            let now = m.browse.surface_ns
+            let twice = m.browse.at == .Some(at) && m.browse.clicked is .Some(t) && now.saturating_sub(t) < TWICE_NS
+            m.browse.clicked = .Some(now)
+            if twice {
+                if !m.browse.asking { m.enter_sound() }
+                return
+            }
             m.try_sound(at)
             // The arrow keys go on from here.
             cmds.focus(sound_search_id())
         }
-        .Keep { at } => if m.browse.at == .Some(at) && !m.browse.asking { m.enter_sound() }
         .Enter => m.enter_sound()
         .Back => {
             m.browse.asking = false
@@ -326,7 +371,7 @@ fn Model.open_bank(mut m: Model) -> bool {
 fn Model.focus_sounds(m: Model, mut cmds: ui.Cmds<Msg>) { if m.browse.open { cmds.focus(sound_search_id()) } }
 
 // The field that takes Enter, Escape and the arrows for the whole panel.
-fn sound_search_id() -> ui.Id { browser_id().child("head").child("search").child("text") }
+fn sound_search_id() -> ui.Id { browser_id().child("head").child("search").child("field").child("edit") }
 
 /// Lists all sounds for the open instrument, with the search ready to type in.
 fn Model.open_sounds(mut m: Model, mut cmds: ui.Cmds<Msg>) {
@@ -446,6 +491,8 @@ fn Model.open_sounds_on(mut m: Model, d: Dock) {
     m.browse.brought = []
     m.browse.had = [s.id for s in m.song.samples()]
     m.browse.field = ui.TextField {}
+    m.browse.tags = [false; 4]
+    m.browse.like = .None
     m.menu = .SoundBrowser
     m.list_sounds()
     let name = if m.song.track(d.track) is .Some(t) { t.name.clone() } else { "" }
@@ -496,6 +543,7 @@ priv fn factory_sounds() -> Vec<ListedSound> {
             // So that a search for "bass" finds those of Synthin too.
             let sort = catalog.sound_group(kind, index)
             if sort != name { row.low = "${row.low} ${std.text.lower(sort)}" }
+            row.look = sound_look(kind, index)
             rows.push(row)
         }
     }
@@ -520,11 +568,12 @@ pub fn Model.find_sounds(mut m: Model) {
     let counts: [u64; 20] = [0; 20]
     let ranked: Vec<(u64, u64)> = []
     let group = m.browse.group
+    let like = m.browse.liked()
     for i in 0..m.browse.rows.len() {
         let r: view ListedSound = m.browse.rows[i]
         // Beside one instrument, the layered ones are listed only in their group.
         let apart = !all && r.kind != m.browse.kind
-        if apart && r.layers == 0 { continue }
+        if apart && r.layers == 0 || !r.has_tags(m.browse.tags) { continue }
         let .Some(rank) = r.rank(words) else { continue }
         let code = code_of(r.of)
         let star = m.browse.starred(r)
@@ -538,13 +587,16 @@ pub fn Model.find_sounds(mut m: Model) {
         if r.group != LAYERED_SOUNDS { counts[r.group] += 1 }
         if star { counts[FAVOURITES] += 1 }
         if used.is_some() { counts[USED_LAST] += 1 }
-        if group == USED_LAST {
+        if like is .Some((near, its, of)) {
+            if r.look is .Some(x) { ranked.push((if r.of == of { 0 } else { 1 + near.away(x, r.group != its) }, i)) }
+        } else if group == USED_LAST {
             if used is .Some(k) { ranked.push((k, i)) }
         } else if group == ALL_SOUNDS || (r.group == group && group != LAYERED_SOUNDS) || (group == FAVOURITES && star) {
             ranked.push((rank, i))
         }
     }
     ranked.sort_by { a, b => a.0.cmp(b.0) }
+    if like.is_some() { ranked.truncate(MOST_LIKE) }
     m.browse.found = [x.1 for x in ranked]
     m.browse.counts = counts
     m.browse.at = if m.browse.picked is .Some(of) { m.browse.found.view_of().find_index({ i => m.browse.rows[i].of == of }) } else { .None }
@@ -582,6 +634,7 @@ fn Model.try_sound(mut m: Model, at: u64) {
         m.note_work()
     }
     m.browse.lifted = false
+    m.browse.sign = SoundSign { on: true }
     let r: view ListedSound = m.browse.rows[m.browse.found[at]]
     let of = r.of
     let name = r.name.clone()
@@ -807,7 +860,7 @@ priv fn Model.phrase_on(m: Model, track: u32, delay: f64, phrase: [(f64, f64, f6
 
 // The favourites
 
-priv fn SoundBrowser.starred(b: SoundBrowser, r: ListedSound) -> bool {
+fn SoundBrowser.starred(b: SoundBrowser, r: ListedSound) -> bool {
     if r.of is .Own { .. } { r.favourite } else { b.stars.contains(code_of(r.of)) }
 }
 
@@ -876,20 +929,27 @@ priv fn sounds_panel(mut v: ui.View<Msg>, m: Model) {
     let w = std.f64.min(BROWSER_W, m.w - 12.0)
     let list_h = browser_rows(m).to_f64() * ITEM_H
     let h = list_h + AROUND_H
+    let t = pora_theme(m)
+    t.accent = pora(CHOSEN_TOOL)
     panel(mut v, m, (m.w - w) / 2.0, std.f64.max(4.0, (m.h - h) / 3.0), w, h) { mut v =>
+        // For the whole panel: PoraUI's field does not hand on the keys that it leaves.
+        if !b.elsewhere { v.key(.Enter, ui.Mods {}, ask_sounds(move .Enter)) }
+        v.key(.Escape, ui.Mods {}, Msg.Escape)
+        for (key, by) in [(ui.KeyIn.Down, 1i64), (.Up, -1), (.PageDown, browser_rows(m).to_i64()), (.PageUp, -browser_rows(m).to_i64())] { v.key(key, ui.Mods {}, ask_sounds(move .Step { by })) }
         v.col("sounds", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(10.0), gap: 8.0 }) { mut v =>
-            v.row("head", ui.Box { h: px(30.0), gap: 8.0, align: .Center }) { mut v =>
-                let style = v.style(ui.Style { bg: .Some(rgb(WHITE)), border_w: 1.0, border: .Some(rgb(LINK)), corners: .Sharp, color: .Some(rgb(TEXT)), pad: ui.Insets.xy(9.0, 0.0) })
-                let spec = ui.FieldSpec { h: px(30.0), style, font: .Some(ui.Font.sized(13.0, 0)) }
-                v.stack("search", ui.Box { w: .Fill, h: px(30.0) }) { mut v =>
-                    v.text_field("text", "Find a sound by its name or group", b.field, spec, |move change| ask_sounds(move .Typed { change }))
-                    v.on_key(.Enter, ui.Mods {}, ask_sounds(move .Enter))
-                    v.on_key(.Escape, ui.Mods {}, Msg.Escape)
-                    for (key, by) in [(ui.KeyIn.Down, 1i64), (.Up, -1), (.PageDown, browser_rows(m).to_i64()), (.PageUp, -browser_rows(m).to_i64())] { v.on_key(key, ui.Mods {}, ask_sounds(move .Step { by })) }
-                    if b.field.value.is_empty() {
-                        v.text_box("hint", "Search names and groups", .Fill, .Fill, v.style(ui.Style { font: ui.Font.sized(13.0, 0), color: .Some(rgb(DIM_TEXT)), pad: ui.Insets.xy(12.0, 0.0) }))
+            v.row("head", ui.Box { h: px(32.0), gap: 8.0, align: .Center }) { mut v =>
+                v.stack("search", ui.Box { w: .Fill, h: px(32.0) }) { mut v =>
+                    // PoraUI's search field without its icon: the browser's own field begins at the edge, where that would lie under the words.
+                    let spec = poraui.Input { size: .Sm, clearable: true, preview: if b.elsewhere { .Rest } else { .Focus } }
+                    // Without a colour of its own, or the pointer over the words paints over the edge.
+                    let bare = t.clone()
+                    bare.field = poraui.core.with_alpha(t.field, 0.0)
+                    poraui.input(mut v, "field", "Find a sound by its name or group", b.field.value, bare, spec) { move text => ask_sounds(move .Typed { text }) }
+                    if b.field.value.is_empty() { v.row("hint", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.xy(12.0, 0.0), align: .Center }) { mut v =>
                         v.decorative()
-                    }
+                        v.text_box("text", "Search names and groups", .Fill, .Hug, v.style(ui.Style { font: ui.Font.sized(13.0, 0), color: .Some(rgb(DIM_TEXT)) }))
+                        poraui.pora_icon(mut v, "icon", .Search, 16.0, t.muted, "")
+                    } }
                 }
                 let all = b.shows_all()
                 let own = catalog.kind_name(b.kind) ?? "this instrument"
@@ -898,12 +958,13 @@ priv fn sounds_panel(mut v: ui.View<Msg>, m: Model) {
                 button(mut v, "all", "All instruments", if all { .On } else { .Plain }, 100.0, 28.0, false, ask_sounds(move .All { on: true }))
                 v.describe(if all { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
             }
+            sound_tags(mut v, b, t)
             v.row("middle", ui.Box { h: px(list_h), gap: 10.0 }) { mut v =>
                 v.col("groups", ui.Box { w: px(SOUND_GROUPS_W), h: .Fill }) { mut v => for i in 0..GROUP_COUNT { group_row(mut v, b, i, list_h / GROUP_COUNT.to_f64()) } }
                 v.stack("list", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     let inner = w - SOUND_GROUPS_W - 32.0
                     if b.found.is_empty() {
-                        let text = if b.group == FAVOURITES && b.field.value.is_empty() { "Click the star beside a sound to find it here." }
+                        let text = if b.group == FAVOURITES && b.field.value.is_empty() { "Click the heart beside a sound to find it here." }
                             else if b.group == USED_LAST && b.field.value.is_empty() { "The sounds you keep will be listed here." }
                             else if browsing_group(b) { "No sound here has this in its name. Try another group." }
                             else { "No sound here. Try All sounds or All instruments." }
@@ -915,9 +976,7 @@ priv fn sounds_panel(mut v: ui.View<Msg>, m: Model) {
                         block(mut v, inner - 5.0, 0.0, 5.0, list_h, rgb(TROUGH))
                         block(mut v, inner - 5.0, (list_h - size) * b.top.to_f64() / (b.found.len() - fit).to_f64(), 5.0, size, rgb(FILL))
                     }
-                    v.col("rows", ui.Box { w: px(inner - 8.0), h: .Fill }) { mut v =>
-                        for i in b.top..std.num.min(b.found.len(), b.top + fit) { sound_row(mut v, b, i, inner - 8.0) }
-                    }
+                    if !b.found.is_empty() { sound_table(mut v, m, t, fit, inner - 8.0) }
                 }
             }
             sounds_foot(mut v, m, w - 22.0)
@@ -952,40 +1011,6 @@ priv fn group_row(mut v: ui.View<Msg>, b: SoundBrowser, i: u64, h: f64) {
         let count = v.style(ui.Style { font: ui.Font.aligned(11.0, 0, .Right), color: .Some(rgb(if on { WHITE } else { DIM_TEXT })), pad: ui.Insets.xy(8.0, 0.0) })
         v.text_box("count", "${b.counts[i]}", .Fill, .Fill, count)
         v.decorative()
-    }
-}
-
-priv fn sound_row(mut v: ui.View<Msg>, b: SoundBrowser, i: u64, w: f64) {
-    let r: view ListedSound = b.rows[b.found[i]]
-    let on = b.at == .Some(i)
-    let star = b.starred(r)
-    v.row_ix(i, ui.Box { w: px(w), h: px(ITEM_H) }) { mut v =>
-        if !b.from_bank { v.stack("star", ui.Box { w: px(26.0), h: .Fill, pad: ui.Insets { left: 3.0, top: 1.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            v.stack("icon", ui.Box { w: px(20.0), h: px(FILE_H) }) { mut v =>
-                v.decorative()
-                star_icon(mut v, star, if star { TEXT } else { DIM_TEXT })
-            }
-            let clear = invisible(mut v)
-            v.button_box("press", "Favourite: ${r.name}", .Fill, .Fill, clear, ask_sounds(move .Star { at: i }))
-            v.describe(if star { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
-        } }
-        v.stack("sound", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            let side: f64 = 220.0
-            let style = v.style(ui.Style {
-                bg: .Some(rgb(if on { ON } else { FIELD })), hover_bg: .Some(rgb(if on { ON } else { ROW_PICKED })), pressed_bg: .Some(rgb(if on { ON } else { PANEL }))
-                border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE))
-                color: .Some(rgb(if on { WHITE } else { TEXT })), corners: .Sharp, font: ui.Font.sized(11.0, 0)
-                pad: ui.Insets { left: 28.0, top: 0.0, right: side.to_f32(), bottom: 0.0 }
-            })
-            let about = if b.from_bank { b.bank_name.clone() } else if r.layers > 0 { "${group_name(r.group)} · ${r.layers} instruments" } else { "${group_name(r.group)} · ${catalog.kind_name(r.kind) ?? ""}" }
-            v.button_box("press", r.name, .Fill, .Fill, style, ask_sounds(move .Pick { at: i }))
-            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, about)
-            v.on_input(|move e| { if e.kind is .Down { button: .Left, clicks: 2 } { .Send(ask_sounds(.Keep { at: i })) } else { .Pass } })
-            row_icon(mut v, instrument_glyph(r.kind), on, ITEM_H, if on { WHITE } else { TEXT })
-            let place = ui.Insets { left: (w - 26.0 - side).to_f32(), top: 0.0, right: 8.0, bottom: 0.0 }
-            v.text_box("side", about, .Fill, .Fill, v.style(ui.Style { font: ui.Font.aligned(11.0, 0, .Right), color: .Some(rgb(if on { WHITE } else { DIM_TEXT })), pad: place }))
-            v.decorative()
-        }
     }
 }
 

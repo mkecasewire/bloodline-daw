@@ -1,0 +1,85 @@
+/// Tests for the tags, pictures and hearts of "Find a sound", and for its way through many sounds.
+namespace app;
+
+priv fn look_rig() -> Rig {
+    let r = synth_rig()
+    r.press_button("Bass")
+    r
+}
+
+test "fifty sounds are heard one after the other with the arrow key, and keeping the last is one undo step" {
+    let r = look_rig()
+    let before = r.m.song.save()
+    r.press_button("All instruments")
+    let _ = effect_now(mut r.m)
+    // From the sound that the track already has, which is the first.
+    for i in 0..50u64 {
+        r.key(0, DOWN)
+        assert r.m.browse.at == .Some(i + 1)
+        assert effect_now(mut r.m).contains((HEAR_PHRASE, 1.0)) && r.m.trying_sound()
+        let name = r.m.browse.rows[r.m.browse.found[i + 1]].name.clone()
+        assert r.control(name).3 > 0.0
+    }
+    r.key(0, 13.0)
+    assert r.m.menu is .None && r.m.song.save() != before
+    let _ = r.m.song.undo()
+    assert r.m.song.save() == before
+}
+
+test "tags narrow the list together, and every sound in it has them" {
+    let r = look_rig()
+    r.press_button("All instruments")
+    let all = r.m.browse.found.len()
+    r.press_button("Warm")
+    let warm = r.m.browse.found.len()
+    assert warm > 50 && warm < all && r.m.browse.counts[ALL_SOUNDS] == warm
+    r.press_button("Short")
+    assert r.m.browse.found.len() > 10 && r.m.browse.found.len() < warm
+    for i in r.m.browse.found { assert r.m.browse.rows[i].look is .Some(x) && x.has(0) && x.has(1) && !x.has(3) }
+    r.press_button("Short")
+    r.press_button("Warm")
+    assert r.m.browse.found.len() == all
+}
+
+test "more like this lists the nearest sounds of all instruments, and goes back to all" {
+    let r = look_rig()
+    search_sound(mut r, "sub bass")
+    r.press_button("More like this: Sub bass")
+    let names = [r.m.browse.rows[i].name.clone() for i in r.m.browse.found]
+    assert names.len() == MOST_LIKE && names[0] == "Sub bass" && r.m.browse.field.value.is_empty()
+    // They are mostly basses, from more than one instrument.
+    assert [0u8 for i in r.m.browse.found if r.m.browse.rows[i].group == FIRST_GROUPS.len()].len() > 20
+    assert r.m.browse.found.any({ i => r.m.browse.rows[i].kind != catalog.SYNTH })
+    r.press_button("All sounds again")
+    assert r.m.browse.like.is_none() && r.m.browse.found.len() > 500
+}
+
+priv fn search_sound(mut r: Rig, text: str) {
+    r.m.browse.field.set(text)
+    r.m.find_sounds()
+    r.redraw()
+}
+
+test "one Escape closes the list also with words in the search, and the button empties only the search" {
+    let r = look_rig()
+    let before = r.m.song.save()
+    search_sound(mut r, "lead")
+    r.press_button("Clear text")
+    assert r.m.menu is .SoundBrowser && r.m.browse.field.value.is_empty()
+    search_sound(mut r, "lead")
+    r.key(0, DOWN)
+    assert r.m.trying_sound()
+    r.key(0, 27.0)
+    assert r.m.menu is .None && r.m.song.save() == before
+}
+
+test "the sign beside a sound moves while it is heard and then rests" {
+    let r = look_rig()
+    assert r.m.pace_sign(0).is_none()
+    r.key(0, DOWN)
+    assert r.m.pace_sign(1000000000) is .Some(.At { .. })
+    let step = r.m.browse.sign.step
+    let _ = r.m.pace_sign(2000000000)
+    assert r.m.browse.sign.step != step
+    assert r.m.pace_sign(1000000000 + SIGN_NS).is_none() && !r.m.browse.sign.on
+}

@@ -33,7 +33,11 @@ pub fn step_app(mut m: Model, mut s: ui.web.Surface<Msg>, now_ns: u64, kind: u32
     let press = kind == ui.engine.EV_A11Y_ACTION && mods == ui.engine.A11Y_ACT_PRESS
     if kind == ui.engine.EV_BLUR { m.pref_cancel() }
     // Moves and frames, which come all the time, cost nothing here.
-    if !press && kind != ui.engine.EV_KEY && kind != ui.engine.EV_DOWN && kind != ui.engine.EV_UP { return s.step_with(mut m, now_ns, kind, mods, a, b, draw_either, on) }
+    if !press && kind != ui.engine.EV_KEY && kind != ui.engine.EV_DOWN && kind != ui.engine.EV_UP {
+        let h = s.step_with(mut m, now_ns, kind, mods, a, b, draw_either, on)
+        if kind == ui.engine.EV_A11Y_ACTION { note_search(mut m, mut s) }
+        return h
+    }
     if kind == ui.engine.EV_DOWN { m.pref_pointer(true) }
     let before = s.controls.clone()
     if m.openings.fading.take() is .Some(f) { let _ = m.openings.note(f.before, before, f.from) }
@@ -43,9 +47,11 @@ pub fn step_app(mut m: Model, mut s: ui.web.Surface<Msg>, now_ns: u64, kind: u32
     let track = panel_track(m)
     let closes = kind == ui.engine.EV_KEY && a == ESCAPE_KEY || closes_by_name(s, from)
     if m.openings.note_way(press, kind, a) { s.win.invalidate() }
+    m.browse.escape = kind == ui.engine.EV_KEY && a == ESCAPE_KEY
     let h = s.step_with(mut m, now_ns, kind, mods, a, b, draw_either, on)
     if kind == ui.engine.EV_UP { m.pref_pointer(false) }
     if h.quit { return h }
+    note_search(mut m, mut s)
     let to = s.win.focused().bits
     let followed = std.mem.replace(mut m.openings.followed, false)
     if !closes {
@@ -61,6 +67,16 @@ pub fn step_app(mut m: Model, mut s: ui.web.Surface<Msg>, now_ns: u64, kind: u32
     if h.has_focus_value || to != 0 && is_there(s.controls, to) && !clicked { return h }
     let .Some(id) = m.openings.way_back(before, s.controls, if clicked { 0 } else { from }) else { return h }
     s.step_with(mut m, now_ns, ui.engine.EV_A11Y_ACTION, ui.engine.A11Y_ACT_FOCUS, id.to_u32().to_i32(), (id >> 32).to_u32().to_i32(), draw_either, on)
+}
+
+// Enter keeps a sound in "Find a sound" only while no other control has the keyboard: there it presses that control.
+priv fn note_search(mut m: Model, mut s: ui.web.Surface<Msg>) {
+    let to = s.win.focused()
+    let elsewhere = m.menu is .SoundBrowser && !to.is_none() && to != sound_search_id()
+    if m.browse.elsewhere != elsewhere {
+        m.browse.elsewhere = elsewhere
+        s.win.invalidate()
+    }
 }
 
 priv fn panel_track(m: Model) -> Option<u32> { if m.dock is .Some(d) { .Some(d.track) } else { .None } }

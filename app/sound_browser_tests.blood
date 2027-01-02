@@ -134,7 +134,7 @@ test "the keyboard alone finds, hears and keeps a sound, as one undo step" {
     let before = r.m.song.save()
     r.tab_to("Bass")
     r.key(0, 13.0)
-    assert r.s.win.focused() == browser_id().child("head").child("search").child("text")
+    assert r.s.win.focused() == sound_search_id()
     search_for(mut r, "warmest lead")
     assert r.m.browse.found.is_empty()
     r.key(0, DOWN)

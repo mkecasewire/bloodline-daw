@@ -1,0 +1,244 @@
+/// How "Find a sound" looks: the tags, the list with its hearts and small pictures, and the sign beside the sound that is heard.
+/// The pictures also say which sounds are warm, short, deep or moving, and which are near each other. They come from
+/// tools/sound_pictures.mjs, so a sound of one's own has none.
+namespace app;
+
+/// What a sound can be asked to be, several at once.
+priv const SOUND_TAGS: [str; 4] = ["Warm", "Short", "Bass", "Moving"]
+/// How many sounds "More like this" lists, with the one that was asked about.
+priv const MOST_LIKE: u64 = 31
+
+priv const HEARTS_W: f64 = 26.0
+priv const PICTURES_W: f64 = 80.0
+// The icon of the instrument.
+priv const KINDS_W: f64 = 22.0
+// A longer name needs the room of what else is said about its sound.
+priv const LONG_NAME: u64 = 36
+priv const LIKES_W: f64 = 64.0
+/// Below this width the list goes without its pictures, and the sounds without the name of their group.
+priv const WIDE_LIST: f64 = 400.0
+
+priv const SIGN_STEP_NS: u64 = 150000000
+/// The longest phrase, with the time to get ready and to ring out.
+priv const SIGN_NS: u64 = 7000000000
+
+/// The 24 numbers from 0 to 63 that tools/sound_pictures.mjs keeps of a sound.
+@derive(Copy)
+pub struct SoundLook { at: [u8; 24] }
+
+/// Since when a sound is heard, and how far its sign has moved.
+@derive(Copy)
+pub struct SoundSign { on: bool = false, since: Option<u64> = .None, step: u64 = 0 }
+
+priv fn letter_value(x: u8) -> Option<u8> {
+    if x >= 'A' && x <= 'Z' { .Some(x - 'A') }
+    else if x >= 'a' && x <= 'z' { .Some(x - 'a' + 26) }
+    else if x >= '0' && x <= '9' { .Some(x - '0' + 52) }
+    else if x == '+' { .Some(62) } else if x == '/' { .Some(63) } else { .None }
+}
+
+/// The picture of a built-in sound, if the tool has made one.
+priv fn sound_look(kind: u32, index: u32) -> Option<SoundLook> {
+    let letters = sound_letters(kind)
+    let from = index.to_u64() * 24
+    if from + 24 > letters.len() { return .None }
+    let at = [0u8; 24]
+    for i in 0..24u64 {
+        let .Some(x) = letter_value(letters.byte(from + i)) else { return .None }
+        at[i] = x
+    }
+    .Some(SoundLook { at })
+}
+
+/// Whether a sound has one of `SOUND_TAGS`.
+fn SoundLook.has(x: SoundLook, tag: u64) -> bool {
+    // It has faded before the key is let go.
+    let short = x.at[10] < 20
+    match tag {
+        0 => x.at[20] <= 16
+        1 => short
+        2 => x.at[22] >= 34
+        _ => x.at[23] >= 40 && !short
+    }
+}
+
+/// How far two sounds are from each other. One of another group is further away.
+fn SoundLook.away(a: SoundLook, b: SoundLook, other_group: bool) -> u64 {
+    let sum: u64 = if other_group { 8000 } else { 0 }
+    for i in 0..24u64 {
+        let by = if a.at[i] > b.at[i] { a.at[i] - b.at[i] } else { b.at[i] - a.at[i] }
+        let weight: u64 = match i { 20 => 80, 21 => 20, 22 => 10, 23 => 20, _ => 1 }
+        sum += weight * by.to_u64() * by.to_u64()
+    }
+    sum
+}
+
+fn ListedSound.has_tags(r: ListedSound, tags: [bool; 4]) -> bool {
+    for i in 0..SOUND_TAGS.len() {
+        if !tags[i] { continue }
+        // A bass is a bass, also one that plays higher.
+        if i == 2 && r.group == FIRST_GROUPS.len() { continue }
+        if !(r.look is .Some(x) && x.has(i)) { return false }
+    }
+    true
+}
+
+/// The sound that the list shows the nearest to: its picture, its group and which it is.
+fn SoundBrowser.liked(b: SoundBrowser) -> Option<(SoundLook, u64, SoundOf)> {
+    let .Some(of) = b.like else { return .None }
+    let .Some(i) = b.rows.find_index({ r => r.of == of }) else { return .None }
+    if b.rows[i].look is .Some(x) { .Some((x, b.rows[i].group, of)) } else { .None }
+}
+
+/// Lists the sounds of all instruments that are nearest to this one, which comes first.
+fn Model.like_sound(mut m: Model, of: SoundOf) {
+    if !m.browse.rows.any({ r => r.of == of && r.look.is_some() }) { return }
+    m.browse.like = .Some(of)
+    m.browse.all = true
+    m.browse.group = ALL_SOUNDS
+    m.browse.tags = [false; 4]
+    m.browse.field.set("")
+    m.find_sounds()
+}
+
+/// Moves the sign beside the sound that is heard, and takes it away after the phrase. Says when to come back.
+pub fn Model.pace_sign(mut m: Model, now: u64) -> Option<ui.Wakeup> {
+    if !m.sounds_here() { return .None }
+    m.browse.surface_ns = now
+    if !m.browse.sign.on { return .None }
+    let since = m.browse.sign.since ?? now
+    m.browse.sign.since = .Some(since)
+    if !m.browse.trying || (!m.clock.playing && now >= since + SIGN_NS) {
+        m.browse.sign.on = false
+        m.stale = true
+        return .None
+    }
+    if m.rotor.still { return .Some(.At { deadline_ns: since + SIGN_NS }) }
+    let step = now / SIGN_STEP_NS
+    if step != m.browse.sign.step {
+        m.browse.sign.step = step
+        m.stale = true
+    }
+    .Some(.At { deadline_ns: (step + 1) * SIGN_STEP_NS })
+}
+
+/// The line of tags below the search, or what the list is like.
+priv fn sound_tags(mut v: ui.View<Msg>, b: SoundBrowser, t: poraui.theme.Theme) {
+    v.row("tags", ui.Box { h: px(24.0), gap: 8.0, align: .Center }) { mut v =>
+        // The voices of a file have no pictures.
+        if b.from_bank { return }
+        let items = [poraui.Item { key: name.clone(), label: name.clone() } for name in SOUND_TAGS]
+        let on = [SOUND_TAGS[i].clone() for i in 0..SOUND_TAGS.len() if b.tags[i]]
+        poraui.tag_group(mut v, "all", items, poraui.core.SelectedKeys.from_keys(on.view_of(), .Multiple), t) { at => ask_sounds(.Tag { at }) }
+        if b.like is .Some(of) && b.rows.find_index({ r => r.of == of }) is .Some(i) {
+            whole_line(mut v, "like", "Nearest to ${b.rows[i].name}", 11.0, 0, TEXT)
+            button(mut v, "unlike", "All sounds again", .Plain, 104.0, 24.0, false, ask_sounds(.Unlike))
+        }
+    }
+}
+
+// Which message an event of the list stands for. Its own arrow keys go round at the ends of what is in view.
+priv fn sound_event(event: poraui.ListEvent, at: Option<u64>, top: u64, shown: u64) -> Msg {
+    match event {
+        .Pick { index } => ask_sounds(.Pick { at: top + index })
+        .Navigate { index, .. } => {
+            if index == 0 && at == .Some(top + shown - 1) { ask_sounds(.Step { by: 1 }) }
+            else if index + 1 == shown && at == .Some(top) { ask_sounds(.Step { by: -1 }) }
+            else { ask_sounds(.Pick { at: top + index }) }
+        }
+        _ => Msg.Hover { grab: .None }
+    }
+}
+
+/// The sounds in view: a heart, a picture, the name with its group, and the way to others like it.
+priv fn sound_table(mut v: ui.View<Msg>, m: Model, t: poraui.theme.Theme, fit: u64, w: f64) {
+    let b = m.browse
+    let top = b.top
+    let end = std.num.min(b.found.len(), top + fit)
+    let wide = w >= WIDE_LIST
+    v.row("rows", ui.Box { w: px(w), h: .Fill }) { mut v =>
+        if !b.from_bank {
+            v.col("hearts", ui.Box { w: px(HEARTS_W), h: .Fill }) { mut v => for i in top..end { heart(mut v, b, i, t) } }
+            if wide { v.col("pictures", ui.Box { w: px(PICTURES_W), h: .Fill }) { mut v => for i in top..end { sound_picture(mut v, m, i, t) } } }
+        }
+        v.col("kinds", ui.Box { w: px(KINDS_W), h: .Fill }) { mut v => for i in top..end {
+            let on = b.at == .Some(i)
+            v.stack_at("kind", i, ui.Box { w: px(KINDS_W), h: px(ITEM_H) }) { mut v => icon_within(mut v, if on { "${instrument_glyph(b.rows[b.found[i]].kind)} on" } else { instrument_glyph(b.rows[b.found[i]].kind) }, KINDS_W, ITEM_H, 16.0, TEXT) }
+        } }
+        let items: Vec<poraui.Item> = []
+        for i in top..end {
+            let r: view ListedSound = b.rows[b.found[i]]
+            items.push(poraui.Item { key: "$i", label: r.name.clone() })
+        }
+        let list = poraui.Collection.new(move items, .Single)
+        if b.at is .Some(at) { list.selected = poraui.core.SelectedKeys.from_keys(["$at"], .Single) }
+        v.stack("sounds", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            let (at, shown) = (b.at, end - top)
+            let spec = poraui.ListBox { row_height: ITEM_H.to_f32(), rows: fit, checkmarks: false, surface: false }
+            poraui.list_box(mut v, "list", list, t, spec) { event => sound_event(event, at, top, shown) }
+            // Not as the hint of each item: the list measures words a little differently than the browser, and the edge would be ragged.
+            if wide { v.col("abouts", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { right: 10.0 } }) { mut v =>
+                v.decorative()
+                let words = ui.Style { font: ui.Font.aligned(11.0, 0, .Right), color: .Some(rgb(DIM_TEXT)) }
+                let (quiet, chosen) = (v.style(words), v.style(ui.Style { color: .Some(rgb(TEXT)), ..words }))
+                for i in top..end {
+                    let r: view ListedSound = b.rows[b.found[i]]
+                    v.row_at("about", i, ui.Box { w: .Fill, h: px(ITEM_H) }) { mut v => v.text_box("text", if r.name.len() > LONG_NAME { "" } else { about_sound(b, r) }, .Fill, .Fill, if at == .Some(i) { chosen } else { quiet }) }
+                }
+            } }
+        }
+        if !b.from_bank { v.col("likes", ui.Box { w: px(LIKES_W), h: .Fill }) { mut v => for i in top..end {
+            let r: view ListedSound = b.rows[b.found[i]]
+            v.row_at("like", i, ui.Box { h: px(ITEM_H), pad: ui.Insets { left: 4.0, top: 2.0, right: 0.0, bottom: 2.0 } }) { mut v =>
+                let look = if r.look.is_some() { Look.Bare } else { Look.Off }
+                change_button(mut v, "press", "More like this: ${r.name}", "Like this", about_sound(b, r), look, LIKES_W - 4.0, 20.0, ask_sounds(.Like { at: i }))
+            }
+        } } }
+    }
+}
+
+// What is said and shown about a sound beside its name.
+priv fn about_sound(b: SoundBrowser, r: ListedSound) -> str {
+    if b.from_bank { b.bank_name.clone() } else if r.layers > 0 { "${group_name(r.group)} · ${r.layers} instruments" } else { "${group_name(r.group)} · ${catalog.kind_name(r.kind) ?? ""}" }
+}
+
+priv fn heart(mut v: ui.View<Msg>, b: SoundBrowser, i: u64, t: poraui.theme.Theme) {
+    let r: view ListedSound = b.rows[b.found[i]]
+    let on = b.starred(r)
+    v.stack_at("heart", i, ui.Box { w: px(HEARTS_W), h: px(ITEM_H) }) { mut v =>
+        placed(mut v, "icon", 5.0, 4.0) { mut v =>
+            v.decorative()
+            // The same outline again in itself fills it.
+            poraui.pora_icon(mut v, if on { "full" } else { "empty" }, .Heart, 16.0, if on { t.danger } else { t.muted }, "", if on { 8.0 } else { 1.5 })
+        }
+        let clear = invisible(mut v)
+        v.button_box("press", "Favourite: ${r.name}", .Fill, .Fill, clear, ask_sounds(.Star { at: i }))
+        v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "")
+    }
+}
+
+// Ten bars for the beginning and ten for the end. A sound whose recordings are on their way shows that instead.
+priv fn sound_picture(mut v: ui.View<Msg>, m: Model, i: u64, t: poraui.theme.Theme) {
+    let b = m.browse
+    let r: view ListedSound = b.rows[b.found[i]]
+    let chosen = b.at == .Some(i)
+    v.stack_at("picture", i, ui.Box { w: px(PICTURES_W), h: px(ITEM_H) }) { mut v =>
+        v.decorative()
+        if chosen && b.trying && m.own.goal.is_some() {
+            placed(mut v, "waits", 2.0, 6.0) { mut v => poraui.skeleton(mut v, "line", t, 62.0, 12.0) }
+            return
+        }
+        if r.look is .Some(x) {
+            for k in 0..20u64 {
+                let h = 1.0 + 17.0 * x.at[k].to_f64() / 63.0
+                block(mut v, 2.0 + 3.0 * k.to_f64() + if k < 10 { 0.0 } else { 3.0 }, 21.0 - h, 2.0, h, rgb(FILL))
+            }
+        }
+        if chosen && b.sign.on && b.trying {
+            for k in 0..3u64 {
+                let h = 4.0 + 3.0 * ((b.sign.step * (k + 1) + k) % 4).to_f64()
+                block(mut v, 68.0 + 4.0 * k.to_f64(), 21.0 - h, 3.0, h, rgb(ON))
+            }
+        }
+    }
+}
