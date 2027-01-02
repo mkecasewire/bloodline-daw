@@ -43,10 +43,11 @@ priv fn minnow_screen(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let time = if active { m.wood_time() } else { 0.0 }
     let key = (note ?? 60).to_f64()
     let hz = [minnow_pitch(p, key, i) for i in 0..3u64]
-    let volume = [if p[14 + 2 * i] > 0.5 { p[15 + 2 * i] * p[15 + 2 * i] } else { 0.0 } for i in 0..3u64]
+    let volume = [minnow_level(p, i) for i in 0..3u64]
+    let depth = if active { minnow_depth(m, p) } else { 0.0 }
     let first = volume.find_index({ y => y > 0.0 }) ?? 0
     let base = hz[first]
-    let stamp = sf_stamp([key, time, p[0], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11], p[13], volume[0], volume[1], volume[2], p[20], p[21], p[28], p[60]])
+    let stamp = sf_stamp([key, time, depth, p[3], p[12], p[23], p[24], p[25], p[0], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11], p[13], volume[0], volume[1], volume[2], p[20], p[21], p[28], p[60]])
     v.stack("glass", ui.Box { w: px(340.0), h: px(118.0) }) { mut v =>
         v.decorative()
         sf_glass(mut v, 340.0, 118.0)
@@ -60,23 +61,7 @@ priv fn minnow_screen(mut v: ui.View<Msg>, m: Model, x: session.Device) {
         }
         write(mut v, beat, 175.0, 8.0, 151.0, 15.0, MINNOW_INK, ui.Font.aligned(11.0, 0, .Right))
         if v.begin_memo("mixed", stamp) is .Some(memo) {
-            // Draw two cycles. A single low pass indicates the rounding of the filter.
-            let points: Vec<(f64, f64)> = []
-            let low = 0.0
-            let pass = 1.0 - std.f64.exp(-std.f64.TAU * p[28] / (40.0 * base))
-            let offset = [std.f64.rem_euclid((hz[i] - base) * time, 1.0) for i in 0..3u64]
-            for j in 0..81u64 {
-                let t = j.to_f64() / 40.0
-                let y = if p[20] > 0.5 { p[21] * p[21] * std.f64.sin(t * 8671.0 + time * 39.0) } else { 0.0 }
-                for i in 0..3u64 {
-                    y += volume[i] * minnow_shape(p[5 + 3 * i].to_u64(), offset[i] + t * hz[i] / base, i == 2)
-                }
-                low += pass * (y - low)
-                points.push((8.0 + j.to_f64() * 4.05, 67.0 - 40.0 * std.f64.clamp(low * std.f64.sqrt(p[60]), -1.0, 1.0)))
-            }
-            v.canvas_static("trace", ui.Size { w: 340.0, h: 118.0 }, |mut c| {
-                join(mut c, points, MINNOW_MINT)
-            })
+            minnow_layers(mut v, p, time, hz, base, volume, depth)
             v.end_memo(move memo)
         }
     }

@@ -1,0 +1,89 @@
+/// The three oscillators before mixing and the filtered sum.
+namespace app;
+
+priv fn minnow_level(p: [f64], i: u64) -> f64 {
+    if p[14 + 2 * i] > 0.5 { p[15 + 2 * i] * p[15 + 2 * i] } else { 0.0 }
+}
+
+priv fn minnow_drift(hz: f64, base: f64, time: f64) -> f64 {
+    std.f64.rem_euclid((hz - base) * time, 1.0)
+}
+
+priv fn minnow_depth(m: Model, p: [f64]) -> f64 {
+    let .Some(d) = m.dock else { return 0.0 }
+    if !m.clock.playing || (p[12] < 0.5 && p[25] < 0.5) { return 0.0 }
+    let beat = m.playhead()
+    for c in m.song.project().clips {
+        if c.track != d.track || c.mute.is_some() || beat < c.start || beat >= c.start + c.dur { continue }
+        let at = beat - c.start + c.offset
+        let wheel = 0.0f64
+        let touch = 0.0f64
+        if m.song.clip_wheels(c.id) is .Some(w) {
+            wheel = eighty_at(w.modulation, at)
+            touch = eighty_at(w.pressure, at)
+        }
+        for n in m.song.clip_notes(c.id) ?? [] {
+            if n.mute || n.start > at || at >= n.start + n.length { continue }
+            if m.song.curves_of(n) is .Some(curves) { touch = std.f64.max(touch, eighty_at(curves.pressure, at - n.start)) }
+        }
+        return std.f64.min(1.0, wheel * wheel + touch * p[47])
+    }
+    0.0
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+// glass_folder_cards: keep each coloured back, tab and translucent glass front.
+// Fan the sheets vertically so their waveforms share a time axis.
+priv fn minnow_glass_folder(mut v: ui.View<Msg>, i: u64, w: f64, h: f64, top: f64, ink: u32) {
+    let sel = i == 3
+    let back = ui.Color.mix_srgb(rgb(ink), rgb(MINNOW_WELL), 0.25)
+    let tab = ui.Color.mix_srgb(back, rgb(MINNOW_WELL), 0.16)
+    let left = 6.0 + 3.0 * i.to_f64()
+    air_box(mut v, left, top, w - left, h, 6.0, back.with_alpha(0.4))
+    air_box(mut v, left + 1.0, top + 1.0, w - left - 2.0, h - 2.0, 5.0, rgb(MINNOW_WELL).with_alpha(if sel { 0.86 } else { 0.92 }))
+    air_box(mut v, left, top, 18.0, h - 4.0, 4.0, tab)
+    write(mut v, if sel { "+" } else { "${i + 1}" }, left, top + 1.0, 18.0, 18.0, MINNOW_WELL, ui.Font.aligned(11.0, ui.FACE_BOLD, .Center))
+}
+
+priv fn minnow_layers(mut v: ui.View<Msg>, p: [f64], time: f64, hz: [f64], base: f64, volume: [f64], depth: f64) {
+    let offset = [minnow_drift(hz[i], base, time) for i in 0..3u64]
+    let sway = depth * (1.0 - p[3]) * minnow_shape(p[11].to_u64(), hz[2] * time, true)
+    let feedback = if p[23] > 0.5 { p[24] * p[24] } else { 0.0 }
+    let colours = [MINNOW_LAMP, MINNOW_INK, MINNOW_MINT, MINNOW_MINT]
+    let tops = [24.0f64, 45.0, 66.0 + 3.0 * sway, 87.0]
+    let paths: Vec<Vec<(f64, f64)>> = [[], [], [], []]
+    for i in 0..4u64 { minnow_glass_folder(mut v, i, 333.0, 27.0, tops[i], colours[i]) }
+    let low = 0.0f64
+    let bend = 0.0f64
+    for j in 0..97u64 {
+        let t = j.to_f64() / 48.0
+        let a = 41.0 + j.to_f64() * 3.0
+        let third = minnow_shape(p[11].to_u64(), offset[2] + t * hz[2] / base, true)
+        let noise = std.f64.sin(t * 8671.0 + time * 39.0)
+        let modulation = depth * (third + p[3] * (noise - third))
+        let y = if p[20] > 0.5 { p[21] * p[21] * noise } else { 0.0 }
+        for i in 0..3u64 {
+            if volume[i] == 0.0 { continue }
+            let value = volume[i] * minnow_shape(p[5 + 3 * i].to_u64(), offset[i] + (t + if i == 2 { 0.0 } else { bend }) * hz[i] / base, i == 2)
+            paths[i].push((a, tops[i] + 11.0 - 6.0 * value))
+            y += value
+        }
+        if p[12] > 0.5 { bend += (std.f64.exp2(modulation) - 1.0) / 48.0 }
+        let cutoff = p[28] * if p[25] > 0.5 { std.f64.exp2(modulation) } else { 1.0 }
+        let pass = 1.0 - std.f64.exp(-std.f64.TAU * cutoff / (48.0 * base))
+        low += pass * (y + feedback * low / (1.0 + low.abs()) - low)
+        paths[3].push((a, 100.0 - 9.0 * std.f64.clamp(low * std.f64.sqrt(p[60]), -1.0, 1.0)))
+    }
+    v.canvas_static("traces", ui.Size { w: 340.0, h: 118.0 }, |mut c| {
+        for i in 0..4u64 {
+            if paths[i].is_empty() { continue }
+            let width = if i == 3 { 1.8 + feedback * 3.0 } else { 1.5 }
+            let pen = ui.canvas.StrokeStyle { width: width.to_f32(), ink: rgb(colours[i]) }
+            for j in 1..paths[i].len() {
+                let (a, b) = paths[i][j - 1]
+                let (x, y) = paths[i][j]
+                c.line(ui.canvas.Pt.new(a.to_f32(), b.to_f32()), ui.canvas.Pt.new(x.to_f32(), y.to_f32()), pen)
+            }
+        }
+    })
+}

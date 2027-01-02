@@ -1,0 +1,20 @@
+namespace app;
+
+test "Minnow switches an oscillator out of the preview before mixing" {
+    let p = [c.default for c in catalog.MINNOW_CONTROLS]
+    p[15] = 0.5
+    p[14] = 1.0
+    assert minnow_level(p, 0) == 0.25
+    p[14] = 0.0
+    assert minnow_level(p, 0) == 0.0
+}
+
+test "Minnow detuned oscillators drift one cycle each beat period" {
+    let p = [c.default for c in catalog.MINNOW_CONTROLS]
+    p[7] = 5.0
+    let a = minnow_pitch(p, 69.0, 0)
+    let b = minnow_pitch(p, 69.0, 1)
+    let period = 1.0 / (440.0 * (std.f64.exp2(5.0 / 1200.0) - 1.0))
+    assert (minnow_drift(b, a, 0.25 * period) - 0.25).abs() < 0.0001
+    assert (minnow_drift(b, a, 1.25 * period) - 0.25).abs() < 0.0001
+}
