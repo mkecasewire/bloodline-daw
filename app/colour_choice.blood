@@ -1,0 +1,272 @@
+/// Choosing a colour by eye, with the parts of PoraUI: the track colours as swatches, and any colour at all for a theme of one's own.
+/// A song can only hold the numbers of the twelve track colours, so a free colour is only for themes, which belong to the browser.
+namespace app;
+
+/// Tells the host a colour to keep among the last own ones.
+priv const KEEP_OWN_COLOUR: u32 = 1458
+/// How many own colours are offered again.
+priv const TINT_COLOURS: u64 = 8
+// The size of the panel, which is wider while any colour can be chosen, and where its parts lie in it.
+priv const TINT_W: f64 = 296.0
+priv const TINT_WIDE: f64 = 548.0
+priv const TINT_H: f64 = 470.0
+priv const TINT_SLOT_W: f64 = 256.0
+priv const TINT_SLOT_H: f64 = 32.0
+priv const TINT_SLOTS_Y: f64 = 44.0
+priv const TINT_READY_Y: f64 = 182.0
+priv const TINT_LAST_Y: f64 = 246.0
+priv const TINT_PICK_X: f64 = 296.0
+priv const TINT_SIDE: f64 = 236.0
+// What PoraUI gives a swatch and the gap after it.
+priv const PORA_SWATCH: f64 = 44.0
+
+/// What a swatch colours.
+@derive(Copy)
+pub enum SwatchFor { Clips, Track { id: u32 }, Kind { at: u64 }, Own }
+
+pub enum ColourMsg {
+    /// The panel for a theme of one's own.
+    Open
+    /// Which of the theme's colours to change: background, accent or grid.
+    Slot { at: u64 }
+    Swatch { to: SwatchFor, event: poraui.ColorEvent }
+    Pick { event: poraui.ColorEvent }
+    Keep
+}
+
+/// The theme that is being chosen, and the own colours to offer again.
+pub struct ColourChoice {
+    /// `.None` while nobody chooses.
+    pub trial: Option<OwnTheme> = .None
+    /// The theme as it was when the panel opened.
+    priv before: Option<OwnTheme> = .None
+    pub slot: u64 = 0
+    pub picker: poraui.ColorPickerState = poraui.ColorPickerState { value: pora_colour(0) }
+    /// The newest first.
+    pub last: Vec<u32> = []
+    /// Whether the app must be painted in `trial` anew.
+    pub fresh: bool = false
+}
+
+priv const TINT_SLOTS: [str; 3] = ["Background", "Accent", "Grid"]
+
+fn pora_colour(c: u32) -> poraui.core.PickerColor { poraui.core.PickerColor.from_linear(pora(c)) }
+
+/// The number of a colour of PoraUI, as the field shows it and as a theme keeps it.
+pub fn colour_number(p: poraui.core.PickerColor) -> u32 { p.linear().packed() >> 8 }
+
+/// Black or white, whichever can be read better on a colour. One of them always reaches 4.5 to 1.
+pub fn text_on(c: u32) -> u32 { if wcag_contrast(0, c) >= wcag_contrast(CHALK, c) { 0 } else { CHALK } }
+
+priv fn own_slot(o: OwnTheme, at: u64) -> u32 { if at == 0 { o.background } else if at == 1 { o.accent } else { o.grid } }
+
+priv fn with_slot(o: OwnTheme, at: u64, c: u32) -> OwnTheme {
+    if at == 1 { return OwnTheme { accent: c, ..o } }
+    if at == 2 { return OwnTheme { grid: c, ..o } }
+    // What lies on a dark background needs the colours of the dark theme, and the other way round.
+    let base: Theme = if o.base is .Contrast { .Contrast } else if wcag_luminance(c) < 0.18 { .Dark } else { .Light }
+    OwnTheme { base, background: c, ..o }
+}
+
+/// What to say of colours that lie too close together to be read; "" if all is well. `derive_palette` draws clearer ones then.
+pub fn colour_warning(o: OwnTheme) -> str {
+    let need = if o.base is .Contrast { 7.0 } else { 4.5 }
+    let (near, white) = (wcag_contrast(o.accent, o.background), wcag_contrast(o.accent, CHALK))
+    if near < need { return "Accent on background is only ${short_number(near, 1)} to 1, which is hard to read. Links and marks get a clearer shade of it." }
+    if white < need { return "White on accent is only ${short_number(white, 1)} to 1. Buttons get a darker shade of it." }
+    ""
+}
+
+/// The theme that is on, as own colours.
+pub fn Model.theme_as_own(m: Model, base: Theme) -> OwnTheme {
+    let key = m.prefs.own_key
+    if find_ready_own(key) is .Some(t) { return t }
+    decode_own_theme(key) ?? OwnTheme {
+        base, background: theme_colour(base, BASE), brightness: 0
+        accent: theme_colour(base, ON), grid: theme_colour(base, GRID_MINOR), tracks: 100
+    }
+}
+
+/// Offers a colour again, as the newest of the last eight.
+pub fn Model.offer_colour(mut m: Model, c: u32) -> bool {
+    if c >> 24 != 0 { return false }
+    let last: Vec<u32> = [c]
+    for x in m.colours.last { if x != c && last.len() < TINT_COLOURS { last.push(x) } }
+    m.colours.last = move last
+    m.stale = true
+    true
+}
+
+// The colours that the ready themes have in this place.
+priv fn ready_colours(at: u64) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for preset in READY_OWN { out.push(own_slot(preset.theme, at)) }
+    for theme in [Theme.Light, .Dark] { out.push(theme_colour(theme, if at == 0 { BASE } else if at == 1 { ON } else { GRID_MINOR })) }
+    out
+}
+
+priv fn Model.try_colour(mut m: Model, c: u32) {
+    let .Some(o) = m.colours.trial else { return }
+    if own_slot(o, m.colours.slot) == c { return }
+    let next = with_slot(o, m.colours.slot, c)
+    // The host paints the text of fields, which has to be read on the new background.
+    if next.base != o.base { m.ask(USE_THEME, 13.0 + match next.base { .Light => 0.0, .Dark => 1.0, .Contrast => 2.0 }) }
+    m.colours.trial = .Some(next)
+    m.colours.fresh = true
+}
+
+/// Handles a message of the panel and of every row of swatches.
+pub fn Model.on_colours(mut m: Model, move msg: ColourMsg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    m.stale = true
+    match move msg {
+        .Open => {
+            m.finish_edit()
+            m.notice = ""
+            m.menu = .OwnColours
+            let o = m.theme_as_own(m.prefs.shown)
+            m.colours.trial = .Some(o)
+            m.colours.before = .Some(o)
+            m.colours.slot = 0
+            m.colours.picker = poraui.ColorPickerState { value: pora_colour(o.background) }
+        }
+        .Slot { at } => if m.colours.trial is .Some(o) && at < 3 {
+            m.colours.slot = at
+            m.colours.picker.apply(.Set { value: pora_colour(own_slot(o, at)) }, mut cmds)
+        }
+        .Pick { event } => if m.colours.trial.is_some() {
+            m.colours.picker.apply(event, mut cmds)
+            m.try_colour(colour_number(m.colours.picker.value))
+        }
+        .Swatch { to, event } => {
+            let .Choose { value, target, from_key } = event else { return cmds }
+            // The arrow keys only go from one to the next, so that a walk over the colours is no list of undo steps.
+            if from_key { cmds.focus(target); return cmds }
+            let c = colour_number(value)
+            if to is .Own {
+                m.colours.picker.apply(.Set { value }, mut cmds)
+                m.try_colour(c)
+                return cmds
+            }
+            let .Some(i) = TRACK_COLOURS.find_index({ x => x == c }) else { return cmds }
+            let colour = i.to_u32()
+            return match to {
+                .Clips => on(mut m, .ClipColour { colour: .Some(colour) }, move cmds)
+                .Track { id } => on(mut m, .Colour { id, colour }, move cmds)
+                .Kind { at } => on(mut m, .Hues { msg: .Give { at, colour } }, move cmds)
+                .Own => cmds
+            }
+        }
+        .Keep => {
+            m.menu = .None
+            let (trial, before) = (m.colours.trial, m.colours.before)
+            m.colours.trial = .None
+            if trial is .Some(o) && before is .Some(b) && o != b {
+                for at in 0..3u64 {
+                    let c = own_slot(o, at)
+                    if c == own_slot(b, at) || ready_colours(at).contains(c) { continue }
+                    let _ = m.offer_colour(c)
+                    m.ask(KEEP_OWN_COLOUR, c.to_f64())
+                }
+                // The host reads it with `app_theme_text`, keeps it and paints the page in it too.
+                m.prefs.own_key = encode_own_theme(o)
+                m.ask(USE_THEME, 11.0)
+            }
+        }
+    }
+    cmds
+}
+
+/// Puts the look back that was there if the panel was closed in any way but with Apply.
+pub fn Model.check_colours(mut m: Model) {
+    if m.menu is .OwnColours || m.colours.trial.is_none() { return }
+    m.colours.trial = .None
+    m.colours.fresh = false
+    m.stale = true
+    m.ask(USE_THEME, 12.0)
+}
+
+/// Where the open panel shows colours as they are, which no theme may repaint.
+pub fn Model.own_colour_frames(m: Model) -> Vec<Frame> {
+    if !(m.menu is .OwnColours) || m.colours.trial.is_none() { return [] }
+    let (x, y) = own_panel_at(m)
+    let out: Vec<Frame> = []
+    for at in 0..3u64 { out.push(Frame { x: x + 16.0, y: y + TINT_SLOTS_Y + at.to_f64() * (TINT_SLOT_H + 6.0), w: TINT_SLOT_W, h: TINT_SLOT_H }) }
+    out.push(Frame { x: x + 16.0, y: y + TINT_READY_Y, w: 6.0 * PORA_SWATCH, h: PORA_SWATCH })
+    out.push(Frame { x: x + 16.0, y: y + TINT_LAST_Y, w: 6.0 * PORA_SWATCH, h: 2.0 * PORA_SWATCH })
+    if m.colours.picker.overlay.open {
+        // The plane, the hues and the sample in the field.
+        let (px, py) = (x + TINT_PICK_X, y + TINT_SLOTS_Y)
+        out.push(Frame { x: px, y: py, w: TINT_SIDE, h: TINT_SIDE })
+        out.push(Frame { x: px, y: py + TINT_SIDE + 12.0, w: TINT_SIDE, h: 24.0 })
+        out.push(Frame { x: px + 12.0, y: py + TINT_SIDE + 58.0, w: 16.0, h: 16.0 })
+    }
+    out
+}
+
+priv fn Model.own_panel_w(m: Model) -> f64 { if m.colours.picker.overlay.open { TINT_WIDE } else { TINT_W } }
+
+// Inside its border of one pixel.
+priv fn own_panel_at(m: Model) -> (f64, f64) {
+    let (x, y) = (m.w - m.own_panel_w() - 2.0, m.h - TINT_H - 2.0)
+    (std.f64.clamp(std.f64.floor(x / 2.0), 0.0, std.f64.max(0.0, x)) + 1.0, std.f64.clamp(std.f64.floor(y / 2.0), 0.0, std.f64.max(0.0, y)) + 1.0)
+}
+
+/// Rows of colours, `across` in each, to choose one from: `across` * 44 wide, and 44 high for each row.
+pub fn colour_swatches(mut v: ui.View<Msg>, m: Model, all: [u32], chosen: Option<u32>, across: u64, to: SwatchFor) {
+    let theme = pora_theme(m)
+    // No swatch is this clear one, so none is marked.
+    let marked = if chosen is .Some(c) { pora_colour(c) } else { pora_colour(0).with_alpha(0.0) }
+    v.col("colours", ui.Box { w: .Hug, h: .Hug, gap: 8.0 }) { mut v =>
+        for r in 0..(all.len() + across - 1) / across { v.col_ix(r, ui.Box { w: .Hug, h: px(36.0) }) { mut v =>
+            let some = [pora_colour(c) for c in all[r * across..std.num.min(all.len(), (r + 1) * across)]]
+            poraui.color_swatch_picker(mut v, "row", some, marked, theme) { move event => Msg.Colours { msg: .Swatch { to, event } } }
+        } }
+    }
+}
+
+/// Draws the panel for a theme of one's own.
+pub fn draw_own_colours(mut v: ui.View<Msg>, m: Model) {
+    let .Some(o) = m.colours.trial else { return }
+    let (x, y) = own_panel_at(m)
+    panel(mut v, m, x - 1.0, y - 1.0, m.own_panel_w(), TINT_H) { mut v => v.stack("own", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        let small = ui.Font.sized(11.0, 0)
+        write(mut v, "Your own colours", 16.0, 14.0, 256.0, 18.0, TEXT, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
+        write(mut v, "Ready for this place", 16.0, TINT_READY_Y - 20.0, 200.0, 14.0, DIM_TEXT, small)
+        write(mut v, if m.colours.last.is_empty() { "Your last colours will be here" } else { "Your last colours" }, 16.0, TINT_LAST_Y - 18.0, 240.0, 14.0, DIM_TEXT, small)
+        for at in 0..3u64 { v.col_ix(at, ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 16.0, top: (TINT_SLOTS_Y + at.to_f64() * (TINT_SLOT_H + 6.0)).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.stack("slot", ui.Box { w: px(TINT_SLOT_W), h: px(TINT_SLOT_H) }) { mut v =>
+                let (c, on) = (own_slot(o, at), m.colours.slot == at)
+                let ink = text_on(c)
+                block(mut v, 0.0, 0.0, TINT_SLOT_W, TINT_SLOT_H, rgb(c))
+                write(mut v, TINT_SLOTS[at], 12.0, 9.0, 120.0, 15.0, ink, ui.Font.sized(12.0, if on { ui.FACE_SEMIBOLD } else { 0 }))
+                write(mut v, pora_colour(c).to_hex(), TINT_SLOT_W - 92.0, 9.0, 80.0, 15.0, ink, ui.Font.aligned(12.0, 0, .Right))
+                let edge = v.style(ui.Style { font: ui.Font.sized(0.0, 0), corners: .Sharp, bg: .Some(ui.Color.clear()), border: .Some(rgb(if on { ink } else { BUTTON_EDGE })), border_w: if on { 3.0 } else { 1.0 } })
+                v.button_box("press", TINT_SLOTS[at], .Fill, .Fill, edge, Msg.Colours { msg: .Slot { at } })
+                v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, pora_colour(c).to_hex())
+            }
+        } }
+        let now = own_slot(o, m.colours.slot)
+        placed(mut v, "ready", 16.0, TINT_READY_Y) { mut v => colour_swatches(mut v, m, ready_colours(m.colours.slot), .Some(now), 6, .Own) }
+        placed(mut v, "last", 16.0, TINT_LAST_Y) { mut v => colour_swatches(mut v, m, m.colours.last, .Some(now), 6, .Own) }
+        let lines: Vec<str> = []
+        if m.colours.before != .Some(o) { wrap_said(mut lines, colour_warning(o), 44) }
+        v.stack("warning", ui.Box { w: .Fill, h: .Fill }) { mut v => for i in 0..lines.len() { write(mut v, lines[i].trim(), 16.0, 378.0 + 15.0 * i.to_f64(), TINT_SLOT_W + 16.0, 14.0, TEXT, small) } }
+        placed(mut v, "other", 16.0, 342.0) { mut v =>
+            button(mut v, "press", "Other…", if m.colours.picker.overlay.open { .On } else { .Plain }, TINT_SLOT_W, 26.0, false, Msg.Colours { msg: .Pick { event: .Toggle { trigger: ui.Id.none() } } })
+            v.describe(if m.colours.picker.overlay.open { ui.EXPANDED } else { 0 }, "Any colour, by eye or by its number")
+        }
+        placed(mut v, "foot", 16.0, TINT_H - 38.0) { mut v => v.row("row", ui.Box { w: .Hug, h: px(26.0), gap: 8.0 }) { mut v =>
+            button(mut v, "cancel", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
+            button(mut v, "keep", "Apply", .On, 80.0, 26.0, false, Msg.Colours { msg: .Keep })
+        } }
+        // The parts that PoraUI's `color_picker` is made of. Its own button measures its words too short for some fonts and cuts them.
+        if m.colours.picker.overlay.open { placed(mut v, "pick", TINT_PICK_X, TINT_SLOTS_Y) { mut v => v.col("parts", ui.Box { w: px(TINT_SIDE), h: .Hug, gap: 12.0 }) { mut v =>
+            let (side, theme, value) = (TINT_SIDE.to_f32(), pora_theme(m), m.colours.picker.value)
+            // Without a border: it moves the stripes that make up the plane by half a pixel, and the seams between them show.
+            let bare = poraui.theme.Theme { border_width: 0.0, ..theme }
+            poraui.color_area(mut v, "area", value, bare, poraui.ColorArea { width: side, height: side }) { value => Msg.Colours { msg: .Pick { event: .Set { value } } } }
+            poraui.color_slider(mut v, "hue", "Hue", value, bare, poraui.ColorSlider { width: side, show_label: false }) { value => Msg.Colours { msg: .Pick { event: .Set { value } } } }
+            poraui.color_field(mut v, "number", "Number of the colour", m.colours.picker, theme, poraui.Input {}) { move event => Msg.Colours { msg: .Pick { event } } }
+        } } }
+    } }
+}

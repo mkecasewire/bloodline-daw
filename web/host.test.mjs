@@ -5,6 +5,8 @@ import { once } from 'node:events'
 import { fileURLToPath } from 'node:url'
 import { open } from '../tools/browser.mjs'
 import { serve } from '../tools/serve.mjs'
+import { A11Y_FLAG, ROLE } from './blood-ui/abi.js'
+import { forKeys } from './blood-ui/host.js'
 
 async function reopen() {
   const { semantics } = await import('/blood-ui/host.js')
@@ -34,6 +36,12 @@ async function reopen() {
   sync.destroy()
   return results
 }
+
+test('a colour without a name stays for the keyboard, an edge that only the pointer drags does not', () => {
+  const control = (value, flags) => ({ name: '', value, flags, role: ROLE.button })
+  const colour = control('#1F242C', A11Y_FLAG.selectable)
+  assert.deepEqual(forKeys([control('', 0), colour, control('\u0001clip', A11Y_FLAG.selectable)]), [colour])
+})
 
 test('menu, sound list and search restore buttons, order and keyboard focus', {
   skip: !process.env.BLOODLINE_BROWSER && 'Set BLOODLINE_BROWSER to Chrome or Chromium',

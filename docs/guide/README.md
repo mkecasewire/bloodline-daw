@@ -134,7 +134,9 @@ It has **Light**, **Dark**, **High contrast** and **The same as this computer**,
 Under **Language**, choose English, German, Spanish or Dutch. The translations cover the bar at the top, the preferences and
 parts of the menus, and nobody has checked them yet.
 
-Choose a theme, then **Edit and share** to change the background, brightness, accent, [grid](words.md#grid) and strength of
+Press **Choose…** to pick the colours of the background, the accent and the [grid](words.md#grid) by eye. The app shows them at
+once. **Other…** has an area to drag in and a field for the number of a colour, and the last eight colours that you made are offered again.
+**Edit and share** has the brightness and strength of
 track colours. Copy the theme text to share it or paste a complete theme there. **Apply** keeps your colours
 in this browser. Bloodline adjusts colours when needed to keep text readable. The computer’s high contrast
 setting takes precedence while it is on.

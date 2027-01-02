@@ -94,7 +94,7 @@ import { openRenders, openSongs } from './render-store.js'
 import { clearExportFiles, exportFilesSize } from './export-files.js'
 import { library } from './references.js'
 import { guardNotice } from './guard-notice.js'
-import { createAppearance, editColours, MOTION, SIZES, THEMES, TRACK_SETS } from './appearance.js'
+import { createAppearance, editColours, MOTION, ownColours, SIZES, THEMES, TRACK_SETS } from './appearance.js'
 import { pluginNames as pickerNames, pluginTags } from './plugin-tags.js'
 import { createRooms } from './rooms.js'
 import { zipSamples } from './save-files.js'
@@ -229,6 +229,7 @@ const EFFECT = {
   useLanguage: 231,
   useNotes: 981,
   keepHues: 1031,
+  keepOwnColour: 1458,
   hearTemplate: 238,
   hearSong: 986,
   allowOutputs: 41,
@@ -2936,6 +2937,14 @@ function perform(effect, argument) {
         const bytes = pull(ui.exports, Uint8Array, (p, n) => ui.exports.app_theme_text(ui.handle, appearance.now()[1], p, n))
         return editColours(new TextDecoder().decode(bytes), appearance)
       }
+      if (argument === 11) {
+        const bytes = pull(ui.exports, Uint8Array, (p, n) => ui.exports.app_theme_text(ui.handle, appearance.now()[1], p, n))
+        return appearance.setOwnTheme(new TextDecoder().decode(bytes))
+      }
+      // While a person tries colours, the page follows their brightness. 12 goes back to the look as it is kept.
+      if (argument > 11) document.documentElement.dataset.theme = THEMES[argument === 12 ? appearance.now()[1] : argument - 13]
+      if (argument === 12) return sendAppearance()
+      if (argument > 12) return
       if (argument > 8) return appearance.useTrackColours(argument - 9)
       return appearance.useTheme(argument)
     case EFFECT.useMotion:
@@ -2947,6 +2956,8 @@ function perform(effect, argument) {
       return
     case EFFECT.keepHues:
       return settings.set('trackHues', argument)
+    case EFFECT.keepOwnColour:
+      return settings.set('ownColours', [argument, ...ownColours(settings).filter((c) => c !== argument)].slice(0, 8))
     case EFFECT.useNotes:
       useNotes(argument)
       return
@@ -6690,6 +6701,7 @@ function sendAppearance() {
   ui.exports.app_language(ui.handle, language.code())
   ui.exports.app_note_names(ui.handle, readNoteNames(settings))
   ui.exports.app_track_hues(ui.handle, settings.get('trackHues') ?? -1)
+  for (const colour of ownColours(settings).reverse()) ui.exports.app_own_colour(ui.handle, colour)
   ui.wake()
 }
 

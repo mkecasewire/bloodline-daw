@@ -24,7 +24,7 @@ priv const PREFERENCES: u32 = 40
 priv const ALLOW_OUTPUTS: u32 = 41
 priv const USE_OUTPUT: u32 = 42
 priv const KEEP_STORAGE: u32 = 43
-priv const USE_THEME: u32 = 88
+const USE_THEME: u32 = 88
 priv const USE_SIZE: u32 = 89
 priv const USE_MOTION: u32 = 91
 priv const USE_LANGUAGE: u32 = 231
@@ -333,6 +333,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .Mixes { msg: asked } => if m.drag.is_none() { m.on_mixes(asked) }
         .Sheet { msg: asked } => if m.drag.is_none() { m.clear_notice(); m.finish_edit(); on_sheet(mut m, asked) }
         .Heavy { msg: asked } => if m.drag.is_none() { m.on_heavy(asked) }
+        .Colours { msg: asked } => if m.drag.is_none() { cmds = m.on_colours(move asked, move cmds) }
         .Hues { msg: asked } => if m.drag.is_none() { m.on_hues(asked) }
         .Tidy { msg: asked } => if m.drag.is_none() { m.on_tidy(asked) }
         .Microphones { msg: asked } => if m.drag.is_none() { m.on_microphones(asked) }

@@ -1005,6 +1005,7 @@ const CALLS = {
     app_language: ['h', 'channel'],
     app_note_names: ['h', 'channel'],
     app_track_hues: ['h', 'time'],
+    app_own_colour: ['h', 'channel'],
     app_template: ['h', 'channel'],
     app_template_heard: ['h'],
     app_own_templates: ['h', 'json'],

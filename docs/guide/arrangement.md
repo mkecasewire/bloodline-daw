@@ -156,7 +156,7 @@ Right-click a track name or open its small menu.
   for an ordinary track. **New note clip** opens an empty clip for writing notes.
 - **Tracks together › Colour by kind…** gives drums, basses, voices and seven other kinds a colour each. The kind
   comes from the instrument, then the name, then the sound file, what [First balance](mixing.md)
-  heard, and the notes. Press a kind for its next colour; this browser keeps them for all songs. Tracks that you gave a colour stay
+  heard, and the notes. Press a kind, then a colour for it; this browser keeps them for all songs. Tracks that you gave a colour stay
   as they are unless you tick **Also change tracks with a colour of their own**. One Undo takes it back. Tick **New tracks get the colour of their kind** and new tracks follow by themselves. The same window opens
   with **Colours of tracks…** in Preferences, under **Appearance**.
 - An icon before the name shows the kind of instrument, a wave for recordings or a plug for a hardware synth, where the name leaves room for it.

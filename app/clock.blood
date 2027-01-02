@@ -87,6 +87,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.hold_marks()
     m.check_tracks()
     m.check_hues()
+    m.check_colours()
     m.check_changes()
     m.check_hint()
     m.turn_rotor(passed)

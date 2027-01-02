@@ -140,6 +140,9 @@ takes the marks away.
   where it should begin. See [Effects](effects.md).
 - **See whether a limiter works on a few peaks or all the time.** Open a **Limiter** while the song plays. What it held back in
   the last five seconds is filled in yellow. Below stands how much that was and how often. See [Effects](effects.md).
+- **Choose the colours of your theme by eye.** Pick one that is ready or press **Other…** for any other, and the whole app shows
+  it while you drag. **Cancel** brings the old look back. [Your own colours…](app) See [Your first song](README.md). Tracks,
+  clips and **Colour by kind…** show their colours as swatches too.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

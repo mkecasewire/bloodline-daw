@@ -81,6 +81,14 @@ pub fn step_surface(
     let h = step_app(mut s.model, mut s.surface, now_ns, kind, mods, a, b)
     if s.model.face.done != done { s.tell_other() }
     s.one_picker()
+    // The whole app shows a theme while somebody chooses its colours.
+    if s.model.colours.fresh && s.model.colours.trial is .Some(own) {
+        s.model.colours.fresh = false
+        s.repaint = .Some(Repaint.of_own(own, s.model.prefs.apart))
+        h.wakeup = .Now
+    }
+    // The next moment puts the look back, see `check_colours`.
+    if s.model.colours.trial.is_some() && !(s.model.menu is .OwnColours) { h.wakeup = .Now }
     if s.model.face.front { return ui.web.write_header(h, mut header) }
     s.model.place_toasts(s.surface)
     h.wakeup = sooner(h.wakeup, s.model.toasts_end())
@@ -123,7 +131,7 @@ pub fn read_surface_quads(handle: u64, mut out: [ui.engine.QuadInst]) -> u32 {
     defer { std.hot.box_put<State>(handle, move s) }
     let len = out.len()
     let n = s.surface.copy_quads(mut out[0u64..len])
-    if s.repaint is .Some(p) && !s.model.face.front { p.quads(mut out[0u64..std.num.min(len, n.to_u64())]) }
+    if s.repaint is .Some(p) && !s.model.face.front { p.quads_but(mut out[0u64..std.num.min(len, n.to_u64())], s.model.own_colour_frames()) }
     n
 }
 
@@ -169,7 +177,7 @@ pub fn read_surface_strokes(handle: u64, mut out: [ui.engine.StrokeInst]) -> u32
     defer { std.hot.box_put<State>(handle, move s) }
     let len = out.len()
     let n = s.surface.copy_strokes(mut out[0u64..len])
-    if s.repaint is .Some(p) && !s.model.face.front { p.strokes(mut out[0u64..std.num.min(len, n.to_u64())]) }
+    if s.repaint is .Some(p) && !s.model.face.front { p.strokes_but(mut out[0u64..std.num.min(len, n.to_u64())], s.model.own_colour_frames()) }
     n
 }
 

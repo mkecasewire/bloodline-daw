@@ -1,7 +1,7 @@
 /// The panel that gives clips and cells of the launcher a colour of their own, and the command that mutes them.
 namespace app;
 
-priv const COLOURS_W: f64 = 170.0
+priv const COLOURS_W: f64 = 184.0
 
 // What both act on: the chosen cells while the launcher is open, otherwise the selected clips.
 priv fn Model.to_colour(m: Model) -> Vec<u32> {
@@ -61,9 +61,9 @@ priv fn shared_colour(m: Model, ids: [u32]) -> Option<Option<u32>> {
 /// Draws the panel of colours.
 pub fn draw_clip_colours(mut v: ui.View<Msg>, m: Model, x: f64, y: f64) {
     let shared = shared_colour(m, m.to_colour())
-    let chosen = if shared is .Some(own) { own ?? session.PALETTE_SIZE } else { session.PALETTE_SIZE }
-    panel(mut v, m, x, y, COLOURS_W, ITEM_H + 66.0) { mut v =>
+    let chosen: Option<u32> = if shared is .Some(.Some(own)) { .Some(TRACK_COLOURS[own.to_u64()]) } else { .None }
+    panel(mut v, m, x, y, COLOURS_W, ITEM_H + 140.0) { mut v =>
         item(mut v, "track", "Like the track", COLOURS_W, shared == .Some(Option<u32>.None), Msg.ClipColour { colour: .None })
-        swatches(mut v, chosen, |colour| Msg.ClipColour { colour: .Some(colour) })
+        v.col("swatches", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets.all(8.0) }) { mut v => colour_swatches(mut v, m, TRACK_COLOURS, chosen, 4, .Clips) }
     }
 }

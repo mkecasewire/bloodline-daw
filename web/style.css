@@ -92,3 +92,6 @@ body { margin: 0; overflow: hidden; overscroll-behavior: none }
 #film input { width: 64px; background: var(--white) }
 #film [data-size] { position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; padding: 0; border: 0; cursor: ew-resize; touch-action: none;
   background: linear-gradient(135deg, transparent 50%, var(--rule) 50%) }
+
+/* A sample of the colour lies in front of its number (app/colour_choice.blood). */
+:is(#access, #access-overlay) input[aria-label="Number of the colour"] { padding-left: 36px }

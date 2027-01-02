@@ -106,6 +106,7 @@ pub fn draw_menu(mut v: ui.View<Msg>, m: Model) {
         .UndoSteps => draw_undo_steps(mut v, m)
         .Tidy => draw_tidy(mut v, m)
         .Hues => draw_hues(mut v, m)
+        .OwnColours => draw_own_colours(mut v, m)
         .SongFiles => draw_song_files(mut v, m)
         .NoteCheck => draw_note_check(mut v, m)
         .Sampled => draw_sampled_menu(mut v, m)
