@@ -1049,6 +1049,8 @@ pub struct Model {
     pub locked: LockOffer = LockOffer {}
     pub loudness: Option<Loudness> = .None
     pub effect_meters: EffectMeters = EffectMeters {}
+    /// The light of the Organ in its window.
+    pub organ_light: OrganLight = OrganLight {}
     pub learning: NoiseLearning = NoiseLearning {}
     /// The loopers that have memory in the engine.
     pub loops: Vec<LoopNow> = []

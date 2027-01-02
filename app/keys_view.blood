@@ -106,7 +106,7 @@ priv fn bar_input(mut v: ui.View<Msg>, m: Model, x: session.Device, p: catalog.P
     let what = Editing.Turned { id, index, home: v.scope_id().child("typing") }
     let clear = invisible(mut v)
     v.button_box("press", p.name, .Fill, .Fill, clear, Msg.Edit { what })
-    describe_slider(mut v, value / p.max, setting_text(m.prefs.notes, p, value))
+    describe_slider_about(mut v, value / p.max, setting_text(m.prefs.notes, p, value), organ_pitch(index))
     for fine in [false, true] {
         for (key, up) in [(ui.KeyIn.Right, true), (.Up, true), (.Left, false), (.Down, false)] {
             v.on_key(key, ui.Mods { shift: fine }, Msg.Device { msg: .Set { index, value: bar_step(value, up, fine) } })
@@ -228,7 +228,7 @@ pub fn Model.turn_rotor(mut m: Model, s: f64) {
         let .Some(track) = m.turning_track() else { return }
         let .Some(t) = m.song.track(track) else { return }
         let .Some(x) = t.instrument else { return }
-        sounds = m.sounding_on(track).any({ on => on })
+        sounds = m.keys_sounding(track).any({ on => on })
         // The tine of the electric piano swings in its window.
         let tine = x.kind == catalog.PIANO
         let goal = if tine { TINE_SWING } else if value_shown(m, x, catalog.ORGAN_SPEED) == 1.0 { ROTOR_FAST } else { ROTOR_SLOW }

@@ -1,0 +1,74 @@
+/// The picture of the Organ is the tone of the instrument, and moves only with its keys and its speaker.
+namespace app;
+
+test "the sum of the organ is the tone of the instrument without its key click" {
+    let pulled = [8.0f64, 3.0, 8.0, 2.0, 5.0, 4.0, 1.0, 6.0, 7.0]
+    for drive in [0.0f64, 0.7] {
+        let .Some(i) = organ.Instrument.new(.Organ, 48000.0) else { assert false; return }
+        for j in 0..9u32 { assert i.set(j, pulled[j.to_u64()]) }
+        for (j, value) in [(organ.PERCUSSION, 0.0f64), (organ.CLICK, 0.0), (organ.ROTOR, 0.0), (organ.DRIVE, drive), (organ.LEVEL, 1.0)] { assert i.set(j, value) }
+        assert i.note_on(48, 1.0)
+        let left = [0.0f32; 1024]
+        let right = [0.0f32; 1024]
+        assert i.render(mut left, mut right, [], [])
+        let step = 0.5 * 440.0 * std.f64.exp2(-21.0 / 12.0) / 48000.0
+        // The gain has reached 1 after two milliseconds.
+        for k in 200..1024u64 {
+            let at = step * k.to_f64()
+            assert (left[k].to_f64() - organ_sum(pulled, drive, at - std.f64.floor(at))).abs() < 0.0002
+        }
+    }
+}
+
+test "all drawbars of the organ in is a flat line" {
+    for k in 0..50u64 { assert organ_sum([0.0; 9], 1.0, k.to_f64() / 50.0) == 0.0 }
+}
+
+// A tenth of a second of the clock, for the speaker and the rings.
+priv fn organ_step(mut r: Rig) { r.m.stale = false; r.m.turn_rotor(0.1); r.m.follow_organ(0.1) }
+
+test "a key sends the rings of the organ out and a speaker that stopped turns nothing" {
+    let r = keys_face_rig(catalog.ORGAN)
+    let id = edited(r)
+    assert r.m.song.set_device_param(id, ROTOR_DEPTH, 0.0)
+    organ_step(mut r)
+    organ_step(mut r)
+    assert !r.m.rotor.turns && !r.m.stale
+    r.m.live_play.held[60] = true
+    for _ in 0..3 { organ_step(mut r); assert r.m.rotor.turns && r.m.stale && r.m.rotor.at == 0.0 }
+    for _ in 0..4 { organ_step(mut r) }
+    // The rings are out, and without the speaker they rest.
+    assert r.m.organ_light.out == 1.0 && !r.m.rotor.turns && !r.m.stale && r.m.rotor.at == 0.0
+    assert r.m.song.set_device_param(id, ROTOR_DEPTH, 0.5)
+    organ_step(mut r)
+    assert r.m.rotor.turns && r.m.rotor.at > 0.0
+    // Another key sends them out again, and silence takes them away.
+    r.m.live_play.held[64] = true
+    organ_step(mut r)
+    assert r.m.organ_light.out == 0.0
+    r.m.live_play.held = [false; 128]
+    organ_step(mut r)
+    assert !r.m.rotor.turns && r.m.stale && r.m.organ_light.keys[0] == 0
+    organ_step(mut r)
+    assert !r.m.rotor.turns && !r.m.stale
+}
+
+test "with less motion the rings of the organ are in their places at once" {
+    let r = keys_face_rig(catalog.ORGAN)
+    assert r.m.song.set_device_param(edited(r), ROTOR_DEPTH, 0.5)
+    r.m.rotor.still = true
+    r.m.live_play.held[60] = true
+    r.m.turn_rotor(0.1)
+    r.m.follow_organ(0.1)
+    assert r.m.organ_light.out == 1.0 && r.m.stale && !r.m.rotor.turns && r.m.rotor.at == 0.0
+}
+
+test "pointing at a drawbar of the organ says its pitch" {
+    let r = keys_face_rig(catalog.ORGAN)
+    let (x, y, w, _) = r.controls("Drawbar 4′")[0]
+    assert r.m.organ_pointed(edited(r)).is_none()
+    r.move_to(0, x + w / 2.0, y + 60.0)
+    assert r.m.organ_pointed(edited(r)) == .Some(3) && organ_pitch(3) == "one octave higher"
+    r.redraw()
+    assert r.has_control_value("Drawbar 4′", "\u{1}slider\u{1}0\u{1}0\u{1}one octave higher")
+}
