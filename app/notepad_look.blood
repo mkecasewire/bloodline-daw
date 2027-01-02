@@ -46,7 +46,7 @@ fn draw_notepad_body(mut v: ui.View<Msg>, m: Model) {
                 for i in row * columns..std.num.min(count, (row + 1) * columns) {
                     let bar = bars[i]
                     v.stack_ix(i, ui.Box { w: px(81.0), h: px(24.0) }) { mut v =>
-                        poraui.chip(mut v, "bar", "Bar $bar", theme, poraui.Chip { color: .Accent })
+                        poraui.chip(mut v, "bar", "Bar $bar", theme, poraui.Chip {})
                         let clear = invisible(mut v)
                         v.button_box("jump", "Bar $bar", .Fill, .Fill, clear, Msg.Notepad { msg: .JumpBar { bar } })
                     }
