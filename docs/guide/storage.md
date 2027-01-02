@@ -212,7 +212,7 @@ again when you open that song without the companion app. Click **Make it again**
 and the companion runs with those plugins.
 
 When little space is left, Bloodline warns you with a button that leads here. Below a tenth, the ring also names what to remove first.
-Stretched sound comes before all else, because Bloodline makes it again by itself. Some browsers do not tell how full the disk
+Stretched sound of songs that are not open comes before all else, because Bloodline makes it again by itself. Some browsers do not tell how full the disk
 is, so keep an eye on it yourself too, and make backups.
 
 ## Keep an editable copy of one song

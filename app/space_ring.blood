@@ -103,7 +103,8 @@ pub fn draw_space_ring(mut v: ui.View<Msg>, m: Model, r: SpaceRing, first: Optio
         }
         let line = v.style(ui.Style { font: ui.Font.aligned(11.0, 0, .Center), color: .Some(rgb(DIM_TEXT)) })
         v.text_box("sum", "${size_text(r.sum)} in the parts of the ring", .Fill, px(16.0), line)
-        if !m.space_low() { return }
+        // Not beside a question, or while something is being removed.
+        if !m.space_low() || m.space.busy || m.space.asking.is_some() { return }
         let strong = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_SEMIBOLD, .Center), color: .Some(rgb(TEXT)) })
         v.text_box("low", if first.is_some() { "Little is free. Remove this first:" } else { "Little is free. Delete a song." }, .Fill, px(16.0), strong)
         if first is .Some((what, msg)) {

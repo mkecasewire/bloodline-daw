@@ -175,17 +175,23 @@ test "when little is free, the ring offers first what comes back by itself" {
     r.m.prefs.used = 905.0e6
     r.m.prefs.room = 1000.0e6
     r.space()
+    // Night has more, but it is open and keeps what it plays.
     r.press_button("Show the song")
-    assert r.m.space.song == .Some(1) && asked(mut r) == ""
+    assert r.m.space.song == .Some(3) && asked(mut r) == ""
     r.m.on_space(.Back)
     r.m.prefs.used = 890.0e6
     r.redraw()
     assert r.controls("Show the song").is_empty()
     r.m.prefs.used = 905.0e6
-    let none = std.text.replace(std.text.replace(SUMS, "\"stretched\":5000000", "\"stretched\":0"), "\"stretched\":600000", "\"stretched\":0")
+    let none = std.text.replace(SUMS, "\"stretched\":600000", "\"stretched\":0")
     assert r.m.show_space(std.bytes.of_str(none))
     r.redraw()
     // The next are the videos, and removing asks as always.
     r.press_button("Remove this first…")
     assert asked(mut r) == "" && r.m.space.asking == .Some(.Videos)
+    // Beside the question is no other advice.
+    r.redraw()
+    let bytes = Vec.filled(65536, 0u8)
+    let n = r.s.copy_text(mut bytes).to_u64()
+    assert !std.text.from_utf8_slice(bytes[..n])?.contains("Little is free")
 }

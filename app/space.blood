@@ -54,10 +54,11 @@ priv fn SpaceList.parts(x: SpaceList) -> [(SpacePart, f64); 7] {
     [(.Songs, songs), (.Shared, x.shared), (.Plugins, x.plugins), (.Videos, x.videos), (.Temporary, x.temporary), (.Library, x.library), (.Others, x.other)]
 }
 
-/// What can go first when little is free, and how: first what comes back by itself, then what can be had again.
+/// What can go first when little is free, and how: first what comes back by itself, then what can be had again. The open song keeps
+/// the stretched sound that it plays, so it is not named: the advice would stay there however often it is followed.
 priv fn SpaceList.first_to_go(x: SpaceList) -> Option<(str, SpaceMsg)> {
     let (most, id): (f64, u64) = (0.0, 0)
-    for song in x.songs { if song.stretched > most { most = song.stretched; id = song.id } }
+    for song in x.songs { if song.id != x.open && song.stretched > most { most = song.stretched; id = song.id } }
     if most > 0.0 { .Some(("Stretched sound of a song, ${size_text(most)}", .Song { id })) }
     else if x.temporary > 0.0 { .Some(("Files of large exports, ${size_text(x.temporary)}", .Clear { what: .Exports })) }
     else if x.videos > 0.0 { .Some(("Videos, ${size_text(x.videos)}", .Clear { what: .Videos })) }
@@ -196,7 +197,7 @@ pub fn draw_space(mut v: ui.View<Msg>, m: Model) {
             let question = if state.asking is .Some(what) { space_question(what, if shown is .Some(x) { x.unnamed } else { 0 }) } else { ("", "") }
             label(mut v, "hint", if state.busy { "Making room…" } else if state.asking.is_some() { question.0 } else if list.note.is_empty() { used } else { list.note.clone() }, false)
             v.row("body", ui.Box { w: .Fill, h: .Fill, gap: 20.0 }) { mut v =>
-                if ringed && !state.ring.is_empty() { draw_space_ring(mut v, m, state.ring[0], if state.busy || state.asking.is_some() { .None } else { list.first_to_go() }) }
+                if ringed && !state.ring.is_empty() { draw_space_ring(mut v, m, state.ring[0], list.first_to_go()) }
                 v.col("list", ui.Box { w: .Fill, h: .Fill, gap: 5.0 }) { mut v =>
                     if shown is .Some(x) { space_details(mut v, x, x.id == list.open, list.writable, state.busy) } else { space_songs(mut v, m, list) }
                 }
