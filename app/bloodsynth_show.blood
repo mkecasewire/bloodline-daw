@@ -18,14 +18,6 @@ priv const STAR_INDEX: [u32; 5] = [
     catalog.BLOODSYNTH_TIGHT, catalog.BLOODSYNTH_BRIGHT, catalog.BLOODSYNTH_WARM, catalog.BLOODSYNTH_GRIT, catalog.BLOODSYNTH_PUNCH
 ]
 
-/// What a drag of the star holds: the device, and one corner or the nearest two.
-@derive(Copy, Eq)
-pub struct StarHold {
-    pub id: u32
-    pub one: u64
-    pub two: Option<u64> = .None
-}
-
 /// The five settings of the star, in spoke order, as they are heard now.
 pub fn bloodsynth_star_values(m: Model, x: session.Device) -> [f64; 5] {
     [
@@ -168,7 +160,8 @@ pub fn draw_bloodsynth_star(mut v: ui.View<Msg>, m: Model, x: session.Device) {
             })
             v.stack("hold", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.describe(0, "Character of the sound")
-                v.on_input(|move e| { star_input(m, x, move e) })
+                let id = x.id
+                v.on_input(|move e| { if e.kind is .Down { button: .Right, .. } { .Pass } else { pointer(m, e, .Star { id }) } })
             }
         }
         forge_button(mut v, "made", "As made", star_is_made(now, made), 100.0, 26.0, Msg.Instrument { msg: .Bloodsynth { msg: .AsMade } })
@@ -181,25 +174,11 @@ priv fn star_is_made(now: [f64; 5], made: [f64; 5]) -> bool {
     true
 }
 
-priv fn star_input(m: Model, x: session.Device, move e: ui.InputEvent) -> ui.Reply<Msg> {
-    match e.kind {
-        .Down { button: .Left, .. } => .Send(Msg.Instrument { msg: .Bloodsynth { msg: .StarDown { x: e.x.to_f64(), y: e.y.to_f64() } } })
-        .Move => if m.forge.star is .Some(hold) && hold.id == x.id {
-            .Send(Msg.Instrument { msg: .Bloodsynth { msg: .StarMove { x: e.x.to_f64(), y: e.y.to_f64() } } })
-        } else { .Pass }
-        .Up { .. } | .Cancel => if m.forge.star.is_some() { .Send(Msg.Instrument { msg: .Bloodsynth { msg: .StarUp } }) } else { .Pass }
-        _ => .Pass
-    }
-}
-
-/// Handles a press, a drag or As made of the star.
+/// Handles the chart and As made.
 pub fn Model.on_bloodsynth_star(mut m: Model, msg: BloodsynthMsg) {
     match msg {
         .Chart { event } => m.forge.radar.apply(event)
         .AsMade => m.star_as_made()
-        .StarDown { x: px, y: py } => m.star_down(px, py)
-        .StarMove { x: px, y: py } => m.star_move(px, py)
-        .StarUp => m.star_up()
         _ => ()
     }
 }
@@ -219,32 +198,18 @@ fn Model.star_as_made(mut m: Model) {
     m.song.commit()
 }
 
-fn Model.star_down(mut m: Model, px: f64, py: f64) {
-    let .Some(x) = m.star_device() else { return }
-    let values = bloodsynth_star_values(m, x)
-    let hold = if star_corner(values, px, py) is .Some(one) {
-        StarHold { id: x.id, one }
-    } else if star_pair(px, py) is .Some((one, two)) {
-        StarHold { id: x.id, one, two: .Some(two) }
-    } else { return }
-    m.forge.star = .Some(hold)
-    m.song.begin()
-    m.star_apply(hold, px, py)
+/// What a press on the star takes hold of: a corner, or the nearest two. Nothing at the centre.
+pub fn Model.grab_star(m: Model, id: u32, t: Touch) -> Option<Grab> {
+    let .Some(x) = m.song.device(id) else { return .None }
+    let (px, py) = (t.x - t.left, t.y - t.top)
+    if star_corner(bloodsynth_star_values(m, x), px, py) is .Some(one) { return .Some(.Star { id, one, two: .None }) }
+    let .Some((one, two)) = star_pair(px, py) else { return .None }
+    .Some(.Star { id, one, two: .Some(two) })
 }
 
-fn Model.star_move(mut m: Model, px: f64, py: f64) {
-    let .Some(hold) = m.forge.star else { return }
-    if !m.song.restart() { return }
-    m.star_apply(hold, px, py)
-}
-
-fn Model.star_up(mut m: Model) {
-    if m.forge.star.is_none() { return }
-    m.forge.star = .None
-    m.song.commit()
-}
-
-fn Model.star_apply(mut m: Model, hold: StarHold, px: f64, py: f64) {
-    let _ = write_setting(mut m, hold.id, STAR_INDEX[hold.one], bloodsynth_star_value(hold.one, px, py))
-    if hold.two is .Some(two) { let _ = write_setting(mut m, hold.id, STAR_INDEX[two], bloodsynth_star_value(two, px, py)) }
+/// Turns the settings that a drag of the star holds to where the pointer is.
+pub fn Model.drag_star(mut m: Model, id: u32, one: u64, two: Option<u64>, t: Touch) {
+    for spoke in [Option.Some(one), two] {
+        if spoke is .Some(i) { let _ = write_setting(mut m, id, STAR_INDEX[i], bloodsynth_star_value(i, t.x - t.left, t.y - t.top)) }
+    }
 }

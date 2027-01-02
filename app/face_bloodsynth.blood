@@ -41,8 +41,6 @@ pub struct ForgeView {
     listen: Option<(u32, u32)> = .None
     /// What the radar of the character is looking at.
     radar: poraui.ChartState = poraui.ChartState.new()
-    /// The drag of the star, while a finger holds it.
-    star: Option<StarHold> = .None
 }
 
 pub enum ForgeMsg {

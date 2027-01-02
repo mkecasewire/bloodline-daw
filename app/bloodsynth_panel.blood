@@ -27,12 +27,6 @@ pub enum BloodsynthMsg {
     Chart { event: poraui.ChartEvent }
     /// Puts Tight, Bright, Warm, Grit and Punch back as the sound was made.
     AsMade
-    /// A press on the star of the character, in the plot's pixels.
-    StarDown { x: f64, y: f64 }
-    /// The pointer moves while the star is held.
-    StarMove { x: f64, y: f64 }
-    /// The star is let go. The drag is one undo step.
-    StarUp
 }
 
 priv const BLOODSYNTH_KNOBS: [(u32, str); 7] = [
@@ -83,7 +77,7 @@ pub fn Model.on_bloodsynth(mut m: Model, msg: BloodsynthMsg, mut cmds: ui.Cmds<M
             m.forge.listen = .Some((d.track, now))
             m.hear_phrase()
         }
-        .Chart { .. } | .AsMade | .StarDown { .. } | .StarMove { .. } | .StarUp => m.on_bloodsynth_star(msg)
+        .Chart { .. } | .AsMade => m.on_bloodsynth_star(msg)
     }
 }
 

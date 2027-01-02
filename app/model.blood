@@ -45,6 +45,8 @@ pub enum Area {
     NotePattern
     /// Settings beside each other that a drag draws across, such as the wave of the Chip.
     Columns { id: u32, first: u32, count: u32 }
+    /// The character of Bloodsynth as a star.
+    Star { id: u32 }
     /// The strip above the note editor, and that above an instrument.
     NotesEdge
     InstrumentEdge
@@ -139,6 +141,8 @@ pub enum Grab {
     Steps
     NotePattern
     Columns { id: u32, first: u32, count: u32 }
+    /// A corner of the star of Bloodsynth, or the nearest two.
+    Star { id: u32, one: u64, two: Option<u64> }
     /// A chord by its first beat, one of its ends, and the line beside them.
     Chord { beat: f64 }
     ChordEdge { beat: f64, right: bool }

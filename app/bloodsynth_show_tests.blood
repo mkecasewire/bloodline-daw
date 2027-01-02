@@ -12,6 +12,11 @@ priv fn star_param(m: Model, index: u32) -> f64 {
     if m.dock is .Some(d) && m.song.device(d.device) is .Some(x) { x.params[index.to_u64()] } else { -1.0 }
 }
 
+priv fn star_touch(mut m: Model, id: u32, phase: Phase, index: u64, value: f64) {
+    let (x, y) = bloodsynth_star_at(index, value)
+    m.touch(.Star { id }, Touch { phase, x: x + 40.0, y: y + 30.0, left: 40.0, top: 30.0, width: BLOODSYNTH_STAR_W, height: BLOODSYNTH_STAR_H })
+}
+
 test "a corner of the Bloodsynth star equals its setting" {
     let (x, y) = bloodsynth_star_at(1, 0.75)
     assert std.f64.abs(bloodsynth_star_value(1, x, y) - 0.75) < 0.0001
@@ -24,14 +29,12 @@ test "a corner of the Bloodsynth star equals its setting" {
 
 test "a drag of a Bloodsynth star corner is one undo step" {
     let m = star_model()
-    let cmds = ui.Cmds.new()
+    let .Some(d) = m.dock else { assert false; return }
     let before = m.song.save()
     let bright = star_param(m, catalog.BLOODSYNTH_BRIGHT)
-    let (x0, y0) = bloodsynth_star_at(1, bright)
-    let (x1, y1) = bloodsynth_star_at(1, 0.95)
-    m.on_bloodsynth(.StarDown { x: x0, y: y0 }, mut cmds)
-    m.on_bloodsynth(.StarMove { x: x1, y: y1 }, mut cmds)
-    m.on_bloodsynth(.StarUp, mut cmds)
+    star_touch(mut m, d.device, .Down, 1, bright)
+    star_touch(mut m, d.device, .Move, 1, 0.95)
+    star_touch(mut m, d.device, .Up, 1, 0.95)
     let after = star_param(m, catalog.BLOODSYNTH_BRIGHT)
     assert after > bright
     let saved = m.song.save()
@@ -70,4 +73,37 @@ test "As made puts the Bloodsynth star back in one undo step" {
     assert star_param(m, catalog.BLOODSYNTH_BRIGHT) == made[1]
     assert star_param(m, catalog.BLOODSYNTH_GRIT) == made[3]
     assert m.song.undo() && m.song.save() == before
+}
+
+test "a cancelled drag of the Bloodsynth star changes nothing" {
+    let m = star_model()
+    let .Some(d) = m.dock else { assert false; return }
+    let before = m.song.save()
+    star_touch(mut m, d.device, .Down, 1, star_param(m, catalog.BLOODSYNTH_BRIGHT))
+    star_touch(mut m, d.device, .Move, 1, 0.95)
+    assert m.song.save() != before
+    // The curve is drawn roughly meanwhile.
+    m.face.front = true
+    assert m.face_turning(d.device)
+    star_touch(mut m, d.device, .Cancel, 1, 0.95)
+    assert !m.face_turning(d.device)
+    star_touch(mut m, d.device, .Move, 1, 0.9)
+    assert m.song.save() == before
+}
+
+test "a drag of the Bloodsynth star that rests is written whole" {
+    let r = Rig.empty()
+    let track = r.m.song.add_track("Keys") ?? 0
+    let id = r.m.song.set_instrument(track, catalog.BLOODSYNTH) ?? 0
+    r.m.dock = .Some(Dock { track, device: id, instrument: true })
+    r.m.moves.on = true
+    r.write_from(0.0)
+    star_touch(mut r.m, id, .Down, 1, star_param(r.m, catalog.BLOODSYNTH_BRIGHT))
+    star_touch(mut r.m, id, .Move, 1, 0.95)
+    let at = r.m.playhead()
+    r.wait(60)
+    star_touch(mut r.m, id, .Move, 1, 0.9)
+    star_touch(mut r.m, id, .Up, 1, 0.9)
+    let of = r.m.setting_control(id, catalog.BLOODSYNTH_BRIGHT)
+    assert std.f64.abs(value(r, of, at + 0.3) - 0.95) < 0.01
 }
