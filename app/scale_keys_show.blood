@@ -28,9 +28,8 @@ pub fn scale_keys_in(x: session.Device, class: u32) -> bool {
 /// The seven white keys of C major, as pitch classes.
 pub fn scale_keys_c_major() -> [u32; 7] { SCALE_WHITES }
 
-// Same mapping as `Effect.scaled` in notefx, for a key in the middle of the keyboard.
+// Pitch classes have no octave. Low and High only limit which incoming keys the effect changes.
 priv fn scale_keys_pitch(x: session.Device, pitch: i64) -> Option<i64> {
-    if pitch < x.params[catalog.SCALE_LOW.to_u64()].to_i64() || pitch > x.params[catalog.SCALE_HIGH.to_u64()].to_i64() { return .Some(pitch) }
     let tonic = x.params[catalog.SCALE_TONIC.to_u64()]
     let scale = x.params[catalog.SCALE_SCALE.to_u64()]
     let up = x.params[catalog.SCALE_TRANSPOSE.to_u64()].to_i64()
@@ -185,7 +184,8 @@ priv fn scale_keys_arrow(mut c: ui.canvas.Ctx, ax: f32, ay: f32, bx: f32, by: f3
     let tip = ui.canvas.Pt.new(bx, by)
     let left = ui.canvas.Pt.new(bx - ux * 7.0 + px * 3.5, by - uy * 7.0 + py * 3.5)
     let right = ui.canvas.Pt.new(bx - ux * 7.0 - px * 3.5, by - uy * 7.0 - py * 3.5)
-    c.tri_solid(tip, left, right, ink, 0)
+    c.line(tip, left, ui.canvas.StrokeStyle { width: 1.4, ink })
+    c.line(tip, right, ui.canvas.StrokeStyle { width: 1.4, ink })
 }
 
 /// Stands right of the settings of Scale, in the room of the other pictures.
@@ -218,15 +218,38 @@ fn Model.scale_keys_toggle(mut m: Model, id: u32, x: session.Device, class: u32)
     let drop = x.params[catalog.SCALE_DROP.to_u64()] == 1.0
     let tonic_now = x.params[catalog.SCALE_TONIC.to_u64()].to_u32() % 12
     let scale_now = x.params[catalog.SCALE_SCALE.to_u64()].to_u32()
+    // An imported map may mute keys or send them somewhere other than the nearest tone.
+    let own = scale_now == catalog.SCALE_OWN
+    let map = [0.0f64; 12]
+    for step in 0..12u32 {
+        let i = (tonic_now + step) % 12
+        let old = x.params[(catalog.SCALE_MAP + step).to_u64()]
+        let routed = old > 0.0 && (tonic_now + old.to_u32() - 1) % 12 == class
+        map[step.to_u64()] = if own && i != class && !routed { old }
+            else if (next >> i) & 1 == 1 { (step + 1).to_f64() }
+            else if drop { 0.0 }
+            else { (((scale_keys_near(next, i) + 12 - tonic_now) % 12) + 1).to_f64() }
+    }
     let named: Option<(u32, u32)> = .None
-    if scale_now < catalog.SCALE_OWN && notefx.scale_bits(tonic_now, scale_now) == next { named = .Some((tonic_now, scale_now)) }
-    if named.is_none() {
-        for tonic in 0..12u32 {
-            for scale in 0..notefx.SCALE_NAMES.len {
-                if notefx.scale_bits(tonic, scale.to_u32()) == next { named = .Some((tonic, scale.to_u32())); break }
+    for offset in 0..12u32 {
+        let tonic = (tonic_now + offset) % 12
+        for scale in 0..notefx.SCALE_NAMES.len {
+            if notefx.scale_bits(tonic, scale.to_u32()) != next { continue }
+            if own {
+                let matches = true
+                for step in 0..12i64 {
+                    let pitch = 60 + tonic_now.to_i64() + step
+                    let to = map[step.to_u64()].to_i64()
+                    let expected = if drop && !scale_keys_named(pitch, tonic.to_f64(), scale.to_f64()) { -1i64 }
+                        else { scale_keys_snap(pitch, tonic.to_f64(), scale.to_f64()) }
+                    if (if to == 0 { -1i64 } else { pitch - step + to - 1 }) != expected { matches = false; break }
+                }
+                if !matches { continue }
             }
-            if named.is_some() { break }
+            named = .Some((tonic, scale.to_u32()))
+            break
         }
+        if named.is_some() { break }
     }
     m.song.begin()
     if named is .Some((tonic, scale)) {
@@ -234,14 +257,11 @@ fn Model.scale_keys_toggle(mut m: Model, id: u32, x: session.Device, class: u32)
         let _ = m.song.set_device_param(id, catalog.SCALE_SCALE, scale.to_f64())
         m.notice = "${m.tone(tonic.to_i32())} ${notefx.SCALE_NAMES[scale.to_u64()]}"
     } else {
-        let tonic = tonic_now
-        let _ = m.song.set_device_param(id, catalog.SCALE_SCALE, catalog.SCALE_OWN.to_f64())
-        for i in 0..12u32 {
-            let step = (i + 12 - tonic) % 12
-            let value = if (next >> i) & 1 == 1 { (step + 1).to_f64() }
-                else if drop { 0.0 }
-                else { (((scale_keys_near(next, i) + 12 - tonic) % 12) + 1).to_f64() }
-            let _ = m.song.set_device_param(id, catalog.SCALE_MAP + step, value)
+        if !own { let _ = m.song.set_device_param(id, catalog.SCALE_SCALE, catalog.SCALE_OWN.to_f64()) }
+        for step in 0..12u32 {
+            if !own || x.params[(catalog.SCALE_MAP + step).to_u64()] != map[step.to_u64()] {
+                let _ = m.song.set_device_param(id, catalog.SCALE_MAP + step, map[step.to_u64()])
+            }
         }
         m.notice = "Own notes"
     }
