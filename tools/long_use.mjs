@@ -229,6 +229,8 @@ async function exportLoop() {
   doing = 'exporting'
   const before = page.downloads.length
   await find('Export song or tracks as WAV…')
+  await until('the export panel', () => has('More'), 20)
+  if (!(await has('Loop'))) await click('More')
   if (await has('Loop')) await click('Loop')
   // The button waits until it is known how long the song is.
   await click('Export')
@@ -236,7 +238,7 @@ async function exportLoop() {
   exports++
   await until('the panel to close', async () => {
     if (await has('Close')) await click('Close')
-    return !(await has('Whole mix'))
+    return !(await has('More'))
   }, 30)
   for (const name of page.downloads.slice(before)) await rm(join(page.profile, name), { force: true })
 }

@@ -309,7 +309,15 @@ async function saveAndOpen() {
 }
 
 async function exported(name, choices = []) {
-  const path = await download(async () => { for (const choice of ['Export…', ...choices, 'Export']) await click(choice) }, name)
+  // The switch More shows the choices. It stays on for the next export.
+  const path = await download(async () => {
+    await click('Export…')
+    if (choices.length) {
+      await box('More')
+      if (!(await page.run(`[...document.querySelectorAll('button, input')].some(e => (e.ariaLabel || e.textContent.trim()) === ${JSON.stringify(choices[0])})`))) await click('More')
+    }
+    for (const choice of [...choices, 'Export']) await click(choice)
+  }, name)
   await click('Close')
   await dismiss()
   return readFile(path)
