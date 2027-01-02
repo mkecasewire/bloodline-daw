@@ -139,3 +139,16 @@ pub fn picture_high_decay(v: [f64], rate: f64) -> f64 {
 
 /// When the first echo of a reverb arrives, in seconds.
 pub fn picture_first_echo(v: [f64]) -> f64 { v[REVERB_PRE_DELAY] / 1000.0 + LINE_MS[0] / 1000.0 * v[REVERB_SIZE] / 100.0 }
+
+/// The side, delay in ms, pitch in cents and loss in dB of one Doubler voice at a position in the song.
+/// As on a fresh start there. The display leaves out the short read window that wraps to hold a steady pitch.
+pub fn picture_double(v: [f64], k: u64, seconds: f64) -> (f64, f64, f64, f64) {
+    if k >= DBL_COPIES_MOST || v.len() < catalog.DBL_PARAMS { return (0.0, 0.0, 0.0, 0.0) }
+    let speed = v[catalog.DBL_SPEED]
+    let turn = seconds * speed * DBL_PACE[k] + DBL_SEED[k] * 7.0
+    let wander = v[catalog.DBL_WANDER] / 100.0
+    let far = std.num.min(DBL_WANDER_S, DBL_WANDER_BEND / (TAU_F64 * 1.53 * speed)) * wander
+    let delay = v[catalog.DBL_DELAY] + v[catalog.DBL_SPREAD] * DBL_LATE[k] + 1000.0 * far * (1.0 + doubler_wave(turn))
+    let soft = 0.6 * DBL_SOFT[k] + 0.2 * wander * (1.0 + doubler_wave(turn * 1.27 + 0.25))
+    (v[catalog.DBL_WIDTH] / 100.0 * DBL_SIDE[k], delay, v[catalog.DBL_DETUNE] * DBL_TUNE[k], v[catalog.DBL_UNEVEN] * soft)
+}

@@ -1,0 +1,30 @@
+/// Locations and levels of the cards beside Doubler.
+namespace app;
+
+test "Doubler shows one card for each voice, centred when Width is zero, even with eight copies" {
+    let p = [a.default for a in catalog.params(catalog.DOUBLER)]
+    p[catalog.DBL_WIDTH] = 0.0
+    p[catalog.DBL_DETUNE] = 0.0
+    for n in 2..9u64 {
+        p[catalog.DBL_COPIES] = n.to_f64()
+        let cards = doubler_cards(p, 300.0, 172.0, 0.0)
+        assert cards.len() == n
+        for i in 0..n {
+            assert cards[i].x == 150.0 && std.f64.abs(cards[i].y - 86.0) > 14.0
+            for j in 0..i { assert std.f64.abs(cards[i].y - cards[j].y) > 14.0 }
+        }
+    }
+}
+
+test "Doubler uses its own delay, detuning, stereo position and uneven level for the cards" {
+    let p = [a.default for a in catalog.params(catalog.DOUBLER)]
+    p[catalog.DBL_WANDER] = 0.0
+    p[catalog.DBL_DETUNE] = 50.0
+    assert fx.picture_double(p, 0, 0.0) == (-0.8, 15.0, 50.0, 0.0)
+    let cards = doubler_cards(p, 300.0, 172.0, 0.0)
+    assert cards[0].x == 46.0 && cards[1].x == 254.0
+    assert cards[0].y < 86.0 && cards[1].y > 86.0
+    assert cards[0].width > cards[1].width && cards[0].opacity > cards[1].opacity
+    p[catalog.DBL_WANDER] = 100.0
+    assert doubler_cards(p, 300.0, 172.0, 1.0)[0].width != doubler_cards(p, 300.0, 172.0, 0.0)[0].width
+}
