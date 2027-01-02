@@ -256,8 +256,11 @@ and choose **Sound › Add backing voices…**.
 2. Check **Key** and **Scale**. They begin with the key of the song. A wrong key gives wrong notes.
 3. Turn on **Follow the chords** if the song has chords in other tracks. Each voice then takes the nearest note
    of the chord that is heard. That takes longer, because Bloodline listens to the song first.
-4. Press **Listen in the song**. You can change **Level** and **Spread**, from left to right, meanwhile.
-5. Press **Keep the voices**. They become tracks in a group called **Backing voices**, and **Undo** takes all of
+4. Drag the cards around you: to the side for left and right, nearer to you for louder. With the keyboard, go to a card
+   with **Tab** and press the arrow keys. The bar on a card fills while its voice is made.
+5. Press **Listen in the song**, or **Hear voice 1 alone** for one of them. You can move the cards and change **Level** and
+   **Spread**, which sets how wide they all stand, meanwhile.
+6. Press **Keep the voices**. They become tracks in a group called **Backing voices**, and **Undo** takes all of
    them away again.
 
 The voices differ a little in time, pitch and vibrato. Your recording stays as it is. If you edit it later,

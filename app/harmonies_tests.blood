@@ -126,3 +126,87 @@ test "a clip without a single voice says so and can be tried again" {
     r.press_button("Retry")
     assert asked(mut r) == "241:0" && r.m.harmony.state is .Working
 }
+
+priv fn middle_of(r: Rig, name: str) -> (f64, f64) {
+    let (x, y, w, h) = r.controls(name)[0]
+    (x + w / 2.0, y + h / 2.0)
+}
+
+test "dragging a card sets the side and the level, and what was heard is kept" {
+    let (r, id) = harmony_rig()
+    let _ = voices_made(mut r, id)
+    r.press_button("Listen in the song")
+    let from = middle_of(r, "Place of voice 2")
+    // To the left and towards you: left is left, and nearer is louder.
+    r.drag(0, from, (from.0 - 200.0, from.1 + 40.0))
+    r.redraw()
+    let (pan, db) = r.m.harmony.seat(1)
+    assert pan < 0.0 && db > 3.0 && r.m.harmony.held.is_none()
+    let to = middle_of(r, "Place of voice 2")
+    assert (to.0 - from.0 + 200.0).abs() < 2.5 && (to.1 - from.1 - 40.0).abs() < 2.5
+    let heard = [(t.name.clone(), t.pan, t.gain) for t in r.m.song.project().tracks]
+    assert heard[3].1 == pan && (20.0 * std.f64.log10(heard[3].2) - db).abs() < 0.001
+    // The other one stays where it was.
+    assert heard[2].1 == -0.6 && heard[2].2 == 1.0
+    r.press_button("Keep the voices")
+    assert [(t.name.clone(), t.pan, t.gain) for t in r.m.song.project().tracks] == heard
+}
+
+test "the keys move a card, and the spread moves all of them" {
+    let (r, _) = harmony_rig()
+    r.tab_to("Place of voice 1")
+    r.key(0, 63235.0)
+    r.key(0, 63233.0)
+    r.key(0, 63233.0)
+    assert r.m.harmony.seat(0) == (-0.5, 2.0) && r.m.harmony.seat(1) == (0.6, 0.0)
+    for _ in 0..6 { press_on(mut r, "Spread down", 0) }
+    assert r.m.harmony.seat(0) == (0.0, 2.0) && r.m.harmony.seat(1) == (0.0, 0.0)
+    // From the middle one goes out alone.
+    r.m.on_harmony(.Nudge { ix: 1, right: 0.3, db: 0.0 })
+    assert r.m.harmony.seat(0) == (0.0, 2.0) && r.m.harmony.seat(1) == (0.3, 0.0)
+}
+
+test "removing a voice leaves the others where they were put" {
+    let (r, _) = harmony_rig()
+    r.press_button("Add a voice")
+    r.m.on_harmony(.Nudge { ix: 1, right: 0.25, db: -4.0 })
+    r.m.on_harmony(.Nudge { ix: 2, right: -0.2, db: 3.0 })
+    let (second, third) = (r.m.harmony.seat(1), r.m.harmony.seat(2))
+    let parts = r.m.harmony.parts.clone()
+    r.redraw()
+    r.press_button("Remove voice 1")
+    assert r.m.harmony.seat(0) == second && r.m.harmony.seat(1) == third && r.m.harmony.parts == parts[1..].to_vec()
+}
+
+test "a voice that is made can be heard alone" {
+    let (r, id) = harmony_rig()
+    r.press_button("Hear voice 2 alone")
+    assert !r.m.harmony.trial && names(r) == "A B"
+    let _ = voices_made(mut r, id)
+    let before = r.m.song.save()
+    r.press_button("Hear voice 2 alone")
+    assert r.m.clock.playing && [t.solo for t in r.m.song.project().tracks] == [false, false, false, true, false]
+    r.press_button("Hear voice 1 alone")
+    assert [t.solo for t in r.m.song.project().tracks] == [false, false, true, false, false]
+    r.press_button("Hear voice 1 alone")
+    assert !r.m.clock.playing && r.m.song.save() == before
+}
+
+test "a card fills up while its voice is made, one after another" {
+    let (r, id) = harmony_rig()
+    assert r.m.harmony.sung_part(0) == 0.0
+    assert take_voices(mut r.m, id, 0.95 * 0.8, [])
+    assert (r.m.harmony.sung_part(0) - 1.0).abs() < 0.000001 && (r.m.harmony.sung_part(1) - 0.6).abs() < 0.000001
+    let _ = voices_made(mut r, id)
+    assert r.m.harmony.sung_part(1) == 1.0
+}
+
+test "the wheel over the backing voices is left to the panel, and the tracks behind it stay" {
+    let (r, _) = harmony_rig()
+    let top = r.m.top
+    assert !r.m.wheel(r.m.w / 2.0, 150.0, 0.0, 100.0, 0) && r.m.top == top
+    r.press_button("Cancel")
+    assert r.m.menu is .None
+    // Without the panel the same turn reaches the tracks.
+    assert r.m.wheel(r.m.w / 2.0, 150.0, 0.0, 100.0, 0)
+}
