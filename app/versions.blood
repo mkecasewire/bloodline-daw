@@ -171,6 +171,9 @@ pub fn Model.version(mut m: Model, move action: VersionAction, mut cmds: ui.Cmds
         }
         .Delete => if writable && m.versions.deleting is .Some(id) {
             m.versions.hold()
+            // The version after it now follows another one, so its words are no longer true.
+            let bits = m.versions.bits_mut()
+            bits[0].words = Map.new()
             m.ask(DELETE_VERSION, id.to_f64())
         }
         .Open | .Variants => ()

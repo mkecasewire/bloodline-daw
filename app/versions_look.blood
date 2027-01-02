@@ -222,7 +222,8 @@ pub fn draw_versions(mut v: ui.View<Msg>, m: Model) {
             } else {
                 label(mut v, "loading", "Reading versions…", false)
             }
-            v.space()
+            // Look takes the whole height itself. A space would take half of it, and the buttons would lie over the tracks.
+            if state.looking_id().is_none() { v.space() }
             if !state.busy && state.looking_id().is_none() {
                 if narrow { v.row("ways", ui.Box { w: .Fill, h: px(26.0), gap: 8.0 }) { mut v => version_ways(mut v) } }
                 v.row("buttons", ui.Box { w: .Fill, h: px(26.0), gap: 8.0 }) { mut v =>

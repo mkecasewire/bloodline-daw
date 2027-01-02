@@ -151,8 +151,22 @@ test "Look shows all of forty tracks, a page at a time" {
     assert !versions_seen(r).contains("Part 40    0 clips")
     for _ in 0..40 / r.m.look_fit() { r.press_button("More tracks") }
     assert versions_seen(r).contains("Part 40    0 clips") && !versions_seen(r).contains("Part 3    0 clips")
+    // At the bottom of the panel, below the last track that fits.
     let (_, y, _, h) = r.control("Back to the list")
-    assert y + h < r.m.h
+    let bottom = (r.m.h + r.m.versions_h()) / 2.0
+    assert y + h < bottom && y > bottom - 50.0
+}
+
+test "after a version is deleted, the words of the others are worked out again" {
+    let r = Rig.new()
+    r.versions(true)
+    r.m.tick_versions()
+    let saved = std.bytes.of_str(r.m.song.save())
+    assert r.m.compare_version(40, saved) && r.m.compare_version(39, saved)
+    assert !r.m.versions.change_words(40).is_empty()
+    on(mut r.m, .Version { action: .Ask { id: 39 } }, ui.Cmds.new())
+    on(mut r.m, .Version { action: .Delete }, ui.Cmds.new())
+    assert r.m.versions.change_words(40).is_empty()
 }
 
 priv fn version_json(id: u64, day: str, time: str) -> str {
