@@ -10,7 +10,7 @@ namespace app;
 pub enum Theme { Light, Dark, Contrast }
 
 /// Areas, lines and icons: light, dark, high contrast.
-pub const SHADES: [(u32, u32, u32); 61] = [
+pub const SHADES: [(u32, u32, u32); 63] = [
     (BASE, 0x262728, 0x000000), (PANEL, 0x2E2F31, 0x000000), (FIELD, 0x1D1E1F, 0x000000), (WHITE, 0x131415, 0x000000)
     (BUTTON, 0x3B3D3F, 0x333333), (BUTTON_HOVER, 0x494B4E, 0x4D4D4D), (BUTTON_EDGE, 0x74777A, 0xFFFFFF)
     (TEXT, 0xE8E9EA, 0xFFFFFF), (DIM_TEXT, 0xB6B8BA, 0xE6E6E6), (DARK, 0x696C70, 0x4F4F4F), (WAVE, 0xAFB2B5, 0xE6E6E6), (CHOSEN, 0x56595D, 0x4F4F4F), (LOOP_OFF, 0x4A4C4F, 0x333333)
@@ -28,12 +28,16 @@ pub const SHADES: [(u32, u32, u32); 61] = [
     (LINE_STEP, 0x333537, 0x333333), (LINE_BEAT, 0x4A4D50, 0x666666), (LINE_LANE, 0x2C2E30, 0x333333), (LINE_BAR, 0x505356, 0x808080)
     (0x000000, 0x000000, 0x000000)
     (OFF_TEXT, 0x8D9093, 0xBFBFBF)
+    // PoraUI paints the chosen toggle as a see-through mix of ON. The recovered light values have no name of their own.
+    (0x0078C0, 0x2F62B5, 0x0A4B9E), (0x007BC1, 0x2F62B5, 0x0A4B9E)
 ]
 
 /// Text whose colour is not the one its light value has as an area.
-pub const INKS: [(u32, u32, u32); 6] = [
+pub const INKS: [(u32, u32, u32); 8] = [
     (WHITE, 0xFFFFFF, 0xFFFFFF), (DARK, 0xD2D4D6, 0xFFFFFF), (ON, 0x93BBF3, 0x9CCBFF), (RED, 0xFF99A3, 0xFFB3BC)
     (FILL, 0xAFB2B5, 0xE6E6E6), (RULE, 0xAFB2B5, 0xE6E6E6)
+    // The chosen toggle and the tone chip of PoraUI: mixed ink, and chalk that comes out one step from white.
+    (0x224377, 0xFFFFFF, 0xFFFFFF), (0xFDFDFD, 0xFFFFFF, 0xFFFFFF)
 ]
 
 /// Track colours, by palette index. They carry light text here, so they are darker than in the light theme.
@@ -362,6 +366,14 @@ pub fn Repaint.strokes_but(p: Repaint, mut out: [ui.engine.StrokeInst], plain: [
 }
 
 /// Repaints triangles.
+pub fn Repaint.tris(p: Repaint, mut out: [ui.engine.TriInst]) {
+    for i in 0..out.len() {
+        let t = out[i]
+        out[i] = ui.engine.TriInst { ink_a: p.half(t.ink_a), ink_b: p.half(t.ink_b), ink_c: p.half(t.ink_c), ..t }
+    }
+}
+
+/// Repaints filled triangles, such as the areas of a chart.
 pub fn Repaint.tris(p: Repaint, mut out: [ui.engine.TriInst]) {
     for i in 0..out.len() {
         let t = out[i]

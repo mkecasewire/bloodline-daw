@@ -66,6 +66,11 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             return cmds
         }
     }
+    // Nor does the pointer over the spectrum of the meters.
+    if msg is .MixView { msg: .Chart { event } } {
+        if m.drag.is_none() { m.mix_view.spectrum_state.apply(event) }
+        return cmds
+    }
     if msg is .Toast { msg: asked } { return m.on_toast(asked, move cmds) }
     // People mute their own instrument while they practise, so that does not close the panel.
     let beside = m.practice.open && m.song.practising() && msg is .ToggleMute { .. } | .ToggleSolo { .. } | .ToggleSoloSafe { .. }
@@ -250,6 +255,12 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
             else if m.notepad.open { close_notepad(mut m) }
             else if m.mix_view.open { m.mix_view.open = false }
             else { m.mixer = false }
+        }
+        .MixView { msg: asked } => if m.drag.is_none() {
+            m.notice = ""
+            m.finish_edit()
+            m.menu = .None
+            m.on_mix_view(asked, mut cmds)
         }
         .Device { msg: asked } => if m.drag.is_none() {
             m.finish_edit()
@@ -774,7 +785,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Export => m.open_export()
         .ExportAct { act } => m.on_export(act)
         .ToggleLoudness => m.toggle_loudness()
-        .MixView { msg: asked } => m.on_mix_view(asked)
+        .MixView { msg: asked } => { let cmds = ui.Cmds.new(); m.on_mix_view(asked, mut cmds) }
         .RestartLoudness => m.restart_loudness()
         .MeasureFile => m.measure_file()
         .MatchLevel => m.match_level()

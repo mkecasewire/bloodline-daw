@@ -9,11 +9,12 @@ The panel stays open in the [arrangement](words.md#arrangement), the [mixer](wor
 
 - **Main** shows the whole mix. **Chosen track** shows the [track](words.md#track) you select, after its volume, and follows when you
   select another one.
+- **Spectrum**, **Stereo picture** and **Loudness** choose what is large. The other two stay small beside it.
 - The dark square is the [stereo](words.md#stereo) picture. An upright line is [mono](words.md#mono). The wider the cloud, the wider the sound. Below it,
   **Correlation** near +1 is almost mono. Below 0, some sounds get lost in mono.
-- The large graph shows bass on the left and treble on the right. The areas are the sound now, the thick line is the slow
-  average and the thin line the highest so far. Under it you read the **strongest tone** with its key.
-- The lower graph shows the loudness of the last minutes. Click **Goal** to move its line to −14, −10, −20 or −23 [LUFS](words.md#lufs).
+- The spectrum shows bass on the left and treble on the right. The areas are the sound now, the line is the slow
+  average and the dashed line the highest so far. The **strongest tone** sits on the large spectrum, and the line under it names the key.
+- Loudness is one large number with its goal. The graph shows the last minutes. Click **Goal** to move its line to −14, −10, −20 or −23 [LUFS](words.md#lufs).
 - **Start again** clears the lines and measures from nothing. Playing from the beginning measures the loudness anew.
 
 To find out where two sounds fight, pick a track with the arrows beside **Compare with**. A second line shows it, a
