@@ -103,19 +103,7 @@ priv fn Model.cells_on(m: Model, track: u32) -> u64 { [c.row for c in m.song.pro
 pub fn ask_flatten(mut v: ui.View<Msg>, m: Model, id: u32) {
     let .Some(t) = m.song.track(id) else { return }
     let n = m.cells_on(id)
-    panel(mut v, m, (m.w - 400.0) / 2.0, m.h / 3.0, 400.0, 124.0) { mut v =>
-        v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
-            line(mut v, "text", "Flatten ${t.name} to audio?", 12.0, ui.FACE_SEMIBOLD, TEXT)
-            line(mut v, "cells", "Its ${if n == 1 { "launcher clip stays" } else { "$n launcher clips stay" }} here, with the instrument and effects.", 11.0, 0, DIM_TEXT)
-            line(mut v, "audio", "The audio of the song goes to a new track below. You can undo it.", 11.0, 0, DIM_TEXT)
-            v.space()
-            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
-                v.space()
-                button(mut v, "no", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
-                button(mut v, "yes", "Flatten", .On, 110.0, 26.0, false, Msg.Render { msg: .FlattenNow { id } })
-            }
-        }
-    }
+    draw_question(mut v, m, "Flatten ${t.name} to audio?", "Its ${if n == 1 { "launcher clip stays" } else { "$n launcher clips stay" }} here, with the instrument and effects. The audio of the song goes to a new track below. You can undo it.", "Flatten", Msg.Render { msg: .FlattenNow { id } }, false)
 }
 
 priv fn plugged(t: session.Track) -> bool {

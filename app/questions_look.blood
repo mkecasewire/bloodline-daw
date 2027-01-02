@@ -1,0 +1,57 @@
+/// One look for the questions that wait for an answer.
+namespace app;
+
+/// The confirmation dialog of PoraUI, with our theme.
+pub fn draw_question(mut v: ui.View<Msg>, m: Model, title: str, detail: str, confirm: str, move yes: Msg, destructive: bool) {
+    draw_question_as(mut v, m, title, detail, "Cancel", confirm, Msg.Escape, move yes, destructive)
+}
+
+/// The same dialog, with the names of the two answers.
+pub fn draw_question_as(mut v: ui.View<Msg>, m: Model, title: str, detail: str, cancel: str, confirm: str, move no: Msg, move yes: Msg, destructive: bool) {
+    let spec = poraui.AlertDialog { title: title.clone(), detail: detail.clone(), confirm: confirm.clone(), cancel: cancel.clone(), destructive }
+    poraui.alert_dialog(mut v, "ask", pora_theme(m), spec, move no, move yes)
+}
+
+/// A question with a third answer, such as Ungroup beside Delete all.
+pub fn draw_question_also(mut v: ui.View<Msg>, m: Model, title: str, detail: str, cancel: str, move no: Msg, also: str, move also_msg: Msg, confirm: str, move yes: Msg, destructive: bool) {
+    let t = pora_theme(m)
+    let panel = poraui.Panel { header_icon: .Some(if destructive { .TriangleAlert } else { .Info }), width: 448.0, padding: 24.0, dismiss_outside: false, close_button: false }
+    poraui.modal(mut v, "ask", title.clone(), t, panel, no.clone()) { mut v =>
+        poraui.text(mut v, "detail", detail.clone(), t, poraui.Text { muted: true, width: .Fill })
+        v.row("actions", ui.Box { justify: .End, gap: 8.0 }) { mut v =>
+            poraui.button(mut v, "cancel", cancel.clone(), t, poraui.Button { variant: .Tertiary, radius: .None }, no.clone())
+            poraui.button(mut v, "also", also.clone(), t, poraui.Button { variant: .Tertiary, radius: .None }, also_msg.clone())
+            poraui.button(mut v, "confirm", confirm.clone(), t, poraui.Button { variant: if destructive { .Danger } else { .Primary }, radius: .None }, yes.clone())
+        }
+    }
+}
+
+/// The safe answer of the open question.
+pub fn question_cancel_id() -> ui.Id {
+    ui.Id.root().child("root").child("ask").child("place").child("panel").child("actions").child("cancel").child("action")
+}
+
+/// Whether a question is waiting for an answer.
+pub fn question_waiting(m: Model) -> bool {
+    match m.menu {
+        .RemoveUnused | .RemoveFiles | .Replace { .. } | .OpenFile | .UseTemplate { .. } | .HiddenToo | .DeleteGroup { .. } | .ReplaceCell | .FlattenCells { .. } | .Capture | .KeepPlayed => true
+        .OwnTemplate { view: .Start { .. } } => true
+        .Instrument { menu: .Confirm { .. } } => true
+        .MySounds { view: .Ready { .. } } | .MySounds { view: .Macros { .. } } => true
+        .MySounds { view: .All } => !(m.own.ask is .Nothing)
+        .Songs => m.songs.asking is .Delete { .. } || m.songs.view.asking is .Remove
+        .Versions => m.versions.deleting.is_some()
+        .Space => m.space.asking.is_some()
+        .SongKey => m.song_key.asking
+        .Templates => m.templates.asking is .Delete { .. }
+        .SoundBrowser => m.browse.asking
+        _ => m.idea.asking
+    }
+}
+
+/// Puts the focus on the safe answer the first time a question is drawn.
+pub fn Model.hold_question(mut m: Model) {
+    if question_waiting(m) {
+        if !m.ask_safe { m.access.focus = .Some(question_cancel_id()); m.ask_safe = true }
+    } else { m.ask_safe = false }
+}

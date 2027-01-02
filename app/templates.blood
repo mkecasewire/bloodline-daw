@@ -333,6 +333,11 @@ priv fn draw_templates(mut v: ui.View<Msg>, m: Model) {
             }
         }
     }
+    if m.templates.asking is .Delete { id } {
+        for x in m.templates.rows { if x.id == id {
+            draw_question_as(mut v, m, "Delete “${x.name}”?", "You cannot undo this.", "Keep it", "Delete", own_msg(.Show { what: .Nothing }), own_msg(.Delete { id }), true)
+        } }
+    }
 }
 
 priv fn template_card(mut v: ui.View<Msg>, m: Model, t: Template, card_h: f64) {

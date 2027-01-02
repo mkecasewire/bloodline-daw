@@ -206,11 +206,7 @@ priv fn song_row(mut v: ui.View<Msg>, names: NoteNames, x: SongRow, open: bool, 
             if !open { button(mut v, "open", "Open", .Plain, 64.0, 36.0, false, Msg.Song { action: .Load { id: x.id } }) }
             return
         }
-        if asking == (Asking.Delete { id: x.id }) {
-            button(mut v, "cancel", "Cancel", .Plain, 64.0, 24.0, false, Msg.Song { action: .Cancel })
-            button(mut v, "delete", "Delete song", .On, 100.0, 24.0, false, Msg.Song { action: .Delete })
-            return
-        }
+        if asking == (Asking.Delete { id: x.id }) { return }
         v.col("buttons", ui.Box { w: px(284.0), h: px(50.0), gap: 2.0 }) { mut v =>
             v.row("first", ui.Box { w: .Fill, h: px(24.0), gap: 6.0 }) { mut v =>
                 v.space()
@@ -277,5 +273,10 @@ pub fn draw_songs(mut v: ui.View<Msg>, m: Model) {
                 }
             }
         }
+    }
+    if state.asking is .Delete { .. } {
+        draw_question_as(mut v, m, "Delete this song?", "Its earlier versions go with it. You cannot undo this.", "Cancel", "Delete song", Msg.Song { action: .Cancel }, Msg.Song { action: .Delete }, true)
+    } else if state.view.asking is .Remove {
+        draw_question_as(mut v, m, "Take this folder away?", "Its songs stay, in no folder.", "Cancel", "Take away", Msg.Song { action: .Folders { action: .Cancel } }, Msg.Song { action: .Folders { action: .Remove } }, false)
     }
 }

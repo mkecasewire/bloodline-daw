@@ -87,6 +87,8 @@ test "a tried drum kit asks about a pad of one's own and leaves factory recordin
     r.press_button("Use sound")
     assert r.m.browse.asking
     r.key(0, 27.0)
+    assert !r.m.browse.asking && r.m.trying_sound() && r.m.saved() == before
+    r.key(0, 27.0)
     assert r.m.song.save() == before
 }
 

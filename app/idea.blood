@@ -162,14 +162,7 @@ pub fn draw_catch(mut v: ui.View<Msg>, m: Model) {
         let low = m.h < LOW && m.w >= LOW_W
         let all = m.catch_h() - 2.0 * GAP
         if m.taking() || !(m.idea.stage is .Nothing) { draw_catching(mut v, m, w, all); return }
-        if m.idea.asking {
-            v.stack("sure", ui.Box { h: px(ROW_H_IDEA) }) { mut v =>
-                write(mut v, "Delete “${m.song.project().name}”?", 0.0, 2.0, w, 18.0, TEXT, ui.Font.sized(13.0, ui.FACE_SEMIBOLD))
-                write(mut v, "Its recordings go too. You cannot undo this.", 0.0, 21.0, w, 16.0, DIM_TEXT, ui.Font.sized(12.0, 0))
-            }
-            thumb_row(mut v, "answer", w, ROW_H_IDEA, [("Keep it", .Plain, .Cancel), ("Delete it", .Record, .Delete)])
-            return
-        }
+        if m.idea.asking { return }
         let some = !m.song.has_no_clips()
         if low {
             if some { thumb_row(mut v, "new", w, ROW_H_IDEA, [("Record an idea", .Record, .Record), ("Record over it", .Plain, .Over), ("Take it to the computer", .Plain, .Send)]) }

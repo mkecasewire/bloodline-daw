@@ -870,7 +870,7 @@ test "a project file opens at once only when nothing would be lost" {
     let r = Rig.new()
     r.m.menu = .OpenFile
     r.redraw()
-    r.click(0, 835.0, 390.0)
+    r.press_button("Open file")
     assert r.m.menu is .None && r.m.effects.len() == 1 && r.m.effects[0].0 == 26
 }
 

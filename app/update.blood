@@ -446,6 +446,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     m.focus_notes(mut cmds)
     // The effects and the instrument have their own track, which they reveal themselves.
     if !m.mixer && m.dock.is_none() && m.detail_h() > detail { m.reveal_picked() }
+    m.hold_question()
     if std.mem.replace(mut m.access.focus, .None) is .Some(at) { cmds.focus(at) }
     if m.edit is .Some(e) && !e.focused {
         cmds.focus(edit_id(m, e.what))

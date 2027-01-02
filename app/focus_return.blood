@@ -27,8 +27,18 @@ priv const NEIGHBOURS: u64 = 8
 /// One step of the interface: an event or a frame. After Escape or a button that closes, the focus returns.
 pub fn step_app(mut m: Model, mut s: ui.web.Surface<Msg>, now_ns: u64, kind: u32, mods: u32, a: i32, b: i32) -> ui.web.FrameHeader {
     let press = kind == ui.engine.EV_A11Y_ACTION && mods == ui.engine.A11Y_ACT_PRESS
-    // Moves and frames, which come all the time, cost nothing here.
-    if !press && kind != ui.engine.EV_KEY && kind != ui.engine.EV_DOWN && kind != ui.engine.EV_UP { return s.step_with(mut m, now_ns, kind, mods, a, b, draw_either, on) }
+    let waiting = question_waiting(m)
+    let focused = s.win.focused().bits
+    if !waiting && focused != 0 { m.ask_from = focused }
+    // Moves and frames, which come all the time, cost nothing here. A question of PoraUI can appear on the next frame.
+    if !press && kind != ui.engine.EV_KEY && kind != ui.engine.EV_DOWN && kind != ui.engine.EV_UP {
+        let before = s.controls.clone()
+        let first = s.step_with(mut m, now_ns, kind, mods, a, b, draw_either, on)
+        let h = settle_question(mut m, mut s, now_ns, first)
+        if h.quit { return h }
+        if question_waiting(m) { m.openings.note(before, s.controls, if m.ask_from != 0 { m.ask_from } else { focused }) }
+        return h
+    }
     let before = s.controls.clone()
     // A press through the page names its control, which may not have the focus yet.
     let from = if press { ui.engine.a11y_event_id(ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }).bits }
@@ -36,7 +46,8 @@ pub fn step_app(mut m: Model, mut s: ui.web.Surface<Msg>, now_ns: u64, kind: u32
     let track = panel_track(m)
     let closes = kind == ui.engine.EV_KEY && a == ESCAPE_KEY || closes_by_name(s, from)
     if m.openings.note_way(press, kind, a) { s.win.invalidate() }
-    let h = s.step_with(mut m, now_ns, kind, mods, a, b, draw_either, on)
+    let first = s.step_with(mut m, now_ns, kind, mods, a, b, draw_either, on)
+    let h = settle_question(mut m, mut s, now_ns, first)
     if h.quit { return h }
     let to = s.win.focused().bits
     let followed = std.mem.replace(mut m.openings.followed, false)
@@ -50,6 +61,14 @@ pub fn step_app(mut m: Model, mut s: ui.web.Surface<Msg>, now_ns: u64, kind: u32
     if h.has_focus_value || to != 0 && is_there(s.controls, to) && !clicked { return h }
     let .Some(id) = m.openings.way_back(before, s.controls, if clicked { 0 } else { from }) else { return h }
     s.step_with(mut m, now_ns, ui.engine.EV_A11Y_ACTION, ui.engine.A11Y_ACT_FOCUS, id.to_u32().to_i32(), (id >> 32).to_u32().to_i32(), draw_either, on)
+}
+
+// PoraUI lays the dialog out on the frame after it opens. One more frame puts its answers on the screen at once.
+priv fn settle_question(mut m: Model, mut s: ui.web.Surface<Msg>, now_ns: u64, h: ui.web.FrameHeader) -> ui.web.FrameHeader {
+    if h.quit || !question_waiting(m) { return h }
+    if s.controls.any({ n => n.id == question_cancel_id().bits }) { return h }
+    s.win.invalidate()
+    s.step_with(mut m, now_ns + 16000000, 0, 0, 0, 0, draw_either, on)
 }
 
 priv fn panel_track(m: Model) -> Option<u32> { if m.dock is .Some(d) { .Some(d.track) } else { .None } }

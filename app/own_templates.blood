@@ -263,15 +263,7 @@ priv fn own_card(mut v: ui.View<Msg>, m: Model, x: OwnTemplate, card: f64) {
     let id = x.id
     let w = card - 32.0
     let changing = m.templates.asking == (OwnAsk.Change { id })
-    if m.templates.asking == (OwnAsk.Delete { id }) {
-        v.stack("sure", ui.Box { w: px(card - 164.0), h: px(OWN_H) }) { mut v =>
-            write(mut v, "Delete “${x.name}”?", 4.0, 7.0, card - 170.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
-            write(mut v, "You cannot undo this.", 4.0, 25.0, card - 170.0, 15.0, DIM_TEXT, ui.Font.sized(11.0, 0))
-        }
-        button(mut v, "no", "Keep it", .Plain, 76.0, 24.0, false, own_msg(.Show { what: .Nothing }))
-        button(mut v, "yes", "Delete", .On, 76.0, 24.0, false, own_msg(.Delete { id }))
-        return
-    }
+    if m.templates.asking == (OwnAsk.Delete { id }) { return }
     if changing {
         v.col("change", ui.Box { w: px(w), h: px(OWN_H), gap: 2.0 }) { mut v =>
             v.stack("name", ui.Box { w: px(w), h: px(18.0) }) { mut v => write(mut v, x.name, 4.0, 2.0, w - 8.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD)) }

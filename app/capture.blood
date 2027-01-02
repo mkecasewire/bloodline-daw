@@ -380,21 +380,8 @@ pub fn ask_capture(mut v: ui.View<Msg>, m: Model) {
     let names = m.covered()
     let some = std.text.join(names[0..std.num.min(3, names.len())].to_vec(), ", ")
     let rest = if names.len() > 3 { " and ${names.len() - 3} more" } else { "" }
-    let w: f64 = 380.0
-    panel(mut v, m, (m.w - w) / 2.0, m.h / 3.0, w, 124.0) { mut v =>
-        v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
-            line(mut v, "text", "Put this performance into the song?", 12.0, ui.FACE_SEMIBOLD, TEXT)
-            line(mut v, "more", "It replaces what is there while the cells played. You can undo it.", 11.0, 0, DIM_TEXT)
-            line(mut v, "tracks", if names.is_empty() { "" } else { "Tracks: $some$rest" }, 11.0, 0, DIM_TEXT)
-            v.space()
-            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
-                button(mut v, "discard", "Discard", .Plain, 80.0, 26.0, false, Msg.Capture { act: .Discard })
-                v.space()
-                button(mut v, "no", "Not now", .Plain, 80.0, 26.0, false, Msg.Escape)
-                button(mut v, "yes", "Add to song", .On, 110.0, 26.0, false, Msg.Capture { act: .Add })
-            }
-        }
-    }
+    let tracks = if names.is_empty() { "" } else { " Tracks: $some$rest." }
+    draw_question_also(mut v, m, "Put this performance into the song?", "It replaces what is there while the cells played. You can undo it.$tracks", "Not now", Msg.Escape, "Discard", Msg.Capture { act: .Discard }, "Add to song", Msg.Capture { act: .Add }, false)
 }
 
 /// Reports a key that a hand played and was heard; see `Model.capture_key`. The pitch is 128 more for a hit of a held key.

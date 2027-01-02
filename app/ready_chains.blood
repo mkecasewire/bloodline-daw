@@ -179,18 +179,10 @@ priv fn ask_ready(mut v: ui.View<Msg>, m: Model, index: u32) {
     let text = if !room { "There is no room behind them: a track holds up to ${session.MAX_EFFECTS} effects." }
         else if there == 1 { "One effect is there already. The ${c.effects.len()} new ones can go behind it." }
         else { "$there effects are there already. The ${c.effects.len()} new ones can go behind them." }
-    panel(mut v, m, (m.w - PUT_W) / 2.0, m.h / 3.0, PUT_W, 104.0) { mut v =>
-        v.col("ask", ui.Box { h: .Fill, gap: 6.0, pad: ui.Insets.all(14.0) }) { mut v =>
-            whole_line(mut v, "text", "Put “${c.name}” on ${dock_name(m, d)}", 12.0, ui.FACE_SEMIBOLD, TEXT)
-            whole_line(mut v, "more", text, 11.0, 0, DIM_TEXT)
-            v.space()
-            v.row("buttons", ui.Box { h: px(26.0), gap: 8.0 }) { mut v =>
-                v.space()
-                button(mut v, "no", "Cancel", .Plain, 80.0, 26.0, false, Msg.Escape)
-                button(mut v, "replace", if there == 1 { "Replace it" } else { "Replace them" }, if room { .Plain } else { .On }, 90.0, 26.0, false, ready_msg(.Put { index, replace: true }))
-                if room { button(mut v, "behind", "Put behind", .On, 90.0, 26.0, false, ready_msg(.Put { index, replace: false })) }
-            }
-        }
+    if room {
+        draw_question_also(mut v, m, "Put “${c.name}” on ${dock_name(m, d)}", text, "Cancel", Msg.Escape, "Put behind", ready_msg(.Put { index, replace: false }), if there == 1 { "Replace it" } else { "Replace them" }, ready_msg(.Put { index, replace: true }), false)
+    } else {
+        draw_question_as(mut v, m, "Put “${c.name}” on ${dock_name(m, d)}", text, "Cancel", if there == 1 { "Replace it" } else { "Replace them" }, Msg.Escape, ready_msg(.Put { index, replace: true }), false)
     }
 }
 

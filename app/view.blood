@@ -72,6 +72,9 @@ pub fn draw(m: Model, mut v: ui.View<Msg>) {
         if !m.mixer && !m.launch.open { draw_autos_menu(mut v, m) }
         draw_waiting(mut v, m)
         draw_menu(mut v, m)
+        if m.idea.asking {
+            draw_question_as(mut v, m, "Delete “${m.song.project().name}”?", "Its recordings go too. You cannot undo this.", "Keep it", "Delete it", Msg.Catch { act: .Cancel }, Msg.Catch { act: .Delete }, true)
+        }
         draw_first_steps(mut v, m)
         draw_held(mut v, m)
     }
