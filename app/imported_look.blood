@@ -179,9 +179,10 @@ priv fn draw_import_chip(mut v: ui.View<Msg>, m: Model, list: u64, part_n: u64, 
     let open = m.import_open.contains(import_part_key(list, part_n))
     let chip_w = 124.0
     v.stack("chip", ui.Box { w: px(chip_w), h: px(28.0) }) { mut v =>
-        poraui.badge(mut v, "n", "$n", t, import_part_colour(part)) { mut v =>
-            // Spaces that stay keep the word whole and leave room for the number, which lies over the end.
-            poraui.chip(mut v, "tag", "$name\u{a0}\u{a0}\u{a0}\u{a0}\u{a0}", t, poraui.Chip { color: import_part_colour(part), variant: if open { .Primary } else { .Soft }, size: .Md })
+        poraui.badge(mut v, "n", "\u{a0}$n\u{a0}", t, import_part_colour(part)) { mut v =>
+            // Spaces that stay keep the word whole and leave room for the number, which lies over the end. A closed one is grey:
+            // words on a pale tint are hard to read, and the number has the colour.
+            poraui.chip(mut v, "tag", "$name\u{a0}\u{a0}\u{a0}\u{a0}\u{a0}", t, if open { poraui.Chip { color: import_part_colour(part), variant: .Primary } } else { poraui.Chip {} })
         }
         v.decorative()
         let style = button_style(mut v, .Bare, true, ui.Font.sized(0.0, 0))
