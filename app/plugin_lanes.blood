@@ -164,10 +164,16 @@ pub fn app_plugin_texts(handle: u64, device: u32, setting: u32, json: [u8]) -> b
     if json.len() > 1000000 || s.model.song.device(device).is_none() { return false }
     let texts = std.json.decode_bytes<Vec<str>>(json) catch { std.json.Bad { .. } => return false }
     if texts.len() != TEXTS { return false }
-    s.model.vst.lanes.texts.retain { x => x.device != device || x.setting != setting }
-    s.model.vst.lanes.texts.push(SettingTexts { device, setting, texts: move texts })
-    s.model.relabel_lanes()
+    s.model.keep_texts(SettingTexts { device, setting, texts: move texts })
     true
+}
+
+// On its own, because Blood 0.0.30 has no room to swap values beside the whole state that an export holds.
+@inline(never)
+priv fn Model.keep_texts(mut m: Model, move t: SettingTexts) {
+    m.vst.lanes.texts.retain { x => x.device != t.device || x.setting != t.setting }
+    m.vst.lanes.texts.push(move t)
+    m.relabel_lanes()
 }
 
 /// The user turned a knob in the window of a plugin.
