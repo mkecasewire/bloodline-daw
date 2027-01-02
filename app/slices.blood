@@ -120,7 +120,6 @@ priv fn slices_of_clip(m: Model) -> Vec<session.Slice> {
     let .Some(c) = m.slicing.source else { return [] }
     let .Some(rows) = m.slicing.hits else { return [] }
     let bpm = m.bpm()
-    let speed = c.speed(bpm)
     let least = m.slicing.sensitivity.to_f64() / 10.0 + 0.000001
     let (first, last) = cut_room(c, bpm)
     let hits: Vec<session.Slice> = []
