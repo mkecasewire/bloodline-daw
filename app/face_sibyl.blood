@@ -16,12 +16,16 @@ priv fn sibyl_pull(m: Model, id: u32, mut e: ui.InputEvent) -> ui.Reply<Msg> {
     } else {
         let t = e.x.to_f64() / 246.0
         let near = 11.0
+        let goal = 0u32
         for from in 0..2u32 {
             for to in 0..3u64 {
                 let y = (1.0 - t) * (35.0 + from.to_f64() * 118.0) + t * (16.0 + to.to_f64() * 78.0)
                 let gap = (e.y.to_f64() - y).abs()
-                if gap < near { index = from + 1; near = gap }
+                if gap < near { index = from + 1; goal = 3 + to.to_u32(); near = gap }
             }
+        }
+        if goal != 0 && t >= 0.5 && e.kind is .Down { button: .Left, clicks: 1 } && m.song.device(id) is .Some(x) {
+            return .Send(.Device { msg: .Set { index: goal, value: if m.value_now(x, goal) > 0.5 { 0.0 } else { 1.0 } } })
         }
     }
     if index == 0 { return .Pass }
@@ -32,19 +36,7 @@ priv fn sibyl_pull(m: Model, id: u32, mut e: ui.InputEvent) -> ui.Reply<Msg> {
 priv fn sibyl_web(mut v: ui.View<Msg>, m: Model, x: session.Device) {
     let id = x.id
     v.stack("paths", ui.Box { w: px(246.0), h: px(188.0) }) { mut v =>
-        v.canvas_static("cords", ui.Size { w: 246.0, h: 188.0 }, |mut c| {
-            for i in 0..2u32 {
-                let a = ui.canvas.Pt.new(0.0, 35.0 + i.to_f32() * 118.0)
-                let amount = m.value_now(x, 1 + i).to_f32()
-                let ink = if i == 0 { SIB_VIOLET } else { SIB_MINT }
-                for j in 0..3u32 {
-                    let b = ui.canvas.Pt.new(246.0, 16.0 + j.to_f32() * 78.0)
-                    let enabled = m.value_now(x, 3 + j) > 0.5
-                    c.line(a, b, ui.canvas.StrokeStyle { width: 1.5 + 7.0 * amount * amount, ink: rgb(ink).with_alpha(if enabled { 1.0 } else { 0.36 }) })
-                }
-                c.arc(a, 4.0, 0.0, std.f32.TAU, ui.canvas.StrokeStyle { width: 3.0, ink: rgb(ink) })
-            }
-        })
+        sibyl_show(mut v, m, x)
         v.on_input(|move e| { sibyl_pull(m, id, mut e) })
     }
 }
@@ -103,7 +95,8 @@ pub fn draw_sibyl_face(mut v: ui.View<Msg>, m: Model, x: session.Device, d: Dock
     block(mut v, 0.0, 324.0, 1040.0, 224.0, rgb(0x211b30))
     write(mut v, "S I B Y L", 20.0, 9.0, 141.0, 24.0, SIB_VIOLET, ui.Font.sized(20.0, ui.FACE_BOLD))
     write(mut v, "Synthin by binpas   /   https://github.com/binpas/synthin", 520.0, 13.0, 496.0, 17.0, SIB_INK, ui.Font.aligned(12.0, 0, .Right))
-    write(mut v, "Drag a line up to increase its source", 150.0, 251.0, 296.0, 18.0, SIB_INK, ui.Font.sized(12.0, 0))
+    write(mut v, "Drag left for depth · Click right to switch", 132.0, 254.0, 246.0, 18.0, SIB_INK, ui.Font.sized(12.0, 0))
+    write(mut v, "LEFT  ×  RIGHT", 797.0, 268.0, 216.0, 17.0, SIB_MINT, ui.Font.aligned(11.0, ui.FACE_BOLD, .Center))
     for i in 0..2u64 {
         at_place(mut v, 1 + i, 6.0, 51.0 + 118.0 * i.to_f64()) { mut v =>
             picture_knob(mut v, m, x, 1 + i.to_u32(), catalog.SIBYL_CONTROLS[1 + i].name, "knob-steel-64", 70.0, 126.0, if i == 0 { SIB_VIOLET } else { SIB_MINT })
@@ -111,6 +104,7 @@ pub fn draw_sibyl_face(mut v: ui.View<Msg>, m: Model, x: session.Device, d: Dock
     }
     at_place(mut v, 3, 133.0, 66.0) { mut v => sibyl_web(mut v, m, x) }
     for i in 0..3u32 { sibyl_switch(mut v, m, x, 3 + i, 384.0, 66.0 + i.to_f64() * 78.0) }
+    sibyl_goals(mut v, m, x)
     sibyl_switch(mut v, m, x, 21, 535.0, 195.0)
     for (index, a, b) in [(36u32, 526.0f64, 62.0f64), (37, 657.0, 62.0), (64, 657.0, 169.0)] {
         at_place(mut v, 100 + index.to_u64(), a, b) { mut v =>
@@ -120,7 +114,6 @@ pub fn draw_sibyl_face(mut v: ui.View<Msg>, m: Model, x: session.Device, d: Dock
     at_place(mut v, 4, 797.0, 49.0) { mut v =>
         v.stack("scope", ui.Box { w: px(216.0), h: px(216.0) }) { mut v => sibyl_scope(mut v, m, d.track) }
     }
-    write(mut v, "LEFT  ×  RIGHT", 797.0, 268.0, 216.0, 17.0, SIB_MINT, ui.Font.aligned(11.0, ui.FACE_BOLD, .Center))
     let names = ["Envelopes and space", "Oscillators and mix", "Motion and expression"]
     for i in 0..3u64 {
         at_place(mut v, 10 + i, 16.0 + i.to_f64() * 194.0, 288.0) { mut v =>
@@ -133,6 +126,7 @@ pub fn draw_sibyl_face(mut v: ui.View<Msg>, m: Model, x: session.Device, d: Dock
             v.describe(pressed(on), "Settings")
         }
     }
+    sibyl_wheel(mut v, m, x)
     let bank = sibyl_bank(d.page)
     for i in 0..bank.len() {
         let index = bank[i]
