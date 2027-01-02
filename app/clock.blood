@@ -106,6 +106,7 @@ pub fn Model.tick(mut m: Model, now: u64) {
     m.advance_drone(passed)
     m.advance_choir(passed)
     m.advance_vector(passed)
+    m.advance_six(passed)
     tick_practice(mut m)
     m.check_ears()
     m.keep_late()

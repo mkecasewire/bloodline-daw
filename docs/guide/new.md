@@ -31,6 +31,9 @@ takes the marks away.
   right. See [Drums](drums.md).
 - **See what the chip plays.** In the window of [Chip](each-instrument.md), a field of coarse pixels draws the wave of every note
   that sounds. The quick list runs along beside it, and a bright line shows where each note is in its envelope.
+- **See which operator changes which in Six operators.** While a note sounds, a light runs along each line of its window, from the operator
+  that sends to the one that is changed. The line is bright while the sender is loud, and the light is quick at a high ratio. See
+  [Each instrument](each-instrument.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on

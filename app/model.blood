@@ -1069,6 +1069,7 @@ pub struct Model {
     pub piano: PianoStrings = PianoStrings {}
     pub choir: ChoirShow = ChoirShow {}
     pub bass_hand: BassHand = BassHand {}
+    pub six_show: SixShow = SixShow {}
     pub mallets: MalletMotion = MalletMotion {}
     pub partials: HarmonicsMotion = HarmonicsMotion {}
     pub kick: KickShow = KickShow {}
