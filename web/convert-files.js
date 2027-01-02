@@ -392,6 +392,7 @@ export function createConvertFiles({ app, loadEngine, download, loadMaster = fet
         const [id, entry] = next
         try {
           const heard = await one(entry.file, null, signal)
+          signal.throwIfAborted()
           entry.about = describe(heard)
           const { seconds, rate, sides } = heard
           tell(4, { files: [{ id, stage: 'read', about: entry.about, seconds, rate, sides }] })
@@ -403,6 +404,7 @@ export function createConvertFiles({ app, loadEngine, download, loadMaster = fet
       }
     } finally {
       reading = null
+      if (signal.aborted && !working) readRest()
     }
   }
 
@@ -438,7 +440,7 @@ export function createConvertFiles({ app, loadEngine, download, loadMaster = fet
     const ending = exportFilename('x', settings.format).slice(1)
     const counted = (n) => (n === 1 ? '1 file' : `${n} files`)
     const place = target(to, signal)
-    let saved = 0
+    const completed = []
     let opened = false
     let packing = false
     let current
@@ -450,14 +452,14 @@ export function createConvertFiles({ app, loadEngine, download, loadMaster = fet
         // Stop may have come while the last file was put into its place. That one is saved.
         signal.throwIfAborted()
         const entry = list.get(id)
-        current = { id, entry }
+        current = id
         tell(1, { progress: i / files.length, note: `File ${i + 1} of ${files.length}…`, files: [{ id, stage: 'working' }] })
         try {
           if (!entry) throw Error('it can no longer be opened')
           const made = await one(entry.file, settings, signal, master)
           signal.throwIfAborted()
           await place.add(path, ending, made.blob)
-          saved++
+          completed.push(id)
           tell(1, { progress: (i + 1) / files.length, note: `File ${i + 1} of ${files.length}…`, files: [{ id, stage: 'done', about: describe(made), more: describeChanges(made), bytes: made.blob.size }] })
         } catch (error) {
           signal.throwIfAborted()
@@ -467,23 +469,31 @@ export function createConvertFiles({ app, loadEngine, download, loadMaster = fet
         current = null
       }
       signal.throwIfAborted()
+      const saved = completed.length
       const missing = files.length - saved
       if (!saved) return tell(3, { note: 'None of the files could be converted. The list says why.' })
       packing = true
       const where = await place.finish()
       tell(2, { progress: 1, note: `${counted(saved)} saved ${where}.${missing ? ` ${counted(missing)} could not be converted: the list says why.` : ''}` })
     } catch (error) {
-      if (current?.entry?.about === '') delete current.entry.about
+      const saved = completed.length
       // A ZIP that is stopped halfway is still made of the files that are finished. Only stopping the packing itself leaves nothing.
       let where
       if (signal.aborted && saved && !packing && to === 'zip') where = await place.finish(true).catch(() => undefined)
-      const now = current ? [{ id: current.id, stage: current.entry?.about ? 'read' : 'waiting', about: current.entry?.about ?? '' }] : []
+      // Only reset rows that lost their output. An interrupted first read needs to run again.
+      const reset = current ? [current] : []
+      if (to === 'zip' && !where) reset.push(...completed)
+      const now = reset.map((id) => {
+        const entry = list.get(id)
+        if (entry?.about === '') delete entry.about
+        return { id, stage: entry?.about ? 'read' : 'waiting', about: entry?.about ?? '' }
+      })
       // Closing the browser's dialog for the folder is no fault.
       if (!opened && error?.name === 'AbortError') tell(0)
       else if (!signal.aborted) tell(3, { note: `The files could not be saved: ${why(error)}`, files: now })
       else if (where) tell(0, { note: `Stopped. ${counted(saved)} saved ${where}.`, files: now })
       else if (saved && to !== 'zip') tell(0, { note: `Stopped. ${counted(saved)} had been saved.`, files: now })
-      else tell(0, { note: 'Stopped. Nothing was saved.', files: files.flatMap(({ id }) => (list.get(id)?.about ? [{ id, stage: 'read', about: list.get(id).about }] : [])) })
+      else tell(0, { note: 'Stopped. Nothing was saved.', files: now })
     } finally {
       working = null
       readRest()

@@ -34,11 +34,11 @@ const convert = async (file, settings) => {
 const heard = (file) => convertFile({ wasm, file })
 
 /** The panel without an app: `news` has all that it was told. */
-function panel(plan, more = {}) {
+function panel(plan, more = {}, notify = () => {}) {
   const news = []
   const saved = []
   const files = createConvertFiles({
-    app: { tell: (one) => news.push(one), plan: () => ({ ...CHOICES, ...plan }), takes: () => true },
+    app: { tell: (one) => { news.push(one); notify(one) }, plan: () => ({ ...CHOICES, ...plan }), takes: () => true },
     loadEngine: async () => wasm, loadMaster: async () => master, download: (blob, name) => saved.push({ blob, name }), make: convertFile, pickFolder: null,
     decode: async () => { throw Error('it is damaged, or the browser cannot read this kind of file') }, ...more,
   })
@@ -225,6 +225,32 @@ test('a ZIP that is stopped in the middle holds the files that are finished', as
   assert.deepEqual([made.news.at(-1).state, made.last(1).stage, made.last(2).stage, made.last(3).stage], [0, 'done', 'read', 'read'])
   assert.equal(made.last(1).bytes > 44, true)
   assert.match(made.news.at(-1).note, /^Stopped. 1 file saved in /)
+})
+
+test('Stop while packing resets unread successes, resumes reading and keeps conversion errors', async () => {
+  let start
+  let finish
+  const ready = new Promise((resolve) => { finish = resolve })
+  const made = panel({ to: 'zip', files: [{ id: 1, path: 'a' }, { id: 2, path: 'b' }] }, {
+    make: (job, _, signal) => {
+      if (!job.settings && !start) start = made.files.perform(1)
+      signal.throwIfAborted()
+      if (job.settings && job.file.name === 'b.wav') throw Error('cannot convert b')
+      return convertFile(job)
+    },
+  }, (news) => {
+    if (news.note?.startsWith('Putting the files')) made.files.perform(-1)
+    if (news.files?.some((file) => file.id === 1 && file.stage === 'read')) finish()
+  })
+  await made.files.add(await Promise.all(['a.wav', 'b.wav'].map((name) => wave(name, { seconds: 0.5 }))))
+  await start
+  assert.equal(made.saved.length, 0)
+  const stopped = made.news.find((one) => one.note === 'Stopped. Nothing was saved.')
+  assert.deepEqual(stopped.files.map(({ id, stage }) => [id, stage]), [[1, 'waiting']])
+  await ready
+  assert.equal(made.last(1).stage, 'read')
+  assert.equal(made.last(2).stage, 'failed')
+  assert.match(made.last(2).about, /cannot convert b/)
 })
 
 test('in a folder no file is ever replaced', async () => {
