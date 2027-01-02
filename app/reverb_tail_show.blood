@@ -1,0 +1,188 @@
+/// The fading of a reverb over time: the gap of the pre-delay, the first reflections, and how long the tail, its highs and its
+/// lows can be heard. The two ends of the tail can be dragged. See app/effect_pictures.blood for the other pictures.
+namespace app;
+
+/// The pitch that stands for the lows.
+priv const TAIL_LOWS_HZ: f64 = 80.0
+/// The chart keeps this free above and below its plot, and at its right.
+priv const TAIL_CHART_TOP: f64 = 8.0
+priv const TAIL_CHART_EDGE: f64 = 6.0
+/// Pixels to each point of an area.
+priv const TAIL_STEP: f64 = 2.0
+priv const TAIL_GRIP: f64 = 11.0
+// The areas, lighter than their edges.
+priv const TAIL_FILL: u32 = 0xA9BAD6
+priv const LOWS_FILL: u32 = 0xB0B4BA
+priv const HIGHS_FILL: u32 = 0xC6E6CC
+
+/// What a reverb makes of a short sound at full level. Times are in seconds, levels in dB.
+@derive(Copy)
+struct ReverbTail {
+    /// When the first reflection arrives.
+    start: f64
+    /// How long it takes to fall by 60 dB: all of it, and the highs at 8 kHz.
+    decay: f64
+    highs: f64
+    /// How loud it begins: all of it, and the lows behind the low cut.
+    top: f64
+    lows: f64
+}
+
+priv fn reverb_tail(p: [f64], rate: f64) -> ReverbTail {
+    let top = db_of(p[catalog.REVERB_MIX] / 100.0)
+    // The low cut falls by 12 dB an octave.
+    let cut = 10.0 * std.f64.log10(1.0 + std.f64.pow(p[catalog.REVERB_LOW_CUT] / TAIL_LOWS_HZ, 4.0))
+    ReverbTail { start: fx.picture_first_echo(p), decay: p[catalog.REVERB_DECAY], highs: fx.picture_high_decay(p, rate), top, lows: top - cut }
+}
+
+/// The share of the decay that lies above the floor of the picture.
+priv fn tail_shown(top: f64) -> f64 { std.f64.clamp(1.0 - top / TAIL_LOW, 0.0, 1.0) }
+
+/// When a part that begins this loud reaches the floor.
+fn ReverbTail.end(t: ReverbTail, top: f64, decay: f64) -> f64 { t.start + decay * tail_shown(top) }
+
+/// The seconds across the picture. They double, so that the end of the tail lies between two and four fifths.
+fn ReverbTail.across(t: ReverbTail) -> f64 {
+    let total: f64 = 0.25
+    while total < 1.25 * (t.start + t.decay) { total *= 2.0 }
+    total
+}
+
+/// The same while an end is dragged: then the scale stays as it was, or the hand would lose it.
+fn Model.tail_across(m: Model, x: session.Device) -> f64 {
+    if m.drag is .Some(d) && d.grab is .PictureHandle { id, .. } && id == x.id && d.stood > 0.0 { return d.stood }
+    reverb_tail(x.params, m.rate()).across()
+}
+
+/// The scale to keep for a drag in the picture of a reverb, 0 for other effects.
+pub fn Model.tail_scale(m: Model, id: u32) -> f64 {
+    let .Some(x) = m.song.device(id) else { return 0.0 }
+    if x.kind == catalog.REVERB { m.tail_across(m.heard(x.to_owned())) } else { 0.0 }
+}
+
+/// The end of the tail under a point of a picture that lies at `c`: its start is the pre-delay, its end the decay.
+pub fn Model.grab_tail(m: Model, x: session.Device, c: Frame, at: (f64, f64)) -> Grab {
+    let t = reverb_tail(x.params, m.rate())
+    let total = m.tail_across(x)
+    let floor = c.y + c.h
+    let top = c.y + c.h * (1.0 - tail_shown(t.top))
+    if tail_shown(t.top) == 0.0 || at.1 > floor + HANDLE_NEAR { return .None }
+    let start = std.f64.abs(at.0 - c.x - c.w * std.f64.min(1.0, t.start / total))
+    let end = std.f64.abs(at.0 - c.x - c.w * std.f64.min(1.0, t.end(t.top, t.decay) / total))
+    if end <= HANDLE_NEAR && end <= start && at.1 >= floor - TAIL_GRIP - HANDLE_NEAR { return .PictureHandle { id: x.id, index: catalog.REVERB_DECAY.to_u32() } }
+    if start <= HANDLE_NEAR && at.1 >= top - HANDLE_NEAR { return .PictureHandle { id: x.id, index: catalog.REVERB_PRE_DELAY.to_u32() } }
+    .None
+}
+
+/// What the decay or the pre-delay becomes when its end of the tail is dragged by a part of the picture's width.
+priv fn dragged_tail(p: [f64], index: u32, old: f64, by: f64, total: f64) -> f64 {
+    if index.to_u64() == catalog.REVERB_PRE_DELAY { return old + 1000.0 * by * total }
+    old + by * total / std.f64.max(0.05, tail_shown(db_of(p[catalog.REVERB_MIX] / 100.0)))
+}
+
+/// How loud the room rings now, in dB: what comes out without the part of the sound that goes past the reverb. None while that part
+/// covers it, and in silence.
+pub fn Model.tail_now(m: Model, x: session.Device) -> Option<f64> {
+    let e = m.effect_meters
+    if e.device != x.id || !x.on { return .None }
+    let out = std.f64.pow(10.0, e.at(LEVEL_OUT) / 10.0)
+    let dry = 1.0 - x.params[catalog.REVERB_MIX] / 100.0
+    let rings = out - dry * dry * std.f64.pow(10.0, e.at(LEVEL_IN) / 10.0)
+    if rings < 0.1 * out { return .None }
+    let db = 10.0 * std.f64.log10(rings)
+    if db > TAIL_LOW { .Some(db) } else { .None }
+}
+
+/// One area, as pixels above the floor. Nothing stands before the tail begins and after it ended.
+fn ReverbTail.area(t: ReverbTail, top: f64, decay: f64, total: f64, high: f64, n: u64) -> Vec<f64> {
+    let each = total / (n - 1).to_f64()
+    let end = t.end(top, decay)
+    [{
+        let at = i.to_f64() * each
+        if at < t.start || at >= end + each { std.f64.NAN } else { std.f64.max(0.0, high * (1.0 - (top + TAIL_LOW * (at - t.start) / decay) / TAIL_LOW)) }
+    } for i in 0..n]
+}
+
+/// Draws the fading room in a box, whatever its size. A `live` one has handles and shows what rings now.
+priv fn draw_reverb_tail(mut v: ui.View<Msg>, m: Model, g: Plot, x: session.Device, live: bool) {
+    let p = x.params
+    let t = reverb_tail(p, m.rate())
+    let total = m.tail_across(x)
+    for i in 0..5 {
+        let part = i.to_f64() / 4.0
+        let at = total * part
+        post(mut v, g, part, if i == 4 { "${short_number(at, 2)} s" } else if g.wide < 220.0 && i % 2 == 1 { "" } else { short_number(at, 2) })
+        rung(mut v, g, part, level_name(TAIL_LOW * part))
+    }
+    let floor = g.y + g.high
+    let parts = [("Tail", g.ink(LINK), t.top, t.decay), ("Lows", FILL, t.lows, t.decay), ("Highs", g.ink(METER_LEVEL), t.top, t.highs)]
+    if tail_shown(t.top) > 0.0 {
+        // The axis ends a little lower than the picture, because the chart keeps room above it.
+        let high = g.high + g.y - TAIL_CHART_TOP
+        let n = std.num.max(2, std.f64.round(g.wide / TAIL_STEP).to_u64() + 1)
+        let series = [poraui.ChartSeries { label: "", values: t.area(top, decay, total, g.high, n), color: .Some(pora(colour)) } for (_, colour, top, decay) in parts]
+        // The page paints no triangles, and those are the fills of the chart. So these are columns, which reach a little under the next,
+        // or gaps show at odd scales. Each
+        // is as high as its right side, which keeps it below the edge.
+        let fills = [(t.area(t.top, t.decay, total, g.high, n), TAIL_FILL), (t.area(t.lows, t.decay, total, g.high, n), LOWS_FILL), (t.area(t.top, t.highs, total, g.high, n), HIGHS_FILL)]
+        v.stack("fills", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            for (area, colour) in fills { for i in 0..n - 1 {
+                let tall = std.f64.round(area[i + 1])
+                if !(tall >= 1.0) || !area[i].is_finite() { continue }
+                block(mut v, g.x + i.to_f64() * g.wide / (n - 1).to_f64(), floor - tall, TAIL_STEP + 0.5, tall, rgb(g.ink(colour)))
+            } }
+        }
+        let data = poraui.ChartData.new(["" for _ in 0..n], move series, .Compact).with_range(.Some(0.0), .Some(high))
+        let theme = pora_theme(m)
+        // It is only looked at here; the ends of the tail are handles of our own.
+        theme.disabled_opacity = 1.0
+        v.stack("areas", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: g.x.to_f32(), top: (g.y + g.high - high - TAIL_CHART_TOP).to_f32(), right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.decorative()
+            poraui.area_chart(mut v, "chart", "", data, poraui.ChartState.new(), theme, poraui.Chart {
+                width: (g.wide + TAIL_CHART_EDGE).to_f32(), height: (high + TAIL_CHART_TOP + TAIL_CHART_EDGE).to_f32(), curve: .Linear
+                grid: false, axes: false, legend: false, tooltip: false, animate: false, disabled: true, line_width: 1.5
+            }) { _ => Msg.Hover { grab: .None } }
+        }
+    }
+    v.stack("marks", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        // The sound itself, and the first time that each of the sixteen ways through the room comes back.
+        let dry = std.f64.round(g.high * tail_shown(db_of(1.0 - p[catalog.REVERB_MIX] / 100.0)))
+        block(mut v, g.x, floor - dry, 3.0, dry, rgb(FILL))
+        let last: f64 = -1.0
+        for at in fx.picture_reflections(p) {
+            let left = std.f64.round(g.across(at / total))
+            let tall = std.f64.round(g.high * std.f64.clamp(tail_shown(t.top) - (at - t.start) / t.decay, 0.0, 1.0))
+            if left < last + 2.0 || tall == 0.0 { continue }
+            block(mut v, left, floor - tall, 1.0, tall, rgb(g.ink(LINK)))
+            last = left
+        }
+        if live && tail_shown(t.top) > 0.0 {
+            tail_grip(mut v, g, g.across(t.start / total), g.down(1.0 - tail_shown(t.top)))
+            tail_grip(mut v, g, g.across(t.end(t.top, t.decay) / total), floor - TAIL_GRIP / 2.0)
+        }
+        for i in 0..3u64 {
+            let (name, colour, _, _) = parts[i]
+            let y = g.y + 3.0 + 14.0 * i.to_f64()
+            block(mut v, g.x + g.wide - 44.0, y + 3.0, 8.0, 8.0, rgb(colour))
+            write(mut v, name, g.x + g.wide - 33.0, y, 33.0, 13.0, DIM_TEXT, ui.Font.sized(10.0, 0))
+        }
+    }
+    if live && m.tail_now(x) is .Some(db) {
+        v.stack("now", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            // With less motion the number stands alone.
+            if !m.rotor.still && tail_shown(t.top) > 0.0 {
+                let fallen = std.f64.max(0.0, t.top - db)
+                let (a, b) = (std.f64.round(g.across((t.start + t.decay * fallen / -TAIL_LOW) / total)), std.f64.round(g.down((t.top - fallen) / TAIL_LOW)))
+                block(mut v, a - 5.0, b - 5.0, 11.0, 11.0, rgb(WHITE))
+                block(mut v, a - 4.0, b - 4.0, 9.0, 9.0, rgb(TEXT))
+            }
+            write(mut v, "Rings at ${level_name(std.f64.round(db))} dB", g.x + g.wide - 100.0, g.y + 46.0, 100.0, 13.0, TEXT, ui.Font.aligned(10.0, ui.FACE_SEMIBOLD, .Right))
+        }
+    }
+}
+
+priv fn tail_grip(mut v: ui.View<Msg>, g: Plot, x: f64, y: f64) {
+    let (left, top) = (std.f64.round(x - TAIL_GRIP / 2.0), std.f64.round(y - TAIL_GRIP / 2.0))
+    block(mut v, left, top, TAIL_GRIP, TAIL_GRIP, rgb(g.ink(LINK)))
+    block(mut v, left + 1.0, top + 1.0, TAIL_GRIP - 2.0, TAIL_GRIP - 2.0, rgb(WHITE))
+}

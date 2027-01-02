@@ -207,7 +207,10 @@ Beside the settings, a picture shows what they do. It changes while you drag:
   de-esser shows it only while it turns something down. Drag the black line sideways for the threshold or the ceiling. Drag the
   white square for the **Ratio**, or the **Range** of the de-esser: up or down, and for the gate sideways. Hold Shift for fine
   changes, double-click to type a value and right-click for [automation](words.md#automation), as on the sliders.
-- **Delay** shows the echoes over the beats of the song and how loud they are, **Reverb** how fast the lows and the highs die away.
+- **Delay** shows the echoes over the beats of the song and how loud they are.
+- **Reverb** shows the room fade away: a gap for the **Pre-delay**, the first reflections as thin lines, then the tail. Its highs end earlier by
+  **Damping**, and its lows are weaker by the **Low cut**. Drag the upper square sideways for the **Pre-delay** and the lower one for the **Decay**.
+  When the sound stops, the dark square runs down the tail with what still rings.
 - **Saturator** and **Bitcrusher** show a wave before and after, **Transient shaper** the level of a drum hit.
 - **Chorus** and **Flanger** show how late each side is over time, **Phaser** the frequencies it takes away.
 - **Stereo tool** shows sound from all sides as a circle, and what becomes of it: a line up is mono, a wide shape is wide.

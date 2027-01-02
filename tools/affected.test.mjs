@@ -29,7 +29,7 @@ const MAIN = {
   'fx/package.blood': pkg('fx', `    deps: [\n        ${dep('catalog')},\n        Dep { name: "audio", source: .Blood, caps: [.Fs] },\n    ]\n`),
   'multiband/package.blood': pkg('multiband', `    test_deps: [${dep('fx')}]\n`),
   'engine/package.blood': pkg('engine', `    deps: [${dep('fx')}]\n`),
-  'app/package.blood': pkg('app'),
+  'app/package.blood': pkg('app', '    deps: [Dep { name: "poraui", source: .Git { url: "https://example.com/it.git", tag: "v1" } }]\n'),
   // Its name is not that of its folder, and Blood has a package with the folder's name.
   'flac/package.blood': pkg('flac_stream', '    deps: [Dep { name: "flac", source: .Blood, caps: [] }]\n'),
   'lab/package.blood': pkg('lab', `    deps: [${dep('catalog')}]\n`),

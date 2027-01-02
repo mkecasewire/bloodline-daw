@@ -283,7 +283,7 @@ priv fn press(mut m: Model, area: Area, t: Touch) {
     let was_picked = if grab.clip() is .Some(id) { m.is_picked(id) } else { false }
     m.drag = .Some(Drag {
         grab, scrub, x: t.x, y: t.y, beat: if area is .Detail { m.detail_beat(t.x) } else { m.beat_at(t.x) }, row: m.row_at(t.y), left: m.left, zoom: m.zoom, bpm: m.bpm().to_owned()
-        copy: t.cmd && grab is .Header { .. } | .Device { .. }, shift: t.shift, was_picked, stood: if grab is .Knob { knob } | .Fader { knob } { m.hand_at(knob) } else { 0.0 }, opens
+        copy: t.cmd && grab is .Header { .. } | .Device { .. }, shift: t.shift, was_picked, stood: if grab is .Knob { knob } | .Fader { knob } { m.hand_at(knob) } else if grab is .PictureHandle { id, .. } { m.tail_scale(id) } else { 0.0 }, opens
         repeat: t.alt && t.shift && grab is .Edge { right: true, .. }
         // Alt has another meaning with these two.
         alone: t.alt && !(grab is .Slip { .. }) && !(t.shift && grab is .Edge { right: true, .. })

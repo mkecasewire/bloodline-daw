@@ -13,6 +13,8 @@ takes the marks away.
 
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
+- **See a room fade away.** The picture of [Reverb](effects.md) shows the first reflections, the tail, its lows and its highs over
+  time. Drag the start of the tail for the pre-delay and its end for the decay. While the room rings, a point runs down the tail.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
   a trumpet plays the trumpet part and a flute plays the flute part. If a note is out of reach, Bloodline picks
   a sound that can play the whole part. Songs you already saved keep their sounds. See [Import MIDI](import.md).

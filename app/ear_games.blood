@@ -509,7 +509,7 @@ priv fn draw_ear_answer(mut v: ui.View<Msg>, m: Model, game: EarGame) {
         match game {
             .Band => draw_ear_curve(mut v, m, g, x.params)
             .Squeeze => draw_levels(mut v, m, g, x, x)
-            .Reverb => draw_tail(mut v, m, g, x.params)
+            .Reverb => draw_reverb_tail(mut v, m, g, x, false)
             _ => {
                 let at = g.x + g.wide * (0.5 + x.params[catalog.ST_BALANCE] / 200.0)
                 block(mut v, g.x, g.y + 45.0, g.wide, 2.0, rgb(RULE))
