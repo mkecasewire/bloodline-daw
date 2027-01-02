@@ -94,3 +94,11 @@ test "the mark of a fitted canon note names its own key, not that of another in 
     assert canon_was(fitted[0], plain, fitted).is_none()
     assert canon_was(fitted[1], plain, fitted) == .Some(65)
 }
+
+priv fn one_canon_note(pitch: i32) -> Vec<Vec<notes.Note>> { [[notes.Note { start: 0.0, length: 1.0, pitch }]] }
+
+test "the lanes of a canon reach as far as their lowest and highest notes" {
+    assert canon_range(one_canon_note(60)) == (36.0, 84.0)
+    assert canon_range(one_canon_note(35)) == (24.0, 84.0) && canon_range(one_canon_note(0)) == (0.0, 84.0)
+    assert canon_range(one_canon_note(85)) == (36.0, 96.0) && canon_range(one_canon_note(127)) == (36.0, 132.0)
+}

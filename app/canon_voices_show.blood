@@ -116,6 +116,16 @@ priv fn canon_was(n: notes.Note, plain: [notes.Note], fitted: [notes.Note]) -> O
     best
 }
 
+// The keys from the bottom of a lane to its top, the same in all lanes: four octaves, and more by the octave where the notes need it.
+priv fn canon_range(rows: Vec<Vec<notes.Note>>) -> (f64, f64) {
+    let (low, high) = (36i32, 84i32)
+    for row in rows { for n in row {
+        while n.pitch < low { low -= 12 }
+        while n.pitch > high { high += 12 }
+    } }
+    (low.to_f64(), high.to_f64())
+}
+
 // From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
 priv fn canon_animated_list(mut v: ui.View<Msg>, m: Model, rows: Vec<Vec<notes.Note>>, plain: Vec<Vec<notes.Note>>, from: f64, span: f64, w: f64, h: f64) {
     let row_sid = v.style(ui.Style { bg: .Some(rgb(FIELD)), border: .Some(rgb(RULE)), border_w: 1.0, fade_enter: !m.prefs.calm, blocks_input: false })
@@ -123,6 +133,7 @@ priv fn canon_animated_list(mut v: ui.View<Msg>, m: Model, rows: Vec<Vec<notes.N
     let txt_sid = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MEDIUM), color: .Some(rgb(TEXT)) })
     let high = (h - 12.0) / 4.0
     let scale = (w - 68.0) / span
+    let (lowest, highest) = canon_range(rows)
     v.col("voices", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
         for i in 0..rows.len() {
             v.row_ix(i, ui.Box { w: .Fill, h: px(high), gap: 4.0, align: .Center, style: row_sid }) { mut v =>
@@ -135,7 +146,7 @@ priv fn canon_animated_list(mut v: ui.View<Msg>, m: Model, rows: Vec<Vec<notes.N
                     for n in rows[i] {
                         let left = std.f64.max(0.0, n.start - from) * scale
                         let wide = std.f64.min(n.start + n.length - from, span) * scale - left
-                        let y = 4.0 + (high - 22.0) * (1.0 - std.f64.clamp((n.pitch.to_f64() - 36.0) / 48.0, 0.0, 1.0))
+                        let y = 4.0 + (high - 22.0) * (1.0 - (n.pitch.to_f64() - lowest) / (highest - lowest))
                         let thick = 2.0 + n.velocity * 5.0
                         block(mut v, left, y, std.f64.max(1.0, wide), thick, rgb(if i == 0 { TEXT } else { LINK }))
                         if left >= next_label && left + 36.0 < w - 68.0 && canon_was(n, plain[i], rows[i]) is .Some(was) {
