@@ -199,11 +199,12 @@ priv fn draw_effect_picture(mut v: ui.View<Msg>, m: Model, stored: session.Devic
     v.col("picture", ui.Box { w: px(g.w + 12.0), h: .Fill }) { mut v =>
         let bg = v.style(ui.Style { bg: .Some(rgb(FIELD)), border_w: 1.0, border: .Some(rgb(RULE)), corners: .Sharp, clip_children: true })
         v.stack("box", ui.Box { w: px(g.w), h: px(g.h), style: bg }) { mut v =>
+            if x.kind == catalog.SATURATOR { draw_saturator_bend(mut v, m, x, g.w, g.h); return }
             v.decorative()
             if has_levels(x.kind) { draw_levels(mut v, m, g, x, stored) }
             else if x.kind == catalog.DELAY { draw_echoes(mut v, m, g, x.params) }
             else if x.kind == catalog.REVERB { draw_tail(mut v, m, g, x.params) }
-            else if x.kind == catalog.SATURATOR || x.kind == catalog.BITCRUSHER { draw_wave(mut v, m, g, x) }
+            else if x.kind == catalog.BITCRUSHER { draw_wave(mut v, m, g, x) }
             else if x.kind == catalog.TRANSIENT_SHAPER { draw_hit(mut v, g, x.params) }
             else if x.kind == catalog.STEREO_TOOL { draw_width(mut v, g, x.params) }
             else { draw_rounds(mut v, m, g, x) }
@@ -381,30 +382,27 @@ priv fn draw_tail(mut v: ui.View<Msg>, m: Model, g: Plot, p: [f64]) {
 // Full level is a little inside, because the output can go above it.
 priv fn wave_part(value: f64) -> f64 { 0.5 - value * 0.42 }
 
-/// Two periods of a wave before and after the saturator or the bitcrusher.
+/// Two periods of a wave before and after the bitcrusher.
 priv fn draw_wave(mut v: ui.View<Msg>, m: Model, g: Plot, x: session.Device) {
-    let steps = x.kind == catalog.BITCRUSHER
-    let wave = if steps { fx.picture_crushed(x.params, m.rate()) } else { fx.picture_saturated(x.params, STROKES / 2) }
+    let wave = fx.picture_crushed(x.params, m.rate())
     for (value, text) in [(1.0f64, "0 dB"), (0.0, ""), (-1.0, "0 dB")] { rung(mut v, g, wave_part(value), text) }
     let n = wave.len()
     let last = n - 1
     effect_line(mut v, "before", g, [(g.across(i.to_f64() / 200.0), g.down(wave_part(fx.picture_wave(2.0 * i.to_f64() / 200.0)))) for i in 0..201u64], FILL, 1.0)
-    if steps {
-        // Steps stay sharp as columns, and any number of them fits.
-        let columns = g.wide.to_u64()
-        v.stack("after", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            let was = std.f64.round(g.down(wave_part(wave[0])))
-            let from: u64 = 0
-            for c in 1..columns + 1 {
-                let now = std.f64.round(g.down(wave_part(wave[std.num.min(last, c * n / columns)])))
-                if now == was && c < columns { continue }
-                block(mut v, g.x + from.to_f64(), was - 1.0, (c - from).to_f64(), 2.0, rgb(g.ink(LINK)))
-                block(mut v, g.x + c.to_f64() - 1.0, std.f64.min(was, now) - 1.0, 2.0, std.f64.abs(was - now) + 2.0, rgb(g.ink(LINK)))
-                was = now
-                from = c
-            }
+    // Steps stay sharp as columns, and any number of them fits.
+    let columns = g.wide.to_u64()
+    v.stack("after", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        let was = std.f64.round(g.down(wave_part(wave[0])))
+        let from: u64 = 0
+        for c in 1..columns + 1 {
+            let now = std.f64.round(g.down(wave_part(wave[std.num.min(last, c * n / columns)])))
+            if now == was && c < columns { continue }
+            block(mut v, g.x + from.to_f64(), was - 1.0, (c - from).to_f64(), 2.0, rgb(g.ink(LINK)))
+            block(mut v, g.x + c.to_f64() - 1.0, std.f64.min(was, now) - 1.0, 2.0, std.f64.abs(was - now) + 2.0, rgb(g.ink(LINK)))
+            was = now
+            from = c
         }
-    } else { effect_line(mut v, "after", g, [(g.across(i.to_f64() / last.to_f64()), g.down(wave_part(wave[i]))) for i in 0..n], g.ink(LINK), 2.0) }
+    }
     legend(mut v, g, "Before", "After")
 }
 

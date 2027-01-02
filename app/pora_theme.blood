@@ -1,0 +1,27 @@
+/// The colours and sizes of Bloodline for the parts of PoraUI.
+namespace app;
+
+/// Our theme as PoraUI wants it. It always holds the light colours of app/theme.blood, whatever theme is on: the frame is repainted
+/// on its way to the browser, see app/themes.blood, and that turns these into dark, high contrast and a person's own theme.
+/// So never ask it whether the theme is dark. A colour that PoraUI mixes itself has no row there and gets its lightness turned around.
+pub fn pora_theme(_m: Model) -> poraui.theme.Theme {
+    poraui.theme.ThemeDocument {
+        background: .Some(pora(BASE)), foreground: .Some(pora(TEXT)), muted: .Some(pora(DIM_TEXT)), scrollbar: .Some(pora(RULE))
+        surface: .Some(pora(FIELD)), surface_secondary: .Some(pora(PANEL)), surface_tertiary: .Some(pora(BASE))
+        overlay: .Some(pora(FIELD)), segment: .Some(pora(WHITE)), fill: .Some(pora(TROUGH)), fill_hover: .Some(pora(BUTTON_HOVER))
+        default: .Some(pora(BUTTON)), default_hover: .Some(pora(BUTTON_HOVER))
+        // Marks on a strong colour are CHALK: WHITE is paper, and turns dark where it is not text.
+        accent: .Some(pora(ON)), accent_foreground: .Some(pora(CHALK)), accent_hover: .Some(pora(ON))
+        danger: .Some(pora(RED)), danger_foreground: .Some(pora(CHALK)), danger_hover: .Some(pora(RED))
+        warning: .Some(pora(MUTE)), warning_foreground: .Some(pora(TEXT)), warning_hover: .Some(pora(MUTE))
+        // This green stays bright in every theme, and black stays black.
+        success: .Some(pora(METER_LEVEL)), success_foreground: .Some(pora(0)), success_hover: .Some(pora(METER_LEVEL))
+        field: .Some(pora(FIELD)), field_placeholder: .Some(pora(OFF_TEXT)), field_border: .Some(pora(BUTTON_EDGE)), field_border_width: .Some(1.0)
+        border: .Some(pora(BUTTON_EDGE)), separator: .Some(pora(SOFT_RULE)), focus: .Some(pora(ON_EDGE)), link: .Some(pora(LINK))
+        // Sharp corners, as everywhere here. A button of PoraUI is round unless it says `radius: .Sm`.
+        radius: .Some(0.0), font_xs: .Some(11.0), font_sm: .Some(12.0), font_md: .Some(13.0), font_lg: .Some(16.0), font_xl: .Some(20.0)
+    }.resolve()
+}
+
+/// A colour of app/theme.blood for PoraUI.
+pub fn pora(c: u32) -> poraui.core.RgbaColor { poraui.core.rgba32((c << 8) | 255) }

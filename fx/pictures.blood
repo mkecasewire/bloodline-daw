@@ -15,13 +15,20 @@ pub const HIT_RATE: f64 = 16_000.0
 /// The wave of the pictures at a place in its period.
 pub fn picture_wave(turn: f64) -> f64 { PICTURE_PEAK * std.f64.sin(TAU_F64 * turn) }
 
-/// Two periods of that wave after a saturator, `each` values a period, once the filters have settled.
-pub fn picture_saturated(v: [f64], each: u64) -> Vec<f64> {
+/// What one of the saturator's curves makes of a level that Drive has raised already, without Tone, Output and Mix.
+pub fn picture_bend(curve: u64, level: f64) -> f64 {
+    let w = [if k == curve { 1.0 } else { 0.0f64 } for k in 0..4u64]
+    sat_eval(level, 1.0, w[0], w[1], w[2], w[3], std.f64.tanh(SAT_TUBE_BIAS))
+}
+
+/// Two periods of a sine as high as `peak` after a saturator, `each` values a period, once the filters have settled.
+pub fn picture_saturated(v: [f64], each: u64, peak: f64) -> Vec<f64> {
+    let wave = [peak * std.f64.sin(TAU_F64 * i.to_f64() / each.to_f64()) for i in 0..each]
     let curve = v[SAT_CURVE].to_u64()
     let w = [if k == curve { 1.0 } else { 0.0f64 } for k in 0..4u64]
     let drive = db_to_gain(v[SAT_DRIVE])
     let off = std.f64.tanh(SAT_TUBE_BIAS)
-    let shaped = [sat_eval(picture_wave(i.to_f64() / each.to_f64()), drive, w[0], w[1], w[2], w[3], off) for i in 0..each]
+    let shaped = [sat_eval(wave[i], drive, w[0], w[1], w[2], w[3], off) for i in 0..each]
     // Only the tube curve moves the middle, which a filter far below hearing puts back.
     let middle: f64 = 0.0
     for y in shaped { middle += y / each.to_f64() }
@@ -35,7 +42,7 @@ pub fn picture_saturated(v: [f64], each: u64) -> Vec<f64> {
         let clean = shaped[i % each] - (if curve == SAT_TUBE.to_u64() { middle } else { 0.0 })
         let soft = svf64_step(mut tone, clean).0
         if i < 3 * each { continue }
-        out.push(picture_wave(i.to_f64() / each.to_f64()) * (1.0 - mix) + (if dull { soft } else { clean }) * gain * mix)
+        out.push(wave[i % each] * (1.0 - mix) + (if dull { soft } else { clean }) * gain * mix)
     }
     out
 }

@@ -567,6 +567,8 @@ pub enum Msg {
     Looper { msg: LooperMsg }
     /// Fits the open Phase fit to this track. For 0 it asks which one, or stops listening.
     FitPhase { track: u32 }
+    /// For the picture of the open Saturator; see `on_saturator_bend`.
+    SaturatorBend { msg: SaturatorBendMsg }
     /// For the panel that finishes a mix; see `on_finish`.
     Finish { action: FinishAction }
     /// For the panel that matches a song; see `on_match`.
@@ -1037,6 +1039,8 @@ pub struct Model {
     /// The person's foot switch stays down until the next press; see `by_foot`.
     pub loop_stays: bool = false
     pub fitting: PhaseFitting = PhaseFitting {}
+    /// The place that is read on the curve of the open Saturator. In a box: the browser's compiler refuses a much larger `State`.
+    pub saturator_chart: std.Box<poraui.ChartState> = std.Box.new(poraui.ChartState.new())
     /// The picture of the open Sampler or Granular.
     pub sample_view: SampleView = SampleView {}
     pub ideas: Ideas = Ideas {}

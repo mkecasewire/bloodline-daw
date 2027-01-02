@@ -1,0 +1,168 @@
+/// The picture of the saturator: its curve from in to out with the part that the sound uses now strong, one period of a plain wave after
+/// the effect, and the four curves to choose from. The effect's own formulas make all of it, see `fx/pictures.blood`.
+namespace app;
+
+/// How far the picture of the curve goes to each side, where 1 is full level after Drive. Past it three curves stay flat.
+pub const SATURATOR_SPAN: f64 = 4.0
+/// How many places the curve is drawn at, and the small ones. Both are odd, so that one of them is the middle.
+priv const SATURATOR_PLACES: u64 = 129
+priv const SATURATOR_SMALL_PLACES: u64 = 65
+/// The highest and lowest value in the picture of the curve. The tube goes furthest, to 1.27 below the middle.
+priv const SATURATOR_TALL: f64 = 1.35
+/// Heights of the row of small curves, of one of them, and of the line of text under the large one.
+priv const SATURATOR_ROW_H: f64 = 42.0
+priv const SATURATOR_SMALL_H: f64 = 25.0
+priv const SATURATOR_TEXT_H: f64 = 15.0
+// What a line chart of PoraUI leaves free above, below and right of its plot without axes.
+priv const SATURATOR_ABOVE: f64 = 8.0
+priv const SATURATOR_BELOW: f64 = 6.0
+priv const SATURATOR_BESIDE: f64 = 6.0
+
+priv const SATURATOR_NAMES: [str; 4] = ["Soft", "Tube", "Hard", "Fold"]
+priv const SATURATOR_ABOUT: [str; 4] = [
+    "Rounds loud parts off"
+    "Rounds one side of the wave sooner than the other"
+    "Cuts loud parts flat"
+    "Folds loud parts back"
+]
+
+/// What can be asked of the saturator's picture.
+@derive(Copy)
+pub enum SaturatorBendMsg {
+    /// The pointer or a key reads a place on the curve.
+    Read { event: poraui.ChartEvent }
+    /// Chooses the next or the previous curve, and moves the focus to it.
+    Step { later: bool }
+}
+
+/// How high the sound is that goes into the saturator now, or the wave at rest in silence. Half decibels are enough, and a sound that stays
+/// as loud then draws nothing new.
+pub fn Model.saturator_peak(m: Model, device: u32) -> f64 {
+    let db = if m.effect_meters.device == device { m.effect_meters.at(PEAK_IN) } else { SILENT }
+    if db <= SILENT { fx.PICTURE_PEAK } else { std.f64.pow(10.0, std.f64.round(2.0 * db) / 40.0) }
+}
+
+/// How far from the middle a sound with this peak gets on the curve, once Drive has raised it.
+pub fn saturator_reach(p: [f64], peak: f64) -> f64 { peak * std.f64.pow(10.0, p[catalog.SAT_DRIVE] / 20.0) }
+
+/// The level in, after Drive, at one of `count` places from left to right.
+priv fn saturator_place(i: u64, count: u64) -> f64 { SATURATOR_SPAN * (2.0 * i.to_f64() / (count - 1).to_f64() - 1.0) }
+
+/// The chosen curve from left to right.
+pub fn saturator_curve(curve: u64, count: u64) -> Vec<f64> { [fx.picture_bend(curve, saturator_place(i, count)) for i in 0..count] }
+
+/// The part of the curve that the sound uses, with gaps where it never gets.
+pub fn saturator_used(p: [f64], peak: f64, count: u64) -> Vec<f64> {
+    let reach = saturator_reach(p, peak) + 1.0e-9
+    [if std.f64.abs(saturator_place(i, count)) <= reach { fx.picture_bend(p[catalog.SAT_CURVE].to_u64(), saturator_place(i, count)) } else { std.f64.NAN } for i in 0..count]
+}
+
+// The number after Drive of a place, as it is read out.
+priv fn saturator_level(level: f64) -> str { "${if level < 0.0 { "\u{2212}" } else { "" }}${std.text.fmt_f64_fixed(std.f64.abs(level), 2)}" }
+
+priv fn saturator_pick_id(curve: u64) -> ui.Id {
+    ui.Id.root().child("root").child("page").child("effects").child("parts").child("editor").child("body").child("picture").child("box")
+        .child("bend").child("curves").child("pick").index(curve).child("curve")
+}
+
+/// See `SaturatorBendMsg`.
+pub fn Model.on_saturator_bend(mut m: Model, msg: SaturatorBendMsg, mut cmds: ui.Cmds<Msg>) {
+    match msg {
+        .Read { event } => {
+            let read = m.saturator_chart.get()
+            read.apply(event)
+            m.saturator_chart.set(move read)
+        }
+        .Step { later } => {
+            let .Some(d) = m.dock else { return }
+            let .Some(x) = m.song.device(d.device) else { return }
+            if x.kind != catalog.SATURATOR { return }
+            let next = (x.params[catalog.SAT_CURVE].to_u64() + if later { 1 } else { 3 }) % 4
+            m.finish_edit()
+            m.on_device(.Set { index: catalog.SAT_CURVE.to_u32(), value: next.to_f64() }, mut cmds)
+            cmds.focus(saturator_pick_id(next))
+        }
+    }
+}
+
+/// Draws the picture for a saturator `x`, with its settings as they sound now, in a box of `w` by `h`.
+pub fn draw_saturator_bend(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let peak = m.saturator_peak(x.id)
+    let tall = h - SATURATOR_ROW_H
+    let wide = std.f64.max(96.0, std.f64.floor(w / 2.0))
+    v.col("bend", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        v.row("now", ui.Box { w: px(w), h: px(tall) }) { mut v =>
+            v.stack("in to out", ui.Box { w: px(wide), h: px(tall) }) { mut v => saturator_line(mut v, m, x, peak, wide, tall) }
+            v.stack("wave", ui.Box { w: px(w - wide), h: px(tall) }) { mut v => saturator_wave(mut v, x, peak, w - wide, tall) }
+        }
+        v.row("curves", ui.Box { w: px(w), h: px(SATURATOR_ROW_H) }) { mut v => saturator_picks(mut v, m, x, w) }
+    }
+}
+
+// The curve, with lines at silence and at full level.
+priv fn saturator_line(mut v: ui.View<Msg>, m: Model, x: session.Device, peak: f64, w: f64, h: f64) {
+    let p = x.params
+    let low = h - SATURATOR_TEXT_H
+    let (across, down) = (w - SATURATOR_BESIDE, low - SATURATOR_ABOVE - SATURATOR_BELOW)
+    for level in [-1.0f64, 0.0, 1.0] {
+        let ink = rgb(if level == 0.0 { RULE } else { MAP_VIEW })
+        block(mut v, std.f64.round(across * (0.5 + level / (2.0 * SATURATOR_SPAN))), SATURATOR_ABOVE, 1.0, down, ink)
+        block(mut v, 0.0, std.f64.round(SATURATOR_ABOVE + down * (0.5 - level / (2.0 * SATURATOR_TALL))), across, 1.0, ink)
+    }
+    let db = 20.0 * std.f64.log10(saturator_reach(p, peak))
+    let said = if db < 0.0 { "\u{2212}${short_number(-db, 0)}" } else { "+${short_number(db, 0)}" }
+    write(mut v, if w < 130.0 { "$said dB" } else { "After Drive: $said dB" }, 6.0, h - SATURATOR_TEXT_H, w - 8.0, 13.0, DIM_TEXT, ui.Font.sized(10.0, 0))
+    let n = SATURATOR_PLACES
+    let data = poraui.ChartData.new([saturator_level(saturator_place(i, n)) for i in 0..n], [
+        poraui.ChartSeries { label: "Out", values: saturator_curve(p[catalog.SAT_CURVE].to_u64(), n), color: .Some(pora(FILL)) }
+        poraui.ChartSeries { label: "Used now", values: saturator_used(p, peak, n), color: .Some(pora(if x.on { LINK } else { BUTTON_EDGE })) }
+    ], poraui.core.ChartFormat.Fixed { places: 2 }).with_range(.Some(-SATURATOR_TALL), .Some(SATURATOR_TALL)).with_titles("Out", "In, after Drive")
+    poraui.line_chart(mut v, "curve", "Saturator, from in to out", data, m.saturator_chart.get(), pora_theme(m), poraui.Chart {
+        width: w.to_f32(), height: low.to_f32(), stretch: true, curve: .Linear, grid: false, axes: false, legend: false, from_zero: false
+        line_width: 2.5, animate: false, ground: .Some(pora(FIELD))
+    }, |event| { Msg.SaturatorBend { msg: .Read { event } } })
+}
+
+// Where a level at a part of the period is drawn.
+priv fn saturator_at(g: Plot, part: f64, level: f64) -> (f64, f64) { (g.x + g.wide * part, g.y + g.high * std.f64.clamp(wave_part(level), 0.0, 1.0)) }
+
+// One period of a plain wave as loud as the sound, before and after the whole effect.
+priv fn saturator_wave(mut v: ui.View<Msg>, x: session.Device, peak: f64, w: f64, h: f64) {
+    v.describe(ui.READ_ONLY, "One period of a plain wave before and after the Saturator")
+    let left = if w < 130.0 { 6.0 } else { PLOT_X }
+    let g = Plot { w, h, x: left, y: SATURATOR_ABOVE, wide: w - left - 8.0, high: h - SATURATOR_ABOVE - SATURATOR_TEXT_H, on: x.on }
+    for (value, text) in [(1.0f64, "0 dB"), (0.0, ""), (-1.0, "0 dB")] { rung(mut v, g, wave_part(value), if w < 130.0 { "" } else { text }) }
+    // The picture has room for a little more than full level.
+    let high = std.f64.min(1.1, peak)
+    let wave = fx.picture_saturated(x.params, STROKES, high)
+    effect_line(mut v, "before", g, [saturator_at(g, i.to_f64() / 100.0, high * std.f64.sin(std.f64.TAU * i.to_f64() / 100.0)) for i in 0..101u64], FILL, 1.0)
+    effect_line(mut v, "after", g, [saturator_at(g, i.to_f64() / STROKES.to_f64(), wave[i]) for i in 0..STROKES + 1], if x.on { LINK } else { BUTTON_EDGE }, 2.0)
+    if w >= 130.0 { legend(mut v, g, "Before", "After") }
+}
+
+// The four curves as small pictures. The arrow keys go from one to the next.
+priv fn saturator_picks(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64) {
+    let chosen = x.params[catalog.SAT_CURVE].to_u64()
+    let wide = std.f64.floor(w / 4.0)
+    for i in 0..4u64 {
+        let on = i == chosen
+        v.stack_at("pick", i, ui.Box { w: px(if i == 3 { w - 3.0 * wide } else { wide }), h: px(SATURATOR_ROW_H) }) { mut v =>
+            block(mut v, 2.0, 1.0, wide - 4.0, SATURATOR_ROW_H - 3.0, rgb(if on { ON_EDGE } else { RULE }))
+            let edge: f64 = if on { 2.0 } else { 1.0 }
+            block(mut v, 2.0 + edge, 1.0 + edge, wide - 4.0 - 2.0 * edge, SATURATOR_ROW_H - 3.0 - 2.0 * edge, rgb(FIELD))
+            write(mut v, SATURATOR_NAMES[i], 2.0, SATURATOR_SMALL_H + 2.0, wide - 4.0, 12.0, if on { TEXT } else { DIM_TEXT }, ui.Font.aligned(10.0, if on { ui.FACE_SEMIBOLD } else { 0 }, .Center))
+            placed(mut v, "small", 6.0, 3.0) { mut v =>
+                let ink = pora(if on && x.on { LINK } else { FILL })
+                let data = poraui.ChartData.new(["" for _ in 0..SATURATOR_SMALL_PLACES], [poraui.ChartSeries { label: "Out", values: saturator_curve(i, SATURATOR_SMALL_PLACES), color: .Some(ink) }], .Decimal)
+                poraui.sparkline(mut v, "line", "", data, pora_theme(m), poraui.Sparkline {
+                    width: (wide - 12.0).to_f32(), height: SATURATOR_SMALL_H.to_f32(), curve: .Linear, fill: false, endpoint: false, animate: false, ground: .Some(pora(FIELD))
+                })
+                v.decorative()
+            }
+            let clear = invisible(mut v)
+            v.button_box("curve", "${SATURATOR_NAMES[i]} curve", .Fill, .Fill, clear, Msg.Device { msg: .Set { index: catalog.SAT_CURVE.to_u32(), value: i.to_f64() } })
+            v.describe(if on { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, SATURATOR_ABOUT[i])
+            for (key, later) in [(ui.KeyIn.Right, true), (.Down, true), (.Left, false), (.Up, false)] { v.on_key(key, ui.Mods {}, Msg.SaturatorBend { msg: .Step { later } }) }
+        }
+    }
+}

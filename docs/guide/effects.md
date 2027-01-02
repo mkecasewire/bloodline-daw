@@ -208,7 +208,9 @@ Beside the settings, a picture shows what they do. It changes while you drag:
   white square for the **Ratio**, or the **Range** of the de-esser: up or down, and for the gate sideways. Hold Shift for fine
   changes, double-click to type a value and right-click for [automation](words.md#automation), as on the sliders.
 - **Delay** shows the echoes over the beats of the song and how loud they are, **Reverb** how fast the lows and the highs die away.
-- **Saturator** and **Bitcrusher** show a wave before and after, **Transient shaper** the level of a drum hit.
+- **Saturator** shows its curve from in to out. The strong part is what the sound reaches now, and **Drive** makes it longer. Beside it is
+  a plain wave before and after. Click one of the four small curves to choose it, or go through them with the arrow keys.
+- **Bitcrusher** shows a wave before and after, **Transient shaper** the level of a drum hit.
 - **Chorus** and **Flanger** show how late each side is over time, **Phaser** the frequencies it takes away.
 - **Stereo tool** shows sound from all sides as a circle, and what becomes of it: a line up is mono, a wide shape is wide.
 
