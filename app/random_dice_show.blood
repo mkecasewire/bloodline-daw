@@ -43,7 +43,7 @@ priv fn random_dice_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f6
     let .Some(memo) = v.begin_memo("dice", mix(note_picture_stamp(keys, x, w, h), phase.to_bits())) else { return }
     let moves = random_dice_moves(keys, x.params)
     if moves.is_empty() { v.end_memo(move memo); return }
-    let value = if moves[last] is .Some(n) { Option<i32>.Some(std.f64.round(n.to_f64() * phase).to_i32()) } else { .None }
+    let value: Option<i32> = if moves[last] is .Some(n) { Option<i32>.Some(std.f64.round(n.to_f64() * phase).to_i32()) } else { Option<i32>.None }
     let size = if w < 240.0 { 13.0f32 } else { 18.0f32 }
     v.row("changes", ui.Box { w: .Fill, h: px(62.0), pad: ui.Insets.xy(6.0, 4.0), justify: .SpaceBetween }) { mut v =>
         random_number_ticker(mut v, "pitch", random_dice_text(value), "Pitch", size, rolling)
