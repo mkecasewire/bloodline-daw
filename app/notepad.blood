@@ -94,15 +94,17 @@ priv fn notepad_edit(mut m: Model, change: ui.FieldChange) {
     let page = m.notepad.page
     let (a, b) = (change.selection.anchor, change.selection.caret)
     if a > page.value().len() || b > page.value().len() { return }
-    let kept = page.value().len() - std.num.max(a, b) + std.num.min(a, b)
-    if change.operation is .Type | .Paste | .Commit && change.text.len() > session.MAX_NOTEPAD - kept {
+    let rest = page.value().len() - std.num.max(a, b) + std.num.min(a, b)
+    if change.operation is .Type | .Paste | .Commit && change.text.len() > session.MAX_NOTEPAD - rest {
         m.notepad.warning = "Notes cannot exceed ${session.MAX_NOTEPAD} bytes."
         m.notice = m.notepad.warning.clone()
         return
     }
     if !m.notepad.page.apply(change) { return }
     if !(change.operation is .Select) {
-        if !m.song.set_notepad(m.notepad.page.value()) { sync_notepad(mut m); return }
+        let text = m.notepad.page.value().to_owned()
+        let kept = m.song.set_notepad(text)
+        if !kept { sync_notepad(mut m); return }
         m.notepad.warning = ""
     }
 }
