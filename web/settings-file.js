@@ -111,6 +111,7 @@ export const PARTS = [
     trackHues: ['the colours of kinds of tracks', (value) => (Number.isSafeInteger(value) && value >= 0 && value < 4 * 12 ** 10 ? value : undefined)],
   } },
   { id: 'work', name: 'Heights of the editors, ruler and explanations', values: {
+    stripPartsOpen: ['open parts of the channel strip', (value) => Number.isInteger(value) && value >= 0 && value <= 63 ? value : undefined],
     notesHeight: ['the height of the note editor', height], instrumentHeight: ['the height of instruments', height],
     carryLanes: ['automation that goes along', flag], explain: ['explanations', flag], panelKeys: ['keys below an instrument', flag],
     ruler: ['the ruler', oneOf([0, 1, 2])],
@@ -265,7 +266,7 @@ export function tells(id, values) {
   }
   if (id === 'work') {
     const { notesHeight, instrumentHeight, ruler, explain, carryLanes, panelKeys } = values
-    return some([high('notes', notesHeight), high('instruments', instrumentHeight),
+    return some([values.stripPartsOpen !== undefined && 'channel strip parts', high('notes', notesHeight), high('instruments', instrumentHeight),
       RULERS[ruler] && `ruler with ${RULERS[ruler]}`, onOff('explanations', explain), onOff('automation with clips', carryLanes), onOff('keys below an instrument', panelKeys)])
   }
   if (id === 'record' && values.clicks) {
@@ -335,7 +336,7 @@ export function collectSettings({ settings, storage, controls }) {
   const get = (...names) => Object.fromEntries(names.map((name) => [name, settings.get(name)]))
   const marks = sounds(settings.get('sounds'))
   return {
-    ...get('notesHeight', 'instrumentHeight', 'carryLanes', 'explain', 'panelKeys', 'ruler', 'clicks'),
+    ...get('stripPartsOpen', 'notesHeight', 'instrumentHeight', 'carryLanes', 'explain', 'panelKeys', 'ruler', 'clicks'),
     shortcuts: settings.get('shortcuts') || undefined,
     theme: settings.get('theme') ?? 'light',
     ownTheme: settings.get('ownTheme') ?? '',
@@ -385,6 +386,7 @@ export function bringSettings(parts, host) {
     language: (code) => host.useLanguage(code),
     notes: (code) => host.useNotes(code),
     trackHues: (code) => void settings.set('trackHues', x.app_track_hues(handle, code)),
+    stripPartsOpen: (value) => void settings.set('stripPartsOpen', x.app_strip_parts_open(handle, value)),
     notesHeight: (value) => void settings.set('notesHeight', x.app_notes_height(handle, value)),
     instrumentHeight: (value) => void settings.set('instrumentHeight', x.app_instrument_height(handle, value)),
     carryLanes: (on) => void settings.set('carryLanes', !!x.app_carry(handle, on ? 1 : 0)),

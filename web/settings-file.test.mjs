@@ -233,3 +233,11 @@ test('a controller that came by its name works once one of that name is connecte
   // The desk is not here, and what leaves again has names alone.
   assert.deepEqual(controls.takeAlong(), { ...parts[0].values.controllers, unknown: 0 })
 })
+
+test('a channel strip remembers all six switches and refuses invalid masks', async () => {
+  for (const value of [0, 37, 63, -1, 64, 2.5, '4']) {
+    const values = { stripPartsOpen: value }
+    const { parts } = await readSettings(await craft([HEAD, ['settings.json', [{ part: 'work', values }]]]))
+    assert.deepEqual(parts, Number.isInteger(value) && value >= 0 && value <= 63 ? [{ id: 'work', values }] : [])
+  }
+})

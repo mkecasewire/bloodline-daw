@@ -763,6 +763,8 @@ pub enum Msg {
     Find { msg: FindMsg }
     /// A button for fingers; see `press_key`.
     Finger { key: FingerKey }
+    /// Opens or closes a part of the channel strip; see `on_strip_parts`.
+    StripParts { msg: StripPartsMsg }
 }
 
 /// The host's side: see `app_host_state`.
@@ -901,6 +903,8 @@ pub struct Model {
     pub hover: Grab
     /// The effects panel, when it is open.
     pub dock: Option<Dock> = .None
+    /// Which parts of the channel strip are open. It belongs to the person, not to the song.
+    pub strip_parts_open: u32 = 0
     /// The note editor, when it is open. It takes the place of the other panels.
     pub notes: Option<NotesPanel> = .None
     /// Step-by-step note entry state for the open note editor.
