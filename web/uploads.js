@@ -342,6 +342,7 @@ export function createUploads({
       if (waiting.has(entry)) settle(entry, error)
       else {
         entry.lost = true
+        changed()
         entry.report(error, entry.id)
       }
     } finally {
