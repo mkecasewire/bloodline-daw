@@ -4,6 +4,27 @@ namespace app;
 priv struct SmoothHand {
     device: u32 = 0
     notes: Vec<notes.Note> = []
+    /// Goes up with every key, so that the plan knows of it.
+    count: u64 = 0
+    plan: SmoothPlan = SmoothPlan {}
+}
+
+/// A chord as it was played and as it comes out.
+pub struct SmoothRow {
+    pub at: f64
+    pub played: Vec<i32> = []
+    pub out: Vec<i32> = []
+}
+
+/// All chords of the track or of the hand, made only when they or the settings change.
+priv struct SmoothPlan {
+    device: u32 = 0
+    on: bool = false
+    revision: u64 = 0
+    /// The `count` of the hand, 0 for the notes of the song.
+    hand: u64 = 0
+    values: Vec<f64> = []
+    rows: Vec<SmoothRow> = []
 }
 
 // Keep a short played history while this device is on the screen.
@@ -13,7 +34,7 @@ fn Model.smooth_key(mut m: Model, pitch: u32, on: bool) {
     let now = m.canon_beat()
     let hand = m.live_play.smooth.clone()
     if hand.device != d.device || (!hand.notes.is_empty() && hand.notes[hand.notes.len() - 1].start > now) {
-        hand = SmoothHand { device: d.device }
+        hand = SmoothHand { device: d.device, count: hand.count }
     }
     for i in 0..hand.notes.len() {
         if hand.notes[i].pitch == pitch.to_i32() && hand.notes[i].length == 0.0 {
@@ -25,40 +46,79 @@ fn Model.smooth_key(mut m: Model, pitch: u32, on: bool) {
         if hand.notes.len() >= 128 { hand.notes = hand.notes[1..].to_vec() }
         hand.notes.push(notes.Note { pitch: pitch.to_i32(), start: now, length: 0.0 })
     }
+    hand.count += 1
     m.live_play.smooth = move hand
     m.stale = true
 }
 
-priv fn smooth_input_notes(m: Model, id: u32) -> Vec<notes.Note> {
-    let .Some(d) = m.dock else { return [] }
+// Whether the picture shows the keys that were played by hand, and not the song.
+fn Model.smooth_by_hand(m: Model, d: Dock) -> bool {
     let hand = m.live_play.smooth
-    let at = m.key_beat()
-    if hand.device == id && !hand.notes.is_empty() && m.live_track() == d.track && (!m.clock.playing || some_held(m)) {
-        let now = m.canon_beat()
-        return [notes.Note { length: if n.length == 0.0 { std.f64.max(notes.MIN_LENGTH, now - n.start) } else { n.length }, ..n } for n in hand.notes]
-    }
-    let xs: Vec<notes.Note> = []
-    for c in m.song.project().clips {
-        if c.track != d.track || c.start > at || c.mute.is_some() { continue }
-        for n in m.song.placed_notes(c) { if n.start <= at { xs.push(n) } }
-    }
-    xs
+    hand.device == d.device && !hand.notes.is_empty() && m.live_track() == d.track && (!m.clock.playing || some_held(m))
 }
 
-priv fn smooth_groups(xs: [notes.Note]) -> Vec<Vec<i32>> {
+// A chord depends on all those since the last pause, so the whole track goes through the effect at once, as in the engine.
+fn Model.plan_smooth(mut m: Model) {
+    let .Some(d) = m.dock else { return }
+    let .Some(x) = m.song.device(d.device) else { return }
+    if x.kind != catalog.NOTE_SMOOTH { return }
+    let by_hand = m.smooth_by_hand(d)
+    let old = m.live_play.smooth.plan
+    let hand = if by_hand { m.live_play.smooth.count } else { 0 }
+    let revision = m.song.revision()
+    if old.device == x.id && old.on == x.on && old.hand == hand && old.values == x.params && (by_hand || old.revision == revision) { return }
+    let xs: Vec<notes.Note> = []
+    if by_hand {
+        let last = 0.0f64
+        for n in m.live_play.smooth.notes { last = std.f64.max(last, n.start) }
+        // A key that is still down ends after the last chord.
+        for n in m.live_play.smooth.notes { xs.push(notes.Note { length: if n.length == 0.0 { last - n.start + 1.0 } else { n.length }, ..n }) }
+    } else {
+        for c in m.song.project().clips {
+            if c.track != d.track || c.mute.is_some() { continue }
+            for n in m.song.placed_notes(c) { xs.push(n) }
+        }
+    }
+    let plan = SmoothPlan { device: x.id, on: x.on, revision, hand, values: x.params.clone(), rows: smooth_rows(xs, x.params, x.on) }
+    m.live_play.smooth.plan = move plan
+}
+
+/// The chords of these notes with what Smooth chords makes of each.
+pub fn smooth_rows(xs: [notes.Note], p: [f64], on: bool) -> Vec<SmoothRow> {
     let sorted = xs.to_vec()
     sorted.sort_by { a, b => a.start.cmp(b.start) }
-    let rows: Vec<Vec<i32>> = []
-    let start = -std.f64.INFINITY
+    let rows: Vec<SmoothRow> = []
+    let end = 0.0f64
     for n in sorted {
-        if n.start > start + 0.1 { rows.push([]); start = n.start }
+        if rows.is_empty() || n.start > rows[rows.len() - 1].at + 0.1 { rows.push(SmoothRow { at: n.start }) }
         let last = rows.len() - 1
-        rows[last].push(n.pitch)
+        rows[last].played.push(n.pitch)
+        end = std.f64.max(end, n.start + n.length)
     }
-    let last = rows[std.u64.saturating_sub(rows.len(), 8)..].to_vec()
-    for row in mut last { row.sort() }
-    last
+    if rows.is_empty() { return rows }
+    let made = if on { session.play_notes(.Smooth, sorted, p, 0.0, end) } else { move sorted }
+    made.sort_by { a, b => a.start.cmp(b.start) }
+    let k: u64 = 0
+    for n in made {
+        while k + 1 < rows.len() && n.start >= rows[k + 1].at - 0.001 { k += 1 }
+        rows[k].out.push(n.pitch)
+    }
+    for row in mut rows { row.played.sort(); row.out.sort() }
+    rows
 }
+
+// The last eight chords up to the place in the song. A cell of the launcher plays other notes than these, so then there are none.
+fn Model.smooth_shown(m: Model, id: u32) -> Vec<SmoothRow> {
+    let plan = m.live_play.smooth.plan
+    let .Some(d) = m.dock else { return [] }
+    if plan.device != id || (plan.hand == 0 && m.smooth_cell(d.track)) { return [] }
+    let at = m.key_beat()
+    let n = plan.rows.len()
+    if plan.hand == 0 { while n > 0 && plan.rows[n - 1].at > at { n -= 1 } }
+    [SmoothRow { at: r.at, played: r.played.clone(), out: r.out.clone() } for r in plan.rows[std.u64.saturating_sub(n, 8)..n]]
+}
+
+fn Model.smooth_cell(m: Model, track: u32) -> bool { m.clock.playing && m.playing(track).now != 0.0 }
 
 priv fn smooth_travel(rows: [Vec<i32>]) -> i32 {
     let sum: i32 = 0
@@ -66,16 +126,6 @@ priv fn smooth_travel(rows: [Vec<i32>]) -> i32 {
         for j in 0..std.num.min(rows[i].len(), rows[i - 1].len()) { sum += (rows[i][j] - rows[i - 1][j]).abs() }
     }
     sum
-}
-
-priv fn smooth_paths(xs: [notes.Note], p: [f64]) -> Vec<Vec<i32>> {
-    if xs.is_empty() { return [] }
-    let end = 0.0f64
-    for n in xs { end = std.f64.max(end, n.start + n.length) }
-    // Bound the work for a long song. Keep earlier chords in this window to lead into the last eight.
-    let recent = [n for n in xs if n.start >= end - 64.0]
-    if recent.is_empty() { return [] }
-    smooth_groups(session.play_notes(.Smooth, recent, p, 0.0, end))
 }
 
 priv fn smooth_series(mut series: Vec<poraui.ChartSeries>, rows: [Vec<i32>], dotted: bool) {
@@ -97,9 +147,9 @@ priv fn smooth_edge(x: session.Device, c: Frame, y: f64) -> Grab {
 priv fn draw_smooth_paths(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
     let low = x.params[catalog.SMOOTH_LOW.to_u64()]
     let high = std.f64.max(low + 11.0, x.params[catalog.SMOOTH_HIGH.to_u64()])
-    let xs = smooth_input_notes(m, x.id)
-    let before = smooth_groups(xs)
-    let after = if x.on { smooth_paths(xs, x.params) } else { before.clone() }
+    let shown = m.smooth_shown(x.id)
+    let before = [r.played.clone() for r in shown]
+    let after = [r.out.clone() for r in shown]
     let lines: Vec<poraui.ChartSeries> = []
     smooth_series(mut lines, before, true)
     smooth_series(mut lines, after, false)
@@ -112,7 +162,7 @@ priv fn draw_smooth_paths(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f
     }
     write(mut v, "Played ${smooth_travel(before)} · Out ${smooth_travel(after)} st", 0.0, h - 16.0, w, 14.0, TEXT, ui.Font.aligned(11.0, 0, .Center))
     if before.is_empty() {
-        write(mut v, "Play chords to compare", PLOT_X, height / 2.0, w - PLOT_X, 16.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Center))
+        write(mut v, if m.dock is .Some(d) && m.smooth_cell(d.track) { "Shows the song, not the launcher" } else { "Play chords to compare" }, PLOT_X, height / 2.0, w - PLOT_X, 16.0, DIM_TEXT, ui.Font.aligned(11.0, 0, .Center))
     } else {
         placed(mut v, "paths", PLOT_X - 6.0, 0.0) { mut v =>
             poraui.line_chart(mut v, "lines", "Smooth chords", data, poraui.ChartState.new(), pora_theme(m), poraui.Chart {

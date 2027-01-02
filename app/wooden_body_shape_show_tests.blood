@@ -1,0 +1,101 @@
+/// The picture of Wooden body against its settings and against the effect itself.
+namespace app;
+
+// The open effect with its settings as they sound now.
+priv fn wood_device(r: Rig, id: u32) -> session.Device {
+    let .Some(x) = r.m.song.device(id) else { assert false; return wood_device(r, id) }
+    r.m.heard(x.to_owned())
+}
+
+// A report with one loud band, and the frequency that is taken out.
+priv fn wood_report(level: f64, band: u64, whistle: f64) -> Vec<f32> {
+    let out = report_of(0.0, level, level, level)
+    for i in 0..BANDS { out[BANDS_OUT + i] = if i == band { level.to_f32() } else { -120.0 } }
+    out.push(whistle.to_f32())
+    out
+}
+
+test "each of the nine bodies has an outline of its own, which is closed and fits the picture" {
+    for a in WOOD_SHAPES {
+        assert a.half(0.0) == 0.0 && a.half(1.0) == 0.0
+        for i in 1..200u64 { let w = a.half(i.to_f64() / 200.0); assert w > 0.0 && w <= WOOD_HALF }
+    }
+    for i in 0..WOOD_SHAPES.len() { for k in 0..i {
+        let most: f64 = 0.0
+        for y in 1..50u64 { most = std.f64.max(most, std.f64.abs(WOOD_SHAPES[i].half(y.to_f64() / 50.0) - WOOD_SHAPES[k].half(y.to_f64() / 50.0))) }
+        // A fiftieth of the height, which is 3 points in the panel.
+        assert most > 0.02
+    } }
+}
+
+test "the body is as large as Size says and stays in its place" {
+    let v = defaults(catalog.BODY)
+    v[catalog.BODY_SIZE.to_u64()] = 75.0
+    for (w, h) in [(170.0f64, 180.0f64), (300.0, 210.0), (900.0, 600.0)] {
+        let small = wood_frame(v, w, h)
+        let large = wood_frame([if i == catalog.BODY_SIZE.to_u64() { 150.0 } else { v[i] } for i in 0..v.len()], w, h)
+        assert std.f64.abs(large.tall - 2.0 * small.tall) < 1.0e-9
+        assert large.top >= WOOD_TOP && large.top + large.tall <= h && large.x - WOOD_HALF * large.tall >= 0.0 && large.x + WOOD_HALF * large.tall <= w - WOOD_SIDE + 6.0
+    }
+}
+
+test "the mark stands at the notch that the effect makes, by hand and found by itself" {
+    for (by, set) in [(1.0f64, 931.0f64), (2.0, 110.0)] {
+        let .Some(d) = move fx.Device.new(catalog.BODY, 48000.0) else { assert false; return }
+        let (r, id) = metered("Wooden body")
+        for (index, value) in [(catalog.BODY_NOTCH, by), (catalog.BODY_HZ, set)] {
+            assert d.set(index, value) && r.m.song.set_device_param(id, index, value)
+        }
+        // Nothing is found before anything was heard.
+        assert r.m.measured_effect(id, wood_report(-20.0, 17, d.whistle().to_f64()))
+        assert r.m.wood_now(wood_device(r, id)).notch.is_some() == (by == 1.0)
+        for block in 0..24u64 {
+            let left = [(0.6 * std.f64.sin(std.f64.TAU * 931.0 * (block * 1000 + i).to_f64() / 48000.0)).to_f32() for i in 0..1000u64]
+            let right = left.clone()
+            d.process(mut left, mut right)
+        }
+        assert r.m.measured_effect(id, wood_report(-20.0, 17, d.whistle().to_f64()))
+        let .Some(hz) = r.m.wood_now(wood_device(r, id)).notch else { assert false; return }
+        assert std.f64.abs(hz - 931.0) < 10.0
+        r.redraw()
+        if by == 2.0 { assert spoken_controls(r).view_of().any({ c => c.0.contains("Notch") && c.1.contains("cuts ${short_number(hz, 0)} Hz") }) }
+        // It lies in the row that this band lights up: 931 Hz belongs to the band at 1000 Hz.
+        let rows = r.m.wood_now(wood_device(r, id)).rows
+        assert rows[std.f64.floor(wood_place(hz) * WOOD_ROWS.to_f64()).to_u64()] > 0.5
+        assert r.m.song.set_device_param(id, catalog.BODY_NOTCH, 0.0) && r.m.wood_now(wood_device(r, id)).notch.is_none()
+    }
+}
+
+test "lows light the wide part and highs the top, and Air lets the hole breathe" {
+    let (r, id) = metered("Wooden body")
+    for (band, row) in [(WOOD_LOW_BAND, WOOD_ROWS - 1), (WOOD_LOW_BAND + WOOD_ROWS - 1, 0)] {
+        assert r.m.measured_effect(id, wood_report(-20.0, band, 0.0))
+        let now = r.m.wood_now(wood_device(r, id))
+        for i in 0..WOOD_ROWS { assert (now.rows[i] > 0.0) == (i == row) }
+    }
+    for (air, least, most) in [(0.0f64, 0.0f64, 0.0f64), (50.0, 0.3, 0.5), (100.0, 0.6, 1.0)] {
+        assert r.m.song.set_device_param(id, catalog.BODY_AIR, air)
+        let now = r.m.wood_now(wood_device(r, id))
+        assert now.breath >= least && now.breath <= most
+    }
+}
+
+test "silence and an effect that is off rest" {
+    let (r, id) = metered("Wooden body")
+    assert r.m.song.set_device_param(id, catalog.BODY_NOTCH, 2.0)
+    for loud in [true, false] {
+        assert r.m.measured_effect(id, wood_report(if loud { -20.0 } else { -120.0 }, 17, if loud { 900.0 } else { 0.0 }))
+        let now = r.m.wood_now(wood_device(r, id))
+        assert now.rows.view_of().any({ g => g > 0.0 }) == loud && (now.breath > 0.0) == loud && now.notch.is_some() == loud
+        let off = session.Device { on: false, ..wood_device(r, id) }
+        assert !r.m.wood_now(off).rows.view_of().any({ g => g > 0.0 }) && r.m.wood_now(off).notch.is_none()
+        // The picture itself never asks for a frame.
+        r.redraw()
+        assert !r.m.rotor.turns
+    }
+}
+
+test "a frequency that makes no sense is refused" {
+    let (r, id) = metered("Wooden body")
+    for bad in [-1.0f64, std.f64.NAN, std.f64.INFINITY] { assert !r.m.measured_effect(id, wood_report(-20.0, 17, bad)) }
+}

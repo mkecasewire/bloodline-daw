@@ -47,7 +47,7 @@ test "texture faces expose every setting and a knob changes the song in one undo
 
 test "texture faces paint their headings and the names of the sounds" {
     let words = [
-        (catalog.ADDITIVE, ["HARMONICS", "Drag across the bars"].to_vec())
+        (catalog.ADDITIVE, ["HARMONICS", "Drag across the crystals"].to_vec())
         (catalog.VECTOR, ["A  Saw", "B  Brass", "C  Flute", "D  Vowel", "FILTER ENVELOPE", "AMPLITUDE", "TOUCH"].to_vec())
         (catalog.DRONE, ["CHARACTER", "LAYERS", "DRONE", "Drag a ring"].to_vec())
     ]
