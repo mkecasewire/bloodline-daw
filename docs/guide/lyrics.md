@@ -123,10 +123,13 @@ Click **Word times…** in the lyrics panel. It shows one line, and the voice be
 
 One undo step takes back everything you tapped since you pressed Play.
 
-- **Drag** a word over the waveform to correct it. It never passes the words beside it. You can also click a word and press **←** or
-  **→** to move it by 10 ms. The first word takes the beginning of its line along, and the other words stay.
+- Each word is a block over the waveform that lasts until the next one begins. **Drag** the line where two words meet to correct it:
+  one gets longer, the other shorter. It never passes the words beside it. You can also click a word, or choose it in the list, then
+  click the waveform and press **←** or **→** to move it by 10 ms. The first word takes the beginning of its line along, and the other words stay.
 - **Guess this line** and **Guess all lines** give you a start: they look where notes begin on the track beside **Voice**. This works
   best if the voice is alone on that track, and the lines need their times first. It is only a guess, so listen and correct it.
+- A guessed word is pale until you move it or tap it. **Next guess →** and **← Guess** go from one to the next through the whole song.
+  Click **It is right** to keep the time as it is and go on. Bloodline forgets which ones were guesses when you close the song.
 - In Japanese and Chinese, each character counts as a word.
 - When two singers overlap, the large view shows both lines. It can tell only from the times of the words, or if both lines begin together.
 
