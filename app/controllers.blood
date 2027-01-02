@@ -183,8 +183,7 @@ priv fn controller_label_for(m: Model, of: session.Control) -> str {
 pub fn controllers_page_h(m: Model) -> f64 {
     let c = m.controllers
     let devices = c.inputs.len() + c.outputs.len()
-    let rows = c.assigned.len()
-    std.f64.max(338.0, 246.0 + knobs_h(m) + 20.0 * devices.to_f64() + (if rows > 0 { 48.0 + 32.0 * rows.to_f64() } else { 0.0 }))
+    std.f64.max(338.0, 246.0 + knobs_h(m) + 20.0 * devices.to_f64() + controller_table_h(c))
 }
 
 /// Draws the Controllers page inside the preferences panel.

@@ -19,3 +19,11 @@ test "MIDI refusal shows permission help and retry for both browsers" {
     let text = painted_text(r)
     assert text.contains("Firefox") && text.contains("Chromium") && !r.controls("Try again").is_empty()
 }
+
+test "the page with eight assigned knobs of one box fits in a window of a small laptop" {
+    let m = Model.new(1024.0, 650.0)
+    let text: str = "IKeys\nOKeys"
+    for i in 1..9u64 { text.push("\nAVolume (CC $i, ch 1)") }
+    assert m.set_controllers(1, text)
+    assert controllers_page_h(m) <= 650.0
+}

@@ -1,6 +1,9 @@
 /// The MIDI event belongs to the input row, even if two devices have the same name.
 namespace app;
 
+/// The page has to fit in a small window with the eight knobs of a box.
+priv const CONTROLLER_ROW: f64 = 24.0
+
 priv fn controller_row(mut v: ui.View<Msg>, c: Controllers, i: u64, x: f64, y: f64, w: f64) {
     let show = c.monitor && i < c.last.len() && !c.last[i].is_empty()
     let active = show && c.active[i]
@@ -19,6 +22,8 @@ priv fn controller_help(mut v: ui.View<Msg>, m: Model, width: f64) {
     }
 }
 
+fn controller_table_h(c: Controllers) -> f64 { if c.assigned.is_empty() { 0.0 } else { 48.0 + CONTROLLER_ROW * c.assigned.len().to_f64() } }
+
 priv fn controller_table(mut v: ui.View<Msg>, m: Model, c: Controllers, width: f64) {
     let items: Vec<poraui.Item> = []
     for i in 0..c.assigned.len() {
@@ -27,13 +32,13 @@ priv fn controller_table(mut v: ui.View<Msg>, m: Model, c: Controllers, width: f
     }
     let table = poraui.Collection.new(move items, .Single)
     let cols = [poraui.TableColumn { title: "Assignment and control", sortable: false }]
-    v.row("grid", ui.Box { w: px(width), h: px(48.0 + 32.0 * c.assigned.len().to_f64()), gap: 4.0 }) { mut v =>
+    v.row("grid", ui.Box { w: px(width), h: px(controller_table_h(c)), gap: 4.0 }) { mut v =>
         poraui.table(mut v, "mapping", table, cols, pora_theme(m), poraui.ListBox {
-            width: px(width - 68.0), rows: c.assigned.len(), row_height: 32.0, checkmarks: false
+            width: px(width - 68.0), rows: c.assigned.len(), row_height: CONTROLLER_ROW.to_f32(), checkmarks: false
         }) { _ => Msg.Hover { grab: .None } }
         v.col("remove", ui.Box { w: px(64.0), pad: ui.Insets { top: 40.0, bottom: 0.0, left: 0.0, right: 0.0 } }) { mut v =>
             for i in 0..c.assigned.len() {
-                v.row_ix(i, ui.Box { h: px(32.0), align: .Center }) { mut v =>
+                v.row_ix(i, ui.Box { h: px(CONTROLLER_ROW), align: .Center }) { mut v =>
                     button(mut v, "remove", "Remove", .Plain, 64.0, 22.0, false, Msg.Controllers { msg: .Remove { index: i.to_u32() } })
                     v.describe(0, c.assigned[i])
                 }
