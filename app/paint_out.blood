@@ -4,11 +4,16 @@ namespace app
 
 /// What the pointer draws.
 @derive(Copy, Eq)
-pub enum PaintTool { Area, Free, Tone }
+pub enum PaintTool { Area, Free, Tone, Brush, Eraser }
 
-/// One place to take out. Points are seconds of the clip and Hz.
+/// One place to take out, or a stroke of the eraser. Points are seconds of the clip and Hz.
+@derive(Eq)
 pub struct PaintStep {
-    points: Vec<(f64, f64)>
+    points: Vec<(f64, f64)> = []
+    /// What a stroke of the brush or the eraser covers, instead of points.
+    spans: Vec<PaintSpan> = []
+    /// The eraser: takes its spans away from the shapes before it.
+    rubs: bool = false
     /// Which overtones go with a tone, as a sum of 2^(number - 1). 0 for an area, -1 for a tone that is still to be found.
     partials: f64 = 0.0
     /// What stays of the sound, or -1 to fill the place from what is around it.
@@ -23,6 +28,14 @@ pub struct PaintOut {
     down: f64 = 24.0
     steps: Vec<PaintStep> = []
     undone: Vec<PaintStep> = []
+    /// What is left of the steps after the eraser, and whether it belongs to the last shape.
+    standing: Vec<(PaintStep, bool)> = []
+    /// How wide the brush and the eraser are, in pixels.
+    brush: f64 = 28.0
+    /// How much the colours of the spectrum differ, from 0 to 100.
+    contrast: f64 = 50.0
+    /// Where the circle of the brush is, as parts of the picture.
+    circle: Option<(f64, f64)> = .None
     /// The shape in hand.
     draft: Vec<(f64, f64)> = []
     drawing: bool = false
@@ -41,6 +54,16 @@ pub enum PaintMsg {
     Open
     Ignore
     Tool { tool: PaintTool }
+    /// From the buttons of the tools.
+    Group { event: poraui.ToggleGroupEvent }
+    Brush { wide: f64 }
+    Contrast { to: f64 }
+    /// The pointer is over the picture, or has left it.
+    Over { x: f64, y: f64 }
+    Out
+    /// Moves the circle with the keyboard, in pixels, and paints there.
+    Step { right: f64, down: f64 }
+    Dab
     Fill { on: bool }
     Slide { at: f64 }
     LetGo
@@ -57,8 +80,8 @@ pub enum PaintMsg {
     Go { right: f64, up: f64 }
 }
 
-priv const PAINT_TOP: f64 = 72.0
-priv const PAINT_GUTTER: f64 = 40.0
+priv const PAINT_TOP: f64 = 108.0
+priv const PAINT_GUTTER: f64 = 66.0
 // What is below the picture: its times, the hint and the buttons.
 priv const PAINT_FOOT: f64 = 98.0
 priv const MOST_DOWN: f64 = 60.0
@@ -82,13 +105,33 @@ priv fn paint_box(m: Model) -> (f64, f64, f64, f64) {
 
 priv fn paint_top_hz(m: Model) -> f64 { if m.song.sample(m.tool.sample) is .Some(s) { s.rate / 2.0 } else { 20000.0 } }
 
-priv fn on_paint(mut m: Model, msg: PaintMsg) {
+priv fn on_paint(mut m: Model, msg: PaintMsg, mut cmds: ui.Cmds<Msg>) {
     if msg is .Open { open_paint(mut m); return }
     if !(m.menu is .PaintOut) || !tool_valid(m) || m.tool.applying { return }
     let (tool_now, fill, down, sliding, drawing, count) = (m.paint.tool, m.paint.fill, m.paint.down, m.paint.sliding, m.paint.drawing, m.paint.steps.len())
     match msg {
         .Open | .Ignore => return
-        .Tool { tool } => { m.paint.tool = tool; m.paint.draft = []; m.paint.drawing = false }
+        .Tool { tool } => use_paint_tool(mut m, tool)
+        .Group { event } => match event {
+            .Toggle { index } => if index < PAINT_TOOLS.len() { use_paint_tool(mut m, PAINT_TOOLS[index].0) }
+            .Focus { nav } => { let _ = nav.focus(mut cmds) }
+        }
+        .Brush { wide } => if !drawing && wide.is_finite() { m.paint.brush = std.f64.clamp(std.f64.round(wide), LEAST_BRUSH, MOST_BRUSH) }
+        .Contrast { to } => if to.is_finite() { m.paint.contrast = std.f64.clamp(to, 0.0, 100.0) }
+        .Over { x, y } => m.paint.circle = .Some((std.f64.clamp(x, 0.0, 1.0), std.f64.clamp(y, 0.0, 1.0)))
+        .Out => if !drawing { m.paint.circle = .None }
+        .Step { right, down } => if !drawing {
+            let (_, _, w, h) = paint_box(m)
+            let (x, y) = m.paint.circle ?? (0.5, 0.5)
+            m.paint.circle = .Some((std.f64.clamp(x + right / w, 0.0, 1.0), std.f64.clamp(y + down / h, 0.0, 1.0)))
+        }
+        .Dab => if !drawing {
+            let (x, y) = m.paint.circle ?? (0.5, 0.5)
+            m.paint.circle = .Some((x, y))
+            if tool_now is .Area | .Free { m.paint.note = "Choose Brush to paint with the keyboard."; m.stale = true; return }
+            on_paint(mut m, .Press { x, y }, mut cmds)
+            on_paint(mut m, .Lift, mut cmds)
+        }
         .Fill { on } => if on != fill { m.paint.fill = on; use_paint_gain(mut m) }
         .Slide { at } => { m.paint.sliding = true; set_down(mut m, LEAST_DOWN + std.f64.clamp(at, 0.0, 1.0) * (MOST_DOWN - LEAST_DOWN)) }
         // The work starts again once the slider is let go, not on the way.
@@ -107,10 +150,11 @@ priv fn on_paint(mut m: Model, msg: PaintMsg) {
         }
         .Drag { x, y } => if drawing {
             let at = paint_place(m, x, y)
+            m.paint.circle = .Some((std.f64.clamp(x, 0.0, 1.0), std.f64.clamp(y, 0.0, 1.0)))
             if tool_now is .Area { m.paint.draft.truncate(1); m.paint.draft.push(at) }
-            else if m.paint.draft.len() < PAINT_POINTS && m.paint.draft[m.paint.draft.len() - 1] != at { m.paint.draft.push(at) }
+            else if m.paint.draft.len() < (if tool_now.is_round() { BRUSH_POINTS } else { PAINT_POINTS }) && m.paint.draft[m.paint.draft.len() - 1] != at { m.paint.draft.push(at) }
         }
-        .Lift => if drawing { finish_paint(mut m) }
+        .Lift => if drawing { if tool_now.is_round() { finish_brush(mut m) } else { finish_paint(mut m) } }
         .Drop => { m.paint.drawing = false; m.paint.draft = [] }
         .Undo => if m.paint.steps.try_pop() is .Some(x) { m.paint.undone.push(move x); run_paint(mut m) }
         .Redo => if m.paint.undone.try_pop() is .Some(x) { m.paint.steps.push(move x); run_paint(mut m) }
@@ -120,6 +164,12 @@ priv fn on_paint(mut m: Model, msg: PaintMsg) {
         .Go { right, up } => go_paint(mut m, right, up)
     }
     m.stale = true
+}
+
+priv fn use_paint_tool(mut m: Model, tool: PaintTool) {
+    m.paint.tool = tool
+    m.paint.draft = []
+    m.paint.drawing = false
 }
 
 priv fn open_paint(mut m: Model) {
@@ -133,7 +183,7 @@ priv fn open_paint(mut m: Model) {
     let .Some(c) = m.song.clip(m.picked[0]) else { return }
     let (clip, sample, offset, dur) = (c.id, c.sample, c.offset, c.dur)
     let old = m.paint
-    m.paint = PaintOut { tool: old.tool, fill: old.fill, down: old.down, span: dur }
+    m.paint = PaintOut { tool: old.tool, fill: old.fill, down: old.down, brush: old.brush, contrast: old.contrast, span: dur }
     m.menu = .PaintOut
     m.tool = ToolPanel { menu: .PaintOut, clip, sample, offset, dur, progress: 0.0, idle: true }
     m.paint.high = paint_top_hz(m)
@@ -153,11 +203,10 @@ priv fn paint_gain(p: PaintOut) -> f64 { if p.fill { -1.0 } else { std.f64.pow(1
 
 // The choice counts for the last shape and those to come.
 priv fn use_paint_gain(mut m: Model) {
-    let n = m.paint.steps.len()
-    if n == 0 { return }
+    let .Some(i) = last_shape(m.paint.steps) else { return }
     let gain = paint_gain(m.paint)
-    if m.paint.steps[n - 1].gain == gain { return }
-    m.paint.steps[n - 1].gain = gain
+    if m.paint.steps[i].gain == gain { return }
+    m.paint.steps[i].gain = gain
     run_paint(mut m)
 }
 
@@ -195,16 +244,19 @@ priv fn add_paint(mut m: Model, move step: PaintStep) {
 
 priv fn run_paint(mut m: Model) {
     m.paint.note = ""
-    let steps = m.paint.steps.view_of()
+    m.paint.standing = standing_paint(m.paint.steps)
+    let steps = m.paint.standing.view_of()
     if steps.is_empty() { rest_paint(mut m); return }
     let list: Vec<str> = []
-    for s in steps {
-        let points = std.text.join(["$t,$hz" for (t, hz) in s.points], ",")
-        list.push("{\"partials\":${s.partials},\"gain\":${s.gain},\"points\":[$points]}")
+    for (s, _) in steps {
+        let points = if s.spans.is_empty() { std.text.join(["$t,$hz" for (t, hz) in s.points], ",") }
+            else { std.text.join(["${x.from},${x.low},${x.to},${x.high}" for x in s.spans], ",") }
+        list.push("{\"partials\":${if s.spans.is_empty() { s.partials } else { -2.0 }},\"gain\":${s.gain},\"points\":[$points]}")
     }
-    let last = steps[steps.len() - 1]
-    let (from, to) = (last.points[0].0, last.points[0].0)
+    let last = steps[steps.len() - 1].0
+    let (from, to) = (std.f64.INFINITY, 0.0f64)
     for (t, _) in last.points { from = std.f64.min(from, t); to = std.f64.max(to, t) }
+    for x in last.spans { from = std.f64.min(from, x.from); to = std.f64.max(to, x.to) }
     let hear = "[${std.f64.max(0.0, from - PAINT_HEAR)},${std.f64.min(m.tool.dur, to + PAINT_HEAR)}]"
     let settings = "{\"name\":\"Sound removed\",\"hear\":$hear,\"steps\":[${std.text.join(list, ",")}]}"
     // The panel stays open, so starting the work must not count as closing it.
@@ -235,6 +287,8 @@ priv fn take_paint_found(mut m: Model, clip: u32, words: [f64]) -> bool {
     let n = m.paint.steps.len()
     if !(m.menu is .PaintOut) || !tool_valid(m) || m.tool.clip != clip || n == 0 || m.tool.request.is_empty() { return false }
     m.stale = true
+    // After a stroke of the eraser the shapes before it stay, whatever became of them.
+    if words.len() == 1 && m.paint.steps[n - 1].rubs { return words[0] <= 0.0 && words[0] >= -3.0 }
     if words.len() == 1 {
         let note = if words[0] == 0.0 { "No steady tone was found there. Zoom in and click right on its lowest line." }
             else if words[0] == -1.0 { "This shape is too large to work out at once. Draw it in parts, or less high." }
@@ -242,8 +296,9 @@ priv fn take_paint_found(mut m: Model, clip: u32, words: [f64]) -> bool {
             else if words[0] == -3.0 { "This recording is far too loud to repair, by more than 100 dB. Bring it in again at a normal level." }
             else { return false }
         m.paint.steps.truncate(n - 1)
+        m.paint.standing = standing_paint(m.paint.steps)
         // The result holds the shapes before it.
-        if n == 1 { rest_paint(mut m) }
+        if m.paint.standing.is_empty() { rest_paint(mut m) }
         m.paint.note = note
         return true
     }
@@ -257,6 +312,7 @@ priv fn take_paint_found(mut m: Model, clip: u32, words: [f64]) -> bool {
     }
     m.paint.steps[n - 1].points = move points
     m.paint.steps[n - 1].partials = words[0]
+    m.paint.standing = standing_paint(m.paint.steps)
     true
 }
 
@@ -292,12 +348,23 @@ priv fn go_paint(mut m: Model, right: f64, up: f64) {
     if up != 0.0 { show_pitch(mut m, std.f64.ln(m.paint.high / PAINT_LOW) + up * tall, tall) }
 }
 
-/// The wheel moves through time, with Alt through pitch. Ctrl or Cmd zooms in time, with Alt too in pitch.
+/// The wheel moves through time, with Alt through pitch. Ctrl or Cmd zooms in time, with Alt too in pitch. Shift changes the size of a
+/// brush.
 pub fn Model.wheel_paint(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u32) -> bool {
     if !tool_valid(m) || m.paint.drawing { return true }
     let (left, top, w, h) = paint_box(m)
     let turn = std.f64.clamp(dy, -400.0, 400.0)
     let pitch = mods & 4 != 0
+    if mods & 15 == 2 && m.paint.tool.is_round() {
+        // Browsers turn the wheel sideways with Shift.
+        let by = std.f64.clamp(if dy == 0.0 { dx } else { dy }, -400.0, 400.0)
+        let next = std.f64.round(m.paint.brush * std.f64.pow(0.998, by))
+        // Small turns count too.
+        if next == m.paint.brush && by != 0.0 { next += if by > 0.0 { -1.0 } else { 1.0 } }
+        m.paint.brush = std.f64.clamp(next, LEAST_BRUSH, MOST_BRUSH)
+        m.stale = true
+        return true
+    }
     if mods & 9 != 0 {
         let by = std.f64.pow(1.002, turn)
         if pitch { zoom_paint_pitch(mut m, std.f64.clamp((y - top) / h, 0.0, 1.0), by) } else { zoom_paint_time(mut m, std.f64.clamp((x - left) / w, 0.0, 1.0), by) }
@@ -308,9 +375,10 @@ pub fn Model.wheel_paint(mut m: Model, x: f64, y: f64, dx: f64, dy: f64, mods: u
 }
 
 /// What `web/paint-view.js` draws, or nothing: clip, sample, offset and duration, where the picture is on the screen as left,
-/// top, width and height, the first second in view, how many seconds, the lowest and highest Hz, and the number of shapes. Then
-/// for each line its kind (0 earlier shape, 1 last one, 2 in hand), whether it is closed, its number of points and the points
-/// as pixels in the picture. Returns the length and writes it only if it fits.
+/// top, width and height, the first second in view, how many seconds, the lowest and highest Hz, the number of shapes, the contrast
+/// from 0 to 100, and for the brush its radius and place in pixels, or 0, 0 and 0. Then for each line its kind (0 earlier shape, 1 last one, 2 in
+/// hand, 3 the eraser in hand), its form (0 a line, 1 closed, 2 two corners of each box, 3 the way of the brush), its number of points and the
+/// points as pixels in the picture. Returns the length and writes it only if it fits.
 @export("app_paint_view")
 pub fn app_paint_view(handle: u64, mut out: [f64]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0 }
@@ -322,26 +390,28 @@ priv fn paint_words(m: Model) -> Vec<f64> {
     if !(m.menu is .PaintOut) || !tool_valid(m) { return [] }
     let p = m.paint
     let (x, y, w, h) = paint_box(m)
-    let words: Vec<f64> = [m.tool.clip.to_f64(), m.tool.sample.to_f64(), m.tool.offset, m.tool.dur, x, y, w, h, p.left, p.span, p.low, p.high, p.steps.len().to_f64()]
-    for i in 0..p.steps.len() {
-        let s = p.steps[i]
-        let kind = if i + 1 == p.steps.len() { 1.0 } else { 0.0 }
-        if s.partials <= 0.0 { paint_line(m, mut words, kind, s.partials == 0.0, s.points, 1.0); continue }
+    let (cx, cy, radius): (f64, f64, f64) = if p.tool.is_round() && p.circle is .Some(at) { (at.0 * w, at.1 * h, p.brush / 2.0) } else { (0.0, 0.0, 0.0) }
+    let words: Vec<f64> = [m.tool.clip.to_f64(), m.tool.sample.to_f64(), m.tool.offset, m.tool.dur, x, y, w, h, p.left, p.span, p.low, p.high, p.standing.len().to_f64(), p.contrast, radius, cx, cy]
+    for (s, last) in p.standing {
+        let kind = if last { 1.0 } else { 0.0 }
+        if !s.spans.is_empty() { paint_line(m, mut words, kind, 2.0, [if i % 2 == 0 { (s.spans[i / 2].from, s.spans[i / 2].high) } else { (s.spans[i / 2].to, s.spans[i / 2].low) } for i in 0..2 * s.spans.len()], 1.0); continue }
+        if s.partials <= 0.0 { paint_line(m, mut words, kind, if s.partials == 0.0 { 1.0 } else { 0.0 }, s.points, 1.0); continue }
         let bits = s.partials.to_u32()
-        for k in 0..32u32 { if (bits >> k) & 1 == 1 { paint_line(m, mut words, kind, false, s.points, (k + 1).to_f64()) } }
+        for k in 0..32u32 { if (bits >> k) & 1 == 1 { paint_line(m, mut words, kind, 0.0, s.points, (k + 1).to_f64()) } }
     }
-    if p.draft.len() == 2 && p.tool is .Area {
+    if p.tool.is_round() { if !p.draft.is_empty() { paint_line(m, mut words, if p.tool is .Brush { 2.0 } else { 3.0 }, 3.0, p.draft, 1.0) } }
+    else if p.draft.len() == 2 && p.tool is .Area {
         let ((a, f), (b, g)) = (p.draft[0], p.draft[1])
-        paint_line(m, mut words, 2.0, true, [(a, f), (b, f), (b, g), (a, g)], 1.0)
-    } else if !p.draft.is_empty() { paint_line(m, mut words, 2.0, false, p.draft, 1.0) }
+        paint_line(m, mut words, 2.0, 1.0, [(a, f), (b, f), (b, g), (a, g)], 1.0)
+    } else if !p.draft.is_empty() { paint_line(m, mut words, 2.0, 0.0, p.draft, 1.0) }
     words
 }
 
-priv fn paint_line(m: Model, mut words: Vec<f64>, kind: f64, closed: bool, points: [(f64, f64)], times: f64) {
+priv fn paint_line(m: Model, mut words: Vec<f64>, kind: f64, form: f64, points: [(f64, f64)], times: f64) {
     let p = m.paint
     let (_, _, w, h) = paint_box(m)
     words.push(kind)
-    words.push(if closed { 1.0 } else { 0.0 })
+    words.push(form)
     words.push(points.len().to_f64())
     for (t, hz) in points {
         words.push((t - p.left) / p.span * w)
@@ -379,12 +449,14 @@ priv fn paint_hint(m: Model) -> str {
     if !m.tool.request.is_empty() {
         if m.tool.progress < 0.0 { return "This did not work. Undo the last shape, or try again." }
         if m.tool.progress < 1.0 { return "Working… ${(m.tool.progress * 100.0).to_u32()}%" }
-        return "${counted(p.steps.len(), "place")} changed. Before and After play the surroundings of the last one. Draw more, or Apply."
+        return "${counted([0u8 for s in p.steps if !s.rubs].len(), "place")} changed. Before and After play the surroundings of the last one. Draw more, or Apply."
     }
     match p.tool {
         .Area => "Drag a box over the sound to remove. Ctrl and the wheel zoom in time, Ctrl, Alt and the wheel in pitch."
         .Free => "Draw around the sound to remove. The shape closes by itself."
         .Tone => "Click on the lowest line of a tone. Its overtones go with it."
+        .Brush => "Paint over the sound to remove. Shift and the wheel change the size. Shift and the arrow keys move the circle, Enter paints."
+        .Eraser => "Rub out what you painted too much. Only paint goes, and the sound under it comes back."
     }
 }
 
@@ -398,6 +470,7 @@ priv fn paint_panel(mut v: ui.View<Msg>, m: Model) {
     let ready = working && done == 1.0 && !m.tool.applying
     let free = !m.tool.applying
     let small = ui.Font.sized(12.0, 0)
+    let t = pora_theme(m)
     panel(mut v, m, std.f64.floor((m.w - w) / 2.0), std.f64.floor((m.h - h) / 2.0), w, h) { mut v =>
         v.stack("dialog", ui.Box { w: .Fill, h: .Fill }) { mut v =>
             // Clicks inside the panel, even on a disabled button, must not dismiss it.
@@ -408,6 +481,7 @@ priv fn paint_panel(mut v: ui.View<Msg>, m: Model) {
             v.key(.Char { ch: 'z' }, ctrl, paint_ask(.Undo))
             v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, paint_ask(.Redo))
             v.key(.Char { ch: 'y' }, ctrl, paint_ask(.Redo))
+            for (tool, _, ch) in PAINT_TOOLS { v.key(.Char { ch }, ui.Mods {}, paint_ask(.Tool { tool })) }
             // Painted text and marks belong to a box of their own, rectangles before texts.
             v.stack("marks", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.decorative()
@@ -415,21 +489,22 @@ priv fn paint_panel(mut v: ui.View<Msg>, m: Model) {
                 block(mut v, 16.0, h - 54.0, w - 32.0, 4.0, rgb(BASE))
                 if working && done > 0.0 { block(mut v, 16.0, h - 54.0, (w - 32.0) * done, 4.0, rgb(LINK)) }
                 paint_scales(mut v, p, pw, ph, true)
+                paint_pitches(mut v, m, ph)
                 write(mut v, "Remove a sound", 16.0, 12.0, 140.0, 18.0, TEXT, ui.Font.sized(14.0, ui.FACE_SEMIBOLD))
                 write(mut v, c.name, 160.0, 14.0, w - 176.0, 16.0, DIM_TEXT, ui.Font.aligned(12.0, 0, .Right))
                 write(mut v, m.with_own_keys(paint_hint(m)), 16.0, h - 74.0, w - 32.0, 16.0, if p.note.is_empty() { TEXT } else { RED }, small)
             }
-            placed(mut v, "tools", 16.0, 38.0) { mut v => v.row("tools", ui.Box { w: px(w - 32.0), h: px(24.0), gap: 10.0, align: .Center }) { mut v =>
-                group(mut v, "draw") { mut v =>
-                    paint_choice(mut v, "area", "Box", 40.0, p.tool is .Area, .Tool { tool: .Area })
-                    paint_choice(mut v, "free", "Free shape", 72.0, p.tool is .Free, .Tool { tool: .Free })
-                    paint_choice(mut v, "tone", "Tone", 44.0, p.tool is .Tone, .Tool { tool: .Tone })
-                }
+            placed(mut v, "tools", 16.0, 36.0) { mut v => v.row("tools", ui.Box { w: px(w - 32.0), h: px(32.0), gap: 10.0, align: .Center }) { mut v =>
+                paint_tools(mut v, m)
+                if p.tool.is_round() { paint_setting(mut v, "brush", "Size", "Size of the brush", "${short_number(p.brush, 0)}", p.brush, t, poraui.Slider { min: LEAST_BRUSH.to_f32(), max: MOST_BRUSH.to_f32(), width: 110.0 }) { wide => paint_ask(.Brush { wide: wide.to_f64() }) } }
                 group(mut v, "how") { mut v =>
                     paint_choice(mut v, "fill", "Fill from around", 104.0, p.fill, .Fill { on: true })
                     paint_choice(mut v, "down", "Turn down", 70.0, !p.fill, .Fill { on: false })
                 }
                 if !p.fill { paint_slider(mut v, p) }
+            } }
+            placed(mut v, "view", 16.0, 76.0) { mut v => v.row("view", ui.Box { w: px(w - 32.0), h: px(24.0), gap: 10.0, align: .Center }) { mut v =>
+                paint_setting(mut v, "contrast", "Contrast", "Contrast of the colours", "${short_number(p.contrast, 0)}%", p.contrast, t, poraui.Slider { step: 5.0, width: 120.0 }) { to => paint_ask(.Contrast { to: to.to_f64() }) }
                 v.space()
                 v.row("steps", ui.Box { w: .Hug, h: px(24.0), gap: 4.0 }) { mut v =>
                     paint_button(mut v, "Undo shape", "Undo", 44.0, !p.steps.is_empty() && free, .Undo)
@@ -452,12 +527,17 @@ priv fn paint_panel(mut v: ui.View<Msg>, m: Model) {
                 v.button_box("press", "Spectrum of the clip", .Fill, .Fill, clear, paint_ask(.Ignore))
                 describe_drawn(mut v, 0, m.with_own_keys(paint_hint(m)))
                 for (key, right, up) in [(ui.KeyIn.Left, -0.2f64, 0.0f64), (.Right, 0.2, 0.0), (.Up, 0.0, 0.2), (.Down, 0.0, -0.2)] { v.on_key(key, ui.Mods {}, paint_ask(.Go { right, up })) }
-                let drawing = p.drawing
+                let by = std.f64.max(2.0, p.brush / 4.0)
+                for (key, right, down) in [(ui.KeyIn.Left, -by, 0.0f64), (.Right, by, 0.0), (.Up, 0.0, -by), (.Down, 0.0, by)] { v.on_key(key, ui.Mods { shift: true }, paint_ask(.Step { right, down })) }
+                v.on_key(.Enter, ui.Mods {}, paint_ask(.Dab))
+                let (drawing, round, circled) = (p.drawing, p.tool.is_round(), p.circle.is_some())
                 v.on_input(|move e| {
                     let (x, y) = ((e.x / std.f32.max(1.0, e.rect.w)).to_f64(), (e.y / std.f32.max(1.0, e.rect.h)).to_f64())
                     match e.kind {
                         .Down { button: .Left, .. } => .Send(paint_ask(.Press { x, y }))
                         .Move if drawing => .Send(paint_ask(.Drag { x, y }))
+                        .Move if round => .Send(paint_ask(.Over { x, y }))
+                        .Leave if circled => .Send(paint_ask(.Out))
                         .Up { .. } if drawing => .Send(paint_ask(.Lift))
                         .Cancel if drawing => .Send(paint_ask(.Drop))
                         _ => .Pass

@@ -3710,8 +3710,9 @@ repair_paint(mut left: [f32], mut right: [f32], rate: u32, points: [f64], partia
 
 The panel keeps a list of shapes, and every change starts the `paint` job with all of them. A shape has its points as
 seconds of the clip and Hz, `gain` (what stays, or -1 to fill) and `partials`: 0 for an area, -1 for a point on a tone that is
-still to be found, else the overtones as a sum of 2^(number - 1). The worker hands `repair.wasm` only the audio from 0.75 s before to 0.75 s
-after each shape, or 30 s each way to find a tone. Its `notes` say what became of the last shape; see `app_paint_found`.
+still to be found, -2 for a stroke of the brush as two corners of each box, else the overtones as a sum of 2^(number - 1). The worker hands `repair.wasm` only the audio from 0.75 s before to 0.75 s
+after each shape, or 30 s each way to find a tone. A stroke of the eraser is a step of the panel too, for Undo, but the job only gets
+what `standing_paint` in `app/paint_out_look.blood` leaves of the shapes before it. Its `notes` say what became of the last shape; see `app_paint_found`.
 `settings.hear` is the part of the clip that Before and After play.
 
 The audio is taken apart in Hann windows, and only the change is put together again and faded over 5 ms, so what lies before and
@@ -3719,7 +3720,7 @@ after keeps every bit. Filling works for each frequency by itself: eight windows
 that is steady on both sides, as in a held note, goes on with its own phase, bent to meet the other side. Others keep the phase they have.
 
 `web/paint-view.js` draws the spectrum (`spectro_zoom`) and the outlines on two canvases above the panel, from
-`app_paint_view`. After a job it shows the result.
+`app_paint_view`. After a job it shows the result. The tiles arrive as levels, so a new contrast only colours them again.
 
 ### Draw the wave
 

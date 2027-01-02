@@ -11,6 +11,9 @@ takes the marks away.
 
 ## January 2027
 
+- **Paint over a noise with a brush.** **Remove a sound…** has a round brush that shows its size, and an eraser for paint you did not
+  want. The spectrum has clearer colours and the names of the pitches. [Remove a sound…](app) See [Change and repair
+  recordings](repair.md).
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

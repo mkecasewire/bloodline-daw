@@ -5,21 +5,22 @@ import { workerFault } from './late.js'
 // Light paper, then shades of the workbench blue. Every RGB channel darkens, so
 // differences survive loss of hue and a greyscale printout.
 const stops = [[237, 238, 238], [192, 211, 231], [115, 158, 204], [36, 87, 166], [17, 32, 58]]
-const colours = Array.from({ length: 256 }, (_, i) => {
-  const at = (i / 255) * (stops.length - 1)
-  const k = Math.min(stops.length - 2, Math.floor(at))
-  return [...stops[k].map((x, j) => Math.round(x + (stops[k + 1][j] - x) * (at - k))), 255]
-})
-const colours32 = new Uint32Array(256)
-for (let i = 0; i < 256; i++) {
-  const [r, g, b, a] = colours[i]
-  const tmp = new Uint8Array([r, g, b, a])
-  colours32[i] = new Uint32Array(tmp.buffer)[0]
+/** 256 colours between some stops, as bytes and as one number each. */
+export function scaleOf(stops) {
+  const bytes = Array.from({ length: 256 }, (_, i) => {
+    const at = (i / 255) * (stops.length - 1)
+    const k = Math.min(stops.length - 2, Math.floor(at))
+    return [...stops[k].map((x, j) => Math.round(x + (stops[k + 1][j] - x) * (at - k))), 255]
+  })
+  return { bytes, words: new Uint32Array(Uint8Array.from(bytes.flat()).buffer) }
 }
+const BLUES = scaleOf(stops)
+// Only how loud it is, for a page that colours the picture itself.
+const LEVELS = scaleOf([[0, 0, 0], [255, 255, 255]])
 const DB_SCALE = 255 / 96
 
 /** Copy a row-major strip into a tile, with high frequencies at the top and -96 to 0 dB visible. */
-export function paintStrip(pixels, width, offset, levels, columns, rows) {
+export function paintStrip(pixels, width, offset, levels, columns, rows, { bytes, words } = BLUES) {
   if ((pixels.byteOffset & 3) === 0) {
     const out32 = new Uint32Array(pixels.buffer, pixels.byteOffset, pixels.byteLength >>> 2)
     for (let row = 0; row < rows; row++) {
@@ -27,7 +28,7 @@ export function paintStrip(pixels, width, offset, levels, columns, rows) {
       let src = row * columns
       for (let x = 0; x < columns; x++, target++, src++) {
         const index = Math.round((levels[src] + 96) * DB_SCALE)
-        out32[target] = colours32[!(index > 0) ? 0 : index >= 255 ? 255 : index]
+        out32[target] = words[!(index > 0) ? 0 : index >= 255 ? 255 : index]
       }
     }
     return
@@ -37,16 +38,16 @@ export function paintStrip(pixels, width, offset, levels, columns, rows) {
     let src = row * columns
     for (let x = 0; x < columns; x++, target += 4, src++) {
       const index = Math.round((levels[src] + 96) * DB_SCALE)
-      pixels.set(colours[!(index > 0) ? 0 : index >= 255 ? 255 : index], target)
+      pixels.set(bytes[!(index > 0) ? 0 : index >= 255 ? 255 : index], target)
     }
   }
 }
 
 /**
  * One worker and a byte-limited cache per recording. Pass a compiled spectro.wasm and one
- * disposable Float32Array channel. The worker takes ownership of its buffer.
+ * disposable Float32Array channel. With `plain` the tiles are grey, 0 for -96 dB and 255 for 0 dB. The worker takes ownership of its buffer.
  */
-export function spectrogram({ module, samples, rate, bytes = 16 * 1024 * 1024, width = 64,
+export function spectrogram({ module, samples, rate, bytes = 16 * 1024 * 1024, width = 64, plain = false,
   worker = new Worker(import.meta.url, { type: 'module' }), onError = console.error }) {
   const recent = new Map()
   let used = 0
@@ -96,7 +97,7 @@ export function spectrogram({ module, samples, rate, bytes = 16 * 1024 * 1024, w
     }
     next()
   }
-  worker.postMessage({ type: 'open', module, samples, rate }, [samples.buffer])
+  worker.postMessage({ type: 'open', module, samples, rate, plain }, [samples.buffer])
 
   return {
     /** Show [first, end) in global columns. Step is frames per pixel. Scale is 0 linear, 1 log or 2 mel. With `low` and `high` only these pitches, on a log scale. */
@@ -138,21 +139,21 @@ export function spectrogram({ module, samples, rate, bytes = 16 * 1024 * 1024, w
 }
 
 /** Yield between strips so a scroll can interrupt a tile that is already being drawn. */
-export async function renderTile(tile, read, cancelled, pause = breathe) {
+export async function renderTile(tile, read, cancelled, pause = breathe, scale = BLUES) {
   const { width, rows, step, first } = tile
   const pixels = new Uint8ClampedArray(width * rows * 4)
   const batch = Math.max(1, Math.min(16, Math.floor(65536 / step)))
   for (let offset = 0; offset < width; offset += batch) {
     if (cancelled()) return null
     const count = Math.min(batch, width - offset)
-    paintStrip(pixels, width, offset, read(first + offset, count), count, rows)
+    paintStrip(pixels, width, offset, read(first + offset, count), count, rows, scale)
     if (offset + count < width) await pause()
   }
   return pixels
 }
 
 if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) {
-  let x, plan, source, frames, rate
+  let x, plan, source, frames, rate, colours
   let cancelled = false
   self.onmessage = async ({ data }) => {
     try {
@@ -160,6 +161,7 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
         x = instantiate(data.module)
         plan = x.spectro_plan_open ? x.spectro_plan_open() : 0n
         frames = data.samples.length
+        colours = data.plain ? LEVELS : BLUES
         rate = data.rate
         source = alloc(x, frames * 4)
         new Float32Array(x.memory.buffer, source, frames).set(data.samples)
@@ -181,7 +183,7 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
               throw Error('Unsupported spectrogram dimensions or sample rate')
             }
             return new Float32Array(x.memory.buffer, out, count * rows)
-          }, () => cancelled)
+          }, () => cancelled, breathe, colours)
           self.postMessage({ pixels }, pixels ? [pixels.buffer] : [])
         } finally {
           x.blood_free(out, size)

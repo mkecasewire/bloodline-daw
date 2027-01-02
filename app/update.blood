@@ -161,7 +161,7 @@ pub fn on(mut m: Model, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         .MidiIn { msg: act } => if m.drag.is_none() { on_midi_in(mut m, act) }
         .OwnTable { msg: act } => on_own_table(mut m, act)
         .ChooseCapture => choose_capture(mut m)
-        .PaintOut { msg: act } => on_paint(mut m, act)
+        .PaintOut { msg: act } => on_paint(mut m, act, mut cmds)
         .Pencil { msg: act } => on_pencil(mut m, act)
         .Voice { msg: act } => on_voice(mut m, act)
         .Cover { msg: act } => on_cover(mut m, act)

@@ -11,7 +11,7 @@ const NONE = new Float32Array(0)
 /**
  * Takes the places in `settings.steps` out of `{ rate, channels, offset, dur }`, one after the other. The points of a step are
  * seconds of the clip and Hz in turn. `partials` is 0 for the outline of an area, -1 for a point on a tone that is still to be
- * found, or the overtones that go with the way of a tone. Only the audio around each place is read and written over.
+ * found, -2 for two corners of each box that a brush painted, or the overtones that go with the way of a tone. Only the audio around each place is read and written over.
  * `notes` tells what became of the last step, as `app_paint_found` takes it.
  */
 export function paintClip(x, { settings, rate, channels, offset, dur }, progress = () => {}) {
@@ -24,7 +24,7 @@ export function paintClip(x, { settings, rate, channels, offset, dur }, progress
     let { points, partials } = step
     notes = undefined
     // Until here all numbers are seconds of the clip, from here frames of the part that is handed over.
-    if (partials < 0) {
+    if (partials === -1) {
       const at = first + points[0] * rate
       const [from, to] = [within(at - FOLLOW * rate), within(at + FOLLOW * rate)]
       const found = findTone(x, channels.map((data) => data.subarray(from, to)), rate, at - from, points[1])

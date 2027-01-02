@@ -200,7 +200,7 @@ export const SOUNDS = {
           ...times(3, 'repair_step @ ?'), 'repair_step @ 65536', 'repair_step @ 65536', 'repair_info @ 3*0', `repair_read @ 0 ${n}*0 ${stereo ? `${n}*0` : '[]'}`, 'repair_read @ ? ? ?', 'repair_close @']
       },
       (r) => [`repair_tone ${sound(r, r.pick(LENGTHS))} ${r.pick(RATES)} ? ? 1003*0`],
-      (r) => [`repair_paint ${sound(r, r.pick(LENGTHS))} ${r.pick(RATES)} ${numbers([0.01, r.pick([440, 0, 1e9, 30]), 0.05, r.pick([660, 440, 23999]), r.pick([0.1, 0.05, 1e6]), 440])} ${r.pick([0, 1, 7, 4294967295])} ${r.pick([-1, 0, 0.5, 1])}`],
+      (r) => [`repair_paint ${sound(r, r.pick(LENGTHS))} ${r.pick(RATES)} ${numbers([0.01, r.pick([440, 0, 1e9, 30]), 0.05, r.pick([660, 440, 23999]), r.pick([0.1, 0.05, 1e6]), 440])} ${r.pick([0, 1, 7, 4294967295, -2])} ${r.pick([-1, 0, 0.5, 1])}`],
     ],
   },
   advice: {

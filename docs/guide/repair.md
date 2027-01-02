@@ -115,17 +115,22 @@ every place before you give the song away.
 ## Remove a sound from a take
 
 **Edit audio › Remove a sound…** shows the spectrum of an audio clip: time from left to right, low sounds at the bottom, louder ones
-darker. [Remove a sound…](app)
+lighter. The names of the pitches stand at the left. Less **Contrast** brings out quiet sounds, and more hides them. [Remove a sound…](app)
 
 1. Zoom in on the noise with Ctrl and the wheel, or with **+** beside **Time**. The wheel alone moves through time. With Alt it
    does the same for the [pitch](words.md#pitch).
-2. Choose **Box** or **Free shape** and draw over the noise. For a phone or a whistle choose **Tone** and click on its lowest line.
+2. Choose **Brush** and paint over the noise. The circle at the pointer shows what it covers. **Size** makes it larger or smaller, and so does
+   the wheel with Shift. **Eraser** takes away paint where there is too much, and never any sound.
+   Or choose **Box** or **Free shape** and draw around the noise. For a phone or a whistle choose **Tone** and click on its lowest line.
    Its overtones go with it.
 3. **Fill from around** brings the place to the level of what sounds before and after it, and held notes go on through it.
    **Turn down** makes everything in the shape quieter by as much as you set.
 4. **Before** and **After** play a second on both sides of the last shape. **Hear what was removed** plays only what is taken away. If
    you hear music in it, draw a smaller shape.
 5. Draw more shapes if you need to. **Undo** takes back one at a time. **Apply** puts a new recording in the clip, as one step.
+
+Each tool has a key: **B** for the brush, **X** box, **F** free shape, **T** tone and **E** eraser. Without a pointer, press Tab until you reach the
+picture. Shift and the arrow keys move the circle, and Enter paints, rubs out or picks a tone there.
 
 Everything more than a few milliseconds before or after a shape stays exactly as it was. The original recording stays in the project. A note
 that begins or ends under the noise cannot be brought back, so keep shapes as short and as low as the noise.

@@ -1,0 +1,106 @@
+/// Tests for the brush and the eraser of "Remove a sound…".
+namespace app;
+
+priv fn brush_rig() -> Rig {
+    let r = paint_rig()
+    press_on(mut r, "Brush", 0)
+    r
+}
+
+// Whether a place of the picture, in pixels, is painted.
+priv fn painted_at(r: Rig, x: f64, y: f64) -> bool {
+    let (_, _, w, h) = paint_box(r.m)
+    let (t, hz) = paint_place(r.m, x / w, y / h)
+    r.m.paint.standing.view_of().any({ s => s.0.spans.view_of().any({ b => t >= b.from && t < b.to && hz >= b.low && hz <= b.high }) })
+}
+
+test "the circle covers what will be painted, also on a slanted way, and Shift and the wheel change it" {
+    let r = brush_rig()
+    let (left, top, w, h) = paint_box(r.m)
+    r.m.paint.brush = 40.0
+    assert r.m.wheel(left + 50.0, top + 50.0, 0.0, -200.0, 2)
+    let wide = r.m.paint.brush
+    assert wide > 50.0 && wide < 70.0 && r.m.paint.span == r.m.tool.dur
+    r.redraw()
+    r.move_to(0, left + w * 0.3, top + h * 0.3)
+    let words = paint_words(r.m)
+    // The circle that is drawn: its radius and its middle.
+    assert words[14] == wide / 2.0 && std.f64.abs(words[15] - w * 0.3) < 1.5 && std.f64.abs(words[16] - h * 0.3) < 1.5
+    draw_over(mut r, (0.3, 0.3), (0.5, 0.6))
+    let steps = paint_out_steps(r)
+    assert steps.len() == 1 && steps[0].partials == -2.0 && steps[0].points.len() == 4 * r.m.paint.standing[0].0.spans.len()
+    for (x, y) in [(w * 0.3, h * 0.3), (w * 0.4, h * 0.45), (w * 0.5, h * 0.6)] {
+        for i in 0..16u64 {
+            let (dx, dy) = (std.f64.cos(i.to_f64() * 0.3927), std.f64.sin(i.to_f64() * 0.3927))
+            assert painted_at(r, x + dx * (wide / 2.0 - 2.5), y + dy * (wide / 2.0 - 2.5))
+        }
+    }
+    // Beside the way, and beyond its end.
+    let long = std.f64.hypot(w * 0.2, h * 0.3)
+    let (nx, ny) = (h * 0.3 / long, -w * 0.2 / long)
+    for side in [-1.0f64, 1.0] { assert !painted_at(r, w * 0.4 + side * nx * (wide / 2.0 + 2.5), h * 0.45 + side * ny * (wide / 2.0 + 2.5)) }
+    assert !painted_at(r, w * 0.3 - wide / 2.0 - 2.5, h * 0.3)
+}
+
+test "the eraser takes away only paint, from every kind of shape, and one undo brings it back" {
+    let r = paint_rig()
+    let (_, _, w, h) = paint_box(r.m)
+    draw_over(mut r, (0.2, 0.7), (0.4, 0.3))
+    press_on(mut r, "Eraser", 0)
+    r.m.paint.brush = 30.0
+    r.m.effects.clear()
+    // Beside the paint it does nothing, not even work.
+    draw_over(mut r, (0.7, 0.2), (0.8, 0.2))
+    assert r.m.paint.steps.len() == 1 && r.m.effects.is_empty() && r.m.paint.note == "Nothing is painted there."
+    draw_over(mut r, (0.1, 0.5), (0.6, 0.5))
+    assert r.m.paint.steps.len() == 2 && paint_out_steps(r).len() == 1 && paint_out_steps(r)[0].partials == -2.0
+    assert !painted_at(r, w * 0.3, h * 0.5) && painted_at(r, w * 0.3, h * 0.5 - 18.0) && painted_at(r, w * 0.3, h * 0.5 + 18.0)
+    assert !painted_at(r, w * 0.5, h * 0.5 - 18.0) && !painted_at(r, w * 0.15, h * 0.5)
+    // What is painted after that stands.
+    press_on(mut r, "Brush", 0)
+    draw_over(mut r, (0.3, 0.5), (0.31, 0.5))
+    assert painted_at(r, w * 0.3, h * 0.5) && paint_out_steps(r).len() == 2
+    press_on(mut r, "Undo shape", 0)
+    press_on(mut r, "Undo shape", 0)
+    assert paint_out_steps(r)[0].partials == 0.0 && paint_out_steps(r)[0].points.len() == 8
+
+    // A tone loses the overtone that was rubbed out, and only there.
+    let tone = PaintStep { points: [(1.0, 200.0), (2.0, 200.0), (3.0, 200.0), (4.0, 200.0), (5.0, 200.0), (6.0, 200.0)], partials: 3.0 }
+    let rub = PaintStep { spans: [PaintSpan { from: 2.5, to: 4.5, low: 390.0, high: 410.0 }], rubs: true }
+    let left = standing_paint([tone.clone(), rub])
+    assert left.len() == 3 && left[0].0.partials == 1.0 && left[0].0.points.len() == 6 && left[0].1
+    assert left[1].0.partials == 2.0 && left[1].0.points == [(1.0, 200.0), (2.0, 200.0)] && left[2].0.points == [(5.0, 200.0), (6.0, 200.0)]
+    // All of it rubbed out leaves nothing to work on.
+    assert standing_paint([tone, PaintStep { spans: [PaintSpan { from: 0.0, to: 9.0, low: 0.0, high: 20000.0 }], rubs: true }]).is_empty()
+}
+
+test "before and after can be heard while the next stroke is painted" {
+    let r = brush_rig()
+    draw_over(mut r, (0.3, 0.5), (0.4, 0.5))
+    job_progress(mut r.m, 1.0)
+    r.redraw()
+    let (x, y, w, h) = r.control("Spectrum of the clip")
+    r.press(0, x + w * 0.6, y + h * 0.5)
+    r.move_to(0, x + w * 0.7, y + h * 0.5)
+    assert r.m.paint.drawing
+    for (action, sent) in [(ToolAction.Before, 1.0f64), (.After, 2.0), (.Removed, 3.0)] {
+        r.m.effects.clear()
+        on(mut r.m, .Tool { action }, ui.Cmds.new())
+        assert r.m.effects == [(69, sent)] && r.m.paint.drawing
+    }
+}
+
+test "the keyboard alone chooses the brush, moves the circle, paints and rubs out" {
+    let r = paint_rig()
+    r.tab_to("Spectrum of the clip")
+    r.key(0, 98.0)
+    assert r.m.paint.tool is .Brush
+    let (_, _, w, h) = paint_box(r.m)
+    for _ in 0..3 { r.key(2, 63235.0) }
+    assert r.m.paint.circle is .Some(at) && at.0 > 0.5 && at.1 == 0.5 && r.m.paint.left == 0.0
+    r.key(0, 13.0)
+    assert paint_out_steps(r).len() == 1 && painted_at(r, w * r.m.paint.circle.unwrap_or((0.0, 0.0)).0, h * 0.5)
+    r.key(0, 101.0)
+    r.key(0, 13.0)
+    assert r.m.paint.tool is .Eraser && job_request(r.m) == "" && r.m.paint.steps.len() == 2
+}
