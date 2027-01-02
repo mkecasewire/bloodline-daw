@@ -858,8 +858,9 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   much would be lost on one speaker. Find it under **Space and voice** in **Effects**. See [Each effect in
   detail](each-effect.md).
 - **Put a sound behind, above or close to the listener.** The new effect **Around the head** places it by direction,
-  height and distance for headphones, or lets it go round in time with the song. **For speakers** checks the mix
-  without them. Find it under **Space and voice** in **Effects**. See [Each effect in detail](each-effect.md).
+  height and distance for headphones, or lets it go round in time with the song. A face looks to where the sound is,
+  and a view from above has the head in the middle: drag the point to set direction and distance. **For speakers**
+  checks the mix without them. Find it under **Space and voice** in **Effects**. See [Each effect in detail](each-effect.md).
 - **Distort a sound, or only a part of it.** [**Distortion**](words.md#distortion) has twelve kinds from warm to destroyed, up to three
   bands, a gate, [feedback](words.md#feedback) and six sounds to start from. Add it in the effects of a track. See [Each effect in
   detail](each-effect.md).

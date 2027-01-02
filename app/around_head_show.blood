@@ -1,0 +1,268 @@
+/// A face that looks to where Around the head places the sound, and a view from above with the head in the middle.
+/// The same function draws the picture beside the settings and a larger window of the effect.
+///
+/// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+namespace app;
+
+/// Distance of the nearest and the farthest place, in metres, as the setting has them.
+priv const AROUND_HEAD_NEAR: f64 = 0.2
+priv const AROUND_HEAD_FAR: f64 = 10.0
+/// How many sides the oval of the face has. Shared corners keep the triangles without seams.
+priv const AROUND_HEAD_SIDES: u64 = 24
+/// Level of the open effect, in the layout of `bl_watched`.
+priv const AROUND_HEAD_LEVEL_IN: u64 = 2
+
+/// Where the sound is now: direction in degrees, height in degrees, distance in metres.
+@derive(Copy)
+pub struct AroundHeadNow {
+    pub direction: f64
+    pub height: f64
+    pub distance: f64
+    /// True when the open effect is silent, so the face rests.
+    pub quiet: bool
+}
+
+/// Wraps a direction into −180 to 180, the range of the setting. 0 is in front, 90 at the right, −90 at the left.
+pub fn around_head_wrap(deg: f64) -> f64 {
+    let x = std.f64.rem_euclid(deg + 180.0, 360.0) - 180.0
+    if x <= -180.0 { 180.0 } else { x }
+}
+
+/// How far from the head a distance lies, from 0 at the nearest to 1 at the farthest.
+priv fn around_head_far(distance: f64) -> f64 {
+    let d = std.f64.clamp(distance, AROUND_HEAD_NEAR, AROUND_HEAD_FAR)
+    std.f64.log10(d / AROUND_HEAD_NEAR) / std.f64.log10(AROUND_HEAD_FAR / AROUND_HEAD_NEAR)
+}
+
+/// The distance of a place that far from the head, from 0 to 1.
+priv fn around_head_distance(far: f64) -> f64 {
+    AROUND_HEAD_NEAR * std.f64.pow(AROUND_HEAD_FAR / AROUND_HEAD_NEAR, std.f64.clamp(far, 0.0, 1.0))
+}
+
+/// The view from above inside a picture of this size.
+pub fn around_head_overhead(w: f64, h: f64) -> Frame {
+    let face = std.f64.min(w * 0.42, h)
+    Frame { x: face, y: 0.0, w: std.f64.max(40.0, w - face), h }
+}
+
+/// Where a direction and a distance lie on the view from above. Front is up, left is left.
+pub fn around_head_spot(direction: f64, distance: f64, over: Frame) -> (f64, f64) {
+    let cx = over.x + over.w / 2.0
+    let cy = over.y + over.h / 2.0
+    let reach = std.f64.max(8.0, std.f64.min(over.w, over.h) / 2.0 - 14.0)
+    let r = 10.0 + (reach - 10.0) * around_head_far(distance)
+    let rad = direction * std.f64.PI / 180.0
+    let (s, c) = std.f64.sin_cos(rad)
+    (cx + r * s, cy - r * c)
+}
+
+/// The direction and the distance of a point on the view from above.
+pub fn around_head_from_spot(x: f64, y: f64, over: Frame) -> (f64, f64) {
+    let cx = over.x + over.w / 2.0
+    let cy = over.y + over.h / 2.0
+    let reach = std.f64.max(8.0, std.f64.min(over.w, over.h) / 2.0 - 14.0)
+    let dx = x - cx
+    let dy = cy - y
+    let r = std.f64.sqrt(dx * dx + dy * dy)
+    let direction = around_head_wrap(std.f64.atan2(dx, dy) * 180.0 / std.f64.PI)
+    let far = if reach <= 10.0 { 0.0 } else { (r - 10.0) / (reach - 10.0) }
+    (direction, around_head_distance(far))
+}
+
+/// How far the turn has gone, as a share of a round, from the settings as they sound and the place in the song.
+priv fn Model.around_head_turn(m: Model, v: Vec<f64>) -> f64 {
+    let turn = v[catalog.AROUND_TURN.to_u64()]
+    if turn == 0.0 { return 0.0 }
+    let way = if turn == 1.0 { 1.0 } else { -1.0 }
+    if v[catalog.AROUND_SYNC.to_u64()] != 0.0 {
+        let beats = catalog.AROUND_BEATS[std.f64.clamp(v[catalog.AROUND_EVERY.to_u64()], 0.0, 6.0).to_u64()]
+        return way * std.f64.rem_euclid(m.playhead() / beats, 1.0)
+    }
+    if !m.clock.playing { return 0.0 }
+    way * std.f64.rem_euclid(v[catalog.AROUND_SPEED.to_u64()] * m.position(), 1.0)
+}
+
+/// Whether the open Around the head is silent, from the meters of the engine.
+priv fn Model.around_head_quiet(m: Model, id: u32) -> bool {
+    if !m.clock.playing { return false }
+    if m.effect_meters.device != id || m.effect_meters.values.len() <= AROUND_HEAD_LEVEL_IN { return false }
+    m.effect_meters.values[AROUND_HEAD_LEVEL_IN].to_f64() <= SILENT
+}
+
+/// The place the picture shows, from the settings as they sound now.
+pub fn Model.around_head_now(m: Model, stored: session.Device) -> AroundHeadNow {
+    let x = m.heard(stored)
+    let v = x.params
+    let quiet = m.around_head_quiet(x.id)
+    let turn = if quiet { 0.0 } else { m.around_head_turn(v) }
+    AroundHeadNow {
+        direction: around_head_wrap(v[catalog.AROUND_DIRECTION.to_u64()] + 360.0 * turn)
+        height: v[catalog.AROUND_HEIGHT.to_u64()]
+        distance: v[catalog.AROUND_DISTANCE.to_u64()]
+        quiet
+    }
+}
+
+/// The picture of Around the head, at the size it is given.
+pub fn around_head_show(mut v: ui.View<Msg>, m: Model, stored: session.Device, w: f64, h: f64) {
+    if w < 40.0 || h < 40.0 { return }
+    let now = m.around_head_now(stored)
+    let over = around_head_overhead(w, h)
+    let face_w = over.x
+    let ink = if stored.on { TEXT } else { BUTTON_EDGE }
+    let mark = if stored.on { LINK } else { BUTTON_EDGE }
+    v.stack("around-head", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        let rad = now.direction * std.f64.PI / 180.0
+        let (gaze_x, _) = std.f64.sin_cos(rad)
+        let gaze_y = std.f64.clamp(-now.height / 90.0, -1.0, 1.0)
+        // In silence the face looks ahead and draws the same picture until the sound returns.
+        let gx = if now.quiet { 0.0 } else { std.f64.clamp(gaze_x, -1.0, 1.0) }
+        let gy = if now.quiet { 0.0 } else { gaze_y }
+        around_head_paint_fill(mut v, face_w, h, gx, gy, ink)
+        around_head_paint_eyes(mut v, face_w, h, gx, gy, mark)
+        let (hx, hy) = (over.x + over.w / 2.0, over.y + over.h / 2.0)
+        around_head_dot(mut v, hx, hy, 8.0, ink)
+        let (sx, sy) = around_head_spot(now.direction, now.distance, over)
+        around_head_dot(mut v, sx, sy, 5.0, mark)
+        // Height is a small mark up or down beside the face.
+        let mid = h / 2.0
+        let lift = std.f64.clamp(now.height / 90.0, -1.0, 1.0) * (h / 2.0 - 22.0)
+        block(mut v, face_w - 8.0, mid - 1.0, 6.0, 2.0, rgb(RULE))
+        block(mut v, face_w - 7.0, mid - lift - 3.0, 4.0, 6.0, rgb(mark))
+        v.canvas_static("around", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
+            around_head_paint_face(mut c, 0.0, 0.0, face_w.to_f32(), h.to_f32(), gx.to_f32(), gy.to_f32(), rgb(ink), rgb(mark))
+            around_head_paint_above(mut c, over, rgb(ink))
+        })
+        write(mut v, "L", over.x + 4.0, over.h / 2.0 - 7.0, 12.0, 14.0, DIM_TEXT, ui.Font.sized(10.0, 0))
+        write(mut v, "R", over.x + over.w - 16.0, over.h / 2.0 - 7.0, 12.0, 14.0, DIM_TEXT, ui.Font.sized(10.0, 0))
+        write(mut v, "front", over.x + over.w / 2.0 - 16.0, 2.0, 32.0, 12.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Center))
+        let said = around_head_words(now)
+        write(mut v, said, 4.0, h - 16.0, w - 8.0, 14.0, DIM_TEXT, ui.Font.sized(10.0, 0))
+        v.describe(0, said)
+    }
+}
+
+/// What a screen reader and the line under the picture say.
+priv fn around_head_words(now: AroundHeadNow) -> str {
+    let side = if now.direction > 8.0 { "right" } else if now.direction < -8.0 { "left" } else if std.f64.abs(now.direction) > 172.0 { "behind" } else { "front" }
+    let high = if now.height > 8.0 { ", above" } else if now.height < -8.0 { ", below" } else { "" }
+    "Sound ${side}${high}, ${short_number(now.direction, 0)}°, ${short_number(now.distance, 1)} m"
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+// A plain helper: an oval, two eyes that look to the sound, never a blink and never a mouth.
+priv fn around_head_paint_face(mut c: ui.canvas.Ctx, ox: f32, oy: f32, w: f32, h: f32, gaze_x: f32, gaze_y: f32, ink: ui.Color, mark: ui.Color) {
+    let scale = std.f32.min(w, h) / 180.0
+    let gx = std.f32.clamp(gaze_x, -1.0, 1.0) * 9.0 * scale
+    let gy = std.f32.clamp(gaze_y, -1.0, 1.0) * 7.0 * scale
+    let cx = ox + w * 0.5 + gx * 0.35
+    let cy = oy + h * 0.48 + gy * 0.35
+    let rx = 58.0 * scale
+    let ry = 47.0 * scale
+    let n = AROUND_HEAD_SIDES
+    let i: u64 = 0
+    while i < n {
+        let a0 = (i.to_f32() / n.to_f32()) * 6.2831853
+        let a1 = ((i + 1).to_f32() / n.to_f32()) * 6.2831853
+        let (x0, y0) = (cx + std.f32.cos(a0) * (rx + 2.5 * scale), cy + std.f32.sin(a0) * (ry + 2.5 * scale))
+        let (x1, y1) = (cx + std.f32.cos(a1) * (rx + 2.5 * scale), cy + std.f32.sin(a1) * (ry + 2.5 * scale))
+        c.tri_solid(ui.canvas.Pt.new(cx, cy), ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y1), mark.with_alpha(0.55), 0)
+        let (bx0, by0) = (cx + std.f32.cos(a0) * rx, cy + std.f32.sin(a0) * ry)
+        let (bx1, by1) = (cx + std.f32.cos(a1) * rx, cy + std.f32.sin(a1) * ry)
+        c.tri_solid(ui.canvas.Pt.new(cx, cy), ui.canvas.Pt.new(bx0, by0), ui.canvas.Pt.new(bx1, by1), ink, 0)
+        c.line(ui.canvas.Pt.new(bx0, by0), ui.canvas.Pt.new(bx1, by1), ui.canvas.StrokeStyle { width: 1.5, ink })
+        i = i + 1
+    }
+}
+
+/// The filled oval of the face. Canvas 2D paints this rectangle; the outline stays on the canvas.
+priv fn around_head_paint_fill(mut v: ui.View<Msg>, w: f64, h: f64, gaze_x: f64, gaze_y: f64, ink: u32) {
+    let scale = std.f64.min(w, h) / 180.0
+    let gx = std.f64.clamp(gaze_x, -1.0, 1.0) * 9.0 * scale
+    let gy = std.f64.clamp(gaze_y, -1.0, 1.0) * 7.0 * scale
+    let cx = w * 0.5 + gx * 0.35
+    let cy = h * 0.48 + gy * 0.35
+    let rx = 58.0 * scale
+    let ry = 47.0 * scale
+    let _ = v.paint_rect(ui.PaintRect {
+        at: ui.Rect.new((cx - rx).to_f32(), (cy - ry).to_f32(), (2.0 * rx).to_f32(), (2.0 * ry).to_f32())
+        fill: rgb(ink)
+        radius: ry.to_f32()
+    })
+}
+
+/// Eyes that look to the sound. Canvas 2D paints these discs, which stay whole at this size.
+priv fn around_head_paint_eyes(mut v: ui.View<Msg>, w: f64, h: f64, gaze_x: f64, gaze_y: f64, mark: u32) {
+    let scale = std.f64.min(w, h) / 180.0
+    let gx = std.f64.clamp(gaze_x, -1.0, 1.0) * 9.0 * scale
+    let gy = std.f64.clamp(gaze_y, -1.0, 1.0) * 7.0 * scale
+    let cx = w * 0.5 + gx * 0.35
+    let cy = h * 0.48 + gy * 0.35
+    let ex = 23.0 * scale
+    let ey = cy + 3.0 * scale + gy * 0.4
+    for side in 0..2 {
+        let sx = cx + (if side == 0 { -ex } else { ex }) + gx * 0.55
+        around_head_dot(mut v, sx, ey, 7.0 * scale, FIELD)
+        around_head_dot(mut v, sx + gx * 0.15, ey + gy * 0.15, 3.2 * scale, mark)
+    }
+}
+
+priv fn around_head_dot(mut v: ui.View<Msg>, x: f64, y: f64, r: f64, ink: u32) {
+    if r <= 0.0 { return }
+    let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new((x - r).to_f32(), (y - r).to_f32(), (2.0 * r).to_f32(), (2.0 * r).to_f32()), fill: rgb(ink), radius: r.to_f32() })
+}
+
+/// The head in the middle and the sound as a point that can be dragged around it.
+priv fn around_head_paint_above(mut c: ui.canvas.Ctx, over: Frame, ink: ui.Color) {
+    let cx = (over.x + over.w / 2.0).to_f32()
+    let cy = (over.y + over.h / 2.0).to_f32()
+    let reach = std.f64.max(8.0, std.f64.min(over.w, over.h) / 2.0 - 14.0).to_f32()
+    c.arc(ui.canvas.Pt.new(cx, cy), reach, 0.0, 6.2831853, ui.canvas.StrokeStyle { width: 1.0, ink: rgb(RULE) })
+    c.arc(ui.canvas.Pt.new(cx, cy), 10.0 + (reach - 10.0) * around_head_far(1.0).to_f32(), 0.0, 6.2831853, ui.canvas.StrokeStyle { width: 1.0, ink: rgb(MAP_VIEW) })
+    // A short nose toward the front, so the view is read from above.
+    c.line(ui.canvas.Pt.new(cx, cy - 8.0), ui.canvas.Pt.new(cx, cy - 14.0), ui.canvas.StrokeStyle { width: 2.0, ink })
+}
+
+/// The handle of the view from above, under a point of the surface.
+pub fn Model.grab_around_head(m: Model, x: f64, y: f64) -> Grab {
+    let .Some(d) = m.dock else { return .None }
+    let .Some(found) = m.song.device(d.device) else { return .None }
+    if d.instrument || found.kind != catalog.AROUND { return .None }
+    let device = found.to_owned()
+    let .Some(c) = m.picture_plot(device) else { return .None }
+    let box_ = Frame { x: c.x - PLOT_X, y: c.y - PLOT_Y, w: c.w + PLOT_X + 8.0, h: c.h + PLOT_Y + 20.0 }
+    let over = around_head_overhead(box_.w, box_.h)
+    let ox = box_.x + over.x
+    let oy = box_.y + over.y
+    if x < ox || x > ox + over.w || y < oy || y > oy + over.h { return .None }
+    .PictureHandle { id: device.id, index: catalog.AROUND_DIRECTION }
+}
+
+/// Moves the sound on the view from above: direction and distance together.
+pub fn Model.drag_around_head(mut m: Model, id: u32, d: Drag, t: Touch) {
+    let .Some(found) = m.song.device(id) else { return }
+    let x = found.to_owned()
+    let .Some(c) = m.picture_plot(x) else { return }
+    let box_ = Frame { x: c.x - PLOT_X, y: c.y - PLOT_Y, w: c.w + PLOT_X + 8.0, h: c.h + PLOT_Y + 20.0 }
+    let over = around_head_overhead(box_.w, box_.h)
+    let local_x = t.x - box_.x - over.x
+    let local_y = t.y - box_.y - over.y
+    let local = Frame { x: 0.0, y: 0.0, w: over.w, h: over.h }
+    let (want_dir, want_dist) = around_head_from_spot(local_x, local_y, local)
+    let heard = m.heard(x)
+    let shown = m.around_head_now(x)
+    // The setting is the place at rest; a turn is taken off so the point follows the pointer.
+    let offset = shown.direction - heard.params[catalog.AROUND_DIRECTION.to_u64()]
+    let direction = around_head_wrap(want_dir - offset)
+    let distance = want_dist
+    if d.shift {
+        let old_dir = m.held_from(m.setting_control(id, catalog.AROUND_DIRECTION)) ?? heard.params[catalog.AROUND_DIRECTION.to_u64()]
+        let old_dist = m.held_from(m.setting_control(id, catalog.AROUND_DISTANCE)) ?? heard.params[catalog.AROUND_DISTANCE.to_u64()]
+        direction = around_head_wrap(old_dir + 0.1 * around_head_wrap(direction - old_dir))
+        distance = old_dist + 0.1 * (distance - old_dist)
+    }
+    if m.refuse_led(m.setting_control(id, catalog.AROUND_DIRECTION)) { return }
+    if m.refuse_led(m.setting_control(id, catalog.AROUND_DISTANCE)) { return }
+    let _ = write_setting(mut m, id, catalog.AROUND_DIRECTION, std.f64.clamp(direction, -180.0, 180.0))
+    let _ = write_setting(mut m, id, catalog.AROUND_DISTANCE, std.f64.clamp(distance, AROUND_HEAD_NEAR, AROUND_HEAD_FAR))
+}
