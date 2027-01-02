@@ -7,7 +7,7 @@ priv struct SmoothHand {
 }
 
 // Keep a short played history while this device is on the screen.
-priv fn Model.smooth_key(mut m: Model, pitch: u32, on: bool) {
+fn Model.smooth_key(mut m: Model, pitch: u32, on: bool) {
     let .Some(d) = m.dock else { return }
     if d.track != m.live_track() || !(m.song.device(d.device) is .Some(x) && x.kind == catalog.NOTE_SMOOTH) { return }
     let now = m.canon_beat()
