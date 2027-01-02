@@ -82,7 +82,7 @@ priv fn draw_head(mut v: ui.View<Msg>, m: Model, row: Row) {
         // The whole header is the handle for selecting, renaming and reordering; its controls lie above it.
         let clear = invisible(mut v)
         v.button_box("grip", t.name, .Fill, .Fill, clear, Msg.Edit { what: .Track { id } })
-        v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "${kind} ${row.ix + 1}. Enter renames it.${m.together_text(t)}${if m.song.lock_over(id) != 0 { " Locked." } else { "" }}")
+        v.describe(if chosen { ui.SELECTABLE | ui.SELECTED } else { ui.SELECTABLE }, "${kind} ${row.ix + 1}. Enter renames it.${m.together_text(t)}${if m.song.lock_over(id) != 0 { " Locked." } else { "" }}${if m.head_signs_glyph(t).contains("snowflake") { " Frozen." } else { "" }}${if m.is_apart(t) { " Only on the second output." } else { "" }}")
         v.on_input(|move e| { pointer(m, e, .Head { id }) })
         v.row("controls", ui.Box { h: px(tall), pad: ui.Insets { left: 11.0, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             v.col("lines", ui.Box { w: .Fill, h: .Fill, gap: 5.0, pad: ui.Insets { left: 0.0, top: if folded { 1.0 } else { 6.0 }, right: 8.0, bottom: 0.0 } }) { mut v =>
@@ -97,18 +97,24 @@ priv fn draw_head(mut v: ui.View<Msg>, m: Model, row: Row) {
                         v.stack("name", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                             v.decorative()
                             let hidden = if folded { m.autos_of(id).len() } else { 0 }
-                            let status = if hidden > 0 { if hidden == 1 { "1 lane" } else { "$hidden lanes" } } else if m.is_apart(t) && (!t.mute || t.kind != session.TRACK) { "2nd out" } else if t.kind != session.TRACK { kind.clone() } else if t.mute { "Muted" } else if !audible { "Silent" } else if t.frozen.is_none() { "" } else if t.plays_frozen(p.bpm) && !m.song.is_awake(t.id) { "Frozen" } else { "Live" }
-                            let room = if status.is_empty() || narrow { wide } else { wide - 42.0 }
-                            let name = if narrow && m.is_armed(id) { "R · ${t.name}" } else { t.name.clone() }
+                            let word = if hidden == 1 { "1 lane" } else if hidden > 0 { "$hidden lanes" } else if m.is_apart(t) || t.kind != session.TRACK { "" } else if t.mute { "Muted" } else if !audible { "Silent" } else if t.frozen.is_some() && !(t.plays_frozen(p.bpm) && !m.song.is_awake(id)) { "Live" } else { "" }
+                            let signs = m.head_signs_glyph(t)
+                            // The signs stand at the right. Where there is no room for a word too, they stay, and the button tells "Muted".
+                            let taken = GLYPH_ROOM * signs.len().to_f64()
+                            let worded = !narrow && !word.is_empty() && ((signs.is_empty() && word != "Muted") || wide - taken - 42.0 >= 7.0 * t.name.len().to_f64())
+                            let room = wide - taken - if worded { 42.0 } else { 0.0 }
                             let sign = if m.song.lock_over(id) != 0 { MARK_W } else { 0.0 }
                             if sign > 0.0 { lock_mark(mut v, 1.0, 7.0, rgb(TEXT)) }
-                            if !narrow {
-                                let drawing = m.hue_room(t, room - sign)
-                                if drawing > 0.0 { draw_track_hue(mut v, m, id, sign, 6.0) }
-                                sign += drawing
-                            }
-                            write(mut v, name, sign, 4.0, room - sign, 16.0, TEXT, ui.Font.sized(12.0, if chosen { ui.FACE_BOLD } else { ui.FACE_MEDIUM }))
-                            if !narrow { write(mut v, status, wide - 38.0, 5.0, 38.0, 14.0, DIM_TEXT, ui.Font.aligned(10.5, 0, .Right)) }
+                            let armed: Option<f64> = if narrow && m.is_armed(id) { .Some(sign) } else { .None }
+                            if armed.is_some() { sign += GLYPH_ROOM }
+                            let drawing = m.hue_room(t, room - sign)
+                            let named = sign + drawing
+                            write(mut v, t.name, named, 4.0, room - named, 16.0, TEXT, ui.Font.sized(12.0, if chosen { ui.FACE_BOLD } else { ui.FACE_MEDIUM }))
+                            if worded { write(mut v, word, wide - taken - 38.0, 5.0, 38.0, 14.0, DIM_TEXT, ui.Font.aligned(10.5, 0, .Right)) }
+                            // After the texts, which would be lost behind elements of their own.
+                            if armed is .Some(x) { placed(mut v, "armed", x, 6.0) { mut v => icon(mut v, "icon", "record on", 12.0, TEXT) } }
+                            if drawing > 0.0 { placed(mut v, "kind", sign, 5.0) { mut v => icon(mut v, "icon", m.track_glyph(t), 14.0, DIM_TEXT) } }
+                            for i in 0..signs.len() { let glyph = signs[i]; placed(mut v, glyph, wide - taken + 2.0 + GLYPH_ROOM * i.to_f64(), 5.0) { mut v => icon(mut v, "icon", glyph, 14.0, DIM_TEXT) } }
                         }
                         if !m.reduced() { icon_button(mut v, "menu", "${t.name} menu", .Caret, .Bare, 18.0, 24.0, false, Msg.Open { menu: .Track { id } }) }
                     }
@@ -137,6 +143,16 @@ priv fn draw_head(mut v: ui.View<Msg>, m: Model, row: Row) {
             meter(mut v, m, 2 + 2 * row.ix, tall)
         }
     }
+}
+
+// What is so about a track besides its switches: that it plays its frozen sound, is heard only on the second output, or is set together
+// with others.
+priv fn Model.head_signs_glyph(m: Model, t: session.Track) -> Vec<str> {
+    let out: Vec<str> = []
+    if t.joined.is_some() { out.push("link") }
+    if m.is_apart(t) { out.push("headphones") }
+    if t.plays_frozen(m.song.project().bpm) && !m.song.is_awake(t.id) { out.push("snowflake") }
+    out
 }
 
 priv fn mute_button(mut v: ui.View<Msg>, t: session.Track) {
@@ -185,7 +201,7 @@ priv fn fold_button(mut v: ui.View<Msg>, m: Model, t: session.Track, folded: boo
         let style = button_style(mut v, .Bare, false, ui.Font.sized(0.0, 0))
         v.button_box("press", if folded { "Open ${t.name}" } else { "Fold ${t.name}" }, .Fill, .Fill, style, Msg.Fold { id })
         v.on_input(|move e| { pointer(m, e, .Fold { id }) })
-        icon_at(mut v, if folded { .Open } else { .Fold }, 18.0, 24.0, DIM_TEXT)
+        icon_within(mut v, if folded { "chevron-right" } else { "chevron-down" }, 18.0, 24.0, 12.0, DIM_TEXT)
     }
 }
 
@@ -194,7 +210,8 @@ priv fn draw_main(mut v: ui.View<Msg>, m: Model) {
     v.stack("main", ui.Box { h: px(MAIN_H), style: panel }) { mut v =>
         block(mut v, 0.0, 0.0, m.heads_w(), 1.0, rgb(RULE))
         block(mut v, 0.0, 1.0, 7.0, MAIN_H - 1.0, rgb(DIM_TEXT))
-        write(mut v, "Main", 14.0, 15.0, 34.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+        write(mut v, "Main", 14.0, 22.0, 34.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD))
+        placed(mut v, "glyph", 20.0, 7.0) { mut v => icon(mut v, "icon", "speaker", 14.0, DIM_TEXT) }
         let pad = ui.Insets { left: 0.0, top: 1.0, right: 0.0, bottom: 0.0 }
         v.row("controls", ui.Box { h: .Fill, gap: 8.0, align: .Center, pad }) { mut v =>
             let clear = invisible(mut v)

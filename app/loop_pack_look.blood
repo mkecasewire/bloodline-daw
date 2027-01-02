@@ -63,10 +63,19 @@ priv fn pack_table(mut v: ui.View<Msg>, m: Model, list: Vec<PackLoop>, actual: V
     }
     let table = poraui.Collection.new(move items, .Multiple)
     table.selected = poraui.core.SelectedKeys.from_keys(on, .Multiple)
+    if m.loop_pack.row is .Some(i) && i < ids.len() {
+        let none: ui.Cmds<Msg> = ui.Cmds.new()
+        let _ = table.apply(.Focus { index: i }, mut none)
+    }
     let cols = [poraui.TableColumn { title: "File in ZIP", sortable: false }, poraui.TableColumn { title: "Bars", width: px(154.0), sortable: false }]
     v.row("loops", ui.Box { h: px(54.0 + PACK_ROW_H * PACK_ROWS.to_f64()), gap: 6.0 }) { mut v =>
         poraui.table(mut v, "files", table, cols, theme, poraui.ListBox { width: px(378.0), rows: PACK_ROWS, row_height: PACK_ROW_H.to_f32(), disabled: running }) { event =>
-            if event is .Pick { index } && index < ids.len() { pack_msg(.Toggle { id: ids[index] }) } else { pack_msg(.Stay) }
+            match event {
+                .Pick { index } if index < ids.len() => pack_msg(.Toggle { id: ids[index] })
+                .Focus { index, header } if !header => pack_msg(.Row { place: index, target: .None })
+                .Navigate { index, target, .. } => pack_msg(.Row { place: index, target: .Some(target) })
+                _ => pack_msg(.Stay)
+            }
         }
         v.col("actions", ui.Box { w: px(248.0) }) { mut v =>
             v.row("heading", ui.Box { h: px(44.0), align: .Center }) { mut v =>

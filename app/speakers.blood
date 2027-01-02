@@ -601,13 +601,13 @@ pub fn apply_speaker_plan(mut song: session.Session, plan: SpeakerPlan) -> bool 
 }
 
 priv fn apply_speakers(mut m: Model) {
-    if m.speakers.listens { return }
+    if m.speakers.listens { m.notice = "Still listening to the clips. Wait until it finishes."; return }
     let .Some(plan) = m.speakers.plan.clone() else { return }
     let ok = apply_speaker_plan(mut m.song, plan)
     end_speakers(mut m)
     if ok {
         m.level_lines = true
-        m.notice = "Speakers evened out. Drag the level lines to adjust, or press Ctrl+Z to undo."
+        m.notice = "Speakers evened out. Select a clip to drag its level line, or press Ctrl+Z to undo."
     } else {
         m.notice = "No speech clips needed changes."
     }

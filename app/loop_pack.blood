@@ -38,6 +38,8 @@ pub enum LoopPackMsg {
     Track { id: u32 }
     Hear { id: u32 }
     Page { next: bool }
+    /// The focus is on a row of those that show, or moves to it.
+    Row { place: u64, target: Option<ui.Id> }
     All { on: bool }
     Effects { on: bool }
     /// Tails go into the beginning, or are cut.
@@ -62,6 +64,8 @@ pub struct LoopPack {
     // The ids that stay out.
     priv out: Vec<u32> = []
     priv top: u64 = 0
+    /// The row with the focus, counted from the first that shows.
+    priv row: Option<u64> = .None
     priv seams: Vec<u32> = []
     pub effects: bool = true
     pub fold: bool = true
@@ -244,7 +248,7 @@ pub fn Model.on_loop_pack(mut m: Model, msg: LoopPackMsg) {
     let running = m.loop_pack.run is .Running
     m.stale = true
     if !(msg is .Open | .Close) { m.menu = .LoopPack }
-    if !running && !(msg is .Start | .Stop | .Stay) { m.loop_pack.run = .Idle; m.loop_pack.note = "" }
+    if !running && !(msg is .Start | .Stop | .Stay | .Row { .. }) { m.loop_pack.run = .Idle; m.loop_pack.note = "" }
     if !running && msg is .Open | .From { .. } | .Effects { .. } | .Fold { .. } { m.loop_pack.seams.clear() }
     match msg {
         .Open => {
@@ -257,6 +261,7 @@ pub fn Model.on_loop_pack(mut m: Model, msg: LoopPackMsg) {
         .Stop => if running { m.ask(EFF_LOOP_PACK, -1.0) }
         .Close => m.menu = .None
         .Stay => ()
+        .Row { place, target } => { m.loop_pack.row = .Some(place); if target is .Some(at) { m.access.focus = .Some(at) } }
         .Start => if !running { m.start_loop_pack() }
         _ if running => ()
         .From { from } => { m.loop_pack.from = from; m.loop_pack.top = 0; m.loop_pack.out.clear() }

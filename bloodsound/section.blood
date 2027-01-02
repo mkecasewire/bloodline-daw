@@ -14,6 +14,8 @@ struct SectionKey {
 struct SectionSeat {
     chair: BrsChair
     voice: Stream<Engine>
+    // Whether the voice is prepared.
+    ready: bool = false
     left: f32
     right: f32
     source: SectionKey = SectionKey {}
@@ -31,19 +33,38 @@ struct LiveSection {
     changed: bool = false
 }
 
+// Makes a part of one chair after the other. False when all are ready.
+fn LiveSection.open_section_step(mut s: LiveSection, rate: SampleRate, mut w: HornWarm) -> bool {
+    for seat in mut s.seats {
+        if seat.ready { continue }
+        let spec = seat.voice.spec
+        if seat.voice.play.warm_step(spec, mut w) { return true }
+        seat.voice.play.prepare(spec)
+        seat.voice.reset(spec.seed)
+        seat.ready = true
+        return true
+    }
+    let chairs = brs_chairs()
+    let i = s.seats.len()
+    if i == chairs.len() { return false }
+    let chair = chairs[i]
+    let patch = brs_chair_patch(chair)
+    patch.chain = cat_strip_reverb(patch.chain)
+    // A single slurring slot has no spare voices for steals or overlapping release tails.
+    patch.plan = .Strings(StringSet { count: 1 })
+    patch.tuning_hz = (440.0 * std.f64.pow(2.0, chair.detune_c / 1200.0)).to_f32()
+    let spec = StreamSpec { rate, seed: chair.id.to_u64() + 1, trace_s: 0.0 }
+    let voice = Stream { play: Engine.new(move patch), spec, frame: 0, bpm: 120.0, out: StereoBlock {} }
+    let pan = (chair.pan + 1.0) * 0.25 * std.f32.PI
+    let gain = chair.gain * 1.75
+    s.seats.push(SectionSeat { chair, voice, left: std.f32.cos(pan) * gain, right: std.f32.sin(pan) * gain })
+    true
+}
+
 fn open_section(rate: SampleRate, mut into: Vec<LiveSection>) -> bool {
     let section = LiveSection {}
-    for chair in brs_chairs() {
-        let patch = brs_chair_patch(chair)
-        patch.chain = cat_strip_reverb(patch.chain)
-        // A single slurring slot has no spare voices for steals or overlapping release tails.
-        patch.plan = .Strings(StringSet { count: 1 })
-        patch.tuning_hz = (440.0 * std.f64.pow(2.0, chair.detune_c / 1200.0)).to_f32()
-        let voice = Stream.open(Engine.new(move patch), StreamSpec { rate, seed: chair.id.to_u64() + 1, trace_s: 0.0 }) catch { RateError { .. } => return false }
-        let pan = (chair.pan + 1.0) * 0.25 * std.f32.PI
-        let gain = chair.gain * 1.75
-        section.seats.push(SectionSeat { chair, voice, left: std.f32.cos(pan) * gain, right: std.f32.sin(pan) * gain })
-    }
+    let w = HornWarm {}
+    while section.open_section_step(rate, mut w) {}
     into.push(move section)
     true
 }

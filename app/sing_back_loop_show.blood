@@ -1,0 +1,150 @@
+/// The picture of Sing back: a drop for the note that it holds, and its overtones, which grow out of it as loud as they sound.
+/// The engine reports what sounds about 30 times a second (`fx.Device.sung`). Nothing moves between two reports.
+namespace app;
+
+/// What each multiple of a note is called, beginning with the note. The first three are the choices of **Which overtone**.
+priv const SING_BACK_NAMES: [str; 5] = ["Itself", "Octave", "Fifth above it", "Two octaves", "Third above that"]
+/// The quietest level that is drawn, in dB. A fade falls by as much in the time of **Fade out**.
+priv const SING_BACK_LOW: f64 = -60.0
+/// Cents that Wild moves the note at most.
+priv const SING_BACK_TREMBLE: f64 = 12.0
+/// Where the overtones stand: right or left of the note, and above or below it.
+priv const SING_BACK_SIDES: [(f64, f64); 4] = [(1.0, -1.0), (-1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+
+/// Whether these are the numbers of `fx.Device.sung`.
+priv fn sing_back_numbers(more: [f32]) -> bool {
+    more.len() == fx.SUNG && more[0] >= 0.0 && more[0] <= 2.0 && more[1] >= 0.0 && more[1] <= 20000.0 && more[2].abs() <= 50.0
+        && more[3] >= 0.0 && more[3] <= 5.0 && more[4..].all({ x => x >= 0.0 && x <= 2.0 })
+}
+
+/// What Sing back does now.
+pub struct SingBackShown {
+    /// The frequency of the held note, 0 without one.
+    pub hz: f64 = 0.0
+    pub fades: bool = false
+    /// The multiple that it climbs to: 1 while it stays itself.
+    pub goal: u64 = 1
+    /// How far Wild moves the pitch now, from -1 to 1.
+    pub tremble: f64 = 0.0
+    /// The size of the drop, from 0 for silence to 1.
+    pub size: f64 = 0.0
+    /// The share that each of the multiples 2 to 5 has in the sound, as a size from 0 to 1.
+    pub grown: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+}
+
+/// What the open Sing back holds, from the engine's last report.
+pub fn Model.sing_back_shown(m: Model, x: session.Device) -> SingBackShown {
+    let e = m.effect_meters
+    if !x.on || e.device != x.id || x.kind != catalog.SINGBACK || e.sung.len() != fx.SUNG || e.sung[0] == 0.0 { return SingBackShown {} }
+    let levels = [y.to_f64() for y in e.sung[4..]]
+    let sum: f64 = 0.0
+    for y in levels { sum += y }
+    let size = std.f64.clamp(1.0 - db_of(sum) / SING_BACK_LOW, 0.0, 1.0)
+    if size == 0.0 { return SingBackShown {} }
+    let grown: [f64; 4] = [0.0, 0.0, 0.0, 0.0]
+    for i in 0..4u64 { grown[i] = size * std.f64.sqrt(levels[i + 1] / sum) }
+    SingBackShown {
+        hz: e.sung[1].to_f64(), fades: e.sung[0] == 2.0, goal: std.num.clamp(e.sung[3].to_u64(), 1, 5)
+        tremble: std.f64.clamp(e.sung[2].to_f64() / SING_BACK_TREMBLE, -1.0, 1.0), size, grown
+    }
+}
+
+/// The name of the note that is a multiple of a frequency.
+pub fn Model.sing_back_note(m: Model, hz: f64, multiple: u64) -> str {
+    m.pitch_text(std.f64.clamp(std.f64.round(hz_key(std.f64.max(1.0, hz * multiple.to_f64()))), 0.0, 127.0).to_i32())
+}
+
+/// What the picture says in words.
+pub fn Model.sing_back_words(m: Model, x: session.Device) -> str {
+    if !x.on { return "Sing back is off" }
+    let now = m.sing_back_shown(x)
+    if now.hz > 0.0 {
+        let note = m.sing_back_note(now.hz, 1)
+        if now.fades { return "Letting go of $note" }
+        return if now.goal > 1 { "Holding $note, climbing to ${m.sing_back_note(now.hz, now.goal)}" } else { "Holding $note" }
+    }
+    if x.params[catalog.SING_BACK_HOLD.to_u64()] == 0.0 { return "Hold is at 0, so nothing is held" }
+    if x.params[catalog.SING_BACK_ONLY_PEDAL.to_u64()] != 0.0 && x.params[catalog.SING_BACK_PEDAL.to_u64()] == 0.0 { return "Waiting for the pedal" }
+    "Play one note and let it ring"
+}
+
+// Drawing
+
+/// Draws what Sing back does in a box of this size.
+pub fn draw_sing_back(mut v: ui.View<Msg>, m: Model, stored: session.Device, w: f64, h: f64) {
+    let x = m.heard(stored)
+    let now = m.sing_back_shown(x)
+    let words = m.sing_back_words(x)
+    let calm = m.prefs.calm
+    let ink = rgb(if x.on { LINK } else { BUTTON_EDGE })
+    let high = h - 22.0
+    let (cx, cy) = (w / 2.0, high / 2.0)
+    let most = std.f64.max(6.0, std.f64.min(w, high) * 0.2)
+    let small = 0.62 * most
+    // A name of 13 stands over or under the outer drops.
+    let (far_x, far_y) = (std.f64.min(0.34 * w, 3.4 * most), high / 2.0 - small - 17.0)
+    // Before a note is held, the chosen overtone has its name already. By chance it has none.
+    let chosen = x.params[catalog.SING_BACK_OVERTONE.to_u64()].to_u64() + 1
+    let goal = if now.hz > 0.0 { now.goal } else if chosen < 4 { chosen } else { 1 }
+    for i in 0..4u64 {
+        if goal != i + 2 { continue }
+        let (right, down) = SING_BACK_SIDES[i]
+        let name = if now.hz > 0.0 { "${SING_BACK_NAMES[i + 1]}, ${m.sing_back_note(now.hz, goal)}" } else { SING_BACK_NAMES[i + 1] }
+        let wide = std.f64.min(130.0, w - 8.0)
+        let y = if down < 0.0 { 3.0 } else { high - 15.0 }
+        write(mut v, name, std.f64.clamp(cx + right * far_x - wide / 2.0, 4.0, w - wide - 4.0), y, wide, 13.0, if now.hz > 0.0 { TEXT } else { DIM_TEXT }, ui.Font.aligned(10.0, ui.FACE_SEMIBOLD, .Center))
+    }
+    write(mut v, words, 4.0, h - 18.0, w - 8.0, 14.0, TEXT, ui.Font.aligned(11.0, 0, .Center))
+    v.canvas_static("drops", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
+        let ring = ui.canvas.StrokeStyle { width: 1.0, ink: rgb(SOFT_RULE) }
+        c.arc(ui.canvas.Pt.new(cx.to_f32(), cy.to_f32()), most.to_f32(), 0.0, std.f32.TAU, ring)
+        for (right, down) in SING_BACK_SIDES { c.arc(ui.canvas.Pt.new((cx + right * far_x).to_f32(), (cy + down * far_y).to_f32()), small.to_f32(), 0.0, std.f32.TAU, ring) }
+        if now.size <= 0.0 { return }
+        let r = most * now.size
+        let shake = if calm { 0.0 } else { 0.12 * most * now.tremble }
+        sing_back_disc(mut c, cx + shake, cy, r, ink)
+        for i in 0..4u64 {
+            let (right, down) = SING_BACK_SIDES[i]
+            let k = now.grown[i]
+            // With less motion it grows in its place.
+            let way = if calm { 1.0 } else { k }
+            let (ox, oy) = (cx + way * right * far_x - shake, cy + way * down * far_y)
+            if !calm { sing_back_gooey_menu(mut c, (cx + shake, cy, r), (ox, oy, small * k), k, ink) }
+            sing_back_disc(mut c, ox, oy, small * k, ink)
+        }
+    })
+    // The name of the note lies on its drop, once there is room for it.
+    if now.hz > 0.0 && now.size * most >= 15.0 {
+        v.stack("note", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            v.decorative()
+            write(mut v, m.sing_back_note(now.hz, 1), cx - 18.0, cy - 7.0, 36.0, 14.0, ON_LINK, ui.Font.aligned(11.0, ui.FACE_SEMIBOLD, .Center))
+        }
+    }
+}
+
+// A filled circle, as a line as wide as it is.
+priv fn sing_back_disc(mut c: ui.canvas.Ctx, x: f64, y: f64, r: f64, ink: ui.Color) {
+    if r < 0.25 { return }
+    c.arc(ui.canvas.Pt.new(x.to_f32(), y.to_f32()), 0.0, 0.0, std.f32.TAU, ui.canvas.StrokeStyle { width: (2.0 * r).to_f32(), ink })
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi: the neck of `gooey_menu`, here between two drops of any size and place.
+// It has circles side by side instead of triangles, because our drawing on Canvas 2D has no triangles. All have one solid colour,
+// so there are no seams.
+priv fn sing_back_gooey_menu(mut c: ui.canvas.Ctx, from: (f64, f64, f64), to: (f64, f64, f64), progress: f64, ink: ui.Color) {
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1)
+    let apart = std.f64.hypot(dx, dy)
+    // Its first and last circle touch the drops from inside.
+    let (begin, end) = (0.5 * from.2, apart - 0.5 * to.2)
+    if to.2 < 0.25 || end <= begin { return }
+    // The further the drop has gone, the thinner the waist.
+    let waist = std.f64.min(from.2, to.2) * (28.0 - 16.0 * progress) / 66.0
+    let n = std.num.clamp(std.f64.ceil((end - begin) / 1.5).to_u64(), 2, 48)
+    for i in 0..n + 1 {
+        let t = i.to_f64() / n.to_f64()
+        let side = 2.0 * t - 1.0
+        let shoulder = 0.5 * if side < 0.0 { from.2 } else { to.2 }
+        let at = (begin + (end - begin) * t) / apart
+        sing_back_disc(mut c, from.0 + dx * at, from.1 + dy * at, waist + std.f64.max(0.0, shoulder - waist) * side * side, ink)
+    }
+}
