@@ -104,16 +104,21 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     }
     if values.len() < WATCHED { return false }
     let x = found.to_owned()
-    // What Phase fit heard, or the place in the round, and what a gate did come behind the others, and so do the bands of a Vocoder, and where a rotating speaker points, and what Sing back holds. Bad line adds whether a packet was missing, and so does the frequency that Wooden body takes out.
+    // What each effect writes behind the others, see `Engine.read_watch`.
     let line = x.kind == catalog.BADLINE && values.len() == WATCHED + 1
     let more = values[WATCHED..]
     let gate = x.kind == catalog.GATE && more.len() == 2
-    if !more.is_empty() && !gate && !(goes_round(x.kind) && values.len() == WATCHED + 1) && !(x.kind == catalog.PHASEFIT && more.len() == fx.PHASE_HEARD)
-        && !(x.kind == catalog.VOCODER && values.len() == WATCHED + fx.VOCODER_SHOWN)
-        && !(x.kind == catalog.ROTARY && rotary_numbers(values[WATCHED..]))
-        && !(x.kind == catalog.SINGBACK && sing_back_numbers(values[WATCHED..]))
-        && !(x.kind == catalog.BODY && values.len() == WATCHED + 1 && values[WATCHED] >= 0.0) { return false }
-    if gate && !(more[0] >= 0.0 && more[0] <= 1.0e6 && more[1] >= 0.0 && more[1] <= 1.0) && !line { return false }
+    let fits = match x.kind {
+        catalog.PHASEFIT => more.len() == fx.PHASE_HEARD
+        catalog.VOCODER => more.len() == fx.VOCODER_SHOWN
+        catalog.ROTARY => rotary_numbers(more)
+        catalog.SINGBACK => sing_back_numbers(more)
+        catalog.GATE => gate && more[0] >= 0.0 && more[0] <= 1.0e6 && more[1] >= 0.0 && more[1] <= 1.0
+        catalog.BODY => more.len() == 1 && more[0] >= 0.0
+        catalog.BADLINE | catalog.CHORUS | catalog.FLANGER | catalog.PHASER => more.len() == 1
+        _ => false
+    }
+    if !more.is_empty() && !fits { return false }
     for y in values[..WATCHED] { if !(y.abs() <= 1000.0) { return false } }
     for y in values[WATCHED..] { if !y.is_finite() { return false } }
     let settings = x.params.clone()

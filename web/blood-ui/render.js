@@ -250,55 +250,6 @@ function readClipSlot(clips, clipCount, slot) {
   return { rect: [x, y, cw, ch], radii }
 }
 
-// Bloodline: Canvas 2D had no triangle path, so a filled mesh never reached the page.
-function paintTriangles2d(ctx, frame, wantOverlay, scale) {
-  const count = validCount(frame.tris, frame.triCount, STRIDE.tri)
-  if (!count) return
-  const data = new DataView(frame.tris.buffer, frame.tris.byteOffset, count * STRIDE.tri)
-  const fbClipCount = validCount(frame.clips, frame.clipCount, STRIDE.clip)
-  ctx.save()
-  try {
-    reset2dPaintState(ctx)
-    ctx.lineJoin = 'miter'
-    ctx.lineCap = 'butt'
-    const hair = 1 / Math.max(scale, 1)
-    for (let i = 0; i < count; i++) {
-      const p = i * STRIDE.tri
-      const flags = data.getUint32(p + 52, true)
-      if (!!(flags & QUAD_OVERLAY) !== wantOverlay) continue
-      const ax = data.getFloat32(p, true), ay = data.getFloat32(p + 4, true)
-      const bx = data.getFloat32(p + 8, true), by = data.getFloat32(p + 12, true)
-      const cx = data.getFloat32(p + 16, true), cy = data.getFloat32(p + 20, true)
-      if (![ax, ay, bx, by, cx, cy].every(Number.isFinite)) continue
-      const ink = decodePremulColor(data, p + 24)
-      if (ink === 'transparent') continue
-      const clipIx = data.getUint32(p + 48, true)
-      ctx.save()
-      try {
-        if (clipIx !== NO_CLIP) {
-          const c = readClipSlot(frame.clips, fbClipCount, clipIx)
-          clip(ctx, c.rect, c.radii)
-        }
-        ctx.beginPath()
-        ctx.moveTo(ax, ay)
-        ctx.lineTo(bx, by)
-        ctx.lineTo(cx, cy)
-        ctx.closePath()
-        ctx.fillStyle = ink
-        ctx.fill()
-        // Same ink on the edge closes the hairline that two fills can leave.
-        ctx.strokeStyle = ink
-        ctx.lineWidth = hair
-        ctx.stroke()
-      } finally {
-        ctx.restore()
-      }
-    }
-  } finally {
-    ctx.restore()
-  }
-}
-
 function clip(ctx, [x, y, w, h], radii = null) {
   if (x === 0 && y === 0 && w === 0 && h === 0) return 'none'
   const cw = finiteNonNeg(w)
@@ -1413,9 +1364,7 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
       target.setTransform(scale, 0, 0, scale, 0, 0)
       if (clear) target.clearRect(0, 0, w, h)
       if (layer !== 'overlay' && baseShapeCount > 0) composite2dLayer(target, false)
-      if (layer !== 'overlay') paintTriangles2d(target, frame, false, scale)
       if (layer !== 'base' && ovShapeCount > 0) composite2dLayer(target, true)
-      if (layer !== 'base') paintTriangles2d(target, frame, true, scale)
     }
     if (ovCtx) {
       const baseRuns = baseInk ? scanRuns(frame.runs, false) : null
@@ -1434,7 +1383,6 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
         baseInk.clearRect(0, 0, w, h)
         const baseRunBuckets = bucketRunsByBand(frame.runs, false, baseRuns)
         composite2dLayer(baseInk, false, baseRuns, baseRunBuckets)
-        paintTriangles2d(baseInk, frame, false, scale)
       } else {
         drawShapes2dLayer(ctx, 'base', true)
         baseDirty = whole.hasBase
@@ -1452,7 +1400,6 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
         overlayInk.clearRect(0, 0, w, h)
         const ovRunBuckets = bucketRunsByBand(frame.runs, true, ovRuns)
         composite2dLayer(overlayInk, true, ovRuns, ovRunBuckets)
-        paintTriangles2d(overlayInk, frame, true, scale)
       } else {
         const hasOv = whole.hasOv
         if (hasOv || overlayDirty) {
@@ -1470,7 +1417,7 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
     const crossLayer = crossesLayer(baseRuns, ovShapeCount)
     if (!baseInk) {
       drawShapes2dLayer(ctx, 'all', true)
-      baseDirty = (baseShapeCount + ovShapeCount + validCount(frame.tris, frame.triCount, STRIDE.tri)) > 0
+      baseDirty = (baseShapeCount + ovShapeCount) > 0
       return false
     }
     if (showShapes && showLabels && (baseInterleave || ovInterleave || crossLayer)) {
@@ -1484,12 +1431,10 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
       const baseRunBuckets = bucketRunsByBand(frame.runs, false, baseRuns)
       const ovRunBuckets = bucketRunsByBand(frame.runs, true, ovRuns)
       composite2dLayer(baseInk, false, baseRuns, baseRunBuckets)
-      paintTriangles2d(baseInk, frame, false, scale)
       composite2dLayer(baseInk, true, ovRuns, ovRunBuckets)
-      paintTriangles2d(baseInk, frame, true, scale)
     } else {
       drawShapes2dLayer(ctx, 'all', true)
-      baseDirty = (baseShapeCount + ovShapeCount + validCount(frame.tris, frame.triCount, STRIDE.tri)) > 0
+      baseDirty = (baseShapeCount + ovShapeCount) > 0
       labels(baseInk, frame.runs, w, h, scale, 'all', true)
     }
     return baseInterleave || ovInterleave || crossLayer
@@ -1502,15 +1447,6 @@ export async function renderer(back, fail, overlay = null, problems) { // Bloodl
     const [field, pointerFocus] = suppressionTargets(frame)
     const quads = scanQuads(frame.quads, validCount(frame.quads, frame.count, STRIDE.quad), clips, field, pointerFocus)
     const strokes = scanStrokes(frame.strokes, validCount(frame.strokes, frame.strokeCount, STRIDE.stroke), clips)
-    const triCount = validCount(frame.tris, frame.triCount, STRIDE.tri)
-    let baseTris = 0, ovTris = 0
-    if (triCount) {
-      const triData = new DataView(frame.tris.buffer, frame.tris.byteOffset, triCount * STRIDE.tri)
-      for (let i = 0; i < triCount; i++) {
-        if (triData.getUint32(i * STRIDE.tri + 52, true) & QUAD_OVERLAY) ovTris++
-        else baseTris++
-      }
-    }
     const tris = validCount(frame.tris, frame.triCount, STRIDE.tri)
     let baseTris = 0, ovTris = 0
     if (tris) {

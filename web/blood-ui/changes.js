@@ -127,16 +127,6 @@ function strokeBox(floats, words, i) {
   return [left, top, right + pad - left, bottom + pad - top]
 }
 
-/** The box around a triangle, with a pixel for the edge that closes a seam. */
-function triBox(floats, i) {
-  const at = i * TRI_WORDS
-  const left = Math.min(floats[at], floats[at + 2], floats[at + 4]) - 1
-  const top = Math.min(floats[at + 1], floats[at + 3], floats[at + 5]) - 1
-  const right = Math.max(floats[at], floats[at + 2], floats[at + 4]) + 1
-  const bottom = Math.max(floats[at + 1], floats[at + 3], floats[at + 5]) + 1
-  return [left, top, right - left, bottom - top]
-}
-
 /** The box around a triangle, with a pixel of room for its smooth edge. */
 function triBox(floats, i) {
   const at = i * TRI_WORDS
@@ -182,7 +172,7 @@ function runSum(r, words) {
 
 /** For each square of the page a number made from everything in it, in order, or null when something has no clear place. */
 function cells(frame, layer, columns, rows, scale) {
-  const { quads, strokes, tris, runs, tris } = frame
+  const { quads, strokes, tris, runs } = frame
   const sums = new Int32Array(columns * rows)
   const add = (sum, x, y, w, h) => {
     if (!Number.isFinite(x + y + w + h)) return false
@@ -198,7 +188,6 @@ function cells(frame, layer, columns, rows, scale) {
     return sum
   }
   const floats = new Float32Array(quads.buffer), lines = new Float32Array(strokes.buffer)
-  const corners = tris ? new Float32Array(tris.buffer) : null
   for (const i of frame.quadsOf[layer]) {
     const at = i * WORDS, r = at + QUAD.rect / 4
     // What reaches out of its box is painted with every part, so all of the page depends on it.
@@ -207,9 +196,6 @@ function cells(frame, layer, columns, rows, scale) {
     if (!placed) return null
   }
   for (const i of frame.strokesOf[layer]) if (!add(sumOf(strokes, i * STROKE_WORDS, STROKE_WORDS), ...strokeBox(lines, strokes, i))) return null
-  if (corners && frame.trisOf) {
-    for (const i of frame.trisOf[layer]) if (!add(sumOf(tris, i * TRI_WORDS, TRI_WORDS), ...triBox(corners, i))) return null
-  }
   const corners = tris ? new Float32Array(tris.buffer) : new Float32Array(0)
   for (const i of frame.trisOf?.[layer] ?? []) if (!add(sumOf(tris, i * TRI_WORDS, TRI_WORDS), ...triBox(corners, i))) return null
   const words = new Float32Array(17)
@@ -287,7 +273,6 @@ export function createChanges(now = () => performance.now()) {
         quadsOf: sorted(count, (i) => quads[i * WORDS + QUAD.flags / 4] & QUAD_OVERLAY),
         trisOf: sorted(triCount, (i) => tris[i * TRI_WORDS + TRI.flags / 4] & QUAD_OVERLAY),
         strokesOf: sorted(strokeCount, (i) => strokes[i * STROKE_WORDS + STROKE.meta / 4 + 2] & QUAD_OVERLAY),
-        trisOf: sorted(triCount, (i) => tris[i * TRI_WORDS + 13] & QUAD_OVERLAY),
         runsOf: sorted(runs.length, (i) => runs[i].overlay),
       }
       // Never the array that `last` holds now: after `forget` it would be written over, and the next change would not be seen.
@@ -315,10 +300,6 @@ export function createChanges(now = () => performance.now()) {
         const run = (list, items) => (at) => {
           const { x, y, w, h } = list[items[at]]
           return region.add(x, y, w, h, scale)
-        }
-        const tri = (words, items) => {
-          const floats = new Float32Array(words.buffer)
-          return (at) => region.add(...triBox(floats, items[at]), scale)
         }
         const differ = (name, same, box) => {
           const was = before[name + 'Of'][layer], is = last[name + 'Of'][layer]
@@ -361,13 +342,10 @@ export function createChanges(now = () => performance.now()) {
       const filled = last.trisOf[layer].filter((i) => touches(...triBox(corners, i)))
       const lines = new Float32Array(strokes.buffer)
       const drawn = last.strokesOf[layer].filter((i) => touches(...strokeBox(lines, strokes, i)))
-      const corners = new Float32Array(tris.buffer)
-      const faces = last.trisOf[layer].filter((i) => touches(...triBox(corners, i)))
       return {
         ...frame, runs: last.runsOf[layer].map((i) => runs[i]).filter((r) => touches(r.x, r.y, r.w, r.h)),
         quads: pick(quads, some, WORDS), count: some.length, tris: pick(tris, filled, TRI_WORDS), triCount: filled.length,
         strokes: pick(strokes, drawn, STROKE_WORDS), strokeCount: drawn.length,
-        tris: pick(tris, faces, TRI_WORDS), triCount: faces.length,
       }
     },
   }

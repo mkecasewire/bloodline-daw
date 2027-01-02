@@ -432,10 +432,10 @@ fn Model.open_sounds_on(mut m: Model, d: Dock) {
     m.browse.window = m.face.front
     m.browse.lifted = false
     m.browse.loses_layers = m.layers_lose(d.track)
-    if m.browse.group == LAYERED_SOUNDS && m.layered_now(d.track) is .Some(of) { now = .Some(of) }
     m.browse.dock = d
     m.note_work()
     let now: Option<SoundOf> = if m.song.device(d.device) is .Some(found) { m.sound_of(found.to_owned()) } else { .None }
+    if m.browse.group == LAYERED_SOUNDS && m.layered_now(d.track) is .Some(of) { now = .Some(of) }
     m.browse.on = d.track
     m.browse.before = m.dock
     m.browse.adds = d.track == 0
