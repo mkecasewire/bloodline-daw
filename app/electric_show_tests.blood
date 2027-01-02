@@ -1,0 +1,17 @@
+namespace app;
+
+test "electric tines show ten keys, keep a soft hit cool and stop on release" {
+    let r = keys_face_rig(catalog.PIANO)
+    let .Some(found) = r.m.song.device(edited(r)) else { assert false; return }
+    let x = found.to_owned()
+    let .Some(d) = r.m.dock else { assert false; return }
+    r.m.picked = []
+    r.m.track = .Some(d.track)
+    r.m.live_play.velocity = 0.2
+    for pitch in 60..70u64 { r.m.live_play.held[pitch] = true }
+    let levels = r.m.tine_levels(x)
+    assert levels[60] == 0.2 && levels[69] == 0.2 && levels[70] == 0.0
+    assert tine_warmth(levels[60]) == 0.0 && tine_warmth(1.0) == 1.0
+    r.m.live_play.held[60] = false
+    assert r.m.tine_levels(x)[60] == 0.0 && r.m.tine_levels(x)[61] > 0.0
+}
