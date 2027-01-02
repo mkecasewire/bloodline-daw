@@ -650,10 +650,10 @@ priv fn roll_menu(mut v: ui.View<Msg>, x: f64, y: f64, w: f64, rows: u64, body: 
 }
 
 priv fn roll_choice(mut v: ui.View<Msg>, i: u64, label: str, w: f64, on: bool, move msg: Msg) {
-    let glyph = choice_glyph(msg)
+    let symbol = choice_glyph(msg)
     v.stack_ix(i, ui.Box { w: px(w), h: px(MENU_ITEM_H) }) { mut v =>
         item(mut v, "item", label, w, on, move msg)
-        if !glyph.is_empty() {
+        if symbol is .Some(glyph) {
             v.row("end", ui.Box { w: .Fill, h: .Fill, justify: .End }) { mut v =>
                 v.decorative()
                 icon_on_button(mut v, glyph, 24.0, MENU_ITEM_H, 14.0, if on { .On } else { .Plain })
@@ -662,19 +662,19 @@ priv fn roll_choice(mut v: ui.View<Msg>, i: u64, label: str, w: f64, on: bool, m
     }
 }
 
-priv fn choice_glyph(msg: Msg) -> str {
+priv fn choice_glyph(msg: Msg) -> Option<str> {
     match msg {
-        .Roll { msg: .Lane { lane: .Velocity } } => "equalizer"
-        .Roll { msg: .SlideOn } => "glissando"
-        .Roll { msg: .Line } => "pitch-shift"
+        .Roll { msg: .Lane { lane: .Velocity } } => .Some("equalizer")
+        .Roll { msg: .SlideOn } => .Some("glissando")
+        .Roll { msg: .Line } => .Some("pitch-shift")
         .Roll { msg: .Change { msg: .Pick { ix } } } if ix < NOTE_TOOLS.len() => {
-            let .Shape { tool } = NOTE_TOOLS[ix] else { return "" }
-            match tool {
+            let .Shape { tool } = NOTE_TOOLS[ix] else { return .None }
+            .Some(match tool {
                 .Stretch => "stretch-width", .Line => "chart-line", .Curve => "bezier-curve", .Wave => "sine-wave"
                 .Spread => "arrows-up-down", .Split => "scissors", .Meet => "merge-panes", .Join => "link"
-            }
+            })
         }
-        _ => ""
+        _ => .None
     }
 }
 

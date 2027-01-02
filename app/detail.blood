@@ -306,8 +306,9 @@ priv fn draw_takes(mut v: ui.View<Msg>, m: Model, c: session.Clip, x: session.Ta
 priv fn field_title(mut v: ui.View<Msg>, name: str, field: ClipField) {
     let fade = field is .FadeIn | .FadeOut
     if fade {
+        let blended = name.starts_with("Cross")
         v.stack("caption", ui.Box { w: px(14.0), h: px(16.0) }) { mut v =>
-            icon(mut v, "fade", if name.starts_with("Cross") { "crossfade" } else if field is .FadeOut { "fade-out" } else { "fade-in" }, 13.0, DIM_TEXT)
+            icon(mut v, "fade", if blended { "crossfade" } else if field is .FadeOut { "fade-out" } else { "fade-in" }, 13.0, DIM_TEXT)
         }
     }
     write(mut v, name, if fade { 16.0 } else { 0.0 }, 0.0, if fade { 82.0 } else { 98.0 }, 14.0, DIM_TEXT, ui.Font.sized(11.0, 0))
