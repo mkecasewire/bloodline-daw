@@ -1,0 +1,32 @@
+namespace app;
+
+test "Drip screen follows the chord up two octaves and back in sixteenths" {
+    let keys = [false; 128]
+    keys[60] = true
+    let notes = drip_held(keys, 2)
+    assert notes == [60, 64, 67]
+    assert [drip_step(notes, 2, i) for i in 0..11u64] == [60, 64, 67, 72, 76, 79, 76, 72, 67, 64, 60]
+    assert drip_step(notes, 1, 6) == 60 && drip_step(notes, 0, 6) == 0
+}
+
+test "each Drip effect with an effective amount of zero leaves the test period alone" {
+    let cycle: Vec<f64> = [0.0, 0.8, 0.0, -0.8]
+    for i in 0..6u64 { assert drip_stage(cycle, i, 0.0) == cycle }
+    assert drip_stage(cycle, 1, 0.7) != cycle
+}
+
+test "Drip attack point and front slider change the same setting in a single undo step" {
+    let r = keys_face_rig(catalog.DRIP)
+    let before = r.m.song.save()
+    r.drag(0, (525.0, 349.0), (525.0, 331.0))
+    let value = turned_to(r, catalog.DRIP_ATTACK)
+    assert value > 0.0 && r.m.song.undo() && r.m.song.save() == before
+    instrument_command(mut r.m, .Page { page: 2 })
+    r.redraw()
+    let base = [0.0f32; 74]
+    assert drip.preset(turned_to(r, catalog.DRIP_SOUND).to_i32(), mut base)
+    let at = 108.0 + 176.0 * base[drip.P_ATK].to_f64()
+    r.drag(0, (at, 136.0), (at + 88.0, 136.0))
+    assert std.f64.abs(turned_to(r, catalog.DRIP_ATTACK) - value) < 0.01
+    assert r.m.song.undo() && r.m.song.save() == before
+}

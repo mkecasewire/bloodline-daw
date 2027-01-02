@@ -17,9 +17,14 @@ priv const DRIP_FACE_ROWS: u64 = 15
 /// Whether the front is on the window now, so that its canvas has to show.
 fn Model.drip_front(m: Model) -> bool { m.dock is .Some(d) && d.page == 0 && m.song.device(d.device) is .Some(x) && x.kind == catalog.DRIP }
 
-pub fn draw_drip_face(mut v: ui.View<Msg>, m: Model, x: session.Device) { if m.drip_front() { draw_drip_front(mut v, m, x) } else { draw_drip_list(mut v, m, x) } }
+pub fn draw_drip_face(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    if m.drip_front() { draw_drip_front(mut v, m, x) }
+    else if m.dock is .Some(d) && d.page >= 2 { drip_show(mut v, m, x, d.page.to_u64() - 2) }
+    else { draw_drip_list(mut v, m, x) }
+}
 
 priv fn draw_drip_front(mut v: ui.View<Msg>, m: Model, x: session.Device) {
+    at_place(mut v, 90, 237.0, 218.0) { mut v => drip_screen_button(mut v, "See curves", 2) }
     let now = m.drip_heard(x)
     // In units: the name and the words below the wave go to the list, the arrows to the sounds beside this one.
     drip_spot(mut v, 1, (256.0, 72.0, 262.0, 32.0), "Sound ${catalog.DRIP_SOUNDS[now].name}, show all sounds", Msg.Instrument { msg: .Page { page: 1 } })

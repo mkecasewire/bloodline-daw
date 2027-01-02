@@ -11,6 +11,8 @@ takes the marks away.
 
 ## January 2027
 
+- **Look inside Drip Synth.** Choose **See curves** below the wave. Pull the points on the note, hold a chord to see
+  its arpeggio, or follow a test wave through the effects. **Back to front** returns to the original controls.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
