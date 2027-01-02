@@ -51,15 +51,15 @@ priv fn Model.arp_song_notes(m: Model, until: f64) -> Vec<notes.Note> {
     found
 }
 
-/// Where the current run of notes begins: after the last time no key of the track was down.
-priv fn arp_phrase_from(xs: [notes.Note], until: f64) -> f64 {
+/// Where the run of notes begins that the picture starts in: after the last time before `at` that no key of the track was down.
+priv fn arp_phrase_from(xs: [notes.Note], at: f64) -> f64 {
     let order: Vec<u64> = [i for i in 0..xs.len()]
     order.sort_by { a, b => xs[a].start.cmp(xs[b].start) }
     let from: f64 = 0.0
     let cover: f64 = -1.0
     for i in order {
         let n = xs[i]
-        if n.start >= until { break }
+        if n.start > at { break }
         if cover < 0.0 || n.start > cover + 0.000001 { from = n.start }
         cover = std.f64.max(cover, n.start + n.length)
     }
@@ -79,7 +79,7 @@ priv fn Model.arp_input(m: Model, until: f64) -> Vec<notes.Note> {
     }
     let song = m.arp_song_notes(until)
     if m.clock.playing && !song.is_empty() {
-        let from = arp_phrase_from(song, until)
+        let from = arp_phrase_from(song, m.arp_steps_span().0)
         return [n for n in song if n.start + n.length > from - 0.000001]
     }
     if here && !m.arp_chord.is_empty() && m.arp_launched() == 0.0 {
@@ -87,7 +87,7 @@ priv fn Model.arp_input(m: Model, until: f64) -> Vec<notes.Note> {
         return [notes.Note { start: from, length: std.f64.max(0.0, until - from), pitch: key.to_i32(), velocity: 0.8 } for key in m.arp_chord]
     }
     if song.is_empty() { return [] }
-    let from = arp_phrase_from(song, until)
+    let from = arp_phrase_from(song, m.arp_steps_span().0)
     [n for n in song if n.start + n.length > from - 0.000001]
 }
 
@@ -122,6 +122,13 @@ pub fn arp_steps_notes(m: Model, x: session.Device) -> Vec<notes.Note> {
     let end = origin + span
     let input = m.arp_input(end)
     if input.is_empty() { return [] }
+    // It gets what the effects on notes before it make of them.
+    if m.song.track(m.arp_track_id()) is .Some(t) {
+        for d in t.effects {
+            if d.id == x.id { break }
+            if d.on && notefx.kind_of(d.kind) is .Some(kind) { input = session.play_notes(kind, input, m.heard(d).params, 0.0, end) }
+        }
+    }
     let played = session.play_notes(notefx.Kind.Arpeggiator, input, x.params, 0.0, end)
     let shown: Vec<notes.Note> = []
     for n in played {
@@ -133,12 +140,13 @@ pub fn arp_steps_notes(m: Model, x: session.Device) -> Vec<notes.Note> {
     shown
 }
 
-// Whether the notes of the picture are heard while the song plays: a track that is silent and a chord that was let go are not.
+// Whether the notes of the picture are heard while the song plays: a track that is silent, a chord that was let go and an arpeggiator
+// that is off are not.
 priv fn Model.arp_sounds(m: Model) -> bool {
     let track = m.arp_track_id()
     let p = m.song.project()
     let .Some(t) = m.song.track(track) else { return false }
-    if !p.audible(t) { return false }
+    if !p.audible(t) || m.dock is .Some(d) && m.song.device(d.device) is .Some(x) && !x.on { return false }
     let here = m.arp_track == 0 || m.arp_track == track
     if here && !m.arp_held_now().is_empty() { return true }
     let (origin, span) = m.arp_steps_span()

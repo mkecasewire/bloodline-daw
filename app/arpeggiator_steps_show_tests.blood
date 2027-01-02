@@ -202,3 +202,36 @@ test "while the launcher plays the track, the arpeggiator picture has only the k
 test "the lit note of the arpeggiator picture has a colour of its own in every theme" {
     for theme in [Theme.Light, Theme.Dark, Theme.Contrast] { assert theme_colour(theme, ARP_LIT) != theme_colour(theme, LINK) }
 }
+
+test "chords with a rest between them all stand in the arpeggiator picture" {
+    let (r, x) = arp_rig(1.0, 0.0, 0.0)
+    let track = r.m.song.project().tracks[0].id
+    let chords: Vec<notes.Note> = [notes.Note { start: bar * 2.0, length: 1.0, pitch: 60 + 2 * k, velocity: 0.8 } for (bar, k) in [(0.0f64, 0i32), (1.0, 1), (2.0, 2), (3.0, 3), (4.0, 4), (5.0, 5)]]
+    assert r.m.song.add_note_clip(track, "Chords", 0.0, 16.0, chords).is_some()
+    r.m.arp_chord = []
+    for at in [0.1f64, 4.1] {
+        arp_play_at(mut r, at)
+        let shown = arp_steps_notes(r.m, x)
+        let (origin, span) = r.m.arp_steps_span()
+        let want: Vec<notes.Note> = [n for n in session.play_notes(notefx.Kind.Arpeggiator, chords, x.params, 0.0, origin + span) if n.start >= origin]
+        assert shown.len() == want.len()
+        for i in 0..want.len() { assert shown[i].pitch == want[i].pitch && (shown[i].start + origin - want[i].start).abs() < 0.001 }
+        assert arp_steps_lit(r.m, shown).is_some()
+    }
+}
+
+test "the arpeggiator picture takes the notes that the effects before it make, and lights none while it is off" {
+    let (r, x, track, _) = arp_lit_rig()
+    let chord = r.m.song.add_effect(track, catalog.NOTE_CHORD, 0) ?? 0
+    assert r.m.song.project().tracks[0].effects[0].id == chord
+    let before = session.play_notes(notefx.Kind.Chord, arp_held_chord(16.0), r.m.song.project().tracks[0].effects[0].params, 0.0, 16.0)
+    let want = session.play_notes(notefx.Kind.Arpeggiator, before, x.params, 0.0, 16.0)
+    let shown = arp_steps_notes(r.m, x)
+    let (origin, _) = r.m.arp_steps_span()
+    let seen: Vec<notes.Note> = [n for n in want if n.start + n.length > origin]
+    assert shown.len() == seen.len()
+    for i in 0..seen.len() { assert shown[i].pitch == seen[i].pitch }
+    assert arp_steps_lit(r.m, shown).is_some()
+    assert r.m.song.set_device_on(x.id, false)
+    assert arp_steps_lit(r.m, arp_steps_notes(r.m, x)).is_none()
+}
