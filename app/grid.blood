@@ -520,9 +520,15 @@ fn Grid.label(g: Grid) -> str {
 
 /// Draw just the grid area. The caller owns the surrounding workbench and handles requests.
 pub fn draw_grid(g: Grid, mut v: ui.View<GridMsg>) {
+    draw_grid_over(g, mut v) { mut _ => }
+}
+
+/// The grid, then `over` on top of its cells, then the cursor that takes the pointer and the keys.
+pub fn draw_grid_over(g: Grid, mut v: ui.View<GridMsg>, over: |mut ui.View<GridMsg>| -> ()) {
     let clip = v.style(ui.Style { clip_children: true })
     v.stack("clip-launcher", ui.Box { w: px(g.w), h: px(g.h), style: clip }) { mut v =>
         paint_launcher_grid(g, mut v)
+        over(mut v)
         let clear: Option<ui.Color> = .Some(ui.Color.clear())
         let style = v.style(ui.Style { font: ui.Font.sized(0.0, 0), corners: .Sharp,
             bg: clear, hover_bg: clear, pressed_bg: clear })

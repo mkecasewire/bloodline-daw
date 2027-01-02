@@ -1,0 +1,62 @@
+/// The rings of the launcher: where a loop is, and how long a waiting cell still has.
+namespace app;
+
+test "the ring is at the top when the loop begins" {
+    assert loop_ring(0.0) == 0.0
+    assert loop_ring(0.5) == 0.5
+    assert loop_ring(1.0) == 1.0
+}
+
+test "a loop of 3 bars in 4 is at the top when it begins" {
+    // Three bars of four beats last twelve beats. Progress is still 0 at the start of that cycle.
+    let length = 12.0
+    assert loop_ring(0.0 / length) == 0.0
+    assert loop_ring(std.f64.rem_euclid(12.0, length) / length) == 0.0
+    assert loop_ring(6.0 / length) == 0.5
+}
+
+test "a waiting cell counts to zero on the beat" {
+    assert wait_count(1.0, 4.0) == 3
+    assert wait_count(2.0, 4.0) == 2
+    assert wait_count(3.0, 4.0) == 1
+    assert wait_count(3.2, 4.0) == 1
+    assert wait_count(4.0, 4.0) == 0
+    assert wait_count(4.1, 4.0) == 0
+}
+
+test "a playing cell has a ring at the top when its loop begins" {
+    let r = Rig.empty()
+    for name in ["A"] { assert r.m.song.add_track(name).is_some() && r.m.song.add_row("Row").is_some() }
+    let data: Vec<f32> = [0.5f32 for _ in 0..16000]
+    let id = r.m.song.begin_sample("beat", 8000.0, 1, 16000) ?? 0
+    assert r.m.song.feed_sample(id, data, data)
+    r.redraw()
+    r.key(0, 103.0)
+    r.drag(0, (60.0, BAR_H + RULER_H + 34.0 + 12.0), (FILES_W + GRID_LEFT + 80.0, BAR_H + GRID_TOP + 24.0))
+    let clip = r.m.clip_at(.Some(Place { row: r.m.song.project().rows[0].id, track: r.m.song.project().tracks[0].id })) ?? 0
+    let a = r.m.song.project().tracks[0].id.to_f64()
+    assert r.m.set_playing([a, clip.to_f64(), 0.0, 0.0, 0.0, 0.0])
+    r.m.list_grid()
+    let rings = r.m.look_rings()
+    assert rings.view_of().any({ x => x.count.is_empty() && x.value == 0.0 && x.size < 24.0 })
+}
+
+test "a waiting cell on the grid counts to zero on the beat" {
+    let r = Rig.empty()
+    assert r.m.song.add_track("A").is_some() && r.m.song.add_row("Row").is_some()
+    let data: Vec<f32> = [0.5f32 for _ in 0..16000]
+    let id = r.m.song.begin_sample("beat", 8000.0, 1, 16000) ?? 0
+    assert r.m.song.feed_sample(id, data, data)
+    r.redraw()
+    r.key(0, 103.0)
+    r.drag(0, (60.0, BAR_H + RULER_H + 34.0 + 12.0), (FILES_W + GRID_LEFT + 80.0, BAR_H + GRID_TOP + 24.0))
+    let clip = r.m.clip_at(.Some(Place { row: r.m.song.project().rows[0].id, track: r.m.song.project().tracks[0].id })) ?? 0
+    let a = r.m.song.project().tracks[0].id.to_f64()
+    assert r.m.set_playing([a, 0.0, 0.0, 7.0, clip.to_f64(), 4.0])
+    r.m.launch.at = 3.0
+    r.m.list_grid()
+    assert r.m.look_rings().view_of().any({ x => x.count == "1" })
+    r.m.launch.at = 4.0
+    r.m.list_grid()
+    assert r.m.look_rings().view_of().any({ x => x.count == "0" })
+}

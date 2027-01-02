@@ -158,6 +158,7 @@ times slower or faster than a loop that follows it.
 2. Click **Go** on a cell, or on a row to start all of its cells together. If the song is
    stopped, this starts it.
 3. The cell shows **Next** until it starts and **Live** while it plays. Click **Next** to cancel.
+   A ring in a playing cell goes round with its loop. A waiting cell shows the beats until it starts.
 4. **Stop** silences a track. **Back** returns it to the song at the current place. **All back**
    does that for every track.
 

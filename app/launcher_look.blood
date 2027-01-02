@@ -1,0 +1,121 @@
+/// Rings that show how far a launcher loop has gone, and how long a waiting cell still has.
+namespace app;
+
+/// How far a loop has gone, from 0 at its start to 1 at its end. The ring sits at the top at 0.
+pub fn loop_ring(progress: f64) -> f64 { std.f64.clamp(progress, 0.0, 1.0) }
+
+/// Beats a waiting cell still has. Zero on the beat it starts.
+pub fn wait_left(now: f64, start: f64) -> f64 { std.f64.max(0.0, start - now) }
+
+/// Whole beats a waiting cell still has. Zero on the beat it starts.
+pub fn wait_count(now: f64, start: f64) -> u32 {
+    let left = wait_left(now, start)
+    if left <= 0.0000001 { 0 } else { std.f64.ceil(left).to_u32() }
+}
+
+/// How full the waiting ring is: empty when the wait is a bar or more, full on the start beat.
+pub fn wait_ring(now: f64, start: f64, bar: f64) -> f64 {
+    let span = std.f64.max(bar, 1.0)
+    1.0 - std.f64.min(1.0, wait_left(now, start) / span)
+}
+
+/// One ring on the grid: a playing or waiting cell, or the head of a row that plays as a whole.
+pub struct LookRing {
+    pub key: u64
+    pub x: f64
+    pub y: f64
+    pub size: f64
+    pub value: f64
+    pub count: str
+}
+
+/// Rings for what plays or waits, and no others. Idle cells are left out so a large grid stays still.
+pub fn Model.look_rings(m: Model) -> Vec<LookRing> {
+    let g = m.launch.grid
+    let rings: Vec<LookRing> = []
+    if !m.launch.open || g.tracks.is_empty() { return rings }
+    let now = m.launch.at
+    let bar = m.bars().at(now)
+    let h = g.row_h()
+    let rows = g.visible_rows()
+    let cols = g.visible_cols()
+    let small = if h >= 60.0 { 22.0 } else { 16.0 }
+    let large = if h >= 60.0 { 30.0 } else { 24.0 }
+    // The row that plays as a whole: the one launched last, while one of its cells is live.
+    if m.launch.lead != 0 {
+        if g.rows.find_index({ r => r.id == m.launch.lead }) is .Some(row) && g.rows[row].live {
+            if row >= g.first_row && row < g.first_row + rows {
+                let y = GRID_TOP + (row - g.first_row).to_f64() * h + (h - large) / 2.0
+                rings.push(LookRing {
+                    key: 1 + row, x: GRID_LEFT - 44.0 - large - 2.0, y, size: large
+                    value: loop_ring(row_progress(m, row)), count: ""
+                })
+            }
+        }
+    }
+    for i in 0..rows {
+        let row = i + g.first_row
+        let y0 = GRID_TOP + i.to_f64() * h
+        for j in 0..cols {
+            let col = g.first_col + j
+            let index = row * g.tracks.len() + col
+            if index >= g.cells.len() { continue }
+            let cell = g.cells[index]
+            if cell.kind != .Audio && cell.kind != .Stop { continue }
+            if cell.state != .Live && cell.state != .Next { continue }
+            let p = m.playing(g.tracks[col].id)
+            let x = GRID_LEFT + j.to_f64() * GRID_TRACK + GRID_TRACK - small - 4.0
+            let y = y0 + 4.0
+            if cell.state is .Live {
+                rings.push(LookRing { key: 1000 + index, x, y, size: small, value: loop_ring(cell.progress), count: "" })
+            } else {
+                let n = wait_count(now, p.beat)
+                rings.push(LookRing {
+                    key: 1000 + index, x, y, size: small
+                    value: wait_ring(now, p.beat, bar), count: "$n"
+                })
+            }
+        }
+    }
+    rings
+}
+
+fn row_progress(m: Model, row: u64) -> f64 {
+    let g = m.launch.grid
+    for col in 0..g.tracks.len() {
+        let ix = row * g.tracks.len() + col
+        if ix < g.cells.len() && g.cells[ix].state is .Live { return g.cells[ix].progress }
+    }
+    0.0
+}
+
+/// Draws the rings of `look_rings` on the grid. Only those that play or wait are here.
+pub fn draw_launcher_look<Msg>(mut v: ui.View<Msg>, m: Model) {
+    let t = pora_theme(m)
+    for ring in m.look_rings() {
+        // Fill the grid and pad to the ring: a Hug box would clip the pad and hide the ring.
+        v.stack_at("look", ring.key, ui.Box {
+            w: .Fill, h: .Fill
+            pad: ui.Insets { left: ring.x.to_f32(), top: ring.y.to_f32(), right: 0.0, bottom: 0.0 }
+        }) { mut v =>
+            v.decorative()
+            v.stack("mark", ui.Box { w: .Fixed(ring.size.to_f32()), h: .Fixed(ring.size.to_f32()) }) { mut v =>
+                v.decorative()
+                poraui.progress_circle(mut v, "ring", "", ring.value.to_f32(), t, poraui.ProgressCircle {
+                    size: ring.size.to_f32(), thickness: if ring.size >= 24.0 { 3.0 } else { 2.0 }, color: .Accent
+                })
+                if !ring.count.is_empty() {
+                    v.stack("n", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                        v.decorative()
+                        let style = v.style(ui.Style {
+                            text_align: .Some(.Center)
+                            color: .Some(rgb(TEXT))
+                            font: ui.Font.aligned(9.0, ui.FACE_SEMIBOLD, .Center)
+                        })
+                        v.text("beats", ring.count, style)
+                    }
+                }
+            }
+        }
+    }
+}

@@ -11,6 +11,8 @@ takes the marks away.
 
 ## January 2027
 
+- **See how long each loop still runs.** In the [launcher](launcher.md), a ring in a playing cell goes round with its loop.
+  A cell that waits shows the beats until it starts. A row that plays as a whole has a larger ring at its head.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
