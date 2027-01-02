@@ -295,7 +295,7 @@ pub fn Model.measure_delay(mut m: Model) {
 pub fn Model.ready_to_record(mut m: Model) -> bool {
     if m.rec.armed.is_empty() && m.rec.keys.is_none() {
         m.show_recorder()
-        m.notice = if m.launch.open { "Arm a track in the Recording panel first: select it, then press Arm." } else { "Press R on a track to choose where to record." }
+        m.notice = if m.launch.open { "Arm a track in the Recording panel first: select it, then press Arm." } else { "Press ● on a track to choose where to record." }
         return false
     }
     if m.records_input() && m.rec.input != INPUT_OPEN {

@@ -107,7 +107,7 @@ test "the head of a track shows its drawing only where the name has room" {
     for name in ["Bass", "Bass with a very long name", "Track 3"] { assert r.m.song.add_track(name).is_some() }
     r.redraw()
     let rooms = [r.m.hue_room(t, 84.0) for t in r.m.song.project().tracks]
-    assert rooms == [16.0, 0.0, 0.0]
+    assert rooms == [16.0, 0.0, 16.0]
     r.m.on_hues(.ToggleDrawings)
     assert r.m.hue_room(r.m.song.project().tracks[0], 84.0) == 0.0
 }

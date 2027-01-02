@@ -173,6 +173,21 @@ pub fn letter_button(mut v: ui.View<Msg>, key: str, label: str, text: str, look:
 
 /// The same, where `more` says more about the button just drawn.
 pub fn letter_button_with(mut v: ui.View<Msg>, key: str, label: str, text: str, look: Look, w: f64, h: f64, move msg: Msg, more: |mut ui.View<Msg>| -> ()) {
+    switch_with(mut v, key, label, look, w, h, move msg, more) { mut v =>
+        let face = if look is .Plain { ui.FACE_REGULAR } else { ui.FACE_BOLD }
+        let ink = v.style(ui.Style { color: .Some(rgb(colours(look).2)), font: ui.Font.aligned(11.0, face, .Center), pad: ui.Insets.zero() })
+        v.text_box("text", text, .Fill, .Fill, ink)
+        v.decorative()
+    }
+}
+
+/// A switch with an icon, which is filled and has a line below it while the switch is on.
+pub fn glyph_button_with(mut v: ui.View<Msg>, key: str, label: str, glyph: str, look: Look, w: f64, h: f64, move msg: Msg, more: |mut ui.View<Msg>| -> ()) {
+    switch_with(mut v, key, label, look, w, h, move msg, more) { mut v => icon_on_button(mut v, glyph, w, h - 2.0, 14.0, look) }
+}
+
+// A switch that tells by more than its colour that it is on. `face` draws what is on it.
+priv fn switch_with(mut v: ui.View<Msg>, key: str, label: str, look: Look, w: f64, h: f64, move msg: Msg, more: |mut ui.View<Msg>| -> (), face: |mut ui.View<Msg>| -> ()) {
     v.stack(key, ui.Box { w: px(w), h: px(h) }) { mut v =>
         let style = button_style(mut v, look, false, ui.Font.sized(0.0, 0))
         v.button_box("press", label, .Fill, .Fill, style, move msg)
@@ -184,10 +199,7 @@ pub fn letter_button_with(mut v: ui.View<Msg>, key: str, label: str, text: str, 
                 block(mut v, (w - 12.0) / 2.0, h - 5.0, 12.0, 2.0, rgb(if look is .Muted { TEXT } else { CHALK }))
             }
         }
-        let face = if look is .Plain { ui.FACE_REGULAR } else { ui.FACE_BOLD }
-        let ink = v.style(ui.Style { color: .Some(rgb(colours(look).2)), font: ui.Font.aligned(11.0, face, .Center), pad: ui.Insets.zero() })
-        v.text_box("text", text, .Fill, .Fill, ink)
-        v.decorative()
+        face(mut v)
     }
 }
 

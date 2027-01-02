@@ -11,6 +11,8 @@ takes the marks away.
 
 ## January 2027
 
+- **See at a glance what each track is.** Track heads and the [mixer](mixing.md) show icons for instruments, recordings, groups and returns.
+  The record mark **●** in place of **R** arms a track, and a snowflake stands beside a frozen one.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
@@ -309,11 +311,11 @@ The following changes came between 29 and 31 December 2026. They are sorted by w
   next part can begin right where the last one ends. See [Recording](recording.md).
 - **Delete a take from all microphones at once.** On tracks that are edited together, **Delete** and **Delete hidden**
   in the panel for takes work on all of them, as one step to undo. See [Recording](recording.md).
-- **Record only where you want to.** **R** on a track now lets go of the tracks you armed before, so a second voice no
-  longer records over the first. Ctrl+click **R** to record on several at once. [Show the recording panel](app) See
+- **Record only where you want to.** **●** on a track now lets go of the tracks you armed before, so a second voice no
+  longer records over the first. Ctrl+click **●** to record on several at once. [Show the recording panel](app) See
   [Recording](recording.md).
 - **Build a beat in rounds.** Record the kick, then the snare, then the hats into the same clip while the loop goes
-  round. Take back a round or erase a key without stopping. Press **R** on an instrument track and choose **Add to the
+  round. Take back a round or erase a key without stopping. Press **●** on an instrument track and choose **Add to the
   clip**. See [Recording](recording.md).
 - **Check your microphone before recording.** Take ten seconds to hear your input and spot hum, noise, leaks and level
   problems. [Check microphone](app) See [Recording](recording.md).
