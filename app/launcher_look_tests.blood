@@ -107,3 +107,37 @@ test "listing the grid leaves the beat of the engine report" {
     r.m.list_grid()
     assert r.m.launch.at == reported && r.m.playhead() != reported
 }
+
+test "the names of a playing cell and its row end before their rings" {
+    let r = Rig.empty()
+    assert r.m.song.add_track("A").is_some() && r.m.song.add_row("Breakdown with everybody").is_some()
+    let data: Vec<f32> = [0.5f32 for _ in 0..16000]
+    let id = r.m.song.begin_sample("a beat with a very long name", 8000.0, 1, 16000) ?? 0
+    assert r.m.song.feed_sample(id, data, data)
+    let (row, track) = (r.m.song.project().rows[0].id, r.m.song.project().tracks[0].id)
+    assert r.m.song.set_cell_sample(row, track, id).is_some()
+    r.m.show_launcher(true)
+    let clip = r.m.clip_at(.Some(Place { row, track })) ?? 0
+    r.m.launch.lead = row
+    assert r.m.set_playing([track.to_f64(), clip.to_f64(), 0.5, 0.0, 0.0, 0.0])
+    r.redraw()
+    let rings = r.m.look_rings()
+    assert rings.len() == 2
+    let names = 0u64
+    for run in r.s.shell.core.fb.runs {
+        let at = std.simd.f32x4.to_array(run.rect)
+        let (x, y) = (at[0].to_f64() - FILES_W, at[1].to_f64() - BAR_H)
+        for ring in rings {
+            let beside = y < ring.y + ring.size && y + at[3].to_f64() > ring.y
+            // Words that begin left of the ring, on its height.
+            if beside && x >= ring.x - 80.0 && x < ring.x { names += 1; assert x + at[2].to_f64() <= ring.x }
+        }
+    }
+    assert names >= 2
+}
+
+test "a full ring and the empty one in the next cell do not share a key" {
+    let full = LookRing { key: 3, x: 0.0, y: 0.0, size: 16.0, value: 1.0, count: "" }
+    let empty = LookRing { key: 4, x: 0.0, y: 0.0, size: 16.0, value: 0.0, count: "" }
+    assert ring_key(full) < ring_key(empty)
+}

@@ -39,39 +39,33 @@ pub fn Model.look_rings(m: Model) -> Vec<LookRing> {
     let h = g.row_h()
     let rows = g.visible_rows()
     let cols = g.visible_cols()
-    let small = if h >= 60.0 { 22.0 } else { 16.0 }
-    let large = if h >= 60.0 { 30.0 } else { 24.0 }
-    // The row that plays as a whole: the one launched last, while one of its cells is live.
-    if m.launch.lead != 0 {
-        if g.rows.find_index({ r => r.id == m.launch.lead }) is .Some(row) && g.rows[row].live {
-            if row >= g.first_row && row < g.first_row + rows {
-                let y = GRID_TOP + (row - g.first_row).to_f64() * h + (h - large) / 2.0
-                rings.push(LookRing {
-                    key: 1 + row, x: GRID_LEFT - 44.0 - large - 2.0, y, size: large
-                    value: loop_ring(row_progress(m, row)), count: ""
-                })
-            }
-        }
-    }
+    let (small, large) = ring_sizes(h)
     for i in 0..rows {
         let row = i + g.first_row
         let y0 = GRID_TOP + i.to_f64() * h
+        // The row that plays as a whole: the one launched last, while one of its cells is live.
+        if g.rows[row].ring {
+            rings.push(LookRing {
+                key: row * 2, x: GRID_LEFT - 44.0 - large - 2.0, y: y0 + (h - large) / 2.0, size: large
+                value: loop_ring(row_progress(m, row)), count: ""
+            })
+        }
         for j in 0..cols {
             let col = g.first_col + j
             let index = row * g.tracks.len() + col
             if index >= g.cells.len() { continue }
             let cell = g.cells[index]
-            if cell.kind != .Audio && cell.kind != .Stop { continue }
-            if cell.state != .Live && cell.state != .Next { continue }
+            // The handle by which a finger drags a cell needs the room.
+            if !cell.ring || g.has_handle(GridPos { row, col }) { continue }
             let p = m.playing(g.tracks[col].id)
             let x = GRID_LEFT + j.to_f64() * GRID_TRACK + GRID_TRACK - small - 4.0
             let y = y0 + 4.0
             if cell.state is .Live {
-                rings.push(LookRing { key: 1000 + index, x, y, size: small, value: loop_ring(cell.progress), count: "" })
+                rings.push(LookRing { key: index * 2 + 1, x, y, size: small, value: loop_ring(cell.progress), count: "" })
             } else {
                 let n = wait_count(now, p.beat)
                 rings.push(LookRing {
-                    key: 1000 + index, x, y, size: small
+                    key: index * 2 + 1, x, y, size: small
                     value: wait_ring(now, p.beat, bar), count: "$n"
                 })
             }
@@ -89,15 +83,16 @@ fn row_progress(m: Model, row: u64) -> f64 {
     0.0
 }
 
+/// A new key for each value: PoraUI's spring starts at its target, so the arc follows the loop and stands at the top when a round
+/// begins, instead of winding back from 1 to 0. The values go up to 1000000, so no two rings share a key.
+fn ring_key(ring: LookRing) -> u64 { ring.key * 1000001 + (std.f64.clamp(ring.value, 0.0, 1.0) * 1000000.0).to_u64() }
+
 /// Draws the rings of `look_rings` on the grid. Only those that play or wait are here.
 pub fn draw_launcher_look<Msg>(mut v: ui.View<Msg>, m: Model) {
     let t = pora_theme(m)
     for ring in m.look_rings() {
         // Fill the grid and pad to the ring: a Hug box would clip the pad and hide the ring.
-        // A new key for each value: PoraUI's spring starts at its target, so the arc follows the loop
-        // and stands at the top when a round begins, instead of winding back from 1 to 0.
-        let stamp = (std.f64.clamp(ring.value, 0.0, 1.0) * 1000000.0).to_u64()
-        v.stack_at("look", ring.key * 1000000 + stamp, ui.Box {
+        v.stack_at("look", ring_key(ring), ui.Box {
             w: .Fill, h: .Fill
             pad: ui.Insets { left: ring.x.to_f32(), top: ring.y.to_f32(), right: 0.0, bottom: 0.0 }
         }) { mut v =>

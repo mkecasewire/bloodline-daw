@@ -33,6 +33,8 @@ pub struct GridRow {
     pub key: str = ""
     /// Whether one of its cells plays.
     pub live: bool = false
+    /// Whether its head has the ring of a row that plays as a whole, see `launcher_look.blood`.
+    pub ring: bool = false
 }
 
 /// Track header and meter. Progress and meter are fractions from zero to one.
@@ -87,6 +89,8 @@ pub struct GridCell {
     pub record: GridRecord = .None
     pub heard: str = ""
     pub gate: bool = false
+    /// Whether it has a ring, which the name and the marks leave room for.
+    pub ring: bool = false
 }
 
 /// One request for the caller. Copy to the same slot means copy to the clipboard.
@@ -160,6 +164,9 @@ pub struct Grid {
 
 /// The height of a row.
 pub fn Grid.row_h(g: Grid) -> f64 { if g.touch { 60.0 } else { 48.0 } }
+
+/// How wide the ring of a cell and the larger one of a row are, in rows of this height.
+pub fn ring_sizes(h: f64) -> (f64, f64) { if h >= 60.0 { (22.0, 26.0) } else { (16.0, 20.0) } }
 
 priv fn grid_count(room: f64, size: f64, count: u64) -> u64 {
     if !room.is_finite() || room <= 0.0 { return 0 }
@@ -237,7 +244,7 @@ priv fn Grid.hold(mut g: Grid, hit: GridHit) -> bool {
 priv fn Grid.filled(g: Grid, p: GridPos) -> bool { g.valid(p) && g.cells[p.row * g.tracks.len() + p.col].kind != .Empty }
 
 // Whether a cell shows the handle by which a finger drags it, and with it all chosen ones.
-priv fn Grid.has_handle(g: Grid, p: GridPos) -> bool {
+fn Grid.has_handle(g: Grid, p: GridPos) -> bool {
     g.touch && g.filled(p) && if g.several() { g.picked.contains(g.ids_at(p)) } else { g.selected == .Some(p) }
 }
 
@@ -759,7 +766,8 @@ priv fn grid_content(mut v: ui.View<GridMsg>, cell: GridCell, x: f64, y: f64, h:
         grid_face(mut v, x + 3.0, y, 41.0, h, if cell.state is .Live { "Live" } else { "Go" }, .Plain)
     }
     if handle { grid_face(mut v, x + GRID_TRACK - 44.0, y, 44.0, h, "Move", .Plain) }
-    let width = GRID_TRACK - 54.0 - if handle { 44.0 } else if cell.notes { 16.0 } else { 0.0 } - if cell.linked { MARK_W } else { 0.0 }
+    let taken = if cell.ring && !handle { ring_sizes(h).0 + 2.0 } else { 0.0 }
+    let width = GRID_TRACK - 54.0 - taken - if handle { 44.0 } else if cell.notes { 16.0 } else { 0.0 } - if cell.linked { MARK_W } else { 0.0 }
     let label = if stop { "Stop" } else { cell.name.clone() }
     let state = if cell.mute && cell.coming.is_empty() && !next { "Muted" } else if cell.state is .Live && cell.coming.is_empty() { cell.sign.clone() } else if next && !cell.target.is_empty() { cell.target.clone() } else if !cell.coming.is_empty() { cell.coming.clone() } else if cell.state is .Song { if cell.waits { "Not ready" } else { cell.sign.clone() } } else { grid_source_text(cell.state) }
     grid_write(mut v, label, x + 48.0, mid - 16.0, width, TEXT, ui.Font.sized(11.0, ui.FACE_SEMIBOLD))
@@ -770,7 +778,7 @@ priv fn grid_content(mut v: ui.View<GridMsg>, cell: GridCell, x: f64, y: f64, h:
     if cell.linked { link_mark(mut v, x + 48.0 + width + 2.0, mid - 14.0, rgb(TEXT)) }
     if !handle && cell.notes {
         // Three notes, to tell it from a recording.
-        for i in 0..3u64 { grid_block(mut v, x + GRID_TRACK - 19.0 + i.to_f64() * 4.0, mid - 6.0 - i.to_f64() * 3.0, 4.0, 2.0, if live { rgb(TEXT) } else { hue }) }
+        for i in 0..3u64 { grid_block(mut v, x + GRID_TRACK - 19.0 - taken + i.to_f64() * 4.0, mid - 6.0 - i.to_f64() * 3.0, 4.0, 2.0, if live { rgb(TEXT) } else { hue }) }
     }
     grid_line(mut v, cell.state, cell.progress, x + 5.0, y + h - 5.0, GRID_TRACK - 10.0)
 }
@@ -819,8 +827,9 @@ priv fn paint_launcher_grid(g: Grid, mut v: ui.View<GridMsg>) {
             grid_write(mut v, key, 5.0, y + h / 2.0 + 1.0, 15.0, TEXT, ui.Font.aligned(10.5, ui.FACE_MEDIUM, .Center))
         }
         let lift = if g.rows[row].sign.is_empty() { 7.0 } else { 15.0 }
-        grid_write(mut v, g.rows[row].name, 26.0, y + h / 2.0 - lift, GRID_LEFT - 72.0, if live { FIELD } else { TEXT }, ui.Font.sized(11.0, ui.FACE_MEDIUM))
-        grid_write(mut v, g.rows[row].sign, 26.0, y + h / 2.0, GRID_LEFT - 72.0, if live { FIELD } else { DIM_TEXT }, ui.Font.sized(10.5, 0))
+        let room = GRID_LEFT - 72.0 - if g.rows[row].ring { ring_sizes(h).1 + 4.0 } else { 0.0 }
+        grid_write(mut v, g.rows[row].name, 26.0, y + h / 2.0 - lift, room, if live { FIELD } else { TEXT }, ui.Font.sized(11.0, ui.FACE_MEDIUM))
+        grid_write(mut v, g.rows[row].sign, 26.0, y + h / 2.0, room, if live { FIELD } else { DIM_TEXT }, ui.Font.sized(10.5, 0))
         grid_face(mut v, GRID_LEFT - 44.0, y, 44.0, h, "Go", .Plain)
         grid_block(mut v, 0.0, y + h - 1.0, g.w, 1.0, rgb(ROW_RULE))
         for j in 0..cols {
