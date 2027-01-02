@@ -91,10 +91,9 @@ test "the echoes are where the delay has them and as loud" {
 }
 
 test "the handles for the strength follow the pointer, as one undo step" {
-    // The effect, its setting, the level in at the handle, and where it is dragged to: the level out, or in for the gate.
+    // The effect, its setting, the level in and out at the handle, and the level out where it is dragged to.
     for (name, kind, index, before, after, to, want) in [
         ("Compressor", catalog.COMPRESSOR, catalog.COMP_RATIO, 0.0f64, -13.5f64, -9.0f64, 2.0f64),
-        ("Gate", catalog.GATE, catalog.GATE_RATIO, -42.0, -60.0, -50.0, 2.0),
         ("De-esser", catalog.DE_ESSER, catalog.DE_ESS_RANGE, 0.0, -12.0, -6.0, 6.0),
     ] {
         let r = effects_rig()
@@ -103,7 +102,7 @@ test "the handles for the strength follow the pointer, as one undo step" {
         let threshold = shown_value(r, threshold_of(kind).to_u64())
         let start = level_spot(r, kind, before, after)
         assert r.m.grab_handle(start.0, start.1) == .PictureHandle { id: edited(r), index: index.to_u32() }
-        let end = if kind == catalog.GATE { level_spot(r, kind, to, after) } else { level_spot(r, kind, before, to) }
+        let end = level_spot(r, kind, before, to)
         r.press(0, start.0, start.1)
         assert shown_value(r, index) == old
         r.move_to(0, end.0, end.1)
@@ -133,7 +132,7 @@ test "a compressor that does nothing yet can be turned up by its handle" {
 }
 
 test "the threshold is held on its line and brought by a press beside it" {
-    for (name, kind) in [("Compressor", catalog.COMPRESSOR), ("Gate", catalog.GATE), ("Limiter", catalog.LIMITER), ("De-esser", catalog.DE_ESSER)] {
+    for (name, kind) in [("Compressor", catalog.COMPRESSOR), ("Limiter", catalog.LIMITER), ("De-esser", catalog.DE_ESSER)] {
         let r = effects_rig()
         add_named(mut r, name)
         let index = threshold_of(kind).to_u64()

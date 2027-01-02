@@ -11,6 +11,9 @@ takes the marks away.
 
 ## January 2027
 
+- **See which hits a gate lets through.** The picture of the [gate](words.md#gate) shows the last four seconds, in colour where it
+  was open and grey where it was closed. Drag the two lines to choose when it opens and closes. If it flutters, a sentence
+  says what helps.
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,

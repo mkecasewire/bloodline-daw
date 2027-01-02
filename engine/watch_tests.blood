@@ -126,3 +126,28 @@ test "Patchwork lamps measure disconnected boxes without changing the sound" {
     e.set_watch(0)
     assert e.read_watch(mut out) == 0
 }
+
+test "a watched gate says behind the others how often it opened and how long, from when it is watched" {
+    let e = open()
+    assert e.begin_sample(1, 1, 40_000)
+    // The first half is loud, the rest silent.
+    assert e.write_sample(1, 0, 0, Vec.from_fn(40_000) { i => if i >= 20_000 { 0.0 } else if i / 4 % 2 == 0 { 0.5f32 } else { -0.5 } })
+    assert e.set_plan(with_devices(plan([1.0], [clip(0.0, 1.0, 0.0, 0.0, 40_000.0)]), [(5.0, 0.0, catalog.GATE)])) == PLAN_OK
+    e.set_watch(5)
+    assert e.play(0.0)
+    let _ = render(mut e, 12_800, 128)
+    let out: Vec<f32> = Vec.filled(WATCHED + 2, 9.0)
+    assert e.read_watch(mut out) == WATCHED + 2 && out[WATCHED] == 1.0 && out[WATCHED + 1] > 0.99
+    let _ = render(mut e, 1280, 128)
+    assert e.read_watch(mut out) == WATCHED + 2 && out[WATCHED] == 0.0 && out[WATCHED + 1] == 1.0
+    let _ = render(mut e, 12_800, 128)
+    let _ = e.read_watch(mut out)
+    assert out[WATCHED] == 0.0 && out[WATCHED + 1] > 0.0 && out[WATCHED + 1] < 1.0
+    // What it did before it was watched is left out.
+    e.set_watch(0)
+    assert e.play(0.0)
+    let _ = render(mut e, 12_800, 128)
+    e.set_watch(5)
+    let _ = e.read_watch(mut out)
+    assert out[WATCHED] == 0.0 && out[WATCHED + 1] == 0.0
+}
