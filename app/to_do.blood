@@ -4,8 +4,8 @@ namespace app;
 
 priv const TO_DO_W: f64 = 380.0
 priv const TO_DO_H: f64 = 352.0
-priv const TO_DO_ROWS: u64 = 10
-priv const TO_DO_ROW_H: f64 = 22.0
+priv const TO_DO_ROWS: u64 = 6
+priv const TO_DO_ROW_H: f64 = 24.0
 // Flags closer than this stand as one. The panel has all.
 priv const FLAG_W: f64 = 10.0
 
@@ -61,9 +61,13 @@ pub fn Model.on_to_do(mut m: Model, move msg: ToDoMsg) {
     match move msg {
         .Toggle => if m.to_do.open { m.to_do.open = false } else { m.new_to_do() }
         .Here => m.new_to_do()
-        .Enter => if m.to_do.chosen is .Some(id) { m.access.focus = .Some(to_do_row_id(id)) }
-        .Choose { id } => m.choose_to_do(id)
-        .Open { id } => { m.open_to_do(); m.choose_to_do(id); m.access.focus = .Some(to_do_row_id(id)) }
+        .Enter => if m.to_do.field.value.trim().is_empty() { m.new_to_do() }
+            else if m.to_do.chosen is .Some(id) { m.access.focus = .Some(m.to_do_row_id(id)) }
+        .Choose { id } => {
+            m.choose_to_do(id)
+            if m.song.to_do(id) is .Some(x) { m.go_to_beat(x.beat) }
+        }
+        .Open { id } => { m.open_to_do(); m.choose_to_do(id); m.access.focus = .Some(m.to_do_row_id(id)) }
         .Go { id } => m.play_to_do(id)
         .Tick { id } => if m.taking() { m.notice = stop_first("change the notes") } else if m.song.to_do(id) is .Some(x) {
             let done = !x.done
@@ -80,7 +84,12 @@ pub fn Model.on_to_do(mut m: Model, move msg: ToDoMsg) {
 
 priv fn to_do_body_id() -> ui.Id { ui.Id.root().child("root").child("to-do").child("box").child("body") }
 priv fn to_do_field_id() -> ui.Id { to_do_body_id().child("words") }
-priv fn to_do_row_id(id: u32) -> ui.Id { to_do_body_id().child("rows").child("row").index(id.to_u64()).child("note") }
+priv fn Model.to_do_row_id(m: Model, id: u32) -> ui.Id {
+    let g = 0u64
+    let groups = m.to_do_groups()
+    for i in 0..groups.len() { if groups[i].1.view_of().any({ y => y == id }) { g = i } }
+    to_do_body_id().child("rows").child("group").index(g).child("notes").child("row").index(id.to_u64()).child("note")
+}
 
 // The panel shares its corner with the notepad, and belongs to the arrangement.
 priv fn Model.open_to_do(mut m: Model) {
@@ -106,7 +115,7 @@ priv fn Model.choose_to_do(mut m: Model, id: u32) {
     m.to_do.chosen = .Some(id)
     m.to_do.beat = beat
     m.fill_to_do()
-    if m.to_do_order().find_index({ y => y == id }) is .Some(i) {
+    if m.to_do_shown_ids().find_index({ y => y == id }) is .Some(i) {
         if i < m.to_do.top { m.to_do.top = i }
         if i >= m.to_do.top + TO_DO_ROWS { m.to_do.top = i + 1 - TO_DO_ROWS }
     }
@@ -171,13 +180,6 @@ priv fn Model.scroll_to_do(mut m: Model, rows: i64) {
     m.stale = true
 }
 
-// The list: what is open comes first, each in the order of the song.
-priv fn Model.to_do_order(m: Model) -> Vec<u32> {
-    let out = [x.id for x in m.song.to_dos() if !x.done]
-    for x in m.song.to_dos() { if x.done { out.push(x.id) } }
-    out
-}
-
 // What a listener wrote on the page that plays the song.
 @derive(std.Json)
 priv struct ToDoReply { seconds: f64, text: str }
@@ -207,14 +209,14 @@ pub fn app_listening_notes(handle: u64, json: [u8]) -> bool {
 
 priv fn ask_to_do(move msg: ToDoMsg) -> Msg { .ToDo { msg } }
 
-/// Draws a flag on the ruler for each open note in view.
+/// Draws a flag on the ruler for each note in view. A note that is done has a pale flag.
 pub fn draw_to_do_flags(mut v: ui.View<Msg>, m: Model) {
     if m.reduced() { return }
     let shown: Vec<(f64, u32, u64)> = []
     let marker = std.f64.floor(m.x_of(m.marker))
     for x in m.song.to_dos() {
         let at = std.f64.floor(m.x_of(x.beat))
-        if x.done || at < 0.0 || at >= m.timeline_w() { continue }
+        if at < 0.0 || at >= m.timeline_w() { continue }
         // Beside the start marker, which points right and is as wide as a flag: neither hides the other.
         if at >= marker && at < marker + FLAG_W { at = marker + FLAG_W } else if at < marker && at > marker - FLAG_W { at = std.f64.max(0.0, marker - FLAG_W) }
         let n = shown.len()
@@ -224,10 +226,11 @@ pub fn draw_to_do_flags(mut v: ui.View<Msg>, m: Model) {
         let .Some(note) = m.song.to_do(id) else { continue }
         v.col_at("flag", id.to_u64(), ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: x.to_f32(), top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
             v.stack("mark", ui.Box { w: px(FLAG_W), h: px(13.0) }) { mut v =>
+                let cloth = if note.done { OFF_TEXT } else { RECORD }
                 block(mut v, 0.0, 0.0, 10.0, 9.0, rgb(CHALK))
                 block(mut v, 0.0, 0.0, 3.0, 13.0, rgb(CHALK))
-                block(mut v, 1.0, 1.0, 8.0, 7.0, rgb(RECORD))
-                block(mut v, 1.0, 1.0, 1.0, 12.0, rgb(RECORD))
+                block(mut v, 1.0, 1.0, 8.0, 7.0, rgb(cloth))
+                block(mut v, 1.0, 1.0, 1.0, 12.0, rgb(cloth))
                 let clear = invisible(mut v)
                 v.button_box("note", note.text, .Fill, .Fill, clear, ask_to_do(.Open { id }))
                 v.describe(0, "Note to yourself at ${spoken_beat(note.beat, m.bars())}${if count > 1 { ", with ${count - 1} more here" } else { "" }}. Click to open it.")
@@ -264,15 +267,8 @@ pub fn draw_to_do(mut v: ui.View<Msg>, m: Model) {
 }
 
 priv fn draw_to_do_body(mut v: ui.View<Msg>, m: Model) {
-    let order = m.to_do_order()
     v.col("body", ui.Box { w: .Fill, h: .Fill, gap: 6.0, pad: ui.Insets.all(10.0) }) { mut v =>
-        v.row("head", ui.Box { h: px(22.0), gap: 6.0, align: .Center }) { mut v =>
-            line(mut v, "title", "To do", 12.0, ui.FACE_SEMIBOLD, TEXT)
-            v.space()
-            let open = [x.id for x in m.song.to_dos() if !x.done].len()
-            if !order.is_empty() { line(mut v, "count", "$open open, ${order.len() - open} done", 11.0, 0, DIM_TEXT) }
-            close_button(mut v, "the list of things to do", "×", 22.0, 20.0, ask_to_do(.Toggle))
-        }
+        draw_to_do_head(mut v, m)
         let place = ruler_label(m.to_do.beat, m.bars())
         let what = if m.to_do.chosen.is_some() { "Words of the note at bar $place" } else { "New note at bar $place. Type and press Enter" }
         line(mut v, "what", what, 11.0, 0, DIM_TEXT)
@@ -281,12 +277,7 @@ priv fn draw_to_do_body(mut v: ui.View<Msg>, m: Model) {
         v.on_key(.Enter, ui.Mods {}, ask_to_do(.Enter))
         v.on_key(.Escape, ui.Mods {}, Msg.Escape)
         v.on_input(|move ev| { if ev.kind is .Blur { .Send(ask_to_do(.Left)) } else { .Pass } })
-        v.col("rows", ui.Box { w: .Fill, h: px(TO_DO_ROWS.to_f64() * TO_DO_ROW_H) }) { mut v =>
-            if order.is_empty() { line(mut v, "none", "No notes yet.", 11.0, 0, DIM_TEXT) }
-            for i in m.to_do.top..std.num.min(order.len(), m.to_do.top + TO_DO_ROWS) {
-                if m.song.to_do(order[i]) is .Some(x) { draw_to_do_row(mut v, m, x) }
-            }
-        }
+        draw_to_do_look(mut v, m)
         v.row("foot", ui.Box { h: px(24.0), gap: 6.0, align: .Center }) { mut v =>
             button(mut v, "new", "New note", .Plain, 70.0, 24.0, false, ask_to_do(.Here))
             if m.to_do.chosen is .Some(id) {
@@ -294,31 +285,5 @@ priv fn draw_to_do_body(mut v: ui.View<Msg>, m: Model) {
                 button(mut v, "delete", "Delete", .Plain, 56.0, 24.0, false, ask_to_do(.Delete { id }))
             }
         }
-    }
-}
-
-priv fn draw_to_do_row(mut v: ui.View<Msg>, m: Model, x: session.ToDo) {
-    let id = x.id
-    let on = m.to_do.chosen == .Some(id)
-    v.row_at("row", id.to_u64(), ui.Box { w: .Fill, h: px(TO_DO_ROW_H) }) { mut v =>
-        v.stack("tick", ui.Box { w: px(24.0), h: .Fill }) { mut v =>
-            block(mut v, 5.0, 5.0, 12.0, 12.0, rgb(BUTTON_EDGE))
-            block(mut v, 6.0, 6.0, 10.0, 10.0, rgb(if x.done { ON } else { FIELD }))
-            if x.done { block(mut v, 8.0, 8.0, 6.0, 6.0, rgb(CHALK)) }
-            let clear = invisible(mut v)
-            v.button_box("done", "Done: ${x.text}", .Fill, .Fill, clear, ask_to_do(.Tick { id }))
-            v.describe(ui.SELECTABLE | (if x.done { ui.SELECTED } else { 0 }), "")
-        }
-        let ink = if on { WHITE } else if x.done { DIM_TEXT } else { TEXT }
-        let bg = rgb(if on { ON } else { FIELD })
-        let hover = Option.Some(rgb(if on { ON } else { ROW_PICKED }))
-        let left = v.style(ui.Style { bg: .Some(bg), hover_bg: hover, pressed_bg: hover, border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE)), color: .Some(rgb(ink)), corners: .Sharp, font: ui.Font.sized(11.0, ui.FACE_MONO), pad: ui.Insets.xy(6.0, 0.0) })
-        let right = v.style(ui.Style { bg: .Some(bg), hover_bg: hover, pressed_bg: hover, border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE)), color: .Some(rgb(ink)), corners: .Sharp, font: ui.Font.sized(12.0, 0), pad: ui.Insets.xy(6.0, 0.0) })
-        v.button_box("place", ruler_label(x.beat, m.bars()), px(58.0), .Fill, left, ask_to_do(.Go { id }))
-        v.describe(0, "Plays from two bars before the note")
-        v.button_box("note", x.text, .Fill, .Fill, right, ask_to_do(.Choose { id }))
-        v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0 }), "Enter plays from two bars before, Delete deletes the note.")
-        v.on_key(.Enter, ui.Mods {}, ask_to_do(.Go { id }))
-        for key in [ui.KeyIn.Delete, .Backspace] { v.on_key(key, ui.Mods {}, ask_to_do(.Delete { id })) }
     }
 }

@@ -1,0 +1,123 @@
+/// The list of notes to oneself: PoraUI ticks, the open count, and the rows under each part of the song.
+namespace app;
+
+priv const TO_DO_TICK: poraui.Choice = poraui.Choice { size: .Sm, compact: true, min_height: 24.0 }
+
+/// How many notes are still open.
+pub fn Model.to_do_open_count(m: Model) -> u64 { [x.id for x in m.song.to_dos() if !x.done].len() }
+
+// Open notes of one stretch, then the ones that are done, each in the order of the song.
+priv fn to_do_in_part(m: Model, from: f64, to: f64, last: bool) -> Vec<u32> {
+    let open = [x.id for x in m.song.to_dos() if !x.done && x.beat >= from && (last || x.beat < to)]
+    let done = [x.id for x in m.song.to_dos() if x.done && x.beat >= from && (last || x.beat < to)]
+    for id in done { open.push(id) }
+    open
+}
+
+/// Notes by part of the song, in its order. Without parts, open notes come first and then the ones that are done.
+pub fn Model.to_do_groups(m: Model) -> Vec<(str, Vec<u32>)> {
+    let parts = m.song.song_parts()
+    let out: Vec<(str, Vec<u32>)> = []
+    if parts.is_empty() {
+        let ids = [x.id for x in m.song.to_dos() if !x.done]
+        for x in m.song.to_dos() { if x.done { ids.push(x.id) } }
+        if !ids.is_empty() { out.push(("", ids)) }
+        return out
+    }
+    for i in 0..parts.len() {
+        let p = parts[i]
+        let ids = to_do_in_part(m, p.from, p.to, i + 1 == parts.len())
+        if !ids.is_empty() { out.push((p.name.clone(), ids)) }
+    }
+    out
+}
+
+/// The notes of the list, flattened in the order they are shown.
+pub fn Model.to_do_shown_ids(m: Model) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for (_, ids) in m.to_do_groups() { for id in ids { out.push(id) } }
+    out
+}
+
+/// Draws the heading of the panel, with how many notes are still open.
+pub fn draw_to_do_head(mut v: ui.View<Msg>, m: Model) {
+    let theme = pora_theme(m)
+    let open = m.to_do_open_count()
+    v.row("head", ui.Box { h: px(28.0), gap: 6.0, align: .Center }) { mut v =>
+        line(mut v, "title", "To do", 12.0, ui.FACE_SEMIBOLD, TEXT)
+        poraui.badge(mut v, "open", "$open", theme, .Accent) { mut v =>
+            v.row("mark", ui.Box { w: px(4.0), h: px(20.0) }) { mut _v => () }
+        }
+        v.space()
+        let all = m.song.to_dos().len()
+        if all > 0 { line(mut v, "count", "$open open, ${all - open} done", 11.0, 0, DIM_TEXT) }
+        close_button(mut v, "the list of things to do", "×", 22.0, 20.0, ask_to_do(.Toggle))
+    }
+    v.describe(ui.READ_ONLY, "$open")
+}
+
+/// Draws the ticks and the rows of the panel.
+pub fn draw_to_do_look(mut v: ui.View<Msg>, m: Model) {
+    let theme = pora_theme(m)
+    let groups = m.to_do_groups()
+    let shown = m.to_do_shown_ids()
+    v.col("rows", ui.Box { w: .Fill, h: px(TO_DO_ROWS.to_f64() * (TO_DO_ROW_H + 12.0)) }) { mut v =>
+        if shown.is_empty() { line(mut v, "none", "No notes yet.", 11.0, 0, DIM_TEXT) }
+        let skip = m.to_do.top
+        let left = TO_DO_ROWS
+        for g in 0..groups.len() {
+            if left == 0 { break }
+            let (name, ids) = (groups[g].0.clone(), groups[g].1.clone())
+            if skip >= ids.len() { skip -= ids.len(); continue }
+            if !name.is_empty() { line(mut v, "part-$g", name, 11.0, ui.FACE_SEMIBOLD, DIM_TEXT) }
+            let from = skip
+            skip = 0
+            let n = std.num.min(ids.len() - from, left)
+            left -= n
+            draw_to_do_group(mut v, m, theme, ids, from, n, g)
+        }
+    }
+}
+
+priv fn draw_to_do_group(mut v: ui.View<Msg>, m: Model, theme: poraui.theme.Theme, ids: Vec<u32>, from: u64, n: u64, g: u64) {
+    let items: Vec<poraui.Item> = []
+    let keys: Vec<str> = []
+    let slice: Vec<u32> = []
+    for i in from..from + n {
+        let id = ids[i]
+        let .Some(x) = m.song.to_do(id) else { continue }
+        items.push(poraui.Item { key: "$id", label: "Done: ${x.text}" })
+        if x.done { keys.push("$id") }
+        slice.push(id)
+    }
+    let selected = poraui.core.SelectedKeys.from_keys(keys.view_of(), .Multiple)
+    let held = slice.clone()
+    v.row_at("group", g, ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+        v.col("ticks-wrap", ui.Box { w: .Hug }) { mut v =>
+            poraui.checkbox_group(mut v, "ticks", items.view_of(), selected, theme, TO_DO_TICK, |i| {
+                if i < held.len() { ask_to_do(.Tick { id: held[i] }) } else { ask_to_do(.Toggle) }
+            })
+        }
+        v.col("notes", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+            for id in slice { if m.song.to_do(id) is .Some(x) { draw_to_do_row(mut v, m, x) } }
+        }
+    }
+}
+
+priv fn draw_to_do_row(mut v: ui.View<Msg>, m: Model, x: session.ToDo) {
+    let id = x.id
+    let on = m.to_do.chosen == .Some(id)
+    v.row_at("row", id.to_u64(), ui.Box { w: .Fill, h: px(TO_DO_ROW_H) }) { mut v =>
+        let ink = if on { WHITE } else if x.done { DIM_TEXT } else { TEXT }
+        let bg = rgb(if on { ON } else { FIELD })
+        let hover = Option.Some(rgb(if on { ON } else { ROW_PICKED }))
+        let left = v.style(ui.Style { bg: .Some(bg), hover_bg: hover, pressed_bg: hover, border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE)), color: .Some(rgb(ink)), corners: .Sharp, font: ui.Font.sized(11.0, ui.FACE_MONO), pad: ui.Insets.xy(6.0, 0.0) })
+        let right = v.style(ui.Style { bg: .Some(bg), hover_bg: hover, pressed_bg: hover, border_w: chosen_edge(on), border: .Some(rgb(ON_EDGE)), color: .Some(rgb(ink)), corners: .Sharp, font: ui.Font.sized(12.0, 0), pad: ui.Insets.xy(6.0, 0.0) })
+        v.button_box("place", ruler_label(x.beat, m.bars()), px(58.0), .Fill, left, ask_to_do(.Go { id }))
+        v.describe(0, "Plays from two bars before the note")
+        v.button_box("note", x.text, .Fill, .Fill, right, ask_to_do(.Choose { id }))
+        v.describe(ui.SELECTABLE | (if on { ui.SELECTED } else { 0 }), "Goes to the place of the note. Enter plays from two bars before, Delete deletes the note.")
+        v.on_key(.Enter, ui.Mods {}, ask_to_do(.Go { id }))
+        for key in [ui.KeyIn.Delete, .Backspace] { v.on_key(key, ui.Mods {}, ask_to_do(.Delete { id })) }
+    }
+}
