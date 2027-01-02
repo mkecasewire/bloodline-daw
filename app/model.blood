@@ -743,6 +743,8 @@ pub enum Msg {
     Find { msg: FindMsg }
     /// A button for fingers; see `press_key`.
     Finger { key: FingerKey }
+    /// For the bar chart of the arpeggiator; see `ChartState.apply`.
+    ArpChart { event: poraui.ChartEvent }
 }
 
 /// The host's side: see `app_host_state`.
@@ -1061,6 +1063,10 @@ pub struct Model {
     /// How many clips and cells wait for their stretched audio.
     pub stretching: u64 = 0
     pub live_play: LivePlay = LivePlay {}
+    /// The last keys held for the arpeggiator picture, while none are down.
+    pub arp_chord: Vec<u32> = []
+    /// What the bar chart of the arpeggiator is showing.
+    pub arp_chart: poraui.ChartState = poraui.ChartState.new()
     pub midi_in: MidiInView = MidiInView {}
     pub late_names: LateNames = LateNames {}
     pub play_surface: PlaySurface = PlaySurface {}

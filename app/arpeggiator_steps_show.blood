@@ -1,0 +1,153 @@
+/// The next notes of an arpeggiator, as bars of two bars of the song.
+namespace app;
+
+/// How wide the names of the tones are.
+priv const ARP_NAMES_W: f64 = 36.0
+/// How tall the beat row is.
+priv const ARP_BEATS_H: f64 = 16.0
+/// How much of the height the bar chart of pitches takes, when there is room.
+priv const ARP_CHART_SHARE: f64 = 0.38
+
+/// The chord the picture uses: keys held now, else the last ones held, else the notes of the track at the playhead.
+pub fn Model.arp_chord_now(m: Model) -> Vec<u32> {
+    let held: Vec<u32> = [p.to_u32() for p in 0..128u64 if m.live_play.held[p]]
+    if !held.is_empty() { return held }
+    if !m.arp_chord.is_empty() { return m.arp_chord.clone() }
+    let beat = if m.clock.playing { m.playhead() } else { m.marker }
+    let track = if m.dock is .Some(d) { d.track } else { m.live_track() }
+    let found: Vec<u32> = []
+    if track == 0 { return found }
+    let p = m.song.project()
+    for c in p.clips {
+        if c.track != track || beat < c.start || beat >= c.end(m.bpm()) { continue }
+        let .Some(xs) = m.song.clip_notes(c.id) else { continue }
+        let local = c.offset + beat - c.start
+        for n in xs {
+            if n.start <= local && local < n.start + n.length && n.pitch >= 0 && n.pitch <= 127 {
+                let key = n.pitch.to_u32()
+                if !found.contains(key) { found.push(key) }
+            }
+        }
+    }
+    found.sort()
+    found
+}
+
+/// Remembers the keys that are down. A key that goes up leaves the last full chord, so the picture keeps it.
+pub fn Model.remember_arp_chord(mut m: Model, on: bool) {
+    if !on { return }
+    let held: Vec<u32> = [p.to_u32() for p in 0..128u64 if m.live_play.held[p]]
+    if !held.is_empty() { m.arp_chord = held }
+}
+
+/// Where the two bars of the picture begin, and how long they last, in beats.
+pub fn Model.arp_steps_span(m: Model) -> (f64, f64) {
+    let here = if m.clock.playing { m.playhead() } else { m.marker }
+    let origin = m.bars().beat_of(std.f64.floor(m.bars().bars(std.f64.max(0.0, here))))
+    (origin, m.bars().at(origin) * 2.0)
+}
+
+/// The notes the arpeggiator plays for the chord of the picture, from `session.play_notes`, which runs `notefx`.
+pub fn arp_steps_notes(m: Model, x: session.Device) -> Vec<notes.Note> {
+    let chord = m.arp_chord_now()
+    if chord.is_empty() { return [] }
+    let (_, span) = m.arp_steps_span()
+    let held: Vec<notes.Note> = [notes.Note { start: 0.0, length: span, pitch: key.to_i32(), velocity: 0.8 } for key in chord]
+    session.play_notes(notefx.Kind.Arpeggiator, held, x.params, 0.0, span)
+}
+
+/// Which of those notes sounds at the playhead, if the song is playing.
+pub fn arp_steps_lit(m: Model, xs: [notes.Note]) -> Option<u64> {
+    if !m.clock.playing { return .None }
+    if m.effect_meters.device != 0 && m.effect_meters.values.len() > 3 && m.effect_meters.values[3] <= -120.0f32 { return .None }
+    let (origin, _) = m.arp_steps_span()
+    let beat = m.playhead() - origin
+    for i in 0..xs.len() {
+        let n = xs[i]
+        if beat >= n.start && beat < n.start + n.length { return .Some(i) }
+    }
+    .None
+}
+
+/// How high a pitch sits in the picture, from the top. Higher pitches sit higher.
+pub fn arp_steps_y(pitch: i32, low: i32, high: i32, h: f64) -> f64 {
+    let span = std.f64.max(1.0, (high - low).to_f64())
+    h * (high - pitch).to_f64() / span
+}
+
+/// The picture of an arpeggiator: the notes of two bars, with the one that plays now lit.
+pub fn arpeggiator_steps_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    if w < 40.0 || h < 40.0 { return }
+    let heard = m.heard(x)
+    let xs = arp_steps_notes(m, heard)
+    let lit = arp_steps_lit(m, xs)
+    let (origin, span) = m.arp_steps_span()
+    v.col("arp-steps", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        describe_drawn(mut v, ui.SELECTABLE, "Arpeggiator steps")
+        if xs.is_empty() {
+            write(mut v, "Hold a chord", 8.0, h / 2.0 - 8.0, w - 16.0, 16.0, DIM_TEXT, ui.Font.sized(12.0, 0))
+            return
+        }
+        let chart_h = if h >= 140.0 { std.f64.floor(h * ARP_CHART_SHARE) } else { 0.0 }
+        let roll_h = h - chart_h
+        draw_arp_roll(mut v, m, xs, lit, origin, span, w, roll_h)
+        if chart_h >= 48.0 { draw_arp_chart(mut v, m, xs, lit, w, chart_h) }
+    }
+}
+
+priv fn draw_arp_roll(mut v: ui.View<Msg>, m: Model, xs: [notes.Note], lit: Option<u64>, origin: f64, span: f64, w: f64, h: f64) {
+    let low = 127i32
+    let high = 0i32
+    for n in xs {
+        if n.pitch < low { low = n.pitch }
+        if n.pitch > high { high = n.pitch }
+    }
+    let plot_w = std.f64.max(8.0, w - ARP_NAMES_W - 4.0)
+    let plot_h = std.f64.max(8.0, h - ARP_BEATS_H - 4.0)
+    let row = std.f64.max(4.0, plot_h / std.f64.max(1.0, (high - low + 1).to_f64()))
+    v.stack("arp-roll", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        for k in 0..(high - low + 1).to_u64() {
+            let pitch = low + k.to_i32()
+            let y = arp_steps_y(pitch, low, high, plot_h - row)
+            if pitch == low || pitch == high || pitch % 12 == 0 {
+                write(mut v, m.pitch_text(pitch), 0.0, y, ARP_NAMES_W - 4.0, 12.0, DIM_TEXT, ui.Font.aligned(10.0, 0, .Right))
+            }
+        }
+        let most = std.num.min(xs.len(), 64u64)
+        for i in 0..most {
+            let n = xs[i]
+            let x = ARP_NAMES_W + plot_w * std.f64.clamp(n.start / span, 0.0, 1.0)
+            let wide = std.f64.max(2.0, plot_w * std.f64.clamp(n.length / span, 0.0, 1.0) - 1.0)
+            let y = arp_steps_y(n.pitch, low, high, plot_h - row)
+            let on = lit is .Some(at) && at == i
+            block(mut v, x, y, wide, std.f64.max(3.0, row - 1.0), rgb(if on { KEY_DOWN } else { LINK }))
+        }
+        let beats = std.f64.max(1.0, std.f64.round(span))
+        for i in 0..=beats.to_u64() {
+            let beat = i.to_f64()
+            if beat > span + 0.001 { break }
+            let x = ARP_NAMES_W + plot_w * beat / span
+            write(mut v, "${std.f64.round(origin + beat).to_i64()}", x, h - ARP_BEATS_H, 28.0, 14.0, DIM_TEXT, ui.Font.sized(10.0, 0))
+        }
+    }
+}
+
+priv fn draw_arp_chart(mut v: ui.View<Msg>, m: Model, xs: [notes.Note], lit: Option<u64>, w: f64, h: f64) {
+    let categories: Vec<str> = ["${i + 1}" for i in 0..xs.len()]
+    let values: Vec<f64> = [xs[i].pitch.to_f64() for i in 0..xs.len()]
+    let colours: Vec<Option<poraui.core.RgbaColor>> = []
+    for i in 0..xs.len() {
+        colours.push(.Some(pora(if lit is .Some(at) && at == i { KEY_DOWN } else { LINK })))
+    }
+    let data = poraui.ChartData.new(categories, [
+        poraui.ChartSeries { label: "Pitch", values }
+    ], poraui.core.ChartFormat.Fixed { places: 0 }).with_colors(colours)
+    let spec = poraui.Chart {
+        width: w.to_f32(), height: h.to_f32(), stretch: true, legend: false, tooltip: true
+        axes: true, grid: true, animate: false, bar_radius: 0.0, from_zero: true
+        ticks: .Some(3)
+    }
+    v.stack("arp-chart", ui.Box { w: px(w), h: px(h) }) { mut v =>
+        poraui.bar_chart(mut v, "arp-bars", "Pitch", data, m.arp_chart, pora_theme(m), spec, |event| Msg.ArpChart { event })
+    }
+}

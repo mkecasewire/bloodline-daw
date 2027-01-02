@@ -1,0 +1,90 @@
+/// The picture of the arpeggiator against the notes the effect plays.
+namespace app;
+
+priv fn arp_rig(octaves: f64, order: f64, seed: f64) -> (Rig, session.Device) {
+    let r = Rig.new()
+    let track = r.m.song.project().tracks[0].id
+    assert r.m.song.set_instrument(track, catalog.SYNTH).is_some()
+    let id = r.m.song.add_effect(track, catalog.NOTE_ARPEGGIATOR, 0) ?? 0
+    r.m.dock = .Some(Dock { track, device: id })
+    r.m.song.set_device_param(id, notefx.ARP_OCTAVES, octaves)
+    r.m.song.set_device_param(id, notefx.ARP_ORDER, order)
+    r.m.song.set_device_param(id, notefx.ARP_SEED, seed)
+    r.m.arp_chord = [60u32, 64, 67]
+    let x = if r.m.song.device(id) is .Some(d) { d.to_owned() } else { assert false; session.Device { id: 0, kind: 0, on: false, params: [] } }
+    (r, x)
+}
+
+test "the arpeggiator picture stands beside its settings" {
+    let (r, x) = arp_rig(1.0, 0.0, 0.0)
+    r.m.w = 1280.0
+    r.m.h = 600.0
+    let (columns, each) = r.m.columns(x)
+    assert columns == 3 && each >= 196.0
+    assert r.m.beside_picture(catalog.NOTE_ARPEGGIATOR, columns).is_some()
+    let .Some(f) = r.m.picture_plot(x) else { assert false; return }
+    assert f.w > 100.0 && f.h > 40.0
+}
+
+test "up over two octaves climbs in the arpeggiator picture" {
+    let (r, x) = arp_rig(2.0, 0.0, 0.0)
+    let xs = arp_steps_notes(r.m, x)
+    assert xs.len() >= 6
+    assert xs[0].pitch == 60 && xs[1].pitch == 64 && xs[2].pitch == 67
+    assert xs[3].pitch == 72 && xs[4].pitch == 76 && xs[5].pitch == 79
+    let low = 60i32
+    let high = 79i32
+    let y0 = arp_steps_y(xs[0].pitch, low, high, 100.0)
+    let y3 = arp_steps_y(xs[3].pitch, low, high, 100.0)
+    assert y3 < y0
+}
+
+test "the lit arpeggiator note is the one that sounds" {
+    let (r, x) = arp_rig(1.0, 0.0, 0.0)
+    let xs = arp_steps_notes(r.m, x)
+    assert !xs.is_empty()
+    r.m.clock.playing = true
+    r.m.clock.since = r.m.clock.now
+    r.m.clock.at = session.beats_to_seconds(xs[0].start + xs[0].length / 2.0, r.m.bpm())
+    assert arp_steps_lit(r.m, xs) == .Some(0)
+    if xs.len() > 1 {
+        r.m.clock.since = r.m.clock.now
+        r.m.clock.at = session.beats_to_seconds(xs[1].start + xs[1].length / 2.0, r.m.bpm())
+        assert arp_steps_lit(r.m, xs) == .Some(1)
+    }
+    r.m.clock.playing = false
+    assert arp_steps_lit(r.m, xs) is .None
+}
+
+test "the last arpeggiator chord stays after the keys go up one by one" {
+    let (r, _) = arp_rig(1.0, 0.0, 0.0)
+    r.m.arp_chord = []
+    r.m.live_play.held[60] = true
+    r.m.remember_arp_chord(true)
+    r.m.live_play.held[64] = true
+    r.m.remember_arp_chord(true)
+    r.m.live_play.held[67] = true
+    r.m.remember_arp_chord(true)
+    r.m.live_play.held[60] = false
+    r.m.remember_arp_chord(false)
+    r.m.live_play.held[64] = false
+    r.m.remember_arp_chord(false)
+    r.m.live_play.held[67] = false
+    r.m.remember_arp_chord(false)
+    let chord = r.m.arp_chord_now()
+    assert chord.len() == 3 && chord[0] == 60 && chord[1] == 64 && chord[2] == 67
+}
+
+test "a random arpeggiator order is the same in the picture and the effect" {
+    let (r, x) = arp_rig(2.0, 4.0, 7.0)
+    let shown = arp_steps_notes(r.m, x)
+    let (_, span) = r.m.arp_steps_span()
+    let held: Vec<notes.Note> = [notes.Note { start: 0.0, length: span, pitch: key.to_i32(), velocity: 0.8 } for key in r.m.arp_chord]
+    let played = session.play_notes(notefx.Kind.Arpeggiator, held, x.params, 0.0, span)
+    assert shown.len() == played.len() && !shown.is_empty()
+    for i in 0..shown.len() {
+        assert shown[i].pitch == played[i].pitch
+        assert shown[i].start == played[i].start
+        assert shown[i].length == played[i].length
+    }
+}

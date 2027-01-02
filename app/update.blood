@@ -750,6 +750,7 @@ priv fn command(mut m: Model, move msg: Msg) {
         .Players { msg: asked } => on_players(mut m, asked)
         .Shapes { msg: asked } => m.on_chord_shapes(asked)
         .Finger { key } => m.press_key(key)
+        .ArpChart { event } => m.arp_chart.apply(event)
         .Part { msg: asked } => m.on_part(asked)
         .Tracks { msg: asked } => m.on_tracks(asked)
         .Render { msg: asked } => m.on_render(asked)
