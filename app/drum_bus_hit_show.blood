@@ -1,0 +1,82 @@
+/// Drum bus reads the history of peaks that the open effect already keeps. No timer of its own.
+namespace app;
+
+priv struct DrumHit { age: f64, strength: f64 }
+
+// A rise of 6 dB since the last report counts as a hit. Keep the newest three.
+// Once the history is full we no longer know what came before its first peak.
+priv fn drum_hits(history: [Passed]) -> Vec<DrumHit> {
+    let hits: Vec<DrumHit> = []
+    for age in 0..history.len() {
+        let i = history.len() - 1 - age
+        let now = history[i].before
+        if now < -72.0 || (i == 0 && history.len() == KEPT_CUTS) { continue }
+        if i > 0 && now < history[i - 1].before + 6.0 { continue }
+        hits.push(DrumHit { age: age.to_f64() / 30.0, strength: std.f64.clamp((now + 72.0) / 72.0, 0.0, 1.0) })
+        if hits.len() == 3 { break }
+    }
+    hits
+}
+
+// The meter has no separate Boom output. Listen to the third octave nearest its note.
+priv fn drum_boom(e: EffectMeters, p: [f64], age: f64) -> f64 {
+    let decay = p[catalog.DB_DECAY.to_u64()]
+    if age >= decay || p[catalog.DB_BOOM.to_u64()] == 0.0 { return 0.0 }
+    // Band 0 is 20 Hz, close to MIDI note 16. A third octave is four semitones.
+    let band = std.f64.round((p[catalog.DB_NOTE.to_u64()] - 16.0) / 4.0).to_u64()
+    let db = e.at(BANDS_OUT + band)
+    std.f64.clamp((db + 90.0) / 90.0, 0.0, 1.0) * p[catalog.DB_BOOM.to_u64()] / 100.0 * (1.0 - age / decay)
+}
+
+priv fn drum_boom_name(names: NoteNames, p: [f64]) -> str {
+    names.pitch(std.f64.round(p[catalog.DB_NOTE.to_u64()]).to_i32())
+}
+
+// From SerumUI, MIT, Copyright (c) 2026 Rishabh Tripathi
+// Adapted from pulse_rings. Each ring starts on a measured attack. The measured low tone has a longer cycle.
+priv fn drum_bus_hit_show(mut v: ui.View<Msg>, m: Model, x: session.Device, w: f64, h: f64) {
+    let e = m.effect_meters
+    let p = x.params
+    let reach = std.f64.min(w, h) * 0.44
+    let live = x.on && x.id == e.device && (e.at(PEAK_IN) > SILENT || e.at(PEAK_OUT) > SILENT)
+    let hits: Vec<DrumHit> = if live { drum_hits(e.passed) } else { [] }
+    let hit = p[catalog.DB_HIT.to_u64()] / 100.0
+    let rough = (p[catalog.DB_DRIVE.to_u64()] + p[catalog.DB_CRUNCH.to_u64()]) / 200.0
+    let damp = p[catalog.DB_DAMP.to_u64()] / catalog.DB_DAMP_OFF
+    let squeeze = p[catalog.DB_SQUEEZE.to_u64()] / 100.0
+    let boom = if hits.is_empty() { 0.0 } else { drum_boom(e, p, hits[0].age) }
+    // Before the first row, because nothing can be painted after it.
+    if boom > 0.0 { write(mut v, drum_boom_name(m.prefs.notes, p), 6.0, 4.0, 44.0, 16.0, TEXT, ui.Font.sized(12.0, ui.FACE_SEMIBOLD)) }
+    let dot = if hits.is_empty() { 3.0 } else { 3.0 + 4.0 * hits[0].strength * std.f64.max(0.0, 1.0 - hits[0].age * 5.0) }
+    let dot_sid = v.style(ui.Style { bg: .Some(rgb(if dot > 3.0 { LINK } else { BUTTON_EDGE })), corners: .Capsule, blocks_input: false })
+    v.row("drum-dot", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.decorative()
+        v.rect("dot", ui.Box { style: dot_sid, w: px(dot * 2.0), h: px(dot * 2.0) })
+    }
+    if hits.is_empty() { return }
+    if boom > 0.0 {
+        let phase = hits[0].age / p[catalog.DB_DECAY.to_u64()]
+        let radius = reach * (if m.prefs.calm { 0.95 } else { 0.74 + 0.26 * phase })
+        let ring = v.style(ui.Style { border: .Some(rgb(SIGNAL).with_alpha(boom.to_f32())), border_w: 3.0, corners: .Capsule, blocks_input: false })
+        v.row("drum-boom", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            v.rect("ring", ui.Box { style: ring, w: px(radius * 2.0), h: px(radius * 2.0) })
+        }
+    }
+    if hits[0].age >= 0.5 { return }
+    v.canvas_static("drum-hits", ui.Size { w: w.to_f32(), h: h.to_f32() }, |mut c| {
+        for i in 0..hits.len() {
+            let phase = hits[i].age * 2.0
+            if phase >= 1.0 { break }
+            let turn = if m.prefs.calm { 0.25 + i.to_f64() * 0.25 } else { phase }
+            let radius = reach * (0.2 + turn * (0.52 - squeeze * 0.3))
+            let opacity = hits[i].strength * (1.0 - phase) * (1.0 - phase * (1.0 - damp))
+            let points = [{
+                let angle = std.f64.PI * k.to_f64() / 32.0
+                let r = radius * (1.0 + rough * (0.07 * std.f64.sin(15.0 * angle) + 0.05 * std.f64.sin(23.0 * angle)))
+                ((w / 2.0 + r * std.f64.cos(angle)).to_f32(), (h / 2.0 + r * std.f64.sin(angle)).to_f32())
+            } for k in 0..65u64]
+            trace(mut c, points, (2.5 - hit * 1.5).to_f32(), rgb(LINK).with_alpha(opacity.to_f32()))
+        }
+    })
+}

@@ -183,6 +183,9 @@ takes the marks away.
 - **Switch between positions of the macros.** Keep where all macros of a track stand under a name, and go back with a click, a pad or a
   key, at once or within up to 8 beats. **In the song** puts a position into the automation, and **New by chance** finds another
   sound. [Macros: Positions…](app) See [Effects](effects.md).
+- **See each hit in Drum bus.** See [Effects](effects.md). The inner rings show attacks. Drive and Crunch roughen their edges.
+  The outer ring follows the low sound near the Boom note, whose name appears beside it.
+
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Play a hit as recorded.** Choose a sample on the [drum machine](drums.md) and turn on
