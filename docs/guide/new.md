@@ -20,6 +20,10 @@ takes the marks away.
   to load. [Add effect: Plugin…](app) See [Plugins](plugins.md).
 - **See first what an import brought.** After an import, and under **Project › What the import changed…**, one sentence
   and three numbers come first: brought, changed, left out. Each opens its group. [What the import changed…](app)
+- **See where Shifter sends the sound.** Follow six lines from **In** to **Out** on the same scale in Hz.
+  Red goes down, blue goes up. **Ring** splits each line into two. Thinner lines show the next rounds of feedback.
+  Brighter lines mean louder bands. With the **LFO** or **Loudness** they swing as the sound does. At rest the lines show example frequencies.
+
 - **Try real instruments while the song plays.** Choosing another bass, piano or brass section in the panel of a
   [blood-sound instrument](each-instrument.md) no longer interrupts the music.
 - **Play a piano with strings, or a bass on the left and a piano on the right.** Thirty ready sounds put two to four instruments on your

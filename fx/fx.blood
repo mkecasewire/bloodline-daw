@@ -1463,6 +1463,9 @@ pub fn Device.bad_line_gap(d: Device) -> bool {
 /// The frequency that Wooden body takes out now, in Hz; 0 while it takes none out, and for other kinds.
 pub fn Device.whistle(d: Device) -> f32 { match d.unit { .WoodenBody(u) => wooden_body_whistle(u), _ => 0.0 } }
 
+/// How much of its shift or ring a Shifter has now after its LFO or Follow, from -1 to 1; 1 for other kinds.
+pub fn Device.shift_share(d: Device) -> f64 { match d.unit { .Shifter(u) => u.share, _ => 1.0 } }
+
 /// Where the slow wave of a chorus, flanger or phaser is on the left, from 0 to 1 of a round; `.None` for other kinds.
 pub fn Device.turn(d: Device) -> Option<f64> {
     match d.unit {

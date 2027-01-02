@@ -57,6 +57,8 @@ pub struct EffectMeters {
     pub sung: Vec<f32> = []
     /// The frequency that Wooden body takes out now, 0 for none.
     pub whistle: f64 = 0.0
+    /// How much of its shift a Shifter has now, from -1 to 1.
+    pub shift_share: f64 = 1.0
     /// Where a chorus, flanger or phaser is in its round.
     pub copies: MovingCopies = MovingCopies {}
     /// Level and gain of each Dynamic EQ band, empty for other kinds.
@@ -194,6 +196,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
         catalog.VOLUME_SHAPE => more.len() == fx.VSHAPE_HEARD
         catalog.PITCHER => more.len() == fx.HARMONY_HEARD && more[0] >= 0.0 && more[1..].all({ y => y == -1.0 || (y >= 0.0 && y <= 150.0) })
         catalog.BODY => more.len() == 1 && more[0] >= 0.0
+        catalog.SHIFTER => more.len() == 1 && more[0].abs() <= 1.001
         catalog.BADLINE | catalog.CHORUS | catalog.FLANGER | catalog.PHASER => more.len() == 1
         _ => false
     }
@@ -241,6 +244,7 @@ pub fn Model.measured_effect(mut m: Model, device: u32, values: [f32]) -> bool {
     if x.kind == catalog.TREMOLO { m.effect_meters.turn = if more.is_empty() { [] } else { [more[0].to_f64(), more[1].to_f64(), m.clock.now.to_f64() / 1000000000.0] } }
     if x.kind == catalog.SPACE { m.light_space(values[PEAK_IN].to_f64()) }
     m.effect_meters.whistle = if x.kind == catalog.BODY && values.len() > WATCHED { values[WATCHED].to_f64() } else { 0.0 }
+    m.effect_meters.shift_share = if x.kind == catalog.SHIFTER && values.len() > WATCHED { values[WATCHED].to_f64() } else { 1.0 }
     if goes_round(x.kind) && values.len() > WATCHED { m.take_turn(values[WATCHED].to_f64(), !quiet || values[LEVEL_OUT] > SILENT.to_f32()) }
     m.hear_noise(device, values)
     m.hear_grains(x, values[PEAK_IN].to_f64())
