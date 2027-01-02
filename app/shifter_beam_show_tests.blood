@@ -1,0 +1,29 @@
+/// Read the ends of the Shifter beams before fitting them to the display.
+namespace app;
+
+test "at zero Shifter leaves each beam straight, at 100 it moves every tone equally, and Ring makes two" {
+    let p = [a.default for a in catalog.params(catalog.SHIFTER)]
+    for hz in [40.0f64, 120.0, 400.0, 1200.0, 4000.0, 12000.0] {
+        p[catalog.SHIFT_MODE] = 0.0
+        p[catalog.SHIFT_BY] = 0.0
+        let straight = shifter_offsets(p, 1.0)
+        assert straight == [0.0] && shifter_x(hz + straight[0], 300.0) == shifter_x(hz, 300.0)
+        p[catalog.SHIFT_BY] = 100.0
+        assert [hz + delta for delta in shifter_offsets(p, 1.0)] == [hz + 100.0]
+        p[catalog.SHIFT_MODE] = 1.0
+        p[catalog.SHIFT_RING] = 200.0
+        assert [std.f64.abs(hz + delta) for delta in shifter_offsets(p, 1.0)] == [hz + 200.0, std.f64.abs(hz - 200.0)]
+    }
+}
+
+test "Shifter follows the beat and peak, rests at silence and shows the opposite side" {
+    let p = [a.default for a in catalog.params(catalog.SHIFTER)]
+    p[catalog.SHIFT_MOVE] = 1.0
+    p[catalog.SHIFT_AMOUNT] = 100.0
+    p[catalog.SHIFT_TIME] = 4.0
+    assert shifter_share(p, -24.0, 0.0, 0.75) < -0.99
+    assert shifter_share(p, SILENT, 0.0, 0.75) == 1.0
+    p[catalog.SHIFT_MOVE] = 2.0
+    p[catalog.SHIFT_WIDTH] = 100.0
+    assert shifter_offsets(p, shifter_share(p, -24.0, 0.0, 0.75)) == [50.0, -50.0]
+}

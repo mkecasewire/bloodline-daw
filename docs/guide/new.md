@@ -11,6 +11,10 @@ takes the marks away.
 
 ## January 2027
 
+- **See where Shifter sends the sound.** Follow six lines from **In** to **Out** on the same scale in Hz.
+  Red goes down, blue goes up. **Ring** splits each line into two. Thinner lines show the next rounds of feedback.
+  Brighter lines mean louder bands. At rest the lines show example frequencies.
+
 - **Keep a guide track or group with every solo.** Ctrl+click **S** on its header or in the [mixer](mixing.md).
   **S+** stays audible alongside soloed tracks unless you mute it.
 - **Hear the instruments named in a MIDI file, a score or a Guitar Pro song.** A grand piano plays the piano part,
